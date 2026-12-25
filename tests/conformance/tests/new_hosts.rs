@@ -22,7 +22,8 @@ use cpb_conformance::observe::{asked_to_write, holds_record, reported_kind, requ
 use cpb_conformance::states::{DeviceState, Subject, discards, expect_state, message_kind, reach};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Participant, World};
+use cpb_simulator::storage::{AfterPowerLoss, RecordName};
+use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
     CPB_FIRST_GROUP_STATE_NUMBER, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
     cpb_status,
@@ -41,6 +42,8 @@ const FOREIGN_ADDRESS: &[u8] = b"foreign address";
 const FAR_EPOCH: u16 = 9;
 /// The epoch after the one the group is made in.
 const NEXT_EPOCH: u16 = 1;
+/// More writes than any device asks for in one owner key update: a run that gets here does not end.
+const MOST_WRITES: usize = 64;
 
 const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
 const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
@@ -224,6 +227,223 @@ fn a_device_that_takes_a_group_copy_becomes_the_host() -> Result<(), Failure> {
         let claim = required(TEST, &["T-119", "T-122"], "format 7.4, 11.3, 11.6, C.3; api.md 8.5", expected);
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// What the power leaves of the writes a device asked for and did not see confirmed (api.md 5.2).
+#[derive(Clone, Copy, Debug)]
+enum LeftOver {
+    Nothing,
+    Everything,
+    /// The write in this place among them, the oldest first, and no other.
+    Only(usize),
+}
+
+impl LeftOver {
+    /// What becomes of the write in `place`.
+    fn of(self, place: usize) -> AfterPowerLoss {
+        let is_written = match self {
+            Self::Nothing => false,
+            Self::Everything => true,
+            Self::Only(only) => only == place,
+        };
+        if is_written { AfterPowerLoss::New } else { AfterPowerLoss::Old }
+    }
+}
+
+/// Where the power of a device fails in an owner key update made on it.
+#[derive(Clone, Copy, Debug)]
+struct Cut {
+    /// How many of the writes it asks for are confirmed before, one after another.
+    confirmed: usize,
+    /// What becomes of those it had asked for and not seen confirmed.
+    left: LeftOver,
+}
+
+/// The names of the writes a device waits for, the oldest first.
+fn waited_for(world: &World, device: usize) -> Vec<RecordName> {
+    let pending = world.devices.get(device).map(|holder| holder.store.pending()).unwrap_or_default();
+    pending.iter().map(|pending| pending.name).collect()
+}
+
+/// Confirms `count` writes of the device one after another, the oldest first, or all if it asks for
+/// fewer; the others wait. Gives their names.
+fn confirm_the_oldest(world: &mut World, device: usize, count: usize) -> Result<Vec<RecordName>, Failure> {
+    let mut confirmed = Vec::new();
+    while confirmed.len() < count {
+        let pending = world.devices.get(device).and_then(|holder| holder.store.pending().first());
+        let Some((name, store_id)) = pending.map(|pending| (pending.name, pending.store_id)) else { break };
+        world.answer_picked_stores(device, |pending| pending.store_id == store_id)?;
+        confirmed.push(name);
+    }
+    Ok(confirmed)
+}
+
+/// Starts a device again from its records and gives what each call returned: a group copy it asks for is
+/// saved only once it was told the time (api.md 3.1, 8.3). After a call that failed no other is made.
+fn starts_again(world: &mut World, test: &str, device: usize) -> Result<Vec<cpb_status>, Failure> {
+    let ok = cpb_status::CPB_STATUS_OK;
+    let now = world.now;
+    world.left_unconfirmed.push((device, GROUP_COPY));
+    let mut statuses = vec![world.prepare_device(device, Start::default())?.status];
+    if statuses == [ok] {
+        statuses.push(world.tell_time(device, now)?.status);
+    }
+    let without_session = cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE;
+    if statuses == [ok, ok] && state_of(world, device)?.role != without_session {
+        statuses.push(world.start_session(device)?.status);
+    }
+    world.left_unconfirmed.clear();
+    if statuses.iter().all(|status| *status == ok) {
+        world.answer_held_stores(device)?;
+        settle_network(world, test)?;
+        statuses.push(world.tell_time(device, now)?.status);
+        settle_network(world, test)?;
+    }
+    Ok(statuses)
+}
+
+/// One run of `an_update_on_a_new_host_outlasts_a_loss_of_power`: a device in `state` took a group copy, and
+/// its power fails at `cut` of the owner key update made on it. Puts into `waited` how many writes the device
+/// waited for at that moment, and gives what was seen if it was not as the text says.
+fn power_fails_in_the_update(
+    test: &str,
+    state: DeviceState,
+    cut: Cut,
+    waited: &mut usize,
+) -> Result<Option<String>, Failure> {
+    let mut world = World::new(SEED);
+    let (mut subject, copy) = taker_and_copy(&mut world, test, state, false)?;
+    let device = subject.device;
+    give_group_copy(&mut world, test, &subject.group, device, &copy)?;
+    settle_network(&mut world, test)?;
+    let before = state_of(&mut world, device)?;
+    let (next, after_next) = next_owner_keys(&mut world, &subject.group)?;
+    world.store_policy.hold = true;
+    let call = world.update_owner_key(device, &next, &after_next)?;
+    step_ok(&world, test, "api.md 8.4, 8.5", call)?;
+    let mut written = confirm_the_oldest(&mut world, device, cut.confirmed)?;
+    let waiting = waited_for(&world, device);
+    *waited = waiting.len();
+    let mut places = 0..waiting.len();
+    world.lose_power_choosing(device, |_| places.next().map_or(AfterPowerLoss::Old, |place| cut.left.of(place)))?;
+    world.store_policy.hold = false;
+    let left = waiting.iter().enumerate().filter(|(place, _)| cut.left.of(*place) == AfterPowerLoss::New);
+    written.extend(left.map(|(_, name)| *name));
+    let approved = written.iter().any(|name| name.kind == APPROVED_CHANGE.0);
+
+    let statuses = starts_again(&mut world, test, device)?;
+    let kinds: Vec<cpb_record_kind> = written.iter().map(|name| cpb_record_kind(name.kind)).collect();
+    let mut observed = format!(
+        "{}, power lost after {} writes were confirmed, {:?} left of {} more; written {kinds:?}; the calls of the \
+         start {statuses:?}",
+        state.name(),
+        cut.confirmed,
+        cut.left,
+        waiting.len()
+    );
+    let started = statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_OK);
+    let asked = approved || !waiting.is_empty();
+    let mut held = started && asked;
+    if started {
+        let after = state_of(&mut world, device)?;
+        observed = format!("{observed}; role {:?}, epoch {} then {}", after.role, before.epoch, after.epoch);
+        held &= if approved { is_moved(&after, &before) } else { is_as_before(&world, device, &after, &before) };
+    }
+    let expected = "a device that took a group copy and loses its power at any write of the owner key update made on \
+                    it starts again: cpb_core_load_record of every record, cpb_core_handle_timeout and, but for a host \
+                    without a group state, cpb_core_start_session return CPB_STATUS_OK. Without \
+                    CPB_RECORD_APPROVED_CHANGE written it is as it was before the update and holds the copy; with it \
+                    written it gives its group copy again and is then a host without a group state in the next epoch";
+    let requirements = ["T-077", "T-078", "T-079", "T-127", "T-132"];
+    let claim = required(test, &requirements, "format 11.3, 11.4, 11.6, C.3; api.md 5.2, 8.4, 8.5", expected);
+    if record(&world, claim, &observed, held)? == Outcome::Failed {
+        return Ok(Some(observed));
+    }
+
+    if !approved {
+        let call = world.update_owner_key(device, &next, &after_next)?;
+        step_ok(&world, test, "api.md 8.4, format 11.4", call)?;
+        settle_network(&mut world, test)?;
+    }
+    owner_moved(&mut world, &subject.group, &after_next)?;
+    let new_host = as_member(&mut world, &subject)?;
+    approve_on_new_host(&mut world, test, &mut subject.group, &new_host, FormerHost::Stays)?;
+    settle_network(&mut world, test)?;
+    let (follow, seen) = all_follow(&mut world, &subject.group)?;
+    let expected = "after a loss of power in the owner key update, made again if nothing was left of it, the group \
+                    state approved on the device makes it the host, and every other device of the group follows it";
+    let claim = required(test, &requirements, "format 11.3, 11.4, 11.6; api.md 8.4, 8.5", expected);
+    let observed = format!("{}, {cut:?}: {seen}", state.name());
+    let failed = record(&world, claim, &observed, follow)? == Outcome::Failed;
+    Ok(failed.then_some(observed))
+}
+
+/// One run of the test: how many writes the device waited for when its power failed, and what was seen if it was
+/// not as the text says. A run that ended early, on a property of the bus that did not hold among others, names
+/// its device and its loss of power too, and the runs after it are still made.
+fn run_with(test: &str, state: DeviceState, cut: Cut) -> (usize, Option<String>) {
+    let mut waited = 0;
+    let seen = power_fails_in_the_update(test, state, cut, &mut waited).unwrap_or_else(|error| {
+        Some(format!(
+            "{}, power lost after {} writes were confirmed, {:?} left of {waited} more; the run ended early: {error:?}",
+            state.name(),
+            cut.confirmed,
+            cut.left
+        ))
+    });
+    (waited, seen)
+}
+
+/// Whether the device is the host without a group state of the epoch after the one of `before`.
+fn is_moved(after: &cpb_core_state, before: &cpb_core_state) -> bool {
+    after.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE && after.epoch == before.epoch.saturating_add(1)
+}
+
+/// Whether the device shows the role, the epoch and the group state of `before` and holds the group copy it
+/// took, with nothing approved.
+fn is_as_before(world: &World, device: usize, after: &cpb_core_state, before: &cpb_core_state) -> bool {
+    (after.role, after.epoch, after.group_state_number) == (before.role, before.epoch, before.group_state_number)
+        && holds_record(world, device, NEXT_OWNER_KEY_PROOF)
+        && !holds_record(world, device, APPROVED_CHANGE)
+}
+
+/// A new device, a bootstrapped device and a group member, with a group state certificate or without, take a
+/// group copy, all of whose records are written, and the group owner updates the owner key on them. The power
+/// fails before the first write of that step and after each one, with those the device asked for and did not
+/// see confirmed all lost, all written, or one of them written. The device starts again and stands before the
+/// step or after it, never between (format 11.3, 11.4; api.md 5.2), and becomes the host.
+///
+/// Requirement: T-077
+/// Requirement: T-078
+/// Requirement: T-079
+/// Requirement: T-127
+/// Requirement: T-132
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_update_on_a_new_host_outlasts_a_loss_of_power() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power";
+    let mut failed = Vec::new();
+    for state in TAKERS {
+        let mut ended = false;
+        for confirmed in 0..MOST_WRITES {
+            let (waiting, seen) = run_with(TEST, state, Cut { confirmed, left: LeftOver::Nothing });
+            failed.extend(seen);
+            if waiting == 0 {
+                ended = true;
+                break;
+            }
+            // The oldest write alone is what the next round leaves, and so is the only one.
+            let others = (1..waiting).map(LeftOver::Only);
+            let all = (waiting > 1).then_some(LeftOver::Everything);
+            for left in all.into_iter().chain(others) {
+                failed.extend(run_with(TEST, state, Cut { confirmed, left }).1);
+            }
+        }
+        if !ended {
+            failed.push(format!("{}: the update asked for {MOST_WRITES} writes and more", state.name()));
         }
     }
     fail_if_any(TEST, SEED, &failed)

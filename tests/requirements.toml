@@ -1476,19 +1476,19 @@ tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"
 id = "T-077"
 state = "Host without a group state"
 input = "`startup`"
-tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-078"
 state = "Bootstrapped"
 input = "`startup`"
-tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-079"
 state = "Group member without a group state certificate, Group member"
 input = "`startup`"
-tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-080"
@@ -1764,7 +1764,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-127"
 state = "Host without a group state"
 input = "`cpb_core_update_owner_key`"
-tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-128"
@@ -1794,7 +1794,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-132"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`cpb_core_update_owner_key`"
-tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-133"

@@ -2956,8 +2956,9 @@ cpb_status cpb_core_enter_short_code(
 /**
  * Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun
  * with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
- * with CPB_CODE_REVOKED (format 8.1, 8.6). Not thread-safe: call it for one object from one thread
- * at a time.
+ * with CPB_CODE_REVOKED (format 8.1, 8.6). CPB_STATUS_INVALID_ARGUMENT for a number of no open
+ * code, also of one that has closed already. Not thread-safe: call it for one object from one
+ * thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

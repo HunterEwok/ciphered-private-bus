@@ -23,6 +23,8 @@ use cpb_simulator::{Participant, Random};
 
 /// The seed the seeds of the runs come from, unless `CPB_FUZZ_SEED` gives another.
 const SEED: u64 = 0x5343_4845;
+/// The section of application-protocols.md the runs are about: the form Request and Response.
+const SECTION: &str = "3";
 /// The devices of a run.
 const DEVICES: usize = 3;
 /// The steps of a run before the network is quiet.
@@ -477,7 +479,7 @@ impl Run {
 /// Plays one run, whose beginning, steps and end are each held to the time limit of `watchdog`.
 fn play(test: &str, seed: u64, watchdog: &Watchdog) -> Result<(), Failure> {
     let too_long =
-        |part: &str| watchdog.too_long(test, "3", seed, &format!("{SCHEDULE_SEED_VARIABLE}={seed}: a run, {part}"));
+        |part: &str| watchdog.too_long(test, SECTION, seed, &format!("{SCHEDULE_SEED_VARIABLE}={seed}: a run, {part}"));
     let mut run = watchdog.watch(too_long("before its steps"), || Run::new(test, seed))?;
     for number in 0..STEPS {
         watchdog.watch(too_long(&format!("step {number}")), || run.step())?;

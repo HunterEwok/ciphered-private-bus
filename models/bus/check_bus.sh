@@ -27,8 +27,9 @@
 # A forbidden run (check 3) that is found is printed step by step (`bus_show.py`), in lines that begin with "found run".
 # No printed line is longer than a terminal shows well, and the lines of one run have a limit too (`bus_print.py`).
 # FULL_OUT=/path/to/folder gets the whole of each line and run that was cut; without it, a folder of the check does.
-# TIMES_OUT=/path/to/file keeps the seconds of each check and of each property asked alone; TIMES=/path/to/file, such a
-# file of an earlier run, starts the longest checks first. The same names with ".other" at the end are the files of the second answers. Neither changes any answer.
+# TIMES_OUT=/path/to/file keeps the seconds of each check and of each property asked alone, with the seed that
+# answered; TIMES=/path/to/file, such a file of an earlier run, starts the longest checks first. The same names with
+# ".other" at the end are the files of the second answers. Neither changes any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver too, the
 # same obligations, as a check of the answers of the first one. The proof is asked one step at a time, a long step in
@@ -36,11 +37,13 @@
 # change its search on another.
 # No question is left to one run of one solver with one seed: the time Z3 takes on a question depends on its random
 # seed, a second under one seed and no end under another. A question about a run is put to Z3 as a question about a
-# proof is put, again and again with new seeds (`seek`), and to CVC4 beside it, at once for a run that is looked for and
-# after twenty seconds for one that must not exist, and the first answer is taken (`bus_race.py`); the runs answered by
-# CVC4 are counted at the end. A question about a proof is put to Z3 again with a new seed (`put`). The model's own
-# proof is taken from each solver apart. A question about a variant of the model (checks 4 to 6) is
-# put to Z3 so and, after twenty seconds, to CVC4 beside it, and the first answer is taken (`ask`).
+# variant is put, again and again with new seeds (`seek`), and to CVC4 beside it, at once for a run that is looked for
+# and after twenty seconds for one that must not exist, and the first answer is taken (`bus_race.py`); the runs
+# answered by CVC4 are counted at the end. A property of the model's own proof that Z3 has not answered within its
+# step is asked under more and more seeds beside each other (`bus_seeds.py`) until one of them answers, and the first
+# answer is taken; a proof under any seed is a proof. The model's own proof is taken from each solver apart. A
+# question about a variant of the model (checks 4 to 6) is put to Z3 so and, after twenty seconds, to CVC4 beside it,
+# and the first answer is taken (`ask`).
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}; PJ=${PROPS:-4}; export JOBS=$J
 SLOT="python3 bus_slot.py $CHECK_BUS_DIR/places $J"
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
@@ -191,11 +194,12 @@ ask() {   # $@ = a question to `verify` about a variant of the model: the answer
 alone() {   # $1 = a step, $2 = the file of its question, $3 = the file its answers go beside, $4 = a property: Z3 is
             # asked whether the step keeps that property alone. A property starts as soon as another one of its step has
             # its answer, so a long one holds up no other; none starts once one is not kept. Its seconds, with those it
-            # waited for its place, go to the seconds of the checks
+            # waited for its place, and the seed that answered go to the seconds of the checks
   [ ! -f $3.stop ] || return 0
-  _begun=$(date +%s); o=$(put --check-transition $1 --check-invariant $4 $2)
+  _file=${2##*/proof_}; _file=${_file%.pyv}; _begun=$(date +%s)
+  o=$(python3 bus_seeds.py $CHECK_BUS_DIR/places $J "$_file $4" $V --check-transition $1 --check-invariant $4 $2)
   if printf '%s\n' "$o" | tail -n 1 | grep -q "all ok!" && printf '%s\n' "$o" | grep -q "^  preserves invariant $4\.\.\. ok"; then echo "$4" >> $3.one; else : > $3.stop; fi
-  _file=${2##*/proof_}; echo "$(( $(date +%s) - _begun )) property z3 ${_file%.pyv} $4" >> $T/times.out
+  echo "$(( $(date +%s) - _begun )) property z3 $_file $4 $(printf '%s\n' "$o" | sed -n '1s/^seed /seed /p')" >> $T/times.out
 }
 breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 and 1 of the
              # solver at once and then 2 and 3 at once, twenty seconds each. If none gives an answer, the properties
@@ -241,8 +245,9 @@ one() {
   step)   # 1. the proof of one step, or of one case of it (`bus_cases.py`), a run of the solver of its own: $2 = z3 or
           #    cvc4, $3 = the step, $4 = the case.
           #    Z3 is given the whole step for a minute. The properties it has not answered by then are asked each
-          #    in a run of its own, PROPS at a time, as `put` puts a question to Z3 alone: the time Z3 takes on
-          #    one property depends on its seed. The step is proved when every property has its answer from Z3.
+          #    in a run of its own, PROPS at a time, under more and more seeds (`bus_seeds.py`): the
+          #    time Z3 takes on one property depends on its seed. The step is proved when every property has its
+          #    answer from Z3.
     f=$T/proof_$3${4:+__$4}.pyv; out=$T/step_$2_$3${4:+__$4}.out; all=$(wc -l < $T/mentions | tr -d ' ')
     if [ "$2" = z3 ] && command -v timeout > /dev/null; then $SLOT timeout 60 $V --check-transition $3 $f > $out 2>&1; r=$?
     elif [ "$2" = z3 ]; then $SLOT $V --check-transition $3 $f > $out 2>&1; r=$?
@@ -616,6 +621,8 @@ grep '^\(PASS\|FAIL\) \(property\|reachable\|impossible\|breakage\|run\|alarm\) 
 [ -z "$TIMES_OUT" ] || cp $T/times.out "$TIMES_OUT"
 [ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' ')"
 [ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"
+_alone=$(grep '^[0-9]* property ' $T/times.out | cut -d' ' -f7 | sort -n | uniq -c | awk '{ printf " seed %s %d,", $2, $1 }')
+[ -z "$_alone" ] || echo "properties asked one at a time, by the seed whose answer was taken:${_alone%,}"
 [ ! -s $T/second.ask ] || echo "variants of the model answered by the second solver before the first: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"
 # the seconds of the proof of each step under each solver, added up over its cases, the longest first
 echo "time  of the proof by steps, in seconds: Z3${CVC4:+, CVC4}, the step"

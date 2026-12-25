@@ -129,8 +129,8 @@ file of its own, so it changes no answer. All checks wait in one queue, whatever
 many of them under way at once as there are solvers, since a question is asked under two seeds.
 `TIMES_OUT` names a file that keeps the seconds of each check, and `TIMES` such a file of an earlier
 run: the longest checks then start first. Neither changes any answer. A line too long for a terminal is
-printed without its middle and a run that is found has a limit of lines (`bus_print.py`); `FULL_OUT` names
-a folder that gets them whole.
+printed without its middle and a run that is found has a limit of lines (`bus_print.py`); `FULL_OUT`
+names a folder that gets them whole.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
@@ -245,7 +245,7 @@ from Z3 and is put to Z3 again with a new seed.
 Every question of checks 2 to 6, on a run or on a breakage, is also answered by each of the two
 solvers by itself, in two passes. In the first the two are asked beside each other and the first
 answer is taken, which gives a first result of the whole check early. A run is asked of Z3 under its
-seeds in the way described below for a question about a proof, and of CVC4 beside it
+seeds in the way described below for a question about a variant of the model, and of CVC4 beside it
 (`bus_race.py`): at once for a run that is looked for, which CVC4 finds by finite model finding, and
 after twenty seconds for a run that must not exist. In the second pass `bus_other.py` puts each of
 these questions to the solver whose answer was not taken, from nothing. The check passes only if
@@ -289,24 +289,30 @@ Symbols that never change and that nothing but axioms uses are left out with the
 found for every run of the copy, whatever else it holds: an order of a sort, the adjacency of epochs with the
 owner keys of an epoch, the fields of a transfer key. So nothing the solver is asked about stands unused.
 
-mypyvy does not check that the verification conditions lie in a decidable fragment. A result
-"all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under
-one seed and no answer in minutes under another, on the same property of the same step. No question
-about a proof is therefore left to one seed; the method and its sources are under "Restarts and a
-portfolio of solvers" in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step for a minute; the
-properties it has not answered by then are asked each in a solver run of its own, a few at a time, with
-the seeds 0 and 1 at once and then 2 and 3 at once, a short time each, then a longer time each, then
-with a new seed and twice the time each time, until there is an answer or Z3 has ended with
-"unknown" under eight new seeds, which leaves the question without an answer: a run that answers
-stops the run beside it. A proof completed under any seed is a proof, and the check names
-at its end the steps asked so. The proof of the model itself is thus taken from each solver apart. A
-question about a variant of the model (checks 4 to 6), whether its proof fails, is put to Z3 in the
-same way and, if Z3 has not answered in twenty seconds, to CVC4 beside it (`bus_race.py`); the first pass
-takes the first answer of either solver, a state that breaks the proof or a proof, and the check names at
-its end the variants CVC4 answered first. In check 6 the whole step is asked of Z3 first, briefly, two seeds at once; if no seed
-answers, each property is asked in a run of its own, in the way just described, since in one run over
-the whole step what the solver learns on one property can slow its search on the next. Check 6
-reports `FAIL` for no answer only if both solvers end without one.
+mypyvy does not check that the verification conditions lie in a decidable fragment. A result "all ok" is
+a proof. The time Z3 takes on one question depends on its random seed: a second under one seed and no
+answer in minutes under another, on the same property of the same step. No question about a proof is
+therefore left to one seed; the method and its sources are under "Restarts and a portfolio of solvers"
+in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step
+for a minute; the properties it has not answered by then are asked each apart, a few at a time, under
+several seeds beside each other (`bus_seeds.py`): the seeds 0 and 1 at once, and, while neither has
+answered, two more beside them each time the newest have run for ten seconds, up to eight at once, each
+for forty seconds; the next eight seeds are given twice these times, and so on. The first answer of any
+seed is taken and the other runs are stopped. This weakens nothing: the obligations are the same under
+every seed, a completed proof is a proof whatever the seed, and a run that is stopped or ends with
+"unknown" is not counted as an answer. A property is asked on until it has an answer, and the step is
+proved only when every property has one. The check names at its end the steps asked so and how many
+answers were taken from each seed; `TIMES_OUT` keeps the seed of each. The proof of the model itself is
+thus taken from each solver apart. A question about a variant of the model (checks 4 to 6), whether its
+proof fails, is put to Z3 with the seeds 0 and 1 at once and then 2 and 3 at once, a short time each,
+then a longer time each, then with a new seed and twice the time each time, until there is an answer or
+Z3 has ended with "unknown" under eight new seeds, which leaves the question without an answer; if Z3
+has not answered in twenty seconds, it is put to CVC4 beside it (`bus_race.py`). The first pass takes
+the first answer of either solver, a state that breaks the proof or a proof, and the check names at its
+end the variants CVC4 answered first. In check 6 the whole step is asked of Z3 first, briefly, two seeds
+at once; if no seed answers, each property is asked in a run of its own, in the way just described,
+since in one run over the whole step what the solver learns on one property can slow its search on the
+next. Check 6 reports `FAIL` for no answer only if both solvers end without one.
 
 mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
 property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.

@@ -176,8 +176,9 @@ impl ApplicationProtocols<'_> {
     /// would refuse an earlier transfer of the same sender that the network has delayed.
     fn forget_discarded<D: LogicalDevice>(&mut self, device: &mut D, now: u64) {
         // While events wait, a transfer can be one of an earlier session or group state, and its number
-        // that of another one.
-        if device.state().state_version > self.last_event {
+        // that of another one. The logical device hashes its key for each answer, so it is asked only if
+        // there is something to forget.
+        if next_to_forget(self.tables.transfers).is_none() || device.state().state_version > self.last_event {
             return;
         }
         while let Some(place) = next_to_forget(self.tables.transfers) {

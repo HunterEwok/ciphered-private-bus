@@ -40,6 +40,8 @@ const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 const THIRD_EPOCH: u16 = NEXT_EPOCH + 1;
 /// The position of a new device in a test.
 const NEW_DEVICE: usize = 3;
+/// The owner key updates made one after the other in a test.
+const UPDATES_IN_A_ROW: usize = 2;
 /// The display name of a new device.
 const NEW_NAME: &[u8] = b"new host";
 /// The parts a copy is given in, in bytes: of one byte, in the middle of messages, and whole.
@@ -612,6 +614,35 @@ fn a_loss_of_power_leaves_a_group_member_as_it_was_or_a_host_without_a_group_sta
     assert!(reached.iter().skip(1).all(|held| held == after), "{reached:?}");
     let failed = fail_every_record(&config, &keys, &storages[FIRST], &begin);
     assert!(failed.iter().all(|(kind, held)| held == after || *kind == RecordKind::ApprovedChange), "{failed:?}");
+}
+
+#[test]
+fn a_loss_of_power_leaves_a_host_without_a_group_state_before_an_owner_key_update_or_after_it() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let mut memory = Memory::new(&config, 0);
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new.core, &copy, keys.next(0), copy.len()).unwrap();
+    storage.store_all(&mut new);
+    // The second update leaves an epoch that began on the device.
+    for (after, epoch) in (0..UPDATES_IN_A_ROW).zip(TEST_EPOCH..) {
+        let begin = |node: &mut Node<'_>| update(node, &keys, after);
+        let reached = lose_power_at_every_record(&config, &keys, &storage, &begin);
+        let (before, last) = (&reached[0], reached.last().unwrap());
+        let next_epoch = epoch.checked_add(1).unwrap();
+        assert_eq!((before.0, before.1, before.2), (Role::HostWithoutGroupState, epoch, 0));
+        assert_eq!((last.0, last.1, last.2), (Role::HostWithoutGroupState, next_epoch, 0));
+        assert!(reached.iter().skip(1).all(|held| held == last), "{reached:?}");
+        let failed = fail_every_record(&config, &keys, &storage, &begin);
+        assert!(failed.iter().all(|(kind, held)| held == last || *kind == RecordKind::ApprovedChange), "{failed:?}");
+        let mut memory = Memory::new(&config, 0);
+        let mut node = storage.start(&mut memory, config);
+        begin(&mut node);
+        storage.store_all(&mut node);
+    }
 }
 
 #[test]

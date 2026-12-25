@@ -62,6 +62,8 @@ fn a_refusal_tells_whether_waiting_can_help() {
         Refusal::NoRoom,
         Refusal::NotReady,
         Refusal::PeerSuspended,
+        // Until a later group state no longer revokes the key (`api.md` A.4).
+        Refusal::PeerKeyRevoked,
         Refusal::LogicalDeviceBusy,
         Refusal::LogicalDevice(Status::NumberExhausted),
     ];
@@ -69,6 +71,7 @@ fn a_refusal_tells_whether_waiting_can_help() {
         Refusal::TooLong,
         Refusal::ExchangeNumbersUsed,
         Refusal::NotPermitted,
+        Refusal::PeerKeyCopied,
         Refusal::LogicalDevice(Status::GroupClosed),
     ];
     assert!(passing.into_iter().all(Refusal::may_pass));
@@ -399,6 +402,27 @@ fn the_end_of_the_transfer_of_a_response_is_a_cause() {
     }
 }
 
+/// Another device chooses the exchange identifier of its own messages.
+#[test]
+fn only_the_end_of_an_answer_is_a_cause() {
+    type Write = fn(&mut [u8], ExchangeId) -> Option<usize>;
+    let notification: Write = |buffer, exchange| message::write_notification(buffer, exchange, &[READ; 1015]);
+    let request: Write = |buffer, exchange| {
+        let header = message::RequestHeader { exchange, responder_boot_count: BOOT, max_response_length: 1 };
+        message::write_request(buffer, &header, &[READ; 1007])
+    };
+    for (protocol, write) in [(LOCK, notification), (LOCK, request), (MIXED, request)] {
+        let mut bench = bench();
+        let exchange = ask(&mut bench).unwrap();
+        assert_eq!(bench.open(FIRST, 1, 2, protocol), Handled::Taken);
+        let _ = bench.packet(FIRST, 1, 1, false, &written(|buffer| write(buffer, exchange)));
+        assert!(bench.protocols.tables.incoming.iter().any(Option::is_some));
+        let _ = bench.ended(incoming(FIRST, 1), EndReason::PeerRestarted);
+        let unknown = bench.protocols.stop_waiting(&mut bench.device, NOW, exchange).unwrap();
+        assert_eq!(unknown.cause, None, "{protocol:x}");
+    }
+}
+
 #[test]
 fn a_wipe_erases_every_message() {
     let mut bench = bench();
@@ -444,4 +468,49 @@ fn a_definition_that_breaks_the_specification_is_refused() {
         assert_eq!(refused, Err(Refusal::InvalidDefinition), "{definition:?}");
     }
     assert_eq!(bench.protocols.define_protocol(&mut bench.device, files), Ok(()));
+}
+
+/// What a definition promises to take or to answer has a place (`application-protocols.md` 3.5 and
+/// 3.6).
+#[test]
+fn a_definition_without_the_places_it_needs_is_refused() {
+    let form = |longest_request, longest_response, notifications| ProtocolDefinition {
+        number: LOCK,
+        private_name: "com.example.lock",
+        form: Form::RequestResponse(RequestResponse {
+            longest_request,
+            longest_response,
+            modes: RequestModes::All(RequestMode::Idempotent),
+            notifications,
+        }),
+    };
+    let (none, one) = (Notifications::NotTaken, Notifications::Every { longest: 1 });
+    let (requests, long_responses, notified) = (form(1, 1, none), form(0, 2, none), form(0, 0, one));
+    let asks_only = form(0, 1, none);
+    let (answers, asks) = (ProtocolDefinition::echo(true), ProtocolDefinition::echo(false));
+    let without_incoming = Limits { max_incoming_messages: 0, ..limits() };
+    let without_share = Limits { max_messages_per_sender: 0, ..limits() };
+    let without_outgoing = Limits { max_outgoing_messages: 0, ..limits() };
+    let without_length = Limits { longest_message_sent: 0, ..limits() };
+    let put_together = [requests, long_responses, notified];
+    let not_put_together = [asks_only, answers];
+    let answered = [requests, answers];
+    let not_answered = [long_responses, asks];
+    let cases = [
+        (without_incoming, &put_together[..], &not_put_together),
+        (without_share, &put_together, &not_put_together),
+        (without_outgoing, &answered, &not_answered),
+        (without_length, &answered, &not_answered),
+    ];
+    for (memory, refused, defined) in cases {
+        let mut device = Bench::new(limits()).device;
+        let mut protocols = protocols_with(memory, &device);
+        for definition in refused {
+            let result = protocols.define_protocol(&mut device, *definition);
+            assert_eq!(result, Err(Refusal::InvalidDefinition), "{memory:?} {definition:?}");
+        }
+        for definition in defined {
+            assert_eq!(protocols.define_protocol(&mut device, *definition), Ok(()), "{memory:?} {definition:?}");
+        }
+    }
 }

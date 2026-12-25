@@ -9,8 +9,8 @@
 //!
 //! - a full group state, a next owner key proof or owner key updates without a Group: a new device whose
 //!   group was not created, or whose group copy was not taken. The records are deleted;
-//! - a Group with its proof and no records of a group member or a host in that epoch: a host without a
-//!   group state;
+//! - a Group and no records of a group member or a host in that epoch, with the proof of that Group or of
+//!   the one that an approved owner key update leads on to: a host without a group state;
 //! - an approved change that leads on from what the core holds: the core gives the application the group
 //!   copy again and takes the change;
 //! - an approved change that the core holds already: the records left of the state before are deleted;
@@ -26,7 +26,7 @@ use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{Rule, StopReason};
 use super::store::RecordPlace;
-use super::{Core, DeviceKey, Phase, TakenGroup};
+use super::{Core, DeviceKey, Phase};
 use crate::codec::{CipherSuite, Group};
 use crate::status::Status;
 
@@ -96,6 +96,17 @@ impl Core<'_> {
     fn has_given_proof(&self) -> Result<bool, Failure> {
         let group = self.given_group()?;
         Ok(self.given_proof()?.is_some_and(|(proven, _)| proven == group))
+    }
+
+    /// Whether the proof given back is of the Group given back, or of the one that an owner key update on the way
+    /// from it reaches: the proof is written before that Group.
+    fn has_given_proof_or_next(&self) -> Result<bool, Failure> {
+        if self.has_given_proof()? {
+            return Ok(true);
+        }
+        let Some(ApprovedChange::OwnerKeyUpdate(update)) = self.given_change()? else { return Ok(false) };
+        let reaches = |(proven, _)| proven == update.proof.group;
+        Ok(update.update.group == self.given_group()? && self.given_proof()?.is_some_and(reaches))
     }
 
     /// The message of the full group state given back and its Group.
@@ -169,14 +180,15 @@ impl Core<'_> {
             }
             _ => {}
         }
-        Ok(if !has_member && !hosts && self.has_given_proof()? { GivenRole::WithoutState } else { GivenRole::Other })
+        let is_without_state = !has_member && !hosts && self.has_given_proof_or_next()?;
+        Ok(if is_without_state { GivenRole::WithoutState } else { GivenRole::Other })
     }
 
     /// Whether the records given back are those of a host without a group state, which are not taken yet.
     pub(super) fn is_given_without_state(&self) -> bool {
         self.phase == Phase::Loading
             && self.loading.is_none()
-            && self.group_taken == TakenGroup::NotYet
+            && !self.group_taken.taken
             && self.given_role().is_ok_and(|role| role == GivenRole::WithoutState)
     }
 
@@ -186,13 +198,12 @@ impl Core<'_> {
     /// Takes the records given back if they make the device a host without a group state, which has no
     /// session to take them with, or a new device with records to delete.
     pub(super) fn take_records_without_state(&mut self) -> Result<(), Failure> {
-        let waits = self.phase == Phase::Loading && self.loading.is_none() && self.group_taken == TakenGroup::NotYet;
+        let waits = self.phase == Phase::Loading && self.loading.is_none() && !self.group_taken.taken;
         let Some(key) = self.device_key.filter(|_| waits && self.removed_by.is_none()) else { return Ok(()) };
         if !matches!(self.given_role()?, GivenRole::WithoutState | GivenRole::NewDevice) {
             return Ok(());
         }
-        let taken = self.take_group_records(key)?;
-        self.group_taken = TakenGroup::Taken(taken);
+        self.take_given_group(key)?;
         if self.shown_group_state.is_some() {
             self.shown_record = RecordPlace::Held;
         }
@@ -244,7 +255,7 @@ impl Core<'_> {
             return Err(refused_set(Rule::CipherSuite, here!()));
         }
         let epoch = group.epoch;
-        if !self.has_given_proof()? {
+        if !self.has_given_proof_or_next()? {
             return Err(refused_set(Rule::NextOwnerKey, here!()));
         }
         self.take_kept_epochs(suite, epoch, None)?;

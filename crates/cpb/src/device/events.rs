@@ -129,7 +129,8 @@ pub enum Event {
     /// 9.6).
     Ready,
     /// `CPB_EVENT_GROUP_STATE_ACCEPTED`: the core took a later group state (format 7.4, 9.7), with
-    /// the display names of that group state ([`super::Core::event_bytes`]).
+    /// the display names and the application data hash of that group state
+    /// ([`super::Core::event_bytes`]).
     GroupStateAccepted {
         /// The epoch.
         epoch: u16,
@@ -141,10 +142,12 @@ pub enum Event {
         own_name: PayloadPlace,
         /// The group's display name in that group state; empty if the core holds none.
         group_name: PayloadPlace,
+        /// The application data hash of that group state; empty if the core holds none.
+        application_data_hash: PayloadPlace,
     },
     /// `CPB_EVENT_EPOCH_CHANGED`: the core moved to the next epoch by an owner key update taken on its
-    /// own and keeps the group state of the epoch before (format 6.5), with its display names
-    /// ([`super::Core::event_bytes`]).
+    /// own and keeps the group state of the epoch before (format 6.5), with its display names and
+    /// its application data hash ([`super::Core::event_bytes`]).
     EpochChanged {
         /// The epoch it holds now.
         epoch: u16,
@@ -156,6 +159,8 @@ pub enum Event {
         own_name: PayloadPlace,
         /// The group's display name in that group state; empty if the core holds none.
         group_name: PayloadPlace,
+        /// The application data hash of that group state; empty if the core holds none.
+        application_data_hash: PayloadPlace,
     },
     /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its line packet and
     /// matches the hash in its line (format 9.13).

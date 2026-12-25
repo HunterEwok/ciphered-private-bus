@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Publishes the packages of a release on crates.io once the maintainer has published the release itself.
+# There is no stored key: crates.io gives this workflow one for some minutes (Trusted Publishing), and only in
+# the environment crates-io, where the maintainer approves the run (docs/releases.md).
+#
+# A run by hand is a rehearsal: it packs and builds the packages and sends nothing.
+
+name: publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: check of the packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      packages: ${{ steps.unpublished.outputs.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the tag, Cargo.toml and the changelog
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: python3 .github/scripts/release_notes.py "$RUNNER_TEMP/release-notes.md" --tag "$TAG"
+      # The attestation is made only after every check of release.yml has passed.
+      - name: Check that release.yml built the files of the release from this tag
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/files"
+          for file in "$RUNNER_TEMP"/files/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/tags/$TAG" --deny-self-hosted-runners
+          done
+          cd "$RUNNER_TEMP/files"
+          sha256sum --check SHA256SUMS
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Check the names and the files of the packages
+        run: python3 .github/scripts/check_packages.py
+      - name: Pack every package and build it from the packages
+        run: cargo publish --workspace --dry-run --locked
+      - name: Find the packages that crates.io does not have in this version
+        id: unpublished
+        run: python3 .github/scripts/find_unpublished.py >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: publication on crates.io
+    needs: check
+    if: github.event_name == 'release' && needs.check.outputs.packages != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Get a key for a short time from crates.io
+        id: key
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # The packages are built from their sources in the job above, without the key; no code of a dependency
+      # runs here.
+      - name: Send the packages, a dependency before the package that needs it
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.key.outputs.token }}
+          PACKAGES: ${{ needs.check.outputs.packages }}
+        run: |
+          read -r -a packages <<< "$PACKAGES"
+          cargo publish --locked --no-verify "${packages[@]}"

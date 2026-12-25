@@ -14,7 +14,7 @@
 use cpb::device::log::MAX_HASH_LENGTH;
 use cpb::device::transmit::MAX_TRANSPORT_ADDRESS_LENGTH;
 
-use crate::core_api::{KeyReferenceFields, LentBytes, TransportAddressFields};
+use crate::core_api::{ApplicationDataHashFields, KeyReferenceFields, LentBytes, TransportAddressFields};
 
 /// A type with no padding: written whole, each byte it covers is a byte of its value.
 pub(crate) trait NoPadding: Copy {}
@@ -29,11 +29,13 @@ impl NoPadding for usize {}
 impl<T> NoPadding for *const T {}
 impl NoPadding for LentBytes {}
 impl NoPadding for KeyReferenceFields {}
+impl NoPadding for ApplicationDataHashFields {}
 impl NoPadding for TransportAddressFields {}
 
 // The structures above are their fields and nothing more.
 const _: () = assert!(size_of::<LentBytes>() == size_of::<*const u8>() + size_of::<usize>());
 const _: () = assert!(size_of::<KeyReferenceFields>() == size_of::<u8>() + MAX_HASH_LENGTH);
+const _: () = assert!(size_of::<ApplicationDataHashFields>() == size_of::<u8>() + MAX_HASH_LENGTH);
 const _: () = assert!(size_of::<TransportAddressFields>() == size_of::<u8>() + MAX_TRANSPORT_ADDRESS_LENGTH);
 
 /// The bytes the library lends, null when there are none.

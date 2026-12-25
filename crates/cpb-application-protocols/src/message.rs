@@ -165,6 +165,25 @@ pub(crate) enum FirstPacket<'a> {
     Notification { exchange: ExchangeId, body: &'a [u8] },
 }
 
+impl FirstPacket<'_> {
+    /// The exchange that the message names.
+    pub(crate) const fn exchange(self) -> ExchangeId {
+        match self {
+            Self::Request { header, .. } => header.exchange,
+            Self::ShortRequest { exchange }
+            | Self::Response { exchange, .. }
+            | Self::Error { exchange, .. }
+            | Self::ShortError { exchange }
+            | Self::Notification { exchange, .. } => exchange,
+        }
+    }
+
+    /// The message is a response or an error.
+    pub(crate) const fn is_answer(self) -> bool {
+        matches!(self, Self::Response { .. } | Self::Error { .. } | Self::ShortError { .. })
+    }
+}
+
 /// Reads fields in network byte order. A read either takes the bytes asked for or gives `None`:
 /// nothing is read past the end, whatever length a message states (`application-protocols.md` 9.5).
 #[derive(Clone, Copy, Debug)]

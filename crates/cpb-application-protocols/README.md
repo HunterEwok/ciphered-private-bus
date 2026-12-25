@@ -21,11 +21,16 @@ before it starts the first session of the core, and defines the protocols the de
 From then on it
 
 1. passes each event it polls from the core to `handle_event`, which tells whether the event is for
-   the application itself;
+   the application itself. The core lends the bytes of an event, such as the payload of a data packet,
+   until its next call, and `handle_event` calls it: an application that needs these bytes copies them
+   before it calls `handle_event`;
 2. polls what happened with `poll_event`: a request to execute, a notification, the outcome of an
    exchange;
 3. polls what was discarded or refused, with the reason, with `poll_log`;
-4. polls what the core has to send, as after every call of the core.
+4. polls what the core has to send, as after every call of the core;
+5. calls `advance` once the core has given everything it had to send. The core then has room for the
+   packets of a long message that did not fit before, and no event says so. If `advance` gave it more,
+   the application goes on with step 4.
 
 The crate sets no time to wait and sends no copy of a message by itself. The application calls
 `repeat_request` when it thinks that a message was lost, and `stop_waiting` when it no longer waits.
@@ -46,7 +51,8 @@ The answer about a message that the crate discarded, such as a copy of a notific
 is `unknown`.
 
 The text that goes with an error to the other device names the reason only in the diagnostics mode
-`Debug`. In the mode `Release` the reason stays in the log of the device that has it.
+`Debug`. In the mode `Release` the reason stays in the log of the device that has it. An error that is
+kept for another copy of its request loses the reason when the mode becomes `Release`.
 
 ## What the crate leaves to the application
 
@@ -57,7 +63,12 @@ The text that goes with an error to the other device names the reason only in th
   used and which requests were executed in a session that began before it was made. Until the next
   session it sends no request or notification and discards requests of the mode at most once.
 - **A request that must outlive a restart.** The application stores the bytes of `request_message`
-  before it lets the device lose power, and goes on with `resume_request`.
+  before it lets the device lose power, and goes on with `resume_request`. Its exchange identifier is
+  of an earlier session, so this is possible also in a session that began before the crate was made.
+- **Packets it gives up itself.** The crate counts which packets of a transfer can still come as the
+  core does, with the same receive window. It does not see a call of `forget_packets` of the core. An
+  application that makes one calls `discard_transfer` as well if it wants no more of the transfer;
+  otherwise a question about the transfer can be answered `incomplete` although it is over.
 
 ## Where the crate does not follow a recommendation
 
@@ -80,8 +91,9 @@ answer can also mean that there is no permission.
 ## What a receiver remembers
 
 What the crate remembers of requests and notifications lies in the memory given to it and is lost
-with it. When there is no room for one more record, the earliest record of the same sender goes, and
-from then on everything of that sender up to its exchange number counts as taken before:
+with it. When there is no room for one more record, the earliest record of the sender that has the most
+of them goes, of the sender of the new message if no other has more. From then on everything of the
+sender whose record went, up to its exchange number, counts as taken before:
 
 - a request of the mode at most once is answered with the error `outcome_unknown`, never executed;
 - a notification of a protocol that takes each one once is discarded, also when it arrives for the

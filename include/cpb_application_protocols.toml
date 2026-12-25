@@ -61,7 +61,7 @@ description = "Major version of this interface. A change of the major version ma
 name = "CPB_PROTOCOLS_API_VERSION_MINOR"
 group = "common"
 value = 1
-description = "Minor version of this interface. A later minor version only adds functions, enumeration values and structure fields at the end."
+description = "Minor version of this interface. From major version 1 on, a later minor version only adds functions, enumeration values and structure fields at the end."
 
 [[constant]]
 name = "CPB_PROTOCOLS_API_VERSION_PATCH"
@@ -383,6 +383,7 @@ fields = [
   { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_protocols_config), set by the caller." },
   { name = "limits", type = "cpb_protocols_limits", description = "How much the protocols hold." },
   { name = "max_open_transfers", type = "uint32_t", description = "The max_open_transfers of the limits of the core." },
+  { name = "receive_window", type = "uint32_t", description = "The receive_window of the limits of the core. With another value the library is wrong about which packets of a transfer can still come." },
 ]
 
 [[struct]]

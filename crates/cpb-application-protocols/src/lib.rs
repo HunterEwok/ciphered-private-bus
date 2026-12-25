@@ -17,9 +17,13 @@
 //!    define each protocol with [`ApplicationProtocols::define_protocol`].
 //! 2. After every call that gives the core input, poll its events until there are none, and pass each
 //!    to [`ApplicationProtocols::handle_event`]. An event that comes back as
-//!    [`Handled::ForApplication`] is one the application deals with itself.
+//!    [`Handled::ForApplication`] is one the application deals with itself. The bytes that an event
+//!    lends are copied first: the core lends them until its next call, and `handle_event` calls it.
 //! 3. Poll [`ApplicationProtocols::poll_event`] and [`ApplicationProtocols::poll_log`] until they are
 //!    empty, and then what the core has to send.
+//! 4. Call [`ApplicationProtocols::advance`] once the core has given everything it had to send, and go on
+//!    with step 3 while that gives it more: no event says that the core has room again for the rest of
+//!    a message.
 //!
 //! The crate sets no time to wait and sends no copy by itself: the application decides when to call
 //! [`ApplicationProtocols::repeat_request`] and [`ApplicationProtocols::stop_waiting`].
@@ -44,6 +48,7 @@ mod responder;
 mod sending;
 mod slots;
 mod transfers;
+mod window;
 
 #[cfg(test)]
 mod unit_any_input;
@@ -53,6 +58,8 @@ mod unit_description;
 mod unit_echo;
 #[cfg(test)]
 mod unit_exchange;
+#[cfg(test)]
+mod unit_forgetting;
 #[cfg(test)]
 mod unit_logical_device;
 #[cfg(test)]
@@ -69,6 +76,8 @@ mod unit_scripted;
 mod unit_setup;
 #[cfg(test)]
 mod unit_support;
+#[cfg(test)]
+mod unit_window;
 
 use cpb::device::log::KeyReference;
 use cpb::device::names::DiagnosticsMode;
@@ -136,6 +145,8 @@ struct MessageLengths {
 #[derive(Debug)]
 pub struct ApplicationProtocols<'m> {
     limits: Limits,
+    /// The packet numbers per transfer that the logical device remembers.
+    receive_window: u32,
     lengths: MessageLengths,
     tables: Tables<'m>,
     log: LogQueue,
@@ -154,6 +165,8 @@ pub struct ApplicationProtocols<'m> {
     lent: Option<Lent>,
     /// The transfers of this session and group state that carry messages.
     own_transfers: OwnTransfers,
+    /// The number of the last event of the logical device that was handled.
+    last_event: u64,
 }
 
 impl<'m> ApplicationProtocols<'m> {
@@ -167,7 +180,7 @@ impl<'m> ApplicationProtocols<'m> {
     ///
     /// [`Refusal::NoRoom`] if a table has fewer entries than [`Limits::plan`] says.
     pub fn new<D: LogicalDevice>(limits: Limits, tables: Tables<'m>, device: &D) -> Result<Self, Refusal> {
-        let plan = limits.plan(device.max_open_transfers()).ok_or(Refusal::NoRoom)?;
+        let plan = limits.plan(device.max_open_transfers(), device.receive_window()).ok_or(Refusal::NoRoom)?;
         if !tables.hold(&plan) {
             return Err(Refusal::NoRoom);
         }
@@ -175,6 +188,7 @@ impl<'m> ApplicationProtocols<'m> {
         let state = device.state();
         let mut protocols = Self {
             limits,
+            receive_window: device.receive_window(),
             lengths: MessageLengths {
                 request: length(limits.longest_request_sent)?,
                 outgoing: length(limits.longest_message_sent)?,
@@ -190,6 +204,7 @@ impl<'m> ApplicationProtocols<'m> {
             last_exchange: None,
             lent: None,
             own_transfers: OwnTransfers::default(),
+            last_event: 0,
         };
         protocols.tables.erase();
         protocols.tables.protocols.fill(None);
@@ -198,14 +213,16 @@ impl<'m> ApplicationProtocols<'m> {
     }
 
     /// Defines a protocol, or defines it anew, and sets its receive limit in the logical device.
-    /// Messages of a protocol that is not defined are not answered.
+    /// Messages of a protocol that is not defined are not answered. While an exchange of the protocol
+    /// is open, the receive limit is no smaller than the longest response its request asks for.
     ///
     /// # Errors
     ///
-    /// [`Refusal::InvalidDefinition`] for a definition that breaks the specification or whose messages
-    /// are longer than [`Limits::longest_message_taken`]; [`Refusal::NoRoom`] for one protocol too
-    /// many; the refusal of the logical device, which holds receive limits for
-    /// [`cpb::device::transfers::RECEIVE_LIMIT_ENTRIES`] protocols.
+    /// [`Refusal::InvalidDefinition`] for a definition that breaks the specification, whose messages
+    /// are longer than [`Limits::longest_message_taken`], or whose messages or answers have no place
+    /// under these [`Limits`]; [`Refusal::NoRoom`] for one protocol too many; the refusal of the logical
+    /// device, which holds receive limits for [`cpb::device::transfers::RECEIVE_LIMIT_ENTRIES`]
+    /// protocols and refuses one more with [`Status::Capacity`].
     pub fn define_protocol<D: LogicalDevice>(
         &mut self,
         device: &mut D,
@@ -220,7 +237,17 @@ impl<'m> ApplicationProtocols<'m> {
             .iter()
             .position(|entry| entry.as_ref().is_some_and(|entry| entry.number == definition.number));
         let place = held.or_else(|| limits::free_place(self.tables.protocols)).ok_or(Refusal::NoRoom)?;
-        device.set_receive_limit(definition.number, definition.receive_limit()).map_err(Refusal::of_status)?;
+        // Every copy of a request says how long a response this device takes.
+        let promised = self
+            .tables
+            .exchanges
+            .iter()
+            .flatten()
+            .filter(|exchange| exchange.protocol == definition.number && exchange.outcome.is_none())
+            .map(|exchange| exchange.max_response_length);
+        let receive_limit = promised.fold(definition.receive_limit(), u32::max);
+        // No refusal of a limit passes by itself, not even that for want of room.
+        device.set_receive_limit(definition.number, receive_limit).map_err(Refusal::LogicalDevice)?;
         if let Some(entry) = self.tables.protocols.get_mut(place) {
             *entry = Some(definition);
         }
@@ -260,9 +287,27 @@ impl<'m> ApplicationProtocols<'m> {
 
     /// Chooses whether the errors this device sends carry the cause as their diagnostic: in debug mode
     /// they do, in release mode the diagnostic is empty (`application-protocols.md` 3.9). At first the
-    /// mode follows the build. The log has the cause in both modes.
-    pub const fn set_diagnostics_mode(&mut self, mode: DiagnosticsMode) {
+    /// mode follows the build. The log has the cause in both modes. An error that is kept for another
+    /// copy of its request loses its diagnostic with the change to release mode.
+    pub fn set_diagnostics_mode(&mut self, mode: DiagnosticsMode) {
         self.diagnostics = mode;
+        if self.effective_diagnostics() == DiagnosticsMode::Release {
+            for slot in 0..self.tables.outgoing.len() {
+                self.drop_diagnostic(slot);
+            }
+        }
+    }
+
+    /// Takes the diagnostic out of the outgoing message `slot`, if it is an error.
+    fn drop_diagnostic(&mut self, slot: usize) {
+        let Some(Some(Outgoing { length, exchange, .. })) = self.tables.outgoing.get(slot) else { return };
+        let (length, exchange) = (*length, *exchange);
+        let Some(bytes) = self.outgoing_bytes_mut(slot).get_mut(..length) else { return };
+        let Some(message::FirstPacket::Error { code, .. }) = message::read_first_packet(bytes) else { return };
+        cpb::device::erase(bytes);
+        if let Some(length) = message::write_error(bytes, exchange, code, "") {
+            self.set_outgoing_length(slot, length);
+        }
     }
 
     /// The next log record, the oldest first.

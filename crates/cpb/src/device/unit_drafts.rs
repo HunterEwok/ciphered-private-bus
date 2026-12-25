@@ -77,6 +77,7 @@ fn a_draft_begins_as_the_group_state_hosted() {
         assert_eq!((state.group_state_number, state.host, state.line_count), (LATER, HOST_LINE, LINES));
         assert_eq!(state.group, group.group());
         assert_eq!(state.max_session_lifetime, TEST_SESSION_LIFETIME);
+        assert_eq!(state.application_data_hash, group.application_data_hash);
         assert_eq!(lines_of(full), test_lines(&group));
         let name = full.display_names.group_name;
         assert_eq!(
@@ -201,11 +202,12 @@ fn only_the_host_drafts_and_every_other_call_needs_a_draft() {
             core.draft_set_permissions(0, 1, 1, true),
             core.draft_set_session_lifetime(NEW_LIFETIME),
             core.draft_set_group_name(NEW_GROUP_NAME),
+            core.draft_set_application_data_hash(&vec![0; first_suite().lengths().hash]),
             core.approve_draft(START),
         ]
     };
-    assert_eq!(calls(&mut nodes[HOST].core), [Err(Status::WrongState); 7]);
-    assert_eq!(calls(&mut nodes[FIRST].core), [Err(Status::NotHost); 7]);
+    assert_eq!(calls(&mut nodes[HOST].core), [Err(Status::WrongState); 8]);
+    assert_eq!(calls(&mut nodes[FIRST].core), [Err(Status::NotHost); 8]);
     assert_eq!(nodes[FIRST].core.draft_begin(), Err(Status::NotHost));
     nodes[HOST].core.draft_begin().unwrap();
     // The host has a line, and the core holds no admission request.
@@ -214,7 +216,7 @@ fn only_the_host_drafts_and_every_other_call_needs_a_draft() {
     // A start of the device loses the draft.
     let mut memory = Memory::new(&config, 0);
     let mut started = storages[HOST].start(&mut memory, config);
-    assert_eq!(calls(&mut started.core), [Err(Status::WrongState); 7]);
+    assert_eq!(calls(&mut started.core), [Err(Status::WrongState); 8]);
     // A device outside any group, and one that is stopped for good.
     let mut memory = Memory::new(&config, 0);
     let (mut outside, _) = new_device(&mut memory, config, 0);

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# What gains nothing from every pull request, once a night on main: the fuzz targets of tools/fuzz, which
-# find more the longer they run, and the lines of the core that the conformance suite reaches.
+# What gains nothing from every pull request, once a night on main: the fuzz targets of tools/fuzz and
+# the fuzzers of the conformance suite, which find more the longer they run, and the lines of the core that
+# the suite reaches.
 
 name: nightly
 
@@ -74,6 +75,39 @@ jobs:
           name: fuzz-findings
           path: ${{ runner.temp }}/fuzz/findings
           if-no-files-found: ignore
+
+  suite-fuzzers:
+    name: fuzzers of the conformance suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SECONDS_OF_FUZZING: 1800
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install the libraries of the captured devices, each pinned by hash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/crypto"
+          "$RUNNER_TEMP/crypto/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r tools/requirements.txt
+      - name: Build the library of the core and of the application protocols as it is released
+        env:
+          CPB_CONFORMANCE_SUITE: application-protocols
+          CPB_REPOSITORY: ${{ github.workspace }}
+        run: sh tools/build_core_library.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/library"
+      # The number of the run is the seed, so each night has inputs of its own, and a run started again has
+      # the same ones. The tests are optimised: some fuzzers spend most of their time outside the library.
+      - name: Run every fuzzer of the suite
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
+          CPB_LIBRARY_DIR: ${{ runner.temp }}/library
+          CPB_PYTHON: ${{ runner.temp }}/crypto/bin/python
+        run: >-
+          python3 tools/run_suite_fuzzers.py "$SECONDS_OF_FUZZING" "$GITHUB_RUN_ID"
+          --summary "$GITHUB_STEP_SUMMARY"
 
   suite-coverage:
     name: coverage by the conformance suite

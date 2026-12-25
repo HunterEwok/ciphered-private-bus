@@ -158,9 +158,9 @@ const MGM_FAILED_PACKETS: u64 = 1 << 21;
 const GCM_SEALED_BLOCKS: u64 = (1 << 36) - 1;
 /// `2^42`, Nseal of the suite with Kuznyechik-MGM (format 9.2).
 const MGM_SEALED_BLOCKS: u64 = 1 << 42;
-/// P = 1 889 921: the blocks of associated data and plaintext of the longest packet of the suite
+/// P = 1 889 923: the blocks of associated data and plaintext of the longest packet of the suite
 /// with Kuznyechik-MGM, a group state update packet (format 9.2, 9.10).
-pub const MGM_LONGEST_PACKET_BLOCKS: u64 = 1_889_921;
+pub const MGM_LONGEST_PACKET_BLOCKS: u64 = 1_889_923;
 
 const LENGTHS_0001: SuiteLengths = SuiteLengths {
     suite: CipherSuite::P256ChaCha20Poly1305Sha256,

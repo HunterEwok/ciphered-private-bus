@@ -5,6 +5,7 @@
 
 use super::*;
 use cpb::codec::REGISTERED_SUITES;
+use cpb::device::bootstrap_codes::CodeCloseReason;
 
 const HEADER: &str = include_str!("../../../include/cpb.h");
 const DESCRIPTION: &str = include_str!("../../../docs/spec/api.toml");
@@ -226,6 +227,21 @@ fn cipher_suite_values_are_those_of_the_header() {
     ];
     for (suite, name) in REGISTERED_SUITES.into_iter().zip(names) {
         assert_eq!(u32::from(suite.value()), enumerated(name));
+    }
+}
+
+#[test]
+fn reasons_why_a_code_closed_are_those_of_the_header() {
+    let names = [
+        "CPB_CODE_USED",
+        "CPB_CODE_TIME_PASSED",
+        "CPB_CODE_FAILED_CHECKS",
+        "CPB_CODE_REVOKED",
+        "CPB_CODE_OWNER_KEY_UPDATED",
+    ];
+    assert_eq!(names.len(), CodeCloseReason::ALL.len());
+    for (reason, name) in CodeCloseReason::ALL.into_iter().zip(names) {
+        assert_eq!(reason.value(), enumerated(name), "{name}");
     }
 }
 

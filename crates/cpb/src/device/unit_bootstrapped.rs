@@ -62,6 +62,8 @@ fn a_bootstrapped_device_goes_on_after_a_restart() {
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     let state = nodes[NEW].core.state();
     assert_eq!((state.role, state.group_state_number, state.ready), (Role::NewDevice, SHOWN, false));
+    let hosted = nodes[HOST].core.state().application_data_hash;
+    assert_eq!((state.application_data_hash, hosted.as_bytes().is_empty()), (hosted, false));
     // It is no new device any more, for a code and for the host.
     assert_eq!(nodes[NEW].core.device_code_length().map(|length| length > 0), Some(true));
     assert_eq!(nodes[NEW].core.start_bootstrapping(START, &[], PROPOSED_NAME), Err(Status::WrongState));

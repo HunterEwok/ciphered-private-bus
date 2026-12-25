@@ -52,7 +52,7 @@ const BLOCK_LENGTH: usize = 16;
 /// (format 9.10: 2 + ceil((length of sealed - Nt) / 16)).
 const WEIGHT_BEYOND_PLAINTEXT: usize = 2;
 /// The weight of the longest packet in suite 0x0005, P (format 9.2).
-const LONGEST_PACKET_WEIGHT: usize = 1_889_921;
+const LONGEST_PACKET_WEIGHT: usize = 1_889_923;
 /// The shortest plaintext of a packet: one byte (format 9.1).
 const SHORTEST_PLAINTEXT: usize = 1;
 /// The bytes of a part of a packet given in parts.
@@ -295,7 +295,7 @@ fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
             TEST,
             &["F-028", "F-029"],
             "format 9.2, 9.10",
-            "two failed packets of weight P = 1 889 921 are discarded naming CPB_CHECK_PACKET_KEY and leave the key; \
+            "two failed packets of weight P = 1 889 923 are discarded naming CPB_CHECK_PACKET_KEY and leave the key; \
              three heavier ones, the first by one byte, are discarded naming CPB_CHECK_MALFORMED in suite 0x0005 (before any key is looked \
              up) and CPB_CHECK_PACKET_KEY in the other suites; the member's next transfer is taken",
         );
@@ -612,7 +612,7 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
     let expected = format!(
         "the receiver discards 2^21 - 1 failed packets under one key naming CPB_CHECK_PACKET_KEY, the first \
          with a plaintext of {first_plaintext} bytes and the others of one, the later half of them with sequence numbers from 2^42 \
-         on; three packets heavier than P = 1 889 921 blocks, the \
+         on; three packets heavier than P = 1 889 923 blocks, the \
          first by one byte, naming {}; and three whose sealed part is a tag or less naming CPB_CHECK_MALFORMED; it \
          does nothing more and drops no key",
         named.join(" or ")
@@ -799,7 +799,7 @@ fn a_new_device_discards_a_packet_longer_than_it_takes() -> Result<(), Failure> 
             TEST,
             &["F-028"],
             "format 9.2, 9.9, 9.10",
-            "a new device discards failed packets of 64 KiB and of weight P = 1 889 921 naming CPB_CHECK_PACKET_KEY \
+            "a new device discards failed packets of 64 KiB and of weight P = 1 889 923 naming CPB_CHECK_PACKET_KEY \
              or CPB_CHECK_CAPACITY, and in suite 0x0005 one heavier than P by a byte naming CPB_CHECK_MALFORMED or \
              CPB_CHECK_CAPACITY; it does nothing more and drops no key",
         );
@@ -839,7 +839,7 @@ fn a_new_device_bootstraps_after_a_long_packet_it_discarded() -> Result<(), Fail
                 TEST,
                 &["T-051"],
                 "format 9.9, C.3; api.md 2.6",
-                "a new device that discarded a packet of 64 KiB, or of weight P = 1 889 921, takes the bootstrap \
+                "a new device that discarded a packet of 64 KiB, or of weight P = 1 889 923, takes the bootstrap \
                  packet of the host that comes next and reports CPB_EVENT_BOOTSTRAPPED",
             );
             let observed = format!(

@@ -44,7 +44,7 @@ use super::receive::{Discard, LineFacts, Refusal};
 use super::session::{Announcing, held_group};
 use super::store::{RecordPlace, StoreContent};
 use super::transmit::TransportAddress;
-use super::{Core, Phase, TakenGroup};
+use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, BootstrapAckPacketContent, BootstrapHostAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH,
     CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, OWN_MINOR_VERSION,
@@ -166,17 +166,9 @@ impl Core<'_> {
         if self.removed_by.is_some() {
             return Err(refuse(Status::WrongState, here!()));
         }
-        let holds_group = match (self.phase, self.group_taken) {
-            (Phase::Loading, TakenGroup::NotYet) => {
-                let taken = self.take_group_records(key)?;
-                self.group_taken = TakenGroup::Taken(taken);
-                taken.is_some()
-            }
-            (Phase::Loading, TakenGroup::Taken(taken)) => taken.is_some(),
-            _ => self.group.is_some(),
-        };
+        let group = if self.phase == Phase::Loading { self.take_given_group(key)? } else { self.group };
         // A host without a group state holds the Group it continues (format 11.2, 11.6).
-        if holds_group || self.management.without_state.is_some() {
+        if group.is_some() || self.management.without_state.is_some() {
             return Err(refuse(Status::WrongState, here!()));
         }
         let device = self.device_reference().ok_or_else(|| internal(here!()))?;

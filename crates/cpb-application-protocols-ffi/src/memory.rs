@@ -14,7 +14,7 @@ use cpb::status::Status;
 use cpb_application_protocols::{ApplicationProtocols, Limits, Plan, Tables};
 use cpb_ffi::core_api::{CoreHandle, KeyReferenceFields, MEMORY_ALIGNMENT};
 
-use crate::core_device::CoreDevice;
+use crate::core_device::{CoreDevice, CoreLimits};
 use crate::status::{Failure, ProtocolsStatus};
 use crate::structures::{ConfigFields, NoPadding};
 
@@ -37,7 +37,7 @@ pub struct ProtocolsHandle {
 struct ProtocolsObject {
     mark: u32,
     memory_length: usize,
-    max_open_transfers: u32,
+    core_limits: CoreLimits,
     /// The status with which the core refused last.
     core_status: Option<Status>,
     protocols: ApplicationProtocols<'static>,
@@ -81,6 +81,7 @@ struct Layout {
     requests: TablePlace,
     outgoing_messages: TablePlace,
     incoming_messages: TablePlace,
+    windows: TablePlace,
     size: usize,
 }
 
@@ -101,6 +102,7 @@ impl Layout {
             requests: writer.table::<u8>(plan.request_bytes)?,
             outgoing_messages: writer.table::<u8>(plan.outgoing_bytes)?,
             incoming_messages: writer.table::<u8>(plan.incoming_bytes)?,
+            windows: writer.table::<u8>(plan.window_bytes)?,
             size: writer.end,
         })
     }
@@ -109,7 +111,7 @@ impl Layout {
 /// The configuration of the caller, checked.
 pub(crate) struct Config {
     limits: Limits,
-    max_open_transfers: u32,
+    core_limits: CoreLimits,
     layout: Layout,
 }
 
@@ -144,9 +146,11 @@ impl Config {
             max_exceptions: count(fields.max_exceptions)?,
             max_log_records: count(fields.max_log_records)?,
         };
-        let plan = limits.plan(given.max_open_transfers).ok_or(too_large)?;
+        let plan = limits.plan(given.max_open_transfers, given.receive_window).ok_or(too_large)?;
         let layout = Layout::new(&plan).ok_or(too_large)?;
-        Ok(Self { limits, max_open_transfers: given.max_open_transfers, layout })
+        let core_limits =
+            CoreLimits { max_open_transfers: given.max_open_transfers, receive_window: given.receive_window };
+        Ok(Self { limits, core_limits, layout })
     }
 
     /// The bytes the protocols need.
@@ -204,7 +208,7 @@ pub(crate) unsafe fn make(
     // every entry divides; the layout puts each table behind the object, apart from the others and
     // within `memory_size`. The caller keeps the rest of the contract of `# Safety`.
     unsafe {
-        let device = CoreDevice::new(core, config.max_open_transfers)?;
+        let device = CoreDevice::new(core, config.core_limits)?;
         let tables = Tables {
             exchanges: place_table(memory, layout.exchanges),
             outgoing: place_table(memory, layout.outgoing),
@@ -218,11 +222,12 @@ pub(crate) unsafe fn make(
             requests: place_table(memory, layout.requests),
             outgoing_messages: place_table(memory, layout.outgoing_messages),
             incoming_messages: place_table(memory, layout.incoming_messages),
+            windows: place_table(memory, layout.windows),
         };
         memory.cast::<ProtocolsObject>().write(ProtocolsObject {
             mark: LIVE_MARK,
             memory_length: memory_size,
-            max_open_transfers: config.max_open_transfers,
+            core_limits: config.core_limits,
             core_status: None,
             protocols: ApplicationProtocols::new(config.limits, tables, &device)?,
         });
@@ -300,7 +305,7 @@ pub(crate) unsafe fn with_core(
     let result = unsafe {
         live_object(handle).and_then(|object| {
             let object = &mut *object;
-            let result = CoreDevice::new(core, object.max_open_transfers)
+            let result = CoreDevice::new(core, object.core_limits)
                 .and_then(|mut device| work(&mut object.protocols, &mut device));
             if let Some(status) = result.err().and_then(Failure::core_status) {
                 object.core_status = Some(status);

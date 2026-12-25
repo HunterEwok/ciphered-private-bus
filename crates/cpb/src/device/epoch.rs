@@ -276,10 +276,17 @@ impl Core<'_> {
 
     /// Reports the move into `epoch`, with the group state of `group_state_number` still held.
     fn report_epoch(&mut self, epoch: u16, group_state_number: u32) -> Result<(), Failure> {
-        let [own_name, group_name] = self.lay_held_names()?;
+        let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
         // A group state may have to name the device yet (goal 2).
         let role = if self.is_bootstrapped() { Role::NewDevice } else { Role::Member };
-        self.report(Event::EpochChanged { epoch, group_state_number, role, own_name, group_name })
+        self.report(Event::EpochChanged {
+            epoch,
+            group_state_number,
+            role,
+            own_name,
+            group_name,
+            application_data_hash,
+        })
     }
 
     /// Reports each epoch a group copy leads through before the last one, as the table of events has room:

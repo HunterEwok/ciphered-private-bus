@@ -141,6 +141,7 @@ impl Core<'_> {
             line_count: state.line_count,
             own_index: NO_LINE,
             max_session_lifetime: state.max_session_lifetime,
+            application_data_hash: group::held_data_hash(&state)?,
             group_state_hash,
             certificate: None,
             generation: record.generation,

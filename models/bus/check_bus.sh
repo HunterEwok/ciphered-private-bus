@@ -27,8 +27,8 @@
 # A forbidden run (check 3) that is found is printed step by step (`bus_show.py`), in lines that begin with "found run".
 # No printed line is longer than a terminal shows well, and the lines of one run have a limit too (`bus_print.py`).
 # FULL_OUT=/path/to/folder gets the whole of each line and run that was cut; without it, a folder of the check does.
-# TIMES_OUT=/path/to/file keeps the seconds of each check; TIMES=/path/to/file, such a file of an earlier run, starts
-# the longest checks first. The same names with ".other" at the end are the files of the second answers. Neither changes any answer.
+# TIMES_OUT=/path/to/file keeps the seconds of each check and of each property asked alone; TIMES=/path/to/file, such a
+# file of an earlier run, starts the longest checks first. The same names with ".other" at the end are the files of the second answers. Neither changes any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver too, the
 # same obligations, as a check of the answers of the first one. The proof is asked one step at a time, a long step in
@@ -188,6 +188,15 @@ ask() {   # $@ = a question to `verify` about a variant of the model: the answer
   if [ $? = 3 ]; then for a; do :; done; echo "${a##*/}" >> $T/second.ask; noted cvc4 verify "$@"; else noted z3 verify "$@"; fi
   printf '%s\n' "$o"
 }
+alone() {   # $1 = a step, $2 = the file of its question, $3 = the file its answers go beside, $4 = a property: Z3 is
+            # asked whether the step keeps that property alone. A property starts as soon as another one of its step has
+            # its answer, so a long one holds up no other; none starts once one is not kept. Its seconds, with those it
+            # waited for its place, go to the seconds of the checks
+  [ ! -f $3.stop ] || return 0
+  _begun=$(date +%s); o=$(put --check-transition $1 --check-invariant $4 $2)
+  if printf '%s\n' "$o" | tail -n 1 | grep -q "all ok!" && printf '%s\n' "$o" | grep -q "^  preserves invariant $4\.\.\. ok"; then echo "$4" >> $3.one; else : > $3.stop; fi
+  _file=${2##*/proof_}; echo "$(( $(date +%s) - _begun )) property z3 ${_file%.pyv} $4" >> $T/times.out
+}
 breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 and 1 of the
              # solver at once and then 2 and 3 at once, twenty seconds each. If none gives an answer, the properties
              # are asked each in a run of its own, PROPS at a time, and put as `ask` puts a question (Z3 with a new
@@ -243,14 +252,9 @@ one() {
     if [ "$2" = z3 ] && grep -q "Solver.check: encountered unknown" $out; then r=124; fi
     sed -n '/^checking transition/,$p' $out | sed -n 's/^  preserves invariant \([a-z_0-9]*\)\.\.\. ok.*/\1/p' > $out.done
     if [ $r = 124 ]; then
-      echo "$3${4:+, case $4}" >> $T/alone.list; : > $out.one; _np=0
-      for p in $(cut -d' ' -f1 $T/mentions | grep -vxFf $out.done); do
-        ( a=$(put --check-transition $3 --check-invariant $p $f)
-          if printf '%s\n' "$a" | tail -n 1 | grep -q "all ok!" && printf '%s\n' "$a" | grep -q "^  preserves invariant $p\.\.\. ok"; then echo "$p" >> $out.one; else : > $out.stop; fi ) &
-        _np=$((_np + 1)); [ $_np -lt $PJ ] && continue
-        wait; _np=0; [ -f $out.stop ] && break
-      done
-      wait; cat $out.one >> $out.done
+      echo "$3${4:+, case $4}" >> $T/alone.list; : > $out.one
+      cut -d' ' -f1 $T/mentions | grep -vxFf $out.done | xargs -r -P $PJ -n 1 sh "$0" alone "$3" $f $out
+      cat $out.one >> $out.done
     elif ! tail -n 1 $out | grep -q "all ok!"; then : > $out.done; fi
     k=$(sort -u $out.done | wc -l | tr -d ' ')
     if [ "$k" = "$all" ] && [ "$k" -gt 0 ]; then echo "PASS proof step $3${4:+, case $4} ($2): $k obligations"; else echo "FAIL proof step $3${4:+, case $4} ($2)"; fi;;
@@ -359,6 +363,7 @@ if [ "$1" = one ]; then
   echo "$(( $(date +%s) - _t0 - ${_waited:-0} )) $*" >> $T/times.out; exit 0
 fi
 if [ "$1" = put ]; then shift; put "$@"; exit 0; fi
+if [ "$1" = alone ]; then T=$CHECK_BUS_DIR; shift; alone "$@"; exit 0; fi
 if [ "$1" = seek ]; then shift; seek "$@"; exit 0; fi
 
 # ---------- the whole check ----------

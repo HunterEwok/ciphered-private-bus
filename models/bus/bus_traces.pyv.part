@@ -2233,7 +2233,7 @@ sat trace {
   adv_steal(ekey(g_epoch(approved_state)))
   adv_decide(next_state, the_host)
   take_state(the_member, next_state)
-  assert exists D, W. g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) = ekey(W) & !stolen(ckey(W)) & !stolen(nkey(W)) & !bad(D)
+  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) = ekey(W) & !stolen(ckey(W)) & !stolen(nkey(W)) & !bad(D)
 }
 # owner_key_update_cures_a_stolen_owner_key
 #   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update
@@ -2263,7 +2263,7 @@ sat trace {
   adv_steal(key_of_the_attacker)
   adv_decide(approved_state, the_host)
   take_state(the_member, approved_state)
-  assert exists D, W. g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) != ekey(W) & !stolen(ekey(W)) & !stolen(nkey(W)) & !bad(D)
+  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) != ekey(W) & !stolen(ekey(W)) & !stolen(nkey(W)) & !bad(D)
 }
 # owner_key_update_cures_a_stolen_confirming_key
 #   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update
@@ -2315,5 +2315,5 @@ sat trace {
   owner_update(oepoch(the_member), g_suite)
   adv_decide(approved_state, the_host)
   take_state(the_member, approved_state)
-  assert exists D, W1, W2. moved(D, W1, W2) & ekey(W1) = ekey(W2) & stolen(ekey(W1)) & !stolen(ckey(W2)) & !own_issued(known(D)) & g_epoch(known(D)) = W2 & !bad(D)
+  assert exists D, W1, W2. moved(D, W1, W2) & ekey(W1) = ekey(W2) & stolen(ekey(W1)) & !stolen(ckey(W2)) & known(D) != zero & !own_issued(known(D)) & g_epoch(known(D)) = W2 & !bad(D)
 }

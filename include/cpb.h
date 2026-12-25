@@ -294,8 +294,9 @@ typedef enum cpb_status {
      */
     CPB_STATUS_NUMBER_EXHAUSTED = 16,
     /**
-     * A table of the core is full: the limits given to memory_size are reached. Also when a message
-     * in a group copy has a tail of a later minor version that the core cannot hold (format 3.3).
+     * A table of the core is full: the limits given to memory_size are reached. Also when a
+     * bootstrapping code or a message in a group copy has a tail of a later minor version that the
+     * core cannot hold (format 3.3).
      */
     CPB_STATUS_CAPACITY = 17,
     /**
@@ -2851,9 +2852,11 @@ cpb_status cpb_core_issue_device_bootstrapping_code(
 /**
  * New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one
  * this device issued, and sends the new device announcement (format 8.2). A code that names the key
- * of another device gives CPB_STATUS_INVALID_ARGUMENT, and nothing is sent. The proposed display
- * name goes to the host in the bootstrap acknowledgement. Not thread-safe: call it for one object
- * from one thread at a time.
+ * of another device gives CPB_STATUS_INVALID_ARGUMENT, and a code of a later minor version (format
+ * 3.3) that together with the proposed display name exceeds the space the core has for them gives
+ * CPB_STATUS_CAPACITY; nothing is sent in either case. The proposed display name goes to the host
+ * in the bootstrap acknowledgement. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3031,9 +3034,12 @@ cpb_status cpb_core_get_admission_request(
     cpb_admission_request *request);
 
 /**
- * Host: the group owner refuses a new device; the core deletes its admission request (format 8.5).
- * CPB_STATUS_INVALID_ARGUMENT if the core holds no request with this code number. Not thread-safe:
- * call it for one object from one thread at a time.
+ * Host: the group owner refuses a new device; the core deletes its admission request (format 8.5)
+ * and, if the draft has a line for the device, first removes that line as
+ * cpb_core_draft_remove_member does. CPB_STATUS_INVALID_ARGUMENT if the core holds no request with
+ * this code number. CPB_STATUS_WRONG_STATE, with nothing changed, for a device named by a group
+ * state that the group owner approved and the core has not yet taken. Not thread-safe: call it for
+ * one object from one thread at a time.
  *
  * @param core The core.
  * @param code_number The code number of the request, Nh bytes.

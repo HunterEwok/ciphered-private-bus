@@ -317,11 +317,14 @@ pub enum CodeCloseReason {
     FailedChecks,
     /// `CPB_CODE_REVOKED`: the application closed it before its time.
     Revoked,
+    /// `CPB_CODE_OWNER_KEY_UPDATED`: the owner key was updated on this host, which had issued it (format
+    /// 8.1).
+    OwnerKeyUpdated,
 }
 
 impl CodeCloseReason {
     /// Every value, in the order of the header.
-    pub const ALL: [Self; 4] = [Self::Used, Self::TimePassed, Self::FailedChecks, Self::Revoked];
+    pub const ALL: [Self; 5] = [Self::Used, Self::TimePassed, Self::FailedChecks, Self::Revoked, Self::OwnerKeyUpdated];
 
     /// Its value of `cpb_code_close_reason`.
     #[must_use]
@@ -331,6 +334,7 @@ impl CodeCloseReason {
             Self::TimePassed => 1,
             Self::FailedChecks => 2,
             Self::Revoked => 3,
+            Self::OwnerKeyUpdated => 4,
         }
     }
 }
@@ -533,6 +537,15 @@ impl OpenCodes {
             .filter(|(closes_at, _)| *closes_at <= now)
             .min()
             .map(|(_, slot)| slot)
+    }
+
+    /// The slot of an open code that the host itself issued, if any is open: it names the Group of the
+    /// epoch it was issued in (format 8.1).
+    #[must_use]
+    pub fn issued_by_host(table: &[CodeSlot]) -> Option<usize> {
+        table.iter().position(|slot| {
+            slot.open().is_some_and(|code| matches!(code.form, CodeForm::ByHost | CodeForm::ByHostNamed))
+        })
     }
 
     /// Closes the open code of slot `slot` for `reason` and erases its secret; the application is still

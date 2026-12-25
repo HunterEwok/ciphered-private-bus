@@ -154,6 +154,24 @@ fn a_code_closes_at_its_time_and_the_earliest_first() {
 }
 
 #[test]
+fn only_an_open_code_of_the_two_forms_of_a_host_is_one_it_issued() {
+    let forms = [
+        (CodeForm::ByHost, true),
+        (CodeForm::ByHostNamed, true),
+        (CodeForm::ByDevice, false),
+        (CodeForm::Short, false),
+    ];
+    for (form, issued) in forms {
+        let (mut table, mut codes) = (table(), OpenCodes::default());
+        assert_eq!(OpenCodes::issued_by_host(&table), None);
+        codes.open(&mut table, NewCode { form, ..new_code(1) }, OPENED, VALID_SECONDS).unwrap();
+        assert_eq!(OpenCodes::issued_by_host(&table), issued.then_some(0), "{form:?}");
+        assert!(OpenCodes::close(&mut table, 0, CodeCloseReason::OwnerKeyUpdated, KeyReference::NONE));
+        assert_eq!(OpenCodes::issued_by_host(&table), None, "{form:?}");
+    }
+}
+
+#[test]
 fn the_time_of_a_code_does_not_pass_the_end_of_time() {
     let (mut table, mut codes) = (table(), OpenCodes::default());
     codes.open(&mut table, new_code(1), u64::MAX - 1, u32::MAX).unwrap();

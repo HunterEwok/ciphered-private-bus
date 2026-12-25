@@ -30,6 +30,7 @@ pub mod json;
 pub mod judge;
 pub mod manage;
 pub mod observe;
+pub mod open_codes;
 pub mod oracle;
 pub mod repeats;
 pub mod runs;

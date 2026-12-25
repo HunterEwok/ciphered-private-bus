@@ -9,8 +9,8 @@
 //!
 //! - a full group state, a next owner key proof or owner key updates without a Group: a new device whose
 //!   group was not created, or whose group copy was not taken. The records are deleted;
-//! - a Group with its proof and no records of a group member or a host in that epoch: a host without a
-//!   group state;
+//! - a Group and no records of a group member or a host in that epoch, with the proof of that Group or of
+//!   the one that an approved owner key update leads on to: a host without a group state;
 //! - an approved change that leads on from what the core holds: the core gives the application the group
 //!   copy again and takes the change;
 //! - an approved change that the core holds already: the records left of the state before are deleted;
@@ -98,6 +98,17 @@ impl Core<'_> {
         Ok(self.given_proof()?.is_some_and(|(proven, _)| proven == group))
     }
 
+    /// Whether the proof given back is of the Group given back, or of the one that an owner key update on the way
+    /// from it reaches: the proof is written before that Group.
+    fn has_given_proof_or_next(&self) -> Result<bool, Failure> {
+        if self.has_given_proof()? {
+            return Ok(true);
+        }
+        let Some(ApprovedChange::OwnerKeyUpdate(update)) = self.given_change()? else { return Ok(false) };
+        let reaches = |(proven, _)| proven == update.proof.group;
+        Ok(update.update.group == self.given_group()? && self.given_proof()?.is_some_and(reaches))
+    }
+
     /// The message of the full group state given back and its Group.
     fn given_full_state(&self) -> Result<Option<(&[u8], Group<'_>)>, Failure> {
         let Some(length) = self.group_records.full_group_state else { return Ok(None) };
@@ -169,7 +180,8 @@ impl Core<'_> {
             }
             _ => {}
         }
-        Ok(if !has_member && !hosts && self.has_given_proof()? { GivenRole::WithoutState } else { GivenRole::Other })
+        let is_without_state = !has_member && !hosts && self.has_given_proof_or_next()?;
+        Ok(if is_without_state { GivenRole::WithoutState } else { GivenRole::Other })
     }
 
     /// Whether the records given back are those of a host without a group state, which are not taken yet.
@@ -244,7 +256,7 @@ impl Core<'_> {
             return Err(refused_set(Rule::CipherSuite, here!()));
         }
         let epoch = group.epoch;
-        if !self.has_given_proof()? {
+        if !self.has_given_proof_or_next()? {
             return Err(refused_set(Rule::NextOwnerKey, here!()));
         }
         self.take_kept_epochs(suite, epoch, None)?;

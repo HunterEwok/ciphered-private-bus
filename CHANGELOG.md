@@ -209,3 +209,5 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - A host answers the announcement of a new device again only when the same bytes come again, with a
   bootstrapping code and with a short code: it no longer answers one whose signature or minor
   version was changed.
+- A new device that has taken a group copy starts again after a loss of power in the middle of an owner
+  key update made on it, and goes on with the update. Its records were refused at every start.

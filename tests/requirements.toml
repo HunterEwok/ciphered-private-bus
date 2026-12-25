@@ -1782,7 +1782,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group", "te
 id = "T-130"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_drop_admission_request`"
-tests = ["tests/conformance/tests/drafts.rs::a_refused_device_loses_its_line_in_the_draft", "tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device"]
+tests = ["tests/conformance/tests/drafts.rs::a_device_of_an_approved_group_state_is_not_refused", "tests/conformance/tests/drafts.rs::a_refused_device_loses_its_line_in_the_draft", "tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device"]
 
 [[transition]]
 id = "T-131"

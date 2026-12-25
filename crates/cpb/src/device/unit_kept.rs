@@ -36,9 +36,11 @@ const KEPT: u32 = 2;
 const EPOCHS: u32 = 2;
 /// A bit that the tests change.
 const FLIPPED_BIT: u8 = 1;
-/// The mark in the record of an update that a host took, and that a group member took.
+/// The mark in the record of an update from a group copy, of one that the host of its group made, and of
+/// one made on a device that was not the host of its group.
+const COPY_MARK: u8 = 0;
 const HOST_MARK: u8 = 1;
-pub(super) const MEMBER_MARK: u8 = 0;
+pub(super) const BEFORE_HOSTING_MARK: u8 = 2;
 
 /// The configuration of a core that keeps `kept` updates and `groups` Groups of earlier epochs.
 pub(super) fn keeping(kept: u32, groups: u32) -> Config {
@@ -253,15 +255,20 @@ fn long_update(groups: &[TestGroup]) -> Vec<u8> {
 }
 
 #[test]
-fn the_last_epoch_not_hosted_is_the_latest_one_left_as_a_group_member() {
+fn the_updates_made_on_a_device_before_it_hosted_its_group_begin_what_it_tells_of_itself() {
     /// The owner key updates given back.
     const UPDATES: u32 = 3;
-    // The mark of each update, and the epochs after the first of the last one not hosted.
+    // The mark of each update, and the epochs after the first of the one the device began to host from.
     let cases = [
-        ([MEMBER_MARK, MEMBER_MARK, MEMBER_MARK], Some(2)),
-        ([MEMBER_MARK, MEMBER_MARK, HOST_MARK], Some(1)),
-        ([HOST_MARK, MEMBER_MARK, HOST_MARK], Some(1)),
-        ([MEMBER_MARK, HOST_MARK, HOST_MARK], Some(0)),
+        ([COPY_MARK, COPY_MARK, BEFORE_HOSTING_MARK], Some(2)),
+        ([COPY_MARK, BEFORE_HOSTING_MARK, BEFORE_HOSTING_MARK], Some(1)),
+        ([BEFORE_HOSTING_MARK, BEFORE_HOSTING_MARK, BEFORE_HOSTING_MARK], Some(0)),
+        ([COPY_MARK, BEFORE_HOSTING_MARK, HOST_MARK], Some(1)),
+        ([BEFORE_HOSTING_MARK, BEFORE_HOSTING_MARK, HOST_MARK], Some(0)),
+        ([BEFORE_HOSTING_MARK, HOST_MARK, HOST_MARK], Some(0)),
+        ([HOST_MARK, BEFORE_HOSTING_MARK, HOST_MARK], Some(1)),
+        ([COPY_MARK, COPY_MARK, COPY_MARK], None),
+        ([COPY_MARK, HOST_MARK, HOST_MARK], None),
         ([HOST_MARK, HOST_MARK, HOST_MARK], None),
     ];
     for (marks, last) in cases {

@@ -232,6 +232,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A device that became the host after two or more owner key updates made on it in a row was followed by no
+  other device: its `HostLine` carried only the last of them, and every group member and the former host
+  discarded it. It now carries every owner key update made on the device since the group copy it took, as
+  format 7.4 says, also after a loss of power between them and when the copy itself came with updates. The
+  record `CPB_RECORD_OWNER_KEY_UPDATE` says for that whether its update came in a group copy.
 - The place of a bootstrapping code that closed is free for the next code at once, whatever closed it: its
   time, the checks of a short code, the application, or a bootstrapping, from when its admission request
   is reported. It was held until the application had taken `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, so a

@@ -896,10 +896,16 @@ impl cpb_code_close_reason {
     pub const CPB_CODE_TIME_PASSED: Self = Self(1);
     pub const CPB_CODE_FAILED_CHECKS: Self = Self(2);
     pub const CPB_CODE_REVOKED: Self = Self(3);
+    pub const CPB_CODE_OWNER_KEY_UPDATED: Self = Self(4);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 4] =
-        [Self::CPB_CODE_USED, Self::CPB_CODE_TIME_PASSED, Self::CPB_CODE_FAILED_CHECKS, Self::CPB_CODE_REVOKED];
+    pub const ALL: [Self; 5] = [
+        Self::CPB_CODE_USED,
+        Self::CPB_CODE_TIME_PASSED,
+        Self::CPB_CODE_FAILED_CHECKS,
+        Self::CPB_CODE_REVOKED,
+        Self::CPB_CODE_OWNER_KEY_UPDATED,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -909,6 +915,7 @@ impl cpb_code_close_reason {
             1 => Some("CPB_CODE_TIME_PASSED"),
             2 => Some("CPB_CODE_FAILED_CHECKS"),
             3 => Some("CPB_CODE_REVOKED"),
+            4 => Some("CPB_CODE_OWNER_KEY_UPDATED"),
             _ => None,
         }
     }

@@ -275,6 +275,8 @@ impl Core<'_> {
     /// 11.6, step 2).
     fn take_made_update(&mut self) -> Result<(), Failure> {
         let hosts = self.is_group_host();
+        // The codes that the update before closed are told of first, and take the room until all are.
+        self.report_closed_codes()?;
         if !self.has_room_for_change(hosts) {
             return Ok(());
         }
@@ -302,7 +304,8 @@ impl Core<'_> {
     }
 
     /// The host goes on in `epoch`, which the owner key update made on it reached from `left`: it keeps the
-    /// group state of the epoch before, and begins a new session (format 6.5, 7.1).
+    /// group state of the epoch before, closes the codes it issued in that epoch, and begins a new session
+    /// (format 6.5, 7.1, 8.1).
     fn go_on_as_host(&mut self, epoch: u16, left: u16) -> Result<(), Failure> {
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = epoch;
@@ -321,6 +324,7 @@ impl Core<'_> {
             })?;
         }
         self.forget_peers();
+        self.close_codes_of_ended_epoch();
         // Those before it that were not sent yet go first.
         self.management.update_to_send = self.management.update_to_send.or(Some(left));
         self.step(SECTION_UPDATE, here!());

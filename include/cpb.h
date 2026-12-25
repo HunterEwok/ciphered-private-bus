@@ -1006,6 +1006,11 @@ typedef enum cpb_code_close_reason {
      * The application closed the code before its time (cpb_core_revoke_bootstrapping_code).
      */
     CPB_CODE_REVOKED = 3,
+    /**
+     * The owner key was updated on this host, which had issued the code: the code names the Group
+     * of the epoch that has ended, so no new device is bootstrapped with it (format 8.1).
+     */
+    CPB_CODE_OWNER_KEY_UPDATED = 4,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_CODE_CLOSE_REASON_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_code_close_reason;
@@ -1325,7 +1330,8 @@ typedef enum cpb_event_kind {
     CPB_EVENT_ADMISSION_REQUEST_HELD = 14,
     /**
      * Host: a bootstrapping code closed; the detail names the code and says why: used, its time
-     * passed, a short code failed its checks, or the application revoked it (format 8.1, 8.6).
+     * passed, a short code failed its checks, the application revoked it, or the owner key was
+     * updated on the host that issued it (format 8.1, 8.6).
      */
     CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED = 15,
     /**
@@ -2977,8 +2983,9 @@ cpb_status cpb_core_enter_short_code(
 /**
  * Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun
  * with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
- * with CPB_CODE_REVOKED (format 8.1, 8.6). Not thread-safe: call it for one object from one thread
- * at a time.
+ * with CPB_CODE_REVOKED (format 8.1, 8.6). CPB_STATUS_INVALID_ARGUMENT for a number of no open
+ * code, also of one that has closed already. Not thread-safe: call it for one object from one
+ * thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3209,9 +3216,10 @@ cpb_status cpb_core_approve_draft(cpb_core *core, uint64_t now);
  * for two signatures: of the next owner key, for the owner key update that reveals it, and of the
  * new next owner key, for its next owner key proof. Then it asks to store
  * CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update
- * once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices. A
- * group member or a bootstrapped device that took a group copy then ends its session, sends nothing
- * and becomes a host without a group state (format 11.6); without such a copy it gives
+ * once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices
+ * and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group
+ * member or a bootstrapped device that took a group copy then ends its session, sends nothing and
+ * becomes a host without a group state (format 11.6); without such a copy it gives
  * CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A next
  * owner key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT.
  * CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and

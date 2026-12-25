@@ -146,7 +146,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   signature of an owner key is a signature request, so the core never holds a private owner key.
   Each approval gives the application a group copy to keep outside the host. Records stay on the device and carry the version of their form.
   The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
-  device can close the window of its short code before their time, and the application wipes a
+  device can close the window of its short code before their time, an owner key update on the host
+  closes the bootstrapping codes that the host issued, and the application wipes a
   core before it frees its memory. The core keeps a random seed in one record with the
   boot count, writes a new one at each startup before it makes any key or random value, and needs
   bytes from a random source only for its first one.

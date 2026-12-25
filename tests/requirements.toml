@@ -342,7 +342,7 @@ document = "format"
 section = "11.1"
 phrase = "The device MUST verify each signature it asked for before it stores or sends anything made with it; a signature that does not verify, or that the group owner does not give, changes nothing."
 party = "core"
-tests = ["tests/conformance/tests/owner_signatures.rs::a_cancelled_owner_signature_undoes_the_call", "tests/conformance/tests/owner_signatures.rs::a_wrong_owner_signature_changes_nothing"]
+tests = ["tests/conformance/tests/code_closing.rs::a_cancelled_owner_key_update_closes_no_code", "tests/conformance/tests/owner_signatures.rs::a_cancelled_owner_signature_undoes_the_call", "tests/conformance/tests/owner_signatures.rs::a_wrong_owner_signature_changes_nothing"]
 
 [[keyword]]
 id = "F-042"
@@ -1770,7 +1770,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-128"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_update_owner_key`"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/owner_key_and_closure.rs::an_owner_key_update_asks_two_keys_and_begins_an_epoch"]
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/code_closing.rs::a_host_reports_every_code_an_owner_key_update_closes", "tests/conformance/tests/code_closing.rs::an_owner_key_update_closes_a_code_the_host_issued_and_no_other", "tests/conformance/tests/code_closing.rs::an_owner_key_update_frees_the_places_of_the_codes_it_closes", "tests/conformance/tests/owner_key_and_closure.rs::an_owner_key_update_asks_two_keys_and_begins_an_epoch"]
 
 [[transition]]
 id = "T-129"

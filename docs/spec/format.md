@@ -1586,9 +1586,8 @@ struct {
 `code_secret` is 32 random bytes. The bootstrapping code carries no expiry time: the host keeps the
 code and its time limit in volatile memory only and closes it when the limit passes or when
 bootstrapping succeeds. After a restart the host holds no open code. A code issued by the host names
-the Group of one epoch, so after an owner key update no new device is bootstrapped with it, although
-it stays open until its limit passes; a code issued by the new device names no Group and serves in
-any epoch.
+the Group of one epoch, so the host closes such codes when it takes an owner key update. A code
+issued by the new device names no Group and serves in any epoch.
 
 ### 8.2. New Device Announcement
 
@@ -2267,15 +2266,16 @@ group state update packet again beside each certificate packet; the device takes
 and discards the other.
 
 The keys of a bootstrapping exchange belong to the two sessions (Section 10.2), so a new session of
-the host ends an exchange that has not ended yet. The code stays open, and the new device begins the
-bootstrapping again when its application says so. If the new device's answer comes to the host
-again, the host discards it and sends the bootstrap packet again; a new device that has taken the
-bootstrap packet takes nothing from another one of the same exchange but sends its acknowledgement
-again, since the first one may have been lost. If the new device restarts before the host has taken
-the acknowledgement, the exchange is over, the host holds no admission request, and the device,
-which holds the group state it was shown, waits for a group state that names it. Its application
-then erases what the device holds, with its device key and boot count ([GOALS], Assumptions, 4), and
-begins the bootstrapping again as that of a new device.
+the host ends an exchange that has not ended yet. The code stays open, unless an owner key update
+closes it (Section 8.1), and the new device begins the bootstrapping again when its application says
+so. If the new device's answer comes to the host again, the host discards it and sends the bootstrap
+packet again; a new device that has taken the bootstrap packet takes nothing from another one of the
+same exchange but sends its acknowledgement again, since the first one may have been lost. If the
+new device restarts before the host has taken the acknowledgement, the exchange is over, the host
+holds no admission request, and the device, which holds the group state it was shown, waits for a
+group state that names it. Its application then erases what the device holds, with its device key
+and boot count ([GOALS], Assumptions, 4), and begins the bootstrapping again as that of a new
+device.
 
 ### 9.10. Failed Authentication
 
@@ -3876,7 +3876,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved, gives the application the group copy and, once it is saved, takes the group state as its host: it begins a session, issues the first group state certificate at once (Section 6.7), reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and sends each other group member a HostLine (Section 7.4); a draft that has no line of it it refuses; without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.7, 7.1, 7.4, 11.2, 11.3, 11.5, 11.6 |
 | Host without a group state certificate, Host | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved and gives the application the group copy; once the copy is saved, it takes the group state, ends its transfers, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, issues the first group state certificate of it at once (Section 6.7) and deletes the admission requests of the devices it names, and then sends each HostLine it owes to a group member that can now check it (Section 7.4); without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.1, 6.7, 7.4, 8.5, 11.3, 11.5 |
 | Host without a group state | `cpb_core_update_owner_key` | with the full group state of a group copy, asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, holds the Group of the next epoch and keeps the update; without a full group state it refuses it, since it has none to put into a group copy. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 11.2, 11.4, 11.6 |
-| Host without a group state certificate, Host | `cpb_core_update_owner_key` | asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, takes the update, keeps it among the owner key updates it holds, dropping the earliest beyond the number its build allows (Section 13.3), holds the Group of the next epoch, ends its session and begins a new one in that epoch (Section 7.1), reports `CPB_EVENT_EPOCH_CHANGED` and sends the update to all devices. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 7.1, 11.3, 11.4, 13.3 |
+| Host without a group state certificate, Host | `cpb_core_update_owner_key` | asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, takes the update, keeps it among the owner key updates it holds, dropping the earliest beyond the number its build allows (Section 13.3), holds the Group of the next epoch, ends its session and begins a new one in that epoch (Section 7.1), closes the open bootstrapping codes that it has issued (Section 8.1), reports `CPB_EVENT_EPOCH_CHANGED` and, for each code it closed, `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, and sends the update to all devices. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 7.1, 8.1, 11.3, 11.4, 13.3 |
 | Host without a group state, Host without a group state certificate, Host | `cpb_core_sign_group_closure` | asks for the signature of the group closure of the current epoch with the next owner key, gives the application the finished message, and neither keeps it nor takes it. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.6, 11.1 |
 | Host without a group state certificate, Host | `cpb_core_drop_admission_request` | deletes the admission request; the request of a device named by a group state approved and not yet taken it keeps, and refuses the call (Section 11.3) | the same | 8.5, 11.3 |
 | Host without a group state | `cpb_core_drop_admission_request` | refuses it: it holds no admission request | the same | 8.5 |

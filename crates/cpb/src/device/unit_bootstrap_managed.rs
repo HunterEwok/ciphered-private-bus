@@ -14,12 +14,13 @@
     feature = "suite-0x0006"
 ))]
 
+use super::bootstrap_codes::CodeCloseReason;
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_BOOTSTRAPPED, EVENT_KIND_HOST_LOST, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
 use super::short_code_records::MAX_SHORT_CODE_DIGITS;
 use super::unit_bootstrap_support::{
-    HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, deliver_all, issue, issue_own, sent, start,
+    HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, closed_codes, deliver_all, issue, issue_own, sent, start,
 };
 use super::unit_manage_support::*;
 use super::unit_pipes_support::{Node, memories};
@@ -51,6 +52,8 @@ const FIRST_EXCHANGE: usize = 0;
 const COPY_PART: usize = 512;
 /// The index of the record with the number of the group state shown.
 const ONLY_INDEX: u32 = 0;
+/// The owner key updates of a test that makes more than one.
+const UPDATES: usize = 2;
 /// More rounds of messages than any test needs.
 const MOST_ROUNDS: usize = 64;
 /// Bytes of a transfer.
@@ -476,6 +479,174 @@ fn an_owner_key_update_in_a_bootstrapping_ends_it_until_the_epoch_has_a_group_st
         settle(&mut nodes, &mut storages);
         assert_eq!(nodes[NEW].core.state().role, Role::Member);
     }
+}
+
+/// Whether the host `node` has room for one more code.
+fn has_room_for_a_code(node: &mut Node<'_>) -> bool {
+    let mut code = vec![0; node.core.issued_code_length(false).unwrap()];
+    match node.core.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut code) {
+        Ok((_, code_id)) => node.core.revoke_bootstrapping_code(START, code_id).is_ok(),
+        Err(refusal) => {
+            assert_eq!(refusal, Status::Capacity);
+            false
+        }
+    }
+}
+
+#[test]
+fn an_owner_key_update_closes_the_codes_the_host_issued_and_frees_their_places() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let device = nodes[NEW].device();
+    let (_, any_device) = issue(&mut nodes[HOST], None);
+    let (code, named) = issue(&mut nodes[HOST], Some(&device));
+    assert!(!has_room_for_a_code(&mut nodes[HOST]));
+    nodes[HOST].take_events();
+    nodes[HOST].events.clear();
+    update(&mut nodes[HOST], &keys, 0);
+    // Nothing closes before the update is stored.
+    assert_eq!(nodes[HOST].core.state().epoch, FIRST_EPOCH);
+    assert!(!has_room_for_a_code(&mut nodes[HOST]));
+    storages[HOST].store_all(&mut nodes[HOST]);
+    nodes[HOST].take_events();
+    assert_eq!(stands(&nodes[HOST]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    // The application learns of the epoch first.
+    let place = |sought: &dyn Fn(&Event) -> bool| nodes[HOST].events.iter().position(sought).unwrap();
+    let changed = place(&|event| matches!(event, Event::EpochChanged { epoch: NEXT_EPOCH, .. }));
+    assert!(changed < place(&|event| matches!(event, Event::BootstrappingCodeClosed { .. })));
+    let expected = [any_device, named].map(|code_id| (code_id, CodeCloseReason::OwnerKeyUpdated));
+    assert_eq!(closed_codes(&mut nodes[HOST]), expected);
+    for code_id in [any_device, named] {
+        let revoked = nodes[HOST].core.revoke_bootstrapping_code(START, code_id);
+        assert_eq!(revoked, Err(Status::InvalidArgument));
+    }
+    // With the group state of the new epoch the closed code gets no answer, and a third one serves.
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    settle(&mut nodes, &mut storages);
+    start(&mut nodes[NEW], &code);
+    assert_eq!(settle(&mut nodes, &mut storages), [(HOST, Rule::BootstrappingCode)]);
+    assert!(!nodes[NEW].core.is_bootstrapped());
+    bootstrap(&mut nodes, &mut storages, NEW);
+}
+
+/// Fills the table of events of `node` but for one place.
+fn leave_room_for_one_event(node: &mut Node<'_>) {
+    while node.core.events.room(node.core.event_table) > 1 {
+        node.core.report(Event::SessionStarted).unwrap();
+    }
+}
+
+#[test]
+fn codes_closed_while_the_events_are_not_taken_free_their_places_and_are_all_told() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    host.take_events();
+    host.events.clear();
+    let mut issued = Vec::new();
+    for after in 0..UPDATES {
+        issued.push((0..TEST_CODES).map(|_| issue(host, None).1).collect::<Vec<_>>());
+        assert!(!has_room_for_a_code(host));
+        if after == 0 {
+            leave_room_for_one_event(host);
+        }
+        update(host, &keys, after);
+        while storage.store_next(&mut host.core).is_some() {}
+    }
+    // The second update waits until the application was told of the codes that the first one closed.
+    assert_eq!(host.core.state().epoch, NEXT_EPOCH);
+    storage.store_all(host);
+    host.take_events();
+    assert_eq!(host.core.state().epoch, NEXT_EPOCH + 1);
+    let told: Vec<_> = host
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::EpochChanged { epoch, .. } => Some((None, u32::from(*epoch))),
+            Event::BootstrappingCodeClosed { reason, code_id, .. } => Some((Some(*reason), *code_id)),
+            _ => None,
+        })
+        .collect();
+    let closed = |code_id| (Some(CodeCloseReason::OwnerKeyUpdated), code_id);
+    let expected: Vec<_> = (NEXT_EPOCH..)
+        .zip(issued)
+        .flat_map(|(epoch, codes)| core::iter::once((None, u32::from(epoch))).chain(codes.into_iter().map(closed)))
+        .collect();
+    assert_eq!(told, expected);
+}
+
+#[test]
+fn an_owner_key_update_leaves_a_code_of_a_new_device_and_a_short_code_open() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let code = issue_own(&mut nodes[NEW]);
+    let mut open = vec![nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &code).unwrap()];
+    if first_suite().lengths().short_code_digits.is_some() {
+        let mut digits = [0; MAX_SHORT_CODE_DIGITS];
+        let count = nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        open.push(nodes[HOST].core.enter_short_code(START, VALID_SECONDS, &digits[..count]).unwrap());
+    }
+    update(&mut nodes[HOST], &keys, 0);
+    settle(&mut nodes, &mut storages);
+    assert_eq!(nodes[HOST].core.state().epoch, NEXT_EPOCH);
+    assert_eq!(closed_codes(&mut nodes[HOST]), []);
+    for code_id in open {
+        nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
+        assert_eq!(closed_codes(&mut nodes[HOST]), [(code_id, CodeCloseReason::Revoked)]);
+    }
+}
+
+#[test]
+fn an_owner_key_update_that_is_undone_leaves_the_codes_open() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    // The signatures do not come.
+    nodes[HOST].core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+    let request = nodes[HOST].core.poll_signature_request().unwrap().unwrap().request_id;
+    nodes[HOST].core.cancel_signature_request(request).unwrap();
+    // One of its records is not written: what was approved, or the group copy.
+    for failing in [RecordKind::ApprovedChange, RecordKind::GroupCopy] {
+        update(&mut nodes[HOST], &keys, 0);
+        if failing == RecordKind::GroupCopy {
+            let written = storages[HOST].store_next(&mut nodes[HOST].core);
+            assert_eq!(written.map(|(kind, ..)| kind), Some(RecordKind::ApprovedChange));
+        }
+        assert_eq!(Storage::fail_next(&mut nodes[HOST].core), Some(failing));
+        settle(&mut nodes, &mut storages);
+    }
+    assert_eq!(nodes[HOST].core.state().epoch, FIRST_EPOCH);
+    assert_eq!(closed_codes(&mut nodes[HOST]), []);
+    start(&mut nodes[NEW], &code);
+    settle(&mut nodes, &mut storages);
+    assert!(nodes[NEW].core.is_bootstrapped());
+}
+
+#[test]
+fn an_owner_key_update_ends_the_exchange_begun_with_a_code_the_host_issued() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let device = nodes[NEW].device();
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let messages = sent(&mut nodes);
+    deliver_all(&mut nodes, &messages);
+    assert!(nodes[HOST].core.exchange(FIRST_EXCHANGE).is_some());
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
+    nodes[HOST].take_events();
+    // The event names the new device that was answered with the code.
+    let names_it = |event: &Event| {
+        matches!(event, Event::BootstrappingCodeClosed { device: named, reason: CodeCloseReason::OwnerKeyUpdated, .. }
+            if *named == device)
+    };
+    assert_eq!(nodes[HOST].events.iter().filter(|event| names_it(event)).count(), 1);
 }
 
 #[test]

@@ -1035,7 +1035,7 @@ elements = ["cpb_core_cancel_transfer", "CPB_STATUS_UNKNOWN_TRANSFER", "cpb_core
 [[interface_rule]]
 rule = "The host closes a bootstrapping code before its time; the event says which code closed and why."
 section = "7.2. Bootstrapping"
-elements = ["cpb_core_revoke_bootstrapping_code", "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", "cpb_event_bootstrapping.code_id", "cpb_event_bootstrapping.close_reason", "CPB_CODE_REVOKED"]
+elements = ["cpb_core_revoke_bootstrapping_code", "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", "cpb_event_bootstrapping.code_id", "cpb_event_bootstrapping.close_reason", "CPB_CODE_REVOKED", "CPB_CODE_OWNER_KEY_UPDATED"]
 
 [[interface_rule]]
 rule = "The new device closes the window of its short bootstrapping code before its time, and its counts of failed attempts stay."

@@ -14,9 +14,15 @@
 //! returns `CPB_STATUS_OK`. A core that makes a request again at once each time it fails, and is never quiet, ends
 //! the schedule as well.
 //!
+//! A second fuzzer adds new devices to such schedules: they are bootstrapped with codes of the host, and the
+//! group owner admits or refuses them while the records of their admission requests are written and deleted.
+//! After its steps a request that the host reported holding, and that nobody decided, is still held, none is of
+//! a device that the group state names, and the group owner admits all that wait.
+//!
 //! After the steps storage and the network fail no more and every device starts once more from its records:
 //! then the group works as after a schedule of `fuzz_schedules.rs`. The change of the host is the one step in
-//! which the storage of the new host does not fail.
+//! which the storage of the new host does not fail, and a new device is made with storage that works. The group
+//! moves to no more epochs than a host keeps for the members that fell behind (format 13.3).
 //!
 //! `CPB_FUZZ_INPUTS`, `CPB_FUZZ_SEED` and `CPB_FUZZ_SCHEDULE_SEED` mean what they mean for `fuzz_schedules.rs`.
 
@@ -30,7 +36,10 @@
 use std::collections::BTreeSet;
 
 use cpb_conformance::fuzz::{self, Watchdog};
-use cpb_conformance::group::{Group, group_with_members, settle_network, state_of};
+use cpb_conformance::group::{
+    CODE_VALID_SECONDS, Group, Member, approve_held_devices_in_flight, group_with_members, new_device, settle_network,
+    state_of, step, step_ok,
+};
 use cpb_conformance::judge::a_group_with_failing_storage_admits;
 use cpb_conformance::manage::{Change, approve, last_group_copy, next_owner_keys, owner_goes_back_to};
 use cpb_conformance::observe::supported_suites;
@@ -39,12 +48,15 @@ use cpb_conformance::schedules::{
     tell_the_run, unlawful_calls, works_again,
 };
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_simulator::interface::EventDetail;
 use cpb_simulator::world::StorePolicy;
-use cpb_simulator::{Faults, Random, Start, World};
-use cpb_sys::cpb_cipher_suite;
+use cpb_simulator::{Faults, Participant, Random, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_status};
 
-/// The seed of every run in this file, unless `CPB_FUZZ_SEED` gives another; each schedule mixes in its number.
+/// The seed of the runs of a group, unless `CPB_FUZZ_SEED` gives another; each schedule mixes in its number.
 const SEED: u64 = 0x5354_4F52_4147_4531;
+/// The same for the runs with new devices.
+const SEED_WITH_NEW_DEVICES: u64 = 0x5354_4F52_4147_4532;
 /// Steps of one schedule.
 const SCHEDULE_STEPS: u64 = 100;
 /// This many schedules in a row are of one cipher suite.
@@ -65,6 +77,12 @@ const WAIT_ONE_IN: u64 = 8;
 const STEP_OF_FAILURES_ONE_IN: u64 = 16;
 /// `StorePolicy::failure_one_in` under which every request fails.
 const EVERY_REQUEST: u64 = 1;
+/// The last epoch of a schedule: from there a host still serves the members in the first one.
+const LAST_EPOCH: u16 = 4;
+/// The most new devices of a schedule.
+const MOST_NEW_DEVICES: usize = 6;
+/// The group owner refuses one new device in this many and admits the others.
+const REFUSE_ONE_IN: u64 = 2;
 /// The display name that the group owner gives the group after a schedule.
 const NAME_AFTER_THE_SCHEDULE: &[u8] = b"schedule, storage works";
 
@@ -91,9 +109,65 @@ enum Action {
     OwnerKeyUpdate,
     /// The group owner makes a group member the host with the group copy saved last.
     NewHost,
+    /// The host issues a bootstrapping code, and a new device begins with it.
+    NewDevice,
+    /// The group owner admits or refuses a new device whose admission request the host holds.
+    Decision,
 }
 
-/// The steps, weighted.
+/// The fuzzers of this file.
+#[derive(Clone, Copy, Debug)]
+struct Fuzzer {
+    /// The name of its test.
+    test: &'static str,
+    /// The seed of its runs.
+    seed: u64,
+    /// Its steps, weighted.
+    actions: &'static [Action],
+}
+
+/// The new devices of a schedule, beside the members of the group.
+#[derive(Debug, Default)]
+struct NewDevices {
+    /// Each with the display name it proposes; none has a line yet.
+    arrived: Vec<Member>,
+    /// The key references of those that the group owner refused.
+    refused: BTreeSet<Vec<u8>>,
+    /// Where in the history the host of the group became the host: it holds no request from before.
+    host_since: usize,
+}
+
+/// The steps with new devices, weighted.
+const ACTIONS_WITH_NEW_DEVICES: [Action; 26] = [
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::AnswerStores,
+    Action::AnswerStores,
+    Action::AnswerStores,
+    Action::NewDevice,
+    Action::NewDevice,
+    Action::NewDevice,
+    Action::Decision,
+    Action::Decision,
+    Action::Decision,
+    Action::PowerFailure,
+    Action::PowerFailure,
+    Action::PowerFailure,
+    Action::NewSession,
+    Action::NextGroupState,
+    Action::OwnerKeyUpdate,
+    Action::NewHost,
+];
+
+/// The steps of a group alone, weighted.
 const ACTIONS: [Action; 23] = [
     Action::Deliver,
     Action::Deliver,
@@ -120,9 +194,15 @@ const ACTIONS: [Action; 23] = [
     Action::NewHost,
 ];
 
-/// The cipher suite of the schedule with the seed `seed`, which alone says it.
-fn suite_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<cpb_cipher_suite> {
-    suites.get(fuzz::turn_of(0, SEED ^ seed, SCHEDULES_OF_A_SUITE, suites.len())).copied()
+/// The cipher suite of the schedule of `fuzzer` with the seed `seed`, which alone says it.
+fn suite_of(fuzzer: Fuzzer, seed: u64, suites: &[cpb_cipher_suite]) -> Option<cpb_cipher_suite> {
+    suites.get(fuzz::turn_of(0, fuzzer.seed ^ seed, SCHEDULES_OF_A_SUITE, suites.len())).copied()
+}
+
+/// The devices of the group and the new ones: the host first.
+fn all_devices(group: &Group, new: &NewDevices) -> Vec<usize> {
+    let arrived = new.arrived.iter().map(|device| device.device);
+    devices(group).into_iter().map(|(device, _)| device).chain(arrived).collect()
 }
 
 /// The power of `device` fails and it starts again from the records it holds.
@@ -162,6 +242,9 @@ fn answer_the_oldest(world: &mut World, random: &mut Random, device: usize) -> R
 fn update_owner_key(world: &mut World, group: &Group) -> Result<(), Failure> {
     let host = group.host.device;
     let epoch = state_of(world, host)?.epoch;
+    if epoch >= LAST_EPOCH {
+        return Ok(());
+    }
     owner_goes_back_to(world, group, epoch)?;
     let (next, after) = next_owner_keys(world, group)?;
     world.update_owner_key(host, &next, &after)?;
@@ -170,38 +253,105 @@ fn update_owner_key(world: &mut World, group: &Group) -> Result<(), Failure> {
 
 /// The group owner makes `device` the host with the group copy saved last, going on from the epoch of the copy
 /// (format 11.6). What waits in the storage of the device is carried out first, and it begins a session, so that
-/// its random seed is stored.
-fn change_host(world: &mut World, test: &str, group: &mut Group, device: usize) -> Result<(), Failure> {
+/// its random seed is stored. The admission requests of the former host do not pass to it.
+fn change_host(
+    world: &mut World,
+    test: &str,
+    (group, new): (&mut Group, &mut NewDevices),
+    device: usize,
+) -> Result<(), Failure> {
     let copy = last_group_copy(world, group)?;
     let epoch = epoch_of_copy(&copy, group.suite).ok_or("the group copy is shorter than its next owner key proof")?;
+    if epoch >= LAST_EPOCH {
+        return Ok(());
+    }
     owner_goes_back_to(world, group, epoch)?;
     let policy = std::mem::take(&mut world.store_policy);
     world.answer_held_stores(device)?;
     world.start_session(device)?;
     make_host(world, test, group, device)?;
     world.store_policy = policy;
+    if group.host.device == device {
+        new.host_since = world.mark();
+    }
     Ok(())
+}
+
+/// A new device is made, and begins bootstrapping with a code that the host issues, if it does: a host that
+/// has no random seed stored, or no place for a code, issues none.
+fn begin_with_a_code(world: &mut World, test: &str, group: &Group, new: &mut NewDevices) -> Result<(), Failure> {
+    if new.arrived.len() >= MOST_NEW_DEVICES {
+        return Ok(());
+    }
+    let name = format!("new device {}", new.arrived.len());
+    let policy = std::mem::take(&mut world.store_policy);
+    let device = new_device(world, test, &name, group.suite)?;
+    world.store_policy = policy;
+    let (key, reference) = (world.device_key(device)?, world.key_reference_of(device)?);
+    new.arrived.push(Member { device, key, reference, line: 0, name: name.clone().into_bytes() });
+    let (issued, code) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
+    if issued.is_ok() {
+        world.start_bootstrapping(device, &code.code, name.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// The group owner refuses or admits one of the new devices whose admission requests the host holds. While what
+/// it approved before is not taken, the host refuses the draft, or to drop a device named in it (api.md 8.3).
+fn decide(world: &mut World, random: &mut Random, host: usize, new: &mut NewDevices) -> Result<(), String> {
+    let (_, requests) = world.admission_requests(host)?;
+    let Some(request) = requests.get(pick(random, requests.len().max(1))) else {
+        return Ok(());
+    };
+    let decided = if random.chance(1, REFUSE_ONE_IN) {
+        let dropped = world.drop_admission_request(host, &request.code_number)?;
+        if dropped.is_ok() {
+            new.refused.insert(request.device.clone());
+        }
+        dropped
+    } else {
+        let begun = world.draft_begin(host)?;
+        if !begun.is_ok() {
+            return Ok(());
+        }
+        let (added, _) = world.draft_add_member(host, Some(&request.code_number), &request.proposed_display_name)?;
+        if added.is_ok() {
+            world.approve_draft(host)?;
+        }
+        added
+    };
+    let may_wait =
+        decided.function == "cpb_core_drop_admission_request" && decided.status == cpb_status::CPB_STATUS_WRONG_STATE;
+    if decided.is_ok() || may_wait {
+        return Ok(());
+    }
+    Err(format!(
+        "the host gives an admission request, and {} with its code number returned {:?} (api.md 8.3, format 8.5)",
+        decided.function, decided.status
+    ))
 }
 
 /// Takes one step; the statuses of the calls are judged from the history afterwards.
 fn take(
     world: &mut World,
     random: &mut Random,
-    (test, group): (&str, &mut Group),
-    action: Action,
-    round: u64,
+    test: &str,
+    (group, new): (&mut Group, &mut NewDevices),
+    (action, round): (Action, u64),
 ) -> Result<(), String> {
     let told = |failure: Failure| format!("{failure:?}");
     let members = devices(group);
     let host = group.host.device;
-    let (device, _) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
+    let all = all_devices(group, new);
+    let device = all.get(pick(random, all.len())).copied().ok_or("no device")?;
+    let is_member = members.iter().any(|(member, _)| *member == device);
     let (other, other_reference) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
     match action {
         Action::Deliver => {
             world.step()?;
         }
         Action::AnswerStores => answer_the_oldest(world, random, device)?,
-        Action::Transfer if device != other && powered(world, device) => {
+        Action::Transfer if is_member && device != other && powered(world, device) => {
             send_a_transfer(world, device, &other_reference)?;
         }
         Action::NewSession => {
@@ -214,20 +364,85 @@ fn take(
         Action::Suspension if other != host => suspend_or_cancel(world, random, host, &other_reference)?,
         Action::NextGroupState => approve_next_name(world, host, round)?,
         Action::OwnerKeyUpdate => update_owner_key(world, group).map_err(told)?,
-        Action::NewHost if device != host => change_host(world, test, group, device).map_err(told)?,
+        Action::NewHost if is_member && device != host => {
+            change_host(world, test, (group, new), device).map_err(told)?;
+        }
+        Action::NewDevice => begin_with_a_code(world, test, group, new).map_err(told)?,
+        Action::Decision => decide(world, random, host, new)?,
         _ => {}
     }
     world.observe()
 }
 
+/// The key references of the new devices whose admission requests the host reported holding.
+fn requests_reported(world: &World, host: usize, since: usize) -> BTreeSet<Vec<u8>> {
+    world
+        .events_since(Participant::Device(host), since)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Bootstrapping { device, .. } => Some(device.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// After every device started again: the host holds the admission requests that it reported and nobody decided,
+/// and none of a device that its group state names; the group owner admits all of them. The new devices that
+/// the group state names are group members from here on.
+fn admits_all_that_wait(world: &mut World, test: &str, group: &mut Group, new: &NewDevices) -> Result<(), Failure> {
+    let host = group.host.device;
+    let begun = world.draft_begin(host)?;
+    step_ok(world, test, "api.md 8.3", begun)?;
+    let mut named = Vec::new();
+    for device in &new.arrived {
+        let (found, line) = world.draft_find_member(host, &device.reference)?;
+        if found.is_ok() {
+            named.push(Member { line, ..device.clone() });
+        }
+    }
+    let (_, requests) = world.admission_requests(host)?;
+    let is_named = |reference: &[u8]| named.iter().any(|member| member.reference == reference);
+    let held: Vec<&[u8]> = requests.iter().map(|request| request.device.as_slice()).collect();
+    let of_members = held.iter().filter(|reference| is_named(reference)).count();
+    let lost = requests_reported(world, host, new.host_since)
+        .iter()
+        .filter(|reference| !new.refused.contains(*reference) && !is_named(reference))
+        .filter(|reference| !held.contains(&reference.as_slice()))
+        .count();
+    step(
+        world,
+        test,
+        "api.md 5.2, 8.3; format 8.5, 11.3",
+        "a host that starts from its records holds every admission request it reported with \
+         CPB_EVENT_ADMISSION_REQUEST_HELD that the group owner has not decided on, and none of a device that its \
+         group state names",
+        &format!(
+            "{} requests held; of devices that the group state names {of_members}; reported, not decided and not \
+             held {lost}",
+            held.len()
+        ),
+        of_members == 0 && lost == 0,
+    )?;
+    group.members.extend(named);
+    if !requests.is_empty() {
+        approve_held_devices_in_flight(world, test, group)?;
+        settle_network(world, test)?;
+    }
+    Ok(())
+}
+
 /// Storage and the network fail no more, and every device starts once more from the records it holds: the
 /// group works again.
-fn recovers(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+fn recovers(world: &mut World, test: &str, group: &mut Group, new: &NewDevices) -> Result<(), Failure> {
     world.store_policy = StorePolicy::default();
     world.faults = Faults::default();
-    for (device, _) in devices(group) {
+    for device in all_devices(group, new) {
         starts_again(world, device)?;
         settle_network(world, test)?;
+    }
+    if !new.arrived.is_empty() {
+        admits_all_that_wait(world, test, group, new)?;
     }
     approve(world, test, group, &[Change::GroupName(NAME_AFTER_THE_SCHEDULE)])?;
     works_again(world, test, group)
@@ -235,9 +450,10 @@ fn recovers(world: &mut World, test: &str, group: &Group) -> Result<(), Failure>
 
 /// Plays the schedule with the seed `seed`: gives what it found, and its account goes into the results if it
 /// was asked for alone.
-fn play(test: &str, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Vec<String>, Failure> {
+fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Vec<String>, Failure> {
     const SECTION: &str = "api.md 3.1, 5.2, 9.1; models/bus/bus.pyv";
-    let suite = suite_of(seed, &supported_suites()).ok_or("no cipher suite has the schedule")?;
+    let test = fuzzer.test;
+    let suite = suite_of(fuzzer, seed, &supported_suites()).ok_or("no cipher suite has the schedule")?;
     let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
     let mut world = World::new(seed);
     let mut group = group_with_members(&mut world, test, suite, MEMBERS)?;
@@ -245,16 +461,17 @@ fn play(test: &str, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Ve
     world.store_policy.wait_one_in = WAIT_ONE_IN;
     let mut random = Random::new(world.seed);
     let mark = world.mark();
+    let mut new = NewDevices { host_since: mark, ..NewDevices::default() };
     let mut steps = Vec::new();
     let mut found = Vec::new();
     for round in 0..SCHEDULE_STEPS {
-        let action = ACTIONS.get(pick(&mut random, ACTIONS.len())).copied().unwrap_or(Action::Deliver);
+        let action = fuzzer.actions.get(pick(&mut random, fuzzer.actions.len())).copied().unwrap_or(Action::Deliver);
         let all_fail = random.chance(1, STEP_OF_FAILURES_ONE_IN);
         world.store_policy.failure_one_in = if all_fail { EVERY_REQUEST } else { FAILURE_ONE_IN };
         let label = format!("{schedule}, step {round} ({action:?})");
         steps.push((world.mark(), label.clone()));
         watchdog.begin(watchdog.too_long(test, SECTION, world.seed, &label));
-        let outcome = take(&mut world, &mut random, (test, &mut group), action, round);
+        let outcome = take(&mut world, &mut random, test, (&mut group, &mut new), (action, round));
         watchdog.end();
         if let Err(error) = outcome {
             found.push(format!("{label}: {error}"));
@@ -267,12 +484,12 @@ fn play(test: &str, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Ve
     }
     steps.push((world.mark(), format!("{schedule}, after its steps")));
     if world.violations().is_empty() && found.is_empty() {
-        if let Err(failure) = recovers(&mut world, test, &group) {
+        if let Err(failure) = recovers(&mut world, test, &mut group, &new) {
             found.push(format!("{schedule}, after its steps, with storage that works: {failure:?}"));
         }
     }
-    let answers = devices(&group).iter().fold((0, 0), |(made, failed), (device, _)| {
-        let answers = world.writes_since(cpb_simulator::Participant::Device(*device), mark);
+    let answers = (0..world.devices.len()).fold((0_usize, 0_usize), |(made, failed), device| {
+        let answers = world.writes_since(Participant::Device(device), mark);
         let carried_out = answers.iter().filter(|written| **written).count();
         (carried_out.saturating_add(made), answers.len().saturating_sub(carried_out).saturating_add(failed))
     });
@@ -287,8 +504,9 @@ fn play(test: &str, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Ve
         strength: Strength::Required,
     };
     let observed = format!(
-        "{schedule}: {} steps; store requests carried out {}, failed {}; findings: {found:?}",
+        "{schedule}: {} steps; new devices {}; store requests carried out {}, failed {}; findings: {found:?}",
         steps.len(),
+        new.arrived.len(),
         answers.0,
         answers.1
     );
@@ -299,18 +517,14 @@ fn play(test: &str, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Ve
     Ok(found)
 }
 
-/// Random schedules of a group whose storage fails and waits as chance has it: every device starts again from
-/// the records it holds, the oracle of the bus model holds after every step, every call returns a status the
-/// text gives it, and the group works again once storage and the network do.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn fuzz_schedules_with_failing_storage() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/fuzz_failing_storage.rs::fuzz_schedules_with_failing_storage";
+/// Plays the schedules of a run of `fuzzer`.
+fn run(fuzzer: Fuzzer) -> Result<(), Failure> {
+    let test = fuzzer.test;
     if supported_suites().is_empty() {
-        return Err(Failure::from(format!("{TEST}: the library supports no cipher suite (format 4.11)")));
+        return Err(Failure::from(format!("{test}: the library supports no cipher suite (format 4.11)")));
     }
     let watchdog = Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP);
-    let run_seed = fuzz::run_seed(SEED)?;
+    let run_seed = fuzz::run_seed(fuzzer.seed)?;
     let asked = fuzz::schedule_seed_asked()?;
     let schedules: Vec<u64> = match asked {
         Some(seed) => vec![seed],
@@ -319,8 +533,28 @@ fn fuzz_schedules_with_failing_storage() -> Result<(), Failure> {
     let all_steps = u64::try_from(schedules.len()).unwrap_or(u64::MAX).saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
     for (played, seed) in (1_u64..).zip(schedules) {
-        failed.extend(play(TEST, seed, asked.is_some(), &watchdog)?);
-        fuzz::progress(TEST, played.saturating_mul(SCHEDULE_STEPS), all_steps);
+        failed.extend(play(fuzzer, seed, asked.is_some(), &watchdog)?);
+        fuzz::progress(test, played.saturating_mul(SCHEDULE_STEPS), all_steps);
     }
-    fail_if_any(TEST, run_seed, &failed)
+    fail_if_any(test, run_seed, &failed)
+}
+
+/// Random schedules of a group whose storage fails and waits as chance has it: every device starts again from
+/// the records it holds, the oracle of the bus model holds after every step, every call returns a status the
+/// text gives it, and the group works again once storage and the network do.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn fuzz_schedules_with_failing_storage() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/fuzz_failing_storage.rs::fuzz_schedules_with_failing_storage";
+    run(Fuzzer { test: TEST, seed: SEED, actions: &ACTIONS })
+}
+
+/// The same with new devices that the group owner admits or refuses: what becomes of an admission request, its
+/// record written or not, deleted or not, keeps no host from starting again, no request that waits is lost,
+/// and every device that the group owner admits gets into the group (api.md 5.2, 8.3; format 8.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn fuzz_new_devices_with_failing_storage() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/fuzz_failing_storage.rs::fuzz_new_devices_with_failing_storage";
+    run(Fuzzer { test: TEST, seed: SEED_WITH_NEW_DEVICES, actions: &ACTIONS_WITH_NEW_DEVICES })
 }

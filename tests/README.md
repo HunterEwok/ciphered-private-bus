@@ -323,16 +323,17 @@ sessions, power failures, the next deadline, suspensions, next group states, own
 copies and changes of the host, with the oracle of the bus model after every step.
 `fuzz_failing_storage.rs` plays such schedules while the applications carry out, fail or delay each write
 and deletion that a core asks for and the power fails at any moment, also between a request and its
-answer: every device has to start again from the records it holds. Every run of the schedules of
-`fuzz_schedules.rs` also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A
-message or a code that is taken is judged as well as one that is refused: what a signature or an
-authentication tag covers has to be what a participant made, and a refusal has to name its check and to
-change nothing. The messages of the exchange of a short bootstrapping code go to the host or to the new
-device while it stands at the step that awaits them; a confirmation of the host with a wrong `confirmP`
-has to fail the attempt, and after any other changed message the exchange has to end with the new device
-bootstrapped. A changed group copy goes to the second reader of the format too, and a copy that it finds
-wrong must not be taken. What is right is given too, a record, a code or a copy as it was made or the
-next step of the bus after the inputs, so an implementation that answers every input alike does not pass.
+answer: every device has to start again from the records it holds. One of its two fuzzers also bootstraps
+new devices, which the group owner admits or refuses. Every run of the schedules of `fuzz_schedules.rs`
+also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
+taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
+be what a participant made, and a refusal has to name its check and to change nothing. The messages of
+the exchange of a short bootstrapping code go to the host or to the new device while it stands at the
+step that awaits them; a confirmation of the host with a wrong `confirmP` has to fail the attempt, and
+after any other changed message the exchange has to end with the new device bootstrapped. A changed group
+copy goes to the second reader of the format too, and a copy that it finds wrong must not be taken. What
+is right is given too, a record, a code or a copy as it was made or the next step of the bus after the
+inputs, so an implementation that answers every input alike does not pass.
 
 Each fuzzer gives 200 inputs in that run to each of its parts, such as the states of a device. The inputs go
 to the cipher suites of the library in turns, so the run meets each suite in some part, and a long run meets
@@ -343,7 +344,7 @@ each in every part:
 | `fuzz_messages_to_a_device_in_each_state`, `fuzz_records_given_back_at_a_start`, `fuzz_group_copies` | 200 inputs | 1200 inputs of each part |
 | `fuzz_bootstrapping_codes` | 20 inputs | 120 inputs |
 | `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
-| `fuzz_schedules_of_a_group`, `fuzz_schedules_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
+| `fuzz_schedules_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
 
 These variables before the command change the run:
 

@@ -24,9 +24,9 @@
 //! a device that the group state names, and the group owner admits all that wait.
 //!
 //! After the steps storage and the network fail no more and every device starts once more from its records:
-//! then the group works as after a schedule of `fuzz_schedules.rs`. The change of the host is the one step in
-//! which the storage of the new host does not fail, and a new device is made with storage that works. The group
-//! moves to no more epochs than a host keeps for the members that fell behind (format 13.3).
+//! then the group works as after a schedule of `fuzz_schedules.rs`. While the host changes, storage works on
+//! every device, as it does while a new device is made or arrives beside the record of a decided request: what
+//! waits is carried out first. The group moves to no more epochs than a host keeps for the members that fell behind (format 13.3).
 //!
 //! `CPB_FUZZ_INPUTS`, `CPB_FUZZ_SEED` and `CPB_FUZZ_SCHEDULE_SEED` mean what they mean for `fuzz_schedules.rs`.
 
@@ -270,7 +270,7 @@ fn update_owner_key(world: &mut World, group: &Group) -> Result<(), Failure> {
 }
 
 /// The group owner makes `device` the host with the group copy saved last, going on from the epoch of the copy
-/// (format 11.6). What waits in the storage of the device is carried out first, and it begins a session, so that
+/// (format 11.6). What waits in the storage of the devices is carried out first, and it begins a session, so that
 /// its random seed is stored. The admission requests of the former host do not pass to it.
 fn change_host(
     world: &mut World,
@@ -284,8 +284,7 @@ fn change_host(
         return Ok(());
     }
     owner_goes_back_to(world, group, epoch)?;
-    let policy = std::mem::take(&mut world.store_policy);
-    world.answer_held_stores(device)?;
+    let policy = storage_works(world)?;
     world.start_session(device)?;
     make_host(world, test, group, device)?;
     world.store_policy = policy;
@@ -293,6 +292,16 @@ fn change_host(
         new.host_since = world.mark();
     }
     Ok(())
+}
+
+/// The applications of all devices carry out what waits, oldest first, and from then on every request at once;
+/// gives how they answered before.
+fn storage_works(world: &mut World) -> Result<StorePolicy, String> {
+    let policy = std::mem::take(&mut world.store_policy);
+    for device in (0..world.devices.len()).filter(|device| powered(world, *device)).collect::<Vec<_>>() {
+        world.answer_held_stores(device)?;
+    }
+    Ok(policy)
 }
 
 /// A new device is made, and begins bootstrapping with a code that the host issues, if it does: a host that
@@ -314,9 +323,8 @@ fn begin_with_a_code(world: &mut World, test: &str, group: &Group, new: &mut New
 /// A new device begins with a code of the host and is bootstrapped, while storage works and the network loses
 /// nothing: the host then holds its admission request, unless it can hold no more.
 fn arrives(world: &mut World, test: &str, group: &Group, new: &mut NewDevices) -> Result<(), Failure> {
-    let policy = std::mem::take(&mut world.store_policy);
+    let policy = storage_works(world)?;
     let faults = std::mem::take(&mut world.faults);
-    world.answer_held_stores(group.host.device)?;
     begin_with_a_code(world, test, group, new)?;
     world.run_messages(DELIVERIES_OF_AN_ARRIVAL)?;
     world.store_policy = policy;

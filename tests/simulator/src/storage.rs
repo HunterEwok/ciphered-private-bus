@@ -145,6 +145,13 @@ impl RecordStore {
         before.map(|pending| pending.name).collect()
     }
 
+    /// The request not yet confirmed that was made before `store_id` for the record `name`, if one waits.
+    #[must_use]
+    pub fn asked_earlier(&self, store_id: u32, name: RecordName) -> Option<u32> {
+        let mut earlier = self.pending.iter().take_while(|pending| pending.store_id != store_id);
+        earlier.find(|pending| pending.name == name).map(|pending| pending.store_id)
+    }
+
     /// Puts a record in the store as the application holds it, whatever the core asked: what
     /// another library, or a damaged memory, left there.
     pub fn put(&mut self, name: RecordName, record: Record) {
@@ -269,6 +276,8 @@ mod tests {
         store.request(write(SECOND_STORE, NEW_BYTE));
         assert_eq!(store.names_asked_before(&[SECOND_STORE]), vec![NAME]);
         assert!(store.names_asked_before(&[FIRST_STORE, SECOND_STORE]).is_empty());
+        assert_eq!(store.asked_earlier(SECOND_STORE, NAME), Some(FIRST_STORE));
+        assert_eq!(store.asked_earlier(FIRST_STORE, NAME), None);
         assert!(store.fail(FIRST_STORE));
         assert!(store.names_asked_before(&[SECOND_STORE]).is_empty());
     }

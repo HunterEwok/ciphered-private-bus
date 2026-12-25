@@ -176,7 +176,8 @@ impl RecordMark {
     }
 }
 
-/// How the application answers store requests.
+/// How the application answers store requests. Whatever it says, a request waits while an earlier one for the
+/// same record does, so that an earlier write never replaces a later one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StorePolicy {
     /// One write in this many fails; 0 for none.
@@ -186,8 +187,7 @@ pub struct StorePolicy {
     /// Whether requests wait for the test to answer them, so that the power can fail between a
     /// request and its confirmation.
     pub hold: bool,
-    /// One request in this many waits as with `hold`, while the others are answered; 0 for none. Then a request
-    /// waits as well while an earlier one for the same record does: an earlier write never replaces a later one.
+    /// One request in this many waits as with `hold`, while the others are answered; 0 for none.
     pub wait_one_in: u64,
 }
 
@@ -696,9 +696,10 @@ impl World {
     /// Whether the application answers a store request of a device at once; `waiting` names the records of the
     /// requests made before it that wait.
     fn is_answered(&mut self, position: usize, store: &StoreRequest, waiting: &[RecordName]) -> bool {
-        let wait_one_in = self.store_policy.wait_one_in;
-        !self.store_policy.hold
-            && (wait_one_in == 0 || !(self.random.chance(1, wait_one_in) || waiting.contains(&store.name)))
+        let StorePolicy { hold, wait_one_in, .. } = self.store_policy;
+        let waits = hold || (wait_one_in != 0 && self.random.chance(1, wait_one_in));
+        !waits
+            && !waiting.contains(&store.name)
             && !self.left_unconfirmed.iter().any(|(device, kind)| *device == position && kind.0 == store.name.kind)
     }
 
@@ -968,8 +969,18 @@ impl World {
     /// # Errors
     ///
     /// The participant does not exist or has no power, the library refused the answer, or it asks again at
-    /// once each time a request fails and is never quiet.
+    /// once each time a request fails and is never quiet; or an earlier request for the same record still waits,
+    /// which is an error of the test.
     pub fn answer_store(&mut self, participant: Participant, store: &StoreRequest) -> Result<(), String> {
+        if let Participant::Device(position) = participant {
+            if let Some(earlier) = self.device(position)?.store.asked_earlier(store.store_id, store.name) {
+                return Err(format!(
+                    "the test answers the store request {} of {participant:?} before the earlier one {earlier} for the \
+                     same record {:?}",
+                    store.store_id, store.name
+                ));
+            }
+        }
         let policy = self.store_policy;
         let is_kept = matches!(store.operation, Operation::Delete)
             && self
@@ -1648,7 +1659,7 @@ mod tests {
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
-    use crate::storage::{Operation, RecordName};
+    use crate::storage::{Operation, Pending, RecordName};
 
     const SEED: u64 = 1;
     const SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
@@ -1673,6 +1684,28 @@ mod tests {
             assert_eq!(broken.len(), 1, "{broken:?}");
             assert!(broken.iter().all(|violation| violation.ends_with(&format!("code {code}"))), "{broken:?}");
         }
+        Ok(())
+    }
+
+    /// Whatever the policy, a request waits behind an earlier one for its record, and none is answered before it.
+    #[test]
+    fn a_request_waits_while_an_earlier_one_for_its_record_does() -> Result<(), String> {
+        const EARLIER: u32 = 1;
+        const LATER: u32 = 2;
+        const OF_ANOTHER_RECORD: u32 = 3;
+        const NAME: RecordName = RecordName { kind: 1, index: 0 };
+        const OTHER_NAME: RecordName = RecordName { kind: 1, index: 1 };
+        let request = |store_id, name| StoreRequest { store_id, name, operation: Operation::Delete };
+        let (mut world, position) = world_with_a_device()?;
+        for (store_id, name) in [(EARLIER, NAME), (LATER, NAME), (OF_ANOTHER_RECORD, OTHER_NAME)] {
+            let pending = Pending { store_id, name, operation: Operation::Delete };
+            world.device(position)?.store.request(pending);
+        }
+        let asked = vec![request(LATER, NAME), request(OF_ANOTHER_RECORD, OTHER_NAME)];
+        let answered = world.answered_at_once(position, asked)?;
+        assert_eq!(answered.iter().map(|store| store.store_id).collect::<Vec<_>>(), [OF_ANOTHER_RECORD]);
+        let refused = world.answer_store(Participant::Device(position), &request(LATER, NAME));
+        assert!(refused.is_err_and(|error| error.contains("before the earlier one 1")));
         Ok(())
     }
 

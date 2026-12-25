@@ -214,6 +214,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Changed
 
+- Goal 10 is shorter, and the group owner destroys the owner key of an epoch that has ended once a group copy
+  made after that owner key update is saved outside the host, no longer at the update itself: until then that
+  key repeats the update on another device if the new host is lost. The format and the interface say the same.
 - Contribution policy: code from outside is not accepted; the repository is written by its
   maintainer alone. Issues and private security reports stay open.
 - The repository hygiene check now also scans dot-files and directories (previously

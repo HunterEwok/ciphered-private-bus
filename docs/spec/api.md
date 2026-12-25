@@ -341,11 +341,12 @@ record is stored before what depends on it is sent (Section 5.2).
 ### 3.3. Stop
 
 A core stops taking steps in its group when it holds evidence that its own key is copied, when the
-group owner has removed it (Section 7.4), when it takes the group closure as a group member, or when
-its boot count can grow no more ([GOALS], goals 2, 8 and 10; [FORMAT], Sections 6.6, 7.3, 7.6 and
-13.2). It then reports `CPB_EVENT_STOPPED` with the reason, every command gives
-`CPB_STATUS_STOPPED`, and the role in the state snapshot is `CPB_ROLE_STOPPED`. To take part in a
-group again the device is bootstrapped as a new device with a new device key, in a new core.
+group owner has removed it (Section 7.4), when it takes the group closure as a group member or as a
+device that has been bootstrapped, or when its boot count can grow no more ([GOALS], goals 2, 8 and
+10; [FORMAT], Sections 6.6, 7.3, 7.6 and 13.2). It then reports `CPB_EVENT_STOPPED` with the reason,
+every command gives `CPB_STATUS_STOPPED`, and the role in the state snapshot is `CPB_ROLE_STOPPED`.
+To take part in a group again the device is bootstrapped as a new device with a new device key, in a
+new core.
 
 A group member does not stop when the host reports that it cannot bring the device to the current
 epoch: it waits for the missing owner key updates and otherwise goes on with what it holds ([GOALS],
@@ -1258,7 +1259,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer). |
 | `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
 | `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. Also when a message in a group copy has a tail of a later minor version that the core cannot hold (format 3.3). |
-| `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device has stopped in this group: its own key is copied, the group owner removed it, it took the group closure as a group member, or its boot count can grow no more (format 13.2). It returns only by bootstrapping with a new device key (goals 2, 8 and 10). |
+| `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device has stopped in this group: its own key is copied, the group owner removed it, it took the group closure as a group member or as a device that has been bootstrapped, or its boot count can grow no more (format 13.2). It returns only by bootstrapping with a new device key (goals 2, 8 and 10). |
 | `CPB_STATUS_NOT_HOST` | 19 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call is for the host, and this device is not the host. |
 | `CPB_STATUS_STORAGE_FAILED` | 20 | `CPB_ERROR_CLASS_RETRY_LATER` | The application reported that it could not write a record; the core sends nothing that depends on it. |
 | `CPB_STATUS_INVALID_RECORD` | 21 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A record given to load_record is malformed or does not agree with the records loaded before it. |

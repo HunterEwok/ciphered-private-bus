@@ -300,8 +300,9 @@ typedef enum cpb_status {
     CPB_STATUS_CAPACITY = 17,
     /**
      * The device has stopped in this group: its own key is copied, the group owner removed it, it
-     * took the group closure as a group member, or its boot count can grow no more (format 13.2).
-     * It returns only by bootstrapping with a new device key (goals 2, 8 and 10).
+     * took the group closure as a group member or as a device that has been bootstrapped, or its
+     * boot count can grow no more (format 13.2). It returns only by bootstrapping with a new device
+     * key (goals 2, 8 and 10).
      */
     CPB_STATUS_STOPPED = 18,
     /**

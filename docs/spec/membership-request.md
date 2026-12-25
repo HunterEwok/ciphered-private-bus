@@ -260,7 +260,7 @@ only about its own.
 | `refused` | the group owner refused the new device |
 | `expired` | the time of the code passed |
 | `checks_failed` | the host closed the short code after failed checks ([FORMAT], Section 8.6) |
-| `revoked` | the code was closed on the host, or by a later code of the same requester (Section 4.2) |
+| `revoked` | the code was closed before its time: by the host or a person on it, by an owner key update if the host issued it ([FORMAT], Section 8.1), or by a later code of the same requester (Section 4.2) |
 | `unknown` | the host knows nothing of the code: the request did not arrive or was refused, or the host has restarted, is another device than before or has forgotten the code |
 
 `unknown` is always allowed. A host keeps its open codes in volatile memory only ([FORMAT], Sections
@@ -653,7 +653,7 @@ response:  02 00000007 00000040
 | The host restarts while a code is open. | The code is closed and its state is `unknown`. A person enters the code again, or the requester obtains a new one. |
 | The host restarts while an admission request is held. | The host holds the request and still knows who brought the code; the state is `awaiting_decision`. |
 | The requester restarts. | It can ask with `code_state` if it has kept the exchange identifier. |
-| The owner key is updated while a code is open. | A code that the host issued no longer serves ([FORMAT], Section 8.1); one that a new device issued does. |
+| The owner key is updated while a code is open. | The host closes a code that it issued ([FORMAT], Section 8.1), and its state is `revoked`; one that a new device issued stays open. |
 | Another device becomes the host. | It knows none of the codes and none of the requests to leave. |
 | The response to `leave` is lost. | Another copy is answered in the same way, also after a restart of the host. |
 | The device erases its key without a response. | The group owner sees a device that is silent, and removes it. |

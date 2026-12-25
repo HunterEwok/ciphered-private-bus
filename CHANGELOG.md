@@ -214,3 +214,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   state or session no longer makes the core refuse the first new transfers of a sender; an error kept
   in debug mode loses its diagnostic when the diagnostics mode changes to release. The memory plan
   of the protocols takes the receive window of the core.
+- C interface of the application protocols: `NULL` in place of the core is
+  `CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT`, no longer a refusal of the core; the bytes of an event are read
+  before the core is called again; a definition is read only in the fields that its form uses; and the
+  header says which bytes an application copies, when it calls `cpb_protocols_advance` and which refusals
+  last. CI compares the functions of both static libraries with their headers.

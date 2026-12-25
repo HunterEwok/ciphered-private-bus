@@ -27,7 +27,7 @@ description = "Version, statuses, and the functions that take no object."
 [[group]]
 name = "setup"
 title = "Protocols of a device"
-description = "One cpb_protocols serves one core. The application makes it before cpb_core_start_session and defines the protocols the device takes part in. After every call that gives the core input it passes each event it polls from the core to cpb_protocols_handle_event, then polls cpb_protocols_poll_event and cpb_protocols_poll_log until they are empty, and then what the core has to send. The library sets no time to wait and sends no copy of a message by itself. A length of a message is in data packets of CPB_MAX_PAYLOAD_LENGTH bytes. Texts that the application gives are UTF-8 and end in a NUL; texts of other devices are lent as cpb_bytes, without a NUL. Bytes that a function or an event lends stay valid until the next call with the same cpb_protocols."
+description = "One cpb_protocols serves one core. The application makes it before cpb_core_start_session and defines the protocols the device takes part in. After every call that gives the core input it passes each event it polls from the core to cpb_protocols_handle_event, then polls cpb_protocols_poll_event and cpb_protocols_poll_log until they are empty, and then what the core has to send; after that it calls cpb_protocols_advance, and sends again if the core has more. The library sets no time to wait and sends no copy of a message by itself. A length of a message is in data packets of CPB_MAX_PAYLOAD_LENGTH bytes. Texts that the application gives are UTF-8 and end in a NUL; texts of other devices are lent as cpb_bytes, without a NUL. Bytes that a function or an event lends stay valid until the next call with the same cpb_protocols."
 
 [[group]]
 name = "requester"
@@ -129,7 +129,7 @@ description = "The longest name of a protocol for private use, in bytes (applica
 [[enum]]
 name = "cpb_protocols_status"
 group = "common"
-description = "The result of a call. A call that is refused changes nothing and sends nothing."
+description = "The result of a call. A call that is refused sends nothing, and changes nothing but the status that cpb_protocols_last_core_status gives."
 values = [
   { name = "CPB_PROTOCOLS_STATUS_OK", value = 0, description = "The call did what it says." },
   { name = "CPB_PROTOCOLS_STATUS_EMPTY", value = 1, description = "There is nothing to give now." },
@@ -139,9 +139,9 @@ values = [
   { name = "CPB_PROTOCOLS_STATUS_WRONG_STATE", value = 5, description = "The protocols were wiped." },
   { name = "CPB_PROTOCOLS_STATUS_BUFFER_TOO_SMALL", value = 6, description = "The buffer for a text is too small; the length needed is given." },
   { name = "CPB_PROTOCOLS_STATUS_UNKNOWN_PROTOCOL", value = 7, description = "The application protocol is not defined, or is not one the call is for." },
-  { name = "CPB_PROTOCOLS_STATUS_INVALID_DEFINITION", value = 8, description = "The definition of the protocol breaks the specification or does not fit in the memory." },
+  { name = "CPB_PROTOCOLS_STATUS_INVALID_DEFINITION", value = 8, description = "The definition of the protocol breaks the specification, its messages do not fit in the memory, or the limits leave no place for its messages or for its answers." },
   { name = "CPB_PROTOCOLS_STATUS_TOO_LONG", value = 9, description = "The message is longer than the memory given for it, or than the protocol allows." },
-  { name = "CPB_PROTOCOLS_STATUS_NO_ROOM", value = 10, description = "Every place for it is taken; a place becomes free when an exchange or a message ends." },
+  { name = "CPB_PROTOCOLS_STATUS_NO_ROOM", value = 10, description = "Every place for it is taken; a place becomes free when an exchange or a message ends. The places of the definitions (cpb_protocols_define_protocol) and of the exceptions (cpb_protocols_set_taken_from) do not become free by themselves." },
   { name = "CPB_PROTOCOLS_STATUS_NOT_HELD", value = 11, description = "The library holds no exchange, request, notification or transfer of this name." },
   { name = "CPB_PROTOCOLS_STATUS_STILL_SENDING", value = 12, description = "The last copy of the message is still being sent." },
   { name = "CPB_PROTOCOLS_STATUS_ALREADY_DECIDED", value = 13, description = "The exchange has its outcome already; cpb_protocols_poll_event gives it." },
@@ -163,7 +163,7 @@ values = [
 name = "cpb_application_protocol"
 group = "common"
 format_enum = "ApplicationProtocol"
-description = "The application protocol numbers that the message format assigns (format 16.4). Every other number below CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST is unassigned."
+description = "The application protocol numbers that the message format assigns (format 16.4). The number 0 is reserved, and every other number below CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST is unassigned."
 values = [
   { name = "CPB_APPLICATION_PROTOCOL_ECHO", value = 1, format_value = "echo", description = "Echo." },
   { name = "CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION", value = 2, format_value = "device_description", description = "Device Description." },
@@ -368,7 +368,7 @@ fields = [
   { name = "longest_message_taken", type = "uint32_t", description = "The longest message of Request and Response the device takes, in data packets." },
   { name = "max_messages_per_sender", type = "uint32_t", description = "The most of max_incoming_messages that come from one device, so that no device can take the places of all (application-protocols.md 9.4)." },
   { name = "max_request_records", type = "uint32_t", description = "Exchange identifiers remembered as executed or refused, and as taken in notifications." },
-  { name = "max_request_sources", type = "uint32_t", description = "Pairs of a device and a protocol for which such identifiers are remembered. A request of the mode at most once is discarded without a place for its pair (application-protocols.md 3.7)." },
+  { name = "max_request_sources", type = "uint32_t", description = "Places that remember from which device and in which protocol such identifiers came. A device that sends both requests and notifications of one protocol takes two. A request of the mode at most once is discarded if there is no place for it (application-protocols.md 3.7)." },
   { name = "max_remembered_transfers", type = "uint32_t", description = "Whole transfers remembered for Transfer Receipt beside those the core has open." },
   { name = "max_protocols", type = "uint32_t", description = "Application protocols defined." },
   { name = "max_exceptions", type = "uint32_t", description = "Pairs of a device and a protocol that this device does not take from that device (cpb_protocols_set_taken_from)." },
@@ -550,7 +550,7 @@ name = "cpb_protocols_status_may_pass"
 group = "common"
 returns = "bool"
 thread_safe = true
-description = "Says whether the same call can succeed later without a change by a person or in the program. For CPB_PROTOCOLS_STATUS_CORE_REFUSED it says false; cpb_status_class of the status of the core says more."
+description = "Says whether the same call can succeed later without a change by a person or in the program. For CPB_PROTOCOLS_STATUS_CORE_REFUSED it says false; cpb_status_class of the status of the core says more. It does not know the call: for CPB_PROTOCOLS_STATUS_NO_ROOM it says true, which does not hold for a definition or an exception."
 parameters = [
   { name = "status", type = "cpb_protocols_status", description = "The status." },
 ]
@@ -580,10 +580,10 @@ parameters = [
 name = "cpb_protocols_init"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Makes the protocols of a core in the given memory. No protocol is defined yet. If the core is in a session already, exchanges and requests of the mode at most once wait until it begins another one (CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE)."
+description = "Makes the protocols of a core in the given memory. No protocol is defined yet. If the core is in a session already, new exchanges and requests of the mode at most once wait until it begins another one (CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE); cpb_protocols_resume_request does not wait."
 parameters = [
   { name = "protocols", type = "cpb_protocols **", description = "Receives the protocols, which live in memory." },
-  { name = "memory", type = "void *", description = "The memory, at least the size cpb_protocols_memory_size returned." },
+  { name = "memory", type = "void *", description = "The memory, at least the size cpb_protocols_memory_size returned. Until the wipe only the library uses it: nothing that any call is given to read or to fill lies in it." },
   { name = "memory_size", type = "size_t", description = "The size of memory in bytes." },
   { name = "config", type = "const cpb_protocols_config *", description = "The same configuration as given to cpb_protocols_memory_size." },
   { name = "core", type = "cpb_core *", description = "The core the protocols serve. Every later call that takes a core is given the same one." },
@@ -602,7 +602,7 @@ parameters = [
 name = "cpb_protocols_last_core_status"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Gives the status of the core behind the last CPB_PROTOCOLS_STATUS_CORE_REFUSED; CPB_PROTOCOLS_STATUS_EMPTY if there was none."
+description = "Gives the status of the core behind the last CPB_PROTOCOLS_STATUS_CORE_REFUSED; CPB_PROTOCOLS_STATUS_EMPTY if there was none. After cpb_protocols_init was refused there are no protocols to ask: the core it was given is not live."
 parameters = [
   { name = "protocols", type = "const cpb_protocols *", description = "The protocols." },
   { name = "core_status", type = "cpb_status *", description = "Receives the status." },
@@ -612,7 +612,7 @@ parameters = [
 name = "cpb_protocols_define_protocol"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Defines a protocol, or defines it anew, and sets its receive limit in the core (cpb_core_set_receive_limit). Messages of a protocol that is not defined are not answered."
+description = "Defines a protocol, or defines it anew, and sets its receive limit in the core (cpb_core_set_receive_limit). Messages of a protocol that is not defined are not answered. While an exchange of the protocol is open, the receive limit is no smaller than the longest response its request asks for. CPB_PROTOCOLS_STATUS_CORE_REFUSED with CPB_STATUS_CAPACITY if the core has no room for one more receive limit."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -635,7 +635,7 @@ parameters = [
 name = "cpb_protocols_set_diagnostics_mode"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Chooses whether the errors this device sends carry the cause as their diagnostic: in debug mode they do, in release mode the diagnostic is empty (application-protocols.md 3.9). The default follows the build of the library; this call is the one way to override it, at any time. The log has the cause in both modes."
+description = "Chooses whether the errors this device sends carry the cause as their diagnostic: in debug mode they do, in release mode the diagnostic is empty (application-protocols.md 3.9). The default follows the build of the library; this call is the one way to override it, at any time. An error that is kept for another copy of its request loses its diagnostic with the change to release mode. The cause of an error that the library sends by itself is in cpb_protocols_poll_log in both modes; the cause that the application gives to cpb_protocols_send_error is not, and the application writes it to its own log."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "mode", type = "cpb_diagnostics_mode", description = "The mode." },
@@ -656,7 +656,7 @@ parameters = [
 name = "cpb_protocols_handle_event"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Takes one event that cpb_core_poll_event gave, before the core is given any further input and before the next call into it, because the event lends bytes of the core. The application passes every event of the core."
+description = "Takes one event that cpb_core_poll_event gave, before the next call into the core, because the event lends bytes of the core. The application passes every event of the core. The function reads the event and then calls the core, so the bytes that the event lends are no longer valid when it returns: an application that wants them for itself copies them before."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -669,7 +669,7 @@ parameters = [
 name = "cpb_protocols_advance"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Goes on with everything that waits for the core: messages that are not sent yet and transfers to forget. cpb_protocols_handle_event and every call that sends do this too; a call on its own is needed only after the core had no room and then sent packets without reporting an event."
+description = "Goes on with everything that waits for the core: messages that are not sent yet and transfers to forget. cpb_protocols_handle_event and every call that sends do this too; the application calls it once cpb_core_poll_transmit has given everything, because no event says that the core has room again for the rest of a message."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -767,7 +767,7 @@ parameters = [
 name = "cpb_protocols_resume_request"
 group = "requester"
 returns = "cpb_protocols_status"
-description = "Goes on with an exchange of an earlier session from its request, as cpb_protocols_get_request_message gave it, and sends another copy. A request of the mode at most once is not executed again: the copy brings the response that is kept, or an error that says what the responder knows."
+description = "Goes on with an exchange of an earlier session from its request, as cpb_protocols_get_request_message gave it, and sends another copy, also in a session that began before the protocols were made. A request of the mode at most once is not executed again: the copy brings the response that is kept, or an error that says what the responder knows."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -929,7 +929,7 @@ parameters = [
 name = "cpb_protocols_send_description"
 group = "standard"
 returns = "cpb_protocols_status"
-description = "Sends the description of this device, with every protocol it takes from the receiver, as a notification: to a device that may not send to this one, or when the protocols have changed."
+description = "Sends the description of this device, with every protocol it takes from the receiver, as a notification: to a device that may not send to this one, or when the protocols have changed. CPB_PROTOCOLS_STATUS_TOO_LONG also if its entries take more than 65,535 bytes."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -965,7 +965,7 @@ parameters = [
 name = "cpb_protocols_open_transfer"
 group = "standard"
 returns = "cpb_protocols_status"
-description = "Begins a transfer of a protocol that is not of Request and Response, as cpb_core_open_transfer does, and gives the name by which cpb_protocols_request_receipt asks about it. The application sends its packets with cpb_core_send_data."
+description = "Begins a transfer of a protocol that is not of Request and Response, nor a standard one, as cpb_core_open_transfer does, and gives the name by which cpb_protocols_request_receipt asks about it. The application sends its packets with cpb_core_send_data."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -980,7 +980,7 @@ parameters = [
 name = "cpb_protocols_get_notification_transfer"
 group = "standard"
 returns = "cpb_protocols_status"
-description = "Gives the transfer in which a notification was sent last, for cpb_protocols_request_receipt. CPB_PROTOCOLS_STATUS_NOT_HELD before its first packet is sent and once another message has taken its place."
+description = "Gives the transfer in which a notification was sent last, for cpb_protocols_request_receipt. CPB_PROTOCOLS_STATUS_NOT_HELD before the core has taken its first packet and once another message has taken its place."
 parameters = [
   { name = "protocols", type = "const cpb_protocols *", description = "The protocols." },
   { name = "notification", type = "const cpb_exchange_id *", description = "The notification." },

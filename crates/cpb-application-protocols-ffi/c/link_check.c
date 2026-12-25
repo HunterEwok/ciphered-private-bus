@@ -87,51 +87,6 @@ static void done(cpb_protocols_status status, const char *what)
     }
 }
 
-/* Every function of the header, so that one the library lacks does not link. */
-typedef void (*any_function)(void);
-static const any_function every_function[] = {
-    (any_function)cpb_protocols_api_version,
-    (any_function)cpb_protocols_status_text,
-    (any_function)cpb_protocols_status_may_pass,
-    (any_function)cpb_exchange_error_name,
-    (any_function)cpb_protocols_memory_size,
-    (any_function)cpb_protocols_init,
-    (any_function)cpb_protocols_wipe,
-    (any_function)cpb_protocols_last_core_status,
-    (any_function)cpb_protocols_define_protocol,
-    (any_function)cpb_protocols_set_taken_from,
-    (any_function)cpb_protocols_set_diagnostics_mode,
-    (any_function)cpb_protocols_forget_device,
-    (any_function)cpb_protocols_handle_event,
-    (any_function)cpb_protocols_advance,
-    (any_function)cpb_protocols_poll_event,
-    (any_function)cpb_protocols_poll_log,
-    (any_function)cpb_describe_protocols_log_record,
-    (any_function)cpb_protocols_send_request,
-    (any_function)cpb_protocols_repeat_request,
-    (any_function)cpb_protocols_stop_waiting,
-    (any_function)cpb_protocols_get_request_message,
-    (any_function)cpb_protocols_resume_request,
-    (any_function)cpb_protocols_get_longest_request_body,
-    (any_function)cpb_protocols_get_request_body,
-    (any_function)cpb_protocols_send_response,
-    (any_function)cpb_protocols_send_error,
-    (any_function)cpb_protocols_send_notification,
-    (any_function)cpb_protocols_repeat_notification,
-    (any_function)cpb_protocols_define_echo,
-    (any_function)cpb_protocols_send_echo,
-    (any_function)cpb_protocols_define_device_description,
-    (any_function)cpb_protocols_set_description_texts,
-    (any_function)cpb_protocols_request_description,
-    (any_function)cpb_protocols_send_description,
-    (any_function)cpb_get_protocol_entry,
-    (any_function)cpb_protocols_define_transfer_receipt,
-    (any_function)cpb_protocols_open_transfer,
-    (any_function)cpb_protocols_get_notification_transfer,
-    (any_function)cpb_protocols_request_receipt,
-    (any_function)cpb_protocols_discard_transfer,
-};
-
 /* One device: its core, its protocols, their memory, its key reference and its address. */
 typedef struct device {
     void *core_memory;
@@ -375,6 +330,9 @@ static void run(device devices[DEVICES])
             while (carry(devices, from)) {
                 moved = 1;
             }
+            /* The core has room again, which no event says. */
+            done(cpb_protocols_advance(devices[from].protocols, devices[from].core, START_TIME),
+                 "cpb_protocols_advance");
         }
         if (!moved) {
             return;
@@ -565,9 +523,6 @@ int main(int argc, char **argv)
 
     expect(cpb_protocols_api_version() == CPB_PROTOCOLS_API_VERSION, "the version is that of the header");
     expect(cpb_api_version() == CPB_API_VERSION, "the version of the core is that of its header");
-    for (size_t index = 0u; index < sizeof every_function / sizeof every_function[0]; index++) {
-        expect(every_function[index] != NULL, "every function of the header is defined");
-    }
     expect(!cpb_protocols_status_may_pass(CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT), "a wrong argument stays wrong");
     if (argc != 2 || (stream = fopen(argv[1], "rb")) == NULL) {
         expect(0, "the check is given the file of the group of four");

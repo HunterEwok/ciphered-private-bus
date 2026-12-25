@@ -101,6 +101,9 @@ pub(crate) const LIMITS: LimitsFields = LimitsFields {
     max_log_records: 32,
 };
 
+/// What memory of the application holds before the library writes it: the library may not count on zeros.
+pub(crate) const NOT_ZERO: u8 = 0xA5;
+
 /// A block of memory with the alignment the header asks for.
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
@@ -112,8 +115,7 @@ pub(crate) struct Memory(Vec<Block>);
 
 impl Memory {
     pub(crate) fn new(size: usize) -> Self {
-        // Not zeros: the library may not count on them.
-        Self(vec![Block([0xA5; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)])
+        Self(vec![Block([NOT_ZERO; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)])
     }
 
     pub(crate) fn start(&mut self) -> *mut c_void {
@@ -137,6 +139,23 @@ pub(crate) fn empty<T>() -> T {
     unsafe {
         structure.as_mut_ptr().cast::<u32>().write(u32::try_from(size_of::<T>()).unwrap());
         structure.assume_init()
+    }
+}
+
+/// What `fill` writes into a structure with its `struct_size` and no zeros in any other byte: the library
+/// writes every field itself. `None` when there is nothing to give.
+pub(crate) fn polled<T>(fill: impl FnOnce(*mut T) -> u32) -> Option<T> {
+    let mut structure = core::mem::MaybeUninit::<T>::uninit();
+    // SAFETY: as in `empty`; the library has written the whole structure when it says so.
+    unsafe {
+        structure.as_mut_ptr().write_bytes(NOT_ZERO, 1);
+        structure.as_mut_ptr().cast::<u32>().write(u32::try_from(size_of::<T>()).unwrap());
+        let status = fill(structure.as_mut_ptr());
+        if status == ProtocolsStatus::Empty.value() {
+            return None;
+        }
+        ok(status);
+        Some(structure.assume_init())
     }
 }
 
@@ -178,19 +197,23 @@ pub(crate) fn config() -> ConfigFields {
     ConfigFields { limits: LIMITS, max_open_transfers: MAX_OPEN_TRANSFERS, receive_window: RECEIVE_WINDOW, ..empty() }
 }
 
-/// The mode of a request of [`MIXED`]; the context counts the calls.
+/// The first byte of the requests of [`MIXED`] of each mode: the context of [`mode_of_mixed`].
+struct FirstBytes {
+    idempotent: u8,
+    at_most_once: u8,
+}
+
+static FIRST_BYTES: FirstBytes = FirstBytes { idempotent: READ, at_most_once: WRITE };
+
+/// The mode of a request of [`MIXED`].
 unsafe extern "C" fn mode_of_mixed(context: *mut c_void, first_part: *const u8, length: usize) -> u32 {
-    // SAFETY: the context is the counter of the definition; the library passes `length` bytes.
-    let first = unsafe {
-        let calls = context.cast::<u32>();
-        calls.write(calls.read().checked_add(1).unwrap());
-        (length > 0).then(|| first_part.read())
-    };
-    match first {
-        Some(READ) => enumerated("CPB_REQUEST_MODE_IDEMPOTENT"),
-        Some(WRITE) => enumerated("CPB_REQUEST_MODE_AT_MOST_ONCE"),
-        _ => enumerated("CPB_REQUEST_MODE_NOT_TOLD"),
-    }
+    // SAFETY: the context is the one of the definition; the library passes `length` bytes.
+    let (known, first) = unsafe { (&*context.cast::<FirstBytes>(), (length > 0).then(|| first_part.read())) };
+    enumerated(match first {
+        Some(first) if first == known.idempotent => "CPB_REQUEST_MODE_IDEMPOTENT",
+        Some(first) if first == known.at_most_once => "CPB_REQUEST_MODE_AT_MOST_ONCE",
+        _ => "CPB_REQUEST_MODE_NOT_TOLD",
+    })
 }
 
 /// One device: its core and its protocols, each in memory of its own.
@@ -198,8 +221,6 @@ pub(crate) struct Device {
     _core_memory: Memory,
     _protocols_memory: Memory,
     definitions: Vec<*mut DefinitionFields>,
-    /// How often the library asked for the mode of a request.
-    pub(crate) mode_calls: *mut u32,
     pub(crate) core: *mut CoreHandle,
     pub(crate) protocols: *mut ProtocolsHandle,
     pub(crate) reference: KeyReferenceFields,
@@ -210,18 +231,15 @@ pub(crate) struct Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
-        // SAFETY: both were made by `Box::into_raw`, and no call uses the definitions any more.
-        unsafe {
-            for definition in self.definitions.drain(..) {
-                drop(Box::from_raw(definition));
-            }
-            drop(Box::from_raw(self.mode_calls));
+        for definition in self.definitions.drain(..) {
+            // SAFETY: `Box::into_raw` made it, and no call uses the definitions any more.
+            drop(unsafe { Box::from_raw(definition) });
         }
     }
 }
 
 /// The definitions of the protocols for private use.
-fn definitions(mode_calls: *mut u32) -> Vec<DefinitionFields> {
+fn definitions() -> Vec<DefinitionFields> {
     let form = DefinitionFields {
         form: enumerated("CPB_PROTOCOL_FORM_REQUEST_RESPONSE"),
         longest_request: 2,
@@ -242,7 +260,7 @@ fn definitions(mode_calls: *mut u32) -> Vec<DefinitionFields> {
             private_name: c"com.example.mixed".as_ptr(),
             mode: enumerated("CPB_REQUEST_MODE_NOT_TOLD"),
             mode_of_request: Some(mode_of_mixed),
-            mode_context: mode_calls.cast(),
+            mode_context: (&raw const FIRST_BYTES).cast_mut().cast(),
             notifications: enumerated("CPB_NOTIFICATIONS_TAKEN_NONE"),
             ..form
         },
@@ -327,7 +345,6 @@ impl Device {
     fn start(device: usize) -> Self {
         let (core_memory, core) = new_core(device);
         let (protocols_memory, protocols) = new_protocols(core);
-        let mode_calls = Box::into_raw(Box::new(0));
         let mut address = TransportAddressFields { length: ADDRESS_LENGTH, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
         address.bytes[0] = u8::try_from(device).unwrap();
         let mut rest = GROUP;
@@ -346,7 +363,7 @@ impl Device {
         }
         store_all(core);
         let mut kept = Vec::new();
-        for definition in definitions(mode_calls) {
+        for definition in definitions() {
             let definition = Box::into_raw(Box::new(definition));
             kept.push(definition);
             // SAFETY: both handles are live, and the definition lives as long as the device.
@@ -367,7 +384,6 @@ impl Device {
             _core_memory: core_memory,
             _protocols_memory: protocols_memory,
             definitions: kept,
-            mode_calls,
             core,
             protocols,
             reference: state_of(core).device,
@@ -397,33 +413,25 @@ impl Device {
         }
     }
 
+    /// The next event of the protocols, if there is one.
+    fn poll(&self) -> Option<ProtocolsEventFields> {
+        // SAFETY: the handle is live, and the structure is the one to fill.
+        polled(|event| unsafe { cpb_protocols_poll_event(self.protocols, event) })
+    }
+
     /// The next event of the protocols.
     pub(crate) fn event(&self) -> ProtocolsEventFields {
-        let mut event = empty();
-        // SAFETY: the handle is live and the structure is the test's.
-        ok(unsafe { cpb_protocols_poll_event(self.protocols, &raw mut event) });
-        event
+        self.poll().unwrap()
     }
 
     pub(crate) fn has_no_event(&self) {
-        let mut event: ProtocolsEventFields = empty();
-        // SAFETY: as in `event`.
-        check(unsafe { cpb_protocols_poll_event(self.protocols, &raw mut event) }, ProtocolsStatus::Empty);
+        assert!(self.poll().is_none());
     }
 
     /// The log records the protocols have waiting.
     pub(crate) fn log(&self) -> Vec<ProtocolsLogRecordFields> {
-        let mut records = Vec::new();
-        loop {
-            let mut record: ProtocolsLogRecordFields = empty();
-            // SAFETY: as in `event`.
-            let polled = unsafe { cpb_protocols_poll_log(self.protocols, &raw mut record) };
-            if polled == ProtocolsStatus::Empty.value() {
-                return records;
-            }
-            ok(polled);
-            records.push(record);
-        }
+        // SAFETY: as in `poll`.
+        core::iter::from_fn(|| polled(|record| unsafe { cpb_protocols_poll_log(self.protocols, record) })).collect()
     }
 }
 
@@ -453,16 +461,27 @@ impl Network {
         }
     }
 
-    /// Takes the next message of `from` to every device it is for; whether there was one.
-    fn carry(&mut self, from: usize) -> bool {
+    /// The next message that `from` sends; its bytes are lent until the next call of its core.
+    fn next_message(&self, from: usize) -> Option<Transmit> {
         let mut transmit: Transmit = empty();
         // SAFETY: the core is live and the structure is the test's.
         let polled = unsafe { cpb_core_poll_transmit(self.devices[from].core, &raw mut transmit) };
         if polled == Status::Empty.value() {
-            return false;
+            return None;
         }
         core_ok(polled);
         assert_eq!(u64::try_from(transmit.part.length).unwrap(), transmit.message_length, "one part");
+        Some(transmit)
+    }
+
+    /// Loses every message that `from` has to send; how many there were.
+    pub(crate) fn lose_messages_of(&self, from: usize) -> usize {
+        core::iter::from_fn(|| self.next_message(from)).count()
+    }
+
+    /// Takes the next message of `from` to every device it is for; whether there was one.
+    fn carry(&mut self, from: usize) -> bool {
+        let Some(transmit) = self.next_message(from) else { return false };
         let message = bytes_of(transmit.part);
         let address = self.devices[from].address;
         let destination = transmit.destination;

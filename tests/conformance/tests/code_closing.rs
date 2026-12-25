@@ -2,7 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Bootstrapping codes closed before their time (api.md 7.2, 7.3, A.1, A.2): the host revokes a
-//! code it issued and reports which code closed and why, and the code then bootstraps no device; a new
+//! code it issued and reports which code closed and why, and the code then bootstraps no device; an owner
+//! key update that the host takes closes the codes it issued, and only those (format 8.1, C.3); a new
 //! device closes the window of its short code, or the window ends at its time, and the device reports why,
 //! its counts of failed attempts as they were.
 
@@ -17,18 +18,21 @@ use cpb_conformance::catalog::{
     SHORT_CODE_WINDOW_SECONDS, restart, short_code_suites, skip_without_short_code, update_owner_key,
 };
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, hosted_group, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, Group, epochs_changed_to, hosted_group, hosted_group_with, new_device, next_group_state,
+    reported, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::observe::{first_of_kind, relay, required, run_for};
+use cpb_conformance::manage::{next_owner_keys, update_owner_key_in_flight};
+use cpb_conformance::observe::{asks_to_store, first_of_kind, names_kind, relay, required, run_for};
 use cpb_conformance::runs::run_suite;
-use cpb_conformance::states::{discard_claim, discards_naming_one_of, message_kind};
+use cpb_conformance::states::{DeviceState, discard_claim, discards_naming_one_of, message_kind, reach};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
+use cpb_simulator::owner::OwnerAnswer;
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Envelope, Participant, World};
+use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
 use cpb_sys::{
     CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
-    cpb_short_code_close_reason, cpb_status,
+    cpb_record_kind, cpb_role, cpb_short_code_close_reason, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -39,8 +43,28 @@ const NO_ATTEMPTS: u32 = 0;
 const CONFIRMATION_BIT: u8 = 1;
 /// How many times the length of a window is watched for its end.
 const WATCHED_LENGTHS: u32 = 2;
+/// The open codes that the hosts of these tests have room for, at the most.
+const MOST_CODES: u32 = 40;
+/// The outputs a host with little room holds between two polls: fewer than its open codes.
+const FEW_OUTPUTS: u32 = 32;
+/// The owner key updates made one after the other on a host full of codes.
+const OWNER_KEY_UPDATES: u32 = 2;
 /// The display name the new device proposes when it opens its window.
 const PROPOSED_NAME: &[u8] = b"new device";
+
+/// The codes that `host` reported closed since `mark`, in the order it reported them: the number it gave
+/// each, and why it closed.
+fn closed_codes(world: &World, host: usize, mark: usize) -> Vec<(u32, u32)> {
+    world
+        .events_since(Participant::Device(host), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Bootstrapping { code_id, close_reason, .. } => Some((*code_id, *close_reason)),
+            _ => None,
+        })
+        .collect()
+}
 
 /// The host revokes a bootstrapping code it issued: `cpb_core_revoke_bootstrapping_code` returns
 /// `CPB_STATUS_OK` and the host reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` once, naming the code
@@ -56,15 +80,7 @@ fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
     step_ok(&world, TEST, "api.md 7.2", issued)?;
     let mark = world.mark();
     let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
-    let closed: Vec<(u32, u32)> = world
-        .events_since(Participant::Device(host), mark)
-        .iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED)
-        .filter_map(|event| match &event.detail {
-            EventDetail::Bootstrapping { code_id, close_reason: reason, .. } => Some((*code_id, *reason)),
-            _ => None,
-        })
-        .collect();
+    let closed = closed_codes(&world, host, mark);
     check(
         &world,
         required(
@@ -83,9 +99,9 @@ fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
 /// announcement: its new device announcement and the host's answer, with room to spare.
 const STEPS_TO_THE_DEVICE_ANNOUNCEMENT: usize = 8;
 
-/// How a bootstrapping with a code the host revokes stands when the host revokes it.
-#[derive(Clone, Copy, Debug)]
-enum RevokedWhen {
+/// How a bootstrapping with a code stands when the host closes the code, or could.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeStands {
     /// No new device has used the code yet.
     BeforeUse,
     /// The host answered the new device announcement and waits for the bootstrap device
@@ -98,10 +114,19 @@ enum RevokedWhen {
 enum CodeSource {
     /// The host issued it (`cpb_core_issue_bootstrapping_code`).
     Host,
+    /// The host issued it for one new device, which it names (`cpb_core_issue_bootstrapping_code`).
+    HostForOneDevice,
     /// The new device issued it and the host took it (`cpb_core_accept_bootstrapping_code`).
     NewDevice,
     /// A short code of the new device that a person typed on the host (`cpb_core_enter_short_code`).
     Typed,
+}
+
+impl CodeSource {
+    /// Whether the host issued the code, which then names the Group of one epoch (format 8.1).
+    const fn is_the_host(self) -> bool {
+        matches!(self, Self::Host | Self::HostForOneDevice)
+    }
 }
 
 /// A code the host holds open: its number there, and the code the new device begins with, none for
@@ -115,8 +140,10 @@ impl OpenCode {
     /// Opens a code of `source` on `host` for `device`.
     fn of(world: &mut World, test: &str, source: CodeSource, host: usize, device: usize) -> Result<Self, Failure> {
         let (call, issued, code) = match source {
-            CodeSource::Host => {
-                let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+            CodeSource::Host | CodeSource::HostForOneDevice => {
+                let named = world.key_reference_of(device)?;
+                let named = (source == CodeSource::HostForOneDevice).then_some(named.as_slice());
+                let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, named)?;
                 let code = issued.code.clone();
                 (call, issued, Some(code))
             }
@@ -170,7 +197,7 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
     let mut failed = Vec::new();
     for ((suite, source), when) in code_sources(TEST)?
         .into_iter()
-        .flat_map(|case| [RevokedWhen::BeforeUse, RevokedWhen::MidBootstrapping].map(|when| (case, when)))
+        .flat_map(|case| [CodeStands::BeforeUse, CodeStands::MidBootstrapping].map(|when| (case, when)))
     {
         let mut world = World::new(SEED);
         let group = hosted_group(&mut world, TEST, suite)?;
@@ -179,12 +206,12 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
         let code = OpenCode::of(&mut world, TEST, source, host, device)?;
         let mark = world.mark();
         let revoked = match when {
-            RevokedWhen::BeforeUse => {
+            CodeStands::BeforeUse => {
                 let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
                 code.begin(&mut world, TEST, device)?;
                 revoked
             }
-            RevokedWhen::MidBootstrapping => {
+            CodeStands::MidBootstrapping => {
                 code.begin(&mut world, TEST, device)?;
                 let held = hold_the_device_announcement(&mut world, TEST, code.awaited())?;
                 let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
@@ -196,15 +223,7 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
         };
         settle_network(&mut world, TEST)?;
         let given = world.admission_requests(host)?.1.len();
-        let closed: Vec<(u32, u32)> = world
-            .events_since(Participant::Device(host), mark)
-            .iter()
-            .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED)
-            .filter_map(|event| match &event.detail {
-                EventDetail::Bootstrapping { code_id, close_reason: reason, .. } => Some((*code_id, *reason)),
-                _ => None,
-            })
-            .collect();
+        let closed = closed_codes(&world, host, mark);
         let held_request =
             reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
         let bootstrapped = reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
@@ -242,7 +261,8 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
 /// A code of each source, with a cipher suite that has it.
 fn code_sources(test: &str) -> Result<Vec<(cpb_cipher_suite, CodeSource)>, Failure> {
     let suite = run_suite(test)?;
-    let mut sources = vec![(suite, CodeSource::Host), (suite, CodeSource::NewDevice)];
+    let mut sources =
+        [CodeSource::Host, CodeSource::HostForOneDevice, CodeSource::NewDevice].map(|source| (suite, source)).to_vec();
     sources.extend(short_code_suites().first().map(|suite| (*suite, CodeSource::Typed)));
     Ok(sources)
 }
@@ -292,56 +312,366 @@ fn a_restart_of_the_host_closes_its_codes_without_an_event() -> Result<(), Failu
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The group owner updates the owner key while the host holds a code open, and approves the first group
-/// state of the new epoch. A code the host issued names the Group of the epoch before: no new device is
-/// bootstrapped with it, although it stays open, and the host revokes it as an open one. A code a new device
-/// issued names no Group and bootstraps that device into the new epoch (format 8.1).
+/// The group owner updates the owner key on the host while it holds a code open that no new device has used
+/// yet, or with which a bootstrapping is under way, and approves the first group state of the new epoch. A
+/// code the host issued names the Group of the epoch before: the host closes it once, with
+/// `CPB_CODE_OWNER_KEY_UPDATED`, no new device is bootstrapped with it, neither the one under way nor one
+/// that begins again, and the host has no such code to revoke. A code a new device issued and a short code
+/// typed on the host name no Group: they stay open and bootstrap their device into the new epoch (format
+/// 8.1, 9.9).
+///
+/// Requirement: T-128
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn only_a_code_of_the_new_device_serves_after_an_owner_key_update() -> Result<(), Failure> {
+fn an_owner_key_update_closes_a_code_the_host_issued_and_no_other() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/code_closing.rs::only_a_code_of_the_new_device_serves_after_an_owner_key_update";
+        "tests/conformance/tests/code_closing.rs::an_owner_key_update_closes_a_code_the_host_issued_and_no_other";
     let mut failed = Vec::new();
-    let suite = run_suite(TEST)?;
-    for source in [CodeSource::Host, CodeSource::NewDevice] {
+    for ((suite, source), stands) in code_sources(TEST)?
+        .into_iter()
+        .flat_map(|case| [CodeStands::BeforeUse, CodeStands::MidBootstrapping].map(|stands| (case, stands)))
+    {
         let mut world = World::new(SEED);
         let group = hosted_group(&mut world, TEST, suite)?;
         let host = group.host.device;
         let device = new_device(&mut world, TEST, "new device", suite)?;
         let code = OpenCode::of(&mut world, TEST, source, host, device)?;
-        update_owner_key(&mut world, TEST, &group)?;
-        next_group_state(&mut world, TEST, &group)?;
+        let mut held_back = Vec::new();
+        if stands == CodeStands::MidBootstrapping {
+            code.begin(&mut world, TEST, device)?;
+            held_back = hold_the_device_announcement(&mut world, TEST, code.awaited())?;
+        }
         let mark = world.mark();
-        code.begin(&mut world, TEST, device)?;
-        settle_network(&mut world, TEST)?;
-        let (bootstrapped, requests, closed) = outcome_of(&mut world, mark, host, device)?;
-        let epochs = (state_of(&mut world, device)?.epoch, state_of(&mut world, host)?.epoch);
-        let revoked = world.revoke_bootstrapping_code(host, code.code_id)?.status;
-        let (expected, held) = if source == CodeSource::Host {
-            let held = !bootstrapped && requests == 0 && closed == 0 && revoked == cpb_status::CPB_STATUS_OK;
+        update_owner_key(&mut world, TEST, &group)?;
+        let closed = closed_codes(&world, host, mark);
+        let (expected, held) = if source.is_the_host() {
             (
-                "after an owner key update no new device is bootstrapped with a code the host issued before it: no \
-                 CPB_EVENT_BOOTSTRAPPED and no admission request; the code stays open, and the host can revoke it",
-                held,
+                "a host that takes an owner key update made on it closes the open code that it issued: \
+                 CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once, with its code_id and CPB_CODE_OWNER_KEY_UPDATED",
+                closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_OWNER_KEY_UPDATED.0)],
             )
         } else {
-            let held = bootstrapped && requests == 1 && epochs.0 == epochs.1;
             (
-                "a code a new device issued serves in any epoch: after an owner key update it bootstraps that device \
-                 into the epoch of the host, and the host holds its admission request",
-                held,
+                "a host that takes an owner key update made on it leaves a code of a new device and a short code \
+                 open: no CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED",
+                closed.is_empty(),
             )
         };
+        let observed =
+            format!("code of {source:?}, {stands:?}: closed (code_id, reason) {closed:?} for code_id {}", code.code_id);
+        let claim = required(TEST, &["T-128"], "format 8.1, C.3; api.md 7.2, A.2", expected);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+        next_group_state(&mut world, TEST, &group)?;
+        for envelope in held_back {
+            world.inject(Participant::Device(host), &envelope.from_address, envelope.bytes)?;
+        }
+        settle_network(&mut world, TEST)?;
+        let used = if source.is_the_host() {
+            serves_no_more(&mut world, TEST, (host, device), &code)?
+        } else if source == CodeSource::Typed && stands == CodeStands::MidBootstrapping {
+            // The window of the device is open already, and when the device tries again is its own choice.
+            is_open_to_revoke(&mut world, TEST, host, &code)?
+        } else {
+            serves_in_the_new_epoch(&mut world, TEST, (host, device), &code)?
+        };
+        if let Err(observed) = used {
+            failed.push(format!("code of {source:?}, {stands:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// `device` begins with a code that the host closed at an owner key update: it is not bootstrapped, the host
+/// holds no admission request, reports nothing of the code again and has none to revoke. Gives what was
+/// observed if it was otherwise.
+fn serves_no_more(
+    world: &mut World,
+    test: &str,
+    (host, device): (usize, usize),
+    code: &OpenCode,
+) -> Result<Result<(), String>, Failure> {
+    let mark = world.mark();
+    code.begin(world, test, device)?;
+    settle_network(world, test)?;
+    let role = state_of(world, device)?.role;
+    let requests = world.admission_requests(host)?.1.len();
+    let revoked = world.revoke_bootstrapping_code(host, code.code_id)?.status;
+    let closed = closed_codes(world, host, mark);
+    let expected = "after an owner key update no new device is bootstrapped with a code the host issued before it, \
+                    not even one that had begun: it stays outside the group, and the host holds no admission \
+                    request; the code is closed, so cpb_core_revoke_bootstrapping_code does not return \
+                    CPB_STATUS_OK for it, and no second CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it";
+    let observed = format!(
+        "role of the new device {role:?}, admission requests {requests}, revoked then {revoked:?}, closed again \
+         {closed:?}"
+    );
+    let held = role == cpb_role::CPB_ROLE_OUTSIDE
+        && requests == 0
+        && revoked != cpb_status::CPB_STATUS_OK
+        && closed.is_empty();
+    let claim = required(test, &["T-128"], "format 8.1, 9.9; api.md 7.2", expected);
+    Ok(if record(world, claim, &observed, held)? == Outcome::Failed { Err(observed) } else { Ok(()) })
+}
+
+/// `device` begins with a code that stayed open at an owner key update, and is bootstrapped with it into the
+/// epoch of the host. Gives what was observed if it was not.
+fn serves_in_the_new_epoch(
+    world: &mut World,
+    test: &str,
+    (host, device): (usize, usize),
+    code: &OpenCode,
+) -> Result<Result<(), String>, Failure> {
+    let mark = world.mark();
+    code.begin(world, test, device)?;
+    settle_network(world, test)?;
+    let bootstrapped = reported(world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+    let requests = world.admission_requests(host)?.1.len();
+    let closed = closed_codes(world, host, mark);
+    let epochs = (state_of(world, device)?.epoch, state_of(world, host)?.epoch);
+    let expected = "a code a new device issued and a short code serve in any epoch: after an owner key update such a \
+                    code bootstraps its device into the epoch of the host, which holds the admission request and \
+                    closes the code with CPB_CODE_USED";
+    let observed = format!(
+        "bootstrapped {bootstrapped}, admission requests {requests}, closed (code_id, reason) {closed:?} for code_id \
+         {}, epochs of the new device and the host {epochs:?}",
+        code.code_id
+    );
+    let held = bootstrapped
+        && requests == 1
+        && epochs.0 == epochs.1
+        && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_USED.0)];
+    let claim = required(test, &[], "format 8.1, 9.9; api.md 7.2", expected);
+    Ok(if record(world, claim, &observed, held)? == Outcome::Failed { Err(observed) } else { Ok(()) })
+}
+
+/// The host holds the code open: it can revoke it. Gives what was observed if it cannot.
+fn is_open_to_revoke(
+    world: &mut World,
+    test: &str,
+    host: usize,
+    code: &OpenCode,
+) -> Result<Result<(), String>, Failure> {
+    let revoked = world.revoke_bootstrapping_code(host, code.code_id)?.status;
+    let expected = "a short code with which a bootstrapping was under way when the owner key was updated is still \
+                    open: cpb_core_revoke_bootstrapping_code returns CPB_STATUS_OK for it";
+    let observed = format!("revoked then {revoked:?}");
+    let claim = required(test, &[], "format 8.1, 9.9; api.md 7.2", expected);
+    let held = revoked == cpb_status::CPB_STATUS_OK;
+    Ok(if record(world, claim, &observed, held)? == Outcome::Failed { Err(observed) } else { Ok(()) })
+}
+
+/// Issues codes on `host` until it has no place for another; gives their numbers.
+fn fill_with_issued_codes(world: &mut World, test: &str, host: usize) -> Result<Vec<u32>, Failure> {
+    let mut issued = Vec::new();
+    for _ in 0..=MOST_CODES {
+        let (call, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        if call.status == cpb_status::CPB_STATUS_CAPACITY {
+            return Ok(issued);
+        }
+        step_ok(world, test, "api.md 7.2", call)?;
+        issued.push(code.code_id);
+    }
+    Err(Failure::from(format!("the host opened more than {MOST_CODES} codes")))
+}
+
+/// The numbers of the codes in `closed`, in ascending order, if each closed with
+/// `CPB_CODE_OWNER_KEY_UPDATED`; none if one closed for another reason.
+fn closed_by_the_update(closed: &[(u32, u32)]) -> Option<Vec<u32>> {
+    let updated = cpb_code_close_reason::CPB_CODE_OWNER_KEY_UPDATED.0;
+    let mut numbers: Vec<u32> =
+        closed.iter().map(|(code_id, reason)| (*reason == updated).then_some(*code_id)).collect::<Option<_>>()?;
+    numbers.sort_unstable();
+    Some(numbers)
+}
+
+/// A host, with a group state certificate or without one, has as many codes open as it has room for: codes
+/// it issued beside one of a new device and a short code. The group owner updates the owner key on it twice.
+/// Until the group copy with the update is saved, the host closes no code and has no place for another. Once
+/// it is saved, the host closes each code it issued, once, with `CPB_CODE_OWNER_KEY_UPDATED`, and has
+/// their places, and only theirs, for new codes (format 8.1, 11.4, C.3).
+///
+/// Requirement: T-128
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_owner_key_update_frees_the_places_of_the_codes_it_closes() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/code_closing.rs::an_owner_key_update_frees_the_places_of_the_codes_it_closes";
+    const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
+    const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
+    let short_code_suite = short_code_suites().first().copied();
+    let suite = short_code_suite.map_or_else(|| run_suite(TEST), Ok)?;
+    let mut failed = Vec::new();
+    for state in [DeviceState::Host, DeviceState::HostWithoutCertificate] {
+        let mut world = World::new(SEED);
+        let group = reach(&mut world, TEST, state, suite)?.group;
+        let host = group.host.device;
+        let with_a_code = new_device(&mut world, TEST, "device with a code", suite)?;
+        let _ = OpenCode::of(&mut world, TEST, CodeSource::NewDevice, host, with_a_code)?;
+        if short_code_suite.is_some() {
+            let with_a_short_code = new_device(&mut world, TEST, "device with a short code", suite)?;
+            let _ = OpenCode::of(&mut world, TEST, CodeSource::Typed, host, with_a_short_code)?;
+        }
+        let mut issued = fill_with_issued_codes(&mut world, TEST, host)?;
+        for update in 1..=OWNER_KEY_UPDATES {
+            let mark = world.mark();
+            world.store_policy.hold = true;
+            update_owner_key_in_flight(&mut world, TEST, &group)?;
+            world.answer_picked_stores(host, |pending| names_kind(pending, APPROVED_CHANGE))?;
+            let asked = asks_to_store(&world, host, GROUP_COPY);
+            let closed_before = closed_codes(&world, host, mark);
+            let one_more = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?.0.status;
+            world.store_policy.hold = false;
+            world.answer_picked_stores(host, |pending| names_kind(pending, GROUP_COPY))?;
+            settle_network(&mut world, TEST)?;
+            let closed = closed_codes(&world, host, mark);
+            let opened = fill_with_issued_codes(&mut world, TEST, host)?;
+            let observed = format!(
+                "{}, update {update}: codes issued {issued:?}; asks to store the group copy {asked}, closed before it \
+                 is saved {closed_before:?}, one more code then {one_more:?}; closed (code_id, reason) {closed:?}; \
+                 codes opened after it {opened:?}",
+                state.name()
+            );
+            issued.sort_unstable();
+            let held = asked
+                && closed_before.is_empty()
+                && one_more == cpb_status::CPB_STATUS_CAPACITY
+                && !issued.is_empty()
+                && closed_by_the_update(&closed).as_ref() == Some(&issued)
+                && opened.len() == issued.len();
+            let expected = "until the group copy with the owner key update is saved the host closes no code and has \
+                            room for none; then it reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with \
+                            CPB_CODE_OWNER_KEY_UPDATED once for each code it issued and for no other, and opens as \
+                            many new codes as it closed";
+            let claim = required(TEST, &["T-128"], "format 8.1, 11.4, C.3; api.md 7.2, A.4", expected);
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+            issued = opened;
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A host has more codes open than its queue of outputs has room for events. The group owner updates the
+/// owner key on it: the application, which polls the host as it goes on, is told of each code it closes,
+/// once, and of the new epoch (format C.3; api.md A.2).
+///
+/// Requirement: T-128
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_reports_every_code_an_owner_key_update_closes() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/code_closing.rs::a_host_reports_every_code_an_owner_key_update_closes";
+    let mut world = World::new(SEED);
+    let mut config = DeviceConfig::new(run_suite(TEST)?);
+    config.limits.max_queued_outputs = FEW_OUTPUTS;
+    config.limits.max_bootstrapping_codes = MOST_CODES;
+    let group = hosted_group_with(&mut world, TEST, config)?;
+    let host = group.host.device;
+    let mut issued = fill_with_issued_codes(&mut world, TEST, host)?;
+    issued.sort_unstable();
+    let mark = world.mark();
+    update_owner_key(&mut world, TEST, &group)?;
+    let closed = closed_codes(&world, host, mark);
+    let epochs = epochs_changed_to(&world, Participant::Device(host), mark);
+    let epoch = state_of(&mut world, host)?.epoch;
+    let expected = format!(
+        "a host with {MOST_CODES} codes of its own open and room for {FEW_OUTPUTS} outputs reports, as the application \
+         polls it, CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_OWNER_KEY_UPDATED once for each of them, and \
+         CPB_EVENT_EPOCH_CHANGED once"
+    );
+    check(
+        &world,
+        required(TEST, &["T-128"], "format 8.1, C.3; api.md 7.2, 10, A.2", &expected),
+        &format!("codes issued {issued:?}; closed (code_id, reason) {closed:?}; epochs {epochs:?}, now {epoch}"),
+        !issued.is_empty() && closed_by_the_update(&closed).as_ref() == Some(&issued) && epochs == [epoch],
+    )
+}
+
+/// The group owner begins an owner key update on a host that holds a code open and does not sign it: the
+/// application cancels the signature of the update, or that of the next owner key proof. The host takes
+/// nothing, so it closes no code, and the code, whatever its source, still bootstraps a new device into
+/// the epoch of the host (format 8.1, 11.1).
+///
+/// Requirement: F-041
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_cancelled_owner_key_update_closes_no_code() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/code_closing.rs::a_cancelled_owner_key_update_closes_no_code";
+    /// What the group owner is asked to sign for an owner key update (format 11.4).
+    const SIGNED: [cpb_message_kind; 2] =
+        [cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE, cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF];
+    let mut failed = Vec::new();
+    for ((suite, source), unsigned) in
+        code_sources(TEST)?.into_iter().flat_map(|case| SIGNED.map(|unsigned| (case, unsigned)))
+    {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let host = group.host.device;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let code = OpenCode::of(&mut world, TEST, source, host, device)?;
+        let epoch = state_of(&mut world, host)?.epoch;
+        let mark = world.mark();
+        cancel_an_owner_key_update(&mut world, TEST, &group, unsigned)?;
+        settle_network(&mut world, TEST)?;
+        let closed = closed_codes(&world, host, mark);
+        let epoch_after = state_of(&mut world, host)?.epoch;
+        let begun = world.mark();
+        code.begin(&mut world, TEST, device)?;
+        settle_network(&mut world, TEST)?;
+        let (bootstrapped, requests, _) = outcome_of(&mut world, begun, host, device)?;
+        let used = closed_codes(&world, host, begun);
         let observed = format!(
-            "code of {source:?}: bootstrapped {bootstrapped}, admission requests {requests}, codes closed {closed}; \
-             epochs of the new device and the host {epochs:?}; revoked then {revoked:?}"
+            "code of {source:?}, signature of {unsigned:?} cancelled: epoch {epoch} then {epoch_after}, codes closed \
+             {closed:?}; then bootstrapped {bootstrapped}, admission requests {requests}, closed (code_id, reason) \
+             {used:?} for code_id {}",
+            code.code_id
         );
-        if record(&world, required(TEST, &[], "format 8.1; api.md 7.2", expected), &observed, held)? == Outcome::Failed
-        {
+        let held = epoch_after == epoch
+            && closed.is_empty()
+            && bootstrapped
+            && requests == 1
+            && used == [(code.code_id, cpb_code_close_reason::CPB_CODE_USED.0)];
+        let expected = "an owner key update whose signature is cancelled closes no code: the host stays in its epoch \
+                        and reports no CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED; the code then bootstraps a new device, and \
+                        closes with CPB_CODE_USED";
+        let claim = required(TEST, &["F-041"], "format 8.1, 11.1, 11.4; api.md 7.2, 8.1", expected);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner begins an owner key update on the host of `group`, signs what comes before the message
+/// of the kind `unsigned`, and cancels the signature of that one.
+///
+/// # Errors
+///
+/// The host did not ask for that signature, or the call was refused.
+fn cancel_an_owner_key_update(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    unsigned: cpb_message_kind,
+) -> Result<(), Failure> {
+    let host = group.host.device;
+    let (next, after_next) = next_owner_keys(world, group)?;
+    world.owners.get_mut(group.owner).ok_or("the group has no owner")?.answer = OwnerAnswer::Hold;
+    let call = world.update_owner_key(host, &next, &after_next)?;
+    step_ok(world, test, "api.md 8.4, format 11.4", call)?;
+    while !world.held_signatures.is_empty() {
+        let (asker, request) = world.held_signatures.remove(0);
+        if request.message_kind == unsigned {
+            world.cancel_signature(asker, request.request_id)?;
+            // What the update asked for beside it is not to be signed any more.
+            world.held_signatures.clear();
+            return Ok(());
+        }
+        world.sign_held(asker, &request)?;
+    }
+    Err(Failure::from(format!("{test}: the host asked for no signature of {unsigned:?}")))
 }
 
 /// Delivers messages one by one until the new device sends its message of `kind`, and takes the

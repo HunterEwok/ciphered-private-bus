@@ -715,9 +715,9 @@ end without an event of their own, with `CPB_EVENT_HOST_LOST` or `CPB_EVENT_STOP
 ### 7.3. Short Bootstrapping Code
 
 A short bootstrapping code is a number that a person reads off a new device, or off its label, and
-types on the host ([FORMAT], Section 8.6). `short_code_digits` of `cpb_suite_lengths` gives its
-number of digits in a cipher suite; a suite without short codes gives zero, and the functions below
-return `CPB_STATUS_NOT_IN_SUITE` there.
+enters on the host, directly or through a group member that conveys it ([FORMAT], Section 8.6).
+`short_code_digits` of `cpb_suite_lengths` gives its number of digits in a cipher suite; a suite
+without short codes gives zero, and the functions below return `CPB_STATUS_NOT_IN_SUITE` there.
 
 - The new device makes the code with `cpb_core_issue_short_code`. The core keeps only the
   registration made from it, as a record, and writes the digits once for the application to show; a
@@ -740,8 +740,9 @@ return `CPB_STATUS_NOT_IN_SUITE` there.
   SPAKE2+ a person may open a new window with the same code, which sets the count back to zero. In
   the suite with SESPAKE the code is spent and is not taken again: a device that shows its code
   issues a new one, and a device whose code is printed is bootstrapped with a code of Section 7.2.
-- The host takes the digits a person typed with `cpb_core_enter_short_code`, for one bootstrapping
-  and a limited time, and closes the code after the failed checks the format allows.
+- The host takes the digits a person entered, directly or through a group member that conveys them,
+  with `cpb_core_enter_short_code`, for one bootstrapping and a limited time, and closes the code
+  after the failed checks the format allows.
 
 The bootstrapping then goes on as with any code, with the same events (Section 7.2).
 
@@ -1004,7 +1005,8 @@ against real devices without change, and a failed run is repeated from its seed.
 The bus gives transfers between devices that the group state permits. Applications build on them,
 outside the core: roles such as administrators, named channels and their publications, stored copies
 of data and their lifetimes, secrets that are delivered only to devices online and never stored,
-recovery of the group owner's keys, and a device leaving the group by its own choice.
+recovery of the group owner's keys, and a device leaving the group by its own choice. For the last,
+the application protocol [Membership Request](membership-request.md) defines a request to the host.
 
 An application can keep the group copy in more than one place, for example in storage of the group
 owner outside the devices and on other devices of the group owner in the group, sending it there in
@@ -1182,7 +1184,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_issue_short_code` | The CPB logical device | one | New device: makes a short bootstrapping code at random, keeps only its registration as a record, and writes the digits for the application to show once; the core does not keep them (format 8.6). A device whose code is printed instead gets its registration record at manufacture. CPB_STATUS_NOT_IN_SUITE in a suite without short codes. |
 | `cpb_core_open_short_code_window` | The CPB logical device | one | New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, on success, by cpb_core_close_short_code_window, or at a restart, after which the core starts with no window open; opening it sets back the count the format lets a person set back (format 8.6). |
 | `cpb_core_close_short_code_window` | The CPB logical device | one | New device: closes the open window for the short bootstrapping code at once, as at its deadline; an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). |
-| `cpb_core_enter_short_code` | The CPB logical device | one | Host: takes the digits of a short bootstrapping code that a person typed, for one bootstrapping and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a person types it again (format 8.6). |
+| `cpb_core_enter_short_code` | The CPB logical device | one | Host: takes the digits of a short bootstrapping code that a person entered, directly or through a group member that conveys it, for one bootstrapping and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a person types it again (format 8.6). |
 | `cpb_core_revoke_bootstrapping_code` | The CPB logical device | one | Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_REVOKED (format 8.1, 8.6). CPB_STATUS_INVALID_ARGUMENT for a number of no open code, also of one that has closed already. |
 | `cpb_core_create_group` | The CPB logical device | one | Creates a group on a new device, which will be its first host (format 11.2). The core makes the Group of epoch 0 and asks the next owner key for the next owner key proof of that Group. Once that signature is given and the records are confirmed, the core is a host without a group state: the group owner begins a draft, adds this device and approves the first group state. CPB_STATUS_WRONG_STATE on a core that holds a group. |
 | `cpb_core_take_group_copy` | The CPB logical device | one | Gives a device that is to become the host one part of a group copy, parts in order (format 11.5, 11.6). The core takes the copy only if the public next owner key given with it signed the next owner key proof of the copy; the group owner then updates the owner key on this device and approves a group state on it. A new device is from the copy on a host without a group state; a group member and a bootstrapped device keep their role until the owner key is updated. A copy that fails a check gives CPB_STATUS_DISCARDED and changes nothing; the log record names the check. A copy whose later group state has no line of a group member is not taken: the group owner has removed it. The host, a host without a group state, and a core that holds something approved and not yet taken take no copy: CPB_STATUS_WRONG_STATE. A core whose limits cannot hold the full group state of the copy, or that cannot hold a tail of a later minor version in a message of the copy (format 3.3), gives CPB_STATUS_CAPACITY and takes nothing; the copy itself is not at fault. |

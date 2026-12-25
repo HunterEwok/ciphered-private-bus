@@ -232,6 +232,10 @@ typedef enum cpb_application_protocol {
      */
     CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER = 4,
     /**
+     * Membership Request (membership-request.md). The library does not implement it.
+     */
+    CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST = 5,
+    /**
      * The first number for private use.
      */
     CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST = 61440,

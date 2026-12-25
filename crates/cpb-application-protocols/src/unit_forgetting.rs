@@ -5,7 +5,6 @@
 //! (`application-protocols.md` 7.3).
 
 use cpb::codec::MAX_PAYLOAD_LENGTH;
-use cpb::device::config::Limits as CoreLimits;
 use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::names::Role;
 use cpb::device::transfers::EndReason;
@@ -147,7 +146,8 @@ fn a_new_session_uses_the_numbers_of_the_last_one_again() {
 #[test]
 fn a_transfer_with_a_gap_past_the_receive_window_is_over() {
     const NARROW: u32 = 2;
-    let core_limits = CoreLimits { receive_window: NARROW, ..core_limits() };
+    let mut core_limits = core_limits();
+    core_limits.receive_window = NARROW;
     let mut network = Network::with(limits(), core_limits);
     let phone = network.reference(PHONE);
     // The gap of the first is still in the window at its end, that of the second is not.

@@ -42,7 +42,7 @@ use super::packets::seal_into;
 use super::peers::PeerLink;
 use super::receive::{Discard, LineFacts, Refusal};
 use super::session::{Announcing, held_group};
-use super::store::{RecordPlace, StoreContent};
+use super::store::{RecordPlace, StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
@@ -285,7 +285,7 @@ impl Core<'_> {
             self.end_exchange(OWN_EXCHANGE);
             self.end_own_bootstrapping();
         }
-        !self.store.holds(self.store_table, |content| {
+        !StoreQueue::holds(self.store_table, |content| {
             matches!(
                 content,
                 StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
@@ -305,7 +305,7 @@ impl Core<'_> {
 
     /// Drops the group state shown whose records are not all written.
     fn drop_shown(&mut self) {
-        self.store.unqueue(self.store_table, |content| {
+        StoreQueue::unqueue(self.store_table, |content| {
             matches!(
                 content,
                 StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
@@ -482,7 +482,7 @@ impl Core<'_> {
         }
         // Records of one dropped before may still wait for their confirmation, which must not count for
         // these.
-        let still_written = self.store.holds(self.store_table, |content| {
+        let still_written = StoreQueue::holds(self.store_table, |content| {
             matches!(
                 content,
                 StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
@@ -543,13 +543,13 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(mut shown) = bootstrapping.shown else { return Ok(()) };
-        if !shown.mark_queued && self.store.has_room(self.store_table, 1) {
+        if !shown.mark_queued && StoreQueue::has_room(self.store_table, 1) {
             let group_state_number = shown.group_state_number;
             self.queue_record(StoreContent::ShownGroupState { group_state_number })?;
             shown.mark_queued = true;
         }
         while shown.marked
-            && self.store.has_room(self.store_table, 1)
+            && StoreQueue::has_room(self.store_table, 1)
             && let Some(content) = SHOWN_RECORDS.get(shown.queued)
         {
             self.queue_record(*content)?;
@@ -590,7 +590,7 @@ impl Core<'_> {
     /// Drops the records of a group state shown, one of which could not be written; the Group of the
     /// exchange stays, and the last message is sent again.
     fn drop_shown_records(&mut self) {
-        self.store.unqueue(self.store_table, |content| {
+        StoreQueue::unqueue(self.store_table, |content| {
             matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)
         });
         self.areas.erase_next_generation();

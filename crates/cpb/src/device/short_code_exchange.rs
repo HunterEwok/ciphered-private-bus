@@ -52,7 +52,7 @@ fn sum<const N: usize>(fields: [usize; N]) -> usize {
 
 /// Bytes of a `ShortCodeAnnouncement` of `suite` (format 8.6); 0 in a suite without short codes.
 #[must_use]
-pub fn announcement_length(suite: CipherSuite) -> usize {
+pub(crate) fn announcement_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     lengths.short_code_salt.map_or(0, |salt| {
         let fields = [lengths.device_key, lengths.session_key, FOUR_BYTES, salt, FOUR_BYTES, lengths.device_signature];
@@ -62,7 +62,7 @@ pub fn announcement_length(suite: CipherSuite) -> usize {
 
 /// Bytes of a `ShortCodeHostAnnouncement` of `suite` (format 8.6); 0 in a suite without short codes.
 #[must_use]
-pub fn host_announcement_length(suite: CipherSuite) -> usize {
+pub(crate) fn host_announcement_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     lengths.short_code_element.map_or(0, |share| {
         sum([
@@ -84,7 +84,7 @@ pub fn host_announcement_length(suite: CipherSuite) -> usize {
 /// `ShortCodeDeviceAnnouncement`, and the `ShortCodeDeviceConfirmation` of the suite that has one; 0 in a
 /// suite without short codes.
 #[must_use]
-pub fn device_message_length(suite: CipherSuite) -> usize {
+pub(crate) fn device_message_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     let addressed = lengths.hash.saturating_mul(ADDRESS_HASHES);
     let announcement = lengths.short_code_element.map_or(0, |share| {
@@ -108,7 +108,7 @@ pub fn device_message_length(suite: CipherSuite) -> usize {
 
 /// Bytes of a `ShortCodeConfirmation` of `suite` (format 8.6); 0 in a suite without short codes.
 #[must_use]
-pub fn confirmation_length(suite: CipherSuite) -> usize {
+pub(crate) fn confirmation_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     lengths
         .short_code_host_confirmation

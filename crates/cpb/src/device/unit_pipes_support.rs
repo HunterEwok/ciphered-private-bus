@@ -18,6 +18,7 @@ use super::config::Config;
 use super::events::Event;
 use super::log::KeyReference;
 use super::names::Rule;
+use super::store::StoreQueue;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
@@ -28,7 +29,7 @@ use crate::codec::{
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, suite_crypto};
-use crate::signed::sign_signed;
+use crate::signed::tests::sign_signed;
 use crate::status::Status;
 
 /// A byte of the memory of each core before it is made.
@@ -168,7 +169,7 @@ pub(super) fn reaches(nodes: &[Node<'_>], message: &Passed, to: usize) -> bool {
 /// Writes the record of the number of the group state certificate `core` took last, if that is its next
 /// record: what the certificate says is then applied.
 pub(super) fn write_certificate_number(core: &mut Core<'_>) {
-    let next = core.store.next_queued(core.store_table).map(|(_, content)| content);
+    let next = StoreQueue::next_queued(core.store_table).map(|(_, content)| content);
     if core.certificate.taken.is_some() && next == Some(super::store::StoreContent::CertificateNumber) {
         store_next(core);
     }
@@ -229,7 +230,7 @@ pub(super) fn fill_events(core: &mut Core<'_>) {
 
 /// Fills the table of records of `core` with records waiting to be written.
 pub(super) fn fill_records(core: &mut Core<'_>) {
-    while core.store.has_room(core.store_table, 1) {
+    while StoreQueue::has_room(core.store_table, 1) {
         core.store.queue(core.store_table, super::store::StoreContent::CertificateNumber).unwrap();
     }
 }

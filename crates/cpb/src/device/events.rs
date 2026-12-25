@@ -116,6 +116,7 @@ pub(super) fn lay_in_event_place<const N: usize>(
 
 /// What happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Event {
     /// `CPB_EVENT_SESSION_STARTED`: a new session began and was announced (format 7.1).
     SessionStarted,
@@ -336,7 +337,7 @@ pub struct EventSlot {
 
 /// The queue of events over its table, the oldest first.
 #[derive(Debug, Default)]
-pub struct EventQueue {
+pub(crate) struct EventQueue {
     first: usize,
     length: usize,
 }
@@ -344,18 +345,18 @@ pub struct EventQueue {
 impl EventQueue {
     /// Whether the table has room for one more event.
     #[must_use]
-    pub const fn has_room(&self, table: &[EventSlot]) -> bool {
+    pub(crate) const fn has_room(&self, table: &[EventSlot]) -> bool {
         self.length < table.len()
     }
 
     /// The number of events the table has room for.
     #[must_use]
-    pub const fn room(&self, table: &[EventSlot]) -> usize {
+    pub(crate) const fn room(&self, table: &[EventSlot]) -> usize {
         table.len().saturating_sub(self.length)
     }
 
     /// Queues `event` with `state_version`; `false` if the table is full.
-    pub fn push(&mut self, table: &mut [EventSlot], event: Event, state_version: u64) -> bool {
+    pub(crate) fn push(&mut self, table: &mut [EventSlot], event: Event, state_version: u64) -> bool {
         if !self.has_room(table) {
             return false;
         }
@@ -370,7 +371,7 @@ impl EventQueue {
 
     /// The entry of the table the next event goes into, if it has room.
     #[must_use]
-    pub fn next_slot(&self, table: &[EventSlot]) -> Option<usize> {
+    pub(crate) fn next_slot(&self, table: &[EventSlot]) -> Option<usize> {
         if !self.has_room(table) {
             return None;
         }
@@ -378,7 +379,7 @@ impl EventQueue {
     }
 
     /// The oldest event and its `state_version`.
-    pub fn pop(&mut self, table: &mut [EventSlot]) -> Option<(Event, u64)> {
+    pub(crate) fn pop(&mut self, table: &mut [EventSlot]) -> Option<(Event, u64)> {
         if self.length == 0 {
             return None;
         }
@@ -386,17 +387,5 @@ impl EventQueue {
         self.first = self.first.checked_add(1).and_then(|next| next.checked_rem(table.len())).unwrap_or(0);
         self.length = self.length.saturating_sub(1);
         taken
-    }
-
-    /// The events waiting.
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.length
-    }
-
-    /// Whether no event waits.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.length == 0
     }
 }

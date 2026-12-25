@@ -29,9 +29,9 @@ use crate::crypto::suite_crypto;
 use crate::status::Status;
 
 /// The form of `CPB_RECORD_SHORT_CODE_REGISTRATION` that this library writes.
-pub const SHORT_CODE_REGISTRATION_FORM: u16 = 1;
+pub(crate) const SHORT_CODE_REGISTRATION_FORM: u16 = 1;
 /// The form of `CPB_RECORD_SHORT_CODE_FAILURES` that this library writes.
-pub const SHORT_CODE_FAILURES_FORM: u16 = 1;
+pub(crate) const SHORT_CODE_FAILURES_FORM: u16 = 1;
 
 /// The name of the record of the registration in the places of its fields.
 const REGISTRATION_RECORD: &str = "ShortCodeRegistrationRecord";
@@ -41,7 +41,7 @@ const FAILURES_RECORD: &str = "ShortCodeFailuresRecord";
 /// Bytes of `pbkdf_iterations`, and of each count.
 const COUNT_LENGTH: usize = 4;
 /// Bytes of the record of the failed attempts.
-pub const SHORT_CODE_FAILURES_LENGTH: usize = RECORD_HEADER_LENGTH + COUNT_LENGTH + COUNT_LENGTH;
+pub(crate) const SHORT_CODE_FAILURES_LENGTH: usize = RECORD_HEADER_LENGTH + COUNT_LENGTH + COUNT_LENGTH;
 
 /// The most digits of a short bootstrapping code of any cipher suite (`CPB_MAX_SHORT_CODE_DIGITS`).
 pub const MAX_SHORT_CODE_DIGITS: usize = 11;
@@ -56,7 +56,7 @@ const DECIMAL: u64 = 10;
 const ZERO_DIGIT: u8 = b'0';
 
 /// The digits of a short bootstrapping code. No `Copy` and no `Clone`; its `Debug` shows only its name.
-pub struct ShortCodeDigits {
+pub(crate) struct ShortCodeDigits {
     digits: Zeroizing<[u8; MAX_SHORT_CODE_DIGITS]>,
     count: usize,
 }
@@ -65,7 +65,7 @@ impl ShortCodeDigits {
     /// The code `typed` in a suite whose codes have `count` digits; `None` if it is none of them: another
     /// number of characters, one that is no digit, or a number that format 8.6 excludes.
     #[must_use]
-    pub fn new(typed: &[u8], count: usize) -> Option<Self> {
+    pub(crate) fn new(typed: &[u8], count: usize) -> Option<Self> {
         let mut code = Self { digits: Zeroizing::new([0; MAX_SHORT_CODE_DIGITS]), count };
         if typed.len() != count || !typed.iter().all(u8::is_ascii_digit) || !is_allowed(typed) {
             return None;
@@ -77,7 +77,7 @@ impl ShortCodeDigits {
     /// The code of `count` digits that is the number `number`; `None` if format 8.6 excludes it or it has
     /// more digits.
     #[must_use]
-    pub fn of_number(number: u64, count: usize) -> Option<Self> {
+    pub(crate) fn of_number(number: u64, count: usize) -> Option<Self> {
         let mut code = Self { digits: Zeroizing::new([0; MAX_SHORT_CODE_DIGITS]), count };
         let mut rest = number;
         for digit in code.digits.get_mut(..count)?.iter_mut().rev() {
@@ -90,13 +90,13 @@ impl ShortCodeDigits {
 
     /// How many numbers `count` digits write.
     #[must_use]
-    pub fn numbers(count: usize) -> Option<u64> {
+    pub(crate) fn numbers(count: usize) -> Option<u64> {
         DECIMAL.checked_pow(u32::try_from(count).ok()?)
     }
 
     /// Its digits in ASCII.
     #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
         self.digits.get(..self.count).unwrap_or(&[])
     }
 }
@@ -130,47 +130,47 @@ pub struct ShortCodeFailures {
 
 /// Whether `suite` checks a short code with SESPAKE, which counts the failed attempts in a row too.
 #[must_use]
-pub const fn counts_in_a_row(suite: CipherSuite) -> bool {
+pub(crate) const fn counts_in_a_row(suite: CipherSuite) -> bool {
     suite.lengths().short_code_device_confirmation.is_some()
 }
 
 impl ShortCodeFailures {
     /// The counts with one more failed attempt in `suite`.
     #[must_use]
-    pub const fn raised(self, suite: CipherSuite) -> Self {
+    pub(crate) const fn raised(self, suite: CipherSuite) -> Self {
         let in_a_row = if counts_in_a_row(suite) { self.in_a_row.saturating_add(1) } else { 0 };
         Self { failures: self.failures.saturating_add(1), in_a_row }
     }
 
     /// The counts once the attempt that raised them last verified.
     #[must_use]
-    pub const fn lowered(self) -> Self {
+    pub(crate) const fn lowered(self) -> Self {
         Self { failures: self.failures.saturating_sub(1), in_a_row: 0 }
     }
 
     /// Whether as many attempts failed as may in all: with the code, or with SPAKE2+ at a new device in one
     /// window.
     #[must_use]
-    pub const fn is_at_total_limit(self) -> bool {
+    pub(crate) const fn is_at_total_limit(self) -> bool {
         self.failures >= MAX_SHORT_CODE_FAILURES
     }
 
     /// Whether the code of a new device is spent in `suite`: nothing takes it again. With SPAKE2+ no code is,
     /// since a new window sets the count back to zero.
     #[must_use]
-    pub const fn is_spent(self, suite: CipherSuite) -> bool {
+    pub(crate) const fn is_spent(self, suite: CipherSuite) -> bool {
         counts_in_a_row(suite) && self.is_at_total_limit()
     }
 
     /// Whether it failed as often in a row as it may.
     #[must_use]
-    pub const fn is_at_row_limit(self) -> bool {
+    pub(crate) const fn is_at_row_limit(self) -> bool {
         self.in_a_row >= MAX_SHORT_CODE_FAILURES_IN_A_ROW
     }
 
     /// Whether no further attempt is taken.
     #[must_use]
-    pub const fn at_limit(self) -> bool {
+    pub(crate) const fn at_limit(self) -> bool {
         self.is_at_total_limit() || self.is_at_row_limit()
     }
 }
@@ -178,15 +178,16 @@ impl ShortCodeFailures {
 /// The registration of a short bootstrapping code as its record holds it. It borrows a secret: its `Debug`
 /// does not show it.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct ShortCodeRegistration<'a> {
     /// The cipher suite of the device key.
-    pub suite: CipherSuite,
+    pub(crate) suite: CipherSuite,
     /// `pbkdf_salt`, Ncs bytes.
-    pub salt: &'a [u8],
+    pub(crate) salt: &'a [u8],
     /// `pbkdf_iterations`.
-    pub iterations: NonZeroU32,
+    pub(crate) iterations: NonZeroU32,
     /// `w0 || L` of SPAKE2+, `Q_PW` of SESPAKE.
-    pub registration: &'a [u8],
+    pub(crate) registration: &'a [u8],
 }
 
 impl fmt::Debug for ShortCodeRegistration<'_> {
@@ -202,7 +203,7 @@ impl fmt::Debug for ShortCodeRegistration<'_> {
 /// The iterations of PBKDF2 that `suite` takes of `asked`: the fixed number of SESPAKE whatever is asked,
 /// else one from `min_pbkdf_iterations` to `max_pbkdf_iterations`; `None` for another.
 #[must_use]
-pub fn iterations_of(suite: CipherSuite, asked: u32) -> Option<NonZeroU32> {
+pub(crate) fn iterations_of(suite: CipherSuite, asked: u32) -> Option<NonZeroU32> {
     let taken = if counts_in_a_row(suite) { SESPAKE_PBKDF_ITERATIONS } else { asked };
     NonZeroU32::new(taken).filter(|taken| (MIN_PBKDF_ITERATIONS..=MAX_PBKDF_ITERATIONS).contains(&taken.get()))
 }
@@ -215,7 +216,7 @@ fn registration_lengths(suite: CipherSuite) -> Option<(usize, usize)> {
 
 /// Bytes of the record of a registration in `suite`; 0 in a suite without short codes.
 #[must_use]
-pub fn short_code_registration_length(suite: CipherSuite) -> usize {
+pub(crate) fn short_code_registration_length(suite: CipherSuite) -> usize {
     registration_lengths(suite)
         .map_or(0, |(salt, registration)| with_header(salt.saturating_add(COUNT_LENGTH).saturating_add(registration)))
 }
@@ -227,6 +228,7 @@ pub fn short_code_registration_length(suite: CipherSuite) -> usize {
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for a suite without short codes, iterations or a salt that format 8.6 does
 /// not allow in the suite, or a length other than that of the fields.
+#[doc(hidden)]
 pub fn decode_short_code_registration<'a>(
     bytes: &'a [u8],
     config: &Config,
@@ -255,7 +257,7 @@ pub fn decode_short_code_registration<'a>(
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short or a field has a wrong length, which the core never
 /// gives.
-pub fn encode_short_code_registration(
+pub(crate) fn encode_short_code_registration(
     registration: &ShortCodeRegistration<'_>,
     out: &mut [u8],
 ) -> Result<usize, Status> {
@@ -282,6 +284,7 @@ pub fn encode_short_code_registration(
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a count past its limit, more failed attempts in a row than in all, or
 /// a length other than that of the fields.
+#[doc(hidden)]
 pub fn decode_short_code_failures(bytes: &[u8]) -> Result<ShortCodeFailures, RecordRefusal> {
     let record = FAILURES_RECORD;
     let mut reader = Reader::new(bytes);
@@ -303,7 +306,7 @@ pub fn decode_short_code_failures(bytes: &[u8]) -> Result<ShortCodeFailures, Rec
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub fn encode_short_code_failures(counts: ShortCodeFailures, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_short_code_failures(counts: ShortCodeFailures, out: &mut [u8]) -> Result<usize, Status> {
     let record = FAILURES_RECORD;
     let kind = u16::try_from(RecordKind::ShortCodeFailures.value()).map_err(|_| Status::Internal)?;
     let mut writer = SliceWriter::new(out);

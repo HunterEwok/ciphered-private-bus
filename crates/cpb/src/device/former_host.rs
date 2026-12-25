@@ -35,7 +35,7 @@ use super::group::{
 use super::manage_records::{Leftover, ManagedRecord};
 use super::names::RecordKind;
 use super::packets::CertificateHeld;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use crate::codec::label;
 use crate::status::Status;
 
@@ -105,7 +105,7 @@ impl Core<'_> {
     /// Whether the table of records has room for what the host writes before it leaves its epoch by an
     /// owner key update that was not made on it.
     pub(super) fn has_room_for_member_records(&self) -> bool {
-        self.store.has_room(self.store_table, MEMBER_RECORDS.len())
+        StoreQueue::has_room(self.store_table, MEMBER_RECORDS.len())
     }
 
     /// Host: writes the group state it hosts as a group member holds it, as the next generation, with
@@ -183,7 +183,7 @@ impl Core<'_> {
         self.hosted = None;
         self.certificate = CertificateHeld::default();
         self.areas.erase_hosted();
-        self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
         // What is being sent, or waits to be, is of the host.
         self.transmit = None;
         self.clear_reply = None;
@@ -248,7 +248,7 @@ impl Core<'_> {
     /// written; a group copy the application has not answered for is none of them. After a deletion that
     /// failed it does not wait for the others of its kind.
     pub(super) fn has_records_of_a_host(&self) -> bool {
-        let being_written = self.store.holds(self.store_table, |content| {
+        let being_written = StoreQueue::holds(self.store_table, |content| {
             !matches!(
                 content,
                 StoreContent::DeviceKey
@@ -266,7 +266,7 @@ impl Core<'_> {
     /// that has none, or while the record before it is being written.
     pub(super) fn next_host_deletion(&self) -> Option<StoreContent> {
         let issued = |content: &StoreContent| matches!(content, StoreContent::IssuedCertificate { .. });
-        if !self.former_host.deletes() || self.store.holds(self.store_table, issued) {
+        if !self.former_host.deletes() || StoreQueue::holds(self.store_table, issued) {
             return None;
         }
         self.oldest_epoch_deletion()

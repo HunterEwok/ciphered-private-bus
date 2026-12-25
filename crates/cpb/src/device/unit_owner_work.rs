@@ -17,6 +17,7 @@
 use super::Core;
 use super::events::Event;
 use super::names::{RecordKind, Role, StopReason, StoreOperation};
+use super::store::StoreQueue;
 use super::transfers::EndReason;
 use super::unit_group_support::TEST_EPOCH;
 use super::unit_manage_support::*;
@@ -506,7 +507,7 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
     node.core.poll_event().unwrap().unwrap();
     node.core.handle_timeout(START).unwrap();
     assert_eq!(node.core.state().role, Role::HostWithoutGroupState);
-    node.core.store.unqueue(node.core.store_table, |_| true);
+    StoreQueue::unqueue(node.core.store_table, |_| true);
     node.core.handle_timeout(START).unwrap();
     assert_eq!(node.core.state().role, Role::Host);
 }

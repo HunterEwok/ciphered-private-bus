@@ -26,7 +26,7 @@ use crate::codec::{
     PacketContent, Reader, encode_line_set,
 };
 use crate::crypto::{Signer, suite_crypto};
-use crate::signed::sign_signed;
+use crate::signed::tests::sign_signed;
 
 /// A minor version later than the library's own, whose messages may carry a tail (format 3.3).
 pub(super) const LATER_MINOR_VERSION: u8 = OWN_MINOR_VERSION + 1;

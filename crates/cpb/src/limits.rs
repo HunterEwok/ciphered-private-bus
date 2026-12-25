@@ -11,11 +11,11 @@
 use crate::codec::{CipherSuite, FailureUnit, packet_blocks};
 
 /// The largest sequence number under a key (format 9.2, 13.1).
-pub const MAX_SEQUENCE_NUMBER: u64 = u64::MAX;
+pub(crate) const MAX_SEQUENCE_NUMBER: u64 = u64::MAX;
 
 /// The largest sequence number under a key in suite 0x0005: SNMAX of
 /// `TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S`, 2^42 - 1 (format 9.2; RFC 9367, Section 4.1.3).
-pub const MGM_MAX_SEQUENCE_NUMBER: u64 = (1 << 42) - 1;
+pub(crate) const MGM_MAX_SEQUENCE_NUMBER: u64 = (1 << 42) - 1;
 
 /// The weight of one packet in the count of sealed packets, and of failed packets where the suite
 /// counts blocks: L + 1, where L is the number of 16-byte blocks of its associated data and of
@@ -24,14 +24,14 @@ pub const MGM_MAX_SEQUENCE_NUMBER: u64 = (1 << 42) - 1;
 /// `sealed_length` is the length of `sealed`: plaintext and tag. A length shorter than the tag
 /// counts as an empty plaintext; such a packet is not read (format 9.1).
 #[must_use]
-pub fn packet_weight(sealed_length: usize, tag_length: usize) -> u64 {
+pub(crate) fn packet_weight(sealed_length: usize, tag_length: usize) -> u64 {
     packet_blocks(sealed_length, tag_length).saturating_add(1)
 }
 
 /// Why a key seals no further packet: its sender begins a new session, which brings new keys
 /// (format 9.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SealLimit {
+pub(crate) enum SealLimit {
     /// The next packet would need a sequence number above the largest of the suite.
     SequenceNumber,
     /// The packet would bring the weighted count above Nseal of the suite.
@@ -47,7 +47,7 @@ pub enum SealLimit {
 /// The counter is neither `Copy` nor `Clone`: a copy would hand out the same sequence numbers a
 /// second time under the same key. It lives in one place, beside its key.
 #[derive(Debug, PartialEq, Eq)]
-pub struct SealCounter {
+pub(crate) struct SealCounter {
     suite: CipherSuite,
     next_sequence_number: Option<u64>,
     sealed_blocks: u64,
@@ -58,7 +58,7 @@ pub struct SealCounter {
 impl SealCounter {
     /// The counter of a new key: sequence number 0 first, nothing sealed (format 9.2).
     #[must_use]
-    pub const fn new(suite: CipherSuite) -> Self {
+    pub(crate) const fn new(suite: CipherSuite) -> Self {
         Self { suite, next_sequence_number: Some(0), sealed_blocks: 0, refused: None }
     }
 
@@ -86,7 +86,7 @@ impl SealCounter {
 
     /// The largest sequence number of the suite (format 9.2).
     #[must_use]
-    pub const fn max_sequence_number(suite: CipherSuite) -> u64 {
+    pub(crate) const fn max_sequence_number(suite: CipherSuite) -> u64 {
         match suite {
             CipherSuite::Gost256Gost512KuznyechikMgmStreebog256 => MGM_MAX_SEQUENCE_NUMBER,
             CipherSuite::P256ChaCha20Poly1305Sha256
@@ -105,7 +105,7 @@ impl SealCounter {
     ///
     /// The key may seal no further packet; the sender begins a new session. A packet longer than
     /// any packet of the suite is refused alone, [`SealLimit::PacketLength`]: no sender seals it.
-    pub fn take(&mut self, sealed_length: usize) -> Result<u64, SealLimit> {
+    pub(crate) fn take(&mut self, sealed_length: usize) -> Result<u64, SealLimit> {
         if let Some(limit) = self.refused {
             return Err(limit);
         }
@@ -149,7 +149,8 @@ impl SealCounter {
 
     /// The weighted count of the packets sealed so far.
     #[must_use]
-    pub const fn sealed_blocks(&self) -> u64 {
+    #[cfg(any(test, kani))]
+    pub(crate) const fn sealed_blocks(&self) -> u64 {
         self.sealed_blocks
     }
 }
@@ -159,7 +160,7 @@ const ONE_PACKET: u64 = 1;
 
 /// What a receiver does with a key after a packet fails to open under it (format 9.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FailedOpen {
+pub(crate) enum FailedOpen {
     /// The key stays.
     KeepKey,
     /// The count has reached Nfail: the receiver drops the key, takes no further packet under it
@@ -174,7 +175,7 @@ pub enum FailedOpen {
 /// The counter is neither `Copy` nor `Clone`: a copy would give the key a second allowance of
 /// failures. It lives in one place, beside its key.
 #[derive(Debug, PartialEq, Eq)]
-pub struct FailedOpenCounter {
+pub(crate) struct FailedOpenCounter {
     suite: CipherSuite,
     failed: u64,
 }
@@ -182,7 +183,7 @@ pub struct FailedOpenCounter {
 impl FailedOpenCounter {
     /// The counter of a new key.
     #[must_use]
-    pub const fn new(suite: CipherSuite) -> Self {
+    pub(crate) const fn new(suite: CipherSuite) -> Self {
         Self { suite, failed: 0 }
     }
 
@@ -194,7 +195,7 @@ impl FailedOpenCounter {
 
     /// Counts a packet whose `sealed` is `sealed_length` bytes that failed to open, and says
     /// whether the key stays. Once the count reaches Nfail it stays there.
-    pub fn count_failure(&mut self, sealed_length: usize) -> FailedOpen {
+    pub(crate) fn count_failure(&mut self, sealed_length: usize) -> FailedOpen {
         let lengths = self.suite.lengths();
         let added = match lengths.failure_unit {
             FailureUnit::WeightedBlocks => packet_weight(sealed_length, lengths.aead_tag),
@@ -206,13 +207,14 @@ impl FailedOpenCounter {
 
     /// The count so far, in the unit of the suite.
     #[must_use]
-    pub const fn failed(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) const fn failed(&self) -> u64 {
         self.failed
     }
 
     /// Whether the key stays, by the count so far.
     #[must_use]
-    pub const fn verdict(&self) -> FailedOpen {
+    pub(crate) const fn verdict(&self) -> FailedOpen {
         if self.failed >= self.suite.lengths().failure_limit { FailedOpen::DropKey } else { FailedOpen::KeepKey }
     }
 }
@@ -223,7 +225,7 @@ impl FailedOpenCounter {
 /// # Errors
 ///
 /// [`NumberLimit::NewSession`]: the sender has used 2^32 - 1 and begins a new session.
-pub const fn next_transfer_number(last: Option<u32>) -> Result<u32, NumberLimit> {
+pub(crate) const fn next_transfer_number(last: Option<u32>) -> Result<u32, NumberLimit> {
     match last {
         None => Ok(crate::codec::MIN_TRANSFER_NUMBER),
         Some(last) => match last.checked_add(1) {
@@ -235,19 +237,21 @@ pub const fn next_transfer_number(last: Option<u32>) -> Result<u32, NumberLimit>
 
 /// What follows when a number of format 13.2 has reached its largest value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NumberLimit {
+pub(crate) enum NumberLimit {
     /// The sender begins a new session (transfer number, format 13.1).
     NewSession,
     /// The group owner approves no further group state in this epoch; the group goes on only by
     /// an owner key update or a group closure (format 13.2).
     NoGroupStateInEpoch,
     /// The host certifies nothing more until a new group state (format 13.2).
+    #[cfg(any(test, kani))]
     NoCertificateInGroupState,
     /// The owner key no longer changes; the group goes on in this epoch or ends by a group
     /// closure (format 13.2).
     NoOwnerKeyUpdate,
     /// The device starts no further session; it returns only by bootstrapping with a new
     /// device key (format 13.2).
+    #[cfg(any(test, kani))]
     NoFurtherSession,
 }
 
@@ -260,7 +264,7 @@ pub enum NumberLimit {
 /// # Errors
 ///
 /// [`NumberLimit::NoGroupStateInEpoch`].
-pub const fn next_group_state_number(current: u32) -> Result<u32, NumberLimit> {
+pub(crate) const fn next_group_state_number(current: u32) -> Result<u32, NumberLimit> {
     match current.checked_add(1) {
         Some(next) if next < crate::codec::CLOSURE_STATE_NUMBER => Ok(next),
         _ => Err(NumberLimit::NoGroupStateInEpoch),
@@ -272,7 +276,8 @@ pub const fn next_group_state_number(current: u32) -> Result<u32, NumberLimit> {
 /// # Errors
 ///
 /// [`NumberLimit::NoCertificateInGroupState`].
-pub const fn next_host_number(current: u32) -> Result<u32, NumberLimit> {
+#[cfg(any(test, kani))]
+pub(crate) const fn next_host_number(current: u32) -> Result<u32, NumberLimit> {
     match current.checked_add(1) {
         Some(next) => Ok(next),
         None => Err(NumberLimit::NoCertificateInGroupState),
@@ -284,7 +289,7 @@ pub const fn next_host_number(current: u32) -> Result<u32, NumberLimit> {
 /// # Errors
 ///
 /// [`NumberLimit::NoOwnerKeyUpdate`].
-pub const fn next_epoch(current: u16) -> Result<u16, NumberLimit> {
+pub(crate) const fn next_epoch(current: u16) -> Result<u16, NumberLimit> {
     match current.checked_add(1) {
         Some(next) => Ok(next),
         None => Err(NumberLimit::NoOwnerKeyUpdate),
@@ -299,7 +304,8 @@ const _: () = {
 
 /// The boot count of a session the device begins by its own start (format 13.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NextBootCount {
+#[cfg(any(test, kani))]
+pub(crate) enum NextBootCount {
     /// A session with this count; another may follow.
     Session(u32),
     /// A session with the largest count, 2^32 - 1: the device announces it and starts no other;
@@ -312,7 +318,8 @@ pub enum NextBootCount {
 /// # Errors
 ///
 /// [`NumberLimit::NoFurtherSession`]: the count is already 2^32 - 1.
-pub const fn next_boot_count(current: u32) -> Result<NextBootCount, NumberLimit> {
+#[cfg(any(test, kani))]
+pub(crate) const fn next_boot_count(current: u32) -> Result<NextBootCount, NumberLimit> {
     match current.checked_add(1) {
         Some(u32::MAX) => Ok(NextBootCount::LastSession(u32::MAX)),
         Some(next) => Ok(NextBootCount::Session(next)),

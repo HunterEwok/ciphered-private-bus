@@ -26,47 +26,47 @@ pub struct Label(&'static [u8]);
 impl Label {
     /// The bytes of the label, its prefix included.
     #[must_use]
-    pub const fn bytes(self) -> &'static [u8] {
+    pub(crate) const fn bytes(self) -> &'static [u8] {
         self.0
     }
 }
 
 /// The labels of the bus (format A.5), each with its prefix "CPB ".
-pub mod label {
+pub(crate) mod label {
     use super::Label;
 
     /// `ExpandWithLabel` of the packet key (format 10.2).
-    pub const PACKET_KEY: Label = Label(b"CPB packet key");
+    pub(crate) const PACKET_KEY: Label = Label(b"CPB packet key");
     /// `ExpandWithLabel` of the packet IV (format 10.2).
-    pub const PACKET_IV: Label = Label(b"CPB packet iv");
+    pub(crate) const PACKET_IV: Label = Label(b"CPB packet iv");
     /// `ExpandWithLabel` of the key pointer (format 10.2).
-    pub const KEY_POINTER: Label = Label(b"CPB key pointer");
+    pub(crate) const KEY_POINTER: Label = Label(b"CPB key pointer");
     /// `BinderInput` (format 10.3).
-    pub const BINDER: Label = Label(b"CPB binder");
+    pub(crate) const BINDER: Label = Label(b"CPB binder");
     /// `ShortCodeContext` (format 8.6).
-    pub const SHORT_CODE: Label = Label(b"CPB short code");
+    pub(crate) const SHORT_CODE: Label = Label(b"CPB short code");
     /// `RefHash` of a key reference (format 10.4).
-    pub const KEY_REFERENCE: Label = Label(b"CPB key reference");
+    pub(crate) const KEY_REFERENCE: Label = Label(b"CPB key reference");
     /// `RefHash` of a session reference (format 10.4).
-    pub const SESSION_REFERENCE: Label = Label(b"CPB session reference");
+    pub(crate) const SESSION_REFERENCE: Label = Label(b"CPB session reference");
     /// `RefHash` of a code number (format 10.4).
-    pub const CODE_NUMBER: Label = Label(b"CPB code number");
+    pub(crate) const CODE_NUMBER: Label = Label(b"CPB code number");
     /// `RefHash` of a display name hash (format 10.4).
-    pub const DISPLAY_NAME: Label = Label(b"CPB display name");
+    pub(crate) const DISPLAY_NAME: Label = Label(b"CPB display name");
     /// `RefHash` of a group name hash (format 10.4).
-    pub const GROUP_NAME: Label = Label(b"CPB group name");
+    pub(crate) const GROUP_NAME: Label = Label(b"CPB group name");
     /// `RefHash` of a group state hash (format 10.4).
-    pub const GROUP_STATE: Label = Label(b"CPB group state");
+    pub(crate) const GROUP_STATE: Label = Label(b"CPB group state");
     /// `RefHash` of a group state certificate hash (format 10.4).
-    pub const GROUP_STATE_CERTIFICATE: Label = Label(b"CPB group state certificate");
+    pub(crate) const GROUP_STATE_CERTIFICATE: Label = Label(b"CPB group state certificate");
     /// `RefHash` of a next owner key hash (format 10.4).
-    pub const NEXT_OWNER_KEY: Label = Label(b"CPB next owner key");
+    pub(crate) const NEXT_OWNER_KEY: Label = Label(b"CPB next owner key");
     /// `RefHash` of the `encapsulation` field that carried one side's secret (format 10.2, 10.4).
-    pub const ENCAPSULATION_REFERENCE: Label = Label(b"CPB encapsulation reference");
+    pub(crate) const ENCAPSULATION_REFERENCE: Label = Label(b"CPB encapsulation reference");
 
     /// Every label: those of format A.5 in its order, then the reference of an encapsulation in
     /// the key context (format 10.2).
-    pub const ALL: &[Label] = &[
+    pub(crate) const ALL: &[Label] = &[
         PACKET_KEY,
         PACKET_IV,
         KEY_POINTER,
@@ -94,20 +94,22 @@ fn write_label<S: Sink + ?Sized>(sink: &mut S, label: Label) -> Result<(), Encod
 /// message is signed. The signer and the verifier write it, then the to-be-signed bytes of the
 /// message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SignatureContentPrefix<'a> {
+#[cfg(test)]
+pub(crate) struct SignatureContentPrefix<'a> {
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
 }
 
+#[cfg(test)]
 impl SignatureContentPrefix<'_> {
     /// Writes the prefix.
     ///
     /// # Errors
     ///
     /// A field of `group` has the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         write_suite(sink, self.cipher_suite)?;
         self.group.write(self.cipher_suite, sink)
     }
@@ -119,13 +121,13 @@ const NO_SUITE_PLACE: Place = Place::new("NewDeviceContent", "no_suite", "8.2");
 /// The start of `NewDeviceContentNamed` (format 8.2): what a bootstrapping code issued by the
 /// host names of the group. The to-be-signed bytes of the new device announcement follow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NewDeviceContentNamed<'a> {
+pub(crate) struct NewDeviceContentNamed<'a> {
     /// `code_kind`: `bootstrapping_code` or `bootstrapping_code_named_device`.
-    pub code_kind: MessageKind,
+    pub(crate) code_kind: MessageKind,
     /// `cipher_suite` of the code.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group` of the code.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
 }
 
 impl NewDeviceContentNamed<'_> {
@@ -135,7 +137,7 @@ impl NewDeviceContentNamed<'_> {
     ///
     /// `code_kind` is not a kind of code issued by the host, a field of `group` has the wrong
     /// length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         if !matches!(self.code_kind, MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_DEVICE_KIND));
         }
@@ -149,9 +151,9 @@ impl NewDeviceContentNamed<'_> {
 /// The start of `NewDeviceContentUnnamed` (format 8.2, 8.6): a code issued by the new device, or
 /// a short bootstrapping code, which names no group. The to-be-signed bytes follow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NewDeviceContentUnnamed {
+pub(crate) struct NewDeviceContentUnnamed {
     /// `code_kind`: `bootstrapping_code_from_device` or `short_code_announcement`.
-    pub code_kind: MessageKind,
+    pub(crate) code_kind: MessageKind,
 }
 
 impl NewDeviceContentUnnamed {
@@ -160,7 +162,7 @@ impl NewDeviceContentUnnamed {
     /// # Errors
     ///
     /// `code_kind` is not a kind of code that names no group, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(self, sink: &mut S) -> Result<(), EncodeError> {
         if !matches!(self.code_kind, MessageKind::BootstrappingCodeFromDevice | MessageKind::ShortCodeAnnouncement) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_DEVICE_KIND));
         }
@@ -171,11 +173,11 @@ impl NewDeviceContentUnnamed {
 
 /// `ShortCodeContext` (format 8.6): the transcript context of SPAKE2+ and `ID_ALG` of SESPAKE.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ShortCodeContext<'a> {
+pub(crate) struct ShortCodeContext<'a> {
     /// `cipher_suite` of the host's group.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group` of the host announcement.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
 }
 
 const SHORT_CODE_SUITE: Place = Place::new("ShortCodeContext", "cipher_suite", "8.6");
@@ -186,7 +188,7 @@ impl ShortCodeContext<'_> {
     /// # Errors
     ///
     /// A field of `group` has the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         // A suite without the short bootstrapping code has no context for it (format 8.6).
         if self.cipher_suite.lengths().short_code_digits.is_none() {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, SHORT_CODE_SUITE));
@@ -211,29 +213,29 @@ const KEY_CONTEXT_RECEIVER_ENCAPSULATION: Place = Place::new("KeyContext", "rece
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyContext<'a> {
     /// `exchange`.
-    pub exchange: Exchange,
+    pub(crate) exchange: Exchange,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `sender`: key reference, Nh bytes.
-    pub sender: &'a [u8],
+    pub(crate) sender: &'a [u8],
     /// `sender_session`: session reference, Nh bytes.
-    pub sender_session: &'a [u8],
+    pub(crate) sender_session: &'a [u8],
     /// `sender_boot_count`.
-    pub sender_boot_count: u32,
+    pub(crate) sender_boot_count: u32,
     /// `sender_encapsulation`: reference to the encapsulation by which the sender passed its
     /// secret to the receiver's session, Nh bytes.
-    pub sender_encapsulation: &'a [u8],
+    pub(crate) sender_encapsulation: &'a [u8],
     /// `receiver`: key reference, Nh bytes.
-    pub receiver: &'a [u8],
+    pub(crate) receiver: &'a [u8],
     /// `receiver_session`: session reference, Nh bytes.
-    pub receiver_session: &'a [u8],
+    pub(crate) receiver_session: &'a [u8],
     /// `receiver_boot_count`.
-    pub receiver_boot_count: u32,
+    pub(crate) receiver_boot_count: u32,
     /// `receiver_encapsulation`: reference to the encapsulation by which the receiver passed its
     /// secret to the sender's session, Nh bytes.
-    pub receiver_encapsulation: &'a [u8],
+    pub(crate) receiver_encapsulation: &'a [u8],
 }
 
 impl KeyContext<'_> {
@@ -243,7 +245,7 @@ impl KeyContext<'_> {
     ///
     /// A field has the wrong length, the exchange is by a short code in a suite without one, or
     /// the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         let lengths = self.cipher_suite.lengths();
         // A suite without the short bootstrapping code has no exchange by it (format 4.2).
         if self.exchange == Exchange::ShortCode && lengths.short_code_digits.is_none() {
@@ -278,13 +280,13 @@ const KDF_CONTEXT: Place = Place::new("KDFLabel", "context", "10.1");
 
 /// `KDFLabel` (format 10.1): the info of `HKDF-Expand` in `ExpandWithLabel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KdfLabel<'a> {
+pub(crate) struct KdfLabel<'a> {
     /// `length` of the output, in bytes.
-    pub length: u16,
+    pub(crate) length: u16,
     /// `label`, with its prefix "CPB " (one of [`label`]).
-    pub label: Label,
+    pub(crate) label: Label,
     /// `context`.
-    pub context: KdfContext<'a>,
+    pub(crate) context: KdfContext<'a>,
 }
 
 impl KdfLabel<'_> {
@@ -294,7 +296,7 @@ impl KdfLabel<'_> {
     ///
     /// The label is empty or too long, the context is longer than `2^16-1` bytes or has a field
     /// of the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         put_u16(sink, self.length, KDF_LENGTH)?;
         write_label(sink, self.label)?;
         match self.context {
@@ -323,11 +325,11 @@ const BINDER_BOOT_COUNT: Place = Place::new("BinderInput", "boot_count", "10.3")
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BinderInput<'a> {
     /// `device_key`, Nkd bytes.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
 }
 
 impl BinderInput<'_> {
@@ -336,7 +338,7 @@ impl BinderInput<'_> {
     /// # Errors
     ///
     /// A key has the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         write_label(sink, label::BINDER)?;
         put_fixed(sink, self.device_key, lengths.device_key, BINDER_DEVICE_KEY)?;
@@ -351,15 +353,15 @@ const REF_VALUE: Place = Place::new("RefHashInput", "value", "10.4");
 #[derive(Clone, Copy, Debug)]
 pub struct RefHashInput<'a> {
     /// `label`, one of the `RefHash` labels of [`label`].
-    pub label: Label,
+    pub(crate) label: Label,
     /// `value`.
-    pub value: RefHashValue<'a>,
+    pub(crate) value: RefHashValue<'a>,
 }
 
 /// The value of a reference hash: bytes at hand, or a value written by a function, such as
 /// the to-be-signed bytes of a message or a `NextOwnerKey`.
 #[derive(Clone, Copy)]
-pub enum RefHashValue<'a> {
+pub(crate) enum RefHashValue<'a> {
     /// The bytes themselves.
     Bytes(&'a [u8]),
     /// Bytes that a function writes; it is called twice, once to count them.
@@ -382,7 +384,7 @@ impl RefHashInput<'_> {
     ///
     /// The label is empty or too long, the value is longer than `2^32-1` bytes, or the sink is
     /// full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         write_label(sink, self.label)?;
         match self.value {
             RefHashValue::Bytes(bytes) => write_opaque_list(sink, bytes, LengthWidth::Four, 0, usize::MAX, REF_VALUE),

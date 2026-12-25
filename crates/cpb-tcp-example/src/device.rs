@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use core::time::Duration;
 
-use cpb::codec::{CipherSuite, MessageKind, read_message_header};
+use cpb::codec::{CipherSuite, MessageKind};
 use cpb::device::bootstrap_codes::CodeCloseReason;
 use cpb::device::config::{Config, Limits as DeviceLimits};
 use cpb::device::events::Event;
@@ -43,23 +43,33 @@ pub(crate) const SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 /// The devices of a group, at most.
 pub(crate) const MOST_DEVICES: u32 = 8;
 
-/// The memory of the logical device.
-const DEVICE_LIMITS: DeviceLimits = DeviceLimits {
-    max_peers: MOST_DEVICES,
-    max_open_transfers: 8,
-    max_queued_packets: 8,
-    receive_window: 64,
-    max_hosted_members: MOST_DEVICES,
-    kept_owner_key_updates: 2,
-    max_hosted_epochs: 2,
-    max_admission_requests: 1,
-    max_bootstrapping_codes: 1,
-    max_copied_keys: MOST_DEVICES,
-    max_message_part: 4096,
-    max_queued_outputs: 64,
-    max_log_records: 256,
-    max_addresses_per_peer: 2,
-};
+/// The transfers the logical device holds open at once.
+const OPEN_TRANSFERS: u32 = 8;
+/// The packet numbers per received transfer the logical device remembers.
+const RECEIVE_WINDOW: u32 = 64;
+/// The addresses the logical device keeps for each other device.
+const ADDRESSES_PER_PEER: u32 = 2;
+
+/// The memory of the logical device. The crate may give its limits more fields, so they start from
+/// the default.
+fn device_limits() -> DeviceLimits {
+    let mut limits = DeviceLimits::default();
+    limits.max_peers = MOST_DEVICES;
+    limits.max_open_transfers = OPEN_TRANSFERS;
+    limits.max_queued_packets = 8;
+    limits.receive_window = RECEIVE_WINDOW;
+    limits.max_hosted_members = MOST_DEVICES;
+    limits.kept_owner_key_updates = 2;
+    limits.max_hosted_epochs = 2;
+    limits.max_admission_requests = 1;
+    limits.max_bootstrapping_codes = 1;
+    limits.max_copied_keys = MOST_DEVICES;
+    limits.max_message_part = 4096;
+    limits.max_queued_outputs = 64;
+    limits.max_log_records = 256;
+    limits.max_addresses_per_peer = ADDRESSES_PER_PEER;
+    limits
+}
 
 /// The most data packets of one message of the protocols of this program.
 const LONGEST_MESSAGE_IN_PACKETS: u32 = 2;
@@ -153,7 +163,7 @@ fn entries<T: Default>(length: usize) -> &'static mut [T] {
 }
 
 fn new_core() -> Result<Core<'static>, cpb::device::failure::Failure> {
-    let config = Config::new(&[SUITE], DEVICE_LIMITS, KeyLocation::InLibrary, LONGEST_MESSAGE_IN_PACKETS)?;
+    let config = Config::new(&[SUITE], device_limits(), KeyLocation::InLibrary, LONGEST_MESSAGE_IN_PACKETS)?;
     let plan = config.plan()?;
     let tables = DeviceTables {
         store: entries(plan.store_slots),
@@ -175,7 +185,7 @@ fn new_core() -> Result<Core<'static>, cpb::device::failure::Failure> {
 
 fn new_protocols(core: &mut Core<'static>) -> Result<ApplicationProtocols<'static>, Failure> {
     let plan = PROTOCOL_LIMITS
-        .plan(DEVICE_LIMITS.max_open_transfers, DEVICE_LIMITS.receive_window)
+        .plan(OPEN_TRANSFERS, RECEIVE_WINDOW)
         .ok_or_else(|| Failure::program(START_PHRASE, "the limits of the application protocols have no plan"))?;
     let tables = Tables {
         exchanges: entries(plan.exchanges),
@@ -221,8 +231,10 @@ const NO_OWNER_CAUSE: &str = "the directory of the group owner is not given";
 /// The description of a log record with its cause, whatever the diagnostics mode of the device is.
 fn describe(record: &LogRecord) -> String {
     let mut text = String::new();
+    let mut with_cause = *record;
+    with_cause.diagnostics = DiagnosticsMode::Debug;
     // Writing into a string does not fail.
-    let _ = LogRecord { diagnostics: DiagnosticsMode::Debug, ..*record }.describe(&mut text);
+    let _ = with_cause.describe(&mut text);
     text
 }
 
@@ -344,7 +356,7 @@ impl Device {
     /// Closes the connections of a device that answers no more. TCP may notice only after a long time
     /// that nobody is at the other end, and the program dials again only once a connection has ended.
     pub(crate) fn close_connections_of(&mut self, device: &KeyReference) -> Result<(), Failure> {
-        for position in 0..DEVICE_LIMITS.max_addresses_per_peer {
+        for position in 0..ADDRESSES_PER_PEER {
             let Ok((address, _)) = self.core.peer_address(device.as_bytes(), position) else { break };
             if let Some(peer) = link_of(&address).and_then(|link| self.links.close(link)) {
                 say(format!("TCP connection with {peer} closed: the device did not answer."))?;
@@ -602,13 +614,13 @@ fn link_of(address: &TransportAddress) -> Option<LinkId> {
 
 /// Whether `message` announces a session, or a new device, to all devices.
 fn is_announcement(message: &[u8]) -> bool {
-    read_message_header(message).is_ok_and(|header| {
-        matches!(
-            header.kind,
+    matches!(
+        MessageKind::of_message(message),
+        Some(
             MessageKind::SessionAnnouncement
                 | MessageKind::AnnouncementWithLine
                 | MessageKind::AnnouncementWithState
                 | MessageKind::NewDeviceAnnouncement
         )
-    })
+    )
 }

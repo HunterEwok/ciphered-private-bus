@@ -6,7 +6,7 @@
 /// The rule of the message format that a discarded message breaks (format 3.5). The interface
 /// gives the same rules as `cpb_check` (api.md A.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Check {
+pub(crate) enum Check {
     /// The major version differs from the receiver's own (format 3.2, 3.6).
     MajorVersion,
     /// A message kind or packet kind the receiver does not know (format 3.5).
@@ -25,17 +25,17 @@ pub enum Check {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     /// The structure, as the message format names it.
-    pub structure: &'static str,
+    pub(crate) structure: &'static str,
     /// The field, as the message format names it, or a short name of the rule.
-    pub field: &'static str,
+    pub(crate) field: &'static str,
     /// The section of the message format that states the rule.
-    pub section: &'static str,
+    pub(crate) section: &'static str,
 }
 
 impl Place {
     /// Names a field of a structure and the section of its rule.
     #[must_use]
-    pub const fn new(structure: &'static str, field: &'static str, section: &'static str) -> Self {
+    pub(crate) const fn new(structure: &'static str, field: &'static str, section: &'static str) -> Self {
         Self { structure, field, section }
     }
 }
@@ -44,28 +44,28 @@ impl Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodeError {
     /// The rule of format 3.5 that the message breaks.
-    pub check: Check,
+    pub(crate) check: Check,
     /// The field and the section of the rule.
-    pub place: Place,
+    pub(crate) place: Place,
 }
 
 impl DecodeError {
     /// A message that breaks `check` at `place`.
     #[must_use]
-    pub const fn new(check: Check, place: Place) -> Self {
+    pub(crate) const fn new(check: Check, place: Place) -> Self {
         Self { check, place }
     }
 
     /// A malformed value at `place`.
     #[must_use]
-    pub const fn malformed(place: Place) -> Self {
+    pub(crate) const fn malformed(place: Place) -> Self {
         Self::new(Check::Malformed, place)
     }
 }
 
 /// What kind of problem keeps a value from being written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EncodeProblem {
+pub(crate) enum EncodeProblem {
     /// The output buffer is full.
     BufferTooSmall,
     /// A byte string has another length than its field takes.
@@ -80,15 +80,15 @@ pub enum EncodeProblem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncodeError {
     /// What kind of problem it is.
-    pub problem: EncodeProblem,
+    pub(crate) problem: EncodeProblem,
     /// The field and the section of the rule.
-    pub place: Place,
+    pub(crate) place: Place,
 }
 
 impl EncodeError {
     /// A value that cannot be written at `place` because of `problem`.
     #[must_use]
-    pub const fn new(problem: EncodeProblem, place: Place) -> Self {
+    pub(crate) const fn new(problem: EncodeProblem, place: Place) -> Self {
         Self { problem, place }
     }
 }

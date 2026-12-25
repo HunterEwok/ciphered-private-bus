@@ -21,7 +21,7 @@
 //!   state they name: for any other the device has accepted none yet (format 6.7).
 //!
 //! A group state the core holds whole is at most the size of a `GroupState` of this minor version
-//! and [`TAIL_ALLOWANCE`] more (format 3.3).
+//! and `TAIL_ALLOWANCE` more (format 3.3).
 //!
 //! The records of the group state, the own line and the host's line belong together: each of them
 //! carries a `generation`, one number for the three, and is written under the record index of its
@@ -60,21 +60,21 @@ use super::names::{RecordKind, Rule};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal, current_form};
 
 /// The form of `CPB_RECORD_GROUP` that this library writes.
-pub const GROUP_FORM: u16 = 1;
+pub(crate) const GROUP_FORM: u16 = 1;
 /// The form of `CPB_RECORD_GROUP_STATE` that this library writes.
-pub const GROUP_STATE_FORM: u16 = 1;
+pub(crate) const GROUP_STATE_FORM: u16 = 1;
 /// The form of `CPB_RECORD_OWN_LINE` that this library writes.
-pub const OWN_LINE_FORM: u16 = 1;
+pub(crate) const OWN_LINE_FORM: u16 = 1;
 /// The form of `CPB_RECORD_HOST_LINE` that this library writes.
-pub const HOST_LINE_FORM: u16 = 1;
+pub(crate) const HOST_LINE_FORM: u16 = 1;
 /// The form of `CPB_RECORD_CERTIFICATE_NUMBER` that this library writes.
-pub const CERTIFICATE_NUMBER_FORM: u16 = 1;
+pub(crate) const CERTIFICATE_NUMBER_FORM: u16 = 1;
 
 /// Bytes of the tail of a later minor version (format 3.3) that the core holds beyond the largest
 /// message of a kind in this minor version, wherever it holds a message whole: the group state it
 /// keeps, the buffer of a message being received, an owner key update. The text sets no limit to a
 /// tail; a message that does not fit is not taken, and its log record names `CPB_CHECK_CAPACITY`.
-pub const TAIL_ALLOWANCE: usize = 0;
+pub(crate) const TAIL_ALLOWANCE: usize = 0;
 
 /// Bytes of a `CipherSuite` field (format 4.1).
 const SUITE_FIELD: usize = 2;
@@ -92,10 +92,10 @@ const DISPLAY_NAME_LENGTH_FIELD: usize = 1;
 const LINE_SET_LISTS: usize = 3;
 
 /// Bytes of an empty `LineSet`: its three lengths (format 5).
-pub const EMPTY_LINE_SET: usize = LINE_SET_LISTS * TWO_BYTE_LENGTH;
+pub(crate) const EMPTY_LINE_SET: usize = LINE_SET_LISTS * TWO_BYTE_LENGTH;
 
 /// Bytes of the longest `SaltedName` (format 5).
-pub const LONGEST_SALTED_NAME: usize = SALT_LENGTH + DISPLAY_NAME_LENGTH_FIELD + MAX_DISPLAY_NAME_LENGTH;
+pub(crate) const LONGEST_SALTED_NAME: usize = SALT_LENGTH + DISPLAY_NAME_LENGTH_FIELD + MAX_DISPLAY_NAME_LENGTH;
 
 /// Bytes of the `generation` of the records of a group state and its lines.
 const GENERATION_FIELD: usize = 4;
@@ -105,12 +105,11 @@ const NAME_MARK_FIELD: usize = 1;
 const NAME_ABSENT: u8 = 0;
 /// The mark of a record that holds a name.
 const NAME_PRESENT: u8 = 1;
-/// The record indexes under which the records of a group state and its lines are written in turn.
-pub const GENERATION_INDEXES: u32 = 2;
 /// The record index of the second of the two.
-pub const NEXT_INDEX: u32 = 1;
-/// The generations the core holds at once, [`GENERATION_INDEXES`] as a count of areas.
-pub const GENERATIONS: usize = 2;
+pub(crate) const NEXT_INDEX: u32 = 1;
+/// The generations the core holds at once: one for each record index under which the records of a
+/// group state and its lines are written in turn.
+pub(crate) const GENERATIONS: usize = 2;
 
 /// The names of the records in the places of their fields.
 const GROUP_RECORD: &str = "GroupRecord";
@@ -124,14 +123,14 @@ const RECORDS_SECTION: &str = "api 5.2";
 
 /// Bytes of a `Group` of `suite` (format 5).
 #[must_use]
-pub fn group_length(suite: CipherSuite) -> usize {
+pub(crate) fn group_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     lengths.owner_key.saturating_add(EPOCH_FIELD).saturating_add(lengths.hash)
 }
 
 /// Bytes of a `GroupState` of `suite` in this minor version, without a tail (format 6.1, 13.4).
 #[must_use]
-pub fn group_state_length(suite: CipherSuite) -> usize {
+pub(crate) fn group_state_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     [
         SUITE_FIELD,
@@ -154,7 +153,7 @@ pub fn group_state_length(suite: CipherSuite) -> usize {
 
 /// Bytes of a `GroupState` of `suite` before its `line_count`, in any minor version (format 6.1).
 #[must_use]
-pub fn line_count_place(suite: CipherSuite) -> usize {
+pub(crate) fn line_count_place(suite: CipherSuite) -> usize {
     let hash = suite.lengths().hash;
     // Before it stand `group_name_hash` and `application_data_hash`.
     [SUITE_FIELD, group_length(suite), NUMBER_FIELD, LINE_INDEX_FIELD, NUMBER_FIELD, hash, hash]
@@ -165,20 +164,20 @@ pub fn line_count_place(suite: CipherSuite) -> usize {
 /// Bytes of the longest `LineSet`: the three lengths and the bitmap of `max_members` lines, which
 /// no other form exceeds (format 5).
 #[must_use]
-pub fn longest_line_set() -> usize {
+pub(crate) fn longest_line_set() -> usize {
     LINE_SET_LISTS.saturating_mul(TWO_BYTE_LENGTH).saturating_add(bitmap_length(MAX_MEMBERS))
 }
 
 /// Bytes of the longest `GroupStateLine` of `suite` (format 6.2, 13.4).
 #[must_use]
-pub fn longest_line(suite: CipherSuite) -> usize {
+pub(crate) fn longest_line(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     lengths.device_key.saturating_add(longest_line_set()).saturating_add(lengths.hash)
 }
 
 /// Bytes of the longest `InclusionProof` of `suite`: `max_path_hashes` hashes (format 6.2, 13.4).
 #[must_use]
-pub fn longest_proof(suite: CipherSuite) -> usize {
+pub(crate) fn longest_proof(suite: CipherSuite) -> usize {
     LINE_INDEX_FIELD
         .saturating_add(TWO_BYTE_LENGTH)
         .saturating_add(MAX_PATH_HASHES.saturating_mul(suite.lengths().hash))
@@ -191,13 +190,13 @@ pub(super) const fn with_header(body: usize) -> usize {
 
 /// Bytes of the record of the Group of `suite`.
 #[must_use]
-pub fn group_record_length(suite: CipherSuite) -> usize {
+pub(crate) fn group_record_length(suite: CipherSuite) -> usize {
     with_header(group_length(suite))
 }
 
 /// Bytes of the longest record of a group state of `suite`.
 #[must_use]
-pub fn longest_group_state_record(suite: CipherSuite) -> usize {
+pub(crate) fn longest_group_state_record(suite: CipherSuite) -> usize {
     with_header(
         [GENERATION_FIELD, NAME_MARK_FIELD, LONGEST_SALTED_NAME, group_state_length(suite), TAIL_ALLOWANCE]
             .into_iter()
@@ -207,7 +206,7 @@ pub fn longest_group_state_record(suite: CipherSuite) -> usize {
 
 /// Bytes of the longest record of the device's own line of `suite`.
 #[must_use]
-pub fn longest_own_line_record(suite: CipherSuite) -> usize {
+pub(crate) fn longest_own_line_record(suite: CipherSuite) -> usize {
     with_header(
         [GENERATION_FIELD, longest_line(suite), longest_proof(suite), NAME_MARK_FIELD, LONGEST_SALTED_NAME]
             .into_iter()
@@ -217,20 +216,20 @@ pub fn longest_own_line_record(suite: CipherSuite) -> usize {
 
 /// Bytes of the longest record of the host's line of `suite`.
 #[must_use]
-pub fn longest_host_line_record(suite: CipherSuite) -> usize {
+pub(crate) fn longest_host_line_record(suite: CipherSuite) -> usize {
     with_header(GENERATION_FIELD.saturating_add(longest_line(suite)).saturating_add(longest_proof(suite)))
 }
 
 /// Bytes of the record of the host number and the hash of a group state certificate of `suite`.
 #[must_use]
-pub fn certificate_number_record_length(suite: CipherSuite) -> usize {
+pub(crate) fn certificate_number_record_length(suite: CipherSuite) -> usize {
     let hash = suite.lengths().hash;
     with_header(hash.saturating_add(NUMBER_FIELD).saturating_add(hash))
 }
 
 /// The longest record of a group member's group with `suite`.
 #[must_use]
-pub fn longest_group_record(suite: CipherSuite) -> usize {
+pub(crate) fn longest_group_record(suite: CipherSuite) -> usize {
     [
         group_record_length(suite),
         longest_group_state_record(suite),
@@ -246,13 +245,14 @@ pub fn longest_group_record(suite: CipherSuite) -> usize {
 /// The host number and the hash of the last group state certificate a group member accepted,
 /// with the group state it certifies (format 6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct CertificateNumber<'a> {
     /// `RefHash("CPB group state", to_be_signed)` of the group state certified.
-    pub group_state_hash: &'a [u8],
+    pub(crate) group_state_hash: &'a [u8],
     /// `host_number`.
-    pub host_number: u32,
+    pub(crate) host_number: u32,
     /// `RefHash("CPB group state certificate", to_be_signed)` of the group state certificate.
-    pub certificate_hash: &'a [u8],
+    pub(crate) certificate_hash: &'a [u8],
 }
 
 /// The place of `field` of the record `record`.
@@ -338,6 +338,7 @@ pub(super) fn state_group<'a>(area: &'a [u8], length: Option<usize>, config: &Co
 ///
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the fields.
+#[doc(hidden)]
 pub fn decode_group<'a>(bytes: &'a [u8], config: &Config) -> Result<(CipherSuite, Group<'a>), RecordRefusal> {
     let (mut reader, suite) = open(bytes, GROUP_RECORD, config)?;
     let group = Group::read(&mut reader, suite).map_err(refused)?;
@@ -347,41 +348,44 @@ pub fn decode_group<'a>(bytes: &'a [u8], config: &Config) -> Result<(CipherSuite
 
 /// The record of a group state as read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct GroupStateRecord<'a> {
     /// The cipher suite.
-    pub suite: CipherSuite,
+    pub(crate) suite: CipherSuite,
     /// The generation of the record and of the lines that belong to it.
-    pub generation: u32,
+    pub(crate) generation: u32,
     /// The display name of the group, once the core holds it (format 6.3, 9.7).
-    pub group_name: Option<SaltedName<'a>>,
+    pub(crate) group_name: Option<SaltedName<'a>>,
     /// The whole `GroupState` message as it came.
-    pub message: &'a [u8],
+    pub(crate) message: &'a [u8],
     /// The message read.
-    pub state: GroupState<'a>,
+    pub(crate) state: GroupState<'a>,
 }
 
 /// The record of the device's own line as read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct OwnLineRecord<'a> {
     /// The cipher suite.
-    pub suite: CipherSuite,
+    pub(crate) suite: CipherSuite,
     /// The generation of the group state the line belongs to.
-    pub generation: u32,
+    pub(crate) generation: u32,
     /// The line with its proof.
-    pub line: ReadLine<'a>,
+    pub(crate) line: ReadLine<'a>,
     /// The device's display name, once the core holds it (format 6.3, 9.7).
-    pub name: Option<SaltedName<'a>>,
+    pub(crate) name: Option<SaltedName<'a>>,
 }
 
 /// The record of the host's line as read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct HostLineRecord<'a> {
     /// The cipher suite.
-    pub suite: CipherSuite,
+    pub(crate) suite: CipherSuite,
     /// The generation of the group state the line belongs to.
-    pub generation: u32,
+    pub(crate) generation: u32,
     /// The line with its proof.
-    pub line: ReadLine<'a>,
+    pub(crate) line: ReadLine<'a>,
 }
 
 /// Reads the generation of a record of `record`.
@@ -425,6 +429,7 @@ fn write_optional_name(
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for a group state that is malformed, longer than the core holds, or
 /// followed by other bytes.
+#[doc(hidden)]
 pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupStateRecord<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, GROUP_STATE_RECORD, config)?;
     let generation = read_generation(&mut reader, GROUP_STATE_RECORD)?;
@@ -443,11 +448,11 @@ pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupS
 /// hashed from them (format 6.2). The reader takes one encoding of each line, so these are the
 /// bytes the host hashed when it made the group state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ReadLine<'a> {
+pub(crate) struct ReadLine<'a> {
     /// The line with its proof.
-    pub line: ProvenLine<'a>,
+    pub(crate) line: ProvenLine<'a>,
     /// The encoded `GroupStateLine`.
-    pub encoded: &'a [u8],
+    pub(crate) encoded: &'a [u8],
 }
 
 /// Reads a `ProvenLine` and keeps the bytes of its `GroupStateLine`.
@@ -468,6 +473,7 @@ fn read_line<'a>(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<ReadLine
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for a field out of its range or a length other than that of the
 /// fields.
+#[doc(hidden)]
 pub fn decode_own_line<'a>(bytes: &'a [u8], config: &Config) -> Result<OwnLineRecord<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, OWN_LINE_RECORD, config)?;
     let generation = read_generation(&mut reader, OWN_LINE_RECORD)?;
@@ -482,6 +488,7 @@ pub fn decode_own_line<'a>(bytes: &'a [u8], config: &Config) -> Result<OwnLineRe
 /// # Errors
 ///
 /// As [`decode_own_line`].
+#[doc(hidden)]
 pub fn decode_host_line<'a>(bytes: &'a [u8], config: &Config) -> Result<HostLineRecord<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, HOST_LINE_RECORD, config)?;
     let generation = read_generation(&mut reader, HOST_LINE_RECORD)?;
@@ -496,7 +503,7 @@ pub fn decode_host_line<'a>(bytes: &'a [u8], config: &Config) -> Result<HostLine
 /// # Errors
 ///
 /// As [`encode_group_record`].
-pub fn encode_group_state_record(
+pub(crate) fn encode_group_state_record(
     suite: CipherSuite,
     generation: u32,
     group_name: Option<&SaltedName<'_>>,
@@ -518,7 +525,7 @@ pub fn encode_group_state_record(
 /// # Errors
 ///
 /// As [`encode_group_record`].
-pub fn encode_group_state_record_with(
+pub(crate) fn encode_group_state_record_with(
     suite: CipherSuite,
     generation: u32,
     group_name: Option<&SaltedName<'_>>,
@@ -543,7 +550,7 @@ pub fn encode_group_state_record_with(
 /// # Errors
 ///
 /// As [`encode_group_record`].
-pub fn encode_own_line_record(
+pub(crate) fn encode_own_line_record(
     suite: CipherSuite,
     generation: u32,
     line: &ProvenLine<'_>,
@@ -567,7 +574,7 @@ pub fn encode_own_line_record(
 /// # Errors
 ///
 /// As [`encode_group_record`].
-pub fn encode_host_line_record(
+pub(crate) fn encode_host_line_record(
     suite: CipherSuite,
     generation: u32,
     line: &ProvenLine<'_>,
@@ -590,6 +597,7 @@ pub fn encode_host_line_record(
 /// # Errors
 ///
 /// As [`decode_group`].
+#[doc(hidden)]
 pub fn decode_certificate_number<'a>(
     bytes: &'a [u8],
     config: &Config,
@@ -613,7 +621,7 @@ pub fn decode_certificate_number<'a>(
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short or a field has no encoding, which the core never
 /// gives.
-pub fn encode_group_record(
+pub(crate) fn encode_group_record(
     kind: RecordKind,
     suite: CipherSuite,
     write: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
@@ -651,7 +659,7 @@ pub(super) fn mark_record(record: &mut [u8], kind: RecordKind) -> Result<(), Sta
 /// # Errors
 ///
 /// As [`encode_group_record`].
-pub fn encode_certificate_number(
+pub(crate) fn encode_certificate_number(
     suite: CipherSuite,
     number: &CertificateNumber<'_>,
     out: &mut [u8],
@@ -675,23 +683,23 @@ pub fn encode_certificate_number(
 
 /// The records of a group member's group as given back; `None` for one not given.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GroupRecords<'a> {
+pub(crate) struct GroupRecords<'a> {
     /// `CPB_RECORD_GROUP`.
-    pub group: Option<&'a [u8]>,
+    pub(crate) group: Option<&'a [u8]>,
     /// `CPB_RECORD_GROUP_STATE`.
-    pub group_state: Option<&'a [u8]>,
+    pub(crate) group_state: Option<&'a [u8]>,
     /// `CPB_RECORD_OWN_LINE`.
-    pub own_line: Option<&'a [u8]>,
+    pub(crate) own_line: Option<&'a [u8]>,
     /// `CPB_RECORD_HOST_LINE`.
-    pub host_line: Option<&'a [u8]>,
+    pub(crate) host_line: Option<&'a [u8]>,
     /// `CPB_RECORD_CERTIFICATE_NUMBER`.
-    pub certificate_number: Option<&'a [u8]>,
+    pub(crate) certificate_number: Option<&'a [u8]>,
 }
 
 impl GroupRecords<'_> {
     /// Whether no record of the group was given.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.group.is_none()
             && self.group_state.is_none()
             && self.own_line.is_none()
@@ -707,11 +715,11 @@ pub(super) const NO_HOST_NUMBER: u32 = 0;
 /// The host number and the hash of the last group state certificate a group member accepted for
 /// the group state it holds (format 6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AcceptedCertificate {
+pub(crate) struct AcceptedCertificate {
     /// `host_number`.
-    pub host_number: u32,
+    pub(crate) host_number: u32,
     /// The hash, its first Nh bytes.
-    pub hash: [u8; MAX_HASH_LENGTH],
+    pub(crate) hash: [u8; MAX_HASH_LENGTH],
 }
 
 /// The application data hash of a group state (`cpb_application_data_hash`; format 5), which the core
@@ -762,58 +770,58 @@ pub(super) fn held_data_hash(state: &GroupState<'_>) -> Result<ApplicationDataHa
 /// What the core keeps in its own structure of the group it holds; the records stay in their
 /// areas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HeldGroup {
+pub(crate) struct HeldGroup {
     /// The cipher suite of the group.
-    pub suite: CipherSuite,
+    pub(crate) suite: CipherSuite,
     /// The epoch of the Group held.
-    pub epoch: u16,
+    pub(crate) epoch: u16,
     /// The epoch of the group state: that of the Group held, or the one before it after an owner
     /// key update taken on its own, until the group state of the new epoch comes (format 6.5).
-    pub state_epoch: u16,
+    pub(crate) state_epoch: u16,
     /// `group_state_number`.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
     /// `host`: the line index of the host.
-    pub host: u16,
+    pub(crate) host: u16,
     /// `line_count`.
-    pub line_count: u16,
+    pub(crate) line_count: u16,
     /// The device's own line index.
-    pub own_index: u16,
+    pub(crate) own_index: u16,
     /// `max_session_lifetime`, in seconds.
-    pub max_session_lifetime: u32,
+    pub(crate) max_session_lifetime: u32,
     /// `application_data_hash` of the group state.
-    pub application_data_hash: ApplicationDataHash,
+    pub(crate) application_data_hash: ApplicationDataHash,
     /// `RefHash("CPB group state", to_be_signed)` of the group state, its first Nh bytes.
-    pub group_state_hash: [u8; MAX_HASH_LENGTH],
+    pub(crate) group_state_hash: [u8; MAX_HASH_LENGTH],
     /// The last group state certificate accepted for this group state, if any.
-    pub certificate: Option<AcceptedCertificate>,
+    pub(crate) certificate: Option<AcceptedCertificate>,
     /// The generation of the records of this group state and its lines.
-    pub generation: u32,
+    pub(crate) generation: u32,
     /// Whether the core holds the group's display name and its own (format 9.7).
-    pub names: bool,
+    pub(crate) names: bool,
     /// Whether it holds its own, with which it sends its line packets (format 9.13).
-    pub own_name: bool,
+    pub(crate) own_name: bool,
     /// Whether the device is the host of its group. The group state of the epoch before may name a
     /// device as host that is no longer (format 11.6).
-    pub hosts: bool,
+    pub(crate) hosts: bool,
 }
 
 impl HeldGroup {
     /// Whether the device is the host of its group.
     #[must_use]
-    pub const fn is_host(&self) -> bool {
+    pub(crate) const fn is_host(&self) -> bool {
         self.hosts
     }
 
     /// Whether the group state held names the device itself as host.
     #[must_use]
-    pub const fn names_itself_host(&self) -> bool {
+    pub(crate) const fn names_itself_host(&self) -> bool {
         self.own_index == self.host
     }
 
     /// Whether the device moved into the next epoch by an owner key update alone and holds no group
     /// state of it yet (format 6.5, 9.6).
     #[must_use]
-    pub const fn waits_for_state(&self) -> bool {
+    pub(crate) const fn waits_for_state(&self) -> bool {
         self.state_epoch != self.epoch
     }
 }
@@ -847,7 +855,7 @@ pub(super) fn line_leads_to_root(
 /// # Errors
 ///
 /// The provider fails, a defect.
-pub fn proven_line_leads_to_root(
+pub(crate) fn proven_line_leads_to_root(
     crypto: &dyn SuiteCrypto,
     line: &ProvenLine<'_>,
     state: &GroupState<'_>,
@@ -882,7 +890,7 @@ pub(super) fn reference(
 /// does not verify, an own line without the device's key, of another display name or with
 /// permissions it may not have, a host's line at another index or with a permission, a line that
 /// does not lead to the signed root. `CPB_STATUS_INTERNAL` if the provider fails.
-pub fn take_group(
+pub(crate) fn take_group(
     records: &GroupRecords<'_>,
     config: &Config,
     device_suite: CipherSuite,

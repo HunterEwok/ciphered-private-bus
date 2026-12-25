@@ -28,7 +28,7 @@ use super::unit_session_support::START;
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{AnyMessage, MessageKind, OWN_MINOR_VERSION};
 use crate::crypto::{Signer, suite_crypto};
-use crate::signed::sign_signed;
+use crate::signed::tests::sign_signed;
 use crate::status::Status;
 
 /// A host and one new device.

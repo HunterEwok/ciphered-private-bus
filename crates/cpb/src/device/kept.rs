@@ -32,22 +32,18 @@ use super::group::{
 use super::names::{RecordKind, Rule};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal, current_form};
 use super::session::held_group;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use crate::codec::{CipherSuite, Element, Group, MESSAGE_HEADER_LENGTH, OwnerKeyUpdate, Reader, Sink, SliceWriter};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
 /// The form of `CPB_RECORD_OWNER_KEY_UPDATE` that this library writes.
-pub const OWNER_KEY_UPDATE_FORM: u16 = 1;
+pub(crate) const OWNER_KEY_UPDATE_FORM: u16 = 1;
 /// The form of `CPB_RECORD_OLDEST_KEPT_EPOCH` that this library writes.
-pub const OLDEST_KEPT_EPOCH_FORM: u16 = 1;
+pub(crate) const OLDEST_KEPT_EPOCH_FORM: u16 = 1;
 /// The form of `CPB_RECORD_HOSTED_GROUP` that this library writes.
-pub const HOSTED_GROUP_FORM: u16 = 1;
+pub(crate) const HOSTED_GROUP_FORM: u16 = 1;
 
-/// Bytes of `epoch`.
-const EPOCH_LENGTH: usize = 2;
-/// Bytes of the record of the epoch of the oldest update kept, in its form 1.
-pub const OLDEST_KEPT_EPOCH_LENGTH: usize = RECORD_HEADER_LENGTH + EPOCH_LENGTH;
 /// Bytes of the length a place begins with; 0 in a free one.
 const PLACE_LENGTH: usize = 4;
 /// Bytes of `was_host`.
@@ -82,7 +78,7 @@ pub(super) fn longest_kept_update(suite: CipherSuite) -> usize {
 /// Bytes of the longest record of an owner key update of `suite` that a host of `members` lines
 /// keeps; 0 for a device that never hosts.
 #[must_use]
-pub fn longest_update_record(suite: CipherSuite, members: u16) -> usize {
+pub(crate) fn longest_update_record(suite: CipherSuite, members: u16) -> usize {
     if members == 0 { 0 } else { with_header(longest_kept_update(suite)).saturating_add(WAS_HOST_LENGTH) }
 }
 
@@ -91,7 +87,7 @@ pub fn longest_update_record(suite: CipherSuite, members: u16) -> usize {
 /// shorter, which is `longest` bytes without its updates and can have one of every place: an update
 /// beyond the number kept goes only once its record is written.
 #[must_use]
-pub fn message_part_length(suite: CipherSuite, limits: &Limits, members: u16, longest: usize) -> usize {
+pub(crate) fn message_part_length(suite: CipherSuite, limits: &Limits, members: u16, longest: usize) -> usize {
     if members == 0 {
         return 0;
     }
@@ -109,7 +105,7 @@ fn update_places(limits: &Limits) -> Option<usize> {
 /// for a device that never hosts, whose `longest` is 0. `None` if they do not fit the addresses
 /// of this platform.
 #[must_use]
-pub fn kept_updates_length(limits: &Limits, longest: usize) -> Option<usize> {
+pub(crate) fn kept_updates_length(limits: &Limits, longest: usize) -> Option<usize> {
     if longest == 0 {
         return Some(0);
     }
@@ -125,7 +121,7 @@ fn group_places(limits: &Limits) -> Option<usize> {
 /// Bytes of the area of the Groups kept with `limits`, each record of up to `longest` bytes; as
 /// [`kept_updates_length`].
 #[must_use]
-pub fn hosted_groups_length(limits: &Limits, longest: usize) -> Option<usize> {
+pub(crate) fn hosted_groups_length(limits: &Limits, longest: usize) -> Option<usize> {
     if longest == 0 {
         return Some(0);
     }
@@ -135,7 +131,7 @@ pub fn hosted_groups_length(limits: &Limits, longest: usize) -> Option<usize> {
 /// Bytes of the record of the Group of an epoch in which a host of `suite` was the host; 0 for a
 /// device that never hosts.
 #[must_use]
-pub fn hosted_group_record_length(suite: CipherSuite, members: u16) -> usize {
+pub(crate) fn hosted_group_record_length(suite: CipherSuite, members: u16) -> usize {
     if members == 0 { 0 } else { group_record_length(suite) }
 }
 
@@ -551,7 +547,7 @@ impl Core<'_> {
         self.kept.group_owed.is_none()
             && self.kept.dropped.is_empty()
             && self.kept.group_dropped.is_none()
-            && !self.store.holds(self.store_table, StoreContent::is_of_kept_epochs)
+            && !StoreQueue::holds(self.store_table, StoreContent::is_of_kept_epochs)
     }
 
     /// The updates kept, whether or not the core serves the epochs they leave.
@@ -692,8 +688,8 @@ impl Core<'_> {
         if !self.keeps_updates() || self.kept.waits {
             return Ok(());
         }
-        if self.store.holds(self.store_table, StoreContent::is_of_kept_epochs)
-            || !self.store.has_room(self.store_table, 1)
+        if StoreQueue::holds(self.store_table, StoreContent::is_of_kept_epochs)
+            || !StoreQueue::has_room(self.store_table, 1)
         {
             return Ok(());
         }

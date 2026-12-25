@@ -34,7 +34,7 @@ use super::log::LogRecord;
 use super::manage_records::{Leftover, Leftovers, ManagedRecord, MemberRecords};
 use super::names::{LogLevel, RecordKind, Rule};
 use super::session::{SIGNING_KEY_NEXT_OWNER, SIGNING_KEY_OWNER, held_group, write_signature_content};
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::take_copy::IncomingCopy;
 use super::{Core, Phase};
 use crate::codec::{
@@ -914,7 +914,7 @@ impl Core<'_> {
     pub(super) fn drop_change(&mut self) {
         self.management.change = None;
         self.areas.next_owner_key.zeroize();
-        self.store.unqueue(self.store_table, StoreContent::is_managed);
+        StoreQueue::unqueue(self.store_table, StoreContent::is_managed);
         self.store.abandon(self.store_table, |content| *content == StoreContent::Managed(ManagedRecord::GroupCopy));
     }
 }

@@ -7,6 +7,7 @@
 /// The result of a function of the interface (`cpb_status`, `api.md` A.5). The values never
 /// change within a major version of the interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Status {
     /// `CPB_STATUS_OK`.
     Ok,

@@ -205,6 +205,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   tool configuration files, bot identities, and tool-named branches), and limits commit identities to the
   maintainer's only on the maintainer's own pull requests. A pre-push hook checks the
   branch name and the commits before they leave the machine. It has unit tests.
+- The crate `cpb` shows a program in Rust only what `docs/versioning.md` promises: the modules `device`,
+  `owner_key` and `status`, and of `codec` the cipher suites, their lengths and the kinds of message. The
+  reading and writing of messages and records, the cryptography of the suites and the counting toward
+  the limits are no longer part of its interface. The enumerations and structures that may grow
+  (`Status`, `Event`, `Rule`, `RecordKind`, `StopReason`, `EndReason`, `MessageKind`, `CipherSuite`,
+  `LogRecord`, `CoreState`, `Limits`) are marked `#[non_exhaustive]`: a program handles a value it does
+  not know, and fills `Limits` and `LogRecord` starting from their defaults. New are
+  `CipherSuite::is_built`, which says whether the build holds a suite, and `MessageKind::of_message`,
+  which gives the kind of a message from its first bytes. The interface in C does not change.
 
 ### Fixed
 

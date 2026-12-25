@@ -570,23 +570,22 @@ unsafe fn read_config(config: *const CoreConfig) -> Result<Config, Failure> {
     if location == KeyLocation::InLibrary && !cfg!(feature = "key-in-library") {
         return Err(Failure::new(Status::NotBuilt, cpb::device::failure::SECTION_START, here!()));
     }
-    let limits = given.limits;
-    let limits = Limits {
-        max_peers: limits.max_peers,
-        max_open_transfers: limits.max_open_transfers,
-        max_queued_packets: limits.max_queued_packets,
-        receive_window: limits.receive_window,
-        max_hosted_members: limits.max_hosted_members,
-        kept_owner_key_updates: limits.kept_owner_key_updates,
-        max_hosted_epochs: limits.max_hosted_epochs,
-        max_admission_requests: limits.max_admission_requests,
-        max_bootstrapping_codes: limits.max_bootstrapping_codes,
-        max_copied_keys: limits.max_copied_keys,
-        max_message_part: limits.max_message_part,
-        max_queued_outputs: limits.max_queued_outputs,
-        max_log_records: limits.max_log_records,
-        max_addresses_per_peer: limits.max_addresses_per_peer,
-    };
+    // The crate may give its limits more fields: one this file does not know keeps its default.
+    let mut limits = Limits::default();
+    limits.max_peers = given.limits.max_peers;
+    limits.max_open_transfers = given.limits.max_open_transfers;
+    limits.max_queued_packets = given.limits.max_queued_packets;
+    limits.receive_window = given.limits.receive_window;
+    limits.max_hosted_members = given.limits.max_hosted_members;
+    limits.kept_owner_key_updates = given.limits.kept_owner_key_updates;
+    limits.max_hosted_epochs = given.limits.max_hosted_epochs;
+    limits.max_admission_requests = given.limits.max_admission_requests;
+    limits.max_bootstrapping_codes = given.limits.max_bootstrapping_codes;
+    limits.max_copied_keys = given.limits.max_copied_keys;
+    limits.max_message_part = given.limits.max_message_part;
+    limits.max_queued_outputs = given.limits.max_queued_outputs;
+    limits.max_log_records = given.limits.max_log_records;
+    limits.max_addresses_per_peer = given.limits.max_addresses_per_peer;
     Config::new(suites.get(..count).unwrap_or(&[]), limits, location, given.default_receive_limit)
 }
 
@@ -1144,7 +1143,6 @@ pub(crate) unsafe fn write_event(
             );
         };
         match event {
-            Event::SessionStarted | Event::Ready | Event::HostLost | Event::GroupClosed | Event::UpdateUnavailable => {}
             Event::GroupStateAccepted { epoch, group_state_number, role, .. }
             | Event::EpochChanged { epoch, group_state_number, role, .. } => {
                 write_fields!(
@@ -1214,6 +1212,10 @@ pub(crate) unsafe fn write_event(
             Event::Stopped { reason } => {
                 write_fields!(&raw mut (*detail).stopped, EventStopped { reason: reason.value() });
             }
+            // The kinds without a detail: the started session, the ready device, the lost host, the closed
+            // group and the unavailable update. The crate may gain kinds of event: one whose detail is not
+            // written here fails the test that writes an event of every kind the header names.
+            _ => {}
         }
     }
 }
@@ -1445,33 +1447,33 @@ unsafe fn describe(
     let invalid = Status::InvalidArgument;
     // SAFETY: as for each field; the key reference lies inside the record.
     let device = unsafe { given_reference(&raw const (*record).device) }.ok_or(invalid)?;
-    let described = LogRecord {
-        level: LogLevel::from_value(field!(level)).ok_or(invalid)?,
-        status: Status::from_value(field!(status)).ok_or(invalid)?,
-        rule: Rule::from_value(field!(check)).ok_or(invalid)?,
-        section: {
-            let text = field!(section);
-            // SAFETY: the record was filled by the library, whose pointers are static texts.
-            unsafe { static_text(text) }
-        },
-        message_kind: field!(message_kind),
-        packet_kind: field!(packet_kind),
-        device: KeyReference::new(device).ok_or(invalid)?,
-        transfer_number: field!(transfer_number),
-        packet_number: field!(packet_number),
-        underlying_code: field!(underlying_code),
-        source_location: {
-            let text = field!(source_location);
-            // SAFETY: the record was filled by the library, whose pointers are static texts.
-            unsafe { static_text(text) }
-        },
-        dropped_before: field!(dropped_before),
-        time: field!(time),
-        // A record holds the mode in force when it was made, never the mode that follows the build.
-        diagnostics: DiagnosticsMode::from_value(field!(diagnostics))
-            .filter(|mode| *mode != DiagnosticsMode::FollowBuild)
-            .ok_or(invalid)?,
+    // The crate may give a record more fields: one this file does not know keeps its default.
+    let mut described = LogRecord::default();
+    described.level = LogLevel::from_value(field!(level)).ok_or(invalid)?;
+    described.status = Status::from_value(field!(status)).ok_or(invalid)?;
+    described.rule = Rule::from_value(field!(check)).ok_or(invalid)?;
+    described.section = {
+        let text = field!(section);
+        // SAFETY: the record was filled by the library, whose pointers are static texts.
+        unsafe { static_text(text) }
     };
+    described.message_kind = field!(message_kind);
+    described.packet_kind = field!(packet_kind);
+    described.device = KeyReference::new(device).ok_or(invalid)?;
+    described.transfer_number = field!(transfer_number);
+    described.packet_number = field!(packet_number);
+    described.underlying_code = field!(underlying_code);
+    described.source_location = {
+        let text = field!(source_location);
+        // SAFETY: the record was filled by the library, whose pointers are static texts.
+        unsafe { static_text(text) }
+    };
+    described.dropped_before = field!(dropped_before);
+    described.time = field!(time);
+    // A record holds the mode in force when it was made, never the mode that follows the build.
+    described.diagnostics = DiagnosticsMode::from_value(field!(diagnostics))
+        .filter(|mode| *mode != DiagnosticsMode::FollowBuild)
+        .ok_or(invalid)?;
     let mut counted = cpb::device::log::TextLength::default();
     described.describe(&mut counted).map_err(|_| Status::Internal)?;
     let needed = counted.0.checked_add(1).ok_or(Status::Internal)?;

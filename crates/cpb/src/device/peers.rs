@@ -26,14 +26,14 @@ use crate::limits::{FailedOpenCounter, SealCounter};
 use crate::status::Status;
 
 /// The longest shared secret of an encapsulation, Nss, in every suite (a test checks each).
-pub const MAX_SHARED_SECRET_LENGTH: usize = 64;
+pub(crate) const MAX_SHARED_SECRET_LENGTH: usize = 64;
 
 /// Bytes the core keeps for one peer in `suite`, apart from its slot: the session public key of
 /// the other device (Nks), the secret each side encapsulated (Nss each), the own encapsulation until it is
 /// sent (Nenc), the display name and the announcement of the session held, which it may send back
 /// (format 5, 7.2, 7.3, 10.2).
 #[must_use]
-pub fn peer_bytes_length(suite: CipherSuite) -> usize {
+pub(crate) fn peer_bytes_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     [
         lengths.session_key,
@@ -51,7 +51,7 @@ pub fn peer_bytes_length(suite: CipherSuite) -> usize {
 /// the two announcements of this minor version and [`TAIL_ALLOWANCE`] more (format 3.3, 7.3). A
 /// longer one is not taken, and its log record names `CPB_CHECK_CAPACITY`.
 #[must_use]
-pub fn held_announcement_room(suite: CipherSuite) -> usize {
+pub(crate) fn held_announcement_room(suite: CipherSuite) -> usize {
     addressed_announcement_length(suite).max(session_announcement_length(suite)).saturating_add(TAIL_ALLOWANCE)
 }
 

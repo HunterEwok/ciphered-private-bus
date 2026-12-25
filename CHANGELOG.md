@@ -236,6 +236,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host started again with the record of an admission request that had ended and the record of a later
+  one refused both with `CPB_STATUS_INVALID_RECORD` and went no further. That happened when the deletion of
+  the first record failed, or the power failed before it, and the next device was bootstrapped meanwhile:
+  both records had the same place in the order of bootstrapping. A request now stands after every request
+  the host made or was given back since it started.
+- A host that had stored its group state certificate gave the application, after a restart, the admission
+  request of a device that its group state names, if the record of that request had not been deleted. It
+  now has that record deleted at its first session and does not give the request (format 8.5).
 - A device that became the host after two or more owner key updates made on it in a row was followed by no
   other device: its `HostLine` carried only the last of them, and every group member and the former host
   discarded it. It now carries every owner key update made on the device since the group copy it took, as

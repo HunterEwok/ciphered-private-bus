@@ -826,7 +826,12 @@ impl super::Core<'_> {
 
     /// The index of the keys of the group state the core hosts, if it hosts one.
     pub(super) fn hosted_key_index(&self) -> Option<KeyIndex<'_>> {
-        let held = self.group?;
+        self.hosted_key_index_in(self.group?)
+    }
+
+    /// The index of the keys of the group state of `held`, if the core hosts it: also before its first
+    /// session, when it does not hold the group of its records yet.
+    pub(super) fn hosted_key_index_in(&self, held: HeldGroup) -> Option<KeyIndex<'_>> {
         self.hosted?;
         KeyIndex::new(self.areas.hosted_keys, held.suite.lengths().hash, held.line_count)
     }

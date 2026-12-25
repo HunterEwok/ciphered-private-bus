@@ -884,6 +884,9 @@ pub struct Core<'m> {
     exchange_table: &'m mut [ExchangeSlot],
     /// Host: the admission requests (format 8.5).
     request_table: &'m mut [RequestSlot],
+    /// Host: the admission requests it made or was given back since it started (see
+    /// [`bootstrap_admission`]).
+    requests: bootstrap_admission::RequestOrder,
     codes: OpenCodes,
     /// New device: the bootstrapping it began (see [`bootstrap_device`]).
     bootstrapping: Option<bootstrap_device::Bootstrapping>,
@@ -1014,6 +1017,7 @@ impl<'m> Core<'m> {
             code_table: codes,
             exchange_table: exchanges,
             request_table: requests,
+            requests: bootstrap_admission::RequestOrder::default(),
             codes: OpenCodes::default(),
             bootstrapping: None,
             short_code: short_code_device::OwnShortCode::default(),
@@ -1990,7 +1994,7 @@ impl<'m> Core<'m> {
                 self.stop(StopReason::OwnKeyCopied)?;
                 return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
             }
-            if let Err(failure) = self.take_admission_requests(group.map(|held| held.suite)) {
+            if let Err(failure) = self.take_admission_requests(group) {
                 self.phase = Phase::RecordRefused;
                 return Err(failure);
             }
@@ -2703,6 +2707,7 @@ impl<'m> Core<'m> {
             *slot = ExchangeSlot::default();
         }
         self.request_table.fill(RequestSlot::default());
+        self.requests = bootstrap_admission::RequestOrder::default();
         self.transfers = TransferState::default();
     }
 

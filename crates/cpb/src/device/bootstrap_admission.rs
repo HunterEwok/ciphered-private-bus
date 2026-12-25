@@ -28,6 +28,7 @@ use super::bootstrap_exchange::{exchange_view, internal};
 use super::bootstrap_requests::{AdmissionRequest, decode_admission_request, encode_admission_request};
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, SECTION_RECORDS, here};
+use super::group::HeldGroup;
 use super::log::KeyReference;
 use super::names::Rule;
 use super::peers::PeerLink;
@@ -35,7 +36,7 @@ use super::receive::{Discard, LineFacts, MemberKey, Refusal};
 use super::records::RecordRefusal;
 use super::store::{StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
-use crate::codec::{Announcement, CipherSuite, DisplayName, OWN_MINOR_VERSION, SessionAnnouncement};
+use crate::codec::{Announcement, DisplayName, OWN_MINOR_VERSION, SessionAnnouncement};
 use crate::status::Status;
 
 /// The section of the admission requests.
@@ -107,6 +108,31 @@ impl RequestSlot {
     /// Its request, if that is in nonvolatile memory.
     fn stored(&self) -> Option<&HeldRequest> {
         self.request.as_ref().filter(|request| request.is_stored())
+    }
+}
+
+/// The place of the first request in the order of bootstrapping.
+const FIRST_ORDER: u32 = 0;
+
+/// The order of bootstrapping: the place in it of the next request. It is above that of every request the
+/// host made or was given back since it started, also of one that ended, since the record of that one stays
+/// in nonvolatile memory until its deletion is confirmed, and beyond a restart if it never is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RequestOrder {
+    /// The place of the next request; `None` once the last place was given.
+    next: Option<u32>,
+}
+
+impl Default for RequestOrder {
+    fn default() -> Self {
+        Self { next: Some(FIRST_ORDER) }
+    }
+}
+
+impl RequestOrder {
+    /// Notes that a request has the place `order`: the next one comes after it.
+    fn note(&mut self, order: u32) {
+        self.next = self.next.zip(order.checked_add(1)).map(|(next, after)| next.max(after));
     }
 }
 
@@ -199,7 +225,7 @@ impl Core<'_> {
         let (device, code_number) = (exchange.device, exchange.code_number);
         let discard = Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device);
         let free = self.request_table.iter().position(RequestSlot::is_free).ok_or(discard)?;
-        let order = self.next_request_order().ok_or(discard)?;
+        let order = self.requests.next.ok_or(discard)?;
         let area = place(self.areas.request_stride, free)
             .and_then(|place| self.areas.admission_requests.get_mut(place))
             .ok_or_else(|| internal(here!()))?;
@@ -215,22 +241,13 @@ impl Core<'_> {
         let entry = self.request_table.get_mut(free).ok_or_else(|| internal(here!()))?;
         entry.request =
             Some(HeldRequest { order, device, length, code_slot: Some(slot), stage: RequestStage::WriteOwed });
+        self.requests.note(order);
         // The code served its one bootstrapping; the exchange goes on until the record is written.
         if !OpenCodes::close(self.code_table, slot, CodeCloseReason::Used, device) {
             return Err(internal(here!()).into());
         }
         self.step(SECTION_REQUESTS, here!());
         Ok(())
-    }
-
-    /// The place of the next request in the order of bootstrapping, after every one held.
-    fn next_request_order(&self) -> Option<u32> {
-        self.request_table
-            .iter()
-            .filter_map(|entry| entry.request.as_ref())
-            .map(|request| request.order)
-            .max()
-            .map_or(Some(0), |last| last.checked_add(1))
     }
 
     /// Goes on with the records of the requests: queues their writes and deletions as the table of
@@ -532,16 +549,25 @@ impl Core<'_> {
     /// 8.5, 11.4), and ends every exchange with one of them that has none yet, such as one with another code,
     /// so that it leads to none. Their sessions stay: they take the place of their line.
     pub(super) fn delete_admitted_requests(&mut self) {
-        for slot in self.request_slots() {
-            let device = self.held_request(slot).map(|request| request.device);
-            if device.is_some_and(|device| self.hosted_line_of(device.as_bytes()).is_some()) {
-                self.delete_request(slot, false);
-            }
+        if let Some(held) = self.group {
+            self.delete_requests_admitted_in(held);
         }
         for slot in self.exchange_slots() {
             let device = self.exchange(slot).map(|exchange| exchange.device);
             if device.is_some_and(|device| self.hosted_line_of(device.as_bytes()).is_some()) {
                 self.end_exchange(slot);
+            }
+        }
+    }
+
+    /// Deletes the admission requests of the devices that the group state of `held` names, which the host
+    /// hosts.
+    fn delete_requests_admitted_in(&mut self, held: HeldGroup) {
+        for slot in self.request_slots() {
+            let device = self.held_request(slot).map(|request| request.device);
+            let line = device.and_then(|device| self.hosted_key_index_in(held)?.find(device.as_bytes()).ok());
+            if line.is_some() {
+                self.delete_request(slot, false);
             }
         }
     }
@@ -583,23 +609,25 @@ impl Core<'_> {
         let request = HeldRequest { order: read.order, device, length, code_slot: None, stage: RequestStage::Reported };
         let entry = self.request_table.get_mut(slot).ok_or(RecordRefusal::invalid("index"))?;
         entry.request = Some(request);
+        self.requests.note(read.order);
         Ok(())
     }
 
-    /// Checks the admission requests given back against the group of the first session: a host keeps
-    /// those of its cipher suite that its group state does not name, and any other device deletes
-    /// them.
-    pub(super) fn take_admission_requests(&mut self, suite: Option<CipherSuite>) -> Result<(), Failure> {
-        if suite.is_none() || self.hosted.is_none() {
+    /// Checks the admission requests given back against `group`, the group of the first session, which the
+    /// core does not hold yet: a host keeps those of its cipher suite that its group state does not name,
+    /// and any other device deletes them. One that the group state names is the request of a group member
+    /// whose record was not deleted before the restart (format 8.5).
+    pub(super) fn take_admission_requests(&mut self, group: Option<HeldGroup>) -> Result<(), Failure> {
+        let Some(held) = group.filter(|_| self.hosted.is_some()) else {
             self.delete_admission_requests();
             return Ok(());
-        }
+        };
         let other_suite =
-            self.request_slots().filter_map(|slot| self.read_request(slot)).any(|request| Some(request.suite) != suite);
+            self.request_slots().filter_map(|slot| self.read_request(slot)).any(|request| request.suite != held.suite);
         if other_suite {
             return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()).with_rule(Rule::CipherSuite));
         }
-        self.delete_admitted_requests();
+        self.delete_requests_admitted_in(held);
         Ok(())
     }
 }

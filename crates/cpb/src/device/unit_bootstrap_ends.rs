@@ -15,7 +15,9 @@
 
 use super::bootstrap_codes::CodeSlot;
 use super::bootstrap_exchange::{OWN_EXCHANGE, OwnPacket};
-use super::bootstrap_requests::decode_admission_request;
+use super::bootstrap_requests::{
+    AdmissionRequest, decode_admission_request, encode_admission_request, longest_admission_request_record,
+};
 use super::events::Event;
 use super::names::{LogLevel, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::store::{StoreContent, StoreQueue};
@@ -535,5 +537,152 @@ fn a_host_takes_back_every_admission_request_in_the_place_of_its_index() {
         let request = decode_admission_request(&record, &bootstrap_config()).unwrap();
         let held = node.core.admission_request(position).unwrap();
         assert_eq!((held.code_number, held.device_key), (request.code_number, request.device_key), "{position}");
+    }
+}
+
+/// What becomes of the deletion of the record of a request: the application could not delete it, or the
+/// power failed before it did.
+#[derive(Clone, Copy, Debug)]
+enum DeletionLost {
+    Failed,
+    PowerLost,
+}
+
+/// Writes every record of the host of `nodes` to its disk but the deletion of an admission request, which
+/// goes as `lost` says; whether there was such a deletion.
+fn store_but_deletion(nodes: &mut [Node<'_>], disks: &mut [Disk], lost: DeletionLost) -> bool {
+    let (host, disk) = (&mut nodes[HOST], &mut disks[HOST]);
+    let mut kept = false;
+    while let Some(polled) = poll_record(&mut host.core) {
+        if (polled.kind, polled.operation) == (RecordKind::AdmissionRequest, StoreOperation::Delete) {
+            kept = true;
+            if matches!(lost, DeletionLost::Failed) {
+                host.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+            }
+        } else {
+            host.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+            disk.apply(polled);
+        }
+    }
+    kept
+}
+
+/// The places in the order of bootstrapping of the admission requests on `disk`.
+fn orders_on(disk: &Disk) -> Vec<u32> {
+    let of_requests = disk.records.iter().filter(|(kind, _, _)| *kind == RecordKind::AdmissionRequest);
+    of_requests.map(|(_, _, bytes)| decode_admission_request(bytes, &bootstrap_config()).unwrap().order).collect()
+}
+
+/// A host with the records of two admission requests on its disk: that of a device the group owner
+/// refused, whose deletion was lost as `lost` says, and that of a device bootstrapped after it.
+fn host_with_a_record_left(memories: &mut [Memory], lost: DeletionLost) -> (Vec<Node<'_>>, Vec<Disk>) {
+    let (mut nodes, mut disks, _) = pair_on_disks(memories, SHOWN);
+    bootstrap_on(&mut nodes[..=NEW], &mut disks[..=NEW]);
+    let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
+    nodes[HOST].core.drop_admission_request(&number).unwrap();
+    nodes[HOST].take_events();
+    assert!(store_but_deletion(&mut nodes, &mut disks, lost));
+    // The next device is bootstrapped; the device refused is not heard of again.
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[OTHER], &code);
+    let mut rounds = Rounds::default();
+    loop {
+        rounds.begin();
+        store_but_deletion(&mut nodes, &mut disks, lost);
+        store_on(&mut nodes[OTHER], &mut disks[OTHER]);
+        let messages: Vec<_> = collect(&mut nodes).into_iter().filter(|message| message.from != NEW).collect();
+        for node in &mut nodes {
+            node.take_events();
+        }
+        if messages.is_empty() {
+            break;
+        }
+        for message in &messages {
+            let to = if message.from == HOST { OTHER } else { HOST };
+            let _ = deliver(&mut nodes, to, message.from, &message.bytes);
+        }
+    }
+    assert_eq!(nodes[OTHER].core.state().role, Role::NewDevice);
+    (nodes, disks)
+}
+
+#[test]
+fn a_host_starts_with_the_record_of_a_request_whose_deletion_was_lost_beside_a_later_one() {
+    for lost in [DeletionLost::Failed, DeletionLost::PowerLost] {
+        let mut memories = memories(&bootstrap_config(), PAIR + 1);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks) = host_with_a_record_left(&mut memories, lost);
+        let mut orders = orders_on(&disks[HOST]);
+        assert_eq!(orders.len(), PAIR, "{lost:?}");
+        orders.dedup();
+        assert_eq!(orders.len(), PAIR, "{lost:?}: no two records have one place in the order");
+        nodes[HOST] = disks[HOST].try_restart(&mut again, &nodes[HOST]).unwrap();
+        start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+        let other = nodes[OTHER].device();
+        let held = (0..TEST_REQUESTS).filter_map(|position| nodes[HOST].core.admission_request(position).ok());
+        assert!(held.map(|request| request.device).any(|device| device == other), "{lost:?}");
+    }
+}
+
+#[test]
+fn a_request_made_after_a_restart_stands_after_those_given_back() {
+    let mut memories = memories(&bootstrap_config(), PAIR + 1);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes[..=NEW], &mut disks[..=NEW]);
+    nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+    start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+    settle_on(&mut nodes, &mut disks);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[OTHER], &code);
+    settle_on(&mut nodes, &mut disks);
+    for (position, node) in [(0, NEW), (1, OTHER)] {
+        assert_eq!(nodes[HOST].core.admission_request(position).unwrap().device, nodes[node].device());
+    }
+    let mut orders = orders_on(&disks[HOST]);
+    orders.sort_unstable();
+    assert_eq!(orders, [0, 1]);
+}
+
+#[test]
+fn a_host_given_back_the_last_place_in_the_order_takes_no_request_after_it() {
+    let suite = first_suite();
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let first = request_record(suite, 0);
+    let last = AdmissionRequest { order: u32::MAX, ..decode_admission_request(&first, &bootstrap_config()).unwrap() };
+    let mut record = vec![0; longest_admission_request_record(suite)];
+    let length = encode_admission_request(&last, &mut record).unwrap();
+    record.truncate(length);
+    disks[HOST].records.push((RecordKind::AdmissionRequest, 0, record));
+    nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+    start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+    settle_on(&mut nodes, &mut disks);
+    let acknowledgement = acknowledged(&mut nodes);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement), Err(Rule::Capacity));
+    assert_eq!(orders_on(&disks[HOST]), [u32::MAX]);
+}
+
+#[test]
+fn a_request_refused_whose_record_stayed_is_a_request_again_after_a_restart() {
+    for lost in [DeletionLost::Failed, DeletionLost::PowerLost] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        bootstrap_on(&mut nodes, &mut disks);
+        let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
+        nodes[HOST].core.drop_admission_request(&number).unwrap();
+        nodes[HOST].take_events();
+        assert!(store_but_deletion(&mut nodes, &mut disks, lost));
+        assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty), "{lost:?}");
+        // The record is all the host knows after a restart: the group owner refuses the device once more.
+        nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+        start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+        assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, nodes[NEW].device(), "{lost:?}");
+        nodes[HOST].core.drop_admission_request(&number).unwrap();
+        store_on(&mut nodes[HOST], &mut disks[HOST]);
+        assert!(!disks[HOST].holds(RecordKind::AdmissionRequest), "{lost:?}");
+        assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty), "{lost:?}");
     }
 }

@@ -617,7 +617,8 @@ const REFUSED_WHILE_A_RECORD_IS_MISSING: [&str; 5] = [
 /// As `a_running_group_admits`, in a group whose applications may be slow to store a record or fail to: what
 /// the group owner approved then waits, and until it is taken the host gives `CPB_STATUS_WRONG_STATE` to the
 /// next approval (api.md 8.3); a call that needs a random value before the random seed of the startup is
-/// stored gives `CPB_STATUS_SEED_NOT_STORED` (api.md 2.5). A startup is admitted nothing more.
+/// stored gives `CPB_STATUS_SEED_NOT_STORED` (api.md 2.5). A startup is admitted nothing more. The host gives
+/// `CPB_STATUS_EMPTY` past its last admission request.
 #[must_use]
 pub fn a_group_with_failing_storage_admits(function: &str, status: cpb_status) -> bool {
     let waits = match status {
@@ -625,7 +626,10 @@ pub fn a_group_with_failing_storage_admits(function: &str, status: cpb_status) -
         cpb_status::CPB_STATUS_WRONG_STATE => function != "cpb_core_receive",
         _ => false,
     };
-    a_running_group_admits(function, status) || (waits && REFUSED_WHILE_A_RECORD_IS_MISSING.contains(&function))
+    let is_past_the_last = function == "cpb_core_get_admission_request" && status == cpb_status::CPB_STATUS_EMPTY;
+    a_running_group_admits(function, status)
+        || is_past_the_last
+        || (waits && REFUSED_WHILE_A_RECORD_IS_MISSING.contains(&function))
 }
 
 /// Who is given a bootstrapping code.
@@ -799,6 +803,8 @@ mod tests {
         assert!(admits("cpb_core_draft_begin", cpb_status::CPB_STATUS_WRONG_STATE));
         assert!(!a_running_group_admits("cpb_core_draft_begin", cpb_status::CPB_STATUS_WRONG_STATE));
         assert!(!admits("cpb_core_receive", cpb_status::CPB_STATUS_WRONG_STATE));
+        assert!(admits("cpb_core_get_admission_request", cpb_status::CPB_STATUS_EMPTY));
+        assert!(!admits("cpb_core_receive", cpb_status::CPB_STATUS_EMPTY));
         assert!(!admits("cpb_core_update_owner_key", cpb_status::CPB_STATUS_INVALID_ARGUMENT));
         for status in [cpb_status::CPB_STATUS_INVALID_RECORD, cpb_status::CPB_STATUS_WRONG_STATE] {
             assert!(!admits("cpb_core_load_record", status));

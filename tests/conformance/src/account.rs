@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The account of a run in words of the interface: what every device was asked, sent, took, reported and
-//! logged, in order, and what it holds at the end. A fuzzer adds it to the finding of a schedule that is
+//! The account of a run in words of the interface: what every device was asked, sent, took, reported,
+//! logged and asked to store, what became of each store request, and the records each startup began with, in
+//! order, and what it holds at the end. A fuzzer adds it to the finding of a schedule that is
 //! played again, so that the finding can be read without the library at hand.
+//!
+//! What a device gives between two answers of its application is told by kind: first the store requests, then
+//! the messages, the events and the log records. An answer to a store request is told after all of them.
 
 use std::fmt::Write as _;
 
 use cpb_simulator::interface::{Destination, EventDetail, LogRecord};
-use cpb_simulator::world::{Entry, Happening};
+use cpb_simulator::storage::{AfterPowerLoss, RecordName};
+use cpb_simulator::world::{Entry, Happening, RecordMark};
 use cpb_simulator::{Participant, World};
+use cpb_sys::cpb_record_kind;
 
 use crate::Failure;
 use crate::group::state_of;
@@ -20,11 +26,8 @@ pub type NamedDevice = (usize, Vec<u8>);
 
 /// The run so far, one line for each thing that happened and a line for each of `steps`, a place in the
 /// history and the name of the step that begins there; then the state of each of `devices`.
-///
-/// # Errors
-///
-/// A device has no power or the library did not give its state.
-pub fn account(world: &mut World, devices: &[NamedDevice], steps: &[(usize, String)]) -> Result<String, Failure> {
+/// A device that has no power or gives no state is named as such.
+pub fn account(world: &mut World, devices: &[NamedDevice], steps: &[(usize, String)]) -> String {
     let mut text = String::new();
     let mut names = steps.iter().peekable();
     for (place, entry) in world.history.iter().enumerate() {
@@ -36,10 +39,10 @@ pub fn account(world: &mut World, devices: &[NamedDevice], steps: &[(usize, Stri
         }
     }
     for (device, _) in devices {
-        let held = holdings(world, devices, *device)?;
+        let held = holdings(world, devices, *device).unwrap_or_else(|failure| format!("no state: {failure:?}"));
         let _ = writeln!(text, "at the end device {device} holds: {held}");
     }
-    Ok(text)
+    text
 }
 
 /// A participant by its position in the world.
@@ -58,7 +61,7 @@ fn name_of_key(devices: &[NamedDevice], key_reference: &[u8]) -> String {
         .map_or_else(|| "another device".to_owned(), |(position, _)| format!("device {position}"))
 }
 
-/// What one entry of the history says; none for a write or a signature, which every step brings.
+/// What one entry of the history says; none for a signature, which every approval brings.
 fn line_of(world: &World, devices: &[NamedDevice], entry: &Entry) -> Option<String> {
     match &entry.happening {
         Happening::Call(call) => Some(format!("{} returns {:?}", call.function, call.status)),
@@ -69,8 +72,35 @@ fn line_of(world: &World, devices: &[NamedDevice], entry: &Entry) -> Option<Stri
         Happening::Dropped { id } => Some(format!("drops message {id}")),
         Happening::Repeated { id, copied } => Some(format!("repeats message {copied} as message {id}")),
         Happening::PowerLost => Some("loses its power".to_owned()),
+        Happening::StoreAsked { store_id, name, record: Some(mark) } => {
+            Some(format!("store request {store_id}: write {}", record_line(*name, mark)))
+        }
+        Happening::StoreAsked { store_id, name, record: None } => {
+            Some(format!("store request {store_id}: delete {}", name_of_record(*name)))
+        }
+        Happening::StoreWaits { store_id } => Some(format!("store request {store_id} waits")),
+        Happening::Stored { store_id, written: true } => Some(format!("store request {store_id} is carried out")),
+        Happening::Stored { store_id, written: false } => Some(format!("store request {store_id} fails")),
+        Happening::StoreAfterPowerLoss { store_id, left } => Some(match left {
+            AfterPowerLoss::New => format!("store request {store_id} was carried out before the power failed"),
+            AfterPowerLoss::Old => format!("store request {store_id} is lost with the power"),
+        }),
+        Happening::RecordsHeld(records) => {
+            let lines: Vec<String> = records.iter().map(|(name, mark)| record_line(*name, mark)).collect();
+            Some(format!("starts with {} records: {}", lines.len(), lines.join("; ")))
+        }
         _ => None,
     }
+}
+
+/// A record by its kind and index.
+fn name_of_record(name: RecordName) -> String {
+    format!("{:?} index {}", cpb_record_kind(name.kind), name.index)
+}
+
+/// A record by its name, its length and a hash of its bytes.
+fn record_line(name: RecordName, mark: &RecordMark) -> String {
+    format!("{}, {} bytes, hash {:016x}", name_of_record(name), mark.length, mark.hash)
 }
 
 /// The kind of a message put in flight and where its sender wanted it to go.
@@ -131,4 +161,58 @@ fn holdings(world: &mut World, devices: &[NamedDevice], device: usize) -> Result
         let _ = write!(text, "; the session of {name}, boot count {}, host {}", peer.boot_count, peer.is_host);
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_simulator::storage::{AfterPowerLoss, RecordName};
+    use cpb_simulator::world::{Entry, Happening, RecordMark};
+    use cpb_simulator::{Participant, World};
+    use cpb_sys::cpb_record_kind;
+
+    use super::account;
+
+    const SEED: u64 = 1;
+    const WRITTEN: u32 = 1;
+    const FAILED: u32 = 2;
+    const LOST: u32 = 3;
+    const LENGTH: usize = 40;
+    const HASH: u64 = 0xAB;
+    const INDEX: u32 = 2;
+
+    /// The account names each request of the storage, what became of it, and the records of each startup.
+    #[test]
+    fn an_account_tells_what_became_of_each_store_request() {
+        let mut world = World::new(SEED);
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_GROUP_STATE.0, index: INDEX };
+        let mark = RecordMark { length: LENGTH, hash: HASH };
+        let happenings = [
+            Happening::StoreAsked { store_id: WRITTEN, name, record: Some(mark) },
+            Happening::Stored { store_id: WRITTEN, written: true },
+            Happening::StoreAsked { store_id: FAILED, name, record: None },
+            Happening::Stored { store_id: FAILED, written: false },
+            Happening::StoreAsked { store_id: LOST, name, record: None },
+            Happening::StoreWaits { store_id: LOST },
+            Happening::PowerLost,
+            Happening::StoreAfterPowerLoss { store_id: LOST, left: AfterPowerLoss::Old },
+            Happening::RecordsHeld(vec![(name, mark)]),
+        ];
+        let entries =
+            happenings.into_iter().map(|happening| Entry { time: 0, participant: Participant::Device(0), happening });
+        world.history.extend(entries);
+        let told = account(&mut world, &[], &[(0, "step 0".to_owned())]);
+        let expected = [
+            "== step 0",
+            "device 0: store request 1: write CPB_RECORD_GROUP_STATE index 2, 40 bytes, hash 00000000000000ab",
+            "device 0: store request 1 is carried out",
+            "device 0: store request 2: delete CPB_RECORD_GROUP_STATE index 2",
+            "device 0: store request 2 fails",
+            "device 0: store request 3: delete CPB_RECORD_GROUP_STATE index 2",
+            "device 0: store request 3 waits",
+            "device 0: loses its power",
+            "device 0: store request 3 is lost with the power",
+            "device 0: starts with 1 records: CPB_RECORD_GROUP_STATE index 2, 40 bytes, hash 00000000000000ab",
+        ];
+        assert_eq!(told.lines().collect::<Vec<_>>(), expected);
+    }
 }

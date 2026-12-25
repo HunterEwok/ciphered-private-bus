@@ -6,7 +6,8 @@
 //! any record, as chance has it: most are carried out at once, some fail with `CPB_STATUS_STORAGE_FAILED`, some
 //! wait until a later step, and now and then all of a step fail. The power of a device fails at any moment,
 //! also while requests wait, each of which is then lost or carried out (api.md 5.2), and after a request that
-//! failed and before the core makes it again.
+//! failed and before the core makes it again. Requests for one record are carried out in the order in which the
+//! core made them; those for different records, in any order.
 //!
 //! The oracle of the bus model checks its properties after every step, and every call returns a status the text
 //! gives it (`cpb_conformance::judge::a_group_with_failing_storage_admits`). Above all, a device whose
@@ -199,10 +200,12 @@ fn suite_of(fuzzer: Fuzzer, seed: u64, suites: &[cpb_cipher_suite]) -> Option<cp
     suites.get(fuzz::turn_of(0, fuzzer.seed ^ seed, SCHEDULES_OF_A_SUITE, suites.len())).copied()
 }
 
-/// The devices of the group and the new ones: the host first.
-fn all_devices(group: &Group, new: &NewDevices) -> Vec<usize> {
-    let arrived = new.arrived.iter().map(|device| device.device);
-    devices(group).into_iter().map(|(device, _)| device).chain(arrived).collect()
+/// The devices of the group and the new ones, each with its key reference: the host first.
+fn all_devices(group: &Group, new: &NewDevices) -> Vec<(usize, Vec<u8>)> {
+    let members = devices(group);
+    let is_other = |device: &&Member| members.iter().all(|(member, _)| *member != device.device);
+    let arrived = new.arrived.iter().filter(is_other).map(|device| (device.device, device.reference.clone()));
+    members.iter().cloned().chain(arrived).collect()
 }
 
 /// The power of `device` fails and it starts again from the records it holds.
@@ -343,7 +346,7 @@ fn take(
     let members = devices(group);
     let host = group.host.device;
     let all = all_devices(group, new);
-    let device = all.get(pick(random, all.len())).copied().ok_or("no device")?;
+    let (device, _) = all.get(pick(random, all.len())).cloned().ok_or("no device")?;
     let is_member = members.iter().any(|(member, _)| *member == device);
     let (other, other_reference) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
     match action {
@@ -437,7 +440,7 @@ fn admits_all_that_wait(world: &mut World, test: &str, group: &mut Group, new: &
 fn recovers(world: &mut World, test: &str, group: &mut Group, new: &NewDevices) -> Result<(), Failure> {
     world.store_policy = StorePolicy::default();
     world.faults = Faults::default();
-    for device in all_devices(group, new) {
+    for (device, _) in all_devices(group, new) {
         starts_again(world, device)?;
         settle_network(world, test)?;
     }
@@ -512,7 +515,7 @@ fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Resul
     );
     record(&world, claim, &observed, found.is_empty())?;
     if is_asked && !found.is_empty() {
-        tell_the_run(&mut world, test, &group, &steps)?;
+        found.push(tell_the_run(&mut world, test, &all_devices(&group, &new), &steps)?);
     }
     Ok(found)
 }

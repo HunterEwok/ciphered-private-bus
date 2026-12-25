@@ -323,7 +323,8 @@ sessions, power failures, the next deadline, suspensions, next group states, own
 copies and changes of the host, with the oracle of the bus model after every step.
 `fuzz_failing_storage.rs` plays such schedules while the applications carry out, fail or delay each write
 and deletion that a core asks for and the power fails at any moment, also between a request and its
-answer: every device has to start again from the records it holds. One of its two fuzzers also bootstraps
+answer: every device has to start again from the records it holds. Requests for one record are carried out in
+the order in which the core made them, those for different records in any order. One of its two fuzzers also bootstraps
 new devices, which the group owner admits or refuses. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
@@ -361,8 +362,10 @@ Everything comes from the seed. The result line of a finding begins with what re
 `CPB_FUZZ_SEED=20261224 CPB_FUZZ_INPUTS=4321`: with these two and the name of the fuzzer in
 `CPB_CONFORMANCE_FILTER`, a run with the same library gives the same inputs, and that of the finding is the
 last. A finding of the schedules begins with `CPB_FUZZ_SCHEDULE_SEED` instead: with it and
-the name of the fuzzer in `CPB_CONFORMANCE_FILTER` only that schedule is played again, in its cipher suite, and if it fails, a further result line gives the account of its run: what every
-device was asked, sent, took, reported and logged, in order, and what it holds at the end. A value of a seed
+the name of the fuzzer in `CPB_CONFORMANCE_FILTER` only that schedule is played again, in its cipher suite, and
+if it fails, the test prints the account of its run, which a further result line gives too: what every device
+was asked, sent, took, reported and logged, each write and deletion its core asked for and what became of it,
+the records it held at each startup, in order, and what it holds at the end. A value of a seed
 that is no number ends the run. An input whose calls have not returned within the limit ends the run with the
 result line of that input, which names the limit, as a fuzzer does with a hang.
 

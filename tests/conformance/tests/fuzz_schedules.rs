@@ -339,7 +339,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         }
         record(&world, claim, &observed, early.is_empty())?;
         if asked.is_some() && failed.len() > failed_before {
-            tell_the_run(&mut world, TEST, &group, &steps)?;
+            failed.push(tell_the_run(&mut world, TEST, &devices(&group), &steps)?);
         }
     }
     fail_if_any(TEST, run_seed, &failed)

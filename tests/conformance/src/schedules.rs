@@ -8,7 +8,7 @@ use cpb_simulator::world::Happening;
 use cpb_simulator::{Faults, Participant, Random, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role, cpb_status};
 
-use crate::account::account;
+use crate::account::{NamedDevice, account};
 use crate::group::{Group, begin_member_sessions, event_kinds, reported, settle_network, state_of, step, step_ok};
 use crate::manage::{
     Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, last_group_copy, next_owner_keys,
@@ -244,13 +244,19 @@ pub fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), F
     )
 }
 
-/// Records the account of a schedule that failed and is played again.
+/// Records the account of a schedule that failed and is played again, and gives it, so that the test can say it
+/// too.
 ///
 /// # Errors
 ///
 /// A device broke a rule of the interface.
-pub fn tell_the_run(world: &mut World, test: &str, group: &Group, steps: &[(usize, String)]) -> Result<(), Failure> {
-    let told = account(world, &devices(group), steps)?;
+pub fn tell_the_run(
+    world: &mut World,
+    test: &str,
+    devices: &[NamedDevice],
+    steps: &[(usize, String)],
+) -> Result<String, Failure> {
+    let told = account(world, devices, steps);
     let claim = Claim {
         test,
         requirements: &[],
@@ -259,5 +265,5 @@ pub fn tell_the_run(world: &mut World, test: &str, group: &Group, steps: &[(usiz
         strength: Strength::Required,
     };
     record(world, claim, &told, false)?;
-    Ok(())
+    Ok(told)
 }

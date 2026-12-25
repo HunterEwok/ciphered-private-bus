@@ -46,12 +46,14 @@ pub(crate) const HOSTED_GROUP_FORM: u16 = 1;
 
 /// Bytes of the length a place begins with; 0 in a free one.
 const PLACE_LENGTH: usize = 4;
-/// Bytes of `was_host`.
-const WAS_HOST_LENGTH: usize = 1;
-/// `was_host` of an update taken as a group member.
-const WAS_MEMBER: u8 = 0;
-/// `was_host` of an update taken as the host.
-const WAS_HOST: u8 = 1;
+/// Bytes of `origin`.
+const ORIGIN_LENGTH: usize = 1;
+/// `origin` of an update taken in a group copy.
+const FROM_COPY: u8 = 0;
+/// `origin` of an update made on the device as the host of its group.
+const MADE_AS_HOST: u8 = 1;
+/// `origin` of an update made on the device while it was not the host of its group.
+const MADE_BEFORE_HOSTING: u8 = 2;
 /// The places beside those of the updates kept: that of the update being taken.
 const PLACES_BESIDE: usize = 1;
 /// The places beside those of the Groups of earlier epochs: that of the epoch the device is the host in.
@@ -79,7 +81,7 @@ pub(super) fn longest_kept_update(suite: CipherSuite) -> usize {
 /// keeps; 0 for a device that never hosts.
 #[must_use]
 pub(crate) fn longest_update_record(suite: CipherSuite, members: u16) -> usize {
-    if members == 0 { 0 } else { with_header(longest_kept_update(suite)).saturating_add(WAS_HOST_LENGTH) }
+    if members == 0 { 0 } else { with_header(longest_kept_update(suite)).saturating_add(ORIGIN_LENGTH) }
 }
 
 /// Bytes of the area in which a host of `members` lines puts the parts of a message of `suite` with
@@ -135,13 +137,33 @@ pub(crate) fn hosted_group_record_length(suite: CipherSuite, members: u16) -> us
     if members == 0 { 0 } else { group_record_length(suite) }
 }
 
+/// Where an owner key update kept comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// It was taken in a group copy.
+    Copy,
+    /// It was made on this device, the host of its group in the epoch the update leaves.
+    MadeAsHost,
+    /// It was made on this device, which was not the host of its group in the epoch the update leaves: a
+    /// group member, a new device, or a host without a group state.
+    MadeBeforeHosting,
+}
+
+impl Origin {
+    /// That of an update made on this device, the host of its group in the epoch the update leaves if
+    /// `was_host`.
+    pub(super) const fn of_made(was_host: bool) -> Self {
+        if was_host { Self::MadeAsHost } else { Self::MadeBeforeHosting }
+    }
+}
+
 /// An owner key update kept, as read from its record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct KeptUpdate<'a> {
     /// The cipher suite.
     pub(super) suite: CipherSuite,
-    /// Whether the device was the host in the epoch the update leaves.
-    pub(super) was_host: bool,
+    /// Where the update comes from.
+    pub(super) origin: Origin,
     /// The whole `OwnerKeyUpdate` message as it came.
     pub(super) message: &'a [u8],
     /// The message read.
@@ -157,10 +179,11 @@ pub(super) struct KeptUpdate<'a> {
 /// followed by other bytes, or a mark that is none.
 pub(super) fn decode_kept_update<'a>(bytes: &'a [u8], config: &Config) -> Result<KeptUpdate<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, OWNER_KEY_UPDATE_RECORD, config)?;
-    let was_host = match reader.u8(place(OWNER_KEY_UPDATE_RECORD, "was_host")).map_err(refused)? {
-        WAS_MEMBER => false,
-        WAS_HOST => true,
-        _ => return Err(RecordRefusal::invalid("was_host")),
+    let origin = match reader.u8(place(OWNER_KEY_UPDATE_RECORD, "origin")).map_err(refused)? {
+        FROM_COPY => Origin::Copy,
+        MADE_AS_HOST => Origin::MadeAsHost,
+        MADE_BEFORE_HOSTING => Origin::MadeBeforeHosting,
+        _ => return Err(RecordRefusal::invalid("origin")),
     };
     let message = reader.take_rest();
     if message.len() > longest_kept_update(suite) {
@@ -169,27 +192,31 @@ pub(super) fn decode_kept_update<'a>(bytes: &'a [u8], config: &Config) -> Result
     let mut fields = Reader::new(message);
     let update = OwnerKeyUpdate::read(&mut fields, suite).map_err(refused)?;
     close(&fields)?;
-    Ok(KeptUpdate { suite, was_host, message, update })
+    Ok(KeptUpdate { suite, origin, message, update })
 }
 
-/// Writes the record of the owner key update `message`, taken as the host if `was_host`, into `out`;
-/// its length.
+/// Writes the record of the owner key update `message`, which comes from `origin`, into `out`; its
+/// length.
 ///
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, a defect.
 pub(super) fn encode_kept_update(
     suite: CipherSuite,
-    was_host: bool,
+    origin: Origin,
     message: &[u8],
     out: &mut [u8],
 ) -> Result<usize, Status> {
-    let mark = if was_host { WAS_HOST } else { WAS_MEMBER };
+    let mark = match origin {
+        Origin::Copy => FROM_COPY,
+        Origin::MadeAsHost => MADE_AS_HOST,
+        Origin::MadeBeforeHosting => MADE_BEFORE_HOSTING,
+    };
     encode_group_record(
         RecordKind::OwnerKeyUpdate,
         suite,
         &|sink| {
-            sink.put(&[mark], place(OWNER_KEY_UPDATE_RECORD, "was_host"))?;
+            sink.put(&[mark], place(OWNER_KEY_UPDATE_RECORD, "origin"))?;
             sink.put(message, place(OWNER_KEY_UPDATE_RECORD, "owner_key_update"))
         },
         out,
@@ -405,19 +432,18 @@ pub(super) fn update_message<'a>(area: &'a [u8], epoch: u32, config: &Config) ->
     kept_update(area, epoch, config).map(|kept| kept.update)
 }
 
-/// Puts the update `message` that leaves `epoch`, taken as the host if `was_host`, into its place of
-/// `area`.
+/// Puts the update `message` that leaves `epoch` and comes from `origin` into its place of `area`.
 pub(super) fn put_update(
     area: &mut [u8],
     epoch: u32,
-    (suite, was_host, message): (CipherSuite, bool, &[u8]),
+    (suite, origin, message): (CipherSuite, Origin, &[u8]),
     config: &Config,
 ) -> Result<(), Failure> {
     let internal = |location| Failure::new(Status::Internal, SECTION_KEPT, location);
     let places = update_places(config.limits()).ok_or_else(|| internal(here!()))?;
     let index = usize::try_from(epoch).ok().and_then(|epoch| epoch.checked_rem(places));
     let index = index.ok_or_else(|| internal(here!()))?;
-    put_record(area, places, index, |out| encode_kept_update(suite, was_host, message, out))
+    put_record(area, places, index, |out| encode_kept_update(suite, origin, message, out))
         .ok_or_else(|| internal(here!()))?
         .map_err(|_| internal(here!()))
 }
@@ -508,16 +534,19 @@ impl Core<'_> {
         self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).map(|peer| peer.epoch)
     }
 
-    /// The latest epoch before that of the Group held in which the device was not the host, if the update
-    /// that leaves it is kept: every update from it on was made on this device, the first one before it
-    /// was the host.
+    /// The epoch of the Group from which the device came to host its group by owner key updates made on
+    /// it, if the update that leaves that epoch is kept: the Group of the group copy it took, unless more
+    /// updates were made than it keeps. Every update from that epoch on was made on this device, however
+    /// many before it was the host of its group and however many after (format 7.4).
     pub(super) fn last_epoch_not_hosted(&self) -> Option<u16> {
         let served = self.served_groups();
         let Epochs { from, end } = self.kept.kept;
         (from..end)
             .rev()
-            .filter_map(|epoch| served.update(u16::try_from(epoch).ok()?))
-            .find(|kept| !kept.was_host)
+            .map_while(|epoch| served.update(u16::try_from(epoch).ok()?))
+            .skip_while(|kept| kept.origin == Origin::MadeAsHost)
+            .take_while(|kept| kept.origin == Origin::MadeBeforeHosting)
+            .last()
             .map(|kept| kept.update.group.epoch)
     }
 
@@ -556,14 +585,15 @@ impl Core<'_> {
     }
 
     /// Keeps the owner key update made on this device, which leaves `epoch`, whose record is written: it
-    /// is the latest one (format 11.4).
+    /// is the latest one (format 11.4). The device was the host of its group in that epoch if `was_host`.
     pub(super) fn keep_made_update(&mut self, suite: CipherSuite, epoch: u16, was_host: bool) -> Result<(), Failure> {
+        let origin = Origin::of_made(was_host);
         // The update is read from another area of the core.
         let area = core::mem::take(&mut self.areas.kept_updates);
         let from = u32::from(epoch);
         let kept = self
             .approved_update()
-            .and_then(|update| put_update(area, from, (suite, was_host, update.message), &self.config));
+            .and_then(|update| put_update(area, from, (suite, origin, update.message), &self.config));
         self.areas.kept_updates = area;
         kept?;
         let end = from.saturating_add(1);
@@ -646,7 +676,8 @@ impl Core<'_> {
 
     /// Whether the device left `epoch` as its host, as the update kept of it says.
     pub(super) fn left_as_host(&self, epoch: u16) -> bool {
-        kept_update(self.areas.kept_updates, u32::from(epoch), &self.config).is_some_and(|kept| kept.was_host)
+        kept_update(self.areas.kept_updates, u32::from(epoch), &self.config)
+            .is_some_and(|kept| kept.origin == Origin::MadeAsHost)
     }
 
     /// Has the records given back of the updates before `from` deleted.
@@ -731,7 +762,7 @@ impl Core<'_> {
         while self.kept.kept.count() > self.config.limits().kept_owner_key_updates {
             let earliest = self.kept.kept.from;
             let kept = kept_update(self.areas.kept_updates, earliest, &self.config).ok_or_else(|| internal(here!()))?;
-            let was_host = kept.was_host;
+            let was_host = kept.origin == Origin::MadeAsHost;
             if was_host && !self.keep_hosted_group(suite, earliest)? {
                 return Ok(());
             }

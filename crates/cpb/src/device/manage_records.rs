@@ -17,7 +17,7 @@ use super::Core;
 use super::approved::{encode_next_owner_key_proof, proof_place};
 use super::failure::{Failure, here};
 use super::group::{NEXT_INDEX, encode_group_record, mark_record};
-use super::kept::{encode_kept_update, update_record};
+use super::kept::{Origin, encode_kept_update, update_record};
 use super::manage::{Change, Step, Subject};
 use super::names::RecordKind;
 use super::records::ONLY_INDEX;
@@ -351,7 +351,7 @@ impl Core<'_> {
             }
             (ManagedRecord::KeptUpdate { .. }, _) => {
                 let update = self.approved_update().map_err(internal)?;
-                encode_kept_update(suite, self.is_group_host(), update.message, out)
+                encode_kept_update(suite, Origin::of_made(self.is_group_host()), update.message, out)
             }
             (ManagedRecord::Group, _) => {
                 let group = self.group_reached(change).map_err(internal)?;

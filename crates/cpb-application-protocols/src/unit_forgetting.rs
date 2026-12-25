@@ -21,6 +21,7 @@ fn new_group_state(bench: &Bench) -> Event {
         role: Role::Member,
         own_name: PayloadPlace::default(),
         group_name: PayloadPlace::default(),
+        application_data_hash: PayloadPlace::default(),
     }
 }
 

@@ -9,7 +9,7 @@ use cpb::codec::MAX_PAYLOAD_LENGTH;
 use cpb::device::log::KeyReference;
 use cpb::device::names::Role;
 use cpb_application_protocols::{
-    DEVICE_DESCRIPTION, DeviceDescription, ECHO, ErrorCode, ExchangeId, Execution, Outcome, ProtocolEvent,
+    DEVICE_DESCRIPTION, DeviceDescription, DeviceKind, ECHO, ErrorCode, ExchangeId, Execution, Outcome, ProtocolEvent,
     RequestHandle, TRANSFER_RECEIPT, TransferName, TransferReceipt,
 };
 
@@ -18,6 +18,7 @@ use crate::exchanges::{Exchanges, GivenUp, Question, Waiting};
 use crate::failure::Failure;
 use crate::screen::{quoted, say, short_reference};
 use crate::session::{Addresses, CLOSED_ON_HOST, Heard};
+use crate::system::appearance_name;
 
 /// What `help` prints within the session.
 const HELP: &str = "\
@@ -338,6 +339,7 @@ fn description_lines(description: &DeviceDescription<'_>) -> Vec<String> {
             lines.push(format!("{what} {}", quoted(text.as_bytes())));
         }
     }
+    lines.extend(kind_lines(&description.kind));
     for entry in description.protocols() {
         let name = match entry.number {
             ECHO => "Echo".to_owned(),
@@ -348,6 +350,17 @@ fn description_lines(description: &DeviceDescription<'_>) -> Vec<String> {
         lines.push(format!("protocol 0x{:04x}, {name}", entry.number));
     }
     lines
+}
+
+/// What a device states of its kind and its operating system; nothing for what it leaves out or states
+/// with a value that this program does not know.
+fn kind_lines(kind: &DeviceKind<'_>) -> Vec<String> {
+    let appearance = kind.appearance.and_then(appearance_name).map(|name| format!("kind of device {name}"));
+    let system = [("operating system", kind.os_name), ("operating system version", kind.os_version)]
+        .into_iter()
+        .filter(|(_, text)| !text.is_empty())
+        .map(|(what, text)| format!("{what} {}", quoted(text.as_bytes())));
+    appearance.into_iter().chain(system).collect()
 }
 
 fn not_understood(protocol: u16, what: &str) -> Failure {

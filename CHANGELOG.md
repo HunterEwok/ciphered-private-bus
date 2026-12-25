@@ -72,7 +72,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   makes a group, lets a device join it with a bootstrapping code and exchanges messages over TCP
   with the application protocols. It is not a part of the bus. It keeps the key of the next owner in a
   directory of its own, refuses files that other users can read, and goes on with a group that it was
-  stopped while making.
+  stopped while making. It states the kind of device and the operating system in its description, and
+  shows what another device states.
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.

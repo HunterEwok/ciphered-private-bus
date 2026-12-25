@@ -165,3 +165,14 @@ fn the_keys_are_erased_before_the_connections_are_closed() {
     ended.join().unwrap();
     assert!(place.log().contains(CONNECTIONS_CLOSED));
 }
+
+#[test]
+fn a_system_that_the_protocol_does_not_take_is_left_out_and_logged() {
+    let place = HostPlace::new("system");
+    let mut host = place.open();
+    assert!(!place.log().contains("not stated"), "{}", place.log());
+    state_kind(&mut host.protocols, OperatingSystem::new("Not Permitted", "1"), &mut host.errors);
+    let log = place.log();
+    assert!(log.contains("InvalidArgument") && log.contains("Not Permitted"), "{log}");
+    assert!(!log.contains("the kind of device is not stated"), "{log}");
+}

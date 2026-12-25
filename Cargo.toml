@@ -82,3 +82,19 @@ opt-level = 3
 [profile.release]
 overflow-checks = true
 panic = "abort"
+
+# For a microcontroller with little flash (crates/cpb-ffi/README.md, "A smaller library"): the crates
+# of this workspace are optimized for size, and the whole library at once. The dependencies, which are
+# the cryptography, stay optimized for speed. Every check of the release profile stays.
+[profile.microcontroller]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+
+[profile.microcontroller.package."*"]
+opt-level = 3
+
+# This crate of the workspace is a dependency in all but its place: the C library mldsa-native.
+[profile.microcontroller.package.ciphered-private-bus-mldsa-native]
+opt-level = 3

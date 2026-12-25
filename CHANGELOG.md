@@ -188,6 +188,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Speed check in CI: `measure_speed.py` counts the instructions of a packet, a session, a group state
   and a request before and after each change, and fails when one grows beyond its limit in
   `.github/measurements.toml`.
+- Cargo profile `microcontroller` for a microcontroller with little flash, beside `release`: the crates
+  of this repository are optimized for size, the whole library at once, and the cryptography stays
+  optimized for speed. `crates/cpb-ffi/README.md` says how to build with it and what it costs in speed
+  and stack; `measure_library.py` measures a build of a profile that `.github/measurements.toml` names.
 
 ### Changed
 

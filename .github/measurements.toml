@@ -47,6 +47,12 @@ cargo_arguments = [
 [build.without-host-suite-0x0001]
 cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0001"]
 
+# The same build with the profile of Cargo.toml for a microcontroller with little flash
+# (crates/cpb-ffi/README.md). `profile` names a profile; a build without it is of `release`.
+[build.without-host-suite-0x0001-microcontroller]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0001"]
+profile = "microcontroller"
+
 # The same part of the interface with one post-quantum cipher suite.
 [build.without-host-suite-0x0002]
 cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0002"]
@@ -149,12 +155,15 @@ builds = [
 # measured but does not pass the check.
 [deepest_stack_limit_bytes.x86_64]
 without-host-suite-0x0001 = 56320
+without-host-suite-0x0001-microcontroller = 66560
 
 [deepest_stack_limit_bytes.cortex-m4f]
 without-host-suite-0x0001 = 36864
+without-host-suite-0x0001-microcontroller = 45056
 
 [deepest_stack_limit_bytes.riscv32imac]
 without-host-suite-0x0001 = 33792
+without-host-suite-0x0001-microcontroller = 41984
 
 # The operations of the library whose instructions are counted, each as `program` of tools/speed repeats
 # it `times` times with data of `bytes` bytes. `counts` names the functions of the library that are

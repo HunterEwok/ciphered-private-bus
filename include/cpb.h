@@ -28,8 +28,8 @@ extern "C" {
 #define CPB_API_VERSION_MAJOR 0u
 
 /**
- * Minor version of this interface. A later minor version only adds functions, enumeration values
- * and structure fields at the end.
+ * Minor version of this interface. From major version 1 on, a later minor version only adds
+ * functions, enumeration values and structure fields at the end.
  */
 #define CPB_API_VERSION_MINOR 1u
 
@@ -225,13 +225,13 @@ typedef enum cpb_status {
      */
     CPB_STATUS_EMPTY = 1,
     /**
-     * The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an
-     * error of the caller: the log record names the check that failed.
+     * The core discarded the message it was given (format 3.5) and sends nothing in answer, except
+     * as api.md 4.1 says. Not an error of the caller: the log record names the check that failed.
      */
     CPB_STATUS_DISCARDED = 2,
     /**
      * An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is
-     * smaller than the structure of this interface version.
+     * smaller than the structure of the first minor version (api.md 2.3).
      */
     CPB_STATUS_INVALID_ARGUMENT = 3,
     /**
@@ -299,9 +299,9 @@ typedef enum cpb_status {
      */
     CPB_STATUS_CAPACITY = 17,
     /**
-     * The device has stopped in this group: its own key is copied, the host could not bring it to
-     * the current epoch, the group owner removed it, or it took the group closure as a group
-     * member. It returns only by bootstrapping with a new device key (goals 2, 8 and 10).
+     * The device has stopped in this group: its own key is copied, the group owner removed it, it
+     * took the group closure as a group member, or its boot count can grow no more (format 13.2).
+     * It returns only by bootstrapping with a new device key (goals 2, 8 and 10).
      */
     CPB_STATUS_STOPPED = 18,
     /**
@@ -2495,7 +2495,8 @@ cpb_status cpb_core_handle_timeout(cpb_core *core, uint64_t now);
 
 /**
  * Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if
- * there is none. Not thread-safe: call it for one object from one thread at a time.
+ * there is none. It takes nothing out of a queue: called again without another call in between, it
+ * gives the same time. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param deadline Receives the time in milliseconds.

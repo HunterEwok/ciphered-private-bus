@@ -179,10 +179,10 @@ what it keeps before the function returns.
 
 ### 2.3. Versions and Structure Sizes
 
-`CPB_API_VERSION_MAJOR`, `CPB_API_VERSION_MINOR` and `CPB_API_VERSION_PATCH` give the version of
-the header; `cpb_api_version` returns the version the library was built with. An application MUST
+`CPB_API_VERSION_MAJOR`, `CPB_API_VERSION_MINOR` and `CPB_API_VERSION_PATCH` give the version of the
+header; `cpb_api_version` returns the version the library was built with. An application MUST
 compare the major version of the library with `CPB_API_VERSION_MAJOR` at start and MUST NOT use a
-library of another major version. Within one major version, a minor version only adds: functions,
+library of another major version. From major version 1 on, a minor version only adds: functions,
 enumeration values, and fields at the end of structures.
 
 Every structure that the library fills or reads and that may grow has `struct_size` as its first
@@ -325,16 +325,18 @@ fails when a call exceeds it. A device whose stack is small chooses the build ac
 4. It calls `cpb_core_start_session`. The core raises the boot count, makes a new random seed and
    asks to store both in one record; once the application confirms the record, the core announces
    the session ([FORMAT], Section 7.1). A host without a group state starts no session: it goes on
-   with what the group owner does on it (Section 8).
+   with what the group owner does on it (Section 8). The state snapshot shows that role before the
+   first session (Section 5.3).
 
 ### 3.2. The Loop
 
-After every input, the application calls the poll functions until each gives
-`CPB_STATUS_EMPTY`, in this order: `cpb_core_poll_store`, `cpb_core_poll_transmit`,
-`cpb_core_poll_event`, `cpb_core_poll_signature_request`, `cpb_core_poll_log`, and last
-`cpb_core_poll_deadline`. A message whose sending depends on a record is not given by
-`cpb_core_poll_transmit` before the application confirms the record, so the order of polling never
-breaks the rule that a record is stored before what depends on it is sent (Section 5.2).
+After every input, the application calls the poll functions in this order, each until it gives
+`CPB_STATUS_EMPTY`: `cpb_core_poll_store`, `cpb_core_poll_transmit`, `cpb_core_poll_event`,
+`cpb_core_poll_signature_request` and `cpb_core_poll_log`. Last it calls `cpb_core_poll_deadline`
+once: that function gives the next deadline and not an entry of a queue, so a second call gives the
+same time. A message whose sending depends on a record is not given by `cpb_core_poll_transmit`
+before the application confirms the record, so the order of polling never breaks the rule that a
+record is stored before what depends on it is sent (Section 5.2).
 
 ### 3.3. Stop
 
@@ -349,11 +351,11 @@ A group member does not stop when the host reports that it cannot bring the devi
 epoch: it waits for the missing owner key updates and otherwise goes on with what it holds ([GOALS],
 goal 10; [FORMAT], Section 9.8). The core reports `CPB_EVENT_UPDATE_UNAVAILABLE` once and sets
 `waits_for_owner_key_updates` in the state snapshot until it moves to a later epoch or takes a later
-group state. The host says the same again in every session of the device; the core does not report
-it again before a restart, so an application shows it as a state and not as a new error. The core
-takes the missing updates from any message given to `cpb_core_receive`, whoever delivers it. Without
-them the device takes part in the group again only as a new device with a new device key, in a new
-core.
+group state. The host says the same again in every session of the device; while the core waits, it
+does not report it again, so an application shows it as a state and not as a new error. A core that
+has restarted, or that has fallen behind again, reports it anew. The core takes the missing updates
+from any message given to `cpb_core_receive`, whoever delivers it. Without them the device takes
+part in the group again only as a new device with a new device key, in a new core.
 
 The host of the group state does not stop when it takes the group closure: from then on it only
 brings group members that fell behind (Section 7.1).
@@ -380,15 +382,21 @@ and the random seed, breaks the rule that a record is stored before what depends
 ### 4.1. Messages from the Transport
 
 The transport delivers a bus message whole, with its length ([FORMAT], Section 12). The application
-gives it to `cpb_core_receive` with the transport address it came from, as bytes the core keeps
-and compares but does not read. A message the core does not accept is discarded without an answer
+gives it to `cpb_core_receive` with the transport address it came from, as bytes the core keeps and
+compares but does not read. A message the core does not accept is discarded without an answer
 ([FORMAT], Section 3.5): the function returns `CPB_STATUS_DISCARDED`, which is not an error of the
-application, and queues a log record that names the check.
+application, and queues a log record that names the check. In three cases the core discards a
+message and still sends one of its own: to a repeated message of a bootstrapping exchange, its own
+packet of that exchange again ([FORMAT], Section 9.9); to an announcement of an earlier session of a
+device, the announcement it holds ([FORMAT], Section 7.3); and after a message that shows a later
+group state, a request to the host for that group state ([FORMAT], Sections 7.5 and 9.11).
 
-A device is named by its key reference, never by an address. The core accepts messages of one
-device from any number of transport addresses and keeps one session of it; it remembers up to
-`max_addresses_per_peer` addresses per device, most recent first (Section 11.1). A message from
-one device that the core discards changes nothing for any other device.
+A device is named by its key reference, never by an address. The core accepts messages of one device
+from any number of transport addresses and keeps one session of it; it remembers up to
+`max_addresses_per_peer` addresses per device, most recent first (Section 11.1). A message from one
+device that the core discards changes nothing for any other device, unless it is an announcement for
+which the core has no room: the core may then forget sessions of other devices and begin a new
+session of its own ([FORMAT], Section 7.5).
 
 ### 4.2. Time
 
@@ -498,6 +506,13 @@ in; that of the host is the one it issued last. The snapshot shows that the core
 why, from `CPB_EVENT_STOPPED` on. `cpb_core_get_peer` gives each of those devices: whether it is the
 host, which way the group state permits transfers, whether it is suspended, its display name once
 checked, its boot count, and when the core last accepted a message from it.
+
+After a start, the core takes the group from the records it was given back only with the first
+`cpb_core_start_session`. Until then the snapshot is that of a device outside a group: the role is
+`CPB_ROLE_OUTSIDE`, and the epoch and the group state number are 0. Only a host without a group
+state, which starts no session, differs: once its records are loaded, the role is
+`CPB_ROLE_HOST_WITHOUT_GROUP_STATE`, and the snapshot also gives its epoch after the next
+`cpb_core_handle_timeout`.
 
 The snapshot has a version, `state_version`, that grows by one with every event that changes it,
 and every event carries the `state_version` after it. An application that shows the state reads
@@ -684,6 +699,9 @@ device but the end of its attempt. `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` names t
 reason: used, its time passed, a short code failed its checks, or revoked. The host keeps its open
 codes in volatile memory only: a restart closes them without an event.
 
+A device that is the host no longer has no open codes either, nor has a core that has stopped: they
+end without an event of their own, with `CPB_EVENT_HOST_LOST` or `CPB_EVENT_STOPPED`.
+
 ### 7.3. Short Bootstrapping Code
 
 A short bootstrapping code is a number that a person reads off a new device, or off its label, and
@@ -827,9 +845,10 @@ The owner key update follows pre-rotation: each Group names the hash of the next
 ([FORMAT], Section 6.5). The application gives `cpb_core_update_owner_key` the public next owner
 key, which the update reveals, and the public key of a new next owner key. The core asks each of the
 two for one signature and then goes on in the order of Section 8.3; once the group copy is
-confirmed, it takes the update, reports `CPB_EVENT_EPOCH_CHANGED` and sends the update to all
-devices. The group owner then destroys the owner key of the epoch that has ended ([GOALS], goal 10).
-Two updates may follow one another with no group state between them.
+confirmed, it takes the update and reports `CPB_EVENT_EPOCH_CHANGED`. The host then sends the update
+to all devices; a device that took a group copy sends nothing and is from then on a host without a
+group state (Section 8.5). The group owner then destroys the owner key of the epoch that has ended
+([GOALS], goal 10). Two updates may follow one another with no group state between them.
 
 `cpb_core_sign_group_closure` makes the group closure of the current epoch and gives it to the
 application (`CPB_DESTINATION_APPLICATION`). The core neither keeps it nor takes it. The group owner
@@ -1115,7 +1134,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_set_session_lifetime` | The CPB logical device | one | Shortens the session lifetime below the maximum of the group state (goal 8). The lower of the two holds. |
 | `cpb_core_receive` | The CPB logical device | one | Gives the core one part of a bus message that the transport delivered whole (format 12). A message the application holds whole is one part with offset 0. A long one, such as a HostLine, may come in parts in order; the core reads it as a stream (format 13.3). |
 | `cpb_core_handle_timeout` | The CPB logical device | one | Tells the core the time, when the deadline it gave has come: a session lifetime ends, a bootstrapping code closes. |
-| `cpb_core_poll_deadline` | The CPB logical device | one | Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. |
+| `cpb_core_poll_deadline` | The CPB logical device | one | Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. It takes nothing out of a queue: called again without another call in between, it gives the same time. |
 | `cpb_core_poll_transmit` | The CPB logical device | one | Gives the next part of a message to send, or CPB_STATUS_EMPTY. A message that waits for a record to be confirmed is not given before the confirmation. |
 | `cpb_core_poll_store` | The CPB logical device | one | Gives the next part of a record to write, or a record to delete, or CPB_STATUS_EMPTY. |
 | `cpb_core_confirm_store` | The CPB logical device | one | Tells the core that a record is in nonvolatile memory, or that writing it failed. Only then does the core send what depends on it (assumptions 4, 5 and 6). |
@@ -1223,8 +1242,8 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | --- | --- | --- | --- |
 | `CPB_STATUS_OK` | 0 | `CPB_ERROR_CLASS_NONE` | Done. |
 | `CPB_STATUS_EMPTY` | 1 | `CPB_ERROR_CLASS_NONE` | A poll function has nothing to give now. Not an error. |
-| `CPB_STATUS_DISCARDED` | 2 | `CPB_ERROR_CLASS_EXPECTED` | The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an error of the caller: the log record names the check that failed. |
-| `CPB_STATUS_INVALID_ARGUMENT` | 3 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version. |
+| `CPB_STATUS_DISCARDED` | 2 | `CPB_ERROR_CLASS_EXPECTED` | The core discarded the message it was given (format 3.5) and sends nothing in answer, except as api.md 4.1 says. Not an error of the caller: the log record names the check that failed. |
+| `CPB_STATUS_INVALID_ARGUMENT` | 3 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of the first minor version (api.md 2.3). |
 | `CPB_STATUS_BUFFER_TOO_SMALL` | 4 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An output buffer is too small; the length it needs is returned. |
 | `CPB_STATUS_MEMORY_TOO_SMALL` | 5 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is smaller than the size the memory_size function returned for the same configuration. |
 | `CPB_STATUS_MISALIGNED_MEMORY` | 6 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |
@@ -1239,7 +1258,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer). |
 | `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
 | `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. Also when a message in a group copy has a tail of a later minor version that the core cannot hold (format 3.3). |
-| `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device has stopped in this group: its own key is copied, the host could not bring it to the current epoch, the group owner removed it, or it took the group closure as a group member. It returns only by bootstrapping with a new device key (goals 2, 8 and 10). |
+| `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device has stopped in this group: its own key is copied, the group owner removed it, it took the group closure as a group member, or its boot count can grow no more (format 13.2). It returns only by bootstrapping with a new device key (goals 2, 8 and 10). |
 | `CPB_STATUS_NOT_HOST` | 19 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call is for the host, and this device is not the host. |
 | `CPB_STATUS_STORAGE_FAILED` | 20 | `CPB_ERROR_CLASS_RETRY_LATER` | The application reported that it could not write a record; the core sends nothing that depends on it. |
 | `CPB_STATUS_INVALID_RECORD` | 21 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A record given to load_record is malformed or does not agree with the records loaded before it. |
@@ -1300,7 +1319,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | Name | Value | Format | Meaning |
 | --- | --- | --- | --- |
 | `CPB_API_VERSION_MAJOR` | 0 | interface | Major version of this interface. A change of the major version may break source and binary compatibility. |
-| `CPB_API_VERSION_MINOR` | 1 | interface | Minor version of this interface. A later minor version only adds functions, enumeration values and structure fields at the end. |
+| `CPB_API_VERSION_MINOR` | 1 | interface | Minor version of this interface. From major version 1 on, a later minor version only adds functions, enumeration values and structure fields at the end. |
 | `CPB_API_VERSION_PATCH` | 0 | interface | Patch number of this interface. It changes no declaration. |
 | `CPB_API_VERSION_MAJOR_SHIFT` | 16 | interface | Bit position of the major version in the value cpb_api_version returns. |
 | `CPB_API_VERSION_MINOR_SHIFT` | 8 | interface | Bit position of the minor version in the value cpb_api_version returns; the patch number is in the bits below it. |

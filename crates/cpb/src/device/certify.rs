@@ -349,6 +349,11 @@ impl Core<'_> {
         if self.device_key.is_none_or(|key| key.location != KeyLocation::External) {
             return Ok(None);
         }
+        // A host signs a certificate in a session of its own, and none after the group closure (format
+        // 6.6): the draft made as its records are given back waits for the first session.
+        if !matches!(self.phase, Phase::Started) || self.is_closed() {
+            return Ok(None);
+        }
         let draft = self.hosted.and_then(|hosted| hosted.draft);
         let Some(draft) = draft.filter(|draft| draft.signing == Signing::Needed) else {
             return Ok(None);

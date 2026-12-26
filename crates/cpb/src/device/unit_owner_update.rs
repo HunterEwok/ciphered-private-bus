@@ -350,6 +350,48 @@ fn a_group_closure_made_on_the_host_goes_to_the_application_and_changes_nothing_
     assert_eq!(host.draft_begin(), Err(Status::WrongState));
 }
 
+#[test]
+fn a_host_that_takes_the_group_closure_asks_for_no_signature_of_another_closure() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let host = &mut nodes[HOST];
+    host.core.sign_group_closure(keys.next(0)).unwrap();
+    keys.answer(&mut host.core);
+    let closure = poll_message(&mut host.core).unwrap();
+    // The group owner asks for the group closure once more and has not signed it when the first one comes.
+    host.core.sign_group_closure(keys.next(0)).unwrap();
+    give(&mut host.core, &anyone_at(), &closure.bytes).unwrap();
+    storages[HOST].store_all(host);
+    assert_eq!(host.core.state().role, Role::HostAfterClosure);
+    assert!(host.core.poll_signature_request().unwrap().is_none());
+}
+
+#[test]
+fn an_owner_key_update_not_sent_yet_goes_to_no_device_after_the_group_closure() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let host = &mut nodes[HOST];
+    // The application has not polled the update when the group owner closes the group in the next epoch.
+    update(host, &keys, 0);
+    storages[HOST].store_all(host);
+    approve_state(host, &mut storages[HOST], &keys);
+    host.core.sign_group_closure(keys.next(1)).unwrap();
+    keys.answer(&mut host.core);
+    let closure = poll_message(&mut host.core).unwrap();
+    assert_eq!((closure.destination, kind_of(&closure.bytes)), (Destination::Application, MessageKind::GroupClosure));
+    give(&mut host.core, &anyone_at(), &closure.bytes).unwrap();
+    storages[HOST].store_all(host);
+    assert_eq!(host.core.state().role, Role::HostAfterClosure);
+    // After the group closure the host gives the updates it keeps to the sessions of group members that
+    // fell behind, and sends none to all devices (format 6.6).
+    let sent: Vec<Sent> = core::iter::from_fn(|| poll_message(&mut host.core)).collect();
+    assert!(sent.iter().all(|sent| kind_of(&sent.bytes) != MessageKind::OwnerKeyUpdate), "{sent:?}");
+}
+
 /// The epochs of the updates `storage` has the records of, and those of the Groups.
 fn kept_epochs(storage: &Storage) -> [Vec<u32>; 2] {
     [RecordKind::OwnerKeyUpdate, RecordKind::HostedGroup].map(|kind| {

@@ -985,6 +985,17 @@ impl Core<'_> {
         self.areas.erase_management();
     }
 
+    /// Drops the group closure the group owner began on this device, signed or not, which the application
+    /// has not taken.
+    pub(super) fn drop_closure_begun(&mut self) {
+        let Some(closure) = self.management.closure.take() else { return };
+        // The content lent for its signature is of this group closure.
+        if matches!(closure.signature, OwnerSignature::Requested(_)) {
+            self.areas.signature_content.zeroize();
+        }
+        self.areas.owner_closure.zeroize();
+    }
+
     /// Drops what the group owner approved on this device and it has not taken (format 11.3, 11.4), and has
     /// its record deleted. The deletion does not wait for a later time as the group copy of it would, had
     /// that not been saved.

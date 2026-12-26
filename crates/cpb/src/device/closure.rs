@@ -53,10 +53,28 @@ impl Core<'_> {
         matches!(self.closure, Closure::Taken)
     }
 
+    /// The device is the host after the group closure from here on, as it takes the group closure or as
+    /// the record of it is given back: it drops what a host does only in a group that is open (format
+    /// 6.6). That is the certificate it was making, what the group owner approved on it and it has not
+    /// taken (format 11.3, 11.4), a group closure the group owner began on it, an owner key update that
+    /// has not gone to all devices, which the sessions of group members behind get from it, and the
+    /// admission requests the application was not told of.
+    pub(super) fn take_closure_as_host(&mut self) {
+        self.closure = Closure::Taken;
+        if let Some(hosted) = self.hosted.as_mut() {
+            hosted.draft = None;
+        }
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
+        self.drop_approved();
+        self.drop_closure_begun();
+        self.management.update_to_send = None;
+        self.end_unreported_requests();
+    }
+
     /// The host goes on after the group closure, whose record is written: it reports
-    /// `CPB_EVENT_GROUP_CLOSED`, drops the certificate it was making and what the group owner approved on
-    /// it and it has not taken (format 11.3, 11.4), and begins a new session; each session of a group
-    /// member it holds is owed the group closure. False while the tables have no room for that.
+    /// `CPB_EVENT_GROUP_CLOSED`, drops what it does only in a group that is open, and begins a new
+    /// session; each session of a group member it holds is owed the group closure. False while the
+    /// tables have no room for that.
     pub(super) fn close_as_host(&mut self) -> Result<bool, Failure> {
         // The largest boot count has no session after it: the core stops (format 13.2).
         let events = if self.boot_count.checked_add(1).is_none() { LAST_SESSION_EVENTS } else { CLOSURE_EVENTS };
@@ -64,12 +82,7 @@ impl Core<'_> {
         if room < events.min(self.event_table.len()) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(false);
         }
-        self.closure = Closure::Taken;
-        if let Some(hosted) = self.hosted.as_mut() {
-            hosted.draft = None;
-        }
-        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
-        self.drop_approved();
+        self.take_closure_as_host();
         // A table of one event holds only that the core stopped.
         if room >= events {
             self.report(Event::GroupClosed)?;

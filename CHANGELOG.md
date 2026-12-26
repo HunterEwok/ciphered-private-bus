@@ -255,6 +255,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host whose device key is held outside the library asked for the signature of a group state
+  certificate after the group closure, when it started again before it had issued its first
+  certificate, and before its first session had begun, and wrote the record of that certificate.
+  It asks for it only in a session of its own now, and never after the group closure.
+- A host that took the group closure still asked for the signature of a group closure the group
+  owner had begun on it, sent an owner key update not yet sent to all devices, and wrote the record
+  of an admission request, reported it and answered its device. It drops all three as it takes the
+  group closure; an admission request the application was already told of stays.
 - A group member that was making a pipe with a device when a group state certificate revoked the
   key of that device still sent it its addressed session announcement, made the pipe and reported
   `CPB_EVENT_PEER_SESSION_STARTED`. It now sends nothing to that device and makes no pipe with it

@@ -574,6 +574,16 @@ impl Core<'_> {
         }
     }
 
+    /// Ends every admission request the application was not told of, with the session of its device: the
+    /// host bootstraps no device after the group closure (format 6.6).
+    pub(super) fn end_unreported_requests(&mut self) {
+        for slot in self.request_slots() {
+            if self.held_request(slot).is_some_and(|request| request.stage != RequestStage::Reported) {
+                self.delete_request(slot, true);
+            }
+        }
+    }
+
     /// Deletes every admission request, when the device is the host no longer: they do not pass to the
     /// next one (format 8.5, 11.6).
     pub(super) fn delete_admission_requests(&mut self) {

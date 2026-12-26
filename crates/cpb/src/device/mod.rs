@@ -1574,14 +1574,21 @@ impl<'m> Core<'m> {
         if let Err(failure) = &taken
             && failure.status != Status::Internal
         {
-            self.phase = Phase::RecordRefused;
-            self.areas.erase_group();
-            self.group_records = GroupRecordLengths::default();
-            self.kept = kept::KeptEpochs::default();
-            self.hosted = None;
-            self.management = manage::Management::default();
+            self.refuse_records();
         }
         taken
+    }
+
+    /// The records given back do not agree with each other: the core goes no further and holds nothing
+    /// of the group they gave (`api.md` 5.2).
+    fn refuse_records(&mut self) {
+        self.phase = Phase::RecordRefused;
+        self.areas.erase_group();
+        self.group_records = GroupRecordLengths::default();
+        self.kept = kept::KeptEpochs::default();
+        self.group = None;
+        self.hosted = None;
+        self.management = manage::Management::default();
     }
 
     /// Takes the set of records of the group given back: as the host of the full group state it
@@ -2036,7 +2043,7 @@ impl<'m> Core<'m> {
         // host goes on for the group members behind (format 6.6).
         let closed = self.phase == Phase::Loading && self.group_records.group_closure.is_some();
         if closed && group.is_some_and(|held| held.is_host()) {
-            self.closure = closure::Closure::Taken;
+            self.take_closure_as_host();
         } else if closed {
             self.stop(StopReason::GroupClosed)?;
             return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
@@ -2047,14 +2054,14 @@ impl<'m> Core<'m> {
         if self.phase == Phase::Loading {
             let copied = self.check_copied_records(group.map(|held| held.suite));
             if copied.as_ref().is_err_and(|failure| failure.status != Status::Internal) {
-                self.phase = Phase::RecordRefused;
+                self.refuse_records();
             }
             if copied? {
                 self.stop(StopReason::OwnKeyCopied)?;
                 return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
             }
             if let Err(failure) = self.take_admission_requests(group) {
-                self.phase = Phase::RecordRefused;
+                self.refuse_records();
                 return Err(failure);
             }
         }

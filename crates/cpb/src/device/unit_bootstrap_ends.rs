@@ -307,6 +307,36 @@ fn a_request_waits_for_a_place_among_the_records_and_the_events() {
 }
 
 #[test]
+fn a_host_that_takes_the_group_closure_ends_a_request_it_has_not_reported() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _, group) = pair_on_disks(&mut memories, SHOWN);
+    let new = nodes[NEW].device();
+    let acknowledgement = acknowledged(&mut nodes);
+    nodes[HOST].take_events();
+    nodes[HOST].events.clear();
+    // The record of the request fails, to be written again in the next session; the group closure comes
+    // before that.
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement), Ok(()));
+    let polled = poll_record(&mut nodes[HOST].core).unwrap();
+    assert_eq!(polled.kind, RecordKind::AdmissionRequest);
+    nodes[HOST].core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &group.group_closure()), Ok(()));
+    let mut rounds = Rounds::default();
+    while !store_all(&mut nodes[HOST]).is_empty() {
+        rounds.begin();
+        nodes[HOST].take_events();
+    }
+    assert_eq!(nodes[HOST].core.state().role, Role::HostAfterClosure);
+    // The host bootstraps no device after the group closure (format 6.6): the application is told of
+    // no request, none is held, and nothing goes to the new device.
+    assert!(!nodes[HOST].events.iter().any(|event| matches!(event, Event::AdmissionRequestHeld { .. })));
+    assert!(!nodes[HOST].core.holds_requests());
+    assert_eq!(peers_of(&nodes[HOST].core, new), 0);
+    let to_new = |sent: &Passed| matches!(sent.destination, Destination::Device { device, .. } if device == new);
+    assert!(!collect(&mut nodes[..=HOST]).iter().any(to_new));
+}
+
+#[test]
 fn an_exchange_whose_key_seals_no_further_packet_ends() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);

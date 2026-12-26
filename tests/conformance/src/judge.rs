@@ -605,6 +605,33 @@ pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
     }
 }
 
+/// The calls that need no record on its way and no random value where storage never fails.
+const REFUSED_WHILE_A_RECORD_IS_MISSING: [&str; 5] = [
+    "cpb_core_draft_begin",
+    "cpb_core_draft_set_group_name",
+    "cpb_core_approve_draft",
+    "cpb_core_update_owner_key",
+    "cpb_core_receive",
+];
+
+/// As `a_running_group_admits`, in a group whose applications may be slow to store a record or fail to: what
+/// the group owner approved then waits, and until it is taken the host gives `CPB_STATUS_WRONG_STATE` to the
+/// next approval (api.md 8.3); a call that needs a random value before the random seed of the startup is
+/// stored gives `CPB_STATUS_SEED_NOT_STORED` (api.md 2.5). A startup is admitted nothing more. The host gives
+/// `CPB_STATUS_EMPTY` past its last admission request.
+#[must_use]
+pub fn a_group_with_failing_storage_admits(function: &str, status: cpb_status) -> bool {
+    let waits = match status {
+        cpb_status::CPB_STATUS_SEED_NOT_STORED => true,
+        cpb_status::CPB_STATUS_WRONG_STATE => function != "cpb_core_receive",
+        _ => false,
+    };
+    let is_past_the_last = function == "cpb_core_get_admission_request" && status == cpb_status::CPB_STATUS_EMPTY;
+    a_running_group_admits(function, status)
+        || is_past_the_last
+        || (waits && REFUSED_WHILE_A_RECORD_IS_MISSING.contains(&function))
+}
+
 /// Who is given a bootstrapping code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeReader<'a> {
@@ -659,8 +686,8 @@ pub fn code_fault(
 mod tests {
     use super::{
         Announcement, CodeReader, Confirmation, Genuine, Given, Lengths, MESSAGE_HEADER_LENGTH, MINOR_VERSION_OFFSET,
-        a_running_group_admits, code_fault, group_state_brought, header_fault, lawful_answer, must_discard,
-        names_a_check, owes_a_check,
+        a_group_with_failing_storage_admits, a_running_group_admits, code_fault, group_state_brought, header_fault,
+        lawful_answer, must_discard, names_a_check, owes_a_check,
     };
     use crate::observe::{group_state_of_line, with_group_state_of_line};
     use crate::states::DeviceState;
@@ -768,6 +795,21 @@ mod tests {
             transmits,
             &Given { input, state, own, host: HOST, lines: &lines, held, answered, checks, genuine },
         )
+    }
+
+    #[test]
+    fn failing_storage_excuses_an_approval_and_no_startup() {
+        let admits = a_group_with_failing_storage_admits;
+        assert!(admits("cpb_core_draft_begin", cpb_status::CPB_STATUS_WRONG_STATE));
+        assert!(!a_running_group_admits("cpb_core_draft_begin", cpb_status::CPB_STATUS_WRONG_STATE));
+        assert!(!admits("cpb_core_receive", cpb_status::CPB_STATUS_WRONG_STATE));
+        assert!(admits("cpb_core_get_admission_request", cpb_status::CPB_STATUS_EMPTY));
+        assert!(!admits("cpb_core_receive", cpb_status::CPB_STATUS_EMPTY));
+        assert!(!admits("cpb_core_update_owner_key", cpb_status::CPB_STATUS_INVALID_ARGUMENT));
+        for status in [cpb_status::CPB_STATUS_INVALID_RECORD, cpb_status::CPB_STATUS_WRONG_STATE] {
+            assert!(!admits("cpb_core_load_record", status));
+            assert!(!admits("cpb_core_start_session", status));
+        }
     }
 
     #[test]

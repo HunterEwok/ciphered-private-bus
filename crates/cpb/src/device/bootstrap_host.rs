@@ -29,7 +29,7 @@ use super::bootstrap_exchange::{
     AnnouncementHash, ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
 };
 use super::events::Event;
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, here};
+use super::failure::{Failure, SECTION_ARGUMENTS, here};
 use super::host::{LONGEST_PATH, LinePath, proven_line_at};
 use super::log::KeyReference;
 use super::names::Rule;
@@ -158,9 +158,7 @@ impl Core<'_> {
         }
         self.ready_random()?;
         let mut drawn = Zeroizing::new([0; CODE_SECRET_LENGTH]);
-        self.random
-            .fill(&mut *drawn)
-            .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        self.random.fill(&mut *drawn).map_err(|not_ready| not_ready.failure(here!()))?;
         let secret = CodeSecret::new(&*drawn).ok_or_else(|| internal(here!()))?;
         let host = self.device_reference().ok_or_else(|| internal(here!()))?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
@@ -487,11 +485,12 @@ impl Core<'_> {
             return Err(discard(Rule::CopiedKey, SECTION_COPIED, here!()));
         }
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
-        let own_session = self.session.ok_or_else(|| internal(here!()))?;
         let exchange = self
             .exchange(slot)
             .filter(|exchange| matches!(exchange.answer, OwnAnswer::Signed { .. }))
             .ok_or_else(|| discard(Rule::BootstrappingCode, SECTION_DEVICE_ANSWER, here!()))?;
+        // An answer was signed in a session, and the end of that session ended the exchange.
+        let own_session = self.session.ok_or_else(|| internal(here!()))?;
         let bytes = exchange_view(self.areas.exchange_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
         let answered = AnsweredDevice {
             code_number: exchange.code_number.as_bytes(),

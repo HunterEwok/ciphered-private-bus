@@ -19,6 +19,7 @@ use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIN
 use super::names::{KeyLocation, RecordKind, Role, Rule};
 use super::session::{SIGNING_KEY_NEXT_OWNER, SIGNING_KEY_OWNER};
 use super::unit_manage_support::*;
+use super::unit_pipes_support::Node;
 use super::unit_session_support::START;
 use super::unit_support::*;
 use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, FullGroupState, GroupCopy, MessageKind, Reader};
@@ -133,9 +134,11 @@ fn a_loss_of_power_leaves_a_group_created_or_none() {
     let (_, storage) = new_device(&mut memory, config, 0);
     let outside = (Role::Outside, 0, 0, OUTSIDE.to_vec());
     let created = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
-    let reached = lose_power_at_every_record(&config, &keys, &storage, &|node| {
+    let create = |node: &mut Node<'_>| {
         node.core.create_group(suite_value(), keys.public(0), keys.public(1)).unwrap();
-    });
+    };
+    let reached = lose_power_at_every_record(&config, &keys, &storage, &create);
+    write_every_part_of_every_set(&config, &keys, &storage, &create, &reached);
     // The proof, then the Group, which makes the group.
     assert_eq!(reached, [outside.clone(), outside, created.clone(), created]);
 }
@@ -196,10 +199,12 @@ fn a_loss_of_power_at_any_record_of_the_first_group_state_leaves_it_approved_or_
     storage.store_all(&mut node);
     let created = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
     let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
-    let reached = lose_power_at_every_record(&config, &keys, &storage, &|node| {
+    let approve = |node: &mut Node<'_>| {
         draft_first(&mut node.core);
         node.core.approve_draft(START).unwrap();
-    });
+    };
+    let reached = lose_power_at_every_record(&config, &keys, &storage, &approve);
+    write_every_part_of_every_set(&config, &keys, &storage, &approve, &reached);
     // From the record of what was approved on, the third with that of the seed, the group state is taken.
     let (before, after) = reached.split_at(2);
     assert!(before.iter().all(|held| *held == created));

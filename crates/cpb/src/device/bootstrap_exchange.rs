@@ -26,7 +26,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::Core;
 use super::bootstrap_checks::{ExchangeSide, KeyShare, exchange_keys};
-use super::failure::{Failure, SECTION_RANDOMNESS, SECTION_SIGNATURES, here};
+use super::failure::{Failure, SECTION_SIGNATURES, here};
 use super::group::{group_length, group_state_length, longest_line, longest_proof};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::messages::packet_length;
@@ -536,7 +536,7 @@ impl Core<'_> {
         let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
         let randomness =
             drawn.get_mut(..crypto.private_lengths().kem_encapsulation_randomness).ok_or_else(|| internal(here!()))?;
-        self.random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        self.random.fill(randomness).map_err(|not_ready| not_ready.failure(here!()))?;
         let mut secret = Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
         let mut encapsulation = [0; LONGEST_ENCAPSULATION];
         let shared = secret.get_mut(..lengths.shared_secret).ok_or_else(|| internal(here!()))?;

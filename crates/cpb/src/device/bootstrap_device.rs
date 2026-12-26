@@ -34,7 +34,7 @@ use super::bootstrap_exchange::{
 };
 use super::bootstrap_host::refusal;
 use super::events::Event;
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS, SECTION_RANDOMNESS, SECTION_START, here};
+use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS, SECTION_START, here};
 use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Rule};
@@ -197,9 +197,7 @@ impl Core<'_> {
             out.get_mut(..length).ok_or_else(|| Failure::new(Status::BufferTooSmall, SECTION_ARGUMENTS, here!()))?;
         self.ready_random()?;
         let mut drawn = zeroize::Zeroizing::new([0; CODE_SECRET_LENGTH]);
-        self.random
-            .fill(&mut *drawn)
-            .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        self.random.fill(&mut *drawn).map_err(|not_ready| not_ready.failure(here!()))?;
         let secret = CodeSecret::new(&*drawn).ok_or_else(|| internal(here!()))?;
         let names = CodeNames::ByDevice { new_device: device.as_bytes() };
         write_code(suite, &secret, &names, &mut SliceWriter::new(place)).map_err(|_| internal(here!()))?;

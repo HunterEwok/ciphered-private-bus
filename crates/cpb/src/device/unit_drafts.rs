@@ -278,6 +278,7 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_group_state_before_or_the_one_a
         node.core.approve_draft(START).unwrap();
     };
     let reached = lose_power_at_every_record(&config, &keys, &storages[HOST], &act);
+    write_every_part_of_every_set(&config, &keys, &storages[HOST], &act, &reached);
     let (first, rest) = reached.split_first().unwrap();
     assert_eq!(*first, before);
     assert!(rest.len() > 4 && rest.iter().all(|held| *held == after));

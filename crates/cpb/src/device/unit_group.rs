@@ -199,6 +199,83 @@ fn a_generation_cut_short_by_a_restart_leaves_the_one_before() {
     assert_eq!(core.held_index, 0);
 }
 
+/// The records of one generation: a group state and two lines.
+const GENERATION_RECORDS: usize = 3;
+/// The first byte of the salts that the display name of that member has in the later group states.
+const FIRST_LATER_SALT_BYTE: u8 = 0xB0;
+
+/// `group` with the group state number `number`, in which the display name of another group member
+/// has the salt of `salt_byte`: the root of its lines is that of no other group state.
+fn with_other_lines(group: &TestGroup, number: u32, salt_byte: u8) -> TestGroup {
+    let mut later = group.clone();
+    later.group_state_number = number;
+    later.lines[usize::from(OTHER_INDEX)].salt.fill(salt_byte);
+    later.sign();
+    later
+}
+
+/// Starts a group member that has the records of `group` as the first generation under the first index,
+/// and `left` under the second: it holds the first, as `left` is no whole set.
+fn assert_holds_first_generation(group: &TestGroup, left: &[(RecordKind, Vec<u8>)], case: &str) {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, public) = device_with_key(&mut memory);
+    assert_eq!(public, group.lines[usize::from(OWN_INDEX)].member_key);
+    load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
+    load_all_at(&mut core, 0, &generation_records(group, FIRST_GENERATION));
+    load_all_at(&mut core, SECOND_INDEX, left);
+    assert_eq!(core.start_session(NOW), Ok(()), "{case}");
+    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER, "{case}");
+    assert_eq!((core.held_index, core.group.unwrap().generation), (0, FIRST_GENERATION), "{case}");
+}
+
+/// The group of a device with the key of [`device_with_key`].
+fn own_group() -> TestGroup {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    group_of(&device_with_key(&mut memory).1)
+}
+
+#[test]
+fn records_of_one_generation_left_of_two_group_states_are_no_whole_set() {
+    let group = own_group();
+    // Two later group states were written one after the other under the second index, as the same
+    // generation, and neither wholly: one record is left of the first.
+    let first = with_other_lines(&group, TEST_GROUP_STATE_NUMBER + 1, FIRST_LATER_SALT_BYTE);
+    let second = with_other_lines(&group, TEST_GROUP_STATE_NUMBER + 2, FIRST_LATER_SALT_BYTE + 1);
+    for odd in 0..GENERATION_RECORDS {
+        let mut left = generation_records(&second, LATER_GENERATION);
+        left[odd] = generation_records(&first, LATER_GENERATION).swap_remove(odd);
+        assert_holds_first_generation(&group, &left, &format!("record {odd}"));
+    }
+}
+
+#[test]
+fn a_line_of_the_host_left_of_a_group_state_with_another_host_makes_no_whole_set() {
+    let group = own_group();
+    // The later group state has the same lines and names another of them as the host: the line left of
+    // the host before leads to its root.
+    let mut moved = group.clone();
+    moved.group_state_number += 1;
+    moved.host = OTHER_INDEX;
+    moved.sign();
+    assert_holds_first_generation(&group, &generation_records(&moved, LATER_GENERATION), "another host");
+}
+
+#[test]
+fn a_line_of_another_suite_makes_no_whole_set() {
+    let Some(other) = built_suites().get(1).copied() else {
+        return;
+    };
+    let group = own_group();
+    let members: Vec<Vec<u8>> = (1..=TEST_MEMBERS).map(|byte| other_key(other, u8::try_from(byte).unwrap())).collect();
+    let of_other_suite = generation_records(&TestGroup::new(other, &members, HOST_INDEX), LATER_GENERATION);
+    let later = with_other_lines(&group, TEST_GROUP_STATE_NUMBER + 1, FIRST_LATER_SALT_BYTE);
+    for odd in 1..GENERATION_RECORDS {
+        let mut left = generation_records(&later, LATER_GENERATION);
+        left[odd] = of_other_suite[odd].clone();
+        assert_holds_first_generation(&group, &left, &format!("record {odd}"));
+    }
+}
+
 /// The record of a device key made by an earlier startup, and its public key.
 fn device_key_record() -> (Vec<u8>, Vec<u8>) {
     let mut memory = Memory::new(&test_config(), FILL_BYTE);

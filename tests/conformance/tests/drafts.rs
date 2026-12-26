@@ -4,7 +4,8 @@
 //! The draft of a group state and the admission requests it takes devices from (format 8.5, 11.3;
 //! api.md 8.3): a request stays until the group owner refuses the device or the host takes a group
 //! state that names it; a draft keeps the line of the host, has no more lines than the core can
-//! host, and is only in the memory of the core.
+//! host, and is only in the memory of the core; a host starts also with the record of a request whose
+//! deletion failed.
 
 #![deny(
     clippy::unwrap_used,
@@ -13,12 +14,14 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use std::fmt::Write as _;
+
 use cpb_conformance::catalog::restart;
 use cpb_conformance::core_commands::{Arguments, Command, Refusal, refuses};
 use cpb_conformance::group::{
     GROUP_NAME, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, NEXT_SESSION_LIFETIME_SECONDS,
     bootstrap_with_host_code, created_group, group_with_members, hosted_group, hosted_group_with, new_device,
-    next_group_state, settle_network, state_of, step_ok,
+    next_group_state, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::observe::{CERTIFICATE, group_states_taken, names_kind, required};
 use cpb_conformance::states::{Snapshot, snapshot};
@@ -28,7 +31,8 @@ use cpb_simulator::interface::SignatureRequest;
 use cpb_simulator::owner::OwnerAnswer;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::RecordName;
-use cpb_simulator::{DeviceConfig, Participant, World};
+use cpb_simulator::world::RecordOrder;
+use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{cpb_record_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
@@ -419,6 +423,212 @@ fn an_admission_request_stays_until_a_group_state_names_the_device() -> Result<(
         left.len()
     );
     check(&world, claim, &observed, kept && left == [NAMES[1]] && records_left == left.len())
+}
+
+/// How the group owner decides on an admission request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Decision {
+    /// The group owner approves a group state that names the device.
+    Admitted,
+    /// The group owner refuses the device.
+    Refused,
+}
+
+/// The display names of the new devices of one run, in the order in which they are bootstrapped.
+#[derive(Clone, Copy, Debug)]
+struct Arrivals {
+    /// The device whose request ends and whose record stays, since its deletion fails.
+    decided: &'static [u8],
+    /// A device that waits beside it, if there is one.
+    beside: Option<&'static [u8]>,
+    /// A device that comes after the decision and before the restart.
+    later: &'static [u8],
+    /// A device that comes after the restart.
+    last: &'static [u8],
+}
+
+impl Arrivals {
+    const ALONE: Self = Self { decided: NAMES[0], beside: None, later: b"later new device", last: b"last new device" };
+    const WITH_ANOTHER: Self = Self { beside: Some(NAMES[1]), ..Self::ALONE };
+
+    /// Those that wait for the group owner after the restart, in order.
+    fn waiting(self) -> Vec<Vec<u8>> {
+        self.beside.into_iter().chain([self.later]).map(<[u8]>::to_vec).collect()
+    }
+}
+
+/// A new device that proposes `name` is bootstrapped on the host.
+fn arrives(world: &mut World, test: &str, group: &Group, name: &[u8]) -> Result<(), Failure> {
+    let device = new_device(world, test, "new device", group.suite)?;
+    bootstrap_with_host_code(world, test, group, device, name)?;
+    Ok(())
+}
+
+/// The code number of the admission request of the device that proposed `name`, if the host gives one.
+fn number_of(world: &mut World, host: usize, name: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+    let (_, requests) = world.admission_requests(host)?;
+    let request = requests.into_iter().find(|request| request.proposed_display_name == name);
+    Ok(request.map(|request| request.code_number))
+}
+
+/// The group owner decides on the request of the device that proposed `name`, and the host asks to delete its
+/// record, which fails: the host no longer gives the request, and the record stays.
+fn decides_and_the_record_stays(
+    world: &mut World,
+    test: &str,
+    host: usize,
+    (decision, name): (Decision, &[u8]),
+) -> Result<(), Failure> {
+    let number = number_of(world, host, name)?.ok_or("no request of the device")?;
+    let records = request_records(world, host);
+    world.kept_at_deletion.push((host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST));
+    match decision {
+        Decision::Admitted => {
+            let begun = world.draft_begin(host)?;
+            step_ok(world, test, "api.md 8.3", begun)?;
+            let (added, _) = world.draft_add_member(host, Some(&number), name)?;
+            step_ok(world, test, "api.md 8.3", added)?;
+            let approved = world.approve_draft(host)?;
+            step_ok(world, test, "api.md 8.3", approved)?;
+        }
+        Decision::Refused => {
+            let dropped = world.drop_admission_request(host, &number)?;
+            step_ok(world, test, "api.md 8.3", dropped)?;
+        }
+    }
+    settle_network(world, test)?;
+    let failed = world.kept_deletions;
+    let is_given = number_of(world, host, name)?.is_some();
+    let records_left = request_records(world, host);
+    step(
+        world,
+        test,
+        "format 8.5, 11.3; api.md 5.2, 8.3",
+        "a host whose group owner has decided on a new device no longer gives its admission request and asks to delete \
+         the record; the application answers CPB_STATUS_STORAGE_FAILED and keeps the record",
+        &format!(
+            "{decision:?}: request given {is_given}; deletions failed {failed}; records {records}, then {records_left}"
+        ),
+        !is_given && failed > 0 && records_left == records,
+    )
+}
+
+/// The power of the host fails and it starts again, given its records in `order`; gives the call that failed or
+/// the last one, and what the host then shows as the names of its admission requests.
+fn starts_with_its_records(
+    world: &mut World,
+    test: &str,
+    host: usize,
+    order: RecordOrder,
+) -> Result<(Call, Vec<Vec<u8>>), Failure> {
+    world.lose_power(host)?;
+    let call = world.start_device(host, Start { record_order: order, ..Start::default() })?;
+    if !call.is_ok() {
+        return Ok((call, Vec::new()));
+    }
+    settle_network(world, test)?;
+    Ok((call, names_held(world, host)?))
+}
+
+/// The host after a startup: the names of the admission requests it gives, and whether they are those of `names`
+/// in the order of bootstrapping, each with its record and no record beside them.
+fn holds_only(world: &World, host: usize, given: &[Vec<u8>], names: &[Vec<u8>]) -> (String, bool) {
+    let records = request_records(world, host);
+    let shown: Vec<_> = given.iter().map(|name| String::from_utf8_lossy(name)).collect();
+    (format!("requests given {shown:?}, records of requests {records}"), given == names && records == names.len())
+}
+
+/// One run of `a_host_starts_with_the_record_of_a_request_whose_deletion_failed`; gives what was observed if it
+/// did not hold.
+fn starts_after_a_failed_deletion(
+    test: &str,
+    decision: Decision,
+    arrivals: Arrivals,
+    order: RecordOrder,
+) -> Result<Option<String>, Failure> {
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, test, life_cycle_suite())?;
+    let host = group.host.device;
+    for name in [Some(arrivals.decided), arrivals.beside].into_iter().flatten() {
+        arrives(&mut world, test, &group, name)?;
+    }
+    decides_and_the_record_stays(&mut world, test, host, (decision, arrivals.decided))?;
+    arrives(&mut world, test, &group, arrivals.later)?;
+    let records = request_records(&world, host);
+
+    world.kept_at_deletion.clear();
+    let (call, given) = starts_with_its_records(&mut world, test, host, order)?;
+    let mut waiting = arrivals.waiting();
+    let mut observed = format!(
+        "{decision:?}, another request beside it {}, records {order:?}: {records} records of requests given back, {} \
+         returned {:?}",
+        arrivals.beside.is_some(),
+        call.function,
+        call.status
+    );
+    let mut held = call.is_ok();
+    if call.is_ok() {
+        // A refusal is kept nowhere, so the request of a refused device is back with its record.
+        let mut expected = waiting.clone();
+        if decision == Decision::Refused {
+            expected.insert(0, arrivals.decided.to_vec());
+        }
+        let (shown, is_right) = holds_only(&world, host, &given, &expected);
+        let state = state_of(&mut world, host)?;
+        held &= is_right && state.role == cpb_role::CPB_ROLE_HOST && state.ready;
+        let _ = write!(observed, "; role {:?}, ready {}, {shown}", state.role, state.ready);
+
+        let number = number_of(&mut world, host, arrivals.decided)?;
+        if let (Decision::Refused, Some(number)) = (decision, number) {
+            let dropped = world.drop_admission_request(host, &number)?;
+            settle_network(&mut world, test)?;
+            let given = names_held(&mut world, host)?;
+            let (shown, is_right) = holds_only(&world, host, &given, &waiting);
+            held &= dropped.is_ok() && is_right;
+            let _ = write!(observed, "; refused again {:?}, {shown}", dropped.status);
+        }
+
+        arrives(&mut world, test, &group, arrivals.last)?;
+        waiting.push(arrivals.last.to_vec());
+        let (again, given) = starts_with_its_records(&mut world, test, host, order)?;
+        let (shown, is_right) = holds_only(&world, host, &given, &waiting);
+        held &= again.is_ok() && is_right;
+        let _ = write!(
+            observed,
+            "; with one more device and another restart {} returned {:?}, {shown}",
+            again.function, again.status
+        );
+    }
+    let expected = "a host starts from the records it holds, the one of a decided admission request whose deletion \
+                    failed among them: every call of the startup returns CPB_STATUS_OK, it is the host, ready, and \
+                    gives the requests that wait for the group owner in the order of bootstrapping. It gives none of a \
+                    device that its group state names, and its record is deleted after this startup; the request of a \
+                    refused device is among them again, and refusing it once more deletes it with its record. After \
+                    one more device and another restart it gives only those that still wait";
+    let claim = required(test, &[], "api.md 3.1, 5.2, 8.3; format 8.5, 11.3, C.3", expected);
+    Ok((record(&world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
+}
+
+/// The group owner admits or refuses a new device, and the deletion of the record of its admission request
+/// fails, so that the record stays. Another new device is bootstrapped, and the host restarts: it starts from
+/// all of its records, in whatever order the application gives them back, and holds the requests that wait for
+/// the group owner. The device it admitted is a group member and has no request (format 8.5), and its record is
+/// deleted after the startup. The request of the device it refused is held again, since the core continues from
+/// whatever record it is given (api.md 5.2), until the group owner refuses the device once more.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_starts_with_the_record_of_a_request_whose_deletion_failed() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/drafts.rs::a_host_starts_with_the_record_of_a_request_whose_deletion_failed";
+    let mut failed = Vec::new();
+    for decision in [Decision::Admitted, Decision::Refused] {
+        for arrivals in [Arrivals::ALONE, Arrivals::WITH_ANOTHER] {
+            for order in [RecordOrder::FromTheSeed, RecordOrder::Reversed] {
+                failed.extend(starts_after_a_failed_deletion(TEST, decision, arrivals, order)?);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// A draft has no more lines than the core can host, that of the host included, and the host's own line

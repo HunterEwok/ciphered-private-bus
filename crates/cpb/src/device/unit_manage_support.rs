@@ -129,6 +129,14 @@ impl Storage {
 
     /// Writes or deletes `polled` and confirms it to `core`.
     pub(super) fn confirm(&mut self, core: &mut Core<'_>, polled: Polled) -> Written {
+        let store_id = polled.store_id;
+        let written = self.apply(polled);
+        core.confirm_store(store_id, Status::Ok.value(), 0).unwrap();
+        written
+    }
+
+    /// Writes or deletes `polled`, and confirms nothing.
+    fn apply(&mut self, polled: Polled) -> Written {
         let deleted = polled.operation == StoreOperation::Delete;
         let place = (polled.kind.value(), polled.index);
         if deleted {
@@ -138,7 +146,6 @@ impl Storage {
         } else {
             self.records.insert(place, polled.bytes);
         }
-        core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
         (polled.kind, polled.index, deleted)
     }
 
@@ -188,16 +195,21 @@ impl Storage {
     /// The device of this storage, started again in `memory` as an application starts it: a device with a
     /// session begins it, and the core is told the time.
     pub(super) fn start<'m>(&self, memory: &'m mut Memory, config: Config) -> Node<'m> {
+        self.try_start(memory, config).unwrap()
+    }
+
+    /// As [`Self::start`]; the status of a start that the core refuses.
+    pub(super) fn try_start<'m>(&self, memory: &'m mut Memory, config: Config) -> Result<Node<'m>, Status> {
         let mut core = memory.core(config);
         core.add_entropy(&entropy(RESTART_ENTROPY_BYTE)).unwrap();
         self.load_into(&mut core);
         core.handle_timeout(START).unwrap();
         if core.state().role != Role::HostWithoutGroupState {
-            core.start_session(START).unwrap();
+            core.start_session(START)?;
         }
         let public = core.device_public_key().unwrap().to_vec();
         let address = TransportAddress::new(RESTARTED_ADDRESS).unwrap();
-        Node { core, public, address, events: Vec::new(), payloads: Vec::new() }
+        Ok(Node { core, public, address, events: Vec::new(), payloads: Vec::new() })
     }
 }
 
@@ -429,6 +441,97 @@ pub(super) fn fail_every_record(
         reached.push((failed, held(&node.core, &storage)));
     }
     panic!("the change has no end")
+}
+
+/// A device and what begins on it.
+struct Scenario<'a> {
+    config: &'a Config,
+    keys: &'a OwnerKeys,
+    /// The records of the device before.
+    before: &'a Storage,
+    /// What begins.
+    act: &'a dyn Fn(&mut Node<'_>),
+}
+
+/// The device of `scenario` in `memory` once what begins on it has begun, with its storage; the first `sets`
+/// sets of records that wait together are written, and the set after them waits, polled.
+fn before_set<'m>(scenario: &Scenario<'_>, memory: &'m mut Memory, sets: usize) -> (Node<'m>, Storage, Vec<Polled>) {
+    let mut storage = scenario.before.clone();
+    let mut node = storage.start(memory, *scenario.config);
+    storage.store_all(&mut node);
+    (scenario.act)(&mut node);
+    let mut waiting = Vec::new();
+    for _ in 0..=sets {
+        for polled in waiting.drain(..) {
+            storage.confirm(&mut node.core, polled);
+        }
+        scenario.keys.answer(&mut node.core);
+        node.take_events();
+        waiting.extend(core::iter::from_fn(|| poll_record(&mut node.core)));
+    }
+    (node, storage, waiting)
+}
+
+/// What the device of `scenario` holds once the sets of records before the set `set` are written, and of that
+/// set the records that `kept` names of those waiting. The other records of the set are lost as `lost` says:
+/// after a failed write the device goes on. Then it is started again from what was written; a start that the
+/// core refuses fails the test.
+fn held_after_part_of_set(scenario: &Scenario<'_>, set: usize, kept: &[bool], lost: WriteLost) -> Held {
+    let (config, keys) = (scenario.config, scenario.keys);
+    let mut memory = Memory::new(config, 0);
+    let (mut node, mut storage, waiting) = before_set(scenario, &mut memory, set);
+    let kinds: Vec<_> = waiting.iter().map(|polled| polled.kind).collect();
+    for (polled, kept) in waiting.into_iter().zip(kept) {
+        if lost == WriteLost::Failed {
+            let status = if *kept { Status::Ok } else { Status::StorageFailed };
+            node.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+        }
+        if *kept {
+            storage.apply(polled);
+        }
+    }
+    for _ in 0..ROUNDS_AFTER_FAILURE {
+        if lost == WriteLost::Failed {
+            keys.answer(&mut node.core);
+            storage.store_all(&mut node);
+            node.core.handle_timeout(RETRY_TIME).unwrap();
+        }
+    }
+    storage.copy = None;
+    let mut memory = Memory::new(config, u8::MAX);
+    let started = storage.try_start(&mut memory, *config);
+    let mut node =
+        started.unwrap_or_else(|status| panic!("set {set} {kinds:?}, written {kept:?}, {lost:?}: {status:?}"));
+    storage.store_all(&mut node);
+    held(&node.core, &storage)
+}
+
+/// Has every part written of each set of several records that wait together in what `act` begins on the
+/// device of `before`, the rest of the set lost by failed writes or by a loss of power, and starts the device
+/// again. The start must pass, and the device is then one of `after_a_record`, what
+/// [`lose_power_at_every_record`] gives. How many records each set has, those of one record too.
+pub(super) fn write_every_part_of_every_set(
+    config: &Config,
+    keys: &OwnerKeys,
+    before: &Storage,
+    act: &dyn Fn(&mut Node<'_>),
+    after_a_record: &[Held],
+) -> Vec<usize> {
+    let scenario = Scenario { config, keys, before, act };
+    let allowed: Vec<_> = after_a_record.iter().map(|(role, epoch, number, _)| (*role, *epoch, *number)).collect();
+    let sizes: Vec<usize> = (0..MOST_RECORDS)
+        .map(|set| before_set(&scenario, &mut Memory::new(config, 0), set).2.len())
+        .take_while(|size| *size > 0)
+        .collect();
+    assert!(sizes.len() < MOST_RECORDS, "the change has no end");
+    for (set, size) in sizes.iter().enumerate().filter(|(_, size)| **size > 1) {
+        let parts = every_part_of(*size).into_iter().flat_map(|part| WriteLost::ALL.map(|lost| (part.clone(), lost)));
+        for (part, lost) in parts {
+            let (role, epoch, number, _) = held_after_part_of_set(&scenario, set, &part, lost);
+            assert!(allowed.contains(&(role, epoch, number)), "set {set} {part:?} {lost:?}: {role:?} {epoch} {number}");
+        }
+    }
+    sizes
 }
 
 /// The time at which a record that failed is tried again.

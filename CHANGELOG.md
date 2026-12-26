@@ -236,6 +236,36 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host started again with the record of an admission request that had ended and the record of a later
+  one refused both with `CPB_STATUS_INVALID_RECORD` and went no further. That happened when the deletion of
+  the first record failed, or the power failed before it, and the next device was bootstrapped meanwhile:
+  both records had the same place in the order of bootstrapping. A request now stands after every request
+  the host made or was given back since it started. Two records with one place that a host already has
+  are both taken at its start, in the order of their record indexes.
+- A host that took the group state of another host and lost the power, or was started again after a
+  failed write, with only a part of the three records of that group state written refused its records with
+  `CPB_STATUS_INVALID_RECORD` and was outside the group. It now starts as the host of the group state it
+  keeps, as before the other group state came, and has what is left of the three records deleted
+  (`api.md` 5.2).
+- Records of two group states that were not all written, one after the other, could stand under one
+  record index as one generation; a group member refused them with `CPB_STATUS_INVALID_RECORD` at its
+  start. Such records are no set now: the records of a group state and its lines are taken together only
+  when both lines lead to the root of that group state, and the device starts from the set before.
+- A host that had stored its group state certificate gave the application, after a restart, the admission
+  request of a device that its group state names, if the record of that request had not been deleted. It
+  now has that record deleted at its first session and does not give the request (format 8.5).
+- A call that needed a random value before the random seed of this startup was stored returned
+  `CPB_STATUS_NUMBER_EXHAUSTED`, whose class is unrecoverable, wherever the value was needed for a message
+  taken: `cpb_core_receive` of a session announcement or of a short code announcement. It now returns
+  `CPB_STATUS_SEED_NOT_STORED`, and the message is taken when it is given again after the record is
+  confirmed. Where the write of that record had failed, the core makes a new random seed and asks to store
+  it, as for a command (`api.md` 2.5, 5.2).
+- A session whose record was stored after the write of an earlier record with the same random seed had
+  failed was never announced. The core now makes a new random seed, and announces the session once that is
+  stored.
+- A host whose session has no stored record returned `CPB_STATUS_INTERNAL` for a bootstrap device
+  announcement and for a short code device confirmation. It now discards them: the exchange they answer
+  ended with the session before.
 - A device that became the host after two or more owner key updates made on it in a row was followed by no
   other device: its `HostLine` carried only the last of them, and every group member and the former host
   discarded it. It now carries every owner key update made on the device since the group copy it took, as

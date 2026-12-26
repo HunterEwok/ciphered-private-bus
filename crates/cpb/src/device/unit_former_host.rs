@@ -50,6 +50,8 @@ const LINKS: usize = 3;
 const STALE_GENERATION: u32 = 7;
 /// The three records of a group state a group member takes.
 const GENERATION: [RecordKind; 3] = [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState];
+/// Where the line of the host stands among them.
+const HOST_LINE_OF_GENERATION: usize = 1;
 
 /// The configuration of a host that keeps every update of the tests and copied keys.
 pub(super) fn former_config() -> Config {
@@ -68,7 +70,7 @@ fn former_limits() -> Limits {
 }
 
 /// `group` with the second member as its host, signed again.
-fn with_new_host(mut group: TestGroup) -> TestGroup {
+pub(super) fn with_new_host(mut group: TestGroup) -> TestGroup {
     let members: Vec<_> = group.lines.iter().map(|line| line.member_key.clone()).collect();
     group.lines = TestGroup::new(group.suite, &members, NEW_HOST_LINE).lines;
     group.host = NEW_HOST_LINE;
@@ -374,6 +376,144 @@ fn a_loss_of_power_at_any_record_leaves_a_host_or_a_former_host_that_goes_on() {
         confirmed += 1;
     }
     assert!(confirmed > UPDATE_RECORDS.len() + last_deletions(LINKS).len());
+}
+
+/// Writes into `stored` what `node` has to write, until it has nothing more to write or to send: what it
+/// sent.
+fn until_quiet(node: &mut Node<'_>, stored: &mut Stored) -> Vec<Sent> {
+    let mut sent = Vec::new();
+    let mut rounds = Rounds::default();
+    loop {
+        rounds.begin();
+        let before = sent.len();
+        let wrote = store_one(&mut node.core, stored);
+        sent.extend(core::iter::from_fn(|| poll_message(&mut node.core)));
+        if !wrote && sent.len() == before {
+            return sent;
+        }
+    }
+}
+
+/// The records of `stored` but that of the boot count and the random seed, which no two starts write alike.
+fn but_seed(stored: &Stored) -> Stored {
+    let mut stored = stored.clone();
+    stored.remove(&(RecordKind::BootCountAndSeed.value(), ONLY_INDEX));
+    stored
+}
+
+/// The records of the host of `hosted` that started from `initial`, and the same after the group state
+/// `later` of another host came and the application wrote of its three records those that `written` names,
+/// the others lost as `lost` says.
+fn left_of_a_later_state(
+    initial: &Stored,
+    [hosted, later]: [&TestGroup; 2],
+    written: &[bool],
+    lost: WriteLost,
+) -> [Stored; 2] {
+    let mut stored = initial.clone();
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let mut node = started_from(&mut memory, &mut stored, true);
+    let hosting = stored.clone();
+    host_takes(&mut node, hosted, later);
+    // The application takes the three records and then writes them, in any order of its own.
+    let waiting: Vec<_> = core::iter::from_fn(|| poll_record(&mut node.core)).collect();
+    assert_eq!(waiting.iter().map(|polled| polled.kind).collect::<Vec<_>>(), GENERATION);
+    for (polled, written) in waiting.into_iter().zip(written) {
+        if lost == WriteLost::Failed {
+            let status = if *written { Status::Ok } else { Status::StorageFailed };
+            node.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+        }
+        if *written {
+            stored.insert((polled.kind.value(), polled.index), polled.bytes);
+        }
+    }
+    while lost == WriteLost::Failed && store_one(&mut node.core, &mut stored) {}
+    [hosting, stored]
+}
+
+/// The records of a host of the group before the last of `groups`, by kind and index.
+fn records_of_host(hosted: &TestGroup) -> Stored {
+    let indexed =
+        |(kind, bytes): (RecordKind, Vec<u8>)| ((kind.value(), index_of(kind, &bytes, &former_config())), bytes);
+    hosted.host_records().into_iter().map(indexed).collect()
+}
+
+/// Whether the host of `device` still has to tell the group that it is the host.
+fn tells_the_group(device: &Node<'_>) -> Option<bool> {
+    device.core.hosted.as_ref().map(|hosted| hosted.became_host)
+}
+
+#[test]
+fn a_host_starts_with_any_part_of_the_records_of_a_group_state_of_another_host() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, former_config());
+    let mut groups = epochs(&nodes, 1);
+    let later = with_new_host(groups.pop().unwrap());
+    let hosted = groups.pop().unwrap();
+    let initial = records_of_host(&hosted);
+    let cases = every_part_of(GENERATION.len())
+        .into_iter()
+        .flat_map(|written| WriteLost::ALL.map(|lost| (written.clone(), lost)));
+    for (written, lost) in cases {
+        let case = format!("{written:?} {lost:?}");
+        let [mut hosting, mut stored] = left_of_a_later_state(&initial, [&hosted, &later], &written, lost);
+        let mut memories = [(); 2].map(|()| Memory::new(&former_config(), RANDOMNESS_BYTE));
+        let [memory, host_memory] = &mut memories;
+        let mut node = given_back(memory, &stored);
+        assert_eq!(node.core.start_session(START), Ok(()), "{case}");
+        let sent = until_quiet(&mut node, &mut stored);
+        let state = node.core.state();
+        if written.iter().all(|written| *written) {
+            assert_eq!((state.role, state.group_state_number), (Role::Member, LATER), "{case}");
+            continue;
+        }
+        // A set that is not whole leaves the host that the device was before the group state came: it
+        // shows and sends what that host does, and has what is left of the set deleted.
+        let mut host = given_back(host_memory, &hosting);
+        host.core.start_session(START).unwrap();
+        assert_eq!(sent, until_quiet(&mut host, &mut hosting), "{case}");
+        assert_eq!(state, host.core.state(), "{case}");
+        assert_eq!((state.role, state.group_state_number), (Role::Host, EARLIER), "{case}");
+        assert_eq!(tells_the_group(&node), tells_the_group(&host), "{case}");
+        assert_eq!(but_seed(&stored), but_seed(&hosting), "{case}");
+        let lines = &node.core.areas;
+        let erased = lines.host_line.iter().chain(&*lines.next_host_line).all(|byte| *byte == 0);
+        assert!(erased || !written[HOST_LINE_OF_GENERATION], "{case}: the line left is erased");
+        // It takes the group state when that comes again, as that host does.
+        for (device, stored) in [(&mut node, &mut stored), (&mut host, &mut hosting)] {
+            host_takes(device, &hosted, &later);
+            until_quiet(device, stored);
+            let state = device.core.state();
+            assert_eq!((state.role, state.group_state_number), (Role::Member, LATER), "{case}");
+        }
+        assert_eq!(stored.keys().collect::<Vec<_>>(), hosting.keys().collect::<Vec<_>>(), "{case}");
+    }
+}
+
+#[test]
+fn a_host_that_has_told_no_one_tells_the_group_beside_what_is_left_of_a_set_that_is_not_whole() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, former_config());
+    let mut groups = epochs(&nodes, 1);
+    let later = with_new_host(groups.pop().unwrap());
+    let hosted = groups.pop().unwrap();
+    // It went on from a host without a group state: it has the proof of the next owner key, and its group
+    // state certificate was not written before the group state of the other host came.
+    let mut initial = records_of_host(&hosted);
+    initial.insert((RecordKind::NextOwnerKeyProof.value(), ONLY_INDEX), hosted.next_owner_key_proof_record());
+    for written in every_part_of(GENERATION.len()).into_iter().filter(|written| written.contains(&false)) {
+        let mut stores = left_of_a_later_state(&initial, [&hosted, &later], &written, WriteLost::PowerLost);
+        let mut memories = [(); 2].map(|()| Memory::new(&former_config(), RANDOMNESS_BYTE));
+        let mut shown = Vec::new();
+        for (memory, stored) in memories.iter_mut().zip(&mut stores) {
+            assert!(stored.remove(&(RecordKind::GroupStateCertificate.value(), ONLY_INDEX)).is_some());
+            let mut device = given_back(memory, stored);
+            assert_eq!(device.core.start_session(START), Ok(()), "{written:?}");
+            assert_eq!(tells_the_group(&device), Some(true), "{written:?}");
+            shown.push((until_quiet(&mut device, stored), device.core.state(), but_seed(stored)));
+        }
+        assert_eq!(shown[0], shown[1], "{written:?}");
+    }
 }
 
 #[test]

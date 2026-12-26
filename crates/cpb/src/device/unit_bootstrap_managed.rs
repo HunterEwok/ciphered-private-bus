@@ -17,7 +17,7 @@
 use super::bootstrap_codes::CodeCloseReason;
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_BOOTSTRAPPED, EVENT_KIND_HOST_LOST, Event};
-use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::names::{KeyLocation, RecordKind, Role, Rule, StoreOperation};
 use super::short_code_records::MAX_SHORT_CODE_DIGITS;
 use super::unit_bootstrap_support::{
     HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, closed_codes, deliver_all, issue, issue_own, sent, start,
@@ -25,7 +25,7 @@ use super::unit_bootstrap_support::{
 use super::unit_manage_support::*;
 use super::unit_pipes_support::{Node, memories};
 use super::unit_session_support::START;
-use super::unit_support::{Memory, config_with, first_suite};
+use super::unit_support::{Memory, config_with, first_suite, poll_record};
 use super::unit_take_copy::{copy_of, give_copy};
 use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::status::Status;
@@ -721,6 +721,7 @@ fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     let before = held(&nodes[NEW].core, &storages[NEW]);
     let take = |node: &mut Node<'_>| give_copy(&mut node.core, &copy, keys.public(1), COPY_PART).unwrap();
     let reached = lose_power_at_every_record(&configuration, &keys, &storages[NEW], &take);
+    write_every_part_of_every_set(&configuration, &keys, &storages[NEW], &take, &reached);
     let last = reached.last().unwrap().clone();
     assert!(reached.iter().all(|held| [&before, &last].contains(&held)), "{reached:?}");
     assert_eq!(last.0, Role::NewDevice);
@@ -729,6 +730,7 @@ fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
     storages[NEW].store_all(&mut nodes[NEW]);
     let reached = lose_power_at_every_record(&configuration, &keys, &storages[NEW], &|node| update(node, &keys, 0));
+    write_every_part_of_every_set(&configuration, &keys, &storages[NEW], &|node| update(node, &keys, 0), &reached);
     let last = reached.last().unwrap().clone();
     let with_copy = held(&nodes[NEW].core, &storages[NEW]);
     assert!(reached.iter().all(|held| [&with_copy, &last].contains(&held)), "{reached:?}");
@@ -993,4 +995,58 @@ fn a_device_admitted_whose_first_line_packet_is_lost_goes_on_with_the_group() {
             .filter_map(|entry| entry.peer.as_ref())
             .all(|peer| peer.unnamed_from.is_none())
     );
+}
+
+/// Writes every record of the host of `nodes` but the deletions of its admission requests, which the
+/// application cannot do; how many of them there were.
+fn store_without_deletions(nodes: &mut [Node<'_>], storages: &mut [Storage]) -> usize {
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    let mut failed = 0_usize;
+    while let Some(polled) = poll_record(&mut host.core) {
+        if (polled.kind, polled.operation) == (RecordKind::AdmissionRequest, StoreOperation::Delete) {
+            host.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+            failed = failed.checked_add(1).unwrap();
+        } else {
+            storage.confirm(&mut host.core, polled);
+        }
+        host.take_events();
+    }
+    failed
+}
+
+#[test]
+fn a_request_of_a_device_admitted_whose_record_stayed_is_deleted_at_the_next_start_and_not_given() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES);
+    let mut again = Memory::new(&config(), 0);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    bootstrap(&mut nodes, &mut storages, OTHER);
+    // The group owner admits the first device; the record of its request cannot be deleted.
+    let number = request_number(&nodes, NEW);
+    let host = &mut nodes[HOST];
+    host.core.draft_begin().unwrap();
+    host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    host.core.approve_draft(START).unwrap();
+    assert_eq!(keys.answer(&mut host.core).len(), 1);
+    assert_eq!(store_without_deletions(&mut nodes, &mut storages), 1);
+    let requests =
+        |storage: &Storage| storage.kept().iter().filter(|(kind, _)| *kind == RecordKind::AdmissionRequest).count();
+    assert_eq!(requests(&storages[HOST]), PAIR);
+    let other = nodes[OTHER].device();
+    let held = |host: &Node<'_>| {
+        let positions = 0..TEST_REQUESTS;
+        positions.filter_map(|position| host.core.admission_request(position).ok().map(|held| held.device)).collect()
+    };
+    let given: Vec<_> = held(&nodes[HOST]);
+    assert_eq!(given, [other]);
+    // After a restart the host has both records, and a certificate of the group state that names the device.
+    assert!(storages[HOST].has(RecordKind::GroupStateCertificate));
+    nodes[HOST] = storages[HOST].start(&mut again, config());
+    let given: Vec<_> = held(&nodes[HOST]);
+    assert_eq!(given, [other], "the request of a group member is not given");
+    storages[HOST].store_all(&mut nodes[HOST]);
+    assert_eq!(requests(&storages[HOST]), 1, "its record is deleted");
+    let given: Vec<_> = held(&nodes[HOST]);
+    assert_eq!(given, [other]);
 }

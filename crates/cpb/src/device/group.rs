@@ -30,6 +30,14 @@
 //! group state only once that one is confirmed; a restart in between finds the earlier three whole
 //! and takes them. Of two whole sets the core takes the one with the higher `generation`.
 //!
+//! A set is whole when its three records carry one `generation` and both lines lead to the root of its
+//! group state, the host's at the index that the group state names. The application may write any part
+//! of the three and lose the rest, and a group state taken after one that was not all written goes under
+//! the same index with the same `generation`: what is left of the two is no whole set. A host keeps its
+//! full group state and may have no set of a group member at all: when the records of a group member
+//! given back to it hold no whole set, it starts as the host of that full group state, as before the
+//! group state of another host came, and has those records deleted.
+//!
 //! The forms this library writes, after the record header and the cipher suite:
 //!
 //! - `CPB_RECORD_GROUP_STATE`: `uint32 generation`, `uint8 has_group_name` (0 or 1), the

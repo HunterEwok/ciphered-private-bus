@@ -28,6 +28,10 @@ exclude = [
   # media.defense.gov answers automated clients, the runners of GitHub included, with 403
   # Forbidden; the address of the CNSA 2.0 document it serves was checked by hand.
   'media\.defense\.gov/',
+  # The archive of ProVerif that the job keys-proverif downloads. That job fails when the archive
+  # is not served and compares its SHA-256 with the one written beside the address, so the address
+  # is checked where it is used, and this check does not fail whenever that server is slow.
+  'bblanche\.gitlabpages\.inria\.fr/proverif/proverif[0-9.]+\.tar\.gz$',
 ]
 exclude_path = [
   # The model documents in models/ are kept unchanged while the models are being verified; they

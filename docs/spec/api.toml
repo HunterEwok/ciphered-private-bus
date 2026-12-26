@@ -327,7 +327,7 @@ group = "common"
 description = "A part of the interface a build of the library may leave out; cpb_build_features returns the parts present as a set of these bits."
 values = [
   { name = "CPB_BUILD_FEATURE_HOST", value = 1, description = "The core can host a group, and the group owner can manage the group on it: the functions and records of the host." },
-  { name = "CPB_BUILD_FEATURE_KEY_IN_LIBRARY", value = 4, description = "The core can hold the private key of the device itself (CPB_KEY_IN_LIBRARY), and the library has cpb_make_owner_key_pair and cpb_sign_with_owner_key; without it the device key is external." },
+  { name = "CPB_BUILD_FEATURE_KEY_IN_LIBRARY", value = 4, description = "The core can hold the private key of the device itself (CPB_KEY_IN_LIBRARY), and the library has cpb_make_owner_key_pair, cpb_make_owner_key_pair_from_seed and cpb_sign_with_owner_key; without it the device key is external." },
 ]
 
 [[enum]]
@@ -478,6 +478,16 @@ values = [
   { name = "CPB_ROLE_HOST", value = 3, description = "The host of the group: the group owner approved on it the group state it holds. An owner key update that was not made on it, or a HostLine whose group state names another host, ends the role at once (CPB_EVENT_HOST_LOST)." },
   { name = "CPB_ROLE_HOST_AFTER_CLOSURE", value = 5, description = "The host that took the group closure: it only brings group members that fell behind to the epoch of the group closure (goal 10, format 6.6)." },
   { name = "CPB_ROLE_STOPPED", value = 4, description = "Takes no further step in this group (goals 8 and 10)." },
+]
+
+[[enum]]
+name = "cpb_group_state_source"
+group = "core"
+description = "Which group state cpb_core_get_group_state and cpb_core_get_group_state_line read."
+values = [
+  { name = "CPB_GROUP_STATE_SOURCE_HOSTED", value = 1, description = "The group state that the host holds." },
+  { name = "CPB_GROUP_STATE_SOURCE_COPY", value = 2, description = "The group state of the group copy that this device took to become the host, until it is the host (cpb_core_take_group_copy). Its epoch may be earlier than the latest one of the copy, which cpb_core_get_state gives." },
+  { name = "CPB_GROUP_STATE_SOURCE_DRAFT", value = 3, description = "The draft, until the group owner has approved it (cpb_core_draft_begin)." },
 ]
 
 [[enum]]
@@ -659,6 +669,7 @@ fields = [
   { name = "owner_signature", type = "uint32_t", description = "Nso." },
   { name = "hash", type = "uint32_t", description = "Nh." },
   { name = "short_code_digits", type = "uint32_t", description = "Decimal digits of a short bootstrapping code: 8, or 11 in suite 0x0005; 0 where the suite defines none (format 8.6)." },
+  { name = "owner_key_seed", type = "uint32_t", description = "The seed of an owner key pair (cpb_make_owner_key_pair_from_seed)." },
 ]
 
 [[struct]]
@@ -968,6 +979,30 @@ fields = [
 ]
 
 [[struct]]
+name = "cpb_group_state"
+group = "core"
+description = "A group state that the core holds with all its lines, or the draft (format 6.1, 6.4). cpb_core_get_group_state_line gives each line."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_group_state), set by the caller." },
+  { name = "epoch", type = "uint16_t", description = "Its epoch; for the draft, the epoch the core holds." },
+  { name = "group_state_number", type = "uint32_t", description = "Its number; 0 for the draft, which has none yet." },
+  { name = "application_data_hash", type = "cpb_application_data_hash", description = "Its application data hash (format 5)." },
+  { name = "group_name", type = "cpb_bytes", description = "The display name of the group; empty in a draft that has none yet." },
+  { name = "line_count", type = "uint16_t", description = "The number of its lines, one for each group member." },
+]
+
+[[struct]]
+name = "cpb_group_state_line"
+group = "core"
+description = "One line of a group state that the core holds with all its lines, or of the draft (format 6.2, 6.3)."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_group_state_line), set by the caller." },
+  { name = "device", type = "cpb_key_reference", description = "The key reference of the device." },
+  { name = "display_name", type = "cpb_bytes", description = "Its display name." },
+  { name = "is_host", type = "bool", description = "It is the host of this group state; in the draft, this device." },
+]
+
+[[struct]]
 name = "cpb_signature_request"
 group = "core"
 description = "A signature the core needs from a key it does not hold: a key of the group owner, or the device key held outside the library (CPB_KEY_EXTERNAL). The application answers it with cpb_core_supply_signature or cpb_core_cancel_signature_request, at any later time; the core goes on with everything else meanwhile."
@@ -1063,6 +1098,24 @@ parameters = [
 ]
 
 [[function]]
+name = "cpb_make_owner_key_pair_from_seed"
+group = "common"
+thread_safe = true
+returns = "cpb_status"
+description = "Makes the owner key pair that a seed determines (api.md 8.1), for a group owner who keeps the seed in place of the private key. The same seed gives the same key pair in every version and every build of the library. The library keeps neither the seed nor a key and wipes its working memory before it returns; the form of the keys and a buffer that is too small are as for cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher suite sets, or one that is outside the range of its private keys: the application takes another seed."
+parameters = [
+  { name = "cipher_suite", type = "cpb_cipher_suite", description = "The cipher suite of the group." },
+  { name = "seed", type = "const uint8_t *", description = "The seed: bytes from a random source suited for keys, as secret as the private key." },
+  { name = "seed_length", type = "size_t", description = "Its length, owner_key_seed of cpb_get_suite_lengths." },
+  { name = "private_key", type = "uint8_t *", description = "Receives the private key." },
+  { name = "private_key_capacity", type = "size_t", description = "The size of the buffer." },
+  { name = "private_key_length", type = "size_t *", description = "Receives the length of the private key." },
+  { name = "public_key", type = "uint8_t *", description = "Receives the public key, Nko bytes." },
+  { name = "public_key_capacity", type = "size_t", description = "The size of the buffer; owner_public_key of cpb_get_suite_lengths is enough." },
+  { name = "public_key_length", type = "size_t *", description = "Receives the length of the public key." },
+]
+
+[[function]]
 name = "cpb_sign_with_owner_key"
 group = "common"
 thread_safe = true
@@ -1070,7 +1123,7 @@ returns = "cpb_status"
 description = "Signs the content of a signature request with a private key of the group owner that the application gives as bytes. The key is in the memory of the library only during the call, and the library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY."
 parameters = [
   { name = "cipher_suite", type = "cpb_cipher_suite", description = "The cipher_suite of the request." },
-  { name = "private_key", type = "const uint8_t *", description = "The private key, as cpb_make_owner_key_pair gave it." },
+  { name = "private_key", type = "const uint8_t *", description = "The private key, as cpb_make_owner_key_pair or cpb_make_owner_key_pair_from_seed gave it." },
   { name = "private_key_length", type = "size_t", description = "Its length." },
   { name = "random_bytes", type = "const uint8_t *", description = "Bytes from a random source suited for keys, used once, for the random value of a signature." },
   { name = "random_length", type = "size_t", description = "Their number, at least CPB_MIN_ENTROPY_LENGTH." },
@@ -1673,6 +1726,29 @@ description = "Removes the line of a device, with every permission to it and fro
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "device", type = "const cpb_key_reference *", description = "The device." },
+]
+
+[[function]]
+name = "cpb_core_get_group_state"
+group = "core"
+returns = "cpb_status"
+description = "Gives the epoch, the number, the application data hash, the display name and the number of lines of the group state the application chooses, and changes nothing. CPB_STATUS_WRONG_STATE if the core does not hold that group state, as a group member does not, which holds only its own line and the line of the host (format 6.4)."
+parameters = [
+  { name = "core", type = "const cpb_core *", description = "The core." },
+  { name = "source", type = "cpb_group_state_source", description = "Which group state." },
+  { name = "group_state", type = "cpb_group_state *", description = "Receives the group state." },
+]
+
+[[function]]
+name = "cpb_core_get_group_state_line"
+group = "core"
+returns = "cpb_status"
+description = "Gives one line of the group state the application chooses, by its line index, or CPB_STATUS_EMPTY past the last, and changes nothing. CPB_STATUS_WRONG_STATE as for cpb_core_get_group_state."
+parameters = [
+  { name = "core", type = "const cpb_core *", description = "The core." },
+  { name = "source", type = "cpb_group_state_source", description = "Which group state." },
+  { name = "line_index", type = "uint16_t", description = "The line index, from 0 to line_count - 1 of cpb_group_state." },
+  { name = "line", type = "cpb_group_state_line *", description = "Receives the line." },
 ]
 
 [[function]]

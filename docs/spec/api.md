@@ -218,8 +218,8 @@ different threads, as long as they use distinct context structures and buffers" 
 
 Every function states in the header which of the two it is. The functions that take no object
 (`cpb_api_version`, `cpb_build_features`, `cpb_get_suite_lengths`, `cpb_status_class`,
-`cpb_status_text`, `cpb_describe_log_record`, `cpb_make_owner_key_pair`, `cpb_sign_with_owner_key`)
-are thread-safe.
+`cpb_status_text`, `cpb_describe_log_record`, `cpb_make_owner_key_pair`,
+`cpb_make_owner_key_pair_from_seed`, `cpb_sign_with_owner_key`) are thread-safe.
 
 The usual ways to own a core are a single-threaded event loop (`poll`, `epoll`, `kqueue`, a loop of
 a user interface framework, the main loop of firmware), an actor or a single-threaded dispatcher
@@ -417,7 +417,7 @@ test that gives the same times gets the same outputs.
 | Short bootstrapping code | `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`, `cpb_core_close_short_code_window`, `cpb_core_enter_short_code` (Section 7.3) |
 | End | `cpb_core_wipe` (Section 3.4) |
 | Group owner | `cpb_core_create_group`, `cpb_core_take_group_copy`, the functions of the draft, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` (Section 8) |
-| Reading | `cpb_core_get_state`, `cpb_core_get_peer`, `cpb_core_get_peer_address` (Section 5.3), `cpb_core_get_device_key`, `cpb_core_get_admission_request` (Section 8.3) |
+| Reading | `cpb_core_get_state`, `cpb_core_get_peer`, `cpb_core_get_peer_address` (Section 5.3), `cpb_core_get_device_key`, `cpb_core_get_admission_request`, `cpb_core_get_group_state`, `cpb_core_get_group_state_line` (Section 8.3) |
 
 A command that the group state does not permit gives `CPB_STATUS_NOT_PERMITTED`; one that the device
 may not make before it holds the group state certificate in this session, or on the host before it
@@ -790,10 +790,11 @@ return `CPB_STATUS_NOT_BUILT`, and on a core that is not the host those that nee
 | Create the group on this device | `cpb_core_create_group` | recovery key: the recovery key proof of epoch 0 |
 | Take a group copy on a device that is to become the host | `cpb_core_take_group_copy` | none |
 | See and refuse new devices | `cpb_core_get_admission_request`, `cpb_core_drop_admission_request` | none |
+| See a group state and its lines | `cpb_core_get_group_state`, `cpb_core_get_group_state_line` | none |
 | Change the group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_find_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft` | confirming key, in the first approval of an epoch: the owner key confirmation; owner key: the group state |
 | Change the owner key | `cpb_core_update_owner_key` | recovery key: the owner key update; new recovery key: its recovery key proof |
 | Close the group, or prepare the group closure | `cpb_core_sign_group_closure` | recovery key: the group closure |
-| Make and use an owner key kept as bytes | `cpb_make_owner_key_pair`, `cpb_sign_with_owner_key` | none |
+| Make and use an owner key kept as bytes | `cpb_make_owner_key_pair`, `cpb_make_owner_key_pair_from_seed`, `cpb_sign_with_owner_key` | none |
 
 ### 8.1. Owner Keys and Owner Signatures
 
@@ -810,9 +811,26 @@ key does not fit is discarded with `CPB_STATUS_DISCARDED`, as one that fails any
 
 For a group owner who keeps the keys as bytes, `cpb_make_owner_key_pair` makes a key pair of a
 cipher suite, for an owner key, a recovery key or the confirming key of epoch 0, and
-`cpb_sign_with_owner_key` signs the content of a request with any of them. Neither takes a core. The
-private key is in the memory of the library only during the call, and each call wipes its working
-memory before it returns; the application wipes its own copy.
+`cpb_sign_with_owner_key` signs the content of a request with any of them. Neither of them, nor
+`cpb_make_owner_key_pair_from_seed`, takes a core. The private key is in the memory of the library
+only during the call, and each call wipes its working memory before it returns; the application
+wipes its own copy.
+
+A group owner may keep a short seed in place of the private key, for example on paper.
+`cpb_make_owner_key_pair_from_seed` makes the key pair from it: the same seed gives the same key
+pair in every version and every build of the library. The seed is as secret as the private key. Its
+length depends on the cipher suite and is `owner_key_seed` of `cpb_get_suite_lengths`:
+
+| Suites | Owner signature | Seed | Bytes |
+| --- | --- | --- | --- |
+| 0x0001 | ECDSA over P-256 | the private key d, in [1, n - 1] ([FIPS186-5], Appendix A.2.2) | 32 |
+| 0x0002 | SLH-DSA-SHA2-192s | SK.seed, SK.prf and PK.seed concatenated, the input of `slh_keygen_internal` ([FIPS205], Section 9.1, Algorithm 18) | 3 x 24 = 72 |
+| 0x0003, 0x0004 | ML-DSA-87 | the seed xi, the input of `ML-DSA.KeyGen_internal` ([FIPS204], Section 6.1, Algorithm 6) | 32 |
+| 0x0005 | GOST R 34.10-2012 with a 512-bit key | the signature key d, 0 < d < q ([RFC7091], Section 5.2) | 64 |
+| 0x0006 | SM2 | the private key d, in [1, n - 2] ([SM2], Section 6.1) | 32 |
+
+An integer d has its most significant byte first. One outside its range gives
+`CPB_STATUS_INVALID_ARGUMENT`, and the application takes another seed.
 
 A cancelled request undoes the call that made it: a draft stays as it was before its approval, and
 the group and its owner key do not change.
@@ -844,6 +862,14 @@ lines at once; the core writes each set of line numbers in the shortest of its f
 draft is this device, so its line cannot be removed, and a draft takes no more lines than the limits
 of the core allow: one more gives `CPB_STATUS_CAPACITY`. A draft is only in the memory of the core:
 a restart loses it.
+
+`cpb_core_get_group_state` and `cpb_core_get_group_state_line` show a group state with all its lines
+and change nothing. The application chooses which one: the group state that the host holds, that of
+the group copy the device took (Section 8.5), or the draft. The first function gives its epoch,
+number, application data hash, display name and number of lines; the second gives, by line index,
+the key reference of a device, its display name and whether it is the host. A core that does not
+hold the group state chosen gives `CPB_STATUS_WRONG_STATE`; so does every group member that took no
+copy, since it holds only its own line and that of the host.
 
 A draft also begins with the application data hash of that group state, and
 `cpb_core_draft_set_application_data_hash` gives it another. The core neither computes nor checks
@@ -903,13 +929,15 @@ device is a group member, a bootstrapped device or a new device:
 
 1. The application gives it the copy it saved last with `cpb_core_take_group_copy`, in parts as any
    long message, together with the public recovery key that the group owner holds. The key shows
-   that the copy belongs to the group of that owner.
+   that the copy belongs to the group of that owner. The application can then show the group owner
+   the group state of the copy and its lines, before any signature (`CPB_GROUP_STATE_SOURCE_COPY`,
+   Section 8.3).
 2. The group owner updates the owner key on the device with `cpb_core_update_owner_key` (Section
    8.4). Until then `cpb_core_draft_begin` and `cpb_core_approve_draft` give
    `CPB_STATUS_WRONG_STATE`.
-3. The group owner begins a draft, looks through its lines, adds this device if it has no line, may
-   remove the former host, and approves the draft with a new owner key (Section 8.3). The device is
-   then the host.
+3. The group owner begins a draft, looks through its lines (`cpb_core_get_group_state_line`), adds
+   this device if it has no line, may remove the former host, and approves the draft with a new
+   owner key (Section 8.3). The device is then the host.
 
 The role of a new device is `CPB_ROLE_HOST_WITHOUT_GROUP_STATE` from the copy on. A group member and
 a bootstrapped device keep their role, and the copy beside it in their records, until the owner key
@@ -1107,13 +1135,24 @@ of the interface is named by a row. Appendix A.7 gives the number of rows.
 
 ### 14.1. Normative References
 
+- [FIPS186-5] National Institute of Standards and Technology, "Digital Signature Standard (DSS)",
+  FIPS 186-5, DOI 10.6028/NIST.FIPS.186-5, February 2023.
+- [FIPS204] National Institute of Standards and Technology, "Module-Lattice-Based Digital Signature
+  Standard", FIPS 204, DOI 10.6028/NIST.FIPS.204, August 2024.
+- [FIPS205] National Institute of Standards and Technology, "Stateless Hash-Based Digital Signature
+  Standard", FIPS 205, DOI 10.6028/NIST.FIPS.205, August 2024.
 - [FORMAT] "Ciphered Private Bus: Message Format", [format.md](format.md).
 - [GLOSSARY] "Ciphered Private Bus: Glossary", [glossary.md](glossary.md).
 - [GOALS] "Ciphered Private Bus: Goals", [goals.md](goals.md).
 - [RFC2119] Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14,
   RFC 2119, DOI 10.17487/RFC2119, March 1997.
+- [RFC7091] Dolmatov, V., Ed. and A. Degtyarev, "GOST R 34.10-2012: Digital Signature Algorithm",
+  RFC 7091, DOI 10.17487/RFC7091, December 2013.
 - [RFC8174] Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14,
   RFC 8174, DOI 10.17487/RFC8174, May 2017.
+- [SM2] State Cryptography Administration of China, "Public Key Cryptographic Algorithm SM2 Based on
+  Elliptic Curves, Part 1: General", December 2010,
+  <https://www.oscca.gov.cn/sca/xxgk/2010-12/17/1002386/files/b791a9f908bb4803875ab6aeeb7b4e03.pdf>.
 - [SP800-90A] Barker, E. and J. Kelsey, "Recommendation for Random Number Generation Using
   Deterministic Random Bit Generators", NIST Special Publication 800-90A Revision 1,
   DOI 10.6028/NIST.SP.800-90Ar1, June 2015.
@@ -1161,6 +1200,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_status_text` | Common definitions | any | A short polite message for a status, as static English text, for people. |
 | `cpb_describe_log_record` | Common definitions | any | Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code. |
 | `cpb_make_owner_key_pair` | Common definitions | any | Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key as bytes: an owner key, a recovery key or the confirming key of epoch 0. The library keeps neither key and wipes its working memory before it returns. The private key is in the form of the library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |
+| `cpb_make_owner_key_pair_from_seed` | Common definitions | any | Makes the owner key pair that a seed determines (api.md 8.1), for a group owner who keeps the seed in place of the private key. The same seed gives the same key pair in every version and every build of the library. The library keeps neither the seed nor a key and wipes its working memory before it returns; the form of the keys and a buffer that is too small are as for cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher suite sets, or one that is outside the range of its private keys: the application takes another seed. |
 | `cpb_sign_with_owner_key` | Common definitions | any | Signs the content of a signature request with a private key of the group owner that the application gives as bytes. The key is in the memory of the library only during the call, and the library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |
 | `cpb_core_memory_size` | The CPB logical device | one | Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. |
 | `cpb_core_init` | The CPB logical device | one | Makes a core in the given memory. The core holds nothing of a group yet; the application loads its records and starts a session. |
@@ -1213,6 +1253,8 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_draft_begin` | The CPB logical device | one | Host: begins a draft of the next group state from the one the core hosts, or, on a host without a group state, from the one of the group copy it took: the same lines, permissions, display names, session lifetime and application data hash. The host of the draft is this device (format 11.3). A draft begun before is dropped. On a device that created the group the draft begins empty: the application adds this device and sets the maximum session lifetime and the display name of the group; the application data hash is Nh zero bytes until it sets one. CPB_STATUS_WRONG_STATE while something the group owner approved is not yet taken, and after a group copy until the owner key is updated (format 11.6). |
 | `cpb_core_draft_add_member` | The CPB logical device | one | Adds a line for a device, with its display name, after the last line: a new device whose admission request the core holds, or, on a host without a group state, this device itself. Devices added one after another stand in adjacent lines, so a role is a range of lines. CPB_STATUS_INVALID_ARGUMENT if the core holds no such request or the draft has a line for the device; CPB_STATUS_CAPACITY if the draft has as many lines as the limits of the core allow, since this device hosts it. |
 | `cpb_core_draft_remove_member` | The CPB logical device | one | Removes the line of a device, with every permission to it and from it. The lines after it move up by one. CPB_STATUS_INVALID_ARGUMENT for this device itself, which is the host of the draft. |
+| `cpb_core_get_group_state` | The CPB logical device | one | Gives the epoch, the number, the application data hash, the display name and the number of lines of the group state the application chooses, and changes nothing. CPB_STATUS_WRONG_STATE if the core does not hold that group state, as a group member does not, which holds only its own line and the line of the host (format 6.4). |
+| `cpb_core_get_group_state_line` | The CPB logical device | one | Gives one line of the group state the application chooses, by its line index, or CPB_STATUS_EMPTY past the last, and changes nothing. CPB_STATUS_WRONG_STATE as for cpb_core_get_group_state. |
 | `cpb_core_draft_find_member` | The CPB logical device | one | Gives the line index of a device in the draft. |
 | `cpb_core_draft_set_permissions` | The CPB logical device | one | Allows or forbids one sender to send transfers to a range of receivers, given by the first line and the number of lines (goal 7). The format writes each set in its shortest form. |
 | `cpb_core_draft_set_session_lifetime` | The CPB logical device | one | Sets the maximum session lifetime of the group (goal 8). |
@@ -1409,6 +1451,6 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `[[packet_route]]` | 8 | rows of the table of format 9.4 |
 | `[[goal]]` | 37 | sentences of goals.md |
 | `[[format_rule]]` | 17 | rules of format.md |
-| `[[interface_rule]]` | 15 | rules of the C interface, api.md |
+| `[[interface_rule]]` | 17 | rules of the C interface, api.md |
 
 <!-- END REFERENCE -->

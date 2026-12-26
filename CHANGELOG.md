@@ -225,6 +225,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.
+- C interface: `cpb_core_get_group_state` and `cpb_core_get_group_state_line` read a whole group state, that of
+  the host, of a group copy taken or of the draft; `cpb_make_owner_key_pair_from_seed` makes an owner key pair
+  from a seed the group owner keeps, whose length `cpb_get_suite_lengths` gives.
 - Contribution policy: code from outside is not accepted; the repository is written by its
   maintainer alone. Issues and private security reports stay open.
 - The repository hygiene check now also scans dot-files and directories (previously

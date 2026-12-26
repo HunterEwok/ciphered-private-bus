@@ -443,8 +443,8 @@ typedef enum cpb_build_feature {
     CPB_BUILD_FEATURE_HOST = 1,
     /**
      * The core can hold the private key of the device itself (CPB_KEY_IN_LIBRARY), and the library
-     * has cpb_make_owner_key_pair and cpb_sign_with_owner_key; without it the device key is
-     * external.
+     * has cpb_make_owner_key_pair, cpb_make_owner_key_pair_from_seed and cpb_sign_with_owner_key;
+     * without it the device key is external.
      */
     CPB_BUILD_FEATURE_KEY_IN_LIBRARY = 4,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -923,6 +923,28 @@ typedef enum cpb_role {
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_ROLE_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_role;
+
+/**
+ * Which group state cpb_core_get_group_state and cpb_core_get_group_state_line read.
+ */
+typedef enum cpb_group_state_source {
+    /**
+     * The group state that the host holds.
+     */
+    CPB_GROUP_STATE_SOURCE_HOSTED = 1,
+    /**
+     * The group state of the group copy that this device took to become the host, until it is the
+     * host (cpb_core_take_group_copy). Its epoch may be earlier than the latest one of the copy,
+     * which cpb_core_get_state gives.
+     */
+    CPB_GROUP_STATE_SOURCE_COPY = 2,
+    /**
+     * The draft, until the group owner has approved it (cpb_core_draft_begin).
+     */
+    CPB_GROUP_STATE_SOURCE_DRAFT = 3,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_GROUP_STATE_SOURCE_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_group_state_source;
 
 /**
  * Why a core takes no further step in its group.
@@ -1453,6 +1475,10 @@ typedef struct cpb_suite_lengths {
      * defines none (format 8.6).
      */
     uint32_t short_code_digits;
+    /**
+     * The seed of an owner key pair (cpb_make_owner_key_pair_from_seed).
+     */
+    uint32_t owner_key_seed;
 } cpb_suite_lengths;
 
 /**
@@ -2186,6 +2212,60 @@ typedef struct cpb_admission_request {
 } cpb_admission_request;
 
 /**
+ * A group state that the core holds with all its lines, or the draft (format 6.1, 6.4).
+ * cpb_core_get_group_state_line gives each line.
+ */
+typedef struct cpb_group_state {
+    /**
+     * sizeof(cpb_group_state), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * Its epoch; for the draft, the epoch the core holds.
+     */
+    uint16_t epoch;
+    /**
+     * Its number; 0 for the draft, which has none yet.
+     */
+    uint32_t group_state_number;
+    /**
+     * Its application data hash (format 5).
+     */
+    cpb_application_data_hash application_data_hash;
+    /**
+     * The display name of the group; empty in a draft that has none yet.
+     */
+    cpb_bytes group_name;
+    /**
+     * The number of its lines, one for each group member.
+     */
+    uint16_t line_count;
+} cpb_group_state;
+
+/**
+ * One line of a group state that the core holds with all its lines, or of the draft (format 6.2,
+ * 6.3).
+ */
+typedef struct cpb_group_state_line {
+    /**
+     * sizeof(cpb_group_state_line), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * The key reference of the device.
+     */
+    cpb_key_reference device;
+    /**
+     * Its display name.
+     */
+    cpb_bytes display_name;
+    /**
+     * It is the host of this group state; in the draft, this device.
+     */
+    bool is_host;
+} cpb_group_state_line;
+
+/**
  * A signature the core needs from a key it does not hold: a key of the group owner, or the device
  * key held outside the library (CPB_KEY_EXTERNAL). The application answers it with
  * cpb_core_supply_signature or cpb_core_cancel_signature_request, at any later time; the core goes
@@ -2325,6 +2405,37 @@ cpb_status cpb_make_owner_key_pair(
     size_t *public_key_length);
 
 /**
+ * Makes the owner key pair that a seed determines (api.md 8.1), for a group owner who keeps the
+ * seed in place of the private key. The same seed gives the same key pair in every version and
+ * every build of the library. The library keeps neither the seed nor a key and wipes its working
+ * memory before it returns; the form of the keys and a buffer that is too small are as for
+ * cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher
+ * suite sets, or one that is outside the range of its private keys: the application takes another
+ * seed. Thread-safe: may be called from any thread at any time.
+ *
+ * @param cipher_suite The cipher suite of the group.
+ * @param seed The seed: bytes from a random source suited for keys, as secret as the private key.
+ * @param seed_length Its length, owner_key_seed of cpb_get_suite_lengths.
+ * @param private_key Receives the private key.
+ * @param private_key_capacity The size of the buffer.
+ * @param private_key_length Receives the length of the private key.
+ * @param public_key Receives the public key, Nko bytes.
+ * @param public_key_capacity The size of the buffer; owner_public_key of cpb_get_suite_lengths is
+ *     enough.
+ * @param public_key_length Receives the length of the public key.
+ */
+cpb_status cpb_make_owner_key_pair_from_seed(
+    cpb_cipher_suite cipher_suite,
+    const uint8_t *seed,
+    size_t seed_length,
+    uint8_t *private_key,
+    size_t private_key_capacity,
+    size_t *private_key_length,
+    uint8_t *public_key,
+    size_t public_key_capacity,
+    size_t *public_key_length);
+
+/**
  * Signs the content of a signature request with a private key of the group owner that the
  * application gives as bytes. The key is in the memory of the library only during the call, and the
  * library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of
@@ -2332,7 +2443,8 @@ cpb_status cpb_make_owner_key_pair(
  * CPB_STATUS_NEEDS_ENTROPY. Thread-safe: may be called from any thread at any time.
  *
  * @param cipher_suite The cipher_suite of the request.
- * @param private_key The private key, as cpb_make_owner_key_pair gave it.
+ * @param private_key The private key, as cpb_make_owner_key_pair or
+ *     cpb_make_owner_key_pair_from_seed gave it.
  * @param private_key_length Its length.
  * @param random_bytes Bytes from a random source suited for keys, used once, for the random value
  *     of a signature.
@@ -3155,6 +3267,38 @@ cpb_status cpb_core_draft_add_member(
  * @param device The device.
  */
 cpb_status cpb_core_draft_remove_member(cpb_core *core, const cpb_key_reference *device);
+
+/**
+ * Gives the epoch, the number, the application data hash, the display name and the number of lines
+ * of the group state the application chooses, and changes nothing. CPB_STATUS_WRONG_STATE if the
+ * core does not hold that group state, as a group member does not, which holds only its own line
+ * and the line of the host (format 6.4). Not thread-safe: call it for one object from one thread at
+ * a time.
+ *
+ * @param core The core.
+ * @param source Which group state.
+ * @param group_state Receives the group state.
+ */
+cpb_status cpb_core_get_group_state(
+    const cpb_core *core,
+    cpb_group_state_source source,
+    cpb_group_state *group_state);
+
+/**
+ * Gives one line of the group state the application chooses, by its line index, or CPB_STATUS_EMPTY
+ * past the last, and changes nothing. CPB_STATUS_WRONG_STATE as for cpb_core_get_group_state. Not
+ * thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param source Which group state.
+ * @param line_index The line index, from 0 to line_count - 1 of cpb_group_state.
+ * @param line Receives the line.
+ */
+cpb_status cpb_core_get_group_state_line(
+    const cpb_core *core,
+    cpb_group_state_source source,
+    uint16_t line_index,
+    cpb_group_state_line *line);
 
 /**
  * Gives the line index of a device in the draft. Not thread-safe: call it for one object from one

@@ -15,7 +15,7 @@
 ))]
 
 use super::Core;
-use super::names::{GroupStateSource, Role};
+use super::names::{GroupStateSource, Role, StopReason};
 use super::unit_group_support::{FIRST_DATA_HASH_BYTE, GROUP_NAME, TEST_EPOCH, TestGroup, test_data_hash};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
@@ -264,6 +264,20 @@ fn a_host_that_took_the_group_closure_shows_the_group_state_it_holds() {
     assert_eq!(shown(&host.core, GroupStateSource::Hosted), Ok(begun_with(&group)));
     assert_holds_none(&host.core, GroupStateSource::Copy);
     assert_holds_none(&host.core, GroupStateSource::Draft);
+}
+
+#[test]
+fn a_stopped_core_shows_no_group_state() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _, _) = started_devices(&mut memories, config);
+    let host = &mut nodes[HOST].core;
+    host.draft_begin().unwrap();
+    host.stop(StopReason::OwnKeyCopied).unwrap();
+    for source in GroupStateSource::ALL {
+        assert_eq!(host.whole_group_state(source).map(|_| ()), Err(Status::Stopped), "{source:?}");
+        assert_eq!(host.whole_group_state_line(source, 0).map(|_| ()), Err(Status::Stopped), "{source:?}");
+    }
 }
 
 #[test]

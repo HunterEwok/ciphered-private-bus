@@ -172,18 +172,34 @@ jobs:
       # Whether an error shows its cause on the screen follows the build too.
       - name: Test the example application in a release build
         run: cargo test -p cpb-tcp-example --release --locked
+      # The core builds and passes with no cipher suite switched on.
+      - name: Test the core without any suite
+        run: cargo test -p ciphered-private-bus --locked --no-default-features
+
+  suites:
+    name: one cipher suite alone (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["0x0001", "0x0002", "0x0003", "0x0004", "0x0005", "0x0006"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
       # No cipher suite may build or pass only because another suite is switched on. The owner
       # signature of suite 0x0002 is generic code, compiled with the core and not with its
       # dependencies, and takes seconds unoptimized; so the core is optimized here. Debug assertions
-      # and overflow checks stay on.
-      - name: Test the core without any suite and with each suite alone
+      # and overflow checks stay on. Each suite has its own job: the tests of suite 0x0002 take
+      # longer than those of all the others together.
+      - name: Test the core with this suite alone
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 2
-        run: |
-          cargo test -p ciphered-private-bus --locked --no-default-features
-          for feature in suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
-            cargo test -p ciphered-private-bus --locked --no-default-features --features "$feature"
-          done
+          SUITE: ${{ matrix.suite }}
+        run: cargo test -p ciphered-private-bus --locked --no-default-features --features "suite-$SUITE"
 
   c-link:
     name: link from C
@@ -299,7 +315,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test the workspace
         run: cargo test --workspace --locked
-      # As in the job "each build feature alone": the core is optimized, its assertions stay on.
+      # As in the jobs "one cipher suite alone": the core is optimized, its assertions stay on.
       - name: Test each cipher suite with ML-DSA alone
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 2

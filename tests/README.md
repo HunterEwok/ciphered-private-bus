@@ -92,7 +92,7 @@ Each file of `vectors/crypto/` holds, for one cipher suite, what the algorithms 
 in the places where the [message format](../docs/spec/format.md) uses them: `ExpandWithLabel` and the
 key schedule of each key exchange in both directions (Sections 10.1 and 10.2), every `RefHash` label
 (Section 10.4), the binder (Section 10.3), signatures over `SignatureContent` (Section 3.4), those
-of a recovery key proof with them (Section 6.9), `Encap` and `Decap` to the session key pairs
+of a recovery key proof and of an owner key confirmation with them (Sections 6.9 and 6.10), `Encap` and `Decap` to the session key pairs
 (Section 4.9), packets sealed at chosen sequence numbers (Section 9.2), and the exchange of the short
 bootstrapping code with the cases each side refuses (Section 8.6). Every input comes from SHAKE256 of
 a label, so the files are the same on every run, and `tools/make_crypto_vectors.py --check` fails if a
@@ -154,7 +154,7 @@ structure the suite defines and the cases whose bytes the suite changes.
 [interface](../docs/spec/api.md), Section 11.3, describes, each only through the header. Everything
 around them comes from one seed: the network, which delivers, delays, repeats, reorders, drops,
 changes or adds messages; the time; the random bytes of the platform; the key store outside the
-library, with the device keys and the owner keys; and the nonvolatile memory. A store request waits for its confirmation as long as a test
+library, with the device keys, the owner keys and the recovery keys; and the nonvolatile memory. A store request waits for its confirmation as long as a test
 wants, and the power can fail at any point between the two: the memory then gives back the old
 record or the new one, whole, as Section 5.2 of the interface says, and a write can also fail. Each
 call, output and fault goes into the history of the run, which a failed test prints with its seed;
@@ -175,8 +175,8 @@ sessions and exchanges packets; it can also be the host. A test then has it seal
 it holds, what an honest device does not send: a packet of a kind its key does not carry, a group
 state certificate under a number it already used, a group state update packet that is malformed, a
 packet under the keys of a session it has ended. Beside it stands the group owner, with the owner keys
-that no core holds ([interface](../docs/spec/api.md), Section 8.1): it signs what a core asks it to,
-and writes full group states, owner key updates, group closures, recovery key proofs and group
+and the recovery keys that no core holds ([interface](../docs/spec/api.md), Section 8.1): it signs what a core asks it to,
+and writes owner key confirmations, full group states, owner key updates, group closures, recovery key proofs and group
 copies that no honest host makes. The device key of a core that keeps its key outside is there too, so
 that a test signs what that device never signed.
 

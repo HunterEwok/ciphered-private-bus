@@ -112,7 +112,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "F-012"
 document = "format"
 section = "6.5"
-phrase = "In this version of the specification `new_owner_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take an owner key update that names another suite."
+phrase = "In this version of the specification `confirming_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take an owner key update that names another suite."
 party = "core"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite"]
 
@@ -640,7 +640,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_d
 [[receiver_check]]
 id = "R-016"
 section = "6.5"
-phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `new_owner_key.cipher_suite` are the suite of its group, `RefHash(\"CPB recovery key\", new_owner_key)` equals `G.recovery_key_hash`, and the signature verifies with `new_owner_key.owner_key`."
+phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `confirming_key.cipher_suite` are the suite of its group, `RefHash(\"CPB recovery key\", confirming_key)` equals `G.recovery_key_hash`, and the signature verifies with `confirming_key.public_key`."
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
@@ -706,13 +706,13 @@ tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed
 [[receiver_check]]
 id = "R-027"
 section = "7.4"
-phrase = "It reads `owner_key_updates` one link at a time (Section 13.3) and takes each link as Section 6.5 says, the first from the Group and owner key it holds, each later one from the Group and owner key the link before it reached."
+phrase = "It reads `owner_key_updates` one link at a time (Section 13.3) and takes each link as Section 6.5 says, the first from the Group it holds, each later one from the Group the link before it reached."
 tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message"]
 
 [[receiver_check]]
 id = "R-028"
 section = "7.4"
-phrase = "The owner signature of `group_state` verifies over the Group reached by the last link, or over the Group the receiver holds if the list is empty."
+phrase = "`group_state` verifies over the Group reached by the last link, or over the Group the receiver holds if the list is empty."
 tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
@@ -892,7 +892,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_upda
 [[receiver_check]]
 id = "R-058"
 section = "9.9"
-phrase = "The new device takes it only if the owner signature of `group_state` verifies over the Group of the bootstrap host announcement or of the short code host announcement (for a code issued by the host, the Group of the code, Section 8.3), `host_line_proof.line_index` equals `group_state.host`, `host_line.member_key` equals `device_key` of the bootstrap host announcement or the short code host announcement, and the proof leads to `group_state.root`."
+phrase = "The new device takes it only if `group_state` verifies (Section 6.1) over the Group of the bootstrap host announcement or of the short code host announcement (for a code issued by the host, the Group of the code, Section 8.3), `host_line_proof.line_index` equals `group_state.host`, `host_line.member_key` equals `device_key` of the bootstrap host announcement or the short code host announcement, and the proof leads to `group_state.root`."
 tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[receiver_check]]
@@ -941,7 +941,7 @@ tests = ["tests/conformance/tests/owner_key_and_closure.rs::the_host_that_makes_
 [[receiver_check]]
 id = "R-070"
 section = "6.9"
-phrase = "The verifier gets the public recovery key from the application and takes the proof only if `cipher_suite` is the suite of the group, `RefHash(\"CPB recovery key\", next)` over the RecoveryKey of that suite and key equals `group.recovery_key_hash`, and the signature verifies with that key."
+phrase = "The verifier gets the public recovery key from the application and takes the proof only if `cipher_suite` is the suite of the group, `RefHash(\"CPB recovery key\", recovery_key)` over the RecoveryKey of that suite and key equals `group.recovery_key_hash`, and the signature verifies with that key."
 tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
@@ -959,7 +959,7 @@ tests = ["tests/conformance/tests/new_group_states.rs::a_member_that_missed_a_gr
 [[receiver_check]]
 id = "R-073"
 section = "11.1"
-phrase = "The application gives the public recovery key each time one is needed, and the device takes it only if `RefHash(\"CPB recovery key\", next)` over the RecoveryKey equals `recovery_key_hash` of the Group it holds (Section 6.5)."
+phrase = "The application gives the public recovery key each time one is needed, and the device takes it only if `RefHash(\"CPB recovery key\", recovery_key)` over the RecoveryKey equals `recovery_key_hash` of the Group it holds (Section 6.5)."
 tests = ["tests/conformance/tests/owner_signatures.rs::another_recovery_key_than_the_group_names_is_refused"]
 
 [[receiver_check]]
@@ -995,7 +995,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 [[receiver_check]]
 id = "R-079"
 section = "11.5"
-phrase = "The owner signature of the GroupState in `full_group_state` verifies over its Group, and the lines and the display names agree with it (Sections 6.3 and 6.4)."
+phrase = "The GroupState in `full_group_state` verifies over its Group (Section 6.1), and the lines and the display names agree with it (Sections 6.3 and 6.4)."
 tests = ["tests/conformance/tests/application_data.rs::a_new_host_goes_on_with_the_hash_of_the_group_copy", "tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
@@ -1087,6 +1087,20 @@ id = "R-094"
 section = "7.5"
 phrase = "A group member that has no room for the session of one more device discards the announcement of a device whose session it does not hold."
 tests = ["tests/conformance/tests/peer_capacity.rs::a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_begins_one_new_session_not_two", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_forgets_the_sessions_without_a_line"]
+
+[[receiver_check]]
+id = "R-095"
+section = "7.4"
+phrase = "If the receiver has the owner key of that epoch, `group_state` has the same `owner_key` (Section 6.1)."
+tests = []
+awaits = "a group state of the epoch the device holds, right in itself, under a second owner key that the confirming key confirmed"
+
+[[receiver_check]]
+id = "R-096"
+section = "11.5"
+phrase = "Its `owner_key` may differ from that of the group state the device holds, which the copy does not replace."
+tests = []
+awaits = "a group copy of the epoch the device holds whose group state is under a second owner key that the confirming key confirmed"
 
 [[transition]]
 id = "T-001"

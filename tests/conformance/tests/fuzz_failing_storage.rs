@@ -587,6 +587,12 @@ fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Resul
         answers.1
     );
     record(&world, claim, &observed, found.is_empty())?;
+    if found.is_empty() {
+        steps.push((world.mark(), format!("{schedule}, at rest")));
+        if let Err(failure) = world.end() {
+            found.push(format!("{schedule}, at rest: {failure}"));
+        }
+    }
     if is_asked && !found.is_empty() {
         found.push(tell_the_run(&mut world, test, &all_devices(&group, &new), &steps)?);
     }

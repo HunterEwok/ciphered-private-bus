@@ -354,6 +354,12 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             }
         }
         failed.extend(record_early_host_lines(&world, TEST, (suite, mark), &schedule)?);
+        if failed.len() == failed_before {
+            steps.push((world.mark(), format!("{schedule}, at rest")));
+            if let Err(failure) = world.end() {
+                failed.push(format!("{schedule}, at rest: {failure}"));
+            }
+        }
         if asked.is_some() && failed.len() > failed_before {
             failed.push(tell_the_run(&mut world, TEST, &devices(&group), &steps)?);
         }

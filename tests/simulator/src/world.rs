@@ -395,6 +395,8 @@ pub struct World {
     random: Random,
     /// Whether a check of the run failed (`note_a_failure`).
     has_failed: Cell<bool>,
+    /// Whether the run was put to the ending of its observer.
+    has_ended: bool,
     /// The random values of owner keys and of their confirmations. They have a generator of their own, so
     /// that the group owner takes nothing for them from the choices a seed gives a run.
     owner_key_random: Random,
@@ -410,11 +412,10 @@ fn key_at(keys: &[OwnerKeyPair], epoch: u16) -> Result<Vec<u8>, String> {
 /// leaves it out. A run in which a check failed or a rule of the interface was broken has none.
 impl Drop for World {
     fn drop(&mut self) {
-        if std::thread::panicking() || self.has_failed.get() || !self.violations().is_empty() {
+        if std::thread::panicking() {
             return;
         }
-        let ending = self.observer.as_ref().and_then(|observer| observer.ending());
-        if let Some(Err(failure)) = ending.map(|ending| ending(self)) {
+        if let Err(failure) = self.end() {
             std::panic::panic_any(failure);
         }
     }
@@ -454,8 +455,24 @@ impl World {
             captured_devices: None,
             random: Random::new(seed),
             has_failed: Cell::new(false),
+            has_ended: false,
             owner_key_random: Random::new(!seed),
         }
+    }
+
+    /// Puts the run to the ending of its observer, once: a world that goes away does so by itself, and a test of
+    /// many runs calls it to go on after a failure.
+    ///
+    /// # Errors
+    ///
+    /// The ending found a failure.
+    pub fn end(&mut self) -> Result<(), String> {
+        if self.has_ended || self.has_failed.get() || !self.violations().is_empty() {
+            return Ok(());
+        }
+        self.has_ended = true;
+        let ending = self.observer.as_ref().and_then(|observer| observer.ending());
+        ending.map_or(Ok(()), |ending| ending(self))
     }
 
     /// Notes that a check of the run failed: the run has no ending then.
@@ -1877,6 +1894,15 @@ mod tests {
             let said = ended.err().and_then(|said| said.downcast::<String>().ok()).map(|said| *said);
             assert_eq!(said, (!has_failed).then(|| ENDED.to_owned()));
         }
+    }
+
+    #[test]
+    fn a_run_put_to_its_ending_by_a_test_has_no_second_one() {
+        let mut world = World::new(SEED);
+        world.observer = Some(Box::new(EndsBadly));
+        assert_eq!(world.end(), Err(ENDED.to_owned()));
+        assert_eq!(world.end(), Ok(()));
+        drop(world);
     }
 
     fn world_with_a_device() -> Result<(World, usize), String> {

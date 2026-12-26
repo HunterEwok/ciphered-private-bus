@@ -173,6 +173,12 @@ fn play(
     if !calls.is_empty() {
         failed.push(observed);
     }
+    if failed.is_empty() {
+        steps.push((world.mark(), format!("{name}, at rest")));
+        if let Err(failure) = world.end() {
+            failed.push(format!("{name}, at rest: {failure}"));
+        }
+    }
     if is_told && !failed.is_empty() {
         failed.push(tell_the_run(&mut world, TEST, &life.named_devices(), &steps)?);
     }

@@ -707,16 +707,28 @@ fn a_group_copy_under_another_owner_key_is_taken_beside_the_group_state() -> Res
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// How many messages of `kind` a device sent since `mark`.
+fn times_sent(world: &World, device: usize, mark: usize, kind: cpb_message_kind) -> usize {
+    sent_kinds(world, device, mark).into_iter().filter(|sent| *sent == kind).count()
+}
+
+/// The checks the log of a device names since `mark`.
+fn checks_logged(world: &World, device: usize, mark: usize) -> Vec<cpb_check> {
+    world.logs_since(Participant::Device(device), mark).iter().map(|log| log.check).collect()
+}
+
 /// The host checks the group state in an `AnnouncementWithState` by its signatures and does not compare its
 /// owner key with that of the epoch: a group member that holds a group state of a thief of the confirming key,
 /// and that the group state of the host does not name, gets a `HostLine` once it announces itself. The group
-/// member has the owner key of the thief and discards it.
+/// member has the owner key of the thief and discards it. The host answers a key once in each of its sessions,
+/// so nothing the group member sent before reaches it, and it begins a new session first.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_answers_a_group_state_shown_under_another_owner_key() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/owner_key_confirmations.rs::a_host_answers_a_group_state_shown_under_another_owner_key";
     const SHOWN: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE;
     const HOST_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_HOST_LINE;
+    const NOT_IN_GROUP: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP;
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut scene = Scene::new(TEST, suite)?;
@@ -725,26 +737,33 @@ fn a_host_answers_a_group_state_shown_under_another_owner_key() -> Result<(), Fa
         step(&scene.world, TEST, "format 7.4", "the group member takes the group state of the thief", &observed, held)?;
         let participant = Participant::Device(member.device);
         scene.world.isolated.push(participant);
+        let _ = scene.world.take_in_flight();
         approve(&mut scene.world, TEST, &scene.group, &[Change::Remove(&member.reference)])?;
+        let call = scene.world.start_session(host.device)?;
+        step_ok(&scene.world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut scene.world, TEST)?;
         scene.world.isolated.retain(|isolated| *isolated != participant);
         let mark = scene.world.mark();
         let call = scene.world.start_session(member.device)?;
         step_ok(&scene.world, TEST, "api.md 3.1", call)?;
         settle_network(&mut scene.world, TEST)?;
-        let shown = sent_kinds(&scene.world, member.device, mark).into_iter().filter(|kind| *kind == SHOWN).count();
-        let answers = sent_kinds(&scene.world, host.device, mark).into_iter().filter(|kind| *kind == HOST_LINE).count();
+        let shown = times_sent(&scene.world, member.device, mark, SHOWN);
+        let told = times_sent(&scene.world, host.device, mark, NOT_IN_GROUP);
+        let answers = times_sent(&scene.world, host.device, mark, HOST_LINE);
+        let logged = |device| checks_logged(&scene.world, device, mark);
+        let (by_member, by_host) = (logged(member.device), logged(host.device));
         let removed = reported(&scene.world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED);
         let state = state_of(&mut scene.world, member.device)?;
         let expected = "the host answers an AnnouncementWithState whose group state the confirming key of the epoch \
                         covers, whatever its owner key, with one HostLine; a device that holds another owner key of \
                         the epoch discards that HostLine and stays a group member";
         let observed = format!(
-            "{suite:?}: AnnouncementWithState {shown}, HostLine {answers}; group member role {:?}, stopped {removed}; \
-             events: {}",
+            "{suite:?}: KeyNotInGroup {told}, AnnouncementWithState {shown}, HostLine {answers}; group member role {:?}, \
+             stopped {removed}; events: {}; checks logged by the group member {by_member:?}, by the host {by_host:?}",
             state.role,
             event_kinds(&scene.world, participant, mark)
         );
-        let held = (shown, answers) == (1, 1) && !removed && state.role == cpb_role::CPB_ROLE_MEMBER;
+        let held = (told, shown, answers) == (1, 1, 1) && !removed && state.role == cpb_role::CPB_ROLE_MEMBER;
         let claim = required(TEST, &["R-095"], "format 6.1, 7.4, 7.6", expected);
         if record(&scene.world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);

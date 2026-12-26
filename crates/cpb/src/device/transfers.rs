@@ -683,8 +683,10 @@ impl Core<'_> {
         if !held.is_host() && !peer.link.is_host && !self.certificate.in_session {
             return Err(discard(Rule::CertificateFirst, SECTION_TRANSFERS, here!()));
         }
-        // The host's line is held with the group state; another sender's comes in its line packet.
-        if !peer.link.is_host && !peer.line_held {
+        // The host's line is held with the group state, and the host holds every line of the group state
+        // it hosts (format 7.5); to a group member another sender's line comes in its line packet.
+        let holds_every_line = held.is_host() && !peer.is_bootstrapped();
+        if !peer.link.is_host && !peer.line_held && !holds_every_line {
             return Err(discard(Rule::LineNotHeld, SECTION_LINE, here!()));
         }
         if !peer.link.may_receive_from {

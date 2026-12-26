@@ -255,6 +255,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- The host discarded the setup packet of a group member with `CPB_CHECK_LINE_NOT_HELD` until the
+  line packet of that member came, though it holds every line of the group state it hosts. A
+  transfer that a member opened to the host right after their pipe was made could be lost.
 - `cpb_core_update_owner_key` made one owner key update more after a group state than the device
   keeps, and the group copy saved then was refused with `CPB_STATUS_CAPACITY` by every device of the
   same limits: the latest copy could restore no device. The call now returns `CPB_STATUS_CAPACITY`

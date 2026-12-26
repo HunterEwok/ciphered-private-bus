@@ -5,6 +5,7 @@
 place of the implementation: the test needs git, a C compiler and the toolchain of rust-toolchain.toml."""
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -23,16 +24,39 @@ edition = "2024"
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+dependency = { path = "dependency" }
+"""
+DEPENDENCY = """[package]
+name = "dependency"
+version = "0.0.0"
+edition = "2024"
 """
 LOCK = """version = 4
 
 [[package]]
 name = "cpb-ffi"
 version = "0.0.0"
+dependencies = ["dependency"]
+
+[[package]]
+name = "dependency"
+version = "0.0.0"
 """
 SOURCE = """#[unsafe(no_mangle)]
 pub extern "C" fn cpb_interface_version() -> u32 {
     0
+}
+
+#[unsafe(no_mangle)]
+pub static OPTIMIZATION: [&str; 2] = [concat!("the package at level ", env!("LEVEL")), dependency::OPTIMIZATION];
+"""
+SOURCE_OF_DEPENDENCY = """pub const OPTIMIZATION: &str = concat!("the dependency at level ", env!("LEVEL"));
+"""
+# Tells a package at which level of optimization it is built.
+BUILD_SCRIPT = """fn main() {
+    println!("cargo::rustc-env=LEVEL={}", std::env::var("OPT_LEVEL").unwrap());
 }
 """
 AUTHOR = ("-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false")
@@ -44,10 +68,15 @@ class BuildOfTheLibraryTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.repository = Path(folder.name) / "repository"
         self.output = Path(folder.name) / "library"
-        (self.repository / "src").mkdir(parents=True)
-        (self.repository / "Cargo.toml").write_text(PACKAGE)
+        for package, manifest, source in (
+            (self.repository, PACKAGE, SOURCE),
+            (self.repository / "dependency", DEPENDENCY, SOURCE_OF_DEPENDENCY),
+        ):
+            (package / "src").mkdir(parents=True)
+            (package / "Cargo.toml").write_text(manifest)
+            (package / "build.rs").write_text(BUILD_SCRIPT)
+            (package / "src" / "lib.rs").write_text(source)
         (self.repository / "Cargo.lock").write_text(LOCK)
-        (self.repository / "src" / "lib.rs").write_text(SOURCE)
         shutil.copy(ROOT / TOOLCHAIN, self.repository / TOOLCHAIN)
         self.git("init", "--quiet")
         self.git("add", ".")
@@ -66,8 +95,18 @@ class BuildOfTheLibraryTest(unittest.TestCase):
         self.assertTrue((self.output / "libcpb.so").is_file())
         return (self.output / "build-info.txt").read_text().splitlines()
 
-    def test_the_library_is_built_without_optimization_when_asked(self) -> None:
+    def levels(self) -> list[bytes]:
+        """The levels of optimization that the packages in the built library name."""
+        library = (self.output / "libcpb.a").read_bytes()
+        return sorted(set(re.findall(rb"the (?:package|dependency) at level \d", library)))
+
+    def test_the_dependencies_of_an_unoptimized_library_are_optimized(self) -> None:
         self.assertIn("build: unoptimized", self.build(CPB_LIBRARY_BUILD="unoptimized"))
+        self.assertEqual(self.levels(), [b"the dependency at level 3", b"the package at level 0"])
+
+    def test_the_released_library_is_optimized_whole(self) -> None:
+        self.assertIn("build: released", self.build())
+        self.assertEqual(self.levels(), [b"the dependency at level 3", b"the package at level 3"])
 
     def test_the_system_libraries_are_read_without_the_codes_of_colours(self) -> None:
         lines = self.build(CARGO_TERM_COLOR="always")

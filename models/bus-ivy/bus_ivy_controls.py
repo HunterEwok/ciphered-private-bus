@@ -361,7 +361,7 @@ BREAKAGES = (
     ),
     Breakage(
         condition="next_epoch_is_made_by_the_owner",
-        left_out="the signature of the next owner key",
+        left_out="the signature of the recovery key",
         part="action attacker_updates_key(",
         rule="    require attacker_knows_owner_key(group_confirming_key(h));\n",
         without="",
@@ -433,7 +433,7 @@ BREAKAGES = (
     ),
     Breakage(
         condition="host_group_is_made_by_the_owner",
-        left_out="the next owner key proof of the group copy",
+        left_out="the recovery key proof of the group copy",
         part="action check_copy(",
         rule="proof_signed(g) & ",
         without="",

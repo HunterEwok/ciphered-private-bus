@@ -67,9 +67,10 @@ type device                 # identified by its key (Goals, goal 2)
 type owner_key
 
 # The structure Group of Format 5: a group in one epoch. The key that confirms the owner key of the
-# epoch is the next owner key that began it, and in the first epoch a key made for that alone
-# (Goals, goal 10; Group Life Cycle, 1). The owner key itself is not in the Group: a signed
-# confirmation joins the two, whichever message carries it.
+# epoch is the recovery key that began it, and in the first epoch a key made for that alone (Goals,
+# goal 10; Group Life Cycle, 1). The owner key itself is not in the Group: a signed confirmation
+# joins the two, whichever message carries it. The names below call the recovery key of an epoch its
+# next owner key.
 type group
 function group_epoch(G:group) : epoch
 function group_confirming_key(G:group) : owner_key      # confirms the owner key of the epoch
@@ -167,7 +168,7 @@ relation state_signed(S:group_state, K:owner_key)      # a signature with K is o
 relation confirmation_signed(G:group, K:owner_key)     # of K, with the confirming key of G
 relation update_signed(G:group, H:group)        # an owner key update from G to H (Format 6.5)
 relation closure_signed(G:group)                # a group closure of G (Format 6.6)
-relation proof_signed(G:group)                  # a next owner key proof of G (Format 6.9)
+relation proof_signed(G:group)                  # a recovery key proof of G (Format 6.9)
 relation updates_lead(G:group, H:group)         # a list of signed updates, perhaps empty
 
 ################################################################################
@@ -298,7 +299,7 @@ definition in_group(D) = role(D) = group_member | role(D) = host
 relation active(D:device)
 definition active(D) = role(D) ~= new_device & role(D) ~= host_without_state & role(D) ~= stopped
 
-# A device on which the group owner can use the next owner key (Format 11.4, 6.6): the host, or a
+# A device on which the group owner can use the recovery key (Format 11.4, 6.6): the host, or a
 # device that is to become the host and has a group copy.
 relation owner_can_sign_on(D:device)
 definition owner_can_sign_on(D) =
@@ -638,8 +639,8 @@ action add_update(g:group, h:group) = {
 }
 
 # A device checks a group copy with the latest Group g and the group state s: every signature in it,
-# the confirmation of the owner key k that signed the group state, and the next owner key proof with
-# the public next owner key that the group owner gives, which is that of a Group it made and has not
+# the confirmation of the owner key k that signed the group state, and the recovery key proof with
+# the public recovery key that the group owner gives, which is that of a Group it made and has not
 # been stolen (Format 11.5; Assumption 1). Anyone can put a copy together from what is signed.
 action check_copy(g:group, s:group_state, k:owner_key, oldest:group, owned:group) = {
     assume state_signed(s, k) & confirmation_signed(state_group(s), k);
@@ -729,7 +730,7 @@ action approve_next_state(d:device, g:group, t:group_state, s:group_state, k:own
 }
 
 # The group owner approves the owner key update from the Group that the device holds. It gives the
-# public next owner key of a Group it made, and makes a next owner key that is new and that nobody
+# public recovery key of a Group it made, and makes a recovery key that is new and that nobody
 # else knows. If it has signed an update with that key before, on a device that was lost, it names
 # the same key again: it is the same update (Format 6.5, 11.4, 11.6; Assumption 1).
 action approve_owner_key_update(d:device, g:group, h:group, owned:group) = {
@@ -767,7 +768,7 @@ action save_state_copy(d:device, s:group_state) = {
     copy_is_saved(d) := true
 }
 
-# The same with the owner key update and the proof of the new next owner key (Format 11.4).
+# The same with the owner key update and the proof of the new recovery key (Format 11.4).
 action save_update_copy(d:device, g:group, h:group) = {
     require held_group(d, g) & approved_update(d, h);
     call add_update(g, h);
@@ -841,8 +842,8 @@ action attacker_steals_owner_key(g:group, k:owner_key) = {
     attacker_knows_owner_key(k) := true
 }
 
-# The key that began an epoch is stolen: a next owner key once it has signed its owner key update,
-# perhaps before any device took that, or the key made to confirm the first owner key. A next owner
+# The key that began an epoch is stolen: a recovery key once it has signed its owner key update,
+# perhaps before any device took that, or the key made to confirm the first owner key. A recovery
 # key that has made no update is not stolen (Assumption 1).
 action attacker_steals_confirming_key(g:group) = {
     require owner_made_group(g);
@@ -872,13 +873,13 @@ action attacker_updates_key(g:group, h:group) = {
     call add_update(g, h)
 }
 
-# It proves a next owner key that it has (Format 6.9).
+# It proves a recovery key that it has (Format 6.9).
 action attacker_proves_next_owner_key(g:group) = {
     require attacker_knows_owner_key(group_next_owner_key(g));
     proof_signed(g) := true
 }
 
-# It closes a group whose next owner key it has (Format 6.6, 15).
+# It closes a group whose recovery key it has (Format 6.6, 15).
 action attacker_approves_closure(g:group) = {
     require attacker_knows_owner_key(group_next_owner_key(g));
     closure_signed(g) := true
@@ -1543,8 +1544,8 @@ invariant [held_state_is_approved_by_the_owner]
     -> owner_approved_state(S)
 
 # System Components: a device trusts only an owner key that the group owner confirmed. A group member
-# "trusts only the owner key it received when it entered the group and the owner keys that next owner
-# keys confirmed after it", unless the key that confirms it was stolen.
+# "trusts only the owner key it received when it entered the group and the owner keys confirmed after
+# it by recovery keys", unless the key that confirms it was stolen.
 invariant [held_owner_key_is_confirmed_by_the_owner]
     held_group(D, G) & holds_owner_key(D, K)
     & ~attacker_knows_owner_key(group_confirming_key(G))
@@ -1751,8 +1752,8 @@ invariant [no_transfer_from_a_member_before_ready]
 # Properties: goal 10, Recovery, Owner Key Update and Group Closure
 ################################################################################
 
-# goal 10: the next owner key signs the update. "Each epoch names, by its hash, the next owner
-# key": without that key nobody moves a device to another epoch.
+# goal 10: the recovery key signs the update. "Each epoch names, by its hash, the recovery key":
+# without that key nobody moves a device to another epoch.
 invariant [next_epoch_is_made_by_the_owner]
     update_signed(G, H) & owner_made_group(G)
     & ~attacker_knows_owner_key(group_next_owner_key(G))
@@ -1770,21 +1771,22 @@ invariant [held_owner_key_is_of_the_held_epoch]
     held_group(D, G) & holds_owner_key(D, K) -> confirmation_signed(G, K)
 
 # goal 10: the host moves to the new epoch before the owner key of it is confirmed. "On that device
-# the group owner moves the group to a new epoch with the next owner key, confirms the new owner key
+# the group owner moves the group to a new epoch with the recovery key, confirms the new owner key
 # with it".
 invariant [owner_key_is_confirmed_in_an_epoch_the_host_reached]
     confirmed_on(D, G) -> was_held_group(D, G)
 
-# Residual risk: a stolen next owner key does not reach a device that holds the owner key. "A stolen
-# next owner key that has made its owner key update" gives the attacker no group state on a device
-# whose owner key of that epoch is not stolen.
+# Residual risk: a stolen recovery key does not reach a device that holds the owner key. "A stolen
+# recovery key that has already made its owner key update" gives the attacker no group state on a
+# device whose owner key of that epoch is not stolen.
 invariant [held_owner_key_guards_the_group_state]
     held_state(D, S) & held_group(D, state_group(S)) & holds_owner_key(D, K)
     & ~attacker_knows_owner_key(K)
     -> owner_approved_state(S)
 
-# Residual risk: a device takes one owner key in an epoch. "A group member led away in this way does
-# not return by itself": neither the group owner nor a thief replaces the owner key it took.
+# Residual risk: a device takes one owner key in an epoch. "A group member led away or removed in
+# this way does not return by itself": neither the group owner nor a thief replaces the owner key it
+# took.
 invariant [device_takes_one_owner_key_in_an_epoch]
     was_held_owner_key(D, G, K) & was_held_owner_key(D, H, L) & group_epoch(G) = group_epoch(H)
     -> K = L
@@ -1800,13 +1802,13 @@ invariant [approved_state_waits_on_the_host]
     approved_state(D, S) -> role(D) = host | role(D) = host_without_state
 
 # goal 10: the host is a device on which the group owner approved its group state. "On that device
-# the group owner moves the group to a new epoch with the next owner key, confirms the new owner key
+# the group owner moves the group to a new epoch with the recovery key, confirms the new owner key
 # with it and approves a group state that names it as host."
 invariant [host_is_made_by_approval_on_it]
     role(D) = host & held_state(D, S) -> approved_on(D, S)
 
-# goal 10: the host is in a group of the owner, whoever put the group copy together. The next owner
-# key signs "the confirmation that it is the next owner key of this group" (Format 6.9, 11.5).
+# goal 10: the host is in a group of the owner, whoever put the group copy together. The recovery
+# key signs "the confirmation that it is the recovery key of this group" (Format 6.9, 11.5).
 invariant [host_group_is_made_by_the_owner]
     (role(D) = host | role(D) = host_without_state) & held_group(D, G) -> owner_made_group(G)
 
@@ -1818,8 +1820,8 @@ invariant [owner_approves_one_state_under_a_number]
     & state_number(S) = state_number(T)
     -> S = T
 
-# Assumption 1: the group owner confirms one owner key with a next owner key. It "does not confirm two
-# owner keys with the same next owner key".
+# Assumption 1: the group owner confirms one owner key with a key. It "does not confirm two owner
+# keys with the same key".
 invariant [one_owner_key_is_confirmed_with_a_key]
     owner_confirmed(G, K) & owner_confirmed(H, L)
     & group_confirming_key(G) = group_confirming_key(H)
@@ -1865,7 +1867,7 @@ invariant [waiting_device_is_a_group_member]
     waits_for_updates(D) -> role(D) = group_member
 
 # Group Life Cycle, step 9: only the group owner closes the group. "The group owner makes group closure
-# known, signed with the next owner key"; nobody else can without the next owner key.
+# known, signed with the recovery key"; nobody else can without the recovery key.
 invariant [closure_is_approved_by_the_owner]
     took_closure(D, G) & owner_made_group(G)
     & ~attacker_knows_owner_key(group_next_owner_key(G))
@@ -1886,7 +1888,7 @@ invariant [host_after_closure_has_no_transfers]
 # needs the condition
 ################################################################################
 
-# The Groups of the group owner: one in each epoch, each with a next owner key of its own, which
+# The Groups of the group owner: one in each epoch, each with a recovery key of its own, which
 # nobody else knows until the update that reveals it (Assumption 1).
 
 # helps host_group_is_made_by_the_owner

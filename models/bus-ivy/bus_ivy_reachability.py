@@ -448,7 +448,7 @@ RUNS = (
     ),
     Run(
         name="thief_leads_a_lagging_member_away",
-        address="Residual risk: a stolen next owner key that has made its update leads a group member"
+        address="Residual risk: a stolen recovery key that has made its update leads a group member"
         " still in the epoch before into another branch",
         steps=STEAL_CONFIRMING_KEY
         + """
@@ -465,7 +465,7 @@ RUNS = (
     ),
     Run(
         name="thief_closes_the_group_for_a_lagging_member",
-        address="Residual risk: a stolen next owner key that has made its update closes the group for a"
+        address="Residual risk: a stolen recovery key that has made its update closes the group for a"
         " group member still in the epoch before",
         steps=STEAL_CONFIRMING_KEY
         + """
@@ -476,7 +476,7 @@ RUNS = (
     ),
     Run(
         name="thief_confirms_an_owner_key_to_a_member",
-        address="Residual risk: a stolen next owner key that has made its update takes a group member that"
+        address="Residual risk: a stolen recovery key that has made its update takes a group member that"
         " does not hold the owner key of the epoch yet",
         steps=CONFIRM_FORGED_KEY
         + approve_state("hub", "second_group", "third_state", "next_hub_session"),

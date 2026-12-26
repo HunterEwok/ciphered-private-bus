@@ -36,13 +36,15 @@ comment above it names the place. They cover:
   number, and no exchange with devices other than the host before the group state certificate;
 - [recovery, owner key update and group closure](../../docs/spec/goals.md#10-recovery-owner-key-update-and-group-closure):
   the change of the host by the approval of the group owner on the new host, epochs and the owner
-  key updates the host keeps, the owner key of each epoch and its confirmation by the next owner key
+  key updates the host keeps, the owner key of each epoch and its confirmation by the recovery key
   that began the epoch, a group member that waits for missing updates, and group closure.
+
+In the code of the model the recovery key is called the next owner key.
 
 The attacker owns the network: it delivers any message at any time, in any order, any number of
 times, or never. It may compromise any device, the host included, at any time and as often as it
 likes, and act with its keys. It may steal the owner key of any epoch once the group owner has
-confirmed it, and a next owner key once that key has signed its owner key update. With the first it
+confirmed it, and a recovery key once that key has signed its owner key update. With the first it
 signs group states; with the second it confirms owner keys of its own for the epoch that the key
 began, and leads devices still in the epoch before into a branch of its own or closes the group for
 them.
@@ -91,7 +93,7 @@ missed, one that waits for owner key updates the host no longer keeps, a copied 
 revokes, a suspension that is lifted, a link that is taken away and given back, a device that
 restarts between storing a boot count and announcing it, an open transfer that goes on after a
 later one has made room for another, the group closure, and what the goals name as residual risk
-of a stolen owner key and of a stolen next owner key. Three of them show the way back: the next owner
+of a stolen owner key and of a stolen recovery key. Three of them show the way back: the next owner
 key update after the theft of either key, and a stolen new host that a device with the older group
 copy replaces by the same owner key update and one more. Every step of the model is in at least one
 run.
@@ -104,7 +106,7 @@ The last two scripts check several variants at a time, half as many as there are
 The numbers are those of the
 [assumptions of the goals](../../docs/spec/goals.md#attacker-and-assumptions).
 
-- **1.** A next owner key is new and unknown to the attacker until the owner key update that
+- **1.** A recovery key is new and unknown to the attacker until the owner key update that
   reveals it, and an owner key until it is confirmed. The group owner confirms once with a key, and
   each time a new owner key. It approves the first group state of an epoch on one device alone, and
   a second owner key update from the same epoch names the same new key. That no number of a group
@@ -125,7 +127,7 @@ keeps the evidence as long as the group state has a line with that key.
 An encapsulation is made for one pipe, and a device derives the keys of a pipe once: while the pipe
 lasts, another encapsulation for the same two sessions changes nothing.
 
-A device takes one owner key in an epoch. If a thief with the next owner key that began the epoch
+A device takes one owner key in an epoch. If a thief with the recovery key that began the epoch
 gave it one, the device does not listen to the group owner until the next owner key update. A group
 state of the group owner and one of such a thief may then have the same number in the same epoch. A
 packet names its group state by that number alone, so two devices that hold the two group states can

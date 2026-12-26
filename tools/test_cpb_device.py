@@ -39,7 +39,15 @@ from cpb_device.device import (
     Device,
     merge,
 )
-from cpb_device.owner import CURRENT_KEY, FIRST_GROUP_STATE, FRESH_KEY, NAMED_KEY, Owner
+from cpb_device.owner import (
+    CONFIRMING_KEY,
+    CURRENT_KEY,
+    FIRST_GROUP_STATE,
+    FRESH_KEY,
+    NAMED_KEY,
+    PREVIOUS_KEY,
+    Owner,
+)
 from cpb_device.server import Server, from_changes, serve, to_changes, to_json
 from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
 from cpb_device.wire import CODE_NUMBER, RECOVERY_KEY, Wire
@@ -885,6 +893,70 @@ class NewGroupStateTest(unittest.TestCase):
         self.assertEqual(host.epoch, 0)
         self.assertIn("owner_message_refused", kinds(host))
         self.assertIsNone(member.group_reached([member.wire.read("OwnerKeyUpdate", update)]))
+
+    def test_a_group_state_nothing_confirmed_is_refused(self) -> None:
+        """A member that moved by the update alone takes the first group state of the epoch only under an owner
+        key that the confirming key of its Group confirmed, and signed with that key (Section 6.10)."""
+        group = self.moved_by_the_update_alone()
+        (member,) = group.members
+        other_epoch, epoch = {"group": {"epoch": 0}}, {"group": {"epoch": member.epoch}}
+        broken = {"confirming_signature": FLIP}
+        for confirmation in (
+            *({"signing": key} for key in (NAMED_KEY, CURRENT_KEY, PREVIOUS_KEY, FRESH_KEY)),
+            {"signing": PREVIOUS_KEY, "confirmed": PREVIOUS_KEY},
+            {"changes": other_epoch},
+            {"changes": other_epoch, "signed_changes": epoch},
+            {"signed_changes": broken},
+        ):
+            self.check_brings(group, FIRST_GROUP_STATE, {"confirmation": confirmation}, taken=False)
+        for signing in (NAMED_KEY, CONFIRMING_KEY, PREVIOUS_KEY, FRESH_KEY):
+            self.check_brings(group, FIRST_GROUP_STATE, {"signing": signing}, taken=False)
+        self.check_brings(group, FIRST_GROUP_STATE, {}, taken=True)
+
+    def test_a_second_owner_key_of_an_epoch_is_refused(self) -> None:
+        """The first group state a member takes in an epoch fixes the owner key of it, also one that a thief of
+        the confirming key confirmed (Section 6.1); the group copy is not compared with it (Section 11.5)."""
+        second = {"confirmation": {"confirmed": FRESH_KEY}}
+        group = self.moved_by_the_update_alone()
+        (member,) = group.members
+        self.check_brings(group, FIRST_GROUP_STATE, second, taken=True)
+        later = FIRST_GROUP_STATE + NEXT_STATE_STEP
+        self.check_brings(group, later, {}, taken=False)
+        full = group.owner.full_group_state(later, group.lines(group.devices), **second)
+        copied = group.owner.group_copy(full, [])
+        self.assertIsNone(group_copy.failed_check(member, copied, group.owner.owner_key(NAMED_KEY)))
+        absent = group.owner.full_group_state(later, group.lines([group.host]))
+        member.receive(b"anyone", member.host_line_of(absent, member.reference, []))
+        self.assertIsNotNone(member.own_line)
+
+    def test_a_host_seals_the_update_of_any_group_state(self) -> None:
+        group = JoinedGroup((FIRST_NAME,))
+        host, (member,) = group.host, group.members
+        held, later = group.number, group.number + NEXT_STATE_STEP
+        lines = group.lines(group.devices)
+        for named, told in ((FRESH_KEY, "group_state_update_refused"), (CURRENT_KEY, "group_state_taken")):
+            full = group.owner.full_group_state(later, lines, confirmation={"confirmed": named})
+            member.take_events()
+            member.receive(HOST_ADDRESS, host.update_of(full, member.reference, held))
+            self.assertIn(told, kinds(member))
+        self.assertEqual((member.state_order, host.state_order), ((0, later), (0, held)))
+
+    def moved_by_the_update_alone(self) -> JoinedGroup:
+        """A host and one member in an epoch of which neither holds a group state."""
+        group = JoinedGroup((FIRST_NAME,))
+        update = group.owner.key_update(advance=True)
+        for device in group.devices:
+            device.pass_epoch(update)
+        group.network.run()
+        return group
+
+    def check_brings(self, group: JoinedGroup, number: int, made_with: dict[str, Any], *, taken: bool) -> None:
+        """The member of `group` is given the HostLine of the group state `number` made with `made_with`."""
+        (member,) = group.members
+        full = group.owner.full_group_state(number, group.lines(group.devices), **made_with)
+        before = member.state_order
+        member.receive(b"anyone", member.host_line_of(full, member.reference, []))
+        self.assertEqual(member.state_order, (member.epoch, number) if taken else before, made_with)
 
     def test_a_removed_member_gets_nothing_sealed(self) -> None:
         group = JoinedGroup((FIRST_NAME, SECOND_NAME, THIRD_NAME))

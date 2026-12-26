@@ -529,6 +529,78 @@ fn a_host_made_from_the_copy_of_a_lost_host_brings_every_device() -> Result<(), 
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// The group owner updates the owner key on the host, which is out of reach before it holds a group state of the
+/// new epoch, and makes the same owner key update on another device from the group copy of before: only there the
+/// owner key of the epoch is confirmed, with the first group state of it. The former host is in the same epoch
+/// and has no owner key of it: in reach again, it takes that group state and is the host no more (run
+/// `owner_key_is_confirmed_on_the_second_device_of_the_same_update`).
+///
+/// Requirement: T-119
+/// Requirement: T-122
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_follows_the_device_on_which_its_epoch_was_confirmed() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed";
+    const MEMBERS: usize = 2;
+    let mut failed = Vec::new();
+    for state in NEXT_HOSTS {
+        let suite = life_cycle_suite();
+        let mut world = World::new(SEED);
+        let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
+        let (former, follower) = (group.host.clone(), member_at(&group, 0)?);
+        let device = if state == DeviceState::NewDevice {
+            new_device(&mut world, TEST, "new host", suite)?
+        } else {
+            member_at(&group, 1)?.device
+        };
+        let (copy, epoch) = (last_group_copy(&world, &group)?, epoch_of_owner(&world, &group)?);
+        leave_in_reach(&mut world, &[former.device]);
+        update_owner_key(&mut world, TEST, &group)?;
+        let alone = state_of(&mut world, former.device)?;
+
+        leave_in_reach(&mut world, &[device, follower.device]);
+        owner_goes_back_to(&mut world, &group, epoch)?;
+        let taker = Subject { group: group.clone(), device, state, held: Vec::new() };
+        let new_host = as_member(&mut world, &taker)?;
+        give_group_copy(&mut world, TEST, &group, device, &copy)?;
+        update_owner_key_on(&mut world, TEST, &group, device)?;
+        approve_on_new_host(&mut world, TEST, &mut group, &new_host, FormerHost::Stays)?;
+        settle_network(&mut world, TEST)?;
+
+        world.isolated.clear();
+        let mark = world.mark();
+        announces_itself(&mut world, TEST, former.device)?;
+        let host = state_of(&mut world, device)?;
+        let (follows, seen) = is_ready_with(&mut world, former.device, &host)?;
+        let told = reported_kind(&world, former.device, mark, cpb_event_kind::CPB_EVENT_HOST_LOST);
+        let expected = "a host that began an epoch by an owner key update and holds no group state of it takes the \
+                        first one that names another host, on which the same update was made and the owner key \
+                        confirmed: it reports CPB_EVENT_HOST_LOST and is a group member, ready, in that group state";
+        let observed = format!(
+            "{}: the host moved from epoch {epoch} to {}, role {:?}; the other device is {:?} in epoch {}, group state \
+             {}; the former host then {seen}, CPB_EVENT_HOST_LOST {told}",
+            state.name(),
+            alone.epoch,
+            alone.role,
+            host.role,
+            host.epoch,
+            host.group_state_number
+        );
+        let held = alone.role == cpb_role::CPB_ROLE_HOST
+            && host.role == cpb_role::CPB_ROLE_HOST
+            && alone.epoch == host.epoch
+            && follows
+            && told;
+        let section = "models/bus/bus_traces.pyv.part, run \
+                       owner_key_is_confirmed_on_the_second_device_of_the_same_update; format 6.10, 7.4, 11.6";
+        if record(&world, required(TEST, &["T-119", "T-122"], section, expected), &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// What the power leaves of the writes a device asked for and did not see confirmed (api.md 5.2).
 #[derive(Clone, Copy, Debug)]
 enum LeftOver {

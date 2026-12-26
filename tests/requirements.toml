@@ -1092,15 +1092,13 @@ tests = ["tests/conformance/tests/peer_capacity.rs::a_full_table_of_sessions_tak
 id = "R-095"
 section = "7.4"
 phrase = "If the receiver has the owner key of that epoch, `group_state` has the same `owner_key` (Section 6.1)."
-tests = []
-awaits = "a group state of the epoch the device holds, right in itself, under a second owner key that the confirming key confirmed"
+tests = ["tests/conformance/tests/owner_key_confirmations.rs::a_bootstrapped_device_takes_nothing_under_a_second_owner_key", "tests/conformance/tests/owner_key_confirmations.rs::a_group_copy_under_another_owner_key_is_taken_beside_the_group_state", "tests/conformance/tests/owner_key_confirmations.rs::a_group_state_is_taken_only_under_a_confirmed_owner_key", "tests/conformance/tests/owner_key_confirmations.rs::a_host_that_approved_under_an_owner_key_takes_nothing_under_another", "tests/conformance/tests/owner_key_confirmations.rs::a_member_takes_nothing_under_a_second_owner_key"]
 
 [[receiver_check]]
 id = "R-096"
 section = "11.5"
 phrase = "Its `owner_key` may differ from that of the group state the device holds, which the copy does not replace."
-tests = []
-awaits = "a group copy of the epoch the device holds whose group state is under a second owner key that the confirming key confirmed"
+tests = ["tests/conformance/tests/owner_key_confirmations.rs::a_group_copy_under_another_owner_key_is_taken_beside_the_group_state"]
 
 [[transition]]
 id = "T-001"
@@ -1730,7 +1728,7 @@ tests = ["tests/conformance/tests/commands.rs::new_device_creates_a_group"]
 id = "T-119"
 state = "New device"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device"]
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device"]
 
 [[transition]]
 id = "T-120"
@@ -1748,7 +1746,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-122"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device"]
 
 [[transition]]
 id = "T-123"

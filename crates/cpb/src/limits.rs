@@ -258,9 +258,6 @@ pub(crate) enum NumberLimit {
 /// The number one above `current` in the same epoch, if a group state may have it: at most
 /// 2^32 - 2, since 2^32 - 1 belongs to the group closure (format 5, 13.2).
 ///
-/// This is only the step of one. Which number a new group state takes is not decided here: the
-/// group state after N is N + 2, and N + 1 belongs to the alternate group state of N (format 6.1).
-///
 /// # Errors
 ///
 /// [`NumberLimit::NoGroupStateInEpoch`].

@@ -317,12 +317,12 @@ def reached_steps(table: dict[str, Any], context: Context) -> set[str]:
 def named_in_tests(element: str, sources: str) -> bool:
     """Whether the tests of a core name an element of the interface: a constant by its name, a
     function of the core by the method of the simulator that calls it, a member of a structure by
-    the member read or set."""
+    the member read, set or taken out by a pattern."""
     match = CORE_FUNCTION.match(element)
     if match and re.search(rf"\.{match.group(1)}\(", sources):
         return True
     member = STRUCTURE_MEMBER.match(element)
-    if member and re.search(rf"(\.{member.group(1)}\b|\b{member.group(1)}:)", sources):
+    if member and re.search(rf"(\.{member.group(1)}\b|\b{member.group(1)}:|\b{member.group(1)}, \.\.)", sources):
         return True
     return re.search(rf"\b{re.escape(element)}\b", sources) is not None
 

@@ -26,6 +26,7 @@ from cpb_crypto import curves, suites
 from cpb_format import codec
 from cpb_format.schema import load, suite_name
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from second_arithmetic import SecondCurve
@@ -44,6 +45,15 @@ GC256A = gostcrypto_curve("id-tc26-gost-3410-2012-256-paramSetA", GOST_ELEMENT_2
 GC512A = gostcrypto_curve("id-tc26-gost-3410-12-512-paramSetA", GOST_ELEMENT_512)
 P256 = nist_curve(curves.P256_CURVE)
 CURVE_SM2 = gmssl_curve()
+SLHDSA_ELEMENT_LENGTH = 24
+SLHDSA_SEED_LENGTH = 72
+MLDSA_SEED_LENGTH = 32
+# The suites whose owner keys are points: the curve, the largest private key and the form of a public key.
+OWNER_KEYS_OF_POINTS = {
+    suites.SUITE_0X0001: (P256, P256.order - 1, P256.big_endian),
+    suites.SUITE_0X0005: (GC512A, GC512A.order - 1, GC512A.little_endian),
+    suites.SUITE_0X0006: (CURVE_SM2, CURVE_SM2.order - 2, CURVE_SM2.big_endian),
+}
 
 Opener = Callable[[bytes, bytes, bytes, bytes], bytes | None]
 Verifier = Callable[[SecondCurve, bytes, bytes, bytes], bool]
@@ -100,6 +110,24 @@ VERIFIERS |= {
 SUITES_WITH_KEYS_OF_POINTS = frozenset(number for number, _ in VERIFIERS)
 
 
+def second_owner_public_key(number: int, seed: bytes) -> bytes | None:
+    """The public key a seed of a group owner determines, by other arithmetic than the one that wrote it: None
+    for a seed that determines none. Of an SLH-DSA key it gives only PK.seed, the first half: the vectors of
+    the ACVP server stand for the root."""
+    if number in OWNER_KEYS_OF_POINTS:
+        curve, largest, encode = OWNER_KEYS_OF_POINTS[number]
+        scalar = int.from_bytes(seed, "big")
+        if len(seed) != curve.element_length or not 1 <= scalar <= largest:
+            return None
+        point = curve.multiply(scalar, curve.base)
+        return None if point is None else encode(point)
+    if number == suites.SUITE_0X0002:
+        return seed[-SLHDSA_ELEMENT_LENGTH:] if len(seed) == SLHDSA_SEED_LENGTH else None
+    if len(seed) != MLDSA_SEED_LENGTH:
+        return None
+    return mldsa.MLDSA87PrivateKey.from_seed_bytes(seed).public_key().public_bytes_raw()
+
+
 def with_changed_bit(data: bytes) -> bytes:
     return data[:-1] + bytes([data[-1] ^ 1])
 
@@ -148,6 +176,26 @@ class SecondSignatures(unittest.TestCase):
             public, signature = raw(case["public_key"]), raw(case["signature"])
             self.assertTrue(second_signatures.gost_accepts(curve, public, content, signature))
             self.assertFalse(second_signatures.gost_accepts(curve, public, content, with_changed_bit(signature)))
+
+
+class OwnerKeySeeds(unittest.TestCase):
+    """The key pairs that the seeds of a group owner determine (docs/spec/api.md, Section 8.1)."""
+
+    def test_public_keys(self) -> None:
+        for number, document in vector_files():
+            for case in document["owner_key_seeds"]:
+                with self.subTest(suite=suite_name(number), description=case["description"], source=case["source"]):
+                    public_key = second_owner_public_key(number, raw(case["seed"]))
+                    self.assertEqual(case["result"] == VALID, public_key is not None)
+                    if public_key is None:
+                        self.assertIsNone(case["public_key"])
+                    else:
+                        self.assertTrue(raw(case["public_key"]).startswith(public_key))
+
+    def test_each_suite_has_published_key_pairs(self) -> None:
+        for number, document in vector_files():
+            published = [case for case in document["owner_key_seeds"] if case["source"] is not None]
+            self.assertTrue(published, suite_name(number))
 
 
 class CryptoVectors(unittest.TestCase):

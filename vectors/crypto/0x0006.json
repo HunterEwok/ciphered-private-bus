@@ -748,5 +748,91 @@
    "content": "cb",
    "result": "valid"
   }
+ ],
+ "owner_key_seeds": [
+  {
+   "description": "a published key pair",
+   "source": "OpenSSL 3.4.0, test/sm2_internal_test.c (the signature example of GM/T 0003.5-2012, Annex A): GM/T 0003.5-2012, Annex A",
+   "seed": "3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8",
+   "public_key": "0409f9df311e5421a150dd7d161e4bc5c672179fad1833fc076bb08ff356f35020ccea490ce26775a52dc6ea718cc1aa600aed05fbf35e084a6632f6072da9ad13",
+   "result": "valid"
+  },
+  {
+   "description": "a published key pair",
+   "source": "OpenSSL 3.4.0, test/recipes/30-test_evp_data/evppkey_sm2.txt: SM2_key1",
+   "seed": "d09156733017bdad809fd9bbd8c693f60230593169b6f94aaf1c8ee138cc99b5",
+   "public_key": "04393a2ad9e27e43acaaab85a19d3b85591e14406157175addd37bf77ff0caf9ed37fcf3a8b4f55c038523261fca6636afe6a7afa2a1482a606f5cb3a18b2e2a1e",
+   "result": "valid"
+  },
+  {
+   "description": "every byte 0xff",
+   "source": null,
+   "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "d = 1",
+   "source": null,
+   "seed": "0000000000000000000000000000000000000000000000000000000000000001",
+   "public_key": "0432c4ae2c1f1981195f9904466a39c9948fe30bbff2660be1715a4589334c74c7bc3736a2f4f6779c59bdcee36b692153d0a9877cc62a474002df32e52139f0a0",
+   "result": "valid"
+  },
+  {
+   "description": "the largest d",
+   "source": null,
+   "seed": "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54121",
+   "public_key": "0456cefd60d7c87c000d58ef57fa73ba4d9c0dfa08c08a7331495c2e1da3f2bd52ce481818337e760997aca31f07150e429217b3e6d093718f9087f2c568f5dc3c",
+   "result": "valid"
+  },
+  {
+   "description": "d = 0",
+   "source": null,
+   "seed": "0000000000000000000000000000000000000000000000000000000000000000",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "one above the largest d",
+   "source": null,
+   "seed": "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54122",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "d equal to the order of the curve",
+   "source": null,
+   "seed": "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "the first byte zero",
+   "source": null,
+   "seed": "008c3514e4ba441b379191edc66ab24ba24f8f693a6539141b9ce170bed48c62",
+   "public_key": "045a343854805459f6f176b618409e56d280ad72a14d53ffb6da42ee48aa19246867ab5427089eef2597e955bd156ac2306bed9906b01c98e3049083bccdc6566c",
+   "result": "valid"
+  },
+  {
+   "description": "one byte missing",
+   "source": null,
+   "seed": "628c3514e4ba441b379191edc66ab24ba24f8f693a6539141b9ce170bed48c",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "one byte too many",
+   "source": null,
+   "seed": "628c3514e4ba441b379191edc66ab24ba24f8f693a6539141b9ce170bed48c6200",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "no byte",
+   "source": null,
+   "seed": "",
+   "public_key": null,
+   "result": "invalid"
+  }
  ]
 }

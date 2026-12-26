@@ -738,6 +738,71 @@
    "result": "valid"
   }
  ],
+ "owner_key_seeds": [
+  {
+   "description": "a published key pair",
+   "source": "NIST ACVP server, SLH-DSA-keyGen-FIPS205: tcId 41",
+   "seed": "d08bb6f89d7de5cd278a63db307e7b1e03b451581f4c96d2fc2a0a9952b69f67b0d6f36f9ffb7b187b5950b1a717c96cdab8eb6860170221ce520c3a8eb37b0b1c5a2dc4af309f50",
+   "public_key": "dab8eb6860170221ce520c3a8eb37b0b1c5a2dc4af309f50895b8a319ca3fa026cd4d8a1f17f91746c32f85522bcba51",
+   "result": "valid"
+  },
+  {
+   "description": "a published key pair",
+   "source": "NIST ACVP server, SLH-DSA-keyGen-FIPS205: tcId 42",
+   "seed": "0018acc7d32beb60e31a3c43ea245b3b04c981932ba2f92b1d4c3e4111ce8436b3ab2e55f9ea0d2c274913b662718c86318e205236bdfd12284d670f07a5a2e17ec19ee88f49a0a7",
+   "public_key": "318e205236bdfd12284d670f07a5a2e17ec19ee88f49a0a7ec07792d485066dc183e74a459988712beb2b77f829e1777",
+   "result": "valid"
+  },
+  {
+   "description": "a published key pair",
+   "source": "NIST ACVP server, SLH-DSA-keyGen-FIPS205: tcId 43",
+   "seed": "ed4dafda097fe2d94575a6655ed0ac69b1c78d03c7ed82efc4bd3a24cb1cae6685b750d3612bbbdb0e52d9896020f93e8972147baa83c25a8f28666d0a89ff353f5af7f315969f3b",
+   "public_key": "8972147baa83c25a8f28666d0a89ff353f5af7f315969f3b571974df516d7c13110f645727278a0ee74d81a3ee8083c1",
+   "result": "valid"
+  },
+  {
+   "description": "every byte 0xff",
+   "source": null,
+   "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "public_key": "ffffffffffffffffffffffffffffffffffffffffffffffff7a793c0d0bda805d81860d4981239fb4181216ede3f6625e",
+   "result": "valid"
+  },
+  {
+   "description": "every byte zero",
+   "source": null,
+   "seed": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "public_key": "000000000000000000000000000000000000000000000000b53372f9ff6b3948d0da099ffc20556673068b99e66ae858",
+   "result": "valid"
+  },
+  {
+   "description": "the first byte zero",
+   "source": null,
+   "seed": "00257d9d01dc60955ae116efcd731a838702eb394f2256eaa3f6bd56ff36f6b8b3e2c887360a460903bb54eb50571ae7d762e7061948ff4dd23e951cee18d403c2ddc78c4355f0af",
+   "public_key": "d762e7061948ff4dd23e951cee18d403c2ddc78c4355f0af13a7dd6a53408c0743dd2babb91d5552edc3e6d3ebadac3c",
+   "result": "valid"
+  },
+  {
+   "description": "one byte missing",
+   "source": null,
+   "seed": "0d257d9d01dc60955ae116efcd731a838702eb394f2256eaa3f6bd56ff36f6b8b3e2c887360a460903bb54eb50571ae7d762e7061948ff4dd23e951cee18d403c2ddc78c4355f0",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "one byte too many",
+   "source": null,
+   "seed": "0d257d9d01dc60955ae116efcd731a838702eb394f2256eaa3f6bd56ff36f6b8b3e2c887360a460903bb54eb50571ae7d762e7061948ff4dd23e951cee18d403c2ddc78c4355f0af00",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "no byte",
+   "source": null,
+   "seed": "",
+   "public_key": null,
+   "result": "invalid"
+  }
+ ],
  "short_code": {
   "section": "8.6",
   "run": {

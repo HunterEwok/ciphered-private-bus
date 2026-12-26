@@ -31,7 +31,7 @@ A second set of tests checks an implementation of the
 | `tools/make_application_protocol_vectors.py`, `vectors/application-protocols/` | the message vectors of the application protocols | Python, JSON, `vectors/application-protocols-schema.json` |
 | `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
 | `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
-| `tools/extract_source_vectors.py`, `vectors/sources/` | the vectors that the defining texts print, copied from those texts by a program | Python, JSON |
+| `tools/extract_source_vectors.py`, `vectors/sources/` | the vectors that the defining texts print, and a few key pairs of the published tests of the NIST ACVP server and of OpenSSL, copied from those texts by a program | Python, JSON |
 | `tools/fetch_vector_sources.py` | the vectors of Project Wycheproof and the NIST ACVP server, each file pinned by commit and SHA-256 | Python |
 | `tools/make_crypto_vectors.py`, `vectors/crypto/` | the cryptographic vectors of the bus, one file for each cipher suite | Python, JSON, `vectors/crypto-schema.json` |
 
@@ -71,7 +71,7 @@ under it, against the vectors of its source:
 
 | Source | Where | Algorithms |
 | --- | --- | --- |
-| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), SM4-GCM (RFC 8998), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11), SM3 and SM2 (the examples of GB/T 32905 and GB/T 32918.2 in their drafts), GOST R 34.11-2012 (RFC 6986), Kuznyechik (RFC 7801), MGM (RFC 9058), HMAC, the key derivation and the parameter sets of GOST (RFC 7836), GOST R 34.10-2012 (RFC 7091), and HKDF, TLSTREE, Kuznyechik-MGM records, ECDHE and signatures as TLS 1.3 uses them (RFC 9367, Example 1), the key encapsulation of the HPKE cases with ML-KEM-1024 and X-Wing (draft-ietf-hpke-pq, revision 05, A.3.1 and A.5.1), SPAKE2+ on P-256 and P-384 (RFC 9383, Appendix C), SESPAKE on id-tc26-gost-3410-2012-256-paramSetA (RFC 8133, Appendix A.2.6) |
+| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), SM4-GCM (RFC 8998), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11), SM3 and SM2 (the examples of GB/T 32905 and GB/T 32918.2 in their drafts), GOST R 34.11-2012 (RFC 6986), Kuznyechik (RFC 7801), MGM (RFC 9058), HMAC, the key derivation and the parameter sets of GOST (RFC 7836), GOST R 34.10-2012 (RFC 7091), key pairs of ML-DSA-87 and SLH-DSA-SHA2-192s (the ACVP server) and of SM2 on curveSM2 (OpenSSL, one of them from GM/T 0003.5), and HKDF, TLSTREE, Kuznyechik-MGM records, ECDHE and signatures as TLS 1.3 uses them (RFC 9367, Example 1), the key encapsulation of the HPKE cases with ML-KEM-1024 and X-Wing (draft-ietf-hpke-pq, revision 05, A.3.1 and A.5.1), SPAKE2+ on P-256 and P-384 (RFC 9383, Appendix C), SESPAKE on id-tc26-gost-3410-2012-256-paramSetA (RFC 8133, Appendix A.2.6) |
 | Project Wycheproof | fetched by `tools/fetch_vector_sources.py` | HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, SM4-GCM, ECDSA P-256, ECDH P-256, X25519, ML-DSA, ML-KEM |
 | NIST ACVP server | fetched by `tools/fetch_vector_sources.py` | ML-DSA, ML-KEM, SLH-DSA-SHA2-192s |
 
@@ -94,8 +94,10 @@ key schedule of each key exchange in both directions (Sections 10.1 and 10.2), e
 (Section 10.4), the binder (Section 10.3), signatures over `SignatureContent` (Section 3.4), those
 of a recovery key proof and of an owner key confirmation with them (Sections 6.9 and 6.10), `Encap` and `Decap` to the session key pairs
 (Section 4.9), packets sealed at chosen sequence numbers (Section 9.2), and the exchange of the short
-bootstrapping code with the cases each side refuses (Section 8.6). Every input comes from SHAKE256 of
-a label, so the files are the same on every run, and `tools/make_crypto_vectors.py --check` fails if a
+bootstrapping code with the cases each side refuses (Section 8.6). With them stand seeds that a group
+owner may keep and the public key of the key pair each determines ([interface](../docs/spec/api.md),
+Section 8.1): published key pairs, the ends of the range of the private keys and seeds that determine
+none. Every other input comes from SHAKE256 of a label, so the files are the same on every run, and `tools/make_crypto_vectors.py --check` fails if a
 file differs from what the generator writes.
 
 A case has the result `valid` where a receiver accepts it, `invalid` where it refuses it, and
@@ -113,7 +115,8 @@ each file names, since the format does not define one.
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other
 libraries, verifies every signature, and opens every encapsulation and packet.
 `test_second_implementations.py` beside it opens the packets and verifies the signatures whose keys
-are points with code apart from `tools/cpb_crypto/`, which first passes the published examples.
+are points with code apart from `tools/cpb_crypto/`, which first passes the published examples, and makes
+the public key of every seed again.
 
 ## Message Vectors
 

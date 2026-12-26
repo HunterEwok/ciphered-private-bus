@@ -113,6 +113,7 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
     let generated = world.prepare_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
     let host_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_HOST);
     let (owner_key_made, _) = OwnerKeyPair::try_make(suite, &OWNER_KEY_RANDOM)?;
+    let (made_from_seed, _) = OwnerKeyPair::from_seed(suite, &OWNER_KEY_RANDOM)?;
     let hosting = host_calls(&mut world, device, suite)?;
     let claim = Claim {
         test: TEST,
@@ -120,18 +121,21 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
         section: "api.md 2.7",
         expected: "a function of a part of the interface returns CPB_STATUS_NOT_BUILT exactly when cpb_build_features \
                    leaves that part out: every function of a host and every function of Section 8 on a core for \
-                   hosting, and cpb_core_generate_device_key and cpb_make_owner_key_pair for keys held in the library",
+                   hosting, and cpb_core_generate_device_key, cpb_make_owner_key_pair and cpb_make_owner_key_pair_from_seed for keys \
+                   held in the library",
         strength: Strength::Required,
     };
     let observed = format!(
         "cpb_build_features {features:#x}; the functions of a host {}; making a device key {:?}, an owner key pair \
-         {owner_key_made:?}",
+         {owner_key_made:?}, from a seed {made_from_seed:?}",
         described(&hosting),
         generated.status
     );
     let held = hosting.iter().all(|call| as_built(host_built, *call))
         && as_built(key_built, generated)
-        && (owner_key_made == cpb_status::CPB_STATUS_NOT_BUILT) != key_built;
+        && [owner_key_made, made_from_seed]
+            .iter()
+            .all(|status| (*status == cpb_status::CPB_STATUS_NOT_BUILT) != key_built);
     check(&world, claim, &observed, held)?;
     left_out_on_a_wiped_core_too(&mut world, TEST, device, (host_built, key_built))
 }

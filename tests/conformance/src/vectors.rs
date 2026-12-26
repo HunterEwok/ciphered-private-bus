@@ -73,6 +73,43 @@ pub fn file_of(suite: cpb_cipher_suite) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/format").join(format!("0x{:04X}.json", suite.0))
 }
 
+/// A seed that a group owner keeps in place of a private key (api.md 8.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnerKeySeed {
+    /// What it is, in words, with the place where its key pair is published, if it is.
+    pub description: String,
+    /// Its bytes.
+    pub seed: Vec<u8>,
+    /// The public key of the key pair it determines, or none where it determines none.
+    pub public_key: Option<Vec<u8>>,
+}
+
+/// The seeds of `vectors/crypto/` for the owner signature algorithm of a suite.
+///
+/// # Errors
+///
+/// The file cannot be read or is not what `vectors/crypto-schema.json` says.
+pub fn owner_key_seeds(suite: cpb_cipher_suite) -> Result<Vec<OwnerKeySeed>, String> {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/crypto").join(format!("0x{:04X}.json", suite.0));
+    let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let document = json::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+    let cases = document.get("owner_key_seeds").and_then(Value::as_array).ok_or("no owner_key_seeds")?;
+    cases.iter().map(owner_key_seed).collect()
+}
+
+fn owner_key_seed(case: &Value) -> Result<OwnerKeySeed, String> {
+    let text = |name: &str| case.get(name).and_then(Value::as_text);
+    let what = text("description").ok_or("a seed without a description")?;
+    let description = text("source").map_or_else(|| what.to_owned(), |source| format!("{what}, {source}"));
+    let seed = hex(text("seed").ok_or("a case without a seed")?)?;
+    let public_key = text("public_key").map(hex).transpose()?;
+    if public_key.is_some() != (text("result") == Some("valid")) {
+        return Err(format!("{description}: a public key stands exactly with a valid seed"));
+    }
+    Ok(OwnerKeySeed { description, seed, public_key })
+}
+
 /// The bytes of a string of hexadecimal digits.
 ///
 /// # Errors

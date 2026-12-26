@@ -6,7 +6,8 @@
 
 Each file holds, with the section of the message format that defines it: ExpandWithLabel (10.1),
 the packet keys of each key exchange (10.2), the binder (10.3), RefHash (10.4), signatures over
-SignatureContent (3.4), key encapsulation (4.9) and sealed packets (9.1, 9.2). Every structure is
+SignatureContent (3.4), key encapsulation (4.9) and sealed packets (9.1, 9.2); and the owner key pairs
+that seeds determine (api.md, 8.1). Every structure is
 written by tools/cpb_format from the schema and every algorithm comes from tools/cpb_crypto, checked
 first by tools/crypto_tests. All inputs are derived from fixed labels, so the files are written again
 byte for byte.
@@ -38,6 +39,7 @@ from cpb_format.schema import ROOT, Schema, load, suite_name
 
 OUTPUT_DIRECTORY = ROOT / "vectors" / "crypto"
 VECTOR_SCHEMA = "../crypto-schema.json"
+SOURCE_DIRECTORY = ROOT / "vectors" / "sources"
 JSON_INDENT = 1
 VALID = "valid"
 INVALID = "invalid"
@@ -107,6 +109,33 @@ def flip(data: bytes, position: int) -> bytes:
     """The bytes with the lowest bit of one byte changed; a negative position counts from the end."""
     index = position % len(data)
     return data[:index] + bytes([data[index] ^ LOW_BIT]) + data[index + 1 :]
+
+
+def published_owner_keys(number: int) -> list[tuple[str, bytes, bytes | None]]:
+    """Where a key pair of the owner signature algorithm of a suite is published, the seed that determines it
+    (api.md, Section 8.1) and its public key, unless the source prints only signatures of it."""
+    pairs: dict[str, tuple[str, bytes, bytes | None]] = {}
+    for name in PUBLISHED_OWNER_KEYS[number]:
+        document = json.loads((SOURCE_DIRECTORY / f"{name}.json").read_text(encoding="utf-8"))
+        for case in document["cases"]:
+            source = f"{document['source']}: {case['section']}"
+            for seed, public_key in published_pairs_of(case):
+                pairs.setdefault(seed.hex(), (source, seed, public_key))
+    return list(pairs.values())
+
+
+def published_pairs_of(case: dict[str, str]) -> Iterator[tuple[bytes, bytes | None]]:
+    """The seeds and public keys of one case of vectors/sources/."""
+    if "seed" in case and "public_key" in case:
+        yield bytes.fromhex(case["seed"]), bytes.fromhex(case["public_key"])
+    elif "private_key" in case:
+        public_key = case.get("public_key")
+        yield bytes.fromhex(case["private_key"]), None if public_key is None else bytes.fromhex(public_key)
+    elif "private_key_a" in case:
+        for side in "ab":
+            # [RFC7836], Appendix B, prints these private keys as little-endian numbers.
+            seed = bytes(reversed(bytes.fromhex(case[f"private_key_{side}"])))
+            yield seed, bytes.fromhex(case[f"public_key_{side}"])
 
 
 def key_curve(scheme: Any) -> tuple[PrimeCurve, Callable[[Point], bytes]] | None:
@@ -290,6 +319,7 @@ class SuiteVectors:
             "signatures": self.signatures(),
             "key_encapsulation": self.key_encapsulation(),
             "packets": self.packets(),
+            "owner_key_seeds": self.owner_key_seeds(),
         } | ({"short_code": self.short_code()} if self.suite.number in SHORT_CODE_SUITES else {})
 
     def key_forms(self) -> dict[str, Any]:
@@ -939,6 +969,48 @@ class SuiteVectors:
             INVALID,
         )
 
+    def owner_key_seeds(self) -> list[dict[str, Any]]:
+        """Seeds of a group owner and the public key of the key pair each determines (api.md, Section 8.1): published
+        key pairs, the ends of the range of the private keys and seeds that determine none."""
+        scheme = self.suite.owner_signature
+        length = scheme.seed_length
+        cases = [
+            self.owner_key_seed("a published key pair", seed, public_key, source)
+            for source, seed, public_key in published_owner_keys(self.suite.number)
+        ]
+        others = {"every byte 0xff": b"\xff" * length}
+        if (curve := key_curve(scheme)) is None:
+            others["every byte zero"] = bytes(length)
+        else:
+            largest = scheme.largest_private_key
+            numbers = {"d = 1": 1, "the largest d": largest, "d = 0": 0, "one above the largest d": largest + 1}
+            if curve[0].order != largest + 1:
+                numbers["d equal to the order of the curve"] = curve[0].order
+            others |= {name: number.to_bytes(length, "big") for name, number in numbers.items()}
+        whole = material(self.label("seed of a group owner"), length)
+        others |= {
+            "the first byte zero": bytes(1) + whole[1:],
+            "one byte missing": whole[:-1],
+            "one byte too many": whole + bytes(1),
+            "no byte": b"",
+        }
+        return cases + [self.owner_key_seed(description, seed) for description, seed in others.items()]
+
+    def owner_key_seed(
+        self, description: str, seed: bytes, published: bytes | None = None, source: str | None = None
+    ) -> dict[str, Any]:
+        pair = self.suite.owner_signature.owner_key_pair(seed)
+        public_key = None if pair is None else pair[1]
+        if published is not None and published != public_key:
+            raise AssertionError(f"{self.label(description)}: another public key than that of {source}")
+        return {
+            "description": description,
+            "source": source,
+            "seed": seed.hex(),
+            "public_key": None if public_key is None else public_key.hex(),
+            "result": INVALID if public_key is None else VALID,
+        }
+
     def key_encapsulation(self) -> list[dict[str, Any]]:
         scheme = self.suite.kem
         device = self.devices["B"]
@@ -1150,6 +1222,15 @@ def high_s(signature: bytes) -> bytes:
     return signature[:half] + (P256_ORDER - s).to_bytes(half, "big")
 
 
+# The files of vectors/sources/ with key pairs of the owner signature algorithm of each suite.
+PUBLISHED_OWNER_KEYS = {
+    suites.SUITE_0X0001: ("rfc6979",),
+    suites.SUITE_0X0002: ("acvp_slhdsa_key_generation",),
+    suites.SUITE_0X0003: ("acvp_mldsa87_key_generation",),
+    suites.SUITE_0X0004: ("acvp_mldsa87_key_generation",),
+    suites.SUITE_0X0005: ("rfc7836",),
+    suites.SUITE_0X0006: ("sm2_curve_example", "sm2_curve_key"),
+}
 # The forms of private keys in these vectors; the message format writes no private key.
 KEY_FORMS = {
     suites.SUITE_0X0001: "P-256 scalar, 32 bytes big-endian (SerializePrivateKey of RFC 9180, Section 7.1.2); "

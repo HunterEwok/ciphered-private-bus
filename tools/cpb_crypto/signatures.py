@@ -4,9 +4,10 @@
 """Signature algorithms of the cipher suites (format.md, Sections 4.3 to 4.8 and 4.9).
 
 Every scheme makes its key pair from a seed and signs deterministically, so that a vector is the same
-every time it is written. How a seed becomes a key pair is this tool's own choice, except where the
-defining standard has a key generation from a seed (ML-DSA, SLH-DSA): the bus never makes a key from
-a seed of the tool, it only reads the public keys and signatures that come out.
+every time it is written. How `key_pair` makes a key pair from a seed is this tool's own choice, except where the
+defining standard has a key generation from a seed (ML-DSA, SLH-DSA): the bus only reads the public keys
+and signatures that come out. `owner_key_pair` makes it as api.md, Section 8.1, says for the seed that a
+group owner keeps.
 """
 
 from __future__ import annotations
@@ -55,6 +56,11 @@ class SignatureScheme(Protocol):
         """(private key, public key) from a seed of seed_length bytes."""
         ...
 
+    def owner_key_pair(self, seed: bytes) -> tuple[bytes, bytes] | None:
+        """(private key, public key) that the seed of a group owner determines (api.md, Section 8.1), or
+        None for a seed of another length or outside the range of the private keys."""
+        ...
+
     def sign(self, private_key: bytes, message: bytes) -> bytes: ...
 
     def verify(self, public_key: bytes, message: bytes, signature: bytes) -> bool: ...
@@ -63,6 +69,12 @@ class SignatureScheme(Protocol):
 def scalar_from_seed(seed: bytes, order: int) -> int:
     """A scalar in [1, order - 1] from a seed: this tool's own rule, not one of the bus."""
     return int.from_bytes(seed, "big") % (order - 1) + 1
+
+
+def scalar_of_owner_seed(seed: bytes, length: int, largest: int) -> int | None:
+    """The private key that a seed of a group owner is, big-endian, if it is in [1, largest] (api.md, Section 8.1)."""
+    scalar = int.from_bytes(seed, "big")
+    return scalar if len(seed) == length and 1 <= scalar <= largest else None
 
 
 @dataclass(frozen=True)
@@ -76,7 +88,17 @@ class EcdsaP256:
     order: int = P256_ORDER
 
     def key_pair(self, seed: bytes) -> tuple[bytes, bytes]:
-        scalar = scalar_from_seed(seed, self.order)
+        return self.key_pair_of_scalar(scalar_from_seed(seed, self.order))
+
+    @property
+    def largest_private_key(self) -> int:
+        return self.order - 1
+
+    def owner_key_pair(self, seed: bytes) -> tuple[bytes, bytes] | None:
+        scalar = scalar_of_owner_seed(seed, self.seed_length, self.largest_private_key)
+        return None if scalar is None else self.key_pair_of_scalar(scalar)
+
+    def key_pair_of_scalar(self, scalar: int) -> tuple[bytes, bytes]:
         private = ec.derive_private_key(scalar, ec.SECP256R1())
         return scalar.to_bytes(P256_SCALAR_LENGTH, "big"), self.public_key_of(private)
 
@@ -136,6 +158,9 @@ class MlDsa:
         public, private = _MLDSA_OF_PYTHON[self.name].key_derive(seed)
         return private, public
 
+    def owner_key_pair(self, seed: bytes) -> tuple[bytes, bytes] | None:
+        return self.key_pair(seed) if len(seed) == self.seed_length else None
+
     def sign(self, private_key: bytes, message: bytes) -> bytes:
         signature = _MLDSA_OF_PYTHON[self.name].sign(private_key, message, deterministic=True)
         public = _MLDSA_OF_PYTHON[self.name].pk_from_sk(private_key)
@@ -183,6 +208,9 @@ class SlhDsaSha2192s:
         secret_seed, secret_prf, public_seed, root = self._parts(seed)
         return secret_seed + secret_prf + public_seed + root, public_seed + root
 
+    def owner_key_pair(self, seed: bytes) -> tuple[bytes, bytes] | None:
+        return self.key_pair(seed) if len(seed) == self.seed_length else None
+
     def sign(self, private_key: bytes, message: bytes) -> bytes:
         secret = SlhDsaSecretKey.from_digest(private_key, sha2_192s)
         return secret.sign_pure(message, randomize=False)
@@ -220,7 +248,18 @@ class Sm2:
 
     def key_pair(self, seed: bytes) -> tuple[bytes, bytes]:
         """d in [1, n - 2] (GB/T 32918.1, Section 6.1)."""
-        scalar = scalar_from_seed(seed, self.curve.order - 1)
+        return self.key_pair_of_scalar(scalar_from_seed(seed, self.curve.order - 1))
+
+    @property
+    def largest_private_key(self) -> int:
+        """n - 2: with d = n - 1 the inverse of 1 + d that a signature takes does not exist."""
+        return self.curve.order - 2
+
+    def owner_key_pair(self, seed: bytes) -> tuple[bytes, bytes] | None:
+        scalar = scalar_of_owner_seed(seed, self.seed_length, self.largest_private_key)
+        return None if scalar is None else self.key_pair_of_scalar(scalar)
+
+    def key_pair_of_scalar(self, scalar: int) -> tuple[bytes, bytes]:
         public = self.curve.multiply(scalar, self.curve.generator)
         return scalar.to_bytes(self.curve.element_length, "big"), self.curve.encode_uncompressed(public)
 

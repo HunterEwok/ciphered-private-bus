@@ -40,6 +40,8 @@ allowed-confusables = ["×", "–", "‘", "’"]
 ".github/scripts/*.py" = ["S603", "S607"]
 # It runs Cargo and the test programs Cargo built.
 "tools/run_tests.py" = ["S603"]
+# It runs the test programs Cargo built, and cargo-fuzz.
+"tools/run_random_tests.py" = ["S603"]
 # It runs cargo-fuzz and rustc.
 "tools/run_fuzzers.py" = ["S603", "S607"]
 # It runs git and the script under test.

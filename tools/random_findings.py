@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""What tools/run_random_tests.py keeps of its findings: which of them are of one kind, and the folder that
+holds the first cases of each kind."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# So many cases of a kind are kept; the others are counted.
+CASES_KEPT = 5
+FIRST_CASE = "case-1"
+# The end of the output that a case keeps.
+OUTPUT_CHARACTERS = 200_000
+# A kind is told from the others by the beginning of what was observed.
+KIND_CHARACTERS = 300
+NUMBER = re.compile(r"0x[0-9A-Fa-f]+|\d+")
+# The calls that a result line lists, as many as the run made: a kind is which they are, not how often.
+CALL = re.compile(r"cpb_\w+ returned \w+")
+# What repeats a finding, at the beginning of its result line (tests/README.md).
+SETTING = re.compile(r"(CPB_FUZZ_\w+)=(\w+)[ :]")
+PROGRESS = re.compile(r"(?P<test>\S+): (?P<given>\d+) of \d+ inputs")
+# The line in which a program says why it failed, the most telling first.
+FAILURES = (
+    re.compile(r"^SUMMARY: .*$", re.MULTILINE),
+    re.compile(r"^Error: .*$", re.MULTILINE),
+    re.compile(r"^.*panicked at .*(?:\n.*)?$", re.MULTILINE),
+    re.compile(r"^.*ERROR: .*$", re.MULTILINE),
+)
+
+
+@dataclass(frozen=True)
+class Case:
+    """One finding: the test, its failed check as the result line has it, and the command that repeats it."""
+
+    test: str
+    check: dict[str, object]
+    repeat: str
+    output: str
+    variables: dict[str, str] = field(default_factory=dict)
+    input: Path | None = None
+
+    def kind(self) -> tuple[str, str, str]:
+        observed = str(self.check["observed"])
+        calls = sorted({NUMBER.sub("#", call) for call in CALL.findall(observed)})
+        said = "; ".join(calls) if calls else NUMBER.sub("#", observed)
+        return self.test, str(self.check.get("section", "")), said[:KIND_CHARACTERS]
+
+
+@dataclass
+class Kind:
+    """The findings of one kind."""
+
+    number: int
+    first: Case
+    cases: int = 0
+
+    def line(self) -> str:
+        observed = " ".join(str(self.first.check["observed"]).split())
+        return f"kind {self.number}, cases {self.cases}: {self.first.test}: {observed}"
+
+
+@dataclass
+class Findings:
+    """The findings of a run, by kind, and their folder."""
+
+    folder: Path
+    kinds: dict[tuple[str, str, str], Kind] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def add(self, case: Case) -> tuple[Kind, Path | None]:
+        """Counts a finding; gives its kind, and the folder of the case if it is kept."""
+        with self.lock:
+            kind = self.kinds.setdefault(case.kind(), Kind(len(self.kinds) + 1, case))
+            kind.cases += 1
+            place = None
+            if kind.cases <= CASES_KEPT:
+                place = self.folder / f"kind-{kind.number}" / f"case-{kind.cases}"
+                write_case(place, case)
+            (self.folder / "kinds.txt").write_text("\n".join(self.lines()) + "\n")
+            return kind, place
+
+    def lines(self) -> list[str]:
+        return [kind.line() for kind in self.kinds.values()]
+
+    def listed(self) -> list[str]:
+        with self.lock:
+            return self.lines() or ["no findings"]
+
+    def of_test(self, test: str) -> int:
+        with self.lock:
+            return sum(kind.cases for kind in self.kinds.values() if kind.first.test == test)
+
+    def count(self) -> str:
+        with self.lock:
+            return f"{sum(kind.cases for kind in self.kinds.values())} findings of {len(self.kinds)} kinds"
+
+
+def write_case(place: Path, case: Case) -> None:
+    place.mkdir(parents=True)
+    lines = [f"test: {case.test}", *(f"{name}: {text}" for name, text in case.check.items())]
+    (place / "finding.txt").write_text("\n".join([*lines, f"to repeat it: {case.repeat}"]) + "\n")
+    (place / "output.txt").write_text(case.output)
+    if case.input:
+        shutil.copyfile(case.input, place / case.input.name)
+
+
+def failed_checks(results: Path) -> list[dict[str, object]]:
+    """The failed checks among the result lines of a round."""
+    if not results.exists():
+        return []
+    # A process that was ended may have left half a line.
+    lines = [line for line in results.read_text(errors="replace").splitlines() if line.endswith("}")]
+    return [check for check in map(json.loads, lines) if check["outcome"] == "failed"]
+
+
+def variables_in(observed: str) -> dict[str, str]:
+    """The variables at the beginning of a result line, which repeat its finding; none if it has none."""
+    found: dict[str, str] = {}
+    at = 0
+    while setting := SETTING.match(observed, at):
+        found[setting[1]] = setting[2]
+        at = setting.end()
+    return found
+
+
+def inputs_given(progress: Path) -> int:
+    """The inputs that a round gave in all its parts: a part begins its count anew."""
+    if not progress.exists():
+        return 0
+    given = [int(note["given"]) for note in map(PROGRESS.fullmatch, progress.read_text().splitlines()) if note]
+    following = [*given[1:], 0]
+    return sum(count for count, after in zip(given, following, strict=True) if after <= count)
+
+
+def failure_in(output: str, status: int) -> str:
+    """The line of the output of a program that says why it failed, else the last line that says anything."""
+    for pattern in FAILURES:
+        if found := pattern.search(output):
+            return found[0]
+    said = [line for line in output.splitlines() if line.strip()]
+    return f"ended with status {status}, the last line of the output: {said[-1] if said else 'none'}"
+
+
+def end_of(path: Path) -> str:
+    return path.read_text(errors="replace")[-OUTPUT_CHARACTERS:]
+
+
+def remove(folder: Path) -> None:
+    shutil.rmtree(folder, ignore_errors=True)

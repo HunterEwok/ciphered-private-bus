@@ -14,6 +14,7 @@
 
 use cpb_conformance::captured::{Captured, device_with_held_key, owner_held_group};
 use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, step_ok};
+use cpb_conformance::manage::approve_draft;
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::run_suite;
 use cpb_conformance::{Failure, check};
@@ -127,7 +128,7 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
     step_ok(&world, TEST, "api.md 8.3, A.1", call)?;
     let call = world.draft_set_group_name(host, HELD_GROUP_NAME)?;
     step_ok(&world, TEST, "api.md 8.3, A.1", call)?;
-    let approved = world.approve_draft(host)?;
+    let approved = approve_draft(&mut world, &group, host)?;
     let held = held_of(&world, participant);
     let request = held.first().cloned().ok_or("the host asked for no signature")?;
     let (cancelled, logged, sent) = cancel(&mut world, participant, &request, mark)?;
@@ -153,7 +154,7 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
             && sent == 0,
     )?;
     world.held_signatures.clear();
-    let (next, after_next) = (captured.recovery_key(&owner)?, captured.new_owner_key(&owner)?);
+    let (next, after_next) = (captured.recovery_key(&owner)?, captured.new_recovery_key(&owner)?);
     let updated = world.update_owner_key(host, &next, &after_next)?;
     let keys: Vec<cpb_signing_key> = held_of(&world, participant).iter().map(|request| request.signing_key).collect();
     check(

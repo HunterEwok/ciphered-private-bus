@@ -20,7 +20,7 @@ from typing import Any, TextIO
 
 from cpb_device import group_copy, invalid
 from cpb_device.device import PAIR, Device, HostState, merge
-from cpb_device.owner import NEXT_KEY, Owner
+from cpb_device.owner import NAMED_KEY, Owner
 from cpb_device.wire import DISPLAY_NAME, GROUP_NAME, RECOVERY_KEY, Wire
 
 HEX_FIELD = "hex"
@@ -84,6 +84,12 @@ def from_changes(value: Any) -> Any:
 
 def raw(request: dict[str, Any], name: str) -> bytes:
     return bytes.fromhex(request[name])
+
+
+def group_in(request: dict[str, Any]) -> dict[str, Any]:
+    """The Group the request names, as `to_json` wrote it."""
+    group = request["group"]
+    return {name: bytes.fromhex(value) if isinstance(value, str) else value for name, value in group.items()}
 
 
 def optional_raw(request: dict[str, Any], name: str) -> bytes | None:
@@ -222,30 +228,30 @@ class Server:
         if command == "new_owner":
             owner = Owner(request["suite"], raw(request, "seed"))
             self.owners[request["device"]] = owner
-            result = {"group": to_json(owner.group), "recovery_key": owner.next_key.hex()}
-            return {"ok": True, "result": result}
+            return {"ok": True, "result": self.keys_of(owner)}
         if command == "owner_group":
-            owner = self.owners[request["device"]]
-            return {"ok": True, "result": {"group": to_json(owner.group), "recovery_key": owner.next_key.hex()}}
+            return {"ok": True, "result": self.keys_of(self.owners[request["device"]])}
         if command == "owner_follow_update":
             self.owners[request["device"]].follow_update(raw(request, "recovery_key"))
             return {"ok": True, "result": {}}
         if command == "owner_next_group_state":
             owner = self.owners[request["device"]]
             held = self.held_state(owner, request)
-            state = owner.next_group_state(held, from_changes(request["changes"]))
+            state = owner.next_group_state(
+                held, from_changes(request["changes"]), from_changes(request.get("confirmation", {}))
+            )
             number = owner.wire.read("FullGroupState", state)["group_state"]["group_state_number"]
             return {"ok": True, "result": {"bytes": state.hex(), "number": number}}
         if command == "group_of_keys":
             wire = Wire(request["suite"])
-            recovery = {"cipher_suite": wire.suite_number, "owner_key": raw(request, "recovery_key")}
+            recovery = {"cipher_suite": wire.suite_number, "public_key": raw(request, "recovery_key")}
             group = {
-                "owner_key": raw(request, "owner_key"),
+                "confirming_key": raw(request, "confirming_key"),
                 "epoch": request["epoch"],
                 "recovery_key_hash": wire.ref(RECOVERY_KEY, wire.write("RecoveryKey", recovery)),
             }
             return {"ok": True, "result": {"group": to_json(group)}}
-        if command == "new_owner_key":
+        if command == "new_recovery_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
         if command == "owner_signature_of_state":
             signature = self.owners[request["device"]].signature_of_state(
@@ -273,6 +279,15 @@ class Server:
             "result": to_json(result) if result is not None else {},
             "outputs": [{"destination": to_json(destination), "bytes": data.hex()} for destination, data in outputs],
             "events": to_json(events),
+        }
+
+    @staticmethod
+    def keys_of(owner: Owner) -> dict[str, Any]:
+        """The Group of the group owner, the recovery key it names and the owner key of its epoch."""
+        return {
+            "group": to_json(owner.group),
+            "recovery_key": owner.recovery_public.hex(),
+            "owner_key": owner.public_key.hex(),
         }
 
     def held_state(self, owner: Owner, request: dict[str, Any]) -> dict[str, Any]:
@@ -310,14 +325,7 @@ class Server:
 
     @staticmethod
     def bind_group(device: Device, request: dict[str, Any]) -> None:
-        group = request["group"]
-        device.bind_group(
-            {
-                "owner_key": bytes.fromhex(group["owner_key"]),
-                "epoch": group["epoch"],
-                "recovery_key_hash": bytes.fromhex(group["recovery_key_hash"]),
-            }
-        )
+        device.bind_group(group_in(request))
 
     @staticmethod
     def owner_command(owner: Owner, command: str, request: dict[str, Any]) -> bytes:
@@ -328,10 +336,11 @@ class Server:
                 members,
                 state_changes=from_changes(request.get("state_changes", {})),
                 full_changes=from_changes(request.get("full_changes", {})),
+                confirmation=from_changes(request.get("confirmation", {})),
             )
         if command == "owner_key_update":
             return owner.key_update(
-                revealed=request.get("revealed", NEXT_KEY),
+                revealed=request.get("revealed", NAMED_KEY),
                 changes=from_changes(request.get("changes", {})),
                 signed_changes=from_changes(request.get("signed_changes", {})),
                 advance=request.get("advance", False),
@@ -342,14 +351,14 @@ class Server:
             )
         if command == "owner_closure":
             return owner.closure(
-                closing=request.get("closing", NEXT_KEY),
+                closing=request.get("closing", NAMED_KEY),
                 changes=from_changes(request.get("changes", {})),
                 signed_changes=from_changes(request.get("signed_changes", {})),
                 of_previous_epoch=request.get("of_previous_epoch", False),
             )
         if command == "owner_recovery_key_proof":
             return owner.recovery_key_proof(
-                signing=request.get("signing", NEXT_KEY),
+                signing=request.get("signing", NAMED_KEY),
                 changes=from_changes(request.get("changes", {})),
                 signed_changes=from_changes(request.get("signed_changes", {})),
             )
@@ -405,14 +414,8 @@ class Server:
         SignatureContent of `group` (Section 3.4): a message whose fields differ from what was sent
         and whose signature verifies."""
         type_name, value = device.wire.read_any(raw(request, "bytes"))
-        group = request["group"]
-        bound = {
-            "owner_key": bytes.fromhex(group["owner_key"]),
-            "epoch": group["epoch"],
-            "recovery_key_hash": bytes.fromhex(group["recovery_key_hash"]),
-        }
         changed = merge(value, from_changes(request.get("changes", {})))
-        return {"bytes": device.wire.signed(type_name, changed, device.private_key, bound).hex()}
+        return {"bytes": device.wire.signed(type_name, changed, device.private_key, group_in(request)).hex()}
 
     @staticmethod
     def name_hashes(device: Device, request: dict[str, Any]) -> dict[str, Any]:

@@ -58,12 +58,12 @@
         "owner_public_key": {"$ref": "#/$defs/hex"},
         "group": {
           "type": "object",
-          "required": ["owner_key", "epoch", "next_owner_key_hash"],
+          "required": ["confirming_key", "epoch", "recovery_key_hash"],
           "additionalProperties": false,
           "properties": {
-            "owner_key": {"$ref": "#/$defs/hex"},
+            "confirming_key": {"$ref": "#/$defs/hex"},
             "epoch": {"type": "integer", "minimum": 0},
-            "next_owner_key_hash": {"$ref": "#/$defs/hex"}
+            "recovery_key_hash": {"$ref": "#/$defs/hex"}
           }
         },
         "devices": {
@@ -173,7 +173,7 @@
       "additionalProperties": false,
       "properties": {
         "section": {"$ref": "#/$defs/section"},
-        "signer": {"enum": ["device", "owner", "next_owner"]},
+        "signer": {"enum": ["device", "owner", "confirming", "recovery"]},
         "description": {"type": "string"},
         "public_key": {"$ref": "#/$defs/hex"},
         "signature_content": {"$ref": "#/$defs/hex"},

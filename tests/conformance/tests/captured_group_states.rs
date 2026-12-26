@@ -20,9 +20,9 @@
 
 use cpb_conformance::captured::{
     BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED,
-    bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip, join,
-    join_captured_host, owner_held_group, owner_held_group_of_a_captured_host, sealed, sealed_bytes, start_and_pair,
-    supported_suites,
+    bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members,
+    confirmation_changes, flip, join, join_captured_host, owner_held_group, owner_held_group_of_a_captured_host,
+    sealed, sealed_bytes, start_and_pair, supported_suites,
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
@@ -373,7 +373,7 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
 /// and in the group state itself (format 3.4, 6.2). A captured host gives a member a later group state,
 /// in a `HostLine` and in a group state update packet, that differs from the honest one in the
 /// signature alone: the key of the group owner made it for a Group of another epoch, with another
-/// recovery key hash, or with another owner key. The member discards each naming
+/// recovery key hash, or with another confirming key. The member discards each naming
 /// `CPB_CHECK_SIGNATURE`; the honest `HostLine` it then takes.
 ///
 /// Requirement: R-026
@@ -400,7 +400,7 @@ fn member_takes_no_group_state_signed_for_another_group() -> Result<(), Failure>
         for (what, group_changes) in [
             ("another epoch", json::object([("epoch", next_epoch)])),
             ("another recovery key hash", json::object([("recovery_key_hash", flip())])),
-            ("another owner key", json::object([("owner_key", flip())])),
+            ("another confirming key", json::object([("confirming_key", flip())])),
         ] {
             for in_context_alone in [true, false] {
                 let signature =
@@ -1007,7 +1007,12 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
             json::object([("host_line", line.clone()), ("host_line_proof", proof)]),
             json::object([("host_line", line), ("host_line_proof", proof_of_the_host)]),
             json::object([("host_line_proof", json::object([("path", Value::Array(Vec::new()))]))]),
-            json::object([("group_state", json::object([("group", json::object([("recovery_key_hash", flip())]))]))]),
+            json::object([(
+                "group_state",
+                confirmation_changes("group", json::object([("recovery_key_hash", flip())])),
+            )]),
+            json::object([("group_state", confirmation_changes("owner_key", flip()))]),
+            json::object([("group_state", confirmation_changes("confirming_signature", flip()))]),
             json::object([("group_state", json::object([("application_data_hash", flip())]))]),
         ];
         for change in changes {

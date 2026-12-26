@@ -244,11 +244,13 @@ class SuiteVectors:
         self.context = codec.Context(suite.number)
         self.lengths = suite.lengths
         self.owner_private, self.owner_public = self.signature_key_pair(suite.owner_signature, "owner key, epoch 3")
-        recovery = self.signature_key_pair(suite.owner_signature, "owner key, epoch 4")
+        confirming = self.signature_key_pair(suite.owner_signature, "confirming key, epoch 3")
+        self.confirming_private, self.confirming_public = confirming
+        recovery = self.signature_key_pair(suite.owner_signature, "recovery key, epoch 3")
         self.recovery_private, self.recovery_public = recovery
-        recovery_key = self.write("RecoveryKey", {"cipher_suite": suite.number, "owner_key": self.recovery_public})
+        recovery_key = self.write("RecoveryKey", {"cipher_suite": suite.number, "public_key": self.recovery_public})
         self.group = {
-            "owner_key": self.owner_public,
+            "confirming_key": self.confirming_public,
             "epoch": GROUP_EPOCH,
             "recovery_key_hash": suite.ref_hash(b"CPB recovery key", recovery_key),
         }
@@ -784,35 +786,67 @@ class SuiteVectors:
                         "result": result,
                     }
                 )
-        return cases + self.recovery_signatures()
+        return cases + self.confirmation_signatures() + self.recovery_signatures()
+
+    def confirmation_signatures(self) -> list[dict[str, Any]]:
+        """The signature of an OwnerKeyConfirmation (format.md, Section 6.10): the confirming key was the
+        recovery key of the epoch before, so it also signed an owner key update and a recovery key proof."""
+        fields = {"owner_key": self.owner_public, "confirming_signature": bytes(self.lengths["Nso"])}
+        return self.signatures_of_one_kind(
+            "OwnerKeyConfirmation",
+            fields,
+            ("6.10", "confirming", self.confirming_private, self.confirming_public),
+            (
+                ("owner_key_confirmation", "an owner key confirmation as made", VALID),
+                ("group_state", "an owner key confirmation read as a group state", INVALID),
+                ("owner_key_update", "an owner key confirmation read as an owner key update", INVALID),
+                ("recovery_key_proof", "an owner key confirmation read as a recovery key proof", INVALID),
+            ),
+        )
 
     def recovery_signatures(self) -> list[dict[str, Any]]:
-        """The signature of a RecoveryKeyProof (format.md, Section 6.9): the same key also signs an
-        owner key update and a group closure, and the kind in the signed bytes keeps the three apart."""
-        scheme = self.suite.owner_signature
-        fields = {"cipher_suite": self.suite.number, "group": self.group, "owner_signature": bytes(self.lengths["Nso"])}
-        proof = self.write("RecoveryKeyProof", fields)
-        to_be_signed = proof[: len(proof) - self.lengths["Nso"]]
-        signature = scheme.sign(
-            self.recovery_private, self.signature_content(to_be_signed, self.suite.number, self.group)
+        """The signature of a RecoveryKeyProof (format.md, Section 6.9): the same key also signs an owner
+        key update, a group closure and, in the next epoch, an owner key confirmation, and the kind in the
+        signed bytes keeps the four apart."""
+        return self.signatures_of_one_kind(
+            "RecoveryKeyProof",
+            {"owner_signature": bytes(self.lengths["Nso"])},
+            ("6.9", "recovery", self.recovery_private, self.recovery_public),
+            (
+                ("recovery_key_proof", "a recovery key proof as made", VALID),
+                ("owner_key_update", "a recovery key proof read as an owner key update", INVALID),
+                ("group_closure", "a recovery key proof read as a group closure", INVALID),
+                ("owner_key_confirmation", "a recovery key proof read as an owner key confirmation", INVALID),
+            ),
         )
+
+    def signatures_of_one_kind(
+        self,
+        type_name: str,
+        fields: dict[str, Any],
+        signer: tuple[str, str, bytes, bytes],
+        kinds_read: tuple[tuple[str, str, str], ...],
+    ) -> list[dict[str, Any]]:
+        """The signature of a structure of `type_name` verified over its bytes as made, and with the kind
+        of each other message its key signs."""
+        section, role, private, public = signer
+        scheme = self.suite.owner_signature
+        message = self.write(type_name, {"cipher_suite": self.suite.number, "group": self.group} | fields)
+        to_be_signed = message[: len(message) - self.lengths["Nso"]]
+        signature = scheme.sign(private, self.signature_content(to_be_signed, self.suite.number, self.group))
         kinds = self.schema.enum_values(codec.MESSAGE_KIND_TYPE)
         cases = []
-        for kind, description, result in (
-            ("recovery_key_proof", "a recovery key proof as made", VALID),
-            ("owner_key_update", "a recovery key proof read as an owner key update", INVALID),
-            ("group_closure", "a recovery key proof read as a group closure", INVALID),
-        ):
+        for kind, description, result in kinds_read:
             of_kind = to_be_signed[: codec.KIND_OFFSET] + bytes([kinds[kind]]) + to_be_signed[codec.KIND_OFFSET + 1 :]
             content = self.signature_content(of_kind, self.suite.number, self.group)
-            if scheme.verify(self.recovery_public, content, signature) != (result == VALID):
-                raise AssertionError(f"{self.label('next owner')}: {description} does not verify as {result}")
+            if scheme.verify(public, content, signature) != (result == VALID):
+                raise AssertionError(f"{self.label(role)}: {description} does not verify as {result}")
             cases.append(
                 {
-                    "section": "6.9",
-                    "signer": "recovery",
+                    "section": section,
+                    "signer": role,
                     "description": description,
-                    "public_key": self.recovery_public.hex(),
+                    "public_key": public.hex(),
                     "signature_content": content.hex(),
                     "signature": signature.hex(),
                     "result": result,

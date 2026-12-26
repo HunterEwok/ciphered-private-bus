@@ -63,14 +63,63 @@ fn library_supports_general_purpose_suites() -> Result<(), Failure> {
 }
 
 /// What format 4.2 and 8.6 set for the suites 0x0001 to 0x0006, in that order: Nkd, Nsd, Nko, Nso,
-/// Nh, and the digits of a short bootstrapping code.
+/// Nh, and the digits of a short bootstrapping code; and what api.md 8.1 sets, the length of the seed of an
+/// owner key pair.
 const LENGTHS_OF_THE_FORMAT: [Lengths; SUITES.len()] = [
-    Lengths { device_key: 65, device_signature: 64, owner_key: 65, owner_signature: 64, hash: 32, digits: 8 },
-    Lengths { device_key: 1312, device_signature: 2420, owner_key: 48, owner_signature: 16_224, hash: 32, digits: 8 },
-    Lengths { device_key: 1952, device_signature: 3309, owner_key: 2592, owner_signature: 4627, hash: 32, digits: 8 },
-    Lengths { device_key: 2592, device_signature: 4627, owner_key: 2592, owner_signature: 4627, hash: 48, digits: 8 },
-    Lengths { device_key: 64, device_signature: 64, owner_key: 128, owner_signature: 128, hash: 32, digits: 11 },
-    Lengths { device_key: 65, device_signature: 64, owner_key: 65, owner_signature: 64, hash: 32, digits: 0 },
+    Lengths {
+        device_key: 65,
+        device_signature: 64,
+        owner_key: 65,
+        owner_signature: 64,
+        hash: 32,
+        digits: 8,
+        owner_seed: 32,
+    },
+    Lengths {
+        device_key: 1312,
+        device_signature: 2420,
+        owner_key: 48,
+        owner_signature: 16_224,
+        hash: 32,
+        digits: 8,
+        owner_seed: 72,
+    },
+    Lengths {
+        device_key: 1952,
+        device_signature: 3309,
+        owner_key: 2592,
+        owner_signature: 4627,
+        hash: 32,
+        digits: 8,
+        owner_seed: 32,
+    },
+    Lengths {
+        device_key: 2592,
+        device_signature: 4627,
+        owner_key: 2592,
+        owner_signature: 4627,
+        hash: 48,
+        digits: 8,
+        owner_seed: 32,
+    },
+    Lengths {
+        device_key: 64,
+        device_signature: 64,
+        owner_key: 128,
+        owner_signature: 128,
+        hash: 32,
+        digits: 11,
+        owner_seed: 64,
+    },
+    Lengths {
+        device_key: 65,
+        device_signature: 64,
+        owner_key: 65,
+        owner_signature: 64,
+        hash: 32,
+        digits: 0,
+        owner_seed: 32,
+    },
 ];
 /// What a field of `cpb_suite_lengths` holds before the call, so that one the library leaves
 /// unwritten shows.
@@ -85,6 +134,7 @@ struct Lengths {
     owner_signature: u32,
     hash: u32,
     digits: u32,
+    owner_seed: u32,
 }
 
 /// `cpb_get_suite_lengths` for `suite` with `struct_size` as given: the status and the fields after
@@ -98,6 +148,7 @@ fn lengths_given(suite: cpb_cipher_suite, struct_size: u32) -> (cpb_status, Leng
         owner_signature: UNWRITTEN_LENGTH,
         hash: UNWRITTEN_LENGTH,
         short_code_digits: UNWRITTEN_LENGTH,
+        owner_key_seed: UNWRITTEN_LENGTH,
     };
     // SAFETY: the structure is live and as large as its declaration, whatever struct_size says.
     let status = unsafe { cpb_sys::cpb_get_suite_lengths(suite, &raw mut lengths) };
@@ -108,6 +159,7 @@ fn lengths_given(suite: cpb_cipher_suite, struct_size: u32) -> (cpb_status, Leng
         owner_signature: lengths.owner_signature,
         hash: lengths.hash,
         digits: lengths.short_code_digits,
+        owner_seed: lengths.owner_key_seed,
     };
     (status, given)
 }
@@ -135,10 +187,11 @@ fn the_lengths_of_a_suite_are_those_of_the_format() -> Result<(), Failure> {
     let claim = Claim {
         test: "tests/conformance/tests/suites.rs::the_lengths_of_a_suite_are_those_of_the_format",
         requirements: &[],
-        section: "format 4.2, 8.6; api.md 2.3",
+        section: "format 4.2, 8.6; api.md 2.3, 8.1",
         expected: "cpb_get_suite_lengths gives for each suite the library supports the Nkd, Nsd, Nko, Nso and Nh of \
                    the format and the digits of its short bootstrapping code: 8 in the suites 0x0001 to 0x0004, 11 in \
-                   0x0005, 0 in 0x0006",
+                   0x0005, 0 in 0x0006; and the length of the seed of an owner key pair: 72 bytes in 0x0002, \
+                   64 in 0x0005, 32 in the others",
         strength: Strength::Required,
     };
     check(&world, claim, &observed.join("; "), held)
@@ -163,6 +216,7 @@ fn the_lengths_of_a_suite_need_a_structure_of_full_size() -> Result<(), Failure>
             given.owner_signature,
             given.hash,
             given.digits,
+            given.owner_seed,
         ];
         statuses.push((
             format!("struct_size {size}"),

@@ -28,7 +28,7 @@ use cpb_conformance::group::{
     step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{close_group, recovery_keys, owner_moved};
+use cpb_conformance::manage::{close_group, owner_moved, recovery_keys};
 use cpb_conformance::observe::{deliver_holding, holds_record, required, sent_by_device};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,

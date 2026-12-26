@@ -382,7 +382,7 @@ class BusVectors(unittest.TestCase):
         """The Group of the file, as the reader gives it."""
         group = document["keys"]["group"]
         return {
-            "owner_key": raw(group["owner_key"]),
+            "confirming_key": raw(group["confirming_key"]),
             "epoch": group["epoch"],
             "recovery_key_hash": raw(group["recovery_key_hash"]),
         }
@@ -437,6 +437,7 @@ class BusVectors(unittest.TestCase):
             keys = {
                 "device": document["keys"]["devices"]["A"]["public_key"],
                 "owner": document["keys"]["owner_public_key"],
+                "confirming": document["keys"]["group"]["confirming_key"],
             }
             for case in document["signatures"]:
                 with self.subTest(suite=suite_name(number), signer=case["signer"], description=case["description"]):
@@ -457,9 +458,9 @@ class BusVectors(unittest.TestCase):
                     self.assertIn(case["result"], {VALID, INVALID})
                     self.assertEqual(accepted, case["result"] == VALID)
 
-    def recovery_key_hash(self, number: int, owner_key: bytes) -> bytes:
+    def recovery_key_hash(self, number: int, public_key: bytes) -> bytes:
         """The hash that names a recovery key in a Group (Sections 5, 6.9 and 10.4)."""
-        value = {"cipher_suite": number, "owner_key": owner_key}
+        value = {"cipher_suite": number, "public_key": public_key}
         encoded = codec.write("RecoveryKey", value, codec.Context(number), self.schema)
         hashed = {"label": RECOVERY_KEY_LABEL, "value": encoded}
         return second_hash(number, codec.write("RefHashInput", hashed, codec.Context(number), self.schema))

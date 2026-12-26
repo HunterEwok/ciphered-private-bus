@@ -35,10 +35,12 @@ const TWO_EPOCHS: u16 = 2;
 const SEED: u64 = 0x004f_574e_4552_4b45;
 /// The transport address the owner messages come from: anyone may deliver them.
 const OWNER_ADDRESS: &[u8] = b"owner";
-/// Which owner key an update reveals or a closure names (`tools/cpb_device/owner.py`): the owner
-/// key of the Group itself.
+/// Which key an update reveals or a closure names (`tools/cpb_device/owner.py`): the owner key of the
+/// epoch.
 const CURRENT_KEY: &str = "current";
-/// A new owner key that the Group does not name by its hash.
+/// The confirming key in the Group itself.
+const CONFIRMING_KEY: &str = "confirming";
+/// A new key that the Group does not name by its hash.
 const FRESH_KEY: &str = "fresh";
 /// The field of an owner key update made by the key store that names the key it reveals.
 const REVEALED: &str = "revealed";
@@ -170,10 +172,10 @@ fn host_takes_only_updates_and_closures_the_recovery_key_signs() -> Result<(), F
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// An owner key update names another cipher suite only inside its `new_owner_key`, and all else holds:
+/// An owner key update names another cipher suite only inside its `confirming_key`, and all else holds:
 /// the Group of the epoch before names that very key by its hash, and the key signs the update. The
 /// host discards it and stays in its epoch (format 6.5:
-/// `new_owner_key.cipher_suite` MUST equal `cipher_suite`).
+/// `confirming_key.cipher_suite` MUST equal `cipher_suite`).
 ///
 /// Requirement: F-012
 /// Requirement: R-016
@@ -198,7 +200,7 @@ fn host_discards_an_update_whose_recovery_key_names_another_suite() -> Result<()
             moved,
         )?;
         let update = key_update(&captured, &owner, [])?;
-        let expected = "a host discards an owner key update whose new_owner_key names a cipher suite other than \
+        let expected = "a host discards an owner key update whose confirming_key names a cipher suite other than \
                         that of the update, though its Group names that key by its hash and the key signs it: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 6.5", expected);
@@ -250,8 +252,15 @@ fn refused_updates(
             vec![("changes", of_epoch(ANOTHER_EPOCH)), ("signed_changes", of_epoch(held_epoch))],
         ),
         (OTHER_EPOCH_IN_CONTEXT, vec![("context", json::object([("epoch", Value::Number(ANOTHER_EPOCH))]))]),
-        ("the owner key of the Group in place of the next one", vec![(REVEALED, Value::Text(CURRENT_KEY.to_owned()))]),
-        ("an owner key the Group does not name", vec![(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
+        (
+            "the owner key of the epoch in place of the recovery key",
+            vec![(REVEALED, Value::Text(CURRENT_KEY.to_owned()))],
+        ),
+        (
+            "the confirming key of the Group in place of the recovery key",
+            vec![(REVEALED, Value::Text(CONFIRMING_KEY.to_owned()))],
+        ),
+        ("a key the Group does not name", vec![(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
         (ANOTHER_CIPHER_SUITE, vec![("foreign_suite", Value::Number(i128::from(other_suite(suite)?.0)))]),
     ];
     let expected = "a host discards an owner key update that is not signed with the recovery key over all of \
@@ -330,7 +339,7 @@ fn refused_closures(
     let epoch = i128::from(state_of(world, group.host.device)?.epoch);
     let signed_epoch = json::object([("group", json::object([("epoch", Value::Number(epoch.saturating_add(1)))]))]);
     let held_epoch = json::object([("group", json::object([("epoch", Value::Number(epoch))]))]);
-    let cases: [(&str, Vec<(&str, Value)>); 5] = [
+    let cases: [(&str, Vec<(&str, Value)>); 6] = [
         (
             "an owner signature that does not verify",
             vec![("signed_changes", json::object([("owner_signature", flip())]))],
@@ -345,7 +354,8 @@ fn refused_closures(
              signature",
             vec![("changes", signed_epoch), ("signed_changes", held_epoch)],
         ),
-        ("the owner key of the Group as the closing key", vec![(CLOSING, Value::Text(CURRENT_KEY.to_owned()))]),
+        ("the owner key of the epoch as the closing key", vec![(CLOSING, Value::Text(CURRENT_KEY.to_owned()))]),
+        ("the confirming key of the Group as the closing key", vec![(CLOSING, Value::Text(CONFIRMING_KEY.to_owned()))]),
         ("a closing key the Group does not name", vec![(CLOSING, Value::Text(FRESH_KEY.to_owned()))]),
     ];
     let expected = "a host discards a group closure that is not signed with the recovery key of its Group over \

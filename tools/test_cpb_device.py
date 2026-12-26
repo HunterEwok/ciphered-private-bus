@@ -39,7 +39,7 @@ from cpb_device.device import (
     Device,
     merge,
 )
-from cpb_device.owner import CURRENT_KEY, FIRST_GROUP_STATE, FRESH_KEY, NEXT_KEY, Owner
+from cpb_device.owner import CURRENT_KEY, FIRST_GROUP_STATE, FRESH_KEY, NAMED_KEY, Owner
 from cpb_device.server import Server, from_changes, serve, to_changes, to_json
 from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
 from cpb_device.wire import CODE_NUMBER, RECOVERY_KEY, Wire
@@ -257,7 +257,7 @@ class GroupLifeTest(unittest.TestCase):
         signature content alone or in the group state too, and never for the state as it is."""
         owner, host, *_ = self.joined_group(SUITES[0])
         state, other = host.group_state, {**host.group, "epoch": host.group["epoch"] + 1}
-        for in_context_alone, named in ((True, state), (False, {**state, "group": other})):
+        for in_context_alone, named in ((True, state), (False, owner.of_group(state, other))):
             signature = owner.signature_of_state(state, {"epoch": other["epoch"]}, in_context_alone=in_context_alone)
             for value, group, verifies in ((named, other, True), (state, host.group, False)):
                 data = owner.wire.write("GroupState", {**value, "owner_signature": signature})
@@ -442,7 +442,7 @@ class OwnerKeyMessagesTest(unittest.TestCase):
             foreign = Owner(suite).key_update(foreign_suite=other)
             in_that_suite = Wire(other)
             value = in_that_suite.read("OwnerKeyUpdate", foreign)
-            revealed = value["new_owner_key"]["owner_key"]
+            revealed = value["confirming_key"]["public_key"]
             self.assertTrue(in_that_suite.verifies("OwnerKeyUpdate", foreign, revealed, value["group"], by_owner=True))
             owner = Owner(suite)
             owner.key_update(advance=True, next_suite=other)
@@ -451,10 +451,11 @@ class OwnerKeyMessagesTest(unittest.TestCase):
                 owner.wire.read("OwnerKeyUpdate", data)
             if not equal_lengths:
                 continue
-            named = other.to_bytes(CIPHER_SUITE_LENGTH, "big") + owner.next_key
+            named = other.to_bytes(CIPHER_SUITE_LENGTH, "big") + owner.recovery_public
             self.assertIn(named, data)
             self.assertEqual(owner.wire.ref(RECOVERY_KEY, named), owner.group["recovery_key_hash"])
-            self.assertTrue(owner.wire.verifies("OwnerKeyUpdate", data, owner.next_key, owner.group, by_owner=True))
+            verified = owner.wire.verifies("OwnerKeyUpdate", data, owner.recovery_public, owner.group, by_owner=True)
+            self.assertTrue(verified)
 
     def test_each_group_closure_fails_one_check(self) -> None:
         owner = Owner(1)
@@ -481,9 +482,9 @@ class OwnerKeyMessagesTest(unittest.TestCase):
             ({"changes": {"group": {"recovery_key_hash": FLIP}}}, "hash"),
         )
         for arguments, failing in cases:
-            checks = proof_checks(owner.wire, owner.next_key, owner.recovery_key_proof(**arguments))
+            checks = proof_checks(owner.wire, owner.recovery_public, owner.recovery_key_proof(**arguments))
             self.assertEqual([name for name, passed in checks.items() if not passed], [failing], arguments)
-        self.assertTrue(all(proof_checks(owner.wire, owner.next_key, owner.recovery_key_proof()).values()))
+        self.assertTrue(all(proof_checks(owner.wire, owner.recovery_public, owner.recovery_key_proof()).values()))
 
     def test_a_core_and_the_key_store_make_the_same_group(self) -> None:
         """An update with a key the group owner made before names that key, and the key store that follows
@@ -494,8 +495,8 @@ class OwnerKeyMessagesTest(unittest.TestCase):
         self.assertEqual(follower.new_key(), after)
         update = owner.key_update(advance=True, after=after)
         follower.follow_update(after)
-        self.assertEqual(owner.next_key, after)
-        self.assertEqual((follower.group, follower.next_key), (owner.group, after))
+        self.assertEqual(owner.recovery_public, after)
+        self.assertEqual((follower.group, follower.recovery_public), (owner.group, after))
         self.assertTrue(all(link_checks(owner.wire, owner.previous[0], update).values()))
         self.assertEqual(follower.previous, owner.previous)
         self.assertTrue(all(closure_checks(owner.wire, owner.group, follower.closure()).values()))
@@ -529,7 +530,7 @@ class OwnerKeyMessagesTest(unittest.TestCase):
         owner.key_update(advance=True)
         moved = self.next_full(owner, held, {"host": first, "removed": [host]})
         self.assertEqual(moved["group_state"]["group_state_number"], FIRST_GROUP_STATE)
-        self.assertEqual(moved["group_state"]["group"], owner.group)
+        self.assertEqual(moved["group_state"]["owner_key_confirmation"]["group"], owner.group)
         self.assertEqual(moved["lines"][moved["group_state"]["host"]]["member_key"], keys[1])
         self.assertEqual(rules.line_set_members(moved["lines"][0]["permissions"]), [])
 
@@ -593,7 +594,7 @@ class GroupCopyTest(unittest.TestCase):
 
     def failed(self, device: Device, copied: bytes, key: bytes | None = None) -> str | None:
         """The check `copied` fails on `device` with `key`, or with the recovery key of the owner."""
-        return group_copy.failed_check(device, copied, key or self.owner.owner_key(NEXT_KEY))
+        return group_copy.failed_check(device, copied, key or self.owner.owner_key(NAMED_KEY))
 
     def test_a_right_copy_passes_every_check(self) -> None:
         for before, after in ((0, 0), (TWO_EPOCHS, 0), (0, 1), (1, 1)):
@@ -671,7 +672,7 @@ class GroupCopyTest(unittest.TestCase):
     def test_a_copy_of_another_group_fails_on_a_group_member_alone(self) -> None:
         other = Owner(STATE_SUITE, b"another owner")
         state = other.full_group_state(FIRST_STATE, [(self.group.host.public_key, b"host")])
-        copied, key = other.group_copy(state, []), other.owner_key(NEXT_KEY)
+        copied, key = other.group_copy(state, []), other.owner_key(NAMED_KEY)
         self.assertEqual(self.failed(self.member, copied, key), group_copy.GROUP_OF_THE_DEVICE)
         self.assertIsNone(self.failed(self.new_device, copied, key))
 
@@ -1298,7 +1299,7 @@ def evidence_checks(wire: Wire, data: bytes) -> dict[str, bool]:
 def proof_checks(wire: Wire, recovery_key: bytes, data: bytes) -> dict[str, bool]:
     """The checks of Section 6.9 on a recovery key proof, with the key the application gives."""
     value = wire.read("RecoveryKeyProof", data)
-    named = wire.write("RecoveryKey", {"cipher_suite": wire.suite_number, "owner_key": recovery_key})
+    named = wire.write("RecoveryKey", {"cipher_suite": wire.suite_number, "public_key": recovery_key})
     return {
         "hash": wire.ref(RECOVERY_KEY, named) == value["group"]["recovery_key_hash"],
         "signature": wire.verifies("RecoveryKeyProof", data, recovery_key, value["group"], by_owner=True),
@@ -1308,7 +1309,7 @@ def proof_checks(wire: Wire, recovery_key: bytes, data: bytes) -> dict[str, bool
 def link_checks(wire: Wire, group: dict[str, Any], data: bytes) -> dict[str, bool]:
     """The checks of Section 6.5 on an owner key update for a device that holds `group`."""
     value = wire.read("OwnerKeyUpdate", data)
-    return key_checks(wire, group, data, "OwnerKeyUpdate", value, value["new_owner_key"])
+    return key_checks(wire, group, data, "OwnerKeyUpdate", value, value["confirming_key"])
 
 
 def closure_checks(wire: Wire, group: dict[str, Any], data: bytes) -> dict[str, bool]:
@@ -1320,14 +1321,14 @@ def closure_checks(wire: Wire, group: dict[str, Any], data: bytes) -> dict[str, 
 def key_checks(
     wire: Wire, group: dict[str, Any], data: bytes, type_name: str, value: dict[str, Any], key: dict[str, Any]
 ) -> dict[str, bool]:
-    own_key = {"cipher_suite": wire.suite_number, "owner_key": key["owner_key"]}
+    own_key = {"cipher_suite": wire.suite_number, "public_key": key["public_key"]}
     suite = wire.read("RecoveryKey", wire.write("RecoveryKey", own_key))["cipher_suite"]
     named = wire.ref(RECOVERY_KEY, wire.write("RecoveryKey", key))
     return {
         "group": value["group"] == group,
         "suite": value["cipher_suite"] == suite and key["cipher_suite"] == suite,
         "hash": named == group["recovery_key_hash"],
-        "signature": wire.verifies(type_name, data, key["owner_key"], value["group"], by_owner=True),
+        "signature": wire.verifies(type_name, data, key["public_key"], value["group"], by_owner=True),
     }
 
 

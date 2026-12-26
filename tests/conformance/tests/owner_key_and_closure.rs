@@ -20,7 +20,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json;
 use cpb_conformance::manage::{
-    Change, approve_in_flight, group_closure, recovery_keys, owner_moved, update_owner_key_in_flight,
+    Change, approve_in_flight, group_closure, owner_moved, recovery_keys, update_owner_key_in_flight,
 };
 use cpb_conformance::observe::{
     CERTIFICATE, asked_to_write, group_states_taken, names_kind, require_suites, required, sent_kinds, supported_suites,
@@ -56,8 +56,9 @@ const OWNER_KEY_UPDATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_OWNER_K
 /// The owner key update made on the host asks for two signatures, each of a key kept apart: of the
 /// recovery key for the update, which reveals it, and of the new recovery key for its proof. The
 /// host then takes the update, reports the next epoch once and sends the update in the clear to all
-/// devices, once. The first group state approved in the new epoch is signed with the owner key the
-/// update revealed and has the first number of its epoch.
+/// devices, once. The first approval in the new epoch asks the key the update revealed to confirm the
+/// owner key of the epoch, then that owner key to sign the group state, which has the first number of its
+/// epoch.
 ///
 /// Requirement: T-128
 #[test]
@@ -75,8 +76,8 @@ fn an_owner_key_update_asks_two_keys_and_begins_an_epoch() -> Result<(), Failure
         rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
         let host = group.host.device;
         let participant = Participant::Device(host);
-        let next = world.owner_key(group.owner, NEXT_EPOCH)?;
-        let after_next = world.owner_key(group.owner, EPOCH_AFTER_NEXT)?;
+        let next = world.confirming_key(group.owner, NEXT_EPOCH)?;
+        let after_next = world.confirming_key(group.owner, EPOCH_AFTER_NEXT)?;
         let before = state_of(&mut world, host)?;
         let mark = world.mark();
         update_owner_key_in_flight(&mut world, TEST, &group)?;
@@ -99,24 +100,28 @@ fn an_owner_key_update_asks_two_keys_and_begins_an_epoch() -> Result<(), Failure
         let epochs = epochs_changed_to(&world, participant, mark);
         let mark = world.mark();
         rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
-        let by_the_revealed_key = world.keys_asked_to_sign_since(participant, mark)
-            == [(cpb_signing_key::CPB_SIGNING_KEY_OWNER, next.as_slice())];
+        let owner_key = world.owner_key(group.owner, NEXT_EPOCH)?;
+        let confirmed_then_signed = world.keys_asked_to_sign_since(participant, mark)
+            == [
+                (cpb_signing_key::CPB_SIGNING_KEY_CONFIRMING, next.as_slice()),
+                (cpb_signing_key::CPB_SIGNING_KEY_OWNER, owner_key.as_slice()),
+            ];
         let numbers: Vec<u32> = group_states_taken(&world, host, mark).iter().map(|(number, _)| *number).collect();
-        let expected = "cpb_core_update_owner_key asks CPB_SIGNING_KEY_RECOVERY for two signatures, of the next \
-                        owner key and of the new recovery key; the host reports CPB_EVENT_EPOCH_CHANGED to the next \
-                        epoch once and sends one owner key update, to all devices; the next group state is signed with \
-                        the owner key the update revealed, as CPB_SIGNING_KEY_OWNER, and has the number \
-                        CPB_FIRST_GROUP_STATE_NUMBER";
+        let expected = "cpb_core_update_owner_key asks CPB_SIGNING_KEY_RECOVERY for two signatures, of the \
+                        recovery key and of the new recovery key; the host reports CPB_EVENT_EPOCH_CHANGED to the next \
+                        epoch once and sends one owner key update, to all devices; for the next group state it asks \
+                        CPB_SIGNING_KEY_CONFIRMING, the key the update revealed, then CPB_SIGNING_KEY_OWNER, the \
+                        owner key given, and the state has the number CPB_FIRST_GROUP_STATE_NUMBER";
         let observed = format!(
             "{suite:?}: {requests} signature requests, of the two keys {both_asked}; epoch {} then {epochs:?}; owner \
-             key updates sent, to all devices {updates:?}; the group state signed with the revealed key \
-             {by_the_revealed_key}, numbers {numbers:?} after {}",
+             key updates sent, to all devices {updates:?}; the owner key confirmed with the revealed key and the group \
+             state signed with it {confirmed_then_signed}, numbers {numbers:?} after {}",
             before.epoch, before.group_state_number
         );
         let held = both_asked
             && epochs == [NEXT_EPOCH]
             && updates == [true]
-            && by_the_revealed_key
+            && confirmed_then_signed
             && numbers == [CPB_FIRST_GROUP_STATE_NUMBER];
         let claim = required(TEST, &["T-128"], "format 6.1, 6.5, 6.9, 11.1, 11.4; api.md 5.4, 8.4", expected);
         if record(&world, claim, &observed, held)? == Outcome::Failed {

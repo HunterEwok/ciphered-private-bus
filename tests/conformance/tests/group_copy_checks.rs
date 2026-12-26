@@ -21,8 +21,8 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{
-    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, give_group_copy, last_group_copy,
-    recovery_keys, saved_group_copy, update_owner_key_on,
+    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, give_group_copy, last_group_copy, recovery_keys,
+    saved_group_copy, update_owner_key_on,
 };
 use cpb_conformance::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, required, suite_lengths};
 use cpb_conformance::states::{GivenCopy, TOO_FEW_HOSTED_MEMBERS, discard_claim, refuses_group_copy, snapshot};
@@ -131,8 +131,10 @@ impl Maker<'_> {
 }
 
 /// The key `Owner.owner_key` of `tools/cpb_device/owner.py` gives under a name: the recovery key of the
-/// Group, the owner key of the Group itself, and a key the Group does not name.
-const NEXT: &str = "next";
+/// Group, the confirming key of the Group itself, the owner key of its epoch, and a key the Group does not
+/// name.
+const RECOVERY: &str = "recovery";
+const CONFIRMING: &str = "confirming";
 const CURRENT: &str = "current";
 const FRESH: &str = "fresh";
 
@@ -203,9 +205,14 @@ fn without_links(
     copies.push(wrong("a line the group state does not cover", &["R-079"], given, ANY));
     let given = maker.copy(&full, &[], None, vec![proof_signature_broken()])?;
     copies.push(wrong("a proof whose signature is broken", &["R-070", "R-080"], given, SIGNATURE));
-    let proof = maker.proof(vec![("signing", Value::Text(CURRENT.to_owned()))])?;
-    let given = maker.copy(&full, &[], Some(&proof), Vec::new())?;
-    copies.push(wrong("a proof signed with the owner key", &["R-070", "R-080"], given, SIGNATURE));
+    for (key, what) in [
+        (CURRENT, "a proof signed with the owner key of the epoch"),
+        (CONFIRMING, "a proof signed with the confirming key of the epoch"),
+    ] {
+        let proof = maker.proof(vec![("signing", Value::Text(key.to_owned()))])?;
+        let given = maker.copy(&full, &[], Some(&proof), Vec::new())?;
+        copies.push(wrong(what, &["R-070", "R-080"], given, SIGNATURE));
+    }
     // The recovery key signs both: a proof of a Group of another epoch, and that proof with the Group of the
     // copy put into it afterwards.
     let of_epoch = |epoch| json::object([("group", json::object([("epoch", Value::Number(epoch))]))]);
@@ -228,7 +235,7 @@ fn without_links(
         let given = GivenCopy { bytes: with_a_longer_proof(&right.bytes, proof.len(), beyond)?, ..right.clone() };
         copies.push(wrong("a proof whose length runs past the end of the copy", &["R-005"], given, ANY));
     }
-    let given = GivenCopy { recovery_key: maker.captured.new_owner_key(&maker.owner)?, ..right.clone() };
+    let given = GivenCopy { recovery_key: maker.captured.new_recovery_key(&maker.owner)?, ..right.clone() };
     let another_key = given.recovery_key.clone();
     copies.push(wrong("another public recovery key given with it", &["R-070", "R-080"], given, RECOVERY_KEY));
     let given = maker.copy(&full, &[], None, vec![state_signature_broken()])?;
@@ -256,7 +263,7 @@ fn with_links(world: &mut World, maker: &Maker<'_>, lines: &Lines<'_>) -> Result
     let full = maker.state(world, &[lines.host, lines.member], lines.later)?;
     let proof_before = maker.proof(Vec::new())?;
     let key_before = maker.captured.recovery_key(&maker.owner)?;
-    let first = maker.update(NEXT)?;
+    let first = maker.update(RECOVERY)?;
     let right = maker.copy(&full, &[&first], None, Vec::new())?;
     let mut copies = Vec::new();
     let given = maker.copy(&full, &[&first], None, vec![first_link_signature_broken(1)])?;
@@ -265,10 +272,10 @@ fn with_links(world: &mut World, maker: &Maker<'_>, lines: &Lines<'_>) -> Result
     let given = GivenCopy { recovery_key: key_before, ..given };
     copies.push(wrong("the proof of the Group before its latest", &["R-080"], given, ANY));
 
-    let second = maker.update(NEXT)?;
+    let second = maker.update(RECOVERY)?;
     let given = maker.copy(&full, &[&second], None, Vec::new())?;
     copies.push(wrong("owner key updates that begin after the Group of its group state", &["R-078"], given, ANY));
-    let third = maker.update(NEXT)?;
+    let third = maker.update(RECOVERY)?;
     let given = maker.copy(&full, &[&first, &third], None, Vec::new())?;
     copies.push(wrong("owner key updates with one missing between them", &["R-078"], given, ANY));
 
@@ -577,7 +584,7 @@ impl CopyReader<'_> {
         let value = self.captured.read(world, &self.reader, &copy)?.value;
         let found = (
             failed,
-            number_in(&value, &["full_group_state", "group_state", "group", "epoch"])?,
+            number_in(&value, &["full_group_state", "group_state", "owner_key_confirmation", "group", "epoch"])?,
             number_in(&value, &["full_group_state", "group_state", "group_state_number"])?,
             number_in(&value, &["recovery_key_proof", "group", "epoch"])?,
         );

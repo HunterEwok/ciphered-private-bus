@@ -19,26 +19,28 @@
       "pattern": "^0x[0-9A-F]{4}$"
     },
     "signing_keys": {
-      "description": "The public keys that sign the structures of the vectors: owner signs the group states of the Group of the file, next_owner its owner key updates, group closures and next owner key proofs, device every structure a device or a host signs. In the Group an owner key update reaches, next_owner is the owner key and owner_after_next the next owner key. Every other Group holds owner as its owner key and the hash of the NextOwnerKey of next_owner, every key field and line the key device, and every device key reference its reference.",
+      "description": "The public keys that sign the structures of the vectors: owner signs the group states of the Group of the file, confirming its owner key confirmations, recovery its owner key updates, group closures and recovery key proofs, device every structure a device or a host signs. In the Group an owner key update reaches, owner_after_update is the owner key, recovery the confirming key and recovery_after_update the recovery key. Every other Group holds confirming as its confirming key and the hash of the RecoveryKey of recovery, every owner key confirmation in it owner as the owner key, every key field and line the key device, and every device key reference its reference.",
       "type": "object",
-      "required": ["owner", "next_owner", "owner_after_next", "device"],
+      "required": ["owner", "confirming", "recovery", "owner_after_update", "recovery_after_update", "device"],
       "additionalProperties": false,
       "properties": {
         "owner": {"$ref": "#/$defs/hex"},
-        "next_owner": {"$ref": "#/$defs/hex"},
-        "owner_after_next": {"$ref": "#/$defs/hex"},
+        "confirming": {"$ref": "#/$defs/hex"},
+        "recovery": {"$ref": "#/$defs/hex"},
+        "owner_after_update": {"$ref": "#/$defs/hex"},
+        "recovery_after_update": {"$ref": "#/$defs/hex"},
         "device": {"$ref": "#/$defs/hex"}
       }
     },
     "group": {
-      "description": "The Group of the group in which the receiver reads every vector: owner as its owner key, the hash of the NextOwnerKey of next_owner, and its epoch. A signed structure that carries no Group signs in this one (docs/spec/format.md, Section 3.4).",
+      "description": "The Group of the group in which the receiver reads every vector: confirming as its confirming key, the hash of the RecoveryKey of recovery, and its epoch. A signed structure that carries no Group signs in this one (docs/spec/format.md, Section 3.4).",
       "type": "object",
-      "required": ["owner_key", "epoch", "next_owner_key_hash"],
+      "required": ["confirming_key", "epoch", "recovery_key_hash"],
       "additionalProperties": false,
       "properties": {
-        "owner_key": {"$ref": "#/$defs/hex"},
+        "confirming_key": {"$ref": "#/$defs/hex"},
         "epoch": {"type": "integer", "minimum": 0},
-        "next_owner_key_hash": {"$ref": "#/$defs/hex"}
+        "recovery_key_hash": {"$ref": "#/$defs/hex"}
       }
     },
     "vectors": {"type": "array", "items": {"$ref": "#/$defs/vector"}}
@@ -88,7 +90,7 @@
         },
         "signer": {
           "description": "For an accepted signed structure: the signing key, by its name in signing_keys, whose signature ends the bytes.",
-          "enum": ["owner", "next_owner", "device"]
+          "enum": ["owner", "confirming", "recovery", "device"]
         },
         "signature_content": {
           "description": "For an accepted signed structure: the bytes its signature covers, the SignatureContent of format.md Section 3.4 or, for a new device announcement and a short code announcement, the content of Section 8.2: NewDeviceContentUnnamed for a code the new device issued, NewDeviceContentNamed for a code the host issued.",

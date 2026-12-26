@@ -17,7 +17,7 @@ from cpb_format import codec
 from cpb_format.errors import FormatError
 from cpb_format.rules import CHECK_MALFORMED
 
-from cpb_device.device import Device, order_of
+from cpb_device.device import Device, group_of, order_of
 from cpb_device.wire import RECOVERY_KEY
 
 # A copy that its reader cannot read is discarded before the first check (Section 3.5).
@@ -41,10 +41,11 @@ def failed_check(device: Device, data: bytes, recovery_key: bytes) -> str | None
     full = copied["full_group_state"]
     if copied["cipher_suite"] != device.wire.suite_name:
         return CIPHER_SUITE
-    groups = groups_of(device, copied["owner_key_updates"], full["group_state"]["group"])
+    groups = groups_of(device, copied["owner_key_updates"], group_of(full["group_state"]))
     if groups is None:
         return OWNER_KEY_UPDATES
-    if not device.full_group_state_holds(full, full["group_state"]["group"]):
+    # The owner key of the copy may differ from that of the group state the device holds.
+    if not device.full_group_state_holds(full, group_of(full["group_state"]), of_a_copy=True):
         return FULL_GROUP_STATE
     if not proves(device, copied["recovery_key_proof"], groups[-1], recovery_key):
         return RECOVERY_KEY_PROOF
@@ -122,7 +123,7 @@ def groups_of(
 def proves(device: Device, proof: dict[str, Any], latest: dict[str, Any], recovery_key: bytes) -> bool:
     """Whether `proof` is the recovery key proof of the Group `latest` (Section 6.9)."""
     wire = device.wire
-    named = wire.write("RecoveryKey", {"cipher_suite": wire.suite_name, "owner_key": recovery_key})
+    named = wire.write("RecoveryKey", {"cipher_suite": wire.suite_name, "public_key": recovery_key})
     data = wire.write("RecoveryKeyProof", proof)
     return (
         proof["cipher_suite"] == wire.suite_name

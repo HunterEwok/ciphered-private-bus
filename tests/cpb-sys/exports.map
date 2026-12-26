@@ -8,6 +8,7 @@
     cpb_status_text;
     cpb_describe_log_record;
     cpb_make_owner_key_pair;
+    cpb_make_owner_key_pair_from_seed;
     cpb_sign_with_owner_key;
     cpb_core_memory_size;
     cpb_core_init;
@@ -60,6 +61,8 @@
     cpb_core_draft_begin;
     cpb_core_draft_add_member;
     cpb_core_draft_remove_member;
+    cpb_core_get_group_state;
+    cpb_core_get_group_state_line;
     cpb_core_draft_find_member;
     cpb_core_draft_set_permissions;
     cpb_core_draft_set_session_lifetime;

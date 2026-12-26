@@ -23,7 +23,7 @@ use cpb_conformance::group::{
     reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{recovery_keys, owner_moved};
+use cpb_conformance::manage::{owner_moved, recovery_keys};
 use cpb_conformance::observe::{epoch_of_group_state, required};
 use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{discard_claim, discards_naming_one_of};

@@ -37,7 +37,7 @@ EPOCH_ZERO_NUMBER_TWO = bytes([0, 0, 0, 0, 0, 2])
 # The sizes of format.md Section 13.4 for the messages of a fixed size, in suites 0x0001 to 0x0006;
 # None where the suite does not define the message.
 FIXED_SIZES = {
-    "GroupState": (312, 16455, 7402, 7482, 439, 312),
+    "GroupState": (448, 32734, 14628, 14708, 702, 448),
     "OwnerKeyUpdate": (271, 16397, 9888, 9920, 461, 271),
     "GroupClosure": (239, 16365, 9856, 9872, 429, 239),
     "GroupStateCertificate": (194, 2533, 5966, 7300, 257, 194),
@@ -56,6 +56,7 @@ FIXED_SIZES = {
     "ShortCodeConfirmation": (103, 103, 103, 167, 103, None),
     "ShortCodeDeviceConfirmation": (None, None, None, None, 167, None),
     "RecoveryKeyProof": (172, 16315, 7262, 7278, 299, 172),
+    "OwnerKeyConfirmation": (237, 16363, 9854, 9870, 427, 237),
 }
 # GroupCopy is this many bytes, plus its owner key updates and its full group state,
 # in suites 0x0001 to 0x0006.

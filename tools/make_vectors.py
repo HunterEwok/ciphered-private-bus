@@ -59,7 +59,7 @@ EARLIER_MAJOR_VERSION = codec.MAJOR_VERSION - 1
 LATER_MAJOR_VERSION = codec.MAJOR_VERSION + 1
 # Kinds no message has: the reserved values of Section 16.1, and the first and the last unassigned.
 RESERVED_KINDS = (0x00, 0x06, 0x11, 0x13, 0x14, 0x15, 0x16)
-UNASSIGNED_KINDS = (0x22, 0xFF)
+UNASSIGNED_KINDS = (0x23, 0xFF)
 # Cipher suites no implementation of this version has: the first unassigned value and private use.
 UNASSIGNED_SUITE = 0x0007
 PRIVATE_USE_SUITE = 0xF000
@@ -222,7 +222,14 @@ def read(read_as: str, type_name: str | None, data: bytes, context: codec.Contex
     return codec.decode(type_name, data, context, schema)
 
 
-SIGNER_ROLES = (samples.OWNER, samples.RECOVERY, samples.RECOVERY_AFTER_UPDATE, samples.DEVICE)
+SIGNER_ROLES = (
+    samples.OWNER,
+    samples.CONFIRMING,
+    samples.RECOVERY,
+    samples.OWNER_AFTER_UPDATE,
+    samples.RECOVERY_AFTER_UPDATE,
+    samples.DEVICE,
+)
 
 
 class SuiteSigner:
@@ -351,24 +358,25 @@ class SuiteVectors:
 
     def check_group_reached(self, place: str, holder: dict[str, Any]) -> None:
         """The group state, and the certificate and the recovery key proof beside it, are of the Group
-        the last owner key update reaches, and the owner key of that Group signed the group state
-        (Sections 6.5, 7.4, 9.7 and 11.5). In a group copy the updates may also go on from the Group of
-        the group state; the proof is of the Group the last one reaches all the same."""
+        the last owner key update reaches, and the owner key that the confirming key of that Group
+        confirmed signed the group state (Sections 6.1, 6.5, 7.4, 9.7 and 11.5). In a group copy the
+        updates may also go on from the Group of the group state; the proof is of the Group the last one
+        reaches all the same."""
         links = holder[samples.LINKS_FIELD]
         reached = samples.group_reached(links[-1])
         with_state = holder.get(samples.FULL_STATE_FIELD, holder)
         state = with_state[samples.LINKED_STATE_FIELD]
-        goes_on = with_state is not holder and state["group"] == links[0]["group"]
+        goes_on = with_state is not holder and samples.group_of(state) == links[0]["group"]
         for part in (holder, with_state):
             for name in samples.FIELDS_OF_THE_GROUP_REACHED:
                 of_the_state = part is with_state and goes_on
-                if name in part and part[name]["group"] != (links[0]["group"] if of_the_state else reached):
+                if name in part and samples.group_of(part[name]) != (links[0]["group"] if of_the_state else reached):
                     raise ValueError(f"{place} holds a {name} of another Group than its owner key updates reach")
         data = codec.write(GROUP_STATE_TYPE, state, self.context(), self.schema)
         content = samples.signature_content(self.schema, self.suite, GROUP_STATE_TYPE, data, state, self.signer)
-        owner_key = state["group"]["owner_key"]
+        owner_key = state[samples.CONFIRMATION_FIELD]["owner_key"]
         if not self.signer.scheme(samples.OWNER).verify(owner_key, content, state["owner_signature"]):
-            raise ValueError(f"{place} holds a group state that the owner key of its Group did not sign")
+            raise ValueError(f"{place} holds a group state that the owner key confirmed in it did not sign")
 
     def signed_parts(self, type_name: str, value: dict[str, Any], *, outer: bool = True) -> Iterator[Any]:
         """Each signed structure in `value`, the messages held as bytes included, with whether it is
@@ -493,6 +501,7 @@ def read_as_of(type_name: str) -> str:
 # The places where a message stands inside a message or a packet content: the outer structure,
 # its field, and the message in it.
 NESTED_PLACES = (
+    ("GroupState", "owner_key_confirmation", "OwnerKeyConfirmation"),
     ("FullGroupState", "group_state", "GroupState"),
     ("FullGroupState", "display_names", "DisplayNames"),
     ("HostLine", "owner_key_updates", "OwnerKeyUpdate"),
@@ -632,7 +641,7 @@ class Cases:
         value = self.sample(type_name)
         description = f"a well-formed {type_name}"
         if value.get(samples.LINKS_FIELD):
-            description += ": its group_state is signed by the new owner key over the Group its link reaches"
+            description += ": its group_state is signed by the owner key of the epoch its link reaches"
         data = self.write(type_name, value)
         self.out.accept(
             f"{type_name}/well-formed",
@@ -1406,15 +1415,15 @@ class Cases:
         other = next(suite for suite in self.schema.suites if suite != self.suite)
         other_name = self.schema.enum_names(codec.CIPHER_SUITE_TYPE)[other]
         # The key of another suite has the length that suite sets.
-        other_key = {"cipher_suite": other_name, "owner_key": bytes(self.schema.suites[other]["Nko"])}
+        other_key = {"cipher_suite": other_name, "public_key": bytes(self.schema.suites[other]["Nko"])}
         self.malformed(
             "OwnerKeyUpdate",
-            "new-owner-key-of-another-suite",
-            lambda value: value["new_owner_key"].update(other_key),
+            "confirming-key-of-another-suite",
+            lambda value: value["confirming_key"].update(other_key),
             check=rules.CHECK_CIPHER_SUITE,
             section="6.5",
             requirements=("F-012",),
-            description="new_owner_key names another cipher suite than the group",
+            description="confirming_key names another cipher suite than the group",
         )
         self.malformed(
             "GroupClosure",
@@ -1457,9 +1466,11 @@ class Cases:
         group = samples.SampleMaker(self.suite, samples.GROUP_TYPE, self.schema, self.signer).structure(
             samples.GROUP_TYPE
         )
-        value[samples.FULL_STATE_FIELD][samples.LINKED_STATE_FIELD]["group"] = group
-        value[samples.PROOF_FIELD]["group"] = samples.group_reached(links[-1]) if links else group
-        self.sign_again(GROUP_COPY_TYPE, value)
+        maker = samples.SampleMaker(self.suite, GROUP_COPY_TYPE, self.schema, self.signer)
+        state = value[samples.FULL_STATE_FIELD][samples.LINKED_STATE_FIELD]
+        maker.move_to(GROUP_STATE_TYPE, state, group, self.signer)
+        latest = samples.group_reached(links[-1]) if links else group
+        maker.move_to(samples.PROOF_TYPE, value[samples.PROOF_FIELD], latest, self.signer)
         return value
 
     def announcement_cases(self) -> None:

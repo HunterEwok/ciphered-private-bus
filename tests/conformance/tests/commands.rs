@@ -442,7 +442,7 @@ fn new_device_creates_a_group() -> Result<(), Failure> {
         let group = created_group(&mut world, TEST, suite)?;
         let host = group.host.device;
         let participant = Participant::Device(host);
-        let recovery_key = world.owner_key(group.owner, 1)?;
+        let recovery_key = world.confirming_key(group.owner, 1)?;
         let asked = world.keys_asked_to_sign_since(participant, mark);
         let asked_once = asked == [(cpb_signing_key::CPB_SIGNING_KEY_RECOVERY, recovery_key.as_slice())];
         let sent = sent_kinds(&world, host, mark);

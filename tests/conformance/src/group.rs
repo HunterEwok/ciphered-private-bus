@@ -226,12 +226,12 @@ pub fn created_group(world: &mut World, test: &str, suite: cpb_cipher_suite) -> 
 pub fn created_group_with(world: &mut World, test: &str, config: DeviceConfig) -> Result<Group, Failure> {
     let suite = *config.cipher_suites.first().ok_or("the host supports no cipher suite")?;
     let owner = world.add_owner("group owner", suite);
-    let keys = (world.owner_key(owner, 0)?, world.owner_key(owner, 1)?);
+    let keys = (world.confirming_key(owner, 0)?, world.confirming_key(owner, 1)?);
     created_group_of(world, test, config, (owner, None), keys)
 }
 
 /// As `created_group_with`, with a group owner of the world, or with the key store that holds its
-/// keys, and the public owner key of epoch 0 and recovery key.
+/// keys, and the public confirming key of epoch 0 and recovery key.
 ///
 /// # Errors
 ///
@@ -241,13 +241,13 @@ pub fn created_group_of(
     test: &str,
     config: DeviceConfig,
     (owner, store): (usize, Option<KeyStore>),
-    (owner_key, recovery_key): (Vec<u8>, Vec<u8>),
+    (confirming_key, recovery_key): (Vec<u8>, Vec<u8>),
 ) -> Result<Group, Failure> {
     let suite = *config.cipher_suites.first().ok_or("the host supports no cipher suite")?;
     let host = new_device_with(world, test, "host", config)?;
     let key = world.device_key(host)?;
     let reference = world.key_reference_of(host)?;
-    let call = world.create_group(host, suite, &owner_key, &recovery_key)?;
+    let call = world.create_group(host, suite, &confirming_key, &recovery_key)?;
     step_ok(world, test, "api.md 8.2, format 11.2", call)?;
     settle_network(world, test)?;
     let role = state_of(world, host)?.role;
@@ -289,7 +289,7 @@ pub fn draft_first_state(world: &mut World, test: &str, host: usize) -> Result<(
 pub fn approve_first_state(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
     let host = group.host.device;
     draft_first_state(world, test, host)?;
-    let call = world.approve_draft(host)?;
+    let call = manage::approve_draft(world, group, host)?;
     step_ok(world, test, "api.md 8.3, format 11.3", call)?;
     settle_network(world, test)?;
     let state = state_of(world, host)?;
@@ -459,7 +459,7 @@ pub fn approve_held_devices_in_flight(
             }
         }
     }
-    let call = world.approve_draft(host)?;
+    let call = manage::approve_draft(world, group, host)?;
     step_ok(world, test, "api.md 8.3, format 11.3", call)?;
     Ok(added)
 }

@@ -34,7 +34,7 @@ const SEED: u64 = 0x4f57_4e45_5253_4947;
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
 /// More signatures than any call of the group owner needs.
 const MOST_SIGNATURES: usize = 4;
-/// The epochs whose owner keys the tests use: that of the group, the next, and the one after it.
+/// The epochs whose keys the tests use: that of the group, the next, and the one after it.
 const EPOCH: u16 = 0;
 const NEXT_EPOCH: u16 = 1;
 const EPOCH_AFTER_NEXT: u16 = 2;
@@ -44,6 +44,8 @@ const EPOCH_AFTER_NEXT: u16 = 2;
 enum Signed {
     /// The recovery key proof of a group being created.
     ProofOfCreation,
+    /// The confirmation of the owner key, which the first approval of an epoch makes.
+    Confirmation,
     /// The first group state of a group.
     FirstGroupState,
     /// A later group state.
@@ -57,8 +59,9 @@ enum Signed {
 }
 
 impl Signed {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::ProofOfCreation,
+        Self::Confirmation,
         Self::FirstGroupState,
         Self::NextGroupState,
         Self::OwnerKeyUpdate,
@@ -70,6 +73,7 @@ impl Signed {
     const fn message(self) -> cpb_message_kind {
         match self {
             Self::ProofOfCreation | Self::ProofOfUpdate => cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF,
+            Self::Confirmation => cpb_message_kind::CPB_MESSAGE_OWNER_KEY_CONFIRMATION,
             Self::FirstGroupState | Self::NextGroupState => cpb_message_kind::CPB_MESSAGE_GROUP_STATE,
             Self::OwnerKeyUpdate => cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE,
             Self::GroupClosure => cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE,
@@ -94,7 +98,7 @@ impl Scene {
                 let device = new_device(&mut world, test, "host", suite)?;
                 (device, world.add_owner("group owner", suite))
             }
-            Signed::FirstGroupState => {
+            Signed::Confirmation | Signed::FirstGroupState => {
                 let group = created_group(&mut world, test, suite)?;
                 draft_first_state(&mut world, test, group.host.device)?;
                 (group.host.device, group.owner)
@@ -117,15 +121,18 @@ impl Scene {
     /// The call with which the group owner begins what it signs.
     fn call(&mut self, signed: Signed) -> Result<Call, Failure> {
         let Self { world, device, owner, suite } = self;
-        let next = world.owner_key(*owner, NEXT_EPOCH)?;
+        let next = world.confirming_key(*owner, NEXT_EPOCH)?;
         Ok(match signed {
             Signed::ProofOfCreation => {
-                let owner_key = world.owner_key(*owner, EPOCH)?;
-                world.create_group(*device, *suite, &owner_key, &next)?
+                let confirming_key = world.confirming_key(*owner, EPOCH)?;
+                world.create_group(*device, *suite, &confirming_key, &next)?
             }
-            Signed::FirstGroupState | Signed::NextGroupState => world.approve_draft(*device)?,
+            Signed::Confirmation | Signed::FirstGroupState | Signed::NextGroupState => {
+                let owner_key = world.owner_key(*owner, EPOCH)?;
+                world.approve_draft(*device, &owner_key)?
+            }
             Signed::OwnerKeyUpdate | Signed::ProofOfUpdate => {
-                let after_next = world.owner_key(*owner, EPOCH_AFTER_NEXT)?;
+                let after_next = world.confirming_key(*owner, EPOCH_AFTER_NEXT)?;
                 world.update_owner_key(*device, &next, &after_next)?
             }
             Signed::GroupClosure => world.sign_group_closure(*device, &next)?,
@@ -175,7 +182,7 @@ impl Scene {
             Signed::ProofOfCreation => {
                 holds_record(&self.world, self.device, cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF)
             }
-            Signed::FirstGroupState => reported(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
+            Signed::Confirmation | Signed::FirstGroupState => reported(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
             Signed::NextGroupState => {
                 group_states_taken(&self.world, self.device, mark).iter().any(|(_, name)| name == NEW_GROUP_NAME)
             }
@@ -337,7 +344,7 @@ fn a_cancelled_owner_signature_undoes_the_call() -> Result<(), Failure> {
 }
 
 /// The host takes a public recovery key only if it is the one its Group names by its hash: given the
-/// owner key of the epoch or the key of a later epoch in its place, `cpb_core_update_owner_key` and
+/// confirming key of the epoch, its owner key or the confirming key of a later epoch in its place, `cpb_core_update_owner_key` and
 /// `cpb_core_sign_group_closure` return `CPB_STATUS_INVALID_ARGUMENT`, the log names
 /// `CPB_CHECK_RECOVERY_KEY`, and the device asks for no signature and changes nothing.
 ///
@@ -352,17 +359,25 @@ fn another_recovery_key_than_the_group_names_is_refused() -> Result<(), Failure>
     let mut failed = Vec::new();
     for suite in suites {
         let mut scene = Scene::new(TEST, suite, Signed::GroupClosure)?;
-        for (command, epoch) in [Command::UpdateOwnerKey, Command::SignGroupClosure]
+        let others = [
+            ("the confirming key of the epoch", scene.world.confirming_key(scene.owner, EPOCH)?),
+            ("the owner key of the epoch", scene.world.owner_key(scene.owner, EPOCH)?),
+            (
+                "the confirming key of the epoch after the next",
+                scene.world.confirming_key(scene.owner, EPOCH_AFTER_NEXT)?,
+            ),
+        ];
+        for (command, (what, key)) in [Command::UpdateOwnerKey, Command::SignGroupClosure]
             .into_iter()
-            .flat_map(|command| [EPOCH, EPOCH_AFTER_NEXT].map(|epoch| (command, epoch)))
+            .flat_map(|command| others.iter().map(move |other| (command, other)))
         {
             let given = Arguments {
-                recovery_key: scene.world.owner_key(scene.owner, epoch)?,
-                new_recovery_key: scene.world.owner_key(scene.owner, EPOCH_AFTER_NEXT)?,
+                recovery_key: key.clone(),
+                new_recovery_key: scene.world.confirming_key(scene.owner, EPOCH_AFTER_NEXT)?,
                 ..Arguments::of_no_device(suite)
             };
             let expected = format!(
-                "{} with the owner key of epoch {epoch} as the recovery key of epoch {EPOCH} returns \
+                "{} with {what} as the recovery key of epoch {EPOCH} returns \
                  CPB_STATUS_INVALID_ARGUMENT, asks for no signature and changes nothing; the log names \
                  CPB_CHECK_RECOVERY_KEY",
                 command.function()
@@ -374,7 +389,7 @@ fn another_recovery_key_than_the_group_names_is_refused() -> Result<(), Failure>
             let logs = scene.world.logs_since(Participant::Device(scene.device), mark);
             let checks: Vec<cpb_check> = logs.iter().map(|log| log.check).collect();
             let named = checks.contains(&cpb_check::CPB_CHECK_RECOVERY_KEY);
-            let observed = format!("{suite:?}, {}, key of epoch {epoch}: checks {checks:?}", command.function());
+            let observed = format!("{suite:?}, {}, {what}: checks {checks:?}", command.function());
             record(&scene.world, claim, &observed, named)?;
             if !refused || !named {
                 failed.push(format!("{observed}; refused as the text says: {refused}"));

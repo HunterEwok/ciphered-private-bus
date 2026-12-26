@@ -36,13 +36,17 @@ const MINOR_VERSION_OFFSET: usize = 1;
 /// The first message kind and the last (format 9.1).
 const FIRST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_GROUP_STATE.0;
 /// See `FIRST_KIND`.
-const LAST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF.0;
+const LAST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_OWNER_KEY_CONFIRMATION.0;
 /// The kinds between them that the format does not use (format 16.1).
 const UNUSED_KINDS: [u32; 6] = [6, 17, 19, 20, 21, 22];
 /// The kinds that no device takes from the network: a group copy comes only from the application, a
-/// recovery key proof only inside one (format 11.5, 6.9).
-const NEVER_ON_THE_NETWORK: [cpb_message_kind; 2] =
-    [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF];
+/// recovery key proof only inside one and an owner key confirmation only inside a group state (format 11.5,
+/// 6.9, 6.10).
+const NEVER_ON_THE_NETWORK: [cpb_message_kind; 3] = [
+    cpb_message_kind::CPB_MESSAGE_GROUP_COPY,
+    cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF,
+    cpb_message_kind::CPB_MESSAGE_OWNER_KEY_CONFIRMATION,
+];
 
 /// The kinds that only a group member or the host takes, and a bootstrapped device does not (format C.3).
 const FOR_A_GROUP_MEMBER: [cpb_message_kind; 3] = [
@@ -130,12 +134,16 @@ impl Lengths {
         self.owner_key + TWO_BYTES + self.hash
     }
 
+    /// The bytes of an `OwnerKeyConfirmation` with its header (format 6.10).
+    const fn owner_key_confirmation(self) -> usize {
+        MESSAGE_HEADER_LENGTH + TWO_BYTES + self.group() + self.owner_key + self.owner_signature
+    }
+
     /// The bytes of a `GroupState` with its header (format 6.1).
     const fn group_state(self) -> usize {
         let tree = self.hash + TWO_BYTES + self.hash + self.hash;
         MESSAGE_HEADER_LENGTH
-            + TWO_BYTES
-            + self.group()
+            + self.owner_key_confirmation()
             + FOUR_BYTES
             + TWO_BYTES
             + FOUR_BYTES
@@ -408,9 +416,10 @@ fn names_a_group_state_after_its_epoch(bytes: &[u8]) -> bool {
 #[must_use]
 pub fn group_state_brought(bytes: &[u8], lengths: Lengths) -> Option<(u16, u32)> {
     let state = group_states_in(bytes, lengths).into_iter().next()?;
-    let group = MESSAGE_HEADER_LENGTH.checked_add(TWO_BYTES)?;
+    // The state begins with the owner key confirmation, a whole message, whose Group begins with a key.
+    let group = MESSAGE_HEADER_LENGTH.checked_add(MESSAGE_HEADER_LENGTH)?.checked_add(TWO_BYTES)?;
     let epoch = two_bytes_at(&state, group.checked_add(lengths.owner_key)?)?;
-    Some((epoch, four_bytes_at(&state, group.checked_add(lengths.group())?)?))
+    Some((epoch, four_bytes_at(&state, MESSAGE_HEADER_LENGTH.checked_add(lengths.owner_key_confirmation())?)?))
 }
 
 /// The key reference a `KeyNotInGroup` names in `device` (format 7.6).
@@ -816,7 +825,7 @@ mod tests {
     fn a_header_that_every_device_discards() {
         let whole = message(cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE, b"body");
         assert_eq!(header_fault(&whole), None);
-        for value in [0, 6, 17, 19, 20, 21, 22, 34] {
+        for value in [0, 6, 17, 19, 20, 21, 22, 35] {
             assert!(header_fault(&with_byte(&whole, KIND_OFFSET, value)).is_some(), "kind {value}");
         }
         assert!(header_fault(&flipped(&whole, MAJOR_VERSION_OFFSET)).is_some());
@@ -934,8 +943,12 @@ mod tests {
     }
 
     #[test]
-    fn a_group_copy_and_a_proof_come_from_no_network() {
-        for kind in [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF] {
+    fn a_group_copy_a_proof_and_a_confirmation_come_from_no_network() {
+        for kind in [
+            cpb_message_kind::CPB_MESSAGE_GROUP_COPY,
+            cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF,
+            cpb_message_kind::CPB_MESSAGE_OWNER_KEY_CONFIRMATION,
+        ] {
             let whole = message(kind, b"signed");
             assert_eq!(header_fault(&whole), None);
             let known = genuine(std::slice::from_ref(&whole));
@@ -1055,9 +1068,10 @@ mod tests {
 
     #[test]
     fn the_group_state_of_a_host_line_is_read_from_its_fields() {
-        let mut body = vec![0; 2 + LENGTHS.owner_key];
-        body.extend_from_slice(&HELD_EPOCH.to_be_bytes());
-        body.extend_from_slice(&[0; LENGTHS.hash]);
+        let mut confirmed = vec![0; 2 + LENGTHS.owner_key];
+        confirmed.extend_from_slice(&HELD_EPOCH.to_be_bytes());
+        confirmed.resize(LENGTHS.owner_key_confirmation() - MESSAGE_HEADER_LENGTH, 0);
+        let mut body = message(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_CONFIRMATION, &confirmed);
         body.extend_from_slice(&HELD_NUMBER.to_be_bytes());
         body.resize(LENGTHS.group_state() - MESSAGE_HEADER_LENGTH, 0);
         let state = message(cpb_message_kind::CPB_MESSAGE_GROUP_STATE, &body);

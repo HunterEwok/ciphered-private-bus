@@ -14,7 +14,7 @@ use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_s
 use crate::account::{NamedDevice, account};
 use crate::group::{Group, begin_member_sessions, event_kinds, reported, settle_network, state_of, step, step_ok};
 use crate::manage::{
-    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, last_group_copy, recovery_keys,
+    Change, FormerHost, GROUP_COPY_PART, approve, approve_draft, approve_on_new_host, last_group_copy, recovery_keys,
     update_owner_key_on,
 };
 use crate::observe::suite_lengths;
@@ -80,18 +80,18 @@ pub fn suspend_or_cancel(world: &mut World, random: &mut Random, host: usize, me
     Ok(())
 }
 
-/// The group owner approves a next group state on the host, with a display name of the group that is the turn
+/// The group owner approves a next group state on the device `host` of `group`, with a display name of the group that is the turn
 /// of `round`; the statuses of the calls are judged from the history.
 ///
 /// # Errors
 ///
-/// The host broke a rule of the interface.
-pub fn approve_next_name(world: &mut World, host: usize, round: u64) -> Result<(), String> {
+/// The host broke a rule of the interface, or the owner key of the epoch cannot be made.
+pub fn approve_next_name(world: &mut World, group: &Group, host: usize, round: u64) -> Result<(), Failure> {
     let turn = round % u64::try_from(GROUP_NAMES.len()).unwrap_or(1);
     let name = GROUP_NAMES.get(usize::try_from(turn).unwrap_or(0)).copied().unwrap_or_default();
     world.draft_begin(host)?;
     world.draft_set_group_name(host, name)?;
-    world.approve_draft(host)?;
+    approve_draft(world, group, host)?;
     Ok(())
 }
 

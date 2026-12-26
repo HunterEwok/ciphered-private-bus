@@ -30,6 +30,7 @@ int main(void) {
     OFFSET(cpb_suite_lengths, owner_signature);
     OFFSET(cpb_suite_lengths, hash);
     OFFSET(cpb_suite_lengths, short_code_digits);
+    OFFSET(cpb_suite_lengths, owner_key_seed);
     SIZE(cpb_key_reference);
     ALIGN(cpb_key_reference);
     OFFSET(cpb_key_reference, length);
@@ -205,6 +206,20 @@ int main(void) {
     OFFSET(cpb_admission_request, device_key);
     OFFSET(cpb_admission_request, proposed_display_name);
     OFFSET(cpb_admission_request, code_number);
+    SIZE(cpb_group_state);
+    ALIGN(cpb_group_state);
+    OFFSET(cpb_group_state, struct_size);
+    OFFSET(cpb_group_state, epoch);
+    OFFSET(cpb_group_state, group_state_number);
+    OFFSET(cpb_group_state, application_data_hash);
+    OFFSET(cpb_group_state, group_name);
+    OFFSET(cpb_group_state, line_count);
+    SIZE(cpb_group_state_line);
+    ALIGN(cpb_group_state_line);
+    OFFSET(cpb_group_state_line, struct_size);
+    OFFSET(cpb_group_state_line, device);
+    OFFSET(cpb_group_state_line, display_name);
+    OFFSET(cpb_group_state_line, is_host);
     SIZE(cpb_signature_request);
     ALIGN(cpb_signature_request);
     OFFSET(cpb_signature_request, struct_size);
@@ -237,6 +252,7 @@ int main(void) {
     SIZE(cpb_packet_kind);
     SIZE(cpb_destination_kind);
     SIZE(cpb_role);
+    SIZE(cpb_group_state_source);
     SIZE(cpb_stop_reason);
     SIZE(cpb_key_location);
     SIZE(cpb_signing_key);

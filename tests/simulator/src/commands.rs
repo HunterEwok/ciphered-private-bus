@@ -4,10 +4,15 @@
 //! The commands of the application to a core (api.md 4.3 and 8), each followed, as the loop of
 //! api.md 3.2 says, by polling until the core is quiet.
 
-use cpb_sys::{cpb_admission_request, cpb_cipher_suite, cpb_core, cpb_key_reference, cpb_status};
+use cpb_sys::{
+    cpb_admission_request, cpb_cipher_suite, cpb_core, cpb_group_state, cpb_group_state_line, cpb_group_state_source,
+    cpb_key_reference, cpb_status,
+};
 
 use crate::device::{Call, struct_size};
-use crate::interface::{UNWRITTEN, Violation, copy_bytes, key_reference, key_reference_bytes, written_bytes};
+use crate::interface::{
+    UNWRITTEN, Violation, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, written_bytes,
+};
 use crate::network::Participant;
 use crate::world::World;
 
@@ -33,6 +38,32 @@ pub struct AdmissionRequest {
     pub proposed_display_name: Vec<u8>,
     /// The code number of its bootstrapping code, which names the request.
     pub code_number: Vec<u8>,
+}
+
+/// A group state the core shows, copied out of it (api.md 8.3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShownGroupState {
+    /// Its epoch; for the draft, the epoch the core holds.
+    pub epoch: u16,
+    /// Its group state number; 0 for the draft.
+    pub number: u32,
+    /// Its application data hash.
+    pub application_data_hash: Vec<u8>,
+    /// The display name of the group.
+    pub group_name: Vec<u8>,
+    /// How many lines it has.
+    pub line_count: u16,
+}
+
+/// One line of a group state the core shows, copied out of it (api.md 8.3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShownLine {
+    /// The key reference of the device.
+    pub device: Vec<u8>,
+    /// Its display name.
+    pub display_name: Vec<u8>,
+    /// It is the host of the group state, or, in the draft, the device itself.
+    pub is_host: bool,
 }
 
 /// A bootstrapping code the host made or took, and its number.
@@ -518,8 +549,8 @@ impl World {
         })
     }
 
-    /// `cpb_core_create_group`: a new device takes the cipher suite, the owner key of epoch 0 and the
-    /// recovery key.
+    /// `cpb_core_create_group`: a new device takes the cipher suite, the confirming key of epoch 0 and
+    /// the recovery key.
     ///
     /// # Errors
     ///
@@ -528,7 +559,7 @@ impl World {
         &mut self,
         position: usize,
         suite: cpb_cipher_suite,
-        owner_key: &[u8],
+        confirming_key: &[u8],
         recovery_key: &[u8],
     ) -> Result<Call, String> {
         self.core_command(position, "cpb_core_create_group", |core| {
@@ -537,8 +568,8 @@ impl World {
                 cpb_sys::cpb_core_create_group(
                     core,
                     suite,
-                    owner_key.as_ptr(),
-                    owner_key.len(),
+                    confirming_key.as_ptr(),
+                    confirming_key.len(),
                     recovery_key.as_ptr(),
                     recovery_key.len(),
                 )
@@ -628,6 +659,82 @@ impl World {
             match self.admission_request(position, place)? {
                 (_, Some(request)) => requests.push(request),
                 (call, None) => return Ok((call, requests)),
+            }
+        }
+    }
+
+    /// `cpb_core_get_group_state`: the group state `source` names, if the core holds it.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or what it lends is malformed.
+    pub fn shown_group_state(
+        &mut self,
+        position: usize,
+        source: cpb_group_state_source,
+    ) -> Result<(Call, Option<ShownGroupState>), String> {
+        const FUNCTION: &str = "cpb_core_get_group_state";
+        let participant = Participant::Device(position);
+        let core = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?.core()?;
+        let mut state = cpb_group_state { struct_size: struct_size::<cpb_group_state>(), ..Default::default() };
+        // SAFETY: the core is live; the structure is valid for writing.
+        let status = unsafe { cpb_sys::cpb_core_get_group_state(core, source, &raw mut state) };
+        let call = Call { function: FUNCTION, status };
+        // What the core lends is copied before any other call into it.
+        // SAFETY: filled by the call that just returned.
+        let copied = call.is_ok().then(|| unsafe { ShownGroupState::from_interface(FUNCTION, &state) }).transpose();
+        self.record_call(participant, call);
+        let copied = copied.map_err(|violation| self.broken(participant, violation))?;
+        self.settle(participant)?;
+        Ok((call, copied))
+    }
+
+    /// `cpb_core_get_group_state_line`: the line `line_index` of the group state `source` names, if there is
+    /// one.
+    ///
+    /// # Errors
+    ///
+    /// As `shown_group_state`.
+    pub fn shown_line(
+        &mut self,
+        position: usize,
+        source: cpb_group_state_source,
+        line_index: u16,
+    ) -> Result<(Call, Option<ShownLine>), String> {
+        const FUNCTION: &str = "cpb_core_get_group_state_line";
+        let participant = Participant::Device(position);
+        let core = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?.core()?;
+        let mut line =
+            cpb_group_state_line { struct_size: struct_size::<cpb_group_state_line>(), ..Default::default() };
+        // SAFETY: the core is live; the structure is valid for writing.
+        let status = unsafe { cpb_sys::cpb_core_get_group_state_line(core, source, line_index, &raw mut line) };
+        let call = Call { function: FUNCTION, status };
+        // What the core lends is copied before any other call into it.
+        // SAFETY: filled by the call that just returned.
+        let copied = call.is_ok().then(|| unsafe { ShownLine::from_interface(FUNCTION, &line) }).transpose();
+        self.record_call(participant, call);
+        let copied = copied.map_err(|violation| self.broken(participant, violation))?;
+        self.settle(participant)?;
+        Ok((call, copied))
+    }
+
+    /// Every line of the group state `source` names, in the order of the line indexes, up to the first call
+    /// that does not return `CPB_STATUS_OK`, which it gives too.
+    ///
+    /// # Errors
+    ///
+    /// As `shown_group_state`.
+    pub fn shown_lines(
+        &mut self,
+        position: usize,
+        source: cpb_group_state_source,
+    ) -> Result<(Call, Vec<ShownLine>), String> {
+        let mut lines = Vec::new();
+        loop {
+            let line_index = u16::try_from(lines.len()).map_err(|_| "more lines than line indexes")?;
+            match self.shown_line(position, source, line_index)? {
+                (_, Some(line)) => lines.push(line),
+                (call, None) => return Ok((call, lines)),
             }
         }
     }
@@ -771,18 +878,18 @@ impl World {
         })
     }
 
-    /// `cpb_core_approve_draft`. The group owner answers the signature request and the application
-    /// the store requests as `World::settle` does, so without a held answer the core has taken the
+    /// `cpb_core_approve_draft` with the public owner key of the epoch. The group owner answers the
+    /// signature requests and the application the store requests as `World::settle` does, so without a held answer the core has taken the
     /// group state when this returns.
     ///
     /// # Errors
     ///
     /// As `core_command`.
-    pub fn approve_draft(&mut self, position: usize) -> Result<Call, String> {
+    pub fn approve_draft(&mut self, position: usize, owner_key: &[u8]) -> Result<Call, String> {
         let now = self.now;
         self.core_command(position, "cpb_core_approve_draft", |core| {
-            // SAFETY: the core is live.
-            unsafe { cpb_sys::cpb_core_approve_draft(core, now) }
+            // SAFETY: the core is live; the key is valid for the call.
+            unsafe { cpb_sys::cpb_core_approve_draft(core, now, owner_key.as_ptr(), owner_key.len()) }
         })
     }
 
@@ -823,6 +930,36 @@ impl World {
         self.core_command(position, "cpb_core_sign_group_closure", |core| {
             // SAFETY: the core is live; the key is valid for the call.
             unsafe { cpb_sys::cpb_core_sign_group_closure(core, recovery_key.as_ptr(), recovery_key.len()) }
+        })
+    }
+}
+
+impl ShownGroupState {
+    /// # Safety
+    ///
+    /// `state` was filled by the library in the call that just returned.
+    unsafe fn from_interface(function: &'static str, state: &cpb_group_state) -> Result<Self, Violation> {
+        Ok(Self {
+            epoch: state.epoch,
+            number: state.group_state_number,
+            application_data_hash: application_data_hash_bytes(function, &state.application_data_hash)?,
+            // SAFETY: lent by the call that just returned.
+            group_name: unsafe { copy_bytes(function, &state.group_name) }?,
+            line_count: state.line_count,
+        })
+    }
+}
+
+impl ShownLine {
+    /// # Safety
+    ///
+    /// `line` was filled by the library in the call that just returned.
+    unsafe fn from_interface(function: &'static str, line: &cpb_group_state_line) -> Result<Self, Violation> {
+        Ok(Self {
+            device: key_reference_bytes(function, &line.device)?,
+            // SAFETY: lent by the call that just returned.
+            display_name: unsafe { copy_bytes(function, &line.display_name) }?,
+            is_host: line.is_host,
         })
     }
 }

@@ -17,7 +17,7 @@ use cpb_conformance::core_commands::{Arguments, Command, Refusal, refuses};
 use cpb_conformance::group::{
     Group, created_group, draft_first_state, event_kinds, group_with_members, settle_network, state_of, step_ok,
 };
-use cpb_conformance::manage::{recovery_keys, owner_moved};
+use cpb_conformance::manage::{approve_draft, owner_moved, recovery_keys};
 use cpb_conformance::observe::{asked_to_write, reported_kind, required};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::Call;
@@ -128,7 +128,7 @@ impl Scene {
         world.store_policy.hold = hold;
         let (next, after_next) = recovery_keys(world, group)?;
         Ok(match approved {
-            Approved::FirstGroupState | Approved::NextGroupState => world.approve_draft(*device)?,
+            Approved::FirstGroupState | Approved::NextGroupState => approve_draft(world, group, *device)?,
             Approved::OwnerKeyUpdate => world.update_owner_key(*device, &next, &after_next)?,
         })
     }
@@ -290,7 +290,7 @@ fn left_nothing(scene: &mut Scene, test: &str, mark: usize) -> Result<(bool, Str
     let copy_asked = asked_to_write(&scene.world, scene.device, GROUP_COPY).is_some();
     let as_before = scene.nothing_taken(mark)? && state_of(&mut scene.world, scene.device)?.role == scene.role_before;
     let draft_lost = scene.approved == Approved::OwnerKeyUpdate
-        || scene.world.approve_draft(scene.device)?.status == cpb_status::CPB_STATUS_WRONG_STATE;
+        || approve_draft(&mut scene.world, &scene.group, scene.device)?.status == cpb_status::CPB_STATUS_WRONG_STATE;
     scene.world.left_unconfirmed.clear();
     let again = scene.approve(test, false)?;
     settle_network(&mut scene.world, test)?;

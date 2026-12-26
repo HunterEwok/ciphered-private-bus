@@ -20,7 +20,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::{
     FormerHost, GROUP_COPY_PART, approve_on_new_host, epoch_of_owner, give_group_copy, last_group_copy,
-    recovery_keys, owner_goes_back_to, owner_moved, update_owner_key_on,
+    owner_goes_back_to, owner_moved, recovery_keys, update_owner_key_on,
 };
 use cpb_conformance::observe::{asked_to_write, holds_record, reported_kind, required, sent_kinds};
 use cpb_conformance::runs::member_at;
@@ -794,15 +794,14 @@ fn an_update_made_elsewhere_drops_the_group_copy() -> Result<(), Failure> {
         rename_group(&mut world, TEST, group, NEW_GROUP_NAME)?;
         let kept = holds_record(&world, device, RECOVERY_KEY_PROOF);
         let (next, _) = recovery_keys(&mut world, group)?;
-        let other_after_next = world.owner_key(group.owner, FAR_EPOCH)?;
+        let other_after_next = world.confirming_key(group.owner, FAR_EPOCH)?;
         let mark = world.mark();
         let call = world.update_owner_key(group.host.device, &next, &other_after_next)?;
         step_ok(&world, TEST, "api.md 8.4", call)?;
         settle_network(&mut world, TEST)?;
         let after = state_of(&mut world, device)?;
         let epochs = epochs_changed_to(&world, participant, mark);
-        let dropped =
-            ![RECOVERY_KEY_PROOF, APPROVED_CHANGE].into_iter().any(|kind| holds_record(&world, device, kind));
+        let dropped = ![RECOVERY_KEY_PROOF, APPROVED_CHANGE].into_iter().any(|kind| holds_record(&world, device, kind));
         let statuses = [
             world.update_owner_key(device, &other_after_next, &next)?.status,
             world.sign_group_closure(device, &other_after_next)?.status,

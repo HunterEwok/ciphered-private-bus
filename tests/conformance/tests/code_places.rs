@@ -17,7 +17,7 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, hosted_group_with,
     new_device, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::manage::{recovery_keys, owner_moved};
+use cpb_conformance::manage::{owner_moved, recovery_keys};
 use cpb_conformance::observe::{deliver_holding, milliseconds, required};
 use cpb_conformance::open_codes::{MOST_CODES, closed_codes, fill_with_issued_codes};
 use cpb_conformance::runs::{

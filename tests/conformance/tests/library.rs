@@ -27,7 +27,7 @@ use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{
     CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, CPB_API_VERSION_MINOR,
     CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_diagnostics_mode, cpb_error_class,
-    cpb_key_location, cpb_record_kind, cpb_status,
+    cpb_group_state_source, cpb_key_location, cpb_record_kind, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -164,7 +164,9 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
         world.draft_set_session_lifetime(device, GROUP_SESSION_LIFETIME_SECONDS)?,
         world.draft_set_group_name(device, GROUP_NAME)?,
         world.draft_set_application_data_hash(device, &zero_hash)?,
-        world.approve_draft(device)?,
+        world.approve_draft(device, &no_key)?,
+        world.shown_group_state(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT)?.0,
+        world.shown_line(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT, HOST_LINE)?.0,
         world.update_owner_key(device, &no_key, &no_key)?,
         world.sign_group_closure(device, &no_key)?,
     ])

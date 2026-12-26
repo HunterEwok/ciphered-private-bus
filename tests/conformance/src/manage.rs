@@ -6,7 +6,7 @@
 //! group copy. A core host does it through the functions of `include/cpb.h`; a captured host is
 //! given what the group owner of `tools/cpb_device/owner.py` approves.
 
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Call, Participant, World};
 use cpb_sys::cpb_role;
 
 use crate::Failure;
@@ -67,7 +67,7 @@ pub fn approve_in_flight(world: &mut World, test: &str, group: &Group, changes: 
     let call = world.draft_begin(host)?;
     step_ok(world, test, "api.md 8.3", call)?;
     apply(world, test, host, changes)?;
-    let call = world.approve_draft(host)?;
+    let call = approve_draft(world, group, host)?;
     step_ok(world, test, "api.md 8.3, format 11.3", call)
 }
 
@@ -174,6 +174,30 @@ pub fn epoch_of_owner(world: &World, group: &Group) -> Result<u16, Failure> {
     }
 }
 
+/// The public owner key of the current epoch, which signs its group states (api.md 8.3, format 6.10).
+///
+/// # Errors
+///
+/// The key cannot be made.
+pub fn owner_key(world: &mut World, group: &Group) -> Result<Vec<u8>, Failure> {
+    if let Some(store) = &group.store {
+        return store.captured.owner_key(&store.keys);
+    }
+    let epoch = epoch_of_owner(world, group)?;
+    Ok(world.owner_key(group.owner, epoch)?)
+}
+
+/// The group owner approves the draft of the core at `device` with the owner key of the current epoch
+/// (api.md 8.3, format 11.3).
+///
+/// # Errors
+///
+/// The device or the key does not exist, or the device broke a rule of the interface.
+pub fn approve_draft(world: &mut World, group: &Group, device: usize) -> Result<Call, Failure> {
+    let owner_key = owner_key(world, group)?;
+    Ok(world.approve_draft(device, &owner_key)?)
+}
+
 /// The public recovery key of the current epoch and a public key for after it, which an owner key
 /// update takes (api.md 8.4).
 ///
@@ -181,16 +205,16 @@ pub fn epoch_of_owner(world: &World, group: &Group) -> Result<u16, Failure> {
 ///
 /// The keys cannot be made.
 pub fn recovery_keys(world: &mut World, group: &Group) -> Result<(Vec<u8>, Vec<u8>), Failure> {
-    /// How far after the owner key of an epoch the recovery key stands, and the key after it.
+    /// How far after the confirming key of an epoch the recovery key stands, and the key after it.
     const NEXT: u16 = 1;
     const AFTER_NEXT: u16 = 2;
     if let Some(store) = &group.store {
-        return Ok((store.captured.recovery_key(&store.keys)?, store.captured.new_owner_key(&store.keys)?));
+        return Ok((store.captured.recovery_key(&store.keys)?, store.captured.new_recovery_key(&store.keys)?));
     }
     let epoch = epoch_of_owner(world, group)?;
     Ok((
-        world.owner_key(group.owner, epoch.saturating_add(NEXT))?,
-        world.owner_key(group.owner, epoch.saturating_add(AFTER_NEXT))?,
+        world.confirming_key(group.owner, epoch.saturating_add(NEXT))?,
+        world.confirming_key(group.owner, epoch.saturating_add(AFTER_NEXT))?,
     ))
 }
 
@@ -425,7 +449,7 @@ pub fn approve_on_new_host(
     renumber(world, test, device, group, former)?;
     let (found, host_line) = world.draft_find_member(device, &new_host.reference)?;
     step_ok(world, test, "api.md 8.5", found)?;
-    let call = world.approve_draft(device)?;
+    let call = approve_draft(world, group, device)?;
     step_ok(world, test, "api.md 8.5, format 11.3, 11.6", call)?;
     take_over(group, Member { line: host_line, ..new_host.clone() }, former);
     Ok(())

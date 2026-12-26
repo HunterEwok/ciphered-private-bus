@@ -306,13 +306,22 @@ impl Captured {
         Ok(self.request(&json::object(request))?.result)
     }
 
-    /// A new owner key of the key store `owner`; gives its public key.
+    /// The public owner key of the epoch the key store `owner` is in, which signs its group states.
     ///
     /// # Errors
     ///
     /// The process failed.
-    pub fn new_owner_key(&self, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
-        Ok(bytes_of(&self.owner_command(owner, "new_owner_key", [])?, "key")?)
+    pub fn owner_key(&self, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
+        Ok(bytes_of(&self.owner_command(owner, "owner_group", [])?, "owner_key")?)
+    }
+
+    /// A new key of the key store `owner`; gives its public key.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn new_recovery_key(&self, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
+        Ok(bytes_of(&self.owner_command(owner, "new_recovery_key", [])?, "key")?)
     }
 
     /// The Group the key store `owner` signs over.
@@ -377,12 +386,12 @@ impl Captured {
             return store.captured.owner_group(&store.keys);
         }
         let epoch = epoch_of_owner(world, group)?;
-        let owner_key = world.owner_key(group.owner, epoch)?;
-        let recovery_key = world.owner_key(group.owner, epoch.saturating_add(1))?;
+        let confirming_key = world.confirming_key(group.owner, epoch)?;
+        let recovery_key = world.confirming_key(group.owner, epoch.saturating_add(1))?;
         let answer = self.request(&json::object([
             ("command", Value::Text("group_of_keys".to_owned())),
             ("suite", Value::Number(i128::from(group.suite.0))),
-            ("owner_key", json::hex(&owner_key)),
+            ("confirming_key", json::hex(&confirming_key)),
             ("epoch", Value::Number(i128::from(epoch))),
             ("recovery_key", json::hex(&recovery_key)),
         ]))?;
@@ -674,6 +683,13 @@ pub fn flip() -> Value {
     json::object([("flip", Value::Bool(true))])
 }
 
+/// The changes of a group state that make `change` to `field` of the owner key confirmation in it, which holds
+/// the Group (format 6.1, 6.10).
+#[must_use]
+pub fn confirmation_changes(field: &str, change: Value) -> Value {
+    json::object([("owner_key_confirmation", json::object([(field, change)]))])
+}
+
 /// The cipher suites the library supports, or a failure in `failed` if it supports none.
 #[must_use]
 pub fn supported_suites(test: &str, failed: &mut Vec<String>) -> Vec<cpb_cipher_suite> {
@@ -856,7 +872,7 @@ pub fn owner_held_group(
     let (owner, store) = key_store(world, captured, suite)?;
     let owner_keys = store.keys.clone();
     let group = captured.owner_group(&owner_keys)?;
-    let keys = (bytes_of(&group, "owner_key")?, captured.recovery_key(&owner_keys)?);
+    let keys = (bytes_of(&group, "confirming_key")?, captured.recovery_key(&owner_keys)?);
     let group = created_group_of(world, test, DeviceConfig::new(suite), (owner, Some(store)), keys)?;
     approve_first_state(world, test, &group)?;
     Ok((group, owner_keys))

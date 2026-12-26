@@ -362,8 +362,7 @@ impl EpochsAhead {
         let captured = Captured::attach(world)?;
         let bearer = captured.add_detached(world, "bearer", suite)?;
         let first = next_update(world, test, group)?;
-        let copy =
-            GivenCopy { bytes: last_group_copy(world, group)?, recovery_key: recovery_keys(world, group)?.0 };
+        let copy = GivenCopy { bytes: last_group_copy(world, group)?, recovery_key: recovery_keys(world, group)?.0 };
         let second = next_update(world, test, group)?;
         next_group_state(world, test, group)?;
         let approved = last_group_copy(world, group)?;

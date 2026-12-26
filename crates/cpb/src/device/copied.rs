@@ -767,8 +767,12 @@ impl Core<'_> {
     /// transfers with that device and revokes its line, and owes the evidence to the sessions it
     /// holds: those that have the certificate that revokes the line already get it at once, the
     /// others after that certificate (format 9.14); the record of a device the group state no longer
-    /// names is deleted.
+    /// names is deleted once the record of its key reference is written, as on a group member that
+    /// passed the evidence on, so that the key stays copied after the next start too.
     fn host_keeps(&mut self, slot: usize, device: KeyReference, length: usize) -> Result<(), Failure> {
+        if self.hosted_line_of(device.as_bytes()).is_none() && !StoreQueue::has_room(self.store_table, 1) {
+            return Ok(());
+        }
         self.drop_copied_session(device);
         // The host keeps the evidence while the device is in the group (`api.md` A.4).
         let state = if let Some(line) = self.hosted_line_of(device.as_bytes()) {
@@ -781,7 +785,8 @@ impl Core<'_> {
             }
             CopiedState::HostKept { length }
         } else {
-            CopiedState::StaleEvidence { length }
+            self.queue_record(StoreContent::CopiedReference { slot })?;
+            CopiedState::Passing { length }
         };
         if let Some(entry) = self.copied_table.get_mut(slot) {
             entry.state = state;

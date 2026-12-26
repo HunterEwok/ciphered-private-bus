@@ -25,7 +25,7 @@ use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
 use super::unit_support::*;
-use super::{AddressSlot, CopiedSlot, EventSlot, LogRecord, QueueSlot, StoreSlot, TakenSessionSlot};
+use super::{AddressSlot, CopiedSlot, EventSlot, KeyReference, LogRecord, QueueSlot, StoreSlot, TakenSessionSlot};
 use crate::codec::{
     AddressedSessionAnnouncement, AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence,
     Element, EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
@@ -174,6 +174,13 @@ fn stranger_evidence(group: &TestGroup, first: &[u8], second: &[u8]) -> Vec<u8> 
     let announced =
         |bytes: &[u8]| signed_with(&private, group, &SessionAnnouncement { device: &device, ..session_in(bytes) });
     evidence_of(group, &public, &announced(first), &announced(second))
+}
+
+/// The key reference of that stranger.
+fn stranger_reference(group: &TestGroup) -> KeyReference {
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let (_, public) = key_pair_from(crypto, Signer::Device, STRANGER_KEY_CANDIDATE);
+    KeyReference::new(&group.key_reference(&public)).unwrap()
 }
 
 /// The first byte of the candidates of the stranger's key: not the key of a node, and below the
@@ -1189,14 +1196,34 @@ fn the_host_deletes_evidence_given_back_about_a_device_its_group_state_does_not_
     }
     load_at(&mut restarted.core, RecordKind::CopiedKeyEvidence, FIRST_SLOT, &record, SESSION_LOAD_PART).unwrap();
     restarted.core.start_session(START).unwrap();
-    let mut deleted = Vec::new();
+    let (mut deleted, mut kept) = (Vec::new(), Vec::new());
     while let Some(polled) = poll_record(&mut restarted.core) {
         written(&mut restarted, &polled);
         if polled.operation == StoreOperation::Delete {
             deleted.push((polled.kind, polled.index));
+        } else if polled.kind == RecordKind::CopiedKeyReference {
+            kept.push((polled.index, polled.bytes.clone()));
         }
     }
     assert_eq!(deleted, [(RecordKind::CopiedKeyEvidence, FIRST_SLOT)]);
+    // It goes on keeping the key as copied, and so it does after its next start: what it holds is what
+    // its records give back.
+    let stranger = stranger_reference(&group);
+    assert!(restarted.core.is_copied(stranger));
+    let mut memory = Memory::new(&copied_host_config(), PIPE_FILL_BYTE);
+    let mut again = device_core(&mut memory, copied_host_config(), HOST);
+    for (kind, bytes) in group.host_records() {
+        load(&mut again.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    for (index, bytes) in &kept {
+        load_at(&mut again.core, RecordKind::CopiedKeyReference, *index, bytes, SESSION_LOAD_PART).unwrap();
+    }
+    again.core.start_session(START).unwrap();
+    assert!(again.core.is_copied(stranger));
+    assert!(
+        core::iter::from_fn(|| poll_record(&mut again.core))
+            .all(|polled| polled.kind != RecordKind::CopiedKeyReference)
+    );
 }
 
 #[test]

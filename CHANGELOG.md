@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host given back the evidence about a device that its group state no longer names deleted the
+  record of the evidence and wrote none of the key reference: it kept the key as copied until its
+  next start and no longer after it. It now writes the record of the key reference first, as a group
+  member that passed the evidence on does.
 - A new name of an approved draft was marked as salted before the generator gave its salt. If the
   generator had served its last request at that moment, the next step took the name with a salt of
   zeros into the group state. A name now has a salt only once the generator gave it, and the group

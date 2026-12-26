@@ -40,9 +40,16 @@ class Processes:
     above_the_limit: set[int] = field(default_factory=set)
     is_stopped: bool = False
 
-    def run(self, command: Sequence[str], folder: Path, variables: Mapping[str, str], output: Path) -> tuple[int, bool]:
+    def run(
+        self,
+        command: Sequence[str],
+        folder: Path,
+        variables: Mapping[str, str],
+        output: Path,
+        seconds: float | None = None,
+    ) -> tuple[int, bool]:
         """Runs a command with its output in a file; gives its exit status, and whether it was ended because the
-        run held too much memory."""
+        run held too much memory. After the seconds, if they are given, it is ended by SIGKILL."""
         with output.open("wb") as file:
             with self.lock:
                 if self.is_stopped:
@@ -57,9 +64,15 @@ class Processes:
                     start_new_session=True,
                 )
                 self.running[process.pid] = process
+            limit = threading.Timer(seconds, self.end, [process.pid]) if seconds is not None else None
+            if limit:
+                limit.daemon = True
+                limit.start()
             # The process is waited for but kept as an ended one until its group is ended too: only then can
             # its number be given to another.
             os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+            if limit:
+                limit.cancel()
             with self.lock:
                 end_group(process.pid)
                 status = process.wait()
@@ -69,6 +82,12 @@ class Processes:
                 if self.is_stopped and status == -signal.SIGKILL:
                     raise StoppedError
         return status, too_large
+
+    def end(self, group: int) -> None:
+        """Ends one process that still runs."""
+        with self.lock:
+            if group in self.running:
+                end_group(group)
 
     def stop(self) -> None:
         """Ends every process, and starts no other."""

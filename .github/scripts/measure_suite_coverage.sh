@@ -3,7 +3,8 @@
 # Copyright (C) 2026 HunterEwok
 
 # Counts the lines of cpb and cpb-ffi that the conformance suite in tests/ reaches, and writes the
-# share of each file to FOLDER/report.txt. The tests of the crates themselves are not run.
+# share of each file to FOLDER/report.txt, and how often each line runs to FOLDER/lines.info, in the lcov format.
+# The tests of the crates themselves are not run.
 #
 # The library is built as it is released, except that the crates of this repository count which of their
 # lines run; the crates they depend on do not, so the suite takes no longer than on the released library.
@@ -48,5 +49,7 @@ CPB_LIBRARY_DIR=$folder/library python3 tools/run_tests.py || status=$?
 "$tools/llvm-profdata" merge --sparse --output "$folder/suite.profdata" "$folder/profiles"
 "$tools/llvm-cov" report "$folder/library/libcpb.so" --instr-profile "$folder/suite.profdata" \
     --show-region-summary=false --show-branch-summary=false >"$folder/report.txt"
+"$tools/llvm-cov" export "$folder/library/libcpb.so" --instr-profile "$folder/suite.profdata" \
+    --format=lcov --skip-functions >"$folder/lines.info"
 cat "$folder/report.txt"
 exit "$status"

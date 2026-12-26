@@ -45,9 +45,12 @@ allowed-confusables = ["×", "–", "‘", "’"]
 "tools/process_groups.py" = ["S603"]
 # It runs nm and rustc.
 "tools/run_memory_checks.py" = ["S603", "S607"]
+# It runs git, cargo-mutants and the test programs Cargo built.
+"tools/run_suite_mutants.py" = ["S603", "S607"]
 # It reads the XML that Valgrind has just written.
 "tools/memory_reports.py" = ["S314"]
-# It runs cargo-fuzz and rustc.
+# They run cargo-fuzz, rustc and llvm-cov.
 "tools/run_fuzzers.py" = ["S603", "S607"]
+"tools/measure_corpus_coverage.py" = ["S603", "S607"]
 # It runs git and the script under test.
 "tools/test_build_core_library.py" = ["S603"]

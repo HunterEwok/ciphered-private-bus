@@ -194,7 +194,7 @@ struct Broken {
 }
 
 /// The oracle of one test.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Oracle {
     test: String,
     position: usize,
@@ -1125,6 +1125,10 @@ impl Observer for Oracle {
 
     fn packets_not_owed(&self) -> BTreeMap<&'static str, usize> {
         self.owed.not_owed().clone()
+    }
+
+    fn again(&self) -> Option<Box<dyn Observer>> {
+        Some(Box::new(self.clone()))
     }
 
     fn after_step(&mut self, world: &mut World) -> Result<(), String> {

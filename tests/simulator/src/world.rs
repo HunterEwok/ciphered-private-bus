@@ -220,6 +220,18 @@ pub enum StoreFault {
 }
 
 impl StoreFault {
+    /// Every way in which a store request goes wrong. After one that failed the device goes on with those it does
+    /// not need it for, so that its power may fail when some of them are done; it asks for none before
+    /// `u64::MAX` of them.
+    pub const WAYS: [Self; 6] = [
+        Self::Fails,
+        Self::PowerLostBefore,
+        Self::PowerLostAfter,
+        Self::PowerLostBeforeItAlone,
+        Self::FailsAndPowerIsLost { after: 1 },
+        Self::FailsAndPowerIsLost { after: u64::MAX },
+    ];
+
     /// What the power leaves of a request that waits when it fails, of the one the fault meets and of another;
     /// none if the power does not fail at the request.
     const fn left_by_the_power(self) -> Option<(AfterPowerLoss, AfterPowerLoss)> {
@@ -356,6 +368,11 @@ pub trait Observer: std::fmt::Debug {
         BTreeMap::new()
     }
 
+    /// An observer that goes on from here in another run (`World::begun_again`); none if it cannot.
+    fn again(&self) -> Option<Box<dyn Observer>> {
+        None
+    }
+
     /// Looks at the world after a step; an error ends the run.
     ///
     /// # Errors
@@ -455,6 +472,9 @@ pub struct World {
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
+    /// What the network does with the messages in `step`, if a test gives it choices of their own: `random` then
+    /// has no part in it.
+    pub network_random: Option<Random>,
     /// The one store request that is to go wrong, until it is made.
     pub planned_fault: Option<PlannedFault>,
     /// The request that the last planned fault met.
@@ -526,6 +546,7 @@ impl World {
             quiet_deliveries: 0,
             captured_devices: None,
             random: Random::new(seed),
+            network_random: None,
             planned_fault: None,
             met_fault: None,
             power_cut_due: None,
@@ -535,6 +556,55 @@ impl World {
             has_ended: false,
             owner_key_random: Random::new(!seed),
         }
+    }
+
+    /// Another run that goes on from this one, whose devices all have no power: the same devices with the records
+    /// they hold, the same group owners, messages and history, and an observer that knows what this one does. Its
+    /// choices follow from `seed`; no key or random value of this run comes again.
+    ///
+    /// # Errors
+    ///
+    /// A device has power, the world has captured devices or a key store of a test, or its observer cannot go on
+    /// in another run.
+    pub fn begun_again(&self, seed: u64) -> Result<Self, String> {
+        if !self.captured.is_empty() || self.captured_devices.is_some() || !self.held_signatures.is_empty() {
+            return Err("a world with captured devices or signatures that wait does not begin again".to_owned());
+        }
+        let devices = self.devices.iter().map(Device::without_power).collect::<Result<Vec<Device>, String>>()?;
+        let observer = match &self.observer {
+            Some(observer) => Some(observer.again().ok_or("the observer cannot go on in another run")?),
+            None => None,
+        };
+        let mut begun = Self::new(seed);
+        begun.now = self.now;
+        begun.devices = devices;
+        begun.owners.clone_from(&self.owners);
+        begun.network.clone_from(&self.network);
+        begun.history.clone_from(&self.history);
+        begun.store_policy = self.store_policy;
+        begun.left_unconfirmed.clone_from(&self.left_unconfirmed);
+        begun.kept_at_deletion.clone_from(&self.kept_at_deletion);
+        begun.kept_deletions = self.kept_deletions;
+        begun.faults = self.faults;
+        begun.given_to_application.clone_from(&self.given_to_application);
+        begun.group_states_to_sign.clone_from(&self.group_states_to_sign);
+        begun.deadlines.clone_from(&self.deadlines);
+        begun.seen.clone_from(&self.seen);
+        begun.isolated.clone_from(&self.isolated);
+        begun.observer = observer;
+        begun.heard.clone_from(&self.heard);
+        begun.unpolled.clone_from(&self.unpolled);
+        begun.transfer_packets.clone_from(&self.transfer_packets);
+        begun.changed.clone_from(&self.changed);
+        begun.quiet_deliveries = self.quiet_deliveries;
+        begun.random = Random::new(self.random.clone().next_u64() ^ seed);
+        begun.owner_key_random = Random::new(self.owner_key_random.clone().next_u64() ^ seed);
+        Ok(begun)
+    }
+
+    /// Leaves out the ending of the observer: the run had what a test wants of it.
+    pub fn leave_out_the_ending(&mut self) {
+        self.has_ended = true;
     }
 
     /// Puts the run to the ending of its observer, once: a world that goes away does so by itself, and a test of
@@ -1723,16 +1793,22 @@ impl World {
             return self.advance_to_next_deadline();
         }
         let length = u64::try_from(self.network.len()).unwrap_or(u64::MAX);
-        let position = if self.faults.reorder { usize::try_from(self.random.below(length)).unwrap_or(0) } else { 0 };
+        let faults = self.faults;
+        let random = self.network_random.as_mut().unwrap_or(&mut self.random);
+        let position = if faults.reorder { usize::try_from(random.below(length)).unwrap_or(0) } else { 0 };
         let Some(id) = self.network.in_flight().nth(position).map(|envelope| envelope.id) else {
             return Ok(false);
         };
-        if self.faults.drop_one_in > 0 && self.random.chance(1, self.faults.drop_one_in) {
+        let random = self.network_random.as_mut().unwrap_or(&mut self.random);
+        // A message that is lost is not repeated.
+        let is_lost = faults.drop_one_in > 0 && random.chance(1, faults.drop_one_in);
+        let is_repeated = !is_lost && faults.duplicate_one_in > 0 && random.chance(1, faults.duplicate_one_in);
+        if is_lost {
             self.network.take(id);
             self.log(Participant::Attacker, Happening::Dropped { id });
             return Ok(true);
         }
-        if self.faults.duplicate_one_in > 0 && self.random.chance(1, self.faults.duplicate_one_in) {
+        if is_repeated {
             if let Some(copy) = self.network.duplicate(id) {
                 self.log(Participant::Attacker, Happening::Repeated { id: copy, copied: id });
             }
@@ -2081,6 +2157,21 @@ mod tests {
         world.cut_the_power_if_due(position, false)?;
         assert_eq!(world.power_cut_due.map(|due| (due.device, due.after)), Some((position, AFTER.saturating_sub(1))));
         assert_eq!(world.power_cuts, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_world_begins_again_only_without_power_and_with_choices_of_its_own() -> Result<(), String> {
+        let (mut world, position) = world_with_a_device()?;
+        world.devices.get_mut(position).ok_or("no device")?.power_off();
+        world.now = 1;
+        let mut again = world.begun_again(SEED)?;
+        assert_eq!((again.now, again.devices.len(), again.history.len()), (1, 1, world.history.len()));
+        assert_ne!(again.random().next_u64(), world.random().next_u64());
+        world.observer = Some(Box::new(EndsBadly));
+        assert!(world.begun_again(SEED).is_err());
+        world.leave_out_the_ending();
+        assert_eq!(world.end(), Ok(()));
         Ok(())
     }
 

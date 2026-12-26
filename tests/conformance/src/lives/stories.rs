@@ -6,7 +6,7 @@
 //! messages, with the faults of the life, and at times only some of them; so a story may go another way than its
 //! name says. The oracle alone (`crate::oracle`) says what a device did wrong.
 
-use cpb_simulator::{Envelope, Participant, Random, World};
+use cpb_simulator::{Choices, Envelope, Participant, World};
 use cpb_sys::{cpb_message_kind, cpb_role};
 
 use super::{Acting, Life, lives, one_of, packets_taken};
@@ -34,7 +34,7 @@ pub(super) const OVERTOOK: &str = "transfers to the host that overtook the packe
 
 impl Life {
     /// The network brings what it holds, or at times only some of it.
-    fn pass_time(&self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
+    fn pass_time(&self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
         if random.chance(1, HURRIED_ONE_IN) { self.deliver_some(world, random) } else { self.rest(world) }
     }
 
@@ -46,7 +46,7 @@ impl Life {
         &mut self,
         world: &mut World,
         test: &str,
-        random: &mut Random,
+        random: &mut dyn Choices,
     ) -> Result<(), Failure> {
         if self.copied.is_none() {
             const IS_CUT_OFF: bool = true;
@@ -78,7 +78,7 @@ impl Life {
 
     /// A captured host revokes the key of a group member whose transfer a device took, and its next certificate
     /// no longer does; the device is given the packets of that transfer again (goals, axiom 6; format 6.7, 9.5).
-    pub(super) fn revocation_taken_back(&mut self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
+    pub(super) fn revocation_taken_back(&mut self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
         let Some(host) = self.certifying_host(world)? else { return Ok(()) };
         let pairs = self.captured_pairs(world, |holder| *holder != host)?;
         match one_of(random, &pairs).filter(|_| random.chance(2, 3)) {
@@ -141,13 +141,13 @@ impl Life {
     /// sends: the group members get the owner key update alone, keep the group state that names the former host
     /// and make a pipe with it in the new epoch. In it the former host passes on the group state and the
     /// certificate of the new host (format 9.6, 9.7, 11.6).
-    pub(super) fn new_host_not_heard(&mut self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
+    pub(super) fn new_host_not_heard(&mut self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
         const CERTIFICATES: &str = "send_certificates";
         let Some(former) = self.certifying_host(world)? else { return Ok(()) };
         // A captured device that missed the last epoch learns of it in its next session.
         self.reach_all(world);
         for holder in self.captured_members() {
-            self.captured.command(world, &holder, "start_session", [])?;
+            self.captured()?.command(world, &holder, "start_session", [])?;
         }
         self.pass_time(world, random)?;
         let Some(new_host) = one_of(random, &self.captured_in_the_epoch_of_the_owner(world)?) else {
@@ -159,7 +159,7 @@ impl Life {
         self.cut_off_from(world, Participant::Captured(new_host.position));
         self.meet("moves from a captured host to a captured one");
         // Its own certificate is of the epoch before.
-        self.captured.set(world, &former, CERTIFICATES, Value::Bool(false))?;
+        self.captured()?.set(world, &former, CERTIFICATES, Value::Bool(false))?;
         self.cut(world);
         self.update_alone(world)?;
         self.pass_time(world, random)?;
@@ -174,7 +174,7 @@ impl Life {
             }
         }
         self.pass_time(world, random)?;
-        self.captured.set(world, &former, CERTIFICATES, Value::Bool(true))?;
+        self.captured()?.set(world, &former, CERTIFICATES, Value::Bool(true))?;
         if random.chance(1, 2) {
             self.reach_all(world);
         }
@@ -198,7 +198,7 @@ impl Life {
         let epoch = i128::from(manage::epoch_of_owner(world, &self.group)?);
         let mut found = Vec::new();
         for holder in self.captured_members() {
-            let state = self.captured.command(world, &holder, "state", [])?;
+            let state = self.captured()?.command(world, &holder, "state", [])?;
             if state.get("epoch").and_then(Value::as_number) == Some(epoch) {
                 found.push(holder);
             }
@@ -209,7 +209,7 @@ impl Life {
     /// A group member begins a session; the packets it then sends, its line packet to the host among them, stay
     /// behind, and the packets of a transfer to the host arrive first. The host holds every line of its group
     /// state and takes them (format 7.5, 9.13, C.3).
-    pub(super) fn overtaken_packets(&mut self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
+    pub(super) fn overtaken_packets(&mut self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
         if self.group.captured_host.is_some() {
             return Ok(());
         }

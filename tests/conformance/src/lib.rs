@@ -41,6 +41,7 @@ pub mod owed;
 pub mod repeats;
 pub mod runs;
 pub mod schedules;
+pub mod scripts;
 pub mod short_codes;
 pub mod states;
 pub mod vectors;

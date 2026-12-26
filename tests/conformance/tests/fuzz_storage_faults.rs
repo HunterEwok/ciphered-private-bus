@@ -47,17 +47,6 @@ const MEMBERS_OF_A_LONG_LIFE: usize = 3;
 const INPUTS_OF_A_RUN: u64 = 25;
 /// How many inputs one cycle of the long life stands for.
 const INPUTS_OF_A_CYCLE: u64 = 100;
-/// The ways in which a store request goes wrong. After one that failed the device goes on with those it does not
-/// need it for, so that its power may fail when some are done; `u64::MAX` is never reached before it asks for none.
-const FAULTS: [StoreFault; 6] = [
-    StoreFault::Fails,
-    StoreFault::PowerLostBefore,
-    StoreFault::PowerLostAfter,
-    StoreFault::PowerLostBeforeItAlone,
-    StoreFault::FailsAndPowerIsLost { after: 1 },
-    StoreFault::FailsAndPowerIsLost { after: u64::MAX },
-];
-
 /// What one act gave.
 #[derive(Clone, Copy, Debug)]
 struct Played {
@@ -123,7 +112,7 @@ fn long_every_store_request_goes_wrong_once() -> Result<(), Failure> {
     for scene in Scene::STORING {
         let requests = play(TEST, (suite, SEED), scene, None)?.requests;
         for request in 0..requests {
-            for fault in FAULTS {
+            for fault in StoreFault::WAYS {
                 failed.extend(found_with(TEST, (suite, SEED), scene, PlannedFault { request, fault })?);
             }
         }
@@ -140,7 +129,9 @@ fn subject_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<(cpb_cipher_suit
     let scene = Scene::STORING.get(fuzz::turn_of(number, 0, scenes, Scene::STORING.len())).copied()?;
     let in_every_suite = scenes.saturating_mul(u64::try_from(suites.len()).unwrap_or(u64::MAX));
     let rounds = number.checked_div(in_every_suite).unwrap_or(0);
-    let fault = FAULTS.get(fuzz::turn_of(number.saturating_add(rounds), number, scenes, FAULTS.len())).copied()?;
+    let fault = StoreFault::WAYS
+        .get(fuzz::turn_of(number.saturating_add(rounds), number, scenes, StoreFault::WAYS.len()))
+        .copied()?;
     Some((suite, scene, fault))
 }
 
@@ -228,13 +219,13 @@ fn live_a_cycle(world: &mut World, test: &str, course: &mut Course) -> Result<()
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{FAULTS, SEED, Scene, subject_of};
+    use super::{SEED, Scene, StoreFault, subject_of};
     use cpb_conformance::SUITES;
 
     #[test]
     fn the_runs_in_a_row_meet_every_scene_in_every_suite_and_way() {
         let suites = SUITES.len();
-        let all = Scene::STORING.len().saturating_mul(suites).saturating_mul(FAULTS.len());
+        let all = Scene::STORING.len().saturating_mul(suites).saturating_mul(StoreFault::WAYS.len());
         let runs = u64::try_from(all).unwrap_or_default();
         let subjects = |runs: u64| -> BTreeSet<_> {
             let of = |run| subject_of(SEED ^ run, &SUITES);

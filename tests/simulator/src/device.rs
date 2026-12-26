@@ -362,6 +362,30 @@ impl Device {
         }
     }
 
+    /// The device in another run that begins from here: with its records, and nothing above its core.
+    ///
+    /// # Errors
+    ///
+    /// The device has power: its core cannot be in two runs.
+    pub fn without_power(&self) -> Result<Self, String> {
+        if self.is_powered() || self.layer.is_some() {
+            return Err(format!("{} has power or something above its core", self.name));
+        }
+        Ok(Self {
+            name: self.name.clone(),
+            address: self.address.clone(),
+            config: self.config.clone(),
+            store: self.store.clone(),
+            violations: self.violations.clone(),
+            heard_from: self.heard_from.clone(),
+            key_references: self.key_references.clone(),
+            layer: None,
+            now: self.now,
+            leaves_events: self.leaves_events,
+            powered: None,
+        })
+    }
+
     /// Whether the device has power and a core.
     #[must_use]
     pub fn is_powered(&self) -> bool {

@@ -73,12 +73,17 @@ pub fn progress(test: &str, given: u64, total: u64) {
     if given % PROGRESS_EVERY != 0 && given != total {
         return;
     }
+    note(&format!("{test}: {given} of {total} inputs"));
+}
+
+/// Appends `line` to the file `CPB_FUZZ_PROGRESS` names, if any.
+pub fn note(line: &str) {
     let Ok(path) = std::env::var(PROGRESS_VARIABLE) else {
         return;
     };
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         // A note that cannot be written leaves the run as it is.
-        let _ = writeln!(file, "{test}: {given} of {total} inputs");
+        let _ = writeln!(file, "{line}");
     }
 }
 

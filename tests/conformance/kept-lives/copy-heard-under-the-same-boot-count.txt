@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# As when the announcement has a boot count above its own, but the group member has begun a session too: the
+# announcement has its own boot count and names another session key pair, and the group member stops (format 7.2, 7.3).
+suite 0x0001
+beginning new-group
+end working
+seed 2
+heard-of-a-copy 0 0 1 0 1
+deliver-some 7

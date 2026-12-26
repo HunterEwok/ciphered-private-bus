@@ -379,7 +379,8 @@ again after a revocation was taken back, a former host passes on what a new one 
 and a transfer to the host overtakes the line packet of its sender. A life takes one of the four more often
 than any other step, after a move of the host to a device of the kind it needs; four lives in a row have the
 four. The last result line of a run, and each life that fails, says how often each situation came about, and a run of
-sixteen lives that all ended well fails if one of the four never came to its last step. Every run of the schedules of `fuzz_schedules.rs`
+sixteen lives that all ended well fails if one of the four never came to its last step. `kept_lives.rs` plays
+lives that are written down, as the next section says. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
 be what a participant made, and a refusal has to name its check and to change nothing. The messages of
@@ -400,6 +401,7 @@ each in every part:
 | `fuzz_bootstrapping_codes` | 20 inputs | 120 inputs |
 | `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
 | `fuzz_schedules_of_a_group`, `fuzz_lives_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
+| `fuzz_written_lives_of_a_group` | one life of 64 inputs | 384 inputs |
 | `fuzz_one_store_request_goes_wrong` | fifteen acts of 25 inputs | 2250 inputs |
 
 These variables before the command change the run:
@@ -412,6 +414,7 @@ These variables before the command change the run:
 | `CPB_FUZZ_INPUT_SECONDS` | the longest a call on one input may take, in seconds | 5 |
 | `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
+| `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as
 `CPB_FUZZ_SEED=20261224 CPB_FUZZ_INPUTS=4321`: with these two and the name of the fuzzer in
@@ -423,6 +426,34 @@ was asked, sent, took, reported and logged, each write and deletion its core ask
 the records it held at each startup, in order, and what it holds at the end. A value of a seed
 that is no number ends the run. An input whose calls have not returned within the limit ends the run with the
 result line of that input, which names the limit, as a fuzzer does with a hang.
+
+### Lives That Are Written Down
+
+A life of a group of core devices can be written down, and the same text gives the same life
+(`conformance/src/scripts.rs`): a line each for the cipher suite, how the group stands at the beginning, what the
+network does with the messages, how the life ends and the seed of the random values of the devices, and then a line
+for each step, whose name the numbers of its choices follow. A step is one of a random life that needs no captured
+device, the delivery or the loss of one message, or a store request that goes wrong:
+
+```text
+suite 0x0001
+beginning later-epoch
+network loses reorders
+end working
+seed 7
+store-fault 3 4
+new-session 1
+rest
+```
+
+A life begins from the records of a group that is made once, so that short lives are quick. The choices of a step
+stand in its own line alone: a line changed, added or taken out leaves the other steps as they were. A script
+has a form of bytes too, in which any bytes are one, for a search that changes them.
+
+`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. The finding of each test of `kept_lives.rs`
+ends with the script of its life: saved as a file of that folder, it is played from then on, and
+`CPB_KEPT_LIVES` plays a file from elsewhere. `long_speed_of_written_lives` measures how many lives a core plays
+in a second in each cipher suite and what takes the time, and writes that to the file `CPB_FUZZ_PROGRESS` names.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

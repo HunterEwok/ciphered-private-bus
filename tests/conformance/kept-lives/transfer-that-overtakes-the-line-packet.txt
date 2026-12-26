@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A group member begins a session, and its transfer to the host arrives before its line packet; the host holds
+# every line of its group state and takes the transfer (format 7.5, 9.13, C.3).
+suite 0x0001
+beginning new-group
+end working
+seed 3
+overtaken-packets
+overtaken-packets 1
+overtaken-packets 2

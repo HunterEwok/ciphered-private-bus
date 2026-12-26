@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{Faults, Participant, Random, World};
+use cpb_simulator::{Choices, Faults, Participant, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status};
 
 use crate::account::{NamedDevice, account};
@@ -71,7 +71,12 @@ pub fn send_a_transfer(world: &mut World, device: usize, receiver: &[u8]) -> Res
 /// # Errors
 ///
 /// The host broke a rule of the interface.
-pub fn suspend_or_cancel(world: &mut World, random: &mut Random, host: usize, member: &[u8]) -> Result<(), String> {
+pub fn suspend_or_cancel(
+    world: &mut World,
+    random: &mut dyn Choices,
+    host: usize,
+    member: &[u8],
+) -> Result<(), String> {
     if random.chance(1, SUSPEND_ONE_IN) {
         world.suspend_member(host, member)?;
     } else {
@@ -96,7 +101,7 @@ pub fn approve_next_name(world: &mut World, group: &Group, host: usize, round: u
 }
 
 /// One of `count` things, at random.
-pub fn pick(random: &mut Random, count: usize) -> usize {
+pub fn pick(random: &mut dyn Choices, count: usize) -> usize {
     usize::try_from(random.below(u64::try_from(count).unwrap_or(1))).unwrap_or(0)
 }
 

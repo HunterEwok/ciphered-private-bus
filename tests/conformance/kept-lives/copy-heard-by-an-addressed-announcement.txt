@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A group member is cut off and its records run on another device too. It is given an announcement that the
+# copy addressed to another device, under a boot count above its own, and stops (format 7.2, 7.3).
+suite 0x0001
+beginning new-group
+end working
+seed 1
+heard-of-a-copy 0 0 0 1
+deliver-some 7

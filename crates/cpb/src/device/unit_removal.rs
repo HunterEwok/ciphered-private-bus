@@ -359,7 +359,16 @@ fn the_host_checks_the_group_state_a_removed_device_shows_it() {
     let state = unsigned.get_mut(MESSAGE_HEADER_LENGTH..).unwrap().get_mut(..earlier.state.len()).unwrap();
     *state.last_mut().unwrap() ^= FLIPPED_BIT;
     assert_refused(&mut nodes, HOST, FIRST, &unsigned, Rule::Signature);
+    // A group state whose owner key the confirming key did not confirm.
+    let unconfirmed = earlier.clone().with_unsigned_confirmation();
+    assert_refused(&mut nodes, HOST, FIRST, &with_state_of(&unconfirmed, FIRST, &first), Rule::Signature);
 
-    give_to(&mut nodes, HOST, FIRST, &genuine).unwrap();
+    // The host compares no owner key here (format 7.6): a group state of another owner key than that of the
+    // group state it serves, which the confirming key confirmed, is answered as the genuine one is.
+    let (private, public) =
+        owner_key_pair(crate::crypto::suite_crypto(first_suite()).unwrap(), TEST_EPOCH + EPOCH_STEP);
+    let of_other_key = earlier.clone().with_owner_key(private, public);
+    assert_ne!(of_other_key.state, earlier.state);
+    give_to(&mut nodes, HOST, FIRST, &with_state_of(&of_other_key, FIRST, &first)).unwrap();
     the_message(&mut nodes, HOST, Destination::Reply { address: first_address });
 }

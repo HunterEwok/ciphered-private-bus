@@ -34,6 +34,8 @@ use crate::tree::{TreeHash, leaf_hash, node_hash};
 pub(super) const TEST_EPOCH: u16 = 2;
 /// The step from an epoch to the next.
 pub(super) const EPOCH_STEP: u16 = 1;
+/// The bit flipped in a signature that then verifies no more.
+const UNSIGNING_BIT: u8 = 1;
 /// The number of its group state.
 pub(super) const TEST_GROUP_STATE_NUMBER: u32 = 6;
 /// Its longest session lifetime, in seconds.
@@ -266,6 +268,18 @@ impl TestGroup {
     /// owner who confirmed two owner keys in one epoch would sign it.
     pub(super) fn with_owner_key(mut self, owner_private: Vec<u8>, owner_public: Vec<u8>) -> Self {
         (self.owner_private, self.owner_public) = (owner_private, owner_public);
+        self.sign();
+        self
+    }
+
+    /// The same group whose owner key confirmation has a bit of its signature flipped, under a group state that
+    /// the owner key signed over it: nobody confirmed that owner key (format 6.10).
+    pub(super) fn with_unsigned_confirmation(mut self) -> Self {
+        let state =
+            <GroupState<'_> as crate::codec::Element<'_>>::read(&mut Reader::new(&self.state), self.suite).unwrap();
+        let mut signature = state.owner_key_confirmation.confirming_signature.to_vec();
+        *signature.last_mut().unwrap() ^= UNSIGNING_BIT;
+        self.confirming_signature_override = Some(signature);
         self.sign();
         self
     }

@@ -163,6 +163,8 @@ mod unit_no_suite;
 #[cfg(test)]
 mod unit_offer;
 #[cfg(test)]
+mod unit_owner_key;
+#[cfg(test)]
 mod unit_owner_update;
 #[cfg(test)]
 mod unit_owner_work;

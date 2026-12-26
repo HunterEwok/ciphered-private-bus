@@ -255,6 +255,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- The first line packet after a new group state from a device whose key the group state certificate
+  revokes was taken: its display name was kept and reported with `CPB_EVENT_PEER_DISPLAY_NAME`. The
+  core now takes only the place of that device from it, reports
+  `CPB_EVENT_KEY_REVOCATION_CHANGED`, and discards the packet with `CPB_CHECK_KEY_REVOKED`, as it
+  discards every later packet of that device while the revocation stands.
 - A former host did not start again from its own records: `cpb_core_start_session` returned
   `CPB_STATUS_INVALID_RECORD` with `CPB_CHECK_RECOVERY_KEY`. It happened when the group owner had
   approved an owner key update on the host, another device made the same update and became the host,

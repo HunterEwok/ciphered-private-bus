@@ -667,9 +667,18 @@ impl Core<'_> {
         if line.line.display_name_hash.get(..lengths.hash) != Some(name_hash.as_bytes()) {
             return Err(discard(Rule::Malformed, c"format 6.3", here!()));
         }
-        if !line_was_held && !self.take_place(slot, their_index, place_link, DISPLAY_NAME_EVENTS)? {
-            self.step(SECTION_LINE, here!());
-            return Ok(());
+        if !line_was_held {
+            // While the group state certificate revokes the key of the sender, its place is all that its
+            // line gives: the name is not taken, as no later packet of it is (format 6.7).
+            let (_, key_revoked) = self.certificate_marks(their_index);
+            let more_events = if key_revoked { 0 } else { DISPLAY_NAME_EVENTS };
+            if !self.take_place(slot, their_index, place_link, more_events)? {
+                self.step(SECTION_LINE, here!());
+                return Ok(());
+            }
+            if key_revoked {
+                return Err(discard(Rule::KeyRevoked, SECTION_CERTIFICATE, here!()));
+            }
         }
         let name = named.name.name.0;
         let bytes = peer_bytes(self.areas.peer_bytes, suite, slot).ok_or_else(|| internal(here!()))?;

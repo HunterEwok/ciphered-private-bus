@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A device discarded an addressed session announcement signed with its own device key and addressed to
+  another device or session, with `CPB_CHECK_ADDRESSEE`, before it looked at the key: a copy of its key
+  that answered other devices was not found. Such an announcement is now taken as the announcement of
+  a session under the own key (format 7.2, 7.3).
 - A group member that had moved into an epoch by the owner key update alone took, from the host of the
   group state it still held, a group state update packet with the group state, the line and the
   certificate of another host of that epoch, and was ready without a session of that host. It now

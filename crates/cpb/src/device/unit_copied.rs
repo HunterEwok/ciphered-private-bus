@@ -21,17 +21,18 @@ use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperati
 use super::records::RECORD_HEADER_LENGTH;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, EPOCH_STEP, TestGroup, key_pair_from};
-use super::unit_packets_support::sealed_by;
+use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
 use super::unit_support::*;
 use super::{AddressSlot, CopiedSlot, EventSlot, LogRecord, QueueSlot, StoreSlot, TakenSessionSlot};
 use crate::codec::{
-    AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence, Element,
-    EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
+    AddressedSessionAnnouncement, AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence,
+    Element, EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
     SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
+use crate::signed::tests::sign_signed;
 use crate::status::Status;
 
 /// The copied keys a core of these tests keeps.
@@ -686,6 +687,69 @@ fn an_announcement_of_its_own_session_under_another_key_stops_the_device() {
     let record = poll_record(&mut nodes[SECOND].core).unwrap();
     assert_evidence_record(&record, OWN_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
     assert_eq!(nodes[SECOND].core.state().role, Role::Member, "nothing is acted on before it is stored");
+    written(&mut nodes[SECOND], &record);
+    let state = nodes[SECOND].core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+}
+
+/// An `AddressedSessionAnnouncement` of another session of the device of `node` under the boot count of
+/// its announcement `earlier`, signed with its key and addressed to a session of the device `addressee`.
+fn addressed_second_session(node: &Node<'_>, group: &TestGroup, earlier: &[u8], addressee: &[u8]) -> Vec<u8> {
+    let suite = first_suite();
+    let crypto = suite_crypto(suite).unwrap();
+    let lengths = suite.lengths();
+    let session = session_in(earlier);
+    let mut session_key = session.session_key.to_vec();
+    *session_key.last_mut().unwrap() ^= FLIPPED_BIT;
+    let filler = vec![FILLER_BYTE; lengths.encapsulation.max(lengths.hash)];
+    let unsigned = AddressedSessionAnnouncement {
+        minor_version: OWN_MINOR_VERSION,
+        epoch: session.epoch,
+        device: session.device,
+        session_key: &session_key,
+        boot_count: session.boot_count,
+        addressee,
+        addressee_session: &filler[..lengths.hash],
+        encapsulation: &filler[..lengths.encapsulation],
+        tail: &[],
+        device_signature: session.device_signature,
+    };
+    let mut to_be_signed = Bytes::default();
+    unsigned.write_to_be_signed(suite, &mut to_be_signed).unwrap();
+    let randomness = vec![FILLER_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
+    let mut signature = vec![0; lengths.device_signature];
+    let private = device_private(&node.core);
+    sign_signed(crypto, Signer::Device, &private, &group.group(), &to_be_signed.0, &randomness, &mut signature)
+        .unwrap();
+    let mut whole = Bytes::default();
+    AddressedSessionAnnouncement { device_signature: &signature, ..unsigned }.write(suite, &mut whole).unwrap();
+    whole.0
+}
+
+#[test]
+fn an_addressed_announcement_under_the_own_key_is_evidence_whoever_it_is_addressed_to() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    // Another session under the own boot count answers the first member: the copy of the key made a pipe.
+    let first = nodes[FIRST].device();
+    let copy = addressed_second_session(&nodes[SECOND], &group, &own, first.as_bytes());
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
+    let AnyMessage::AddressedSessionAnnouncement(addressed) = AnyMessage::decode(&copy, first_suite()).unwrap() else {
+        panic!("not an addressed announcement")
+    };
+    let evidence = CopiedKeyEvidence {
+        minor_version: OWN_MINOR_VERSION,
+        cipher_suite: first_suite(),
+        device_key: &nodes[SECOND].public,
+        first: AnnouncedSession { group: group.group(), announcement: Announcement::Addressed(addressed) },
+        second: AnnouncedSession { group: group.group(), announcement: Announcement::Session(session_in(&own)) },
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    evidence.write(first_suite(), &mut bytes).unwrap();
+    let record = poll_record(&mut nodes[SECOND].core).unwrap();
+    assert_evidence_record(&record, OWN_SLOT, &bytes.0);
     written(&mut nodes[SECOND], &record);
     let state = nodes[SECOND].core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));

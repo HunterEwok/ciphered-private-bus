@@ -350,14 +350,14 @@ impl Core<'_> {
         if let Some(announcement) = &announced
             && let Some(device) = KeyReference::new(announcement.device())
         {
-            // An announcement addressed to another device or session is discarded before anything
-            // answers it (format 7.2).
-            self.check_addressee(announcement, device)?;
             // An announcement under the own device key is evidence that it is copied, unless it
-            // is of the own session or an earlier one (format 7.3).
+            // is of the own session or an earlier one, whoever it is addressed to (format 7.2, 7.3).
             if self.device_reference() == Some(device) {
                 return self.take_own_announcement(announcement, device);
             }
+            // An announcement addressed to another device or session is discarded before anything
+            // answers it (format 7.2).
+            self.check_addressee(announcement, device)?;
             // Nothing is taken from a device whose key the core keeps as copied, not even an
             // earlier announcement, which gets nothing back (format 7.3).
             if self.is_copied(device) {

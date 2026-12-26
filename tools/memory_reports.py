@@ -29,6 +29,8 @@ LEAKS_FOUND = "detected memory leaks"
 # What an error line says after its kind: addresses, which differ in every run.
 ADDRESSES = re.compile(r" on (?:unknown )?address .*| \(pc .*")
 VALGRIND_ERROR = re.compile(r"<(?P<kind>error|fatal_signal)>.*?</(?P=kind)>", re.DOTALL)
+# How Valgrind begins to say where a value came from.
+ORIGIN = "Uninitialised value was created"
 # The signals that end a program whose code found something wrong itself.
 WORDS_FOR_SIGNALS = {
     "ILL": "a failed check of undefined behaviour (illegal instruction)",
@@ -114,6 +116,18 @@ def of_valgrind(text: str) -> list[Report]:
     """The reports in the XML that Valgrind wrote. A process that was ended leaves it without its end, so each
     error is read by itself."""
     return [valgrind_report(ElementTree.fromstring(error[0])) for error in VALGRIND_ERROR.finditer(text)]
+
+
+def origins_of_valgrind(text: str) -> list[str]:
+    """Where each value that nobody had written was created, as Valgrind says with --track-origins=yes."""
+    found = []
+    for error in VALGRIND_ERROR.finditer(text):
+        element = ElementTree.fromstring(error[0])
+        created, stacks = element.findtext("auxwhat") or "", element.findall("stack")
+        if created.startswith(ORIGIN) and len(stacks) > 1:
+            origin = report(created, list(valgrind_frames(stacks[1])))
+            found.append(f"{valgrind_report(element)}\n  {origin}")
+    return found
 
 
 def valgrind_report(error: ElementTree.Element) -> Report:

@@ -7,6 +7,7 @@ programs, and with reports as the checkers write them."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import os
 import signal
@@ -124,6 +125,14 @@ class ReportsTest(unittest.TestCase):
             {(each.owner, each.place) for each in found}, {(IN_THE_LIBRARY, "open<T> /source/open.rs:145")}
         )
 
+    def test_the_repeat_says_where_a_value_was_created(self) -> None:
+        origin = "<auxwhat>Uninitialised value was created by a stack allocation</auxwhat>"
+        first, rest = VALGRIND.split("</error>", 1)
+        (found,) = memory_reports.origins_of_valgrind(f"{first}{origin}{FRAMES_OF_VALGRIND}</error>{rest}")
+        self.assertIn("Conditional jump", found)
+        self.assertIn(f"{IN_THE_LIBRARY}: Uninitialised value was created by a stack allocation, at open<T>", found)
+        self.assertEqual(memory_reports.origins_of_valgrind(VALGRIND), [])
+
     def test_no_report_is_read_where_there_is_none(self) -> None:
         self.assertEqual(memory_reports.of_sanitizers("==17==Processing suppressions\n"), [])
         self.assertEqual(memory_reports.of_valgrind(""), [])
@@ -163,15 +172,18 @@ class RunTest(unittest.TestCase):
         run = self.go(*(self.case(f"passes_{number}", 'echo "$2" >> ran.txt') for number in range(TESTS_PASSED)))
         ran = (self.folder / "ran.txt").read_text().split()
         self.assertEqual(sorted(ran), [f"passes_{number}" for number in range(TESTS_PASSED)])
-        self.assertIn("5 of 5 tests done: 5 passed, 0 failed, 0 with a report\nno findings", run.summary())
+        self.assertIn("5 of 5 tests done: 5 passed, 0 failed, 0 with a report\n", run.summary())
+        self.assertTrue(run.summary().endswith("\nno findings"))
 
     def test_a_report_in_several_tests_is_one_kind_the_library_first(self) -> None:
         fails = self.case("fails", "echo Error: lost; exit 101")
         tests = [self.reporting("leaks", LEAKS), fails, *(self.reporting(name, OVERFLOW) for name in ("one", "two"))]
         run = self.go(*tests)
-        outcomes, first, second, *others = run.summary().splitlines()
+        outcomes, counts, first, second, *others = run.summary().splitlines()
         self.assertIn("4 of 4 tests done: 0 passed, 1 failed, 3 with a report", outcomes)
-        self.assertIn(f"cases 2: one: {IN_THE_LIBRARY}", first.replace("two", "one"))
+        self.assertIn(f"{IN_THE_LIBRARY}: kinds 1, tests 2; ", counts)
+        self.assertIn(f"{OUTSIDE}: kinds 1, tests 1", counts)
+        self.assertIn(f"cases 2, tests 2: one: {IN_THE_LIBRARY}", first.replace("two", "one"))
         self.assertIn("fails: no failed check: Error: lost", second)
         self.assertEqual(len(others), 2)
 
@@ -180,6 +192,18 @@ class RunTest(unittest.TestCase):
         case = self.folder / "findings" / "kind-1" / "case-1"
         self.assertIn("is located 0 bytes after 8-byte region", (case / "output.txt").read_text())
         self.assertIn("run_memory_checks.py sanitizers FOLDER --filter one\n", (case / "finding.txt").read_text())
+
+    def test_the_first_report_of_a_kind_is_repeated_with_more_options(self) -> None:
+        self.checker = dataclasses.replace(self.checker, when_repeated=["AGAIN=yes"])
+        (self.folder / "report.txt").write_text(OVERFLOW)
+        script = f'echo "$2 $AGAIN" >> ran.txt; cat {self.folder}/report.txt > "$REPORT"; exit 1'
+        run = self.go(self.case("one", script), self.case("two", script))
+        ran = (self.folder / "ran.txt").read_text()
+        self.assertEqual(ran.count("yes"), 1)
+        self.assertEqual(len(ran.splitlines()), len(run.tests) + 1)
+        said = (self.folder / "findings" / "kind-1" / "case-1" / "again.txt").read_text()
+        self.assertIn("once more with AGAIN=yes: with a report.", said)
+        self.assertIn("is located 0 bytes after 8-byte region", said)
 
     def test_a_test_that_is_ended_for_its_memory_is_a_finding(self) -> None:
         run = self.go(self.case("large", "sleep 1000"), memory=0)

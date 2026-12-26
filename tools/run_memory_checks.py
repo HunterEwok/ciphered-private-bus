@@ -24,6 +24,8 @@ the devices played by the tests have errors and leaks of their own: that of the 
 something the library called, such as a function of the application, or code outside the library. Reports that
 differ only in their numbers are one kind, whatever the test. FOLDER/findings/kind-N keeps the first cases of a
 kind, with the whole report and the command that repeats it, and FOLDER/findings/kinds.txt lists the kinds.
+Under Valgrind the first test with a report of a new kind runs once more at once, with --track-origins=yes, which
+is slower still: again.txt beside the report says where a value that nobody had written was created.
 
 The long tests run last. Ctrl-C or SIGTERM ends the run and every process of it, and it prints what it found so
 far. The exit status is 0 if nothing was found, 1 if something was, 2 if the run did not start, and 130 if it
@@ -67,7 +69,7 @@ SECONDS_FOR_ONE_INPUT = {"CPB_FUZZ_INPUT_SECONDS": "3600"}
 STACK_MIB = 256
 STACK_BYTES = STACK_MIB * 1024**2
 CALLS_OF_A_STACK = 40
-REPORT_FILE = "report"
+REPORT_FILE, RESULTS_FILE, OUTPUT_FILE = "report", "results.jsonl", "output.txt"
 # What a library built with the sanitizer asks of the program that loads it.
 SANITIZER_SYMBOL = "__asan_init"
 PASSED, FAILED, WITH_A_REPORT = "passed", "failed", "with a report"
@@ -83,6 +85,8 @@ class Checker:
     variables: Mapping[str, str]
     before: Callable[[Path], list[str]]
     read: Callable[[str], list[Report]]
+    # What follows those words when the first test with a report of a new kind runs once more, if it does.
+    when_repeated: Sequence[str] = ()
 
 
 def host(toolchain: str) -> str:
@@ -133,7 +137,7 @@ def valgrind() -> Checker:
             f"--xml-file={folder / REPORT_FILE}",
         ]
 
-    return Checker("valgrind", False, {}, in_folder, memory_reports.of_valgrind)
+    return Checker("valgrind", False, {}, in_folder, memory_reports.of_valgrind, ["--track-origins=yes"])
 
 
 CHECKERS = {"sanitizers": sanitizers, "valgrind": valgrind}
@@ -207,26 +211,44 @@ class Run:
 
     def run_test(self, number: int, test: Test) -> None:
         folder = self.folder / "tests" / str(number)
-        folder.mkdir(parents=True)
-        results, output = folder / "results.jsonl", folder / "output.txt"
-        command = [test.program.path, "--exact", test.name, "--include-ignored", "--test-threads=1"]
-        variables = {RESULTS_VARIABLE: str(results), **SECONDS_FOR_ONE_INPUT}
-        command = [*self.checker.before(folder), *command]
-        status, too_large = self.processes.run(command, test.program.folder, variables, output)
-        # The sanitizers add the number of the process to the name of the file.
-        text = "\n".join(path.read_text(errors="replace") for path in sorted(folder.glob(f"{REPORT_FILE}*")))
+        status, too_large, text = self.start(test, folder)
         reports = self.checker.read(text)
-        printed = random_findings.end_of(output)
+        printed = random_findings.end_of(folder / OUTPUT_FILE)
         repeat = f"python3 tools/run_memory_checks.py {self.checker.name} FOLDER --filter {test.name}"
+        new = []
         for each in dict.fromkeys(reports):
             check = {"owner": each.owner, "observed": str(each)}
-            self.keep(Case(test.name, check, repeat, f"{text}\n{printed}", in_any_test=True))
+            new.append(self.keep(Case(test.name, check, repeat, f"{text}\n{printed}", in_any_test=True)))
         if status and not reports:
-            for check in self.failures(status, too_large, results, printed):
+            for check in self.failures(status, too_large, folder / RESULTS_FILE, printed):
                 self.keep(Case(test.name, check, repeat, f"{text}\n{printed}"))
         with self.lock:
             self.outcomes[WITH_A_REPORT if reports else FAILED if status else PASSED] += 1
+        if any(new) and self.checker.when_repeated:
+            said = self.run_again(test, folder / "again")
+            for place in filter(None, new):
+                (place / "again.txt").write_text(said)
         random_findings.remove(folder)
+
+    def start(self, test: Test, folder: Path, more: Sequence[str] = ()) -> tuple[int, bool, str]:
+        """Runs a test under the checker, with more options of it if there are any; gives the exit status, whether
+        the test was ended for its memory, and what the checker wrote."""
+        folder.mkdir(parents=True)
+        command = [test.program.path, "--exact", test.name, "--include-ignored", "--test-threads=1"]
+        command = [*self.checker.before(folder), *more, *command]
+        variables = {RESULTS_VARIABLE: str(folder / RESULTS_FILE), **SECONDS_FOR_ONE_INPUT}
+        status, too_large = self.processes.run(command, test.program.folder, variables, folder / OUTPUT_FILE)
+        # The sanitizers add the number of the process to the name of the file.
+        written = [path.read_text(errors="replace") for path in sorted(folder.glob(f"{REPORT_FILE}*"))]
+        return status, too_large, "\n".join(written)
+
+    def run_again(self, test: Test, folder: Path) -> str:
+        """Runs a test with a report once more, and says what came of it."""
+        _, too_large, text = self.start(test, folder, self.checker.when_repeated)
+        found = "ended for its memory" if too_large else "with a report" if self.checker.read(text) else "without one"
+        origins = dict.fromkeys(memory_reports.origins_of_valgrind(text))
+        head = f"The test run once more with {' '.join(self.checker.when_repeated)}: {found}."
+        return "\n".join([head, "", *origins, "", text])
 
     def failures(self, status: int, too_large: bool, results: Path, printed: str) -> list[dict[str, object]]:
         """What there is to say of a test that failed without a report of the checker."""
@@ -236,10 +258,13 @@ class Run:
             return checks
         return [{"observed": f"no failed check: {random_findings.failure_in(printed, status)}"}]
 
-    def keep(self, case: Case) -> None:
+    def keep(self, case: Case) -> Path | None:
+        """Keeps a finding; gives the folder of the case if it is the first of its kind."""
         kind, place = self.findings.add(case)
-        if place is not None and place.name == random_findings.FIRST_CASE:
-            say(f"FINDING, kind {kind.number}: {case.test}: {case.check['observed']}")
+        if place is None or place.name != random_findings.FIRST_CASE:
+            return None
+        say(f"FINDING, kind {kind.number}: {case.test}: {case.check['observed']}")
+        return place
 
     def report(self) -> None:
         with self.lock:
@@ -258,11 +283,17 @@ class Run:
         return f"{done} of {len(self.tests)} tests done: {outcomes}"
 
     def summary(self) -> str:
-        """The outcomes, then the kinds of findings, those in the library first."""
+        """The outcomes, how many kinds of reports there are of each owner and in how many tests, then the kinds,
+        those in the library first."""
         order = (memory_reports.IN_THE_LIBRARY, None, memory_reports.CALLED_BY_THE_LIBRARY, memory_reports.OUTSIDE)
         kinds = sorted(self.findings.kinds.values(), key=lambda kind: order.index(kind.first.check.get("owner")))
+        counts = []
+        for owner in filter(None, order):
+            own = [kind for kind in kinds if kind.first.check.get("owner") == owner]
+            tests = set().union(*(kind.tests for kind in own))
+            counts.append(f"{owner}: kinds {len(own)}, tests {len(tests)}")
         lines = [kind.line() for kind in kinds] or ["no findings"]
-        return "\n".join([f"{self.checker.name}: {self.said()}", *lines])
+        return "\n".join([f"{self.checker.name}: {self.said()}", f"reports {'; '.join(counts)}", *lines])
 
 
 def tests_of_the_suites(text: str) -> list[Test] | None:

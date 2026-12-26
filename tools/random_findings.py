@@ -65,10 +65,12 @@ class Kind:
     number: int
     first: Case
     cases: int = 0
+    tests: set[str] = field(default_factory=set)
 
     def line(self) -> str:
         observed = " ".join(str(self.first.check["observed"]).split())
-        return f"kind {self.number}, cases {self.cases}: {self.first.test}: {observed}"
+        tests = f", tests {len(self.tests)}" if self.first.in_any_test else ""
+        return f"kind {self.number}, cases {self.cases}{tests}: {self.first.test}: {observed}"
 
 
 @dataclass
@@ -84,6 +86,7 @@ class Findings:
         with self.lock:
             kind = self.kinds.setdefault(case.kind(), Kind(len(self.kinds) + 1, case))
             kind.cases += 1
+            kind.tests.add(case.test)
             place = None
             if kind.cases <= CASES_KEPT:
                 place = self.folder / f"kind-{kind.number}" / f"case-{kind.cases}"

@@ -255,6 +255,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host that lost power while the Group of one epoch made room for that of another could delete
+  the Group of an epoch whose owner key update it no longer keeps, and so serve the group members
+  of that epoch no longer, when it started again. It now has the same Group make room as it did
+  before the loss of power. One rule chooses that Group everywhere: the earliest one whose owner
+  key update is kept, or else the earliest. A Group that an update kept names no longer takes a
+  place of `max_hosted_epochs` while the Group of an earlier epoch has none, so a host with more
+  than one such place serves more earlier epochs than before.
 - An owner key update that came from the network while the same one, approved on the device, was
   being taken was logged as discarded by `CPB_CHECK_CAPACITY` of `api 5.2`. It fails no check: the
   log now names `CPB_CHECK_NONE` and `format 11.4`.

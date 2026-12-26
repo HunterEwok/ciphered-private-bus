@@ -398,6 +398,47 @@ fn an_owner_key_update_not_sent_yet_goes_to_no_device_after_the_group_closure() 
     assert!(sent.iter().all(|sent| kind_of(&sent.bytes) != MessageKind::OwnerKeyUpdate), "{sent:?}");
 }
 
+/// The Groups of earlier epochs the host of the next test keeps: one, beside that of its own epoch.
+const ONE_HOSTED_EPOCH: u32 = 1;
+/// The updates made in it, a group state approved after each.
+const UPDATES_WITH_STATES: usize = 3;
+
+#[test]
+fn a_loss_of_power_leaves_the_group_of_an_epoch_whose_update_is_dropped() {
+    let keys = OwnerKeys::new();
+    let limits =
+        Limits { kept_owner_key_updates: FEW_UPDATES, max_hosted_epochs: ONE_HOSTED_EPOCH, ..managing_limits() };
+    let config = config_with(limits, KeyLocation::InLibrary);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let host = &mut nodes[HOST];
+    for after in 0..UPDATES_WITH_STATES - 1 {
+        update(host, &keys, after);
+        storages[HOST].store_all(host);
+        approve_state(host, &mut storages[HOST], &keys);
+    }
+    // Both updates are kept, and the Groups of the two epochs they reach: an update names that of the first.
+    let [updates, groups] = kept_epochs(&storages[HOST]);
+    assert_eq!((updates, groups), (epochs_after(0..FEW_UPDATES), epochs_after(1..FEW_UPDATES + 1)));
+    // The next update drops the first one, whose Group is kept in its place, since no update names it any
+    // more, and the Group of the epoch reached takes the place of one that an update kept names. A loss of
+    // power after any record leaves the same.
+    let before = storages[HOST].clone();
+    let begin = |node: &mut Node<'_>| {
+        let (next, after) = (keys.next(UPDATES_WITH_STATES - 1), keys.next(UPDATES_WITH_STATES));
+        node.core.update_owner_key(START, next, after).unwrap();
+    };
+    let reached = lose_power_at_every_record(&config, &keys, &before, &begin);
+    let after = reached.last().unwrap();
+    let groups: Vec<u32> =
+        after.3.iter().filter(|(kind, _)| *kind == RecordKind::HostedGroup).map(|kept| kept.1).collect();
+    let made = u32::try_from(UPDATES_WITH_STATES).unwrap();
+    assert_eq!(groups, [epochs_after(0..1), epochs_after(made..made + 1)].concat());
+    for (records, held) in reached.iter().enumerate().skip(1) {
+        assert_eq!(held, after, "after {records} records");
+    }
+}
+
 /// The epochs of the updates `storage` has the records of, and those of the Groups.
 fn kept_epochs(storage: &Storage) -> [Vec<u32>; 2] {
     [RecordKind::OwnerKeyUpdate, RecordKind::HostedGroup].map(|kind| {
@@ -412,8 +453,10 @@ fn epochs_after(after: core::ops::Range<u32>) -> Vec<u32> {
     (first.checked_add(after.start).unwrap()..first.checked_add(after.end).unwrap()).collect()
 }
 
-/// The updates the host of the next test keeps, and the Groups beside them.
+/// The updates the host of the next tests keeps.
 const FEW_UPDATES: u32 = 2;
+/// The Groups of earlier epochs the host of the next test keeps.
+const HOSTED_EPOCHS: u32 = FEW_UPDATES + 1;
 /// The updates made in the next tests: enough that a Group of an earlier epoch goes too.
 const UPDATES: usize = 5;
 /// Those of them that the group members take.
@@ -422,8 +465,7 @@ const REACHED: usize = 2;
 #[test]
 fn a_host_keeps_the_latest_updates_and_the_groups_of_the_epochs_before_them() {
     let keys = OwnerKeys::new();
-    let limits =
-        Limits { kept_owner_key_updates: FEW_UPDATES, max_hosted_epochs: FEW_UPDATES + 1, ..managing_limits() };
+    let limits = Limits { kept_owner_key_updates: FEW_UPDATES, max_hosted_epochs: HOSTED_EPOCHS, ..managing_limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
@@ -437,7 +479,12 @@ fn a_host_keeps_the_latest_updates_and_the_groups_of_the_epochs_before_them() {
         let epoch = u32::try_from(after).unwrap() + 1;
         let [updates, groups] = kept_epochs(&storages[HOST]);
         assert_eq!(updates, epochs_after(epoch.saturating_sub(FEW_UPDATES)..epoch));
-        assert_eq!(groups, epochs_after(epoch.saturating_sub(FEW_UPDATES + 1)..epoch + 1), "after {epoch} updates");
+        // The Group of the epoch held has a record, and so have those of the epochs before the updates, as many
+        // as the host keeps: the Group of an epoch whose update is kept is read from that update.
+        let before_updates = epoch.saturating_sub(FEW_UPDATES + HOSTED_EPOCHS)..epoch.saturating_sub(FEW_UPDATES);
+        let with_record = epochs_after(before_updates).into_iter().chain(epochs_after(epoch..epoch + 1));
+        assert!(with_record.clone().all(|kept| groups.contains(&kept)), "after {epoch} updates: {groups:?}");
+        assert!(groups.len() <= usize::try_from(HOSTED_EPOCHS).unwrap() + 1, "after {epoch} updates: {groups:?}");
         // The copy has all of them that lead to its group state.
         let copy = storages[HOST].copy.clone().unwrap();
         let copy = GroupCopy::read(&mut Reader::new(&copy), first_suite()).unwrap();

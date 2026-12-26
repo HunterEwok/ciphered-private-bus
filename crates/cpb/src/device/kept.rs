@@ -20,6 +20,13 @@
 //! last the records of the updates dropped are deleted. A loss of power at any point leaves records
 //! that the next start reads: it takes the updates that lead without a gap to the Group held, from
 //! the oldest one kept on, and deletes the ones before.
+//!
+//! When every place of a Group is taken, the one that makes room for another is the earliest one whose
+//! owner key update is kept, since that update names it and brings it back when it is dropped, or else
+//! the earliest. Its record is deleted after the record of the other is written. A loss of power
+//! between the two leaves one record more than there are places: the next start sets the latest
+//! Group aside, which is the one held, until it knows the updates given back, and then has the same
+//! Group make room for it.
 
 use super::Core;
 use super::config::{Config, Limits};
@@ -343,6 +350,8 @@ pub(super) struct KeptEpochs {
     group_owed: Option<u32>,
     /// The epoch whose Group is no longer kept and whose record is to be deleted.
     group_dropped: Option<u32>,
+    /// While records are given back: the epoch of the latest Group, for which no place was free.
+    group_aside: Option<u32>,
     /// A record of these failed: the rest waits for the next session or the next update.
     waits: bool,
 }
@@ -553,6 +562,7 @@ impl Core<'_> {
     /// Whether the device is or was the host in `epoch`, as its records tell.
     pub(super) fn hosts_epoch(&self, epoch: u16) -> bool {
         hosted_group(self.areas.hosted_groups, epoch, &self.config).is_some()
+            || self.kept.group_aside == Some(u32::from(epoch))
     }
 
     /// Whether the core has a record of an epoch in which it is or was the host.
@@ -615,33 +625,81 @@ impl Core<'_> {
     }
 
     /// The core is the host in `epoch`, whose Group it holds: that Group gets a record, after which a
-    /// start of the device takes it for the host. If every place is taken, the earliest Group whose owner
-    /// key update is kept makes room, since that update names it, or else the earliest.
+    /// start of the device takes it for the host. If every place is taken, another Group makes room (see
+    /// [`self`]).
     pub(super) fn host_epoch(&mut self, suite: CipherSuite, epoch: u16) -> Result<(), Failure> {
+        let kept = self.kept.kept;
+        if self.place_held_group(suite, epoch, kept)? {
+            self.kept.group_owed = Some(u32::from(epoch));
+        }
+        Ok(())
+    }
+
+    /// The same while the records given back are taken, before the updates among them are: the device is a
+    /// host by its last change, of which the record of the Group of `epoch` was not written.
+    pub(super) fn host_given_epoch(&mut self, suite: CipherSuite, epoch: u16) -> Result<(), Failure> {
+        let kept = self.given_epochs_to(u32::from(epoch));
+        if self.place_held_group(suite, epoch, kept)? {
+            self.kept.group_owed = Some(u32::from(epoch));
+        }
+        Ok(())
+    }
+
+    /// Gives the Group set aside while the records were given back its place: it is the Group held, and
+    /// the one that makes room for it is the one whose record a loss of power left (see [`self`]). The
+    /// record of a Group that is not the one held is deleted: the library leaves none.
+    pub(super) fn place_group_aside(&mut self) -> Result<(), Failure> {
+        let Some(aside) = self.kept.group_aside.take() else { return Ok(()) };
+        let held = self.group_records.group.and_then(|length| self.areas.group.get(..length));
+        let held = held.and_then(|record| decode_group(record, &self.config).ok());
+        let Some((suite, group)) = held.filter(|(_, group)| u32::from(group.epoch) == aside) else {
+            self.kept.group_dropped = Some(aside);
+            return Ok(());
+        };
+        let (epoch, kept) = (group.epoch, self.given_epochs_to(aside));
+        self.place_held_group(suite, epoch, kept).map(|_| ())
+    }
+
+    /// The epochs of the updates given back that lead to `end` without a gap, none before the oldest one
+    /// kept: those a start takes, before it has checked them.
+    fn given_epochs_to(&self, end: u32) -> Epochs {
+        let oldest = self.kept.oldest.unwrap_or(0);
+        let has_update = |epoch: &u32| kept_update(self.areas.kept_updates, *epoch, &self.config).is_some();
+        let from = (oldest..end).rev().take_while(has_update).last().unwrap_or(end);
+        Epochs { from, end }
+    }
+
+    /// Puts the Group held, of `epoch`, among those the device is or was the host in; `kept` are the epochs
+    /// of the updates kept. If every place is taken, another Group makes room (see [`self`]). False if it
+    /// is among them already.
+    fn place_held_group(&mut self, suite: CipherSuite, epoch: u16, kept: Epochs) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_KEPT, location);
         if hosted_group(self.areas.hosted_groups, epoch, &self.config).is_some() {
-            return Ok(());
+            return Ok(false);
         }
         let count = group_places(self.config.limits()).ok_or_else(|| internal(here!()))?;
-        let index = if let Some(free) = free_place(self.areas.hosted_groups, count) {
-            free
-        } else {
-            let kept = self.kept.kept;
-            let (index, replaced) = hosted_groups(self.areas.hosted_groups, &self.config)
-                .map(|(index, _, group)| (index, group.epoch))
-                .min_by_key(|(_, epoch)| (!kept.has(u32::from(*epoch)), *epoch))
-                .ok_or_else(|| internal(here!()))?;
-            self.kept.group_dropped = Some(u32::from(replaced));
-            index
-        };
+        let index = self.group_place(count, kept)?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
         put_record(self.areas.hosted_groups, count, index, |out| {
             encode_group_record(RecordKind::HostedGroup, suite, &|sink| group.write(suite, sink), out)
         })
         .ok_or_else(|| internal(here!()))?
         .map_err(|_| internal(here!()))?;
-        self.kept.group_owed = Some(u32::from(epoch));
-        Ok(())
+        Ok(true)
+    }
+
+    /// A place for one more Group among `count`: a free one, or that of the Group that makes room (see
+    /// [`self`]), whose record is to be deleted; `kept` are the epochs of the updates kept.
+    fn group_place(&mut self, count: usize, kept: Epochs) -> Result<usize, Failure> {
+        if let Some(free) = free_place(self.areas.hosted_groups, count) {
+            return Ok(free);
+        }
+        let (index, replaced) = hosted_groups(self.areas.hosted_groups, &self.config)
+            .map(|(index, _, group)| (index, group.epoch))
+            .min_by_key(|(_, epoch)| (!kept.has(u32::from(*epoch)), *epoch))
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_KEPT, here!()))?;
+        self.kept.group_dropped = Some(u32::from(replaced));
+        Ok(index)
     }
 
     /// Drops every update kept, those of a group copy that is dropped, and those given back that lead to no
@@ -776,8 +834,8 @@ impl Core<'_> {
     }
 
     /// Keeps the Group of `epoch`, which the update kept of that epoch names, among those of earlier
-    /// epochs, in place of the earliest if every place is taken; false while the record of one that
-    /// went before is not deleted yet.
+    /// epochs, in place of another if every place is taken (see [`self`]); false while the record of one
+    /// that made room before is not deleted yet.
     fn keep_hosted_group(&mut self, suite: CipherSuite, epoch: u32) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_KEPT, location);
         if self.config.limits().max_hosted_epochs == 0
@@ -786,19 +844,10 @@ impl Core<'_> {
             return Ok(true);
         }
         let count = group_places(self.config.limits()).ok_or_else(|| internal(here!()))?;
-        let index = if let Some(free) = free_place(self.areas.hosted_groups, count) {
-            free
-        } else {
-            if self.kept.group_dropped.is_some() {
-                return Ok(false);
-            }
-            let (index, earliest) = hosted_groups(self.areas.hosted_groups, &self.config)
-                .map(|(index, _, group)| (index, group.epoch))
-                .min_by_key(|(_, epoch)| *epoch)
-                .ok_or_else(|| internal(here!()))?;
-            self.kept.group_dropped = Some(u32::from(earliest));
-            index
-        };
+        if free_place(self.areas.hosted_groups, count).is_none() && self.kept.group_dropped.is_some() {
+            return Ok(false);
+        }
+        let index = self.group_place(count, self.kept.kept)?;
         let kept = kept_update(self.areas.kept_updates, epoch, &self.config).ok_or_else(|| internal(here!()))?;
         let group = kept.update.group;
         put_record(self.areas.hosted_groups, count, index, |out| {
@@ -922,19 +971,28 @@ impl Core<'_> {
                 }
                 let count = group_places(self.config.limits()).ok_or(RecordRefusal::invalid("length"))?;
                 let free = free_place(areas.hosted_groups, count);
-                // Of more Groups than the configuration keeps, the latest are kept, and the record of one that
-                // is not is deleted: a loss of power left it.
-                let earliest = hosted_groups(areas.hosted_groups, &self.config)
-                    .map(|(at, _, group)| (at, group.epoch))
-                    .min_by_key(|(_, epoch)| *epoch)
-                    .filter(|(_, epoch)| *epoch < group.epoch);
-                let place = match (free, earliest) {
-                    (Some(free), _) => free,
-                    (None, Some((at, epoch))) => {
+                let given = || hosted_groups(areas.hosted_groups, &self.config).map(|(at, _, group)| (at, group.epoch));
+                let (latest, earliest) =
+                    (given().max_by_key(|(_, epoch)| *epoch), given().min_by_key(|(_, epoch)| *epoch));
+                let place = match (free, latest, earliest.filter(|(_, epoch)| *epoch < group.epoch)) {
+                    (Some(free), ..) => free,
+                    // A loss of power left one Group more than there are places: the latest one is set aside
+                    // until the updates given back are known (see [`self`]).
+                    (None, Some((at, latest)), _) if self.kept.group_aside.is_none() => {
+                        if latest < group.epoch {
+                            self.kept.group_aside = Some(index);
+                            return Ok(());
+                        }
+                        self.kept.group_aside = Some(u32::from(latest));
+                        at
+                    }
+                    // The library leaves no more of them. Of more, the latest are kept, and the record of one
+                    // that is not is deleted.
+                    (None, _, Some((at, epoch))) => {
                         self.kept.group_dropped = Some(u32::from(epoch));
                         at
                     }
-                    (None, None) => {
+                    (None, ..) => {
                         self.kept.group_dropped = Some(index);
                         return Ok(());
                     }

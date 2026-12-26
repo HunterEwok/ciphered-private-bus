@@ -226,6 +226,7 @@ impl Core<'_> {
     /// it is one. The device that is a host by its last change is made one by its records first.
     pub(super) fn take_owner_records(&mut self, key: DeviceKey) -> Result<bool, Failure> {
         self.note_given_member_records();
+        self.place_group_aside()?;
         match self.given_role()? {
             GivenRole::NewDevice => {
                 self.drop_given_copy();
@@ -239,7 +240,7 @@ impl Core<'_> {
                 let (suite, group) = super::group::decode_group(group.ok_or_else(|| internal(here!()))?, &self.config)
                     .map_err(|_| internal(here!()))?;
                 let epoch = group.epoch;
-                self.host_epoch(suite, epoch)?;
+                self.host_given_epoch(suite, epoch)?;
                 Ok(false)
             }
             GivenRole::Other => Ok(false),

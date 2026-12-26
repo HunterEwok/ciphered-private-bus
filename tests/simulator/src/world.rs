@@ -7,6 +7,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use cpb_sys::{
     CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_role, cpb_signing_key, cpb_status,
@@ -18,7 +19,7 @@ use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violatio
 use crate::network::{Envelope, Network, Participant};
 use crate::owner::{GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
 use crate::random::Random;
-use crate::storage::{AfterPowerLoss, Pending, RecordName};
+use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName};
 
 /// Where the kind of a message stands in its bytes (format 3.1).
 const KIND_OFFSET: usize = 2;
@@ -30,6 +31,9 @@ const MOST_RECENT_ADDRESS: u32 = 0;
 pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
 /// The code given with a write that was made (`cpb.h`, `cpb_core_confirm_store`).
 const NO_PLATFORM_CODE: i32 = 0;
+/// The most store requests of a device that fail before it is quiet: a core that asks again each time at once
+/// would never be.
+const MOST_FAILURES_WITHOUT_QUIET: usize = 64;
 
 /// What a device did with a message given quietly (`World::inject_quietly`).
 #[derive(Clone, Debug)]
@@ -85,6 +89,29 @@ pub enum Happening {
         /// The number of the message copied.
         copied: u64,
     },
+    /// A store request the core made.
+    StoreAsked {
+        /// The request.
+        store_id: u32,
+        /// The record it names.
+        name: RecordName,
+        /// The record to write; none for a deletion.
+        record: Option<RecordMark>,
+    },
+    /// A store request the application does not answer yet.
+    StoreWaits {
+        /// The request.
+        store_id: u32,
+    },
+    /// What became of a store request that waited when the power failed.
+    StoreAfterPowerLoss {
+        /// The request.
+        store_id: u32,
+        /// Whether it was carried out.
+        left: AfterPowerLoss,
+    },
+    /// The records the application holds at a startup and gives back.
+    RecordsHeld(Vec<(RecordName, RecordMark)>),
     /// A store request answered: written or failed.
     Stored {
         /// The request.
@@ -132,7 +159,25 @@ pub struct Entry {
     pub happening: Happening,
 }
 
-/// How the application answers store requests.
+/// What tells one record from another without its bytes, of which some are secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordMark {
+    /// Its length.
+    pub length: usize,
+    /// A hash of its bytes, the same for the same bytes.
+    pub hash: u64,
+}
+
+impl RecordMark {
+    fn of(record: &Record) -> Self {
+        let mut hasher = DefaultHasher::new();
+        record.bytes.hash(&mut hasher);
+        Self { length: record.bytes.len(), hash: hasher.finish() }
+    }
+}
+
+/// How the application answers store requests. Whatever it says, a request waits while an earlier one for the
+/// same record does, so that an earlier write never replaces a later one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StorePolicy {
     /// One write in this many fails; 0 for none.
@@ -142,11 +187,13 @@ pub struct StorePolicy {
     /// Whether requests wait for the test to answer them, so that the power can fail between a
     /// request and its confirmation.
     pub hold: bool,
+    /// One request in this many waits as with `hold`, while the others are answered; 0 for none.
+    pub wait_one_in: u64,
 }
 
 impl Default for StorePolicy {
     fn default() -> Self {
-        Self { failure_one_in: 0, underlying_code: DEFAULT_STORAGE_FAILURE_CODE, hold: false }
+        Self { failure_one_in: 0, underlying_code: DEFAULT_STORAGE_FAILURE_CODE, hold: false, wait_one_in: 0 }
     }
 }
 
@@ -263,6 +310,13 @@ pub struct World {
     /// The kinds of record whose writes and deletions stay unconfirmed, each with its device: the
     /// writes of everything else are answered as `store_policy` says.
     pub left_unconfirmed: Vec<(usize, cpb_record_kind)>,
+    /// The kinds of record whose deletions fail, each with its device: the record stays, and the deletion is
+    /// confirmed with `CPB_STATUS_STORAGE_FAILED`.
+    pub kept_at_deletion: Vec<(usize, cpb_record_kind)>,
+    /// How many deletions have failed because of `kept_at_deletion`.
+    pub kept_deletions: usize,
+    /// How many store requests failed since the device that asked was last quiet.
+    failures_without_quiet: usize,
     /// What the network does in `run`.
     pub faults: Faults,
     /// The key store outside the library, for every key no group owner of the world holds.
@@ -309,6 +363,9 @@ impl World {
             history: Vec::new(),
             store_policy: StorePolicy::default(),
             left_unconfirmed: Vec::new(),
+            kept_at_deletion: Vec::new(),
+            kept_deletions: 0,
+            failures_without_quiet: 0,
             faults: Faults::default(),
             signer: Box::new(HoldingSigner),
             given_to_application: Vec::new(),
@@ -517,6 +574,9 @@ impl World {
         }
         let empty = self.device(position)?.store.is_empty();
         let names = self.device(position)?.store.names();
+        let store = &self.device(position)?.store;
+        let held = store.records().map(|(name, record)| (*name, RecordMark::of(record))).collect();
+        self.log(participant, Happening::RecordsHeld(held));
         let order = self.record_order(names, start.record_order);
         let call = self.device(position)?.load_records(start.record_part, &order)?;
         if !self.called(participant, call).is_ok() {
@@ -605,9 +665,10 @@ impl World {
             if let Some(slot) = self.deadlines.get_mut(position) {
                 *slot = outputs.deadline;
             }
-            let mut stores = self.take_device_outputs(position, outputs)?;
-            stores.retain(|store| self.is_answered(position, store));
+            let asked = self.take_device_outputs(position, outputs)?;
+            let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
+                self.failures_without_quiet = 0;
                 return Ok(());
             }
             for store in &stores {
@@ -616,15 +677,42 @@ impl World {
         }
     }
 
-    /// Whether the application answers a store request of a device at once.
-    fn is_answered(&self, position: usize, store: &StoreRequest) -> bool {
-        !self.store_policy.hold
+    /// Those of the store requests a device just made that the application answers at once; the others wait.
+    fn answered_at_once(&mut self, position: usize, asked: Vec<StoreRequest>) -> Result<Vec<StoreRequest>, String> {
+        let asked_now: Vec<u32> = asked.iter().map(|store| store.store_id).collect();
+        let mut waiting = self.device(position)?.store.names_asked_before(&asked_now);
+        let mut answered = Vec::new();
+        for store in asked {
+            if self.is_answered(position, &store, &waiting) {
+                answered.push(store);
+            } else {
+                waiting.push(store.name);
+                self.log(Participant::Device(position), Happening::StoreWaits { store_id: store.store_id });
+            }
+        }
+        Ok(answered)
+    }
+
+    /// Whether the application answers a store request of a device at once; `waiting` names the records of the
+    /// requests made before it that wait.
+    fn is_answered(&mut self, position: usize, store: &StoreRequest, waiting: &[RecordName]) -> bool {
+        let StorePolicy { hold, wait_one_in, .. } = self.store_policy;
+        let waits = hold || (wait_one_in != 0 && self.random.chance(1, wait_one_in));
+        !waits
+            && !waiting.contains(&store.name)
             && !self.left_unconfirmed.iter().any(|(device, kind)| *device == position && kind.0 == store.name.kind)
     }
 
     fn take_device_outputs(&mut self, position: usize, outputs: Outputs) -> Result<Vec<StoreRequest>, String> {
         let participant = Participant::Device(position);
         let address = self.devices.get(position).map(|device| device.address.clone()).unwrap_or_default();
+        for store in &outputs.stores {
+            let record = match &store.operation {
+                Operation::Write(record) => Some(RecordMark::of(record)),
+                Operation::Delete => None,
+            };
+            self.log(participant, Happening::StoreAsked { store_id: store.store_id, name: store.name, record });
+        }
         for transmit in outputs.transmits {
             if transmit.destination == Destination::Application {
                 self.log(participant, Happening::GivenToApplication { length: transmit.bytes.len() });
@@ -875,15 +963,44 @@ impl World {
         self.settle(participant)
     }
 
-    /// Answers one store request: written, or failed one time in `failure_one_in`. The library takes
-    /// either answer to a request it made (api.md 5.2).
+    /// Answers one store request: written, or failed one time in `failure_one_in`, or as `kept_at_deletion`
+    /// says. The library takes either answer to a request it made (api.md 5.2).
     ///
     /// # Errors
     ///
-    /// The participant does not exist or has no power, or the library refused the answer.
+    /// The participant does not exist or has no power, the library refused the answer, or it asks again at
+    /// once each time a request fails and is never quiet; or an earlier request for the same record still waits,
+    /// which is an error of the test.
     pub fn answer_store(&mut self, participant: Participant, store: &StoreRequest) -> Result<(), String> {
+        if let Participant::Device(position) = participant {
+            if let Some(earlier) = self.device(position)?.store.asked_earlier(store.store_id, store.name) {
+                return Err(format!(
+                    "the test answers the store request {} of {participant:?} before the earlier one {earlier} for the \
+                     same record {:?}",
+                    store.store_id, store.name
+                ));
+            }
+        }
         let policy = self.store_policy;
-        let written = policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in);
+        let is_kept = matches!(store.operation, Operation::Delete)
+            && self
+                .kept_at_deletion
+                .iter()
+                .any(|(device, kind)| Participant::Device(*device) == participant && kind.0 == store.name.kind);
+        if is_kept {
+            self.kept_deletions = self.kept_deletions.saturating_add(1);
+        }
+        let written = !is_kept && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
+        if !written {
+            self.failures_without_quiet = self.failures_without_quiet.saturating_add(1);
+            if self.failures_without_quiet > MOST_FAILURES_WITHOUT_QUIET {
+                return Err(format!(
+                    "{participant:?} asked for a write or a deletion again at once after each of \
+                     {MOST_FAILURES_WITHOUT_QUIET} that failed, the last of record {:?}",
+                    store.name
+                ));
+            }
+        }
         let code = if written { NO_PLATFORM_CODE } else { policy.underlying_code };
         let call = match participant {
             Participant::Device(position) => {
@@ -918,6 +1035,7 @@ impl World {
         loop {
             let stores = self.device(position)?.poll_stores()?;
             if stores.is_empty() {
+                self.failures_without_quiet = 0;
                 return Ok(());
             }
             for store in &stores {
@@ -948,10 +1066,10 @@ impl World {
         for store in &unconfirmed {
             self.answer_store(participant, store)?;
         }
-        let holding = self.store_policy.hold;
-        self.store_policy.hold = false;
+        let policy = self.store_policy;
+        self.store_policy = StorePolicy { hold: false, wait_one_in: 0, ..policy };
         let settled = self.settle(participant);
-        self.store_policy.hold = holding;
+        self.store_policy = policy;
         settled
     }
 
@@ -1034,13 +1152,21 @@ impl World {
     pub fn lose_power_choosing(
         &mut self,
         position: usize,
-        choose: impl FnMut(&Pending) -> AfterPowerLoss,
+        mut choose: impl FnMut(&Pending) -> AfterPowerLoss,
     ) -> Result<(), String> {
-        self.device(position)?.lose_power(choose);
+        let mut fates = Vec::new();
+        self.device(position)?.lose_power(|pending| {
+            let left = choose(pending);
+            fates.push((pending.store_id, left));
+            left
+        });
         if let Some(slot) = self.deadlines.get_mut(position) {
             *slot = None;
         }
         self.log(Participant::Device(position), Happening::PowerLost);
+        for (store_id, left) in fates {
+            self.log(Participant::Device(position), Happening::StoreAfterPowerLoss { store_id, left });
+        }
         Ok(())
     }
 
@@ -1184,8 +1310,8 @@ impl World {
                 !outputs.events.is_empty() || !outputs.stores.is_empty() || !outputs.signature_requests.is_empty();
             delivery.more |= delivery.changed || !outputs.transmits.is_empty();
             delivery.transmits.extend(outputs.transmits.iter().cloned());
-            let mut stores = self.take_device_outputs(position, outputs)?;
-            stores.retain(|store| self.is_answered(position, store));
+            let asked = self.take_device_outputs(position, outputs)?;
+            let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
                 return Ok(delivery);
             }
@@ -1533,7 +1659,7 @@ mod tests {
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
-    use crate::storage::{Operation, RecordName};
+    use crate::storage::{Operation, Pending, RecordName};
 
     const SEED: u64 = 1;
     const SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
@@ -1558,6 +1684,28 @@ mod tests {
             assert_eq!(broken.len(), 1, "{broken:?}");
             assert!(broken.iter().all(|violation| violation.ends_with(&format!("code {code}"))), "{broken:?}");
         }
+        Ok(())
+    }
+
+    /// Whatever the policy, a request waits behind an earlier one for its record, and none is answered before it.
+    #[test]
+    fn a_request_waits_while_an_earlier_one_for_its_record_does() -> Result<(), String> {
+        const EARLIER: u32 = 1;
+        const LATER: u32 = 2;
+        const OF_ANOTHER_RECORD: u32 = 3;
+        const NAME: RecordName = RecordName { kind: 1, index: 0 };
+        const OTHER_NAME: RecordName = RecordName { kind: 1, index: 1 };
+        let request = |store_id, name| StoreRequest { store_id, name, operation: Operation::Delete };
+        let (mut world, position) = world_with_a_device()?;
+        for (store_id, name) in [(EARLIER, NAME), (LATER, NAME), (OF_ANOTHER_RECORD, OTHER_NAME)] {
+            let pending = Pending { store_id, name, operation: Operation::Delete };
+            world.device(position)?.store.request(pending);
+        }
+        let asked = vec![request(LATER, NAME), request(OF_ANOTHER_RECORD, OTHER_NAME)];
+        let answered = world.answered_at_once(position, asked)?;
+        assert_eq!(answered.iter().map(|store| store.store_id).collect::<Vec<_>>(), [OF_ANOTHER_RECORD]);
+        let refused = world.answer_store(Participant::Device(position), &request(LATER, NAME));
+        assert!(refused.is_err_and(|error| error.contains("before the earlier one 1")));
         Ok(())
     }
 

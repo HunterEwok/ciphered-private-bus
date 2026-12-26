@@ -4171,7 +4171,7 @@ lemma both_devices_of_a_pipe_hold_the_same_secret:
 #endif
 #ifdef WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANSWER
 // The variant states it for one run: the host takes the addressed announcement of a new device with another secret;
-// every other honest step is named.
+// every other honest step but those that confirm and take an owner key is named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma both_devices_of_a_pipe_hold_the_same_secret:
   "All H ekH N ekN code_secret s ss ssH P w1 Q #i #d #v #k #n #a1 #f #o1 #o2.
@@ -4305,7 +4305,8 @@ lemma accepted_packet_is_made_by_its_sender:
 #endif
 #ifdef WITHOUT_GROUP_IN_ANNOUNCEMENT_AND_PACKET_KEY
 // The variant states it for one run: two devices, each the host of a group of its own under its own key, and a
-// setup packet of one group taken in the other; every other honest step is named.
+// setup packet of one group taken in the other; every other honest step but those that confirm and take an owner key
+// is named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma accepted_packet_is_made_by_its_sender:
   "All P Q w1 w2 e1 e2 e3 A ekA B ekB t q m ssA ssB ct #i #d #s #l1 #l2 #a1 #a2 #a3 #a4 #f1 #f2 #r1 #r2 #p1 #p2 #o1 #o2.
@@ -4485,7 +4486,7 @@ lemma payload_is_read_only_by_sender_and_receiver:
 #endif
 #ifdef WITHOUT_SIGNATURE_ON_SESSION_ANNOUNCEMENT
 // The variant states it for one run: a setup packet sent to a session the adversary announced; every other honest
-// step is named.
+// step but those that confirm and take an owner key is named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma payload_is_read_only_by_sender_and_receiver:
   "All e e3 A ekA B ekB t q m ssA ssB P w1 Q #i #j #d #l #a1 #a2 #f #r #p #o1 #o2.
@@ -4838,7 +4839,7 @@ lemma bootstrapping_code_is_not_learned_from_messages [reuse]:
 #ifdef WITHOUT_PROPOSER_AS_DEVICE_OF_THE_REQUEST
 // The variant states it for one run: a new device that goes through the whole bootstrapping, whose name
 // the host files under another key;
-// every other honest step is named too.
+// every other honest step but those that confirm and take an owner key is named too.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma admission_request_keeps_the_name_its_device_proposed [heuristic={bootstrapping}]:
   "All H ekH N ekN proposedname code_secret s ssH ssN e named P w1 Q #i #t #v #k #n #a1 #a2 #a3 #g #l #f #r #p #o1 #o2.
@@ -4938,7 +4939,8 @@ deprio:
 //   "each attempt with a short code tests one guess"
 #ifdef WITHOUT_EXCHANGE_KEY_IN_SHORT_CODE_CONFIRMATION
 // The variant states it for one run: a device answers the adversary in the place of the host, and the code is known
-// from the key confirmation of that exchange; every other honest step is named.
+// from the key confirmation of that exchange; every other honest step but those that confirm and take an owner key
+// is named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma short_code_is_learned_only_by_reading_or_an_attempt [heuristic={shortcode}]:
   "All code_secret H N ekN X ekX ssX ssN P w1 Q #c #k #n #a #f #l #o1 #o2.
@@ -5005,7 +5007,7 @@ lemma each_guess_of_a_short_code_takes_one_attempt:
 //   "During bootstrapping, the new device learns the group state the host holds"
 #ifdef WITHOUT_CODE_SECRET_IN_BOOTSTRAPPING_KEY
 // The variant states it for one run: a long code, and a host the adversary plays without the code; every other honest
-// step is named.
+// step but those that confirm and take an owner key is named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma new_device_takes_a_group_only_from_a_holder_of_the_code:
   "All N ekN H ekH code_secret H0 ssN ssH e e2 t2 P w1 Q #i #v #k #a #f #r #p #n #o1 #o2.
@@ -5059,7 +5061,7 @@ lemma new_device_takes_a_group_only_from_a_holder_of_the_code [heuristic={bootst
 #ifdef WITHOUT_CHECK_OF_HOST_NAMED_IN_CODE
 // The variant states it for one run: a code that names the host and has been read, and another host the
 // adversary plays;
-// every other honest step is named too.
+// every other honest step but those that confirm and take an owner key is named too.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma new_device_takes_only_the_host_named_in_the_code:
   "All N ekN H ekH code_secret H0 ssN ssH e s0 P w1 Q #i #v #k #a #f #r #p #n #l #o1 #o2.
@@ -5153,7 +5155,7 @@ lemma a_read_code_does_not_replace_the_named_host [heuristic={exchange_with_a_re
 #ifdef WITHOUT_CHECK_OF_GROUP_NAMED_IN_CODE
 // The variant states it for one run: a code that names the group and has been read, and a host the
 // adversary plays in another group;
-// every other honest step is named too.
+// every other honest step but those that confirm and take an owner key is named too.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma new_device_takes_only_the_group_named_in_the_code:
   "All N ekN H ekH code_secret H0 ssN ssH e s0 O2 P w1 Q #i #v #k #a #f #r #p #n #l #o1 #o2.
@@ -5222,7 +5224,7 @@ lemma new_device_takes_only_a_host_named_by_the_group_owner [heuristic={states}]
 //   "A new device goes through bootstrapping for the group with a bootstrapping code."
 #ifdef WITHOUT_CODE_SECRET_IN_BOOTSTRAPPING_KEY
 // The variant states it for one run: a long code and a new device whose key and session are captured; every other
-// honest step is named.
+// honest step but those that confirm and take an owner key is named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma host_admits_only_a_new_device_that_took_its_group:
   "All H ekH N ekN proposedname code_secret s ssH ssN P w1 Q #i #v #k #a1 #a2 #f #n #c #x1 #o1 #o2.
@@ -5337,7 +5339,7 @@ lemma admission_request_names_the_key_of_its_own_device:
 //   "The bootstrapping code is valid for one device and for a limited time."
 #ifdef WITHOUT_CLOSING_OF_A_USED_CODE
 // The variant states it for one run: one whole bootstrapping, whose application the host files twice;
-// every other honest step is named too.
+// every other honest step but those that confirm and take an owner key is named too.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma bootstrapping_code_is_used_once [heuristic={bootstrapping}]:
   "All H ekH N ekN proposedname code_secret s ssH ssN e P w1 Q #i #t #v #k #n #a1 #a2 #a3 #g #l #f #r #p #j #o1 #o2.
@@ -5391,7 +5393,7 @@ lemma bootstrapping_code_is_used_once:
 #ifdef WITHOUT_CHECK_OF_DEVICE_NAMED_IN_CODE
 // The variant states it for one run: a code that names the new device and has been read, and another
 // device the adversary plays;
-// every other honest step is named too.
+// every other honest step but those that confirm and take an owner key is named too.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma host_takes_only_the_new_device_named_in_the_code:
   "All H ekH N ekN proposedname code_secret s ssH ssN N2 P w1 Q #i #v #k #a1 #a2 #f #l #o1 #o2.
@@ -7414,8 +7416,8 @@ lemma no_copied_key_evidence_against_an_uncompromised_device:
 // (`CopiedKeyNotBootstrapped`); the variant drops it. The run `copied_device_key_goes_through_bootstrapping` is
 // that of a host that holds no evidence. The variant WITHOUT_REFUSAL_OF_A_COPIED_KEY_IN_BOOTSTRAPPING states the
 // lemma for one run: the host of a group takes evidence of the key of a compromised device and then answers a new
-// device with that key; every other honest step is named. This form is weaker than the lemma: it assumes no less
-// and has no fewer cases that make it hold.
+// device with that key; every other honest step but those that confirm and take an owner key is named. This form is
+// weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 // property (goal 8): a host that holds evidence that a device key is copied bootstraps no device under that key.
 //   "The host keeps the evidence"
 #ifdef WITHOUT_REFUSAL_OF_A_COPIED_KEY_IN_BOOTSTRAPPING

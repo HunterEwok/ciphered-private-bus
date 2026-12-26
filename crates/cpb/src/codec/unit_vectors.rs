@@ -19,7 +19,7 @@ use super::frame::read_whole;
 use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-e9e98b2/format");
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-31b34b5/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -501,7 +501,7 @@ fn kind_of(value: &Value) -> MessageKind {
 
 fn group_of(value: &Value) -> Group<'static> {
     Group {
-        confirming_key: bytes_of(&value["owner_key"]),
+        confirming_key: bytes_of(&value["confirming_key"]),
         epoch: number(&value["epoch"]),
         recovery_key_hash: bytes_of(&value["recovery_key_hash"]),
     }

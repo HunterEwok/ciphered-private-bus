@@ -17,7 +17,7 @@ use core::ffi::CStr;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::events::Event;
-use super::failure::{Failure, SECTION_RANDOMNESS, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
+use super::failure::{Failure, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
 use super::group;
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel};
@@ -206,7 +206,7 @@ pub(super) fn sign_in_library(
     let randomness = drawn
         .get_mut(..lengths.randomness)
         .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
-    random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+    random.fill(randomness).map_err(|not_ready| not_ready.failure(here!()))?;
     signer
         .sign_as_device(private, &[content], randomness, signature)
         .map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
@@ -270,6 +270,12 @@ impl Core<'_> {
             return Ok(());
         }
         let key = self.device_key.ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
+        // A seed that was erased when the write of an earlier record of it failed is made again, and the
+        // key pair waits for its record (`api.md` 2.5, 5.2).
+        match self.require_stored_seed() {
+            Err(failure) if failure.status == Status::SeedNotStored => return Ok(()),
+            ready => ready?,
+        }
         self.make_session_key_pair()?;
         let content_length = self.write_own_announcement_content(session.boot_count)?;
         match key.location {
@@ -355,7 +361,7 @@ impl Core<'_> {
         let internal = || Failure::new(Status::Internal, SECTION_SESSION, here!());
         let mut seed = Zeroizing::new([0; MAX_DRAWN_BYTES]);
         let seed = seed.get_mut(..private_lengths.kem_seed).ok_or_else(internal)?;
-        self.random.fill(seed).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        self.random.fill(seed).map_err(|not_ready| not_ready.failure(here!()))?;
         let private = self.areas.session_private.get_mut(..private_lengths.kem_private_key).ok_or_else(internal)?;
         let public = self.areas.session_public.get_mut(..suite.lengths().session_key).ok_or_else(internal)?;
         if crypto.kem_derive_key_pair(seed, private, public).is_err() {

@@ -582,6 +582,7 @@ fn a_loss_of_power_or_a_failed_record_leaves_a_copy_taken_or_not() {
     let take = |node: &mut Node<'_>| give_copy(&mut node.core, &copy, keys.next(2), copy.len()).unwrap();
     for (storage, role) in [(&new, Role::HostWithoutGroupState), (&storages[FIRST], Role::Member)] {
         let reached = lose_power_at_every_record(&config, &keys, storage, &take);
+        write_every_part_of_every_set(&config, &keys, storage, &take, &reached);
         let before = &reached[0];
         let after = reached.last().unwrap();
         assert_eq!((after.0, after.1), (role, THIRD_EPOCH));
@@ -609,6 +610,7 @@ fn a_loss_of_power_leaves_a_group_member_as_it_was_or_a_host_without_a_group_sta
         node.core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
     };
     let reached = lose_power_at_every_record(&config, &keys, &storages[FIRST], &begin);
+    write_every_part_of_every_set(&config, &keys, &storages[FIRST], &begin, &reached);
     let (before, after) = (&reached[0], reached.last().unwrap());
     assert_eq!((before.0, before.1, before.2), (Role::Member, TEST_EPOCH, LATER));
     assert_eq!((after.0, after.1, after.2), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
@@ -632,6 +634,7 @@ fn a_loss_of_power_leaves_a_host_without_a_group_state_before_an_owner_key_updat
     for (after, epoch) in (0..UPDATES_IN_A_ROW).zip(TEST_EPOCH..) {
         let begin = |node: &mut Node<'_>| update(node, &keys, after);
         let reached = lose_power_at_every_record(&config, &keys, &storage, &begin);
+        write_every_part_of_every_set(&config, &keys, &storage, &begin, &reached);
         let (before, last) = (&reached[0], reached.last().unwrap());
         let next_epoch = epoch.checked_add(1).unwrap();
         assert_eq!((before.0, before.1, before.2), (Role::HostWithoutGroupState, epoch, 0));

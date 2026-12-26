@@ -17,7 +17,7 @@ use core::ffi::CStr;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::events::Event;
-use super::failure::{Failure, SECTION_RANDOMNESS, SECTION_SIGNATURES, here};
+use super::failure::{Failure, SECTION_SIGNATURES, here};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{KeyLocation, LogLevel, Rule};
 use super::peers::{
@@ -128,12 +128,13 @@ impl Core<'_> {
     /// Whether Encap of the suite held takes `session_key` (format 4.9): a trial encapsulation to
     /// it, whose secret is erased at once.
     pub(super) fn encapsulation_takes(&mut self, session_key: &[u8]) -> Result<bool, Failure> {
+        self.require_stored_seed()?;
         let (suite, crypto) = self.group_crypto()?;
         let lengths = suite.lengths();
         let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
         let randomness =
             drawn.get_mut(..crypto.private_lengths().kem_encapsulation_randomness).ok_or_else(|| internal(here!()))?;
-        self.random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        self.random.fill(randomness).map_err(|not_ready| not_ready.failure(here!()))?;
         let mut secret = Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
         let mut encapsulation = [0; LONGEST_ENCAPSULATION];
         let shared = secret.get_mut(..lengths.shared_secret).ok_or_else(|| internal(here!()))?;
@@ -150,7 +151,7 @@ impl Core<'_> {
         let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
         let randomness =
             drawn.get_mut(..crypto.private_lengths().kem_encapsulation_randomness).ok_or_else(|| internal(here!()))?;
-        self.random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        self.random.fill(randomness).map_err(|not_ready| not_ready.failure(here!()))?;
         let bytes = peer_bytes(self.areas.peer_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
         if crypto.kem_encap(bytes.session_key, randomness, bytes.own_secret, bytes.own_encapsulation).is_err() {
             let device = self.peer_device(slot);

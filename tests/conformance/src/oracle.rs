@@ -121,6 +121,16 @@ const TAKING: [cpb_event_kind; 9] = [
 const CLOSING_HOST_STEPS: [cpb_event_kind; 2] =
     [cpb_event_kind::CPB_EVENT_SESSION_STARTED, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED];
 
+/// Whether the events of a device tell which group state it holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HeldState {
+    /// It reported accepting the group state it holds.
+    #[default]
+    Reported,
+    /// Its power failed since: it may hold a later one that it stored just before and had no time to report.
+    MayBeLater,
+}
+
 /// What the oracle keeps of one device.
 #[derive(Clone, Debug, Default)]
 struct View {
@@ -167,6 +177,8 @@ struct View {
     snapshot_given: bool,
     /// The last group state number it reported accepting.
     accepted_number: u32,
+    /// Whether it may hold a later group state than that.
+    held_state: HeldState,
     /// The host of the group states it held in each epoch, by its own snapshots.
     host_of_epoch: BTreeMap<u16, Vec<u8>>,
 }
@@ -268,6 +280,7 @@ impl Oracle {
                 (Participant::Device(device), Happening::PowerLost) => {
                     let view = self.view(device);
                     view.startup = Startup::Loading;
+                    view.held_state = HeldState::MayBeLater;
                     view.snapshot_given = false;
                     view.host = None;
                     view.sending = Sending::Allowed;
@@ -277,6 +290,14 @@ impl Oracle {
                     view.incoming.clear();
                     view.suspended.clear();
                     view.revoked.clear();
+                }
+                // The device ended its session before it asks for the next boot count, and the new session is
+                // announced only once that is stored: what it remembers of others ended with the old one
+                // (format 7.1, 7.5). The snapshot shows the sessions it still holds.
+                (Participant::Device(device), Happening::StoreAsked { name, record: Some(_), .. })
+                    if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
+                {
+                    self.view(device).boot_counts.clear();
                 }
                 (Participant::Device(device), Happening::Sent { id, .. }) => {
                     if self.honest(device) {
@@ -395,6 +416,9 @@ impl Oracle {
                 view.suspended.clear();
                 view.revoked.clear();
             }
+            // An owner key update ends the session, and the device forgets the sessions and boot counts of
+            // others, before it announces a session in the new epoch (format 7.1, 7.5).
+            cpb_event_kind::CPB_EVENT_EPOCH_CHANGED => view.boot_counts.clear(),
             cpb_event_kind::CPB_EVENT_READY => view.ready = true,
             cpb_event_kind::CPB_EVENT_STOPPED => {
                 view.standing = Standing::Stopped;
@@ -537,8 +561,9 @@ impl Oracle {
                 self.captured_keys.insert(copied);
             }
             let honest = self.honest(device);
-            let view = self.view(device);
+            let view = self.views.entry(device).or_default();
             if honest {
+                find_an_unreported_state(view, &state, &self.approved);
                 same_host_in_epoch(view, device, &state, &mut broken);
                 snapshot(view, device, &state, &mut broken);
                 evidence_kept(view, device, &shown_uncopied, &mut broken);
@@ -672,6 +697,7 @@ fn group_state_accepted(
     }
     view.state_epoch = epoch;
     view.accepted_number = number;
+    view.held_state = HeldState::Reported;
     if !approved.contains(&GroupStateOrder { epoch, number }) {
         broken.push(Broken {
             property: "device_holds_only_group_states_the_group_owner_approved",
@@ -867,6 +893,41 @@ fn setup_accepted(view: &mut View, device: usize, key: (Vec<u8>, u32, u32), numb
     view.incoming.insert(key, Incoming { length, limit, ..Incoming::default() });
 }
 
+/// A device stores a group state before it reports it, and the power may fail in between: started again, it holds
+/// that group state, and the texts leave open whether it reports it then (format 11.3, C.3 startup). Its number may
+/// be lower than that of the one before, since the numbers begin again with an epoch (format 6.1), and its host another one. The
+/// snapshot does not give the epoch of the group state: if it shows such a change, the device holds the first
+/// group state with the number shown that the group owner approved in a later epoch, up to that of the device.
+fn find_an_unreported_state(view: &mut View, state: &cpb_core_state, approved: &BTreeSet<GroupStateOrder>) {
+    let number = state.group_state_number;
+    if view.held_state == HeldState::Reported || number == 0 {
+        return;
+    }
+    let has_a_lower_number = view.last.as_ref().is_some_and(|before| {
+        let of_its_epoch = !waits_for_a_state_of_its_epoch(view, state);
+        number < before.group_state_number
+            || (number == before.group_state_number && of_its_epoch && state.host_number < before.host_number)
+    });
+    let has_another_host = number == view.accepted_number
+        && shown_host(view, state)
+            .is_some_and(|host| view.host_of_epoch.get(&view.state_epoch).is_some_and(|before| *before != host));
+    if !has_a_lower_number && !has_another_host {
+        return;
+    }
+    let later = approved
+        .iter()
+        .find(|order| order.number == number && order.epoch > view.state_epoch && order.epoch <= state.epoch);
+    if let Some(order) = later {
+        view.state_epoch = order.epoch;
+        view.accepted_number = number;
+    }
+}
+
+/// The host of the group state a device holds: itself, or the one its snapshot named last.
+fn shown_host(view: &View, state: &cpb_core_state) -> Option<Vec<u8>> {
+    if state.role == cpb_role::CPB_ROLE_HOST { Some(view.reference.clone()) } else { view.host.clone() }
+}
+
 /// The host of the group state a device holds, itself or the one its snapshot names, is the host of
 /// every group state of that epoch it held: the host changes only with the epoch (format 6.1). The
 /// epoch is that of the group state it accepted last, which an owner key update alone does not move.
@@ -874,8 +935,7 @@ fn same_host_in_epoch(view: &mut View, device: usize, state: &cpb_core_state, br
     if view.accepted_number == 0 || state.group_state_number != view.accepted_number {
         return;
     }
-    let host = if state.role == cpb_role::CPB_ROLE_HOST { Some(view.reference.clone()) } else { view.host.clone() };
-    let Some(host) = host else {
+    let Some(host) = shown_host(view, state) else {
         return;
     };
     let before = view.host_of_epoch.entry(view.state_epoch).or_insert_with(|| host.clone());
@@ -1031,14 +1091,17 @@ pub fn ensure_oracle(world: &mut World, test: &str) {
 mod tests {
     use cpb_simulator::device::Call;
     use cpb_simulator::interface::{Destination, Event, EventDetail};
-    use cpb_simulator::world::{Entry, Happening};
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::{Entry, Happening, RecordMark};
     use cpb_simulator::{Envelope, Participant, World};
-    use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_direction};
+    use cpb_sys::{
+        cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_transfer_direction,
+    };
 
     use super::{
         AnnouncedSession, Broken, GroupStateOrder, KEY_POINTER_OFFSET, KIND_OFFSET, Oracle, PACKET_HEADER_LENGTH,
-        Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept, peer_boot_counts, same_host_in_epoch,
-        snapshot,
+        Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept, find_an_unreported_state, peer_boot_counts,
+        same_host_in_epoch, snapshot,
     };
 
     /// The device under the oracle.
@@ -1309,6 +1372,64 @@ mod tests {
         assert_eq!(broken_by(&mut oracle, [accepted_state(0)]), ["device_never_returns_to_an_earlier_group_state"]);
     }
 
+    /// A group state stored just before the power failed is found by its number or its host; a number that goes
+    /// back without a later approval, or without a loss of power, is seen as before.
+    #[test]
+    fn a_group_state_that_a_loss_of_power_left_unreported_is_found() {
+        const EARLIER: &[&str] = &["device_never_returns_to_an_earlier_group_state"];
+        const FIRST: u32 = 1;
+        let first_of_next_epoch = GroupStateOrder { epoch: 1, number: FIRST };
+        for (loses_power, approved, epoch, properties) in [
+            (true, Some(first_of_next_epoch), 1, &[][..]),
+            (false, Some(first_of_next_epoch), 1, EARLIER),
+            (true, None, 1, EARLIER),
+            (true, Some(first_of_next_epoch), 0, EARLIER),
+        ] {
+            let mut oracle = oracle();
+            oracle.approved.extend([IN_FIRST_EPOCH].into_iter().chain(approved));
+            assert!(broken_by(&mut oracle, [accepted_state(0)]).is_empty());
+            let held = cpb_core_state { role: cpb_role::CPB_ROLE_HOST, epoch, ..Default::default() };
+            oracle.view(DEVICE).last = Some(cpb_core_state { group_state_number: GROUP_STATE, ..held });
+            if loses_power {
+                assert!(broken_by(&mut oracle, [Happening::PowerLost]).is_empty());
+            }
+            let orders = oracle.approved.clone();
+            let view = oracle.view(DEVICE);
+            let state = cpb_core_state { group_state_number: FIRST, ..held };
+            let mut found = Vec::new();
+            find_an_unreported_state(view, &state, &orders);
+            snapshot(view, DEVICE, &state, &mut found);
+            assert_eq!(named(&found), properties, "{loses_power} {approved:?} {epoch}");
+        }
+    }
+
+    #[test]
+    fn another_host_after_a_loss_of_power_is_that_of_a_later_epoch() {
+        for (approved, properties) in
+            [(Some(IN_NEXT_EPOCH), &[][..]), (None, &["member_never_changes_the_host_within_an_epoch"][..])]
+        {
+            let mut oracle = oracle();
+            oracle.approved.extend([IN_FIRST_EPOCH].into_iter().chain(approved));
+            let state = cpb_core_state {
+                role: cpb_role::CPB_ROLE_MEMBER,
+                epoch: 1,
+                group_state_number: GROUP_STATE,
+                ..Default::default()
+            };
+            assert!(broken_by(&mut oracle, [accepted_state(0)]).is_empty());
+            let mut found = Vec::new();
+            oracle.view(DEVICE).host = Some(CAPTURED_HOST.to_vec());
+            same_host_in_epoch(oracle.view(DEVICE), DEVICE, &state, &mut found);
+            assert!(broken_by(&mut oracle, [Happening::PowerLost]).is_empty());
+            let orders = oracle.approved.clone();
+            let view = oracle.view(DEVICE);
+            view.host = Some(OTHER_MEMBER.to_vec());
+            find_an_unreported_state(view, &state, &orders);
+            same_host_in_epoch(view, DEVICE, &state, &mut found);
+            assert_eq!(named(&found), properties);
+        }
+    }
+
     #[test]
     fn a_suspended_sender_that_opens_a_transfer_is_seen() {
         for (sending, broken) in
@@ -1460,18 +1581,28 @@ mod tests {
     fn an_earlier_session_of_another_device_is_seen_until_its_own_ends() {
         const EARLIER: u32 = 1;
         const LATER: u32 = 2;
-        let started = || event(cpb_event_kind::CPB_EVENT_SESSION_STARTED, EventDetail::None);
+        let started = || Some(event(cpb_event_kind::CPB_EVENT_SESSION_STARTED, EventDetail::None));
+        let moved = || Some(event(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, EventDetail::None));
+        let asks_to_write = |kind: cpb_record_kind| {
+            let name = RecordName { kind: kind.0, index: 0 };
+            Some(Happening::StoreAsked { store_id: 1, name, record: Some(RecordMark { length: 1, hash: 1 }) })
+        };
+        let broken = &["no_packet_from_an_older_session_of_the_sender"][..];
         let mut oracle = oracle();
-        for (boot_count, ends_first, properties) in [
-            (LATER, false, &[][..]),
-            (0, false, &[][..]),
-            (EARLIER, false, &["no_packet_from_an_older_session_of_the_sender"][..]),
-            (LATER, false, &[][..]),
-            (EARLIER, true, &[][..]),
+        for (boot_count, before, properties) in [
+            (LATER, None, &[][..]),
+            (0, None, &[][..]),
+            (EARLIER, None, broken),
+            (LATER, None, &[][..]),
+            (EARLIER, started(), &[][..]),
+            (LATER, None, &[][..]),
+            (EARLIER, moved(), &[][..]),
+            (LATER, None, &[][..]),
+            (EARLIER, asks_to_write(cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED), &[][..]),
+            (LATER, None, &[][..]),
+            (EARLIER, asks_to_write(cpb_record_kind::CPB_RECORD_GROUP), broken),
         ] {
-            if ends_first {
-                assert!(broken_by(&mut oracle, [started()]).is_empty());
-            }
+            assert!(broken_by(&mut oracle, before).is_empty());
             let mut found = Vec::new();
             peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), boot_count)], &mut found);
             assert_eq!(named(&found), properties);

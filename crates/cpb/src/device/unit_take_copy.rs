@@ -984,6 +984,36 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
 }
 
+#[test]
+fn the_updates_of_a_copy_that_is_refused_are_not_kept_with_the_next_copy() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let alone = copy_of(&storages[HOST]);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    // One group member is given a copy with an update whose proof is changed: it takes nothing of it.
+    let mut changed = copy_of(&storages[HOST]);
+    *changed.last_mut().unwrap() ^= CHANGED;
+    let member = &mut nodes[FIRST].core;
+    assert_eq!(give_copy(member, &changed, keys.next(1), changed.len()), Err(Status::Discarded));
+    assert_eq!(refused_by(member), Rule::Signature);
+    // Both then take a copy without updates, and the same one again, which takes the place of the first:
+    // they write and delete the same records.
+    let kept = [FIRST, SECOND].map(|device| {
+        for _ in 0..COPIES_IN_A_ROW {
+            give_copy(&mut nodes[device].core, &alone, keys.next(0), alone.len()).unwrap();
+            storages[device].store_all(&mut nodes[device]);
+        }
+        storages[device].kept()
+    });
+    assert_eq!(kept[0], kept[1]);
+}
+
+/// The copies that the group members of the test above take one after another.
+const COPIES_IN_A_ROW: usize = 2;
+
 /// The place of `group` in an owner key update: after its header and `cipher_suite`, as the list is in a copy.
 const GROUP_PLACE: usize = LIST_PLACE;
 

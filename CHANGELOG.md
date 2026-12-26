@@ -255,6 +255,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- The owner key updates of a group copy that a device refused, or that never came whole, stayed in
+  its memory, and the next copy it took kept them beside its own: the device later asked to delete
+  records of owner key updates that it had never written. A copy now begins with none.
 - A device that holds a Group refused a group copy whose owner key update of its epoch was of
   another Group with `CPB_CHECK_EPOCH`, before it checked the signature of that update, the group
   state and the recovery key proof of the copy. The checks now follow the order of format 11.5, so

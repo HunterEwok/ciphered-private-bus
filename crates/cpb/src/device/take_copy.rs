@@ -231,6 +231,8 @@ impl Core<'_> {
         let key = self.areas.given_key.get_mut(..recovery_key.len()).ok_or_else(|| internal(here!()))?;
         let mut copy = if offset == 0 {
             key.copy_from_slice(recovery_key);
+            // No update of a copy before, which was refused or never came whole, is kept with this one.
+            self.areas.copy_updates.fill(0);
             IncomingCopy::new(copy_length)
         } else {
             let same = |copy: &IncomingCopy| copy.length == copy_length && copy.received == offset;

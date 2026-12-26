@@ -187,14 +187,20 @@ pub fn owner_key(world: &mut World, group: &Group) -> Result<Vec<u8>, Failure> {
     Ok(world.owner_key(group.owner, epoch)?)
 }
 
-/// The group owner approves the draft of the core at `device` with the owner key of the current epoch
-/// (api.md 8.3, format 11.3).
+/// The group owner approves the draft of the core at `device` with the owner key of the epoch that core is
+/// in (api.md 8.3, format 11.3): a host that is out of reach, or whose owner key update was called for without
+/// `owner_moved`, may be in another epoch than the one the group owner goes on from.
 ///
 /// # Errors
 ///
 /// The device or the key does not exist, or the device broke a rule of the interface.
 pub fn approve_draft(world: &mut World, group: &Group, device: usize) -> Result<Call, Failure> {
-    let owner_key = owner_key(world, group)?;
+    let owner_key = if group.store.is_some() {
+        owner_key(world, group)?
+    } else {
+        let epoch = state_of(world, device)?.epoch;
+        world.owner_key(group.owner, epoch)?
+    };
     Ok(world.approve_draft(device, &owner_key)?)
 }
 

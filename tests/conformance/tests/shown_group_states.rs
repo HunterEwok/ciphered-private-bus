@@ -184,7 +184,7 @@ fn shows(
     Ok((record(world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
 }
 
-/// `device` holds no group state of any of `sources` and says so.
+/// `device` holds no group state of any of `sources` and says so; one that has stopped says that it has.
 fn shows_none_of(
     world: &mut World,
     test: &str,
@@ -194,6 +194,8 @@ fn shows_none_of(
 ) -> Result<Option<String>, Failure> {
     /// The first line index.
     const FIRST_LINE: u16 = 0;
+    let has_stopped = state_of(world, device)?.role == cpb_role::CPB_ROLE_STOPPED;
+    let refusal = if has_stopped { cpb_status::CPB_STATUS_STOPPED } else { cpb_status::CPB_STATUS_WRONG_STATE };
     let before = snapshot(world, device)?;
     let mut statuses = Vec::new();
     for source in sources {
@@ -202,10 +204,11 @@ fn shows_none_of(
     }
     let unchanged = snapshot(world, device)? == before;
     let expected = "a core that does not hold the group state asked for returns CPB_STATUS_WRONG_STATE from \
-                    cpb_core_get_group_state and cpb_core_get_group_state_line, and changes nothing";
+                    cpb_core_get_group_state and cpb_core_get_group_state_line, a core that has stopped \
+                    CPB_STATUS_STOPPED, and changes nothing";
     let observed = format!("{place}, {sources:?}: {statuses:?}; nothing changed {unchanged}");
-    let held = unchanged && statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_WRONG_STATE);
-    let claim = required(test, &[], "api.md 8.3, A.1, A.3; format 6.4", expected);
+    let held = unchanged && statuses.iter().all(|status| *status == refusal);
+    let claim = required(test, &[], "api.md 3.3, 8.3, A.1, A.3; format 6.4", expected);
     Ok((record(world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
 }
 
@@ -489,7 +492,8 @@ fn a_draft_is_shown_with_the_lines_added_and_removed() -> Result<(), Failure> {
 }
 
 /// A device shows no group state that it does not hold with all its lines: outside a group, on a device that
-/// created the group, bootstrapped or a group member without a group copy, and stopped, none; on a host no copy
+/// created the group, bootstrapped or a group member without a group copy, none; stopped, it gives
+/// `CPB_STATUS_STOPPED` as to every command; on a host no copy
 /// and no draft it did not begin. A group member that drops its copy, since the group moved to another epoch by
 /// an owner key update made on the host, shows it no more.
 #[test]

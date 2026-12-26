@@ -2,7 +2,7 @@
 # Copyright (C) 2026 HunterEwok
 
 """The group owner as far as the tests need one: the owner keys, which the group owner holds outside the
-core, and what they sign, the Group, full group states, owner key updates, group closures, next owner
+core, and what they sign, the Group, full group states, owner key updates, group closures, recovery
 key proofs and group copies (format.md, Sections 6.1 to 6.6, 6.9 and 11.5). It writes them from the
 format alone, for the captured devices and for a core that a test gives what no honest host makes."""
 
@@ -18,7 +18,7 @@ from cpb_device.device import merge
 from cpb_device.wire import (
     DISPLAY_NAME,
     GROUP_NAME,
-    NEXT_OWNER_KEY,
+    RECOVERY_KEY,
     RandomSource,
     Wire,
 )
@@ -28,7 +28,7 @@ SESSION_LIFETIME = 3600
 FIRST_GROUP_STATE = 1
 
 # Which owner key an owner key update reveals or a group closure names (Sections 6.5 and 6.6): the
-# next owner key the Group names by its hash, the owner key of the Group itself, or a new key the
+# recovery key the Group names by its hash, the owner key of the Group itself, or a new key the
 # Group does not name.
 NEXT_KEY = "next"
 CURRENT_KEY = "current"
@@ -99,16 +99,16 @@ class Owner:
         self.public_key = self.new_key()
         self.private_key = self.private_keys[self.public_key]
         self.next_key = self.new_key()
-        next_owner = self.wire.write("NextOwnerKey", {"cipher_suite": suite_number, "owner_key": self.next_key})
+        recovery = self.wire.write("RecoveryKey", {"cipher_suite": suite_number, "owner_key": self.next_key})
         self.group = {
             "owner_key": self.public_key,
             "epoch": 0,
-            "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_owner),
+            "recovery_key_hash": self.wire.ref(RECOVERY_KEY, recovery),
         }
-        # The cipher suite its next owner key names (Section 6.5): the one of the group, unless an
+        # The cipher suite its recovery key names (Section 6.5): the one of the group, unless an
         # update was made to name another.
         self.next_suite = suite_number
-        # The Group of the epoch before the current one, and its next owner key, once an update moved it.
+        # The Group of the epoch before the current one, and its recovery key, once an update moved it.
         self.previous: tuple[dict[str, Any], bytes] | None = None
 
     def new_key(self) -> bytes:
@@ -133,11 +133,11 @@ class Owner:
             return self.new_key()
         return self.next_key
 
-    def next_owner_key(self, owner_key: bytes, suite_number: int | None = None) -> dict[str, Any]:
+    def recovery_key(self, owner_key: bytes, suite_number: int | None = None) -> dict[str, Any]:
         return {"cipher_suite": suite_number or self.wire.suite_number, "owner_key": owner_key}
 
     def key_named_for(self, suite_number: int) -> bytes:
-        """A new owner key that can stand in a NextOwnerKey of `suite_number`, whose suite sets the
+        """A new owner key that can stand in a RecoveryKey of `suite_number`, whose suite sets the
         length of the key: a key of the group where the lengths are equal, a key of that suite
         otherwise."""
         key = self.new_key()
@@ -167,10 +167,10 @@ class Owner:
         signature and `signed_changes` after it. With `advance` it then holds the Group of the
         next epoch, as a device that takes the update does. With `next_suite` the hash of the key after
         the revealed one covers that cipher suite in place of the suite of the group, so the next
-        update reveals a NextOwnerKey of that suite. With `foreign_suite` it is the update of a group
+        update reveals a RecoveryKey of that suite. With `foreign_suite` it is the update of a group
         of that cipher suite in the same epoch, right in every field. With `context` the update names
         its Group and the signature covers that Group with `context` merged into it (Section 3.4).
-        With `after` that key, one it made, is the next owner key after the revealed one, so that a core
+        With `after` that key, one it made, is the recovery key after the revealed one, so that a core
         can make the same update (Section 11.6)."""
         if foreign_suite is not None:
             foreign = Owner(foreign_suite, b"group of another suite")
@@ -180,13 +180,13 @@ class Owner:
         suite_after = next_suite or self.wire.suite_number
         if after is None:
             after = self.new_key() if next_suite is None else self.key_named_for(next_suite)
-        next_after = self.wire.write("NextOwnerKey", self.next_owner_key(after, suite_after))
+        next_after = self.wire.write("RecoveryKey", self.recovery_key(after, suite_after))
         update = {
             "header": {},
             "cipher_suite": self.wire.suite_number,
             "group": self.group,
-            "new_owner_key": self.next_owner_key(new_owner_key, self.next_suite if revealed == NEXT_KEY else None),
-            "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_after),
+            "new_owner_key": self.recovery_key(new_owner_key, self.next_suite if revealed == NEXT_KEY else None),
+            "recovery_key_hash": self.wire.ref(RECOVERY_KEY, next_after),
             "owner_signature": b"",
         }
         update = merge(update, changes or {})
@@ -200,7 +200,7 @@ class Owner:
             self.group = {
                 "owner_key": new_owner_key,
                 "epoch": self.group["epoch"] + 1,
-                "next_owner_key_hash": update["next_owner_key_hash"],
+                "recovery_key_hash": update["recovery_key_hash"],
             }
             self.public_key, self.private_key, self.next_key = new_owner_key, private_key, after
             self.next_suite = suite_after
@@ -208,13 +208,13 @@ class Owner:
 
     def follow_update(self, next_key: bytes) -> None:
         """Holds the Group a core made with an owner key update of its own (Section 11.4) that named
-        `next_key` as the next owner key after the revealed one."""
+        `next_key` as the recovery key after the revealed one."""
         self.previous = (self.group, self.next_key)
-        next_owner = self.wire.write("NextOwnerKey", self.next_owner_key(next_key))
+        recovery = self.wire.write("RecoveryKey", self.recovery_key(next_key))
         self.group = {
             "owner_key": self.next_key,
             "epoch": self.group["epoch"] + 1,
-            "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_owner),
+            "recovery_key_hash": self.wire.ref(RECOVERY_KEY, recovery),
         }
         self.public_key, self.private_key = self.next_key, self.private_keys[self.next_key]
         self.next_key, self.next_suite = next_key, self.wire.suite_number
@@ -238,13 +238,13 @@ class Owner:
             "header": {},
             "cipher_suite": self.wire.suite_number,
             "group": group,
-            "closing_key": self.next_owner_key(closing_key),
+            "closing_key": self.recovery_key(closing_key),
             "owner_signature": b"",
         }
         value = merge(value, changes or {})
         signed = self.wire.signed("GroupClosure", value, self.private_keys[closing_key], value["group"], by_owner=True)
         if of_previous_epoch:
-            current = {"group": self.group, "closing_key": self.next_owner_key(self.next_key)}
+            current = {"group": self.group, "closing_key": self.recovery_key(self.next_key)}
             signed = self.resigned("GroupClosure", signed, current)
         return self.resigned("GroupClosure", signed, signed_changes)
 
@@ -359,14 +359,14 @@ class Owner:
         signed = self.wire.signed("GroupState", named, self.private_key, group, by_owner=True)
         return self.wire.read("GroupState", signed)["owner_signature"]
 
-    def next_owner_key_proof(
+    def recovery_key_proof(
         self,
         *,
         signing: str = NEXT_KEY,
         changes: dict[str, Any] | None = None,
         signed_changes: dict[str, Any] | None = None,
     ) -> bytes:
-        """The next owner key proof of the Group it holds (Section 6.9), signed with the key `signing`
+        """The recovery key proof of the Group it holds (Section 6.9), signed with the key `signing`
         names, with `changes` made before the signature and `signed_changes` after it."""
         value = {
             "header": {},
@@ -376,8 +376,8 @@ class Owner:
         }
         value = merge(value, changes or {})
         private_key = self.private_keys[self.owner_key(signing)]
-        signed = self.wire.signed("NextOwnerKeyProof", value, private_key, value["group"], by_owner=True)
-        return self.resigned("NextOwnerKeyProof", signed, signed_changes)
+        signed = self.wire.signed("RecoveryKeyProof", value, private_key, value["group"], by_owner=True)
+        return self.resigned("RecoveryKeyProof", signed, signed_changes)
 
     def group_copy(
         self,
@@ -399,6 +399,6 @@ class Owner:
             FULL_GROUP_STATE_FIELD: full_group_state
             if kept_whole
             else self.wire.read("FullGroupState", full_group_state),
-            "next_owner_key_proof": self.wire.read("NextOwnerKeyProof", proof or self.next_owner_key_proof()),
+            "recovery_key_proof": self.wire.read("RecoveryKeyProof", proof or self.recovery_key_proof()),
         }
         return self.wire.write("GroupCopy", merge(copied, changes))

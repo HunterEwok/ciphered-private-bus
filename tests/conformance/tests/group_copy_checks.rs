@@ -22,7 +22,7 @@ use cpb_conformance::group::{
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{
     Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, give_group_copy, last_group_copy,
-    next_owner_keys, saved_group_copy, update_owner_key_on,
+    recovery_keys, saved_group_copy, update_owner_key_on,
 };
 use cpb_conformance::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, required, suite_lengths};
 use cpb_conformance::states::{GivenCopy, TOO_FEW_HOSTED_MEMBERS, discard_claim, refuses_group_copy, snapshot};
@@ -48,7 +48,7 @@ const LENGTHS_BEYOND_THE_COPY: [u32; 2] = [1, 0x0100_0000];
 
 const CIPHER_SUITE: &[cpb_check] = &[cpb_check::CPB_CHECK_CIPHER_SUITE];
 const SIGNATURE: &[cpb_check] = &[cpb_check::CPB_CHECK_SIGNATURE];
-const NEXT_OWNER_KEY: &[cpb_check] = &[cpb_check::CPB_CHECK_NEXT_OWNER_KEY];
+const RECOVERY_KEY: &[cpb_check] = &[cpb_check::CPB_CHECK_RECOVERY_KEY];
 /// The text names no check: the log names any.
 const ANY: &[cpb_check] = &[];
 
@@ -81,9 +81,9 @@ fn state_signature_broken() -> (&'static str, Value) {
     ("full_group_state", json::object([("group_state", json::object([("owner_signature", flip())]))]))
 }
 
-/// The change that breaks the signature of the next owner key proof of a group copy.
+/// The change that breaks the signature of the recovery key proof of a group copy.
 fn proof_signature_broken() -> (&'static str, Value) {
-    ("next_owner_key_proof", json::object([("owner_signature", flip())]))
+    ("recovery_key_proof", json::object([("owner_signature", flip())]))
 }
 
 /// The change that breaks the signature of the first of `links` owner key updates of a group copy.
@@ -96,7 +96,7 @@ fn first_link_signature_broken(links: usize) -> (&'static str, Value) {
 
 impl Maker<'_> {
     /// The group copy of `full` with the owner key updates `links`, and `changes` made to it after every
-    /// signature; the proof is `proof`, or that of the Group the group owner is in, whose public next owner
+    /// signature; the proof is `proof`, or that of the Group the group owner is in, whose public recovery
     /// key goes with it.
     fn copy(
         &self,
@@ -112,7 +112,7 @@ impl Maker<'_> {
         ];
         fields.extend(proof.map(|proof| ("proof", json::hex(proof))));
         let bytes = self.captured.owner_message(&self.owner, "owner_group_copy", fields)?;
-        Ok(GivenCopy { bytes, next_owner_key: self.captured.next_owner_key(&self.owner)? })
+        Ok(GivenCopy { bytes, recovery_key: self.captured.recovery_key(&self.owner)? })
     }
 
     fn state(&self, world: &mut World, lines: &[&Member], number: u32) -> Result<Vec<u8>, Failure> {
@@ -126,11 +126,11 @@ impl Maker<'_> {
     }
 
     fn proof(&self, fields: Vec<(&'static str, Value)>) -> Result<Vec<u8>, Failure> {
-        self.captured.owner_message(&self.owner, "owner_next_owner_key_proof", fields)
+        self.captured.owner_message(&self.owner, "owner_recovery_key_proof", fields)
     }
 }
 
-/// The key `Owner.owner_key` of `tools/cpb_device/owner.py` gives under a name: the next owner key of the
+/// The key `Owner.owner_key` of `tools/cpb_device/owner.py` gives under a name: the recovery key of the
 /// Group, the owner key of the Group itself, and a key the Group does not name.
 const NEXT: &str = "next";
 const CURRENT: &str = "current";
@@ -206,7 +206,7 @@ fn without_links(
     let proof = maker.proof(vec![("signing", Value::Text(CURRENT.to_owned()))])?;
     let given = maker.copy(&full, &[], Some(&proof), Vec::new())?;
     copies.push(wrong("a proof signed with the owner key", &["R-070", "R-080"], given, SIGNATURE));
-    // The next owner key signs both: a proof of a Group of another epoch, and that proof with the Group of the
+    // The recovery key signs both: a proof of a Group of another epoch, and that proof with the Group of the
     // copy put into it afterwards.
     let of_epoch = |epoch| json::object([("group", json::object([("epoch", Value::Number(epoch))]))]);
     let proof = maker.proof(vec![("changes", of_epoch(ANOTHER_EPOCH))])?;
@@ -228,12 +228,12 @@ fn without_links(
         let given = GivenCopy { bytes: with_a_longer_proof(&right.bytes, proof.len(), beyond)?, ..right.clone() };
         copies.push(wrong("a proof whose length runs past the end of the copy", &["R-005"], given, ANY));
     }
-    let given = GivenCopy { next_owner_key: maker.captured.new_owner_key(&maker.owner)?, ..right.clone() };
-    let another_key = given.next_owner_key.clone();
-    copies.push(wrong("another public next owner key given with it", &["R-070", "R-080"], given, NEXT_OWNER_KEY));
+    let given = GivenCopy { recovery_key: maker.captured.new_owner_key(&maker.owner)?, ..right.clone() };
+    let another_key = given.recovery_key.clone();
+    copies.push(wrong("another public recovery key given with it", &["R-070", "R-080"], given, RECOVERY_KEY));
     let given = maker.copy(&full, &[], None, vec![state_signature_broken()])?;
-    let given = GivenCopy { next_owner_key: another_key.clone(), ..given };
-    let first = "a broken group state, before another public next owner key given with it";
+    let given = GivenCopy { recovery_key: another_key.clone(), ..given };
+    let first = "a broken group state, before another public recovery key given with it";
     copies.push(wrong(first, &["R-076"], given, SIGNATURE));
     let without_the_member = maker.state(world, &[lines.host, lines.other], lines.later)?;
     let given = maker.copy(&without_the_member, &[], None, Vec::new())?;
@@ -244,9 +244,9 @@ fn without_links(
     let first = "a broken proof, before a group state without a line of the device";
     copies.push(of_a_member(wrong(first, &["R-076"], given, SIGNATURE)));
     let given = maker.copy(&without_the_member, &[], None, Vec::new())?;
-    let given = GivenCopy { next_owner_key: another_key, ..given };
-    let first = "another public next owner key given with it, before a group state without a line of the device";
-    copies.push(of_a_member(wrong(first, &["R-076"], given, NEXT_OWNER_KEY)));
+    let given = GivenCopy { recovery_key: another_key, ..given };
+    let first = "another public recovery key given with it, before a group state without a line of the device";
+    copies.push(of_a_member(wrong(first, &["R-076"], given, RECOVERY_KEY)));
     Ok((right, copies))
 }
 
@@ -255,14 +255,14 @@ fn without_links(
 fn with_links(world: &mut World, maker: &Maker<'_>, lines: &Lines<'_>) -> Result<(GivenCopy, Vec<WrongCopy>), Failure> {
     let full = maker.state(world, &[lines.host, lines.member], lines.later)?;
     let proof_before = maker.proof(Vec::new())?;
-    let key_before = maker.captured.next_owner_key(&maker.owner)?;
+    let key_before = maker.captured.recovery_key(&maker.owner)?;
     let first = maker.update(NEXT)?;
     let right = maker.copy(&full, &[&first], None, Vec::new())?;
     let mut copies = Vec::new();
     let given = maker.copy(&full, &[&first], None, vec![first_link_signature_broken(1)])?;
     copies.push(wrong("an owner key update whose signature is broken", &["R-078"], given, SIGNATURE));
     let given = maker.copy(&full, &[&first], Some(&proof_before), Vec::new())?;
-    let given = GivenCopy { next_owner_key: key_before, ..given };
+    let given = GivenCopy { recovery_key: key_before, ..given };
     copies.push(wrong("the proof of the Group before its latest", &["R-080"], given, ANY));
 
     let second = maker.update(NEXT)?;
@@ -284,13 +284,13 @@ fn with_links(world: &mut World, maker: &Maker<'_>, lines: &Lines<'_>) -> Result
     // An update that reveals a key the Group does not name: right in every other thing, so it stands last.
     let fresh = maker.update(FRESH)?;
     let given = maker.copy(&last, &[&fresh], None, Vec::new())?;
-    copies.push(wrong("an owner key update that reveals another key", &["R-078"], given, NEXT_OWNER_KEY));
+    copies.push(wrong("an owner key update that reveals another key", &["R-078"], given, RECOVERY_KEY));
     let given = maker.copy(&last, &[&fresh], None, vec![state_signature_broken()])?;
     let what = "an owner key update that reveals another key, before a broken group state";
-    copies.push(wrong(what, &["R-076"], given, NEXT_OWNER_KEY));
+    copies.push(wrong(what, &["R-076"], given, RECOVERY_KEY));
     let given = maker.copy(&last, &[&fresh], None, vec![proof_signature_broken()])?;
     let what = "an owner key update that reveals another key, before a broken proof";
-    copies.push(wrong(what, &["R-076"], given, NEXT_OWNER_KEY));
+    copies.push(wrong(what, &["R-076"], given, RECOVERY_KEY));
     Ok((right, copies))
 }
 
@@ -332,10 +332,10 @@ fn copies(
     let (right, mut wrong_copies) = without_links(world, &maker, lines, suite)?;
     let (right_with_a_link, more) = with_links(world, &maker, lines)?;
     wrong_copies.extend(more);
-    // The next owner key of the group itself goes with these copies: it has the length of the owner keys of
+    // The recovery key of the group itself goes with these copies: it has the length of the owner keys of
     // the device's own suite, so the suite of the copy is all that is wrong until the first check.
-    let next_owner_key = &right.next_owner_key;
-    let with_the_key = |given| GivenCopy { next_owner_key: next_owner_key.clone(), ..given };
+    let recovery_key = &right.recovery_key;
+    let with_the_key = |given| GivenCopy { recovery_key: recovery_key.clone(), ..given };
     let given = with_the_key(of_another_group(world, captured, other_suite, Vec::new())?);
     wrong_copies.push(wrong("a group of another cipher suite", &["R-077"], given, CIPHER_SUITE));
     let given = with_the_key(of_another_group(world, captured, other_suite, vec![state_signature_broken()])?);
@@ -350,20 +350,20 @@ fn copies(
     Ok(Copies { right, right_with_a_link, wrong: wrong_copies })
 }
 
-/// Gives `device` the right group copy with a public next owner key that has another length than the owner
+/// Gives `device` the right group copy with a public recovery key that has another length than the owner
 /// keys of the suite: a wrong argument, not a copy that fails a check.
 fn refuses_a_key_of_another_length(
     world: &mut World,
     test: &str,
     device: usize,
     copy: &[u8],
-    next_owner_key: &[u8],
+    recovery_key: &[u8],
 ) -> Result<bool, Failure> {
     let before = snapshot(world, device)?;
     let mark = world.mark();
-    let call = world.take_group_copy(device, copy, GROUP_COPY_PART, next_owner_key)?;
+    let call = world.take_group_copy(device, copy, GROUP_COPY_PART, recovery_key)?;
     let same = snapshot(world, device)? == before && world.sent_since(Participant::Device(device), mark).is_empty();
-    let expected = "cpb_core_take_group_copy returns CPB_STATUS_INVALID_ARGUMENT for a public next owner key that has \
+    let expected = "cpb_core_take_group_copy returns CPB_STATUS_INVALID_ARGUMENT for a public recovery key that has \
                     not the length of an owner key of the suite, and changes nothing";
     let observed = format!("{:?}, nothing changed or sent {same}", call.status);
     let held = call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT && same;
@@ -433,9 +433,9 @@ fn a_group_copy_that_fails_a_check_is_not_taken() -> Result<(), Failure> {
         let copies = copies(&mut world, &captured, &owner, suite, &lines)?;
         for who in [(member.device, WrongFor::Member), (outside, WrongFor::Every)] {
             refuses_each(&mut world, TEST, &copies, who, &mut failed)?;
-            let short = copies.right.next_owner_key.split_last().map(|(_, rest)| rest).unwrap_or_default();
+            let short = copies.right.recovery_key.split_last().map(|(_, rest)| rest).unwrap_or_default();
             if !refuses_a_key_of_another_length(&mut world, TEST, who.0, &copies.right.bytes, short)? {
-                failed.push(format!("{suite:?}, {:?}: a next owner key a byte too short was not refused", who.1));
+                failed.push(format!("{suite:?}, {:?}: a recovery key a byte too short was not refused", who.1));
             }
         }
         let mut taken = Vec::new();
@@ -444,7 +444,7 @@ fn a_group_copy_that_fails_a_check_is_not_taken() -> Result<(), Failure> {
             (member.device, &copies.right_with_a_link),
             (outside, &copies.right_with_a_link),
         ] {
-            let call = world.take_group_copy(device, &copy.bytes, GROUP_COPY_PART, &copy.next_owner_key)?;
+            let call = world.take_group_copy(device, &copy.bytes, GROUP_COPY_PART, &copy.recovery_key)?;
             settle_network(&mut world, TEST)?;
             let state = state_of(&mut world, device)?;
             taken.push((call.status, state.role, state.epoch));
@@ -469,7 +469,7 @@ fn a_group_copy_that_fails_a_check_is_not_taken() -> Result<(), Failure> {
 }
 
 /// A group member does not take the group copy saved before the owner key update it has followed, given
-/// with the public next owner key of that time: the copy leads to no Group as late as its own. The copy
+/// with the public recovery key of that time: the copy leads to no Group as late as its own. The copy
 /// saved after the update it takes (format 11.5, check 5).
 ///
 /// Requirement: R-081
@@ -481,14 +481,14 @@ fn a_group_copy_of_an_earlier_epoch_is_not_taken() -> Result<(), Failure> {
     let group = group_with_members(&mut world, TEST, life_cycle_suite(), MEMBERS)?;
     let member = group.members.first().ok_or("the group has no member")?.device;
     let earlier =
-        GivenCopy { bytes: last_group_copy(&world, &group)?, next_owner_key: next_owner_keys(&mut world, &group)?.0 };
+        GivenCopy { bytes: last_group_copy(&world, &group)?, recovery_key: recovery_keys(&mut world, &group)?.0 };
     update_owner_key(&mut world, TEST, &group)?;
     let expected = "a group member takes nothing of a group copy whose latest Group is of an epoch before its own: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(TEST, &["R-081"], "format 11.5; api.md 8.5", expected);
     let refused = refuses_group_copy(&mut world, claim, member, &earlier, ANY)?;
     let copy = last_group_copy(&world, &group)?;
-    let (next, _) = next_owner_keys(&mut world, &group)?;
+    let (next, _) = recovery_keys(&mut world, &group)?;
     let call = world.take_group_copy(member, &copy, GROUP_COPY_PART, &next)?;
     step_ok(&world, TEST, "api.md 8.5, format 11.5", call)?;
     let failed = if refused { Vec::new() } else { vec![expected.to_owned()] };
@@ -512,13 +512,13 @@ fn a_group_copy_beyond_the_limits_of_the_core_is_not_taken() -> Result<(), Failu
         config.limits.max_hosted_members = TOO_FEW_HOSTED_MEMBERS;
         config
     };
-    let (next_owner_key, _) = next_owner_keys(&mut world, &group)?;
-    let one_line = GivenCopy { bytes: last_group_copy(&world, &group)?, next_owner_key: next_owner_key.clone() };
+    let (recovery_key, _) = recovery_keys(&mut world, &group)?;
+    let one_line = GivenCopy { bytes: last_group_copy(&world, &group)?, recovery_key: recovery_key.clone() };
     let member = new_device_with(&mut world, TEST, "member", small())?;
     bootstrap_with_host_code(&mut world, TEST, &group, member, b"member")?;
     admit_held_devices(&mut world, TEST, &mut group)?;
     approve(&mut world, TEST, &group, &[Change::GroupName(NEW_GROUP_NAME)])?;
-    let two_lines = GivenCopy { bytes: last_group_copy(&world, &group)?, next_owner_key };
+    let two_lines = GivenCopy { bytes: last_group_copy(&world, &group)?, recovery_key };
     let outside = new_device_with(&mut world, TEST, "new device", small())?;
     settle_network(&mut world, TEST)?;
     let mut failed = Vec::new();
@@ -528,10 +528,10 @@ fn a_group_copy_beyond_the_limits_of_the_core_is_not_taken() -> Result<(), Failu
         let claim = required(TEST, &[], "api.md 8.5, A.3; include/cpb.h, cpb_core_take_group_copy", expected);
         let before = snapshot(&mut world, device)?;
         let mark = world.mark();
-        let call = world.take_group_copy(device, &two_lines.bytes, GROUP_COPY_PART, &two_lines.next_owner_key)?;
+        let call = world.take_group_copy(device, &two_lines.bytes, GROUP_COPY_PART, &two_lines.recovery_key)?;
         let same =
             snapshot(&mut world, device)? == before && world.sent_since(Participant::Device(device), mark).is_empty();
-        let fits = world.take_group_copy(device, &one_line.bytes, GROUP_COPY_PART, &one_line.next_owner_key)?;
+        let fits = world.take_group_copy(device, &one_line.bytes, GROUP_COPY_PART, &one_line.recovery_key)?;
         let observed = format!(
             "device {device}: {:?}, nothing changed or sent {same}; the copy with one line {:?}",
             call.status, fits.status
@@ -563,7 +563,7 @@ fn number_in(message: &Value, names: &[&str]) -> Result<i128, Failure> {
 }
 
 impl CopyReader<'_> {
-    /// Reads the copy that the application of `device` saved last, with the next owner key of `group`.
+    /// Reads the copy that the application of `device` saved last, with the recovery key of `group`.
     fn read_after(
         &mut self,
         world: &mut World,
@@ -572,14 +572,14 @@ impl CopyReader<'_> {
         step: &'static str,
     ) -> Result<(), Failure> {
         let copy = saved_group_copy(world, device)?;
-        let (next, _) = next_owner_keys(world, group)?;
+        let (next, _) = recovery_keys(world, group)?;
         let failed = self.captured.check_group_copy(world, &self.reader, (&copy, &next))?.failed;
         let value = self.captured.read(world, &self.reader, &copy)?.value;
         let found = (
             failed,
             number_in(&value, &["full_group_state", "group_state", "group", "epoch"])?,
             number_in(&value, &["full_group_state", "group_state", "group_state_number"])?,
-            number_in(&value, &["next_owner_key_proof", "group", "epoch"])?,
+            number_in(&value, &["recovery_key_proof", "group", "epoch"])?,
         );
         self.read.push((step, found));
         Ok(())
@@ -589,7 +589,7 @@ impl CopyReader<'_> {
 /// The host makes a group copy at each approval of a group state and at each owner key update, and so
 /// does the device that becomes the host. Each holds the last approved group state and leads to the epoch
 /// the group owner is in, and passes the checks of format 11.5 as another reader of the format makes them,
-/// on a device outside the group with the public next owner key.
+/// on a device outside the group with the public recovery key.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_group_copies_of_a_host_pass_every_check() -> Result<(), Failure> {
@@ -631,7 +631,7 @@ fn the_group_copies_of_a_host_pass_every_check() -> Result<(), Failure> {
                 .iter()
                 .zip(wanted)
                 .all(|((_, found), (epoch, number, latest))| *found == (None, epoch, number, latest));
-        let expected = "each group copy that a host makes passes the checks of format 11.5 with the public next owner \
+        let expected = "each group copy that a host makes passes the checks of format 11.5 with the public recovery \
                         key, holds the last approved group state and leads to the epoch the group owner is in";
         let observed = format!("{suite:?}: (check failed, epoch and number, latest epoch) {:?}", copies.read);
         let claim = required(TEST, &[], "format 11.3 to 11.5; api.md 8.5, A.3", expected);

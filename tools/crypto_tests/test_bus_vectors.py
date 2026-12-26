@@ -69,7 +69,7 @@ GOST_KDF_PREFIX = b"\x01"
 GOST_KDF_SEPARATOR = b"\x00"
 GOST_KDF_LENGTH_FIELD = b"\x01\x00"
 BINDER_LABEL = b"CPB binder"
-NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
+RECOVERY_KEY_LABEL = b"CPB recovery key"
 # format.md, Section 10.2: the labels of the three outputs of a direction, each with the name of
 # its length in format.md, Section 2.4 (Nk and Nn of the suite, Nkp of every suite).
 PACKET_KEY_OUTPUTS = (("key", b"packet key", "Nk"), ("iv", b"packet iv", "Nn"), ("key_pointer", b"key pointer", "Nkp"))
@@ -384,7 +384,7 @@ class BusVectors(unittest.TestCase):
         return {
             "owner_key": raw(group["owner_key"]),
             "epoch": group["epoch"],
-            "next_owner_key_hash": raw(group["next_owner_key_hash"]),
+            "recovery_key_hash": raw(group["recovery_key_hash"]),
         }
 
     def check_encapsulations(
@@ -442,10 +442,10 @@ class BusVectors(unittest.TestCase):
                 with self.subTest(suite=suite_name(number), signer=case["signer"], description=case["description"]):
                     content = raw(case["signature_content"])
                     fields = self.read(number, "SignatureContent", content)
-                    if case["result"] == VALID and case["signer"] == "next_owner":
+                    if case["result"] == VALID and case["signer"] == "recovery":
                         self.assertEqual(
-                            self.next_owner_key_hash(number, raw(case["public_key"])),
-                            fields["group"]["next_owner_key_hash"],
+                            self.recovery_key_hash(number, raw(case["public_key"])),
+                            fields["group"]["recovery_key_hash"],
                         )
                     elif case["result"] == VALID:
                         self.assertEqual(case["public_key"], keys[case["signer"]])
@@ -457,11 +457,11 @@ class BusVectors(unittest.TestCase):
                     self.assertIn(case["result"], {VALID, INVALID})
                     self.assertEqual(accepted, case["result"] == VALID)
 
-    def next_owner_key_hash(self, number: int, owner_key: bytes) -> bytes:
-        """The hash that names a next owner key in a Group (Sections 5, 6.9 and 10.4)."""
+    def recovery_key_hash(self, number: int, owner_key: bytes) -> bytes:
+        """The hash that names a recovery key in a Group (Sections 5, 6.9 and 10.4)."""
         value = {"cipher_suite": number, "owner_key": owner_key}
-        encoded = codec.write("NextOwnerKey", value, codec.Context(number), self.schema)
-        hashed = {"label": NEXT_OWNER_KEY_LABEL, "value": encoded}
+        encoded = codec.write("RecoveryKey", value, codec.Context(number), self.schema)
+        hashed = {"label": RECOVERY_KEY_LABEL, "value": encoded}
         return second_hash(number, codec.write("RefHashInput", hashed, codec.Context(number), self.schema))
 
     def test_key_encapsulation(self) -> None:

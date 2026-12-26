@@ -20,7 +20,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::{
     FormerHost, GROUP_COPY_PART, approve_on_new_host, epoch_of_owner, give_group_copy, last_group_copy,
-    next_owner_keys, owner_goes_back_to, owner_moved, update_owner_key_on,
+    recovery_keys, owner_goes_back_to, owner_moved, update_owner_key_on,
 };
 use cpb_conformance::observe::{asked_to_write, holds_record, reported_kind, required, sent_kinds};
 use cpb_conformance::runs::member_at;
@@ -62,7 +62,7 @@ const NEXT_HOSTS: [DeviceState; 2] = [DeviceState::NewDevice, DeviceState::Membe
 const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
 const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
 const HOSTED_GROUP: cpb_record_kind = cpb_record_kind::CPB_RECORD_HOSTED_GROUP;
-const NEXT_OWNER_KEY_PROOF: cpb_record_kind = cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF;
+const RECOVERY_KEY_PROOF: cpb_record_kind = cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF;
 const OWNER_KEY_UPDATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE;
 
 /// The states in which a device takes a group copy (format C.3).
@@ -125,12 +125,12 @@ fn takes_the_copy(
         && after.ready == before.ready
         && !reported_kind(world, device, mark, cpb_event_kind::CPB_EVENT_SESSION_STARTED);
     let epoch = if linked { NEXT_EPOCH } else { 0 };
-    let kept = holds_record(world, device, NEXT_OWNER_KEY_PROOF);
+    let kept = holds_record(world, device, RECOVERY_KEY_PROOF);
     let hosts = holds_record(world, device, HOSTED_GROUP);
     let no_draft = begins_no_draft(world, device)?;
     let expected = "a device takes a group copy: a new device is a host without a group state, any other keeps its \
                     role; it is in the latest epoch of the copy; without an owner key update in the copy it sends \
-                    nothing and keeps its session and its certificate; it keeps CPB_RECORD_NEXT_OWNER_KEY_PROOF, \
+                    nothing and keeps its session and its certificate; it keeps CPB_RECORD_RECOVERY_KEY_PROOF, \
                     writes no CPB_RECORD_HOSTED_GROUP, and cpb_core_draft_begin returns CPB_STATUS_WRONG_STATE";
     let observed = format!(
         "{}, owner key update in the copy {linked}: role {:?}, epoch {}, session kept {same_session}, nothing sent \
@@ -617,7 +617,7 @@ fn power_fails_in_the_update(
     give_group_copy(&mut world, test, &subject.group, device, &copy)?;
     settle_network(&mut world, test)?;
     let before = state_of(&mut world, device)?;
-    let (next, after_next) = next_owner_keys(&mut world, &subject.group)?;
+    let (next, after_next) = recovery_keys(&mut world, &subject.group)?;
     world.store_policy.hold = true;
     let call = world.update_owner_key(device, &next, &after_next)?;
     step_ok(&world, test, "api.md 8.4, 8.5", call)?;
@@ -703,7 +703,7 @@ fn is_moved(after: &cpb_core_state, before: &cpb_core_state) -> bool {
 /// took, with nothing approved.
 fn is_as_before(world: &World, device: usize, after: &cpb_core_state, before: &cpb_core_state) -> bool {
     (after.role, after.epoch, after.group_state_number) == (before.role, before.epoch, before.group_state_number)
-        && holds_record(world, device, NEXT_OWNER_KEY_PROOF)
+        && holds_record(world, device, RECOVERY_KEY_PROOF)
         && !holds_record(world, device, APPROVED_CHANGE)
 }
 
@@ -753,7 +753,7 @@ fn holds_a_copy(world: &mut World, test: &str, state: DeviceState, approved: boo
     let device = subject.device;
     give_group_copy(world, test, &subject.group, device, &copy)?;
     if approved {
-        let (next, after_next) = next_owner_keys(world, &subject.group)?;
+        let (next, after_next) = recovery_keys(world, &subject.group)?;
         world.left_unconfirmed.push((device, GROUP_COPY));
         let call = world.update_owner_key(device, &next, &after_next)?;
         step_ok(world, test, "api.md 8.4, 8.5", call)?;
@@ -792,8 +792,8 @@ fn an_update_made_elsewhere_drops_the_group_copy() -> Result<(), Failure> {
         let participant = Participant::Device(device);
         let before = state_of(&mut world, device)?;
         rename_group(&mut world, TEST, group, NEW_GROUP_NAME)?;
-        let kept = holds_record(&world, device, NEXT_OWNER_KEY_PROOF);
-        let (next, _) = next_owner_keys(&mut world, group)?;
+        let kept = holds_record(&world, device, RECOVERY_KEY_PROOF);
+        let (next, _) = recovery_keys(&mut world, group)?;
         let other_after_next = world.owner_key(group.owner, FAR_EPOCH)?;
         let mark = world.mark();
         let call = world.update_owner_key(group.host.device, &next, &other_after_next)?;
@@ -802,7 +802,7 @@ fn an_update_made_elsewhere_drops_the_group_copy() -> Result<(), Failure> {
         let after = state_of(&mut world, device)?;
         let epochs = epochs_changed_to(&world, participant, mark);
         let dropped =
-            ![NEXT_OWNER_KEY_PROOF, APPROVED_CHANGE].into_iter().any(|kind| holds_record(&world, device, kind));
+            ![RECOVERY_KEY_PROOF, APPROVED_CHANGE].into_iter().any(|kind| holds_record(&world, device, kind));
         let statuses = [
             world.update_owner_key(device, &other_after_next, &next)?.status,
             world.sign_group_closure(device, &other_after_next)?.status,
@@ -858,7 +858,7 @@ fn the_update_approved_on_a_new_host_is_not_taken_from_the_network() -> Result<(
         let mut world = World::new(SEED);
         let subject = holds_a_copy(&mut world, TEST, state, true)?;
         let (group, device) = (&subject.group, subject.device);
-        let (next, after_next) = next_owner_keys(&mut world, group)?;
+        let (next, after_next) = recovery_keys(&mut world, group)?;
         let mark = world.mark();
         let call = world.update_owner_key(group.host.device, &next, &after_next)?;
         step_ok(&world, TEST, "api.md 8.4", call)?;
@@ -909,7 +909,7 @@ fn a_device_with_a_group_copy_makes_the_group_closure() -> Result<(), Failure> {
         }
         settle_network(&mut world, TEST)?;
         let role = state_of(&mut world, device)?.role;
-        let (next, _) = next_owner_keys(&mut world, group)?;
+        let (next, _) = recovery_keys(&mut world, group)?;
         let (mark, given) = (world.mark(), world.given_to_application.len());
         let call = world.sign_group_closure(device, &next)?;
         let sent = world.sent_since(Participant::Device(device), mark).len();

@@ -27,17 +27,17 @@ from cpb_format.schema import load, parse_suite_name, suite_name
 VECTOR_DIRECTORY = Path(__file__).resolve().parents[2] / "vectors" / "format"
 ACCEPT = "accept"
 OWNER = "owner"
-NEXT_OWNER = "next_owner"
+RECOVERY = "recovery"
 DEVICE = "device"
-OWNER_ROLES = frozenset({OWNER, NEXT_OWNER})
+OWNER_ROLES = frozenset({OWNER, RECOVERY})
 # format.md, Section 1.3: who signs a structure, by its type; a device signs every other one. The key
 # that signs an owner key update or a group closure is in the structure (Sections 6.5 and 6.6); that of
-# a next owner key proof is not, and the Group in it names it by its hash (Section 6.9).
+# a recovery key proof is not, and the Group in it names it by its hash (Section 6.9).
 SIGNER_OF_TYPE = {
     "GroupState": OWNER,
-    "OwnerKeyUpdate": NEXT_OWNER,
-    "GroupClosure": NEXT_OWNER,
-    "NextOwnerKeyProof": NEXT_OWNER,
+    "OwnerKeyUpdate": RECOVERY,
+    "GroupClosure": RECOVERY,
+    "RecoveryKeyProof": RECOVERY,
 }
 KEY_IN_THE_STRUCTURE = {"OwnerKeyUpdate": "new_owner_key", "GroupClosure": "closing_key"}
 SIGNATURE_FIELD_SUFFIX = "_signature"
@@ -54,7 +54,7 @@ READ_AS_PACKET_CONTENT = "packet_content"
 READ_AS_MESSAGE = "message"
 # The signed structures that stand inside others in the accepted vectors of each file.
 NESTED_TYPES = frozenset(
-    {"GroupState", "GroupStateCertificate", "OwnerKeyUpdate", "SessionAnnouncement", "NextOwnerKeyProof"}
+    {"GroupState", "GroupStateCertificate", "OwnerKeyUpdate", "SessionAnnouncement", "RecoveryKeyProof"}
 )
 SIGNATURE_CONTENT = "SignatureContent"
 UNNAMED_CONTENT = "NewDeviceContentUnnamed"
@@ -62,9 +62,9 @@ NAMED_CONTENT = "NewDeviceContentNamed"
 UNNAMED_TYPES = frozenset(UNNAMED_CODE_KIND_OF_TYPE)
 # The kinds of a code the host issues: a new device announcement for one signs the Group it names.
 NAMED_CODE_KINDS = frozenset({"bootstrapping_code", "bootstrapping_code_named_device"})
-NEXT_OWNER_KEY = "NextOwnerKey"
+RECOVERY_KEY = "RecoveryKey"
 REF_HASH_INPUT = "RefHashInput"
-NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
+RECOVERY_KEY_LABEL = b"CPB recovery key"
 
 
 def raw(text: str) -> bytes:
@@ -159,7 +159,7 @@ class FormatSignatures(unittest.TestCase):
 
     def check_group_reached(self, value: dict[str, Any]) -> None:
         """The group state, and the certificate beside it, are of the Group that the last owner key
-        update beside them reaches (Sections 6.5, 7.4 and 9.7). In a group copy the next owner key proof
+        update beside them reaches (Sections 6.5, 7.4 and 9.7). In a group copy the recovery key proof
         is of that Group, and the group state either of that Group too or of the one where the first
         update begins (Section 11.5)."""
         if not value.get("owner_key_updates"):
@@ -168,12 +168,12 @@ class FormatSignatures(unittest.TestCase):
         reached = {
             "owner_key": last["new_owner_key"]["owner_key"],
             "epoch": last["group"]["epoch"] + 1,
-            "next_owner_key_hash": last["next_owner_key_hash"],
+            "recovery_key_hash": last["recovery_key_hash"],
         }
         if "full_group_state" in value:
             begins_at = value["owner_key_updates"][0]["group"]
             self.assertIn(value["full_group_state"]["group_state"]["group"], (reached, begins_at))
-        for name in ("group_state", "group_state_certificate", "next_owner_key_proof"):
+        for name in ("group_state", "group_state_certificate", "recovery_key_proof"):
             if name in value:
                 self.assertEqual(value[name]["group"], reached, name)
 
@@ -184,12 +184,12 @@ class FormatSignatures(unittest.TestCase):
         role = SIGNER_OF_TYPE.get(type_name, DEVICE)
         if role == OWNER:
             key = group["owner_key"]
-        elif role == NEXT_OWNER and type_name not in KEY_IN_THE_STRUCTURE:
-            named = group["next_owner_key_hash"]
-            key = next(key for key in map(raw, signing_keys.values()) if self.next_owner_key_hash(number, key) == named)
-        elif role == NEXT_OWNER:
+        elif role == RECOVERY and type_name not in KEY_IN_THE_STRUCTURE:
+            named = group["recovery_key_hash"]
+            key = next(key for key in map(raw, signing_keys.values()) if self.recovery_key_hash(number, key) == named)
+        elif role == RECOVERY:
             key = value[KEY_IN_THE_STRUCTURE[type_name]]["owner_key"]
-            self.assertEqual(self.next_owner_key_hash(number, key).hex(), group["next_owner_key_hash"].hex())
+            self.assertEqual(self.recovery_key_hash(number, key).hex(), group["recovery_key_hash"].hex())
         else:
             key = raw(signing_keys[DEVICE])
         self.assertIn(key.hex(), signing_keys.values())
@@ -207,29 +207,29 @@ class FormatSignatures(unittest.TestCase):
         )
         self.assertTrue(scheme.verify(key, content, value[self.signature_field(type_name)]))
 
-    def next_owner_key_hash(self, number: int, owner_key: bytes) -> bytes:
-        """RefHash of the NextOwnerKey of an owner key (Sections 5 and 10.4)."""
+    def recovery_key_hash(self, number: int, owner_key: bytes) -> bytes:
+        """RefHash of the RecoveryKey of an owner key (Sections 5 and 10.4)."""
         context = codec.Context(number)
-        next_owner_key = codec.write(
-            NEXT_OWNER_KEY,
+        recovery_key = codec.write(
+            RECOVERY_KEY,
             {"cipher_suite": self.schema.enum_names("CipherSuite")[number], "owner_key": owner_key},
             context,
             self.schema,
         )
         reference = codec.write(
-            REF_HASH_INPUT, {"label": NEXT_OWNER_KEY_LABEL, "value": next_owner_key}, context, self.schema
+            REF_HASH_INPUT, {"label": RECOVERY_KEY_LABEL, "value": recovery_key}, context, self.schema
         )
         return suites.SUITES[number].hash_function.digest(reference)
 
     def test_the_group_of_the_file_is_that_of_its_keys(self) -> None:
-        """The Group of the file holds the owner key and the hash of the NextOwnerKey of the next
+        """The Group of the file holds the owner key and the hash of the RecoveryKey of the next
         owner key (Sections 5 and 10.4), computed here from the signing keys."""
         for number, document in vector_files():
             with self.subTest(suite=suite_name(number)):
                 keys = document["signing_keys"]
-                expected = self.next_owner_key_hash(number, raw(keys["next_owner"]))
+                expected = self.recovery_key_hash(number, raw(keys["recovery"]))
                 group = document["group"]
-                self.assertEqual((group["owner_key"], group["next_owner_key_hash"]), (keys["owner"], expected.hex()))
+                self.assertEqual((group["owner_key"], group["recovery_key_hash"]), (keys["owner"], expected.hex()))
 
     def group_of_message(self, number: int, type_name: str, data: bytes) -> dict[str, Any] | None:
         """The Group a message carries: its signature content holds the same values again (Section 3.4)."""
@@ -262,8 +262,8 @@ class FormatSignatures(unittest.TestCase):
             with self.subTest(suite=suite_name(number)):
                 lengths = {
                     "owner": suite.owner_signature.public_key_length,
-                    "next_owner": suite.owner_signature.public_key_length,
-                    "owner_after_next": suite.owner_signature.public_key_length,
+                    "recovery": suite.owner_signature.public_key_length,
+                    "recovery_after_update": suite.owner_signature.public_key_length,
                     "device": suite.device_signature.public_key_length,
                 }
                 self.assertEqual({role: len(raw(key)) for role, key in document["signing_keys"].items()}, lengths)

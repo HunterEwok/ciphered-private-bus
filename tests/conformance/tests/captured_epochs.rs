@@ -23,7 +23,7 @@ use cpb_conformance::group::{
     reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{next_owner_keys, owner_moved};
+use cpb_conformance::manage::{recovery_keys, owner_moved};
 use cpb_conformance::observe::{epoch_of_group_state, required};
 use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{discard_claim, discards_naming_one_of};
@@ -70,7 +70,7 @@ fn ahead_of_its_state(test: &str, suite: cpb_cipher_suite) -> Result<AheadOfItsS
     begin_member_sessions(&mut world, test, &group)?;
     let (host, member) = (group.host.device, member_at(&group, 0)?);
     let before = state_of(&mut world, host)?;
-    let (next, after) = next_owner_keys(&mut world, &group)?;
+    let (next, after) = recovery_keys(&mut world, &group)?;
     let update = captured.owner_message(&owner, "owner_key_update", [("after", json::hex(&after))])?;
     world.inject(Participant::Device(member.device), OWNER_ADDRESS, update.clone())?;
     let call = world.update_owner_key(host, &next, &after)?;

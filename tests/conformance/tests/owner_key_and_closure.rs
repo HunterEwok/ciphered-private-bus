@@ -20,7 +20,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json;
 use cpb_conformance::manage::{
-    Change, approve_in_flight, group_closure, next_owner_keys, owner_moved, update_owner_key_in_flight,
+    Change, approve_in_flight, group_closure, recovery_keys, owner_moved, update_owner_key_in_flight,
 };
 use cpb_conformance::observe::{
     CERTIFICATE, asked_to_write, group_states_taken, names_kind, require_suites, required, sent_kinds, supported_suites,
@@ -54,7 +54,7 @@ const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
 const OWNER_KEY_UPDATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE;
 
 /// The owner key update made on the host asks for two signatures, each of a key kept apart: of the
-/// next owner key for the update, which reveals it, and of the new next owner key for its proof. The
+/// recovery key for the update, which reveals it, and of the new recovery key for its proof. The
 /// host then takes the update, reports the next epoch once and sends the update in the clear to all
 /// devices, once. The first group state approved in the new epoch is signed with the owner key the
 /// update revealed and has the first number of its epoch.
@@ -82,8 +82,8 @@ fn an_owner_key_update_asks_two_keys_and_begins_an_epoch() -> Result<(), Failure
         update_owner_key_in_flight(&mut world, TEST, &group)?;
         let mut asked = world.keys_asked_to_sign_since(participant, mark);
         let mut wanted = [
-            (cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER, next.as_slice()),
-            (cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER, after_next.as_slice()),
+            (cpb_signing_key::CPB_SIGNING_KEY_RECOVERY, next.as_slice()),
+            (cpb_signing_key::CPB_SIGNING_KEY_RECOVERY, after_next.as_slice()),
         ];
         asked.sort_by_key(|(_, key)| *key);
         wanted.sort_by_key(|(_, key)| *key);
@@ -102,8 +102,8 @@ fn an_owner_key_update_asks_two_keys_and_begins_an_epoch() -> Result<(), Failure
         let by_the_revealed_key = world.keys_asked_to_sign_since(participant, mark)
             == [(cpb_signing_key::CPB_SIGNING_KEY_OWNER, next.as_slice())];
         let numbers: Vec<u32> = group_states_taken(&world, host, mark).iter().map(|(number, _)| *number).collect();
-        let expected = "cpb_core_update_owner_key asks CPB_SIGNING_KEY_NEXT_OWNER for two signatures, of the next \
-                        owner key and of the new next owner key; the host reports CPB_EVENT_EPOCH_CHANGED to the next \
+        let expected = "cpb_core_update_owner_key asks CPB_SIGNING_KEY_RECOVERY for two signatures, of the next \
+                        owner key and of the new recovery key; the host reports CPB_EVENT_EPOCH_CHANGED to the next \
                         epoch once and sends one owner key update, to all devices; the next group state is signed with \
                         the owner key the update revealed, as CPB_SIGNING_KEY_OWNER, and has the number \
                         CPB_FIRST_GROUP_STATE_NUMBER";
@@ -168,7 +168,7 @@ fn update_from_the_network(test: &str, suite: cpb_cipher_suite, waiting: Waiting
     let captured = Captured::attach(&mut world)?;
     let (group, owner) = owner_held_group(&mut world, test, &captured, suite)?;
     let host = group.host.device;
-    let (next, after_next) = next_owner_keys(&mut world, &group)?;
+    let (next, after_next) = recovery_keys(&mut world, &group)?;
     let update = captured.owner_message(&owner, "owner_key_update", [("after", json::hex(&after_next))])?;
     let before = state_of(&mut world, host)?;
     let mark = world.mark();

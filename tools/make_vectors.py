@@ -222,7 +222,7 @@ def read(read_as: str, type_name: str | None, data: bytes, context: codec.Contex
     return codec.decode(type_name, data, context, schema)
 
 
-SIGNER_ROLES = (samples.OWNER, samples.NEXT_OWNER, samples.OWNER_AFTER_NEXT, samples.DEVICE)
+SIGNER_ROLES = (samples.OWNER, samples.RECOVERY, samples.RECOVERY_AFTER_UPDATE, samples.DEVICE)
 
 
 class SuiteSigner:
@@ -350,7 +350,7 @@ class SuiteVectors:
             yield from self.holders_of_links(field_type, item)
 
     def check_group_reached(self, place: str, holder: dict[str, Any]) -> None:
-        """The group state, and the certificate and the next owner key proof beside it, are of the Group
+        """The group state, and the certificate and the recovery key proof beside it, are of the Group
         the last owner key update reaches, and the owner key of that Group signed the group state
         (Sections 6.5, 7.4, 9.7 and 11.5). In a group copy the updates may also go on from the Group of
         the group state; the proof is of the Group the last one reaches all the same."""
@@ -510,7 +510,7 @@ NESTED_PLACES = (
     ("EvidencePacketContent", "evidence", "CopiedKeyEvidence"),
     ("GroupCopy", "owner_key_updates", "OwnerKeyUpdate"),
     ("GroupCopy", "full_group_state", "FullGroupState"),
-    ("GroupCopy", "next_owner_key_proof", "NextOwnerKeyProof"),
+    ("GroupCopy", "recovery_key_proof", "RecoveryKeyProof"),
 )
 # The fields that are an AnnouncedSession, whose announcement is a whole message (Section 7.3).
 ANNOUNCED_SESSIONS = frozenset({"first", "second"})

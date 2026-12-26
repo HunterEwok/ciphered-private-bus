@@ -27,7 +27,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{
-    Change, FormerHost, approve, last_group_copy, move_host, move_host_with_copy, next_owner_keys,
+    Change, FormerHost, approve, last_group_copy, move_host, move_host_with_copy, recovery_keys,
 };
 use cpb_conformance::observe::{
     announced_epoch, asked_to_write, confirm_first, confirm_the_others, deliver_holding, group_states_taken,
@@ -73,7 +73,7 @@ const RECORDS_OF_A_HOST: [cpb_record_kind; 7] = [
     cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
     cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
     cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
-    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF,
     HOSTED_GROUP,
     APPROVED_CHANGE,
 ];
@@ -178,7 +178,7 @@ fn lose_the_host(
 ) -> Result<(), Failure> {
     let host = group.host.device;
     world.isolated.push(Participant::Device(host));
-    let (mut next, after_next) = next_owner_keys(world, group)?;
+    let (mut next, after_next) = recovery_keys(world, group)?;
     if lost == Lost::AfterTheSameUpdate {
         let call = world.update_owner_key(host, &next, &after_next)?;
         step_ok(world, test, "api.md 8.4", call)?;

@@ -52,7 +52,7 @@ const KNOWN_RECORD_KINDS: [cpb_record_kind; 23] = [
     cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
     cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
     cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
-    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF,
     cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
     cpb_record_kind::CPB_RECORD_GROUP_COPY,
 ];

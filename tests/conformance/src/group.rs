@@ -231,7 +231,7 @@ pub fn created_group_with(world: &mut World, test: &str, config: DeviceConfig) -
 }
 
 /// As `created_group_with`, with a group owner of the world, or with the key store that holds its
-/// keys, and the public owner key of epoch 0 and next owner key.
+/// keys, and the public owner key of epoch 0 and recovery key.
 ///
 /// # Errors
 ///
@@ -241,13 +241,13 @@ pub fn created_group_of(
     test: &str,
     config: DeviceConfig,
     (owner, store): (usize, Option<KeyStore>),
-    (owner_key, next_owner_key): (Vec<u8>, Vec<u8>),
+    (owner_key, recovery_key): (Vec<u8>, Vec<u8>),
 ) -> Result<Group, Failure> {
     let suite = *config.cipher_suites.first().ok_or("the host supports no cipher suite")?;
     let host = new_device_with(world, test, "host", config)?;
     let key = world.device_key(host)?;
     let reference = world.key_reference_of(host)?;
-    let call = world.create_group(host, suite, &owner_key, &next_owner_key)?;
+    let call = world.create_group(host, suite, &owner_key, &recovery_key)?;
     step_ok(world, test, "api.md 8.2, format 11.2", call)?;
     settle_network(world, test)?;
     let role = state_of(world, host)?.role;
@@ -255,7 +255,7 @@ pub fn created_group_of(
         world,
         test,
         "api.md 8.2, format 11.2, C.1",
-        "once the next owner key proof is signed and the records are confirmed, the device that created the group \
+        "once the recovery key proof is signed and the records are confirmed, the device that created the group \
          is a host without a group state",
         &format!("role {role:?}"),
         role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE,

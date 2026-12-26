@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::group::{Group, group_with_members};
 use cpb_conformance::judge::{Lengths, a_running_group_admits, group_state_brought};
-use cpb_conformance::manage::{next_owner_keys, owner_moved};
+use cpb_conformance::manage::{recovery_keys, owner_moved};
 use cpb_conformance::observe::{announced_epoch, announced_session, suite_lengths, supported_suites};
 use cpb_conformance::schedules::{
     approve_next_name, devices, give_last_copy, make_host, pick, powered, send_a_transfer, suspend_or_cancel,
@@ -56,7 +56,7 @@ const SCHEDULE_STEPS: u64 = 100;
 /// This many schedules in a row are of one cipher suite.
 const SCHEDULES_OF_A_SUITE: u64 = 2;
 /// The signatures of the group owner that one step takes, at most: two for an owner key update, that of the update
-/// and that of the next owner key proof, and one for the group state after it (format 6.5, 6.9, 11.6). Each may
+/// and that of the recovery key proof, and one for the group state after it (format 6.5, 6.9, 11.6). Each may
 /// take the time limit of a call.
 const OWNER_SIGNATURES_OF_A_STEP: u32 = 3;
 /// The schedules of `SEED` that every run plays, in the first cipher suite, however few steps it is asked for. In schedule 7 a group member comes
@@ -85,7 +85,7 @@ enum Action {
     Suspension,
     /// The group owner approves a next group state.
     NextGroupState,
-    /// The group owner moves the group to the next owner key.
+    /// The group owner moves the group to the recovery key.
     OwnerKeyUpdate,
     /// A group member takes the group copy saved last, and nothing follows on it.
     GroupCopy,
@@ -158,7 +158,7 @@ fn take(
         }
         Action::NextGroupState => approve_next_name(world, group.host.device, round)?,
         Action::OwnerKeyUpdate => {
-            let (next, after) = next_owner_keys(world, group).map_err(|failure| format!("{failure:?}"))?;
+            let (next, after) = recovery_keys(world, group).map_err(|failure| format!("{failure:?}"))?;
             if world.update_owner_key(group.host.device, &next, &after)?.is_ok() {
                 owner_moved(world, group, &after).map_err(|failure| format!("{failure:?}"))?;
             }

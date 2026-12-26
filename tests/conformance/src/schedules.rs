@@ -14,7 +14,7 @@ use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_s
 use crate::account::{NamedDevice, account};
 use crate::group::{Group, begin_member_sessions, event_kinds, reported, settle_network, state_of, step, step_ok};
 use crate::manage::{
-    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, last_group_copy, next_owner_keys,
+    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, last_group_copy, recovery_keys,
     update_owner_key_on,
 };
 use crate::observe::suite_lengths;
@@ -38,8 +38,8 @@ const TRANSFER_PROTOCOL: u16 = 7;
 /// without one.
 const FIRST_NAME_OF_THE_EPOCH: &[u8] = b"schedule, new epoch";
 
-/// The epoch of the latest Group of a group copy: that of the next owner key proof that ends the copy, in
-/// which the Group ends with its epoch and the hash of the next owner key, before the signature (format 5,
+/// The epoch of the latest Group of a group copy: that of the recovery key proof that ends the copy, in
+/// which the Group ends with its epoch and the hash of the recovery key, before the signature (format 5,
 /// 6.9, 11.5). None if the copy is shorter.
 #[must_use]
 pub fn epoch_of_copy(copy: &[u8], suite: cpb_cipher_suite) -> Option<u16> {
@@ -112,7 +112,7 @@ pub fn powered(world: &World, device: usize) -> bool {
     world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered)
 }
 
-/// The group owner gives the group member `device` the group copy saved last with the public next owner
+/// The group owner gives the group member `device` the group copy saved last with the public recovery
 /// key; gives whether the device took it. It does so unless it still holds
 /// itself the host: a former host that has not yet learned of the new one (api.md 8.5).
 ///
@@ -122,7 +122,7 @@ pub fn powered(world: &World, device: usize) -> bool {
 pub fn give_last_copy(world: &mut World, group: &Group, device: usize) -> Result<bool, Failure> {
     let role = state_of(world, device)?.role;
     let copy = last_group_copy(world, group)?;
-    let (next, _) = next_owner_keys(world, group)?;
+    let (next, _) = recovery_keys(world, group)?;
     let status = world.take_group_copy(device, &copy, GROUP_COPY_PART, &next)?.status;
     let wanted =
         if role == cpb_role::CPB_ROLE_HOST { cpb_status::CPB_STATUS_WRONG_STATE } else { cpb_status::CPB_STATUS_OK };

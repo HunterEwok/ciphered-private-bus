@@ -45,7 +45,7 @@ use cpb_conformance::group::{
     state_of, step, step_ok,
 };
 use cpb_conformance::judge::a_group_with_failing_storage_admits;
-use cpb_conformance::manage::{Change, approve, last_group_copy, next_owner_keys, owner_goes_back_to};
+use cpb_conformance::manage::{Change, approve, last_group_copy, recovery_keys, owner_goes_back_to};
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::schedules::{
     approve_next_name, devices, epoch_of_copy, make_host, pick, powered, send_a_transfer, starts_beside_a_kept_record,
@@ -115,7 +115,7 @@ enum Action {
     Suspension,
     /// The group owner approves a next group state.
     NextGroupState,
-    /// The group owner moves the group to the next owner key.
+    /// The group owner moves the group to the recovery key.
     OwnerKeyUpdate,
     /// The group owner makes a group member the host with the group copy saved last.
     NewHost,
@@ -264,7 +264,7 @@ fn update_owner_key(world: &mut World, group: &Group) -> Result<(), Failure> {
         return Ok(());
     }
     owner_goes_back_to(world, group, epoch)?;
-    let (next, after) = next_owner_keys(world, group)?;
+    let (next, after) = recovery_keys(world, group)?;
     world.update_owner_key(host, &next, &after)?;
     Ok(())
 }
@@ -282,7 +282,7 @@ fn change_host(
     // What waited may be a later group copy, and the host then takes the update that made it: the copy saved
     // last and its epoch are read only now.
     let copy = last_group_copy(world, group)?;
-    let epoch = epoch_of_copy(&copy, group.suite).ok_or("the group copy is shorter than its next owner key proof")?;
+    let epoch = epoch_of_copy(&copy, group.suite).ok_or("the group copy is shorter than its recovery key proof")?;
     if epoch < LAST_EPOCH {
         owner_goes_back_to(world, group, epoch)?;
         world.start_session(device)?;

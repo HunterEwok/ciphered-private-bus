@@ -114,7 +114,7 @@ document = "format"
 section = "6.5"
 phrase = "In this version of the specification `new_owner_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take an owner key update that names another suite."
 party = "core"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite"]
 
 [[keyword]]
 id = "F-013"
@@ -640,8 +640,8 @@ tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_d
 [[receiver_check]]
 id = "R-016"
 section = "6.5"
-phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `new_owner_key.cipher_suite` are the suite of its group, `RefHash(\"CPB next owner key\", new_owner_key)` equals `G.next_owner_key_hash`, and the signature verifies with `new_owner_key.owner_key`."
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `new_owner_key.cipher_suite` are the suite of its group, `RefHash(\"CPB recovery key\", new_owner_key)` equals `G.recovery_key_hash`, and the signature verifies with `new_owner_key.owner_key`."
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-017"
@@ -941,7 +941,7 @@ tests = ["tests/conformance/tests/owner_key_and_closure.rs::the_host_that_makes_
 [[receiver_check]]
 id = "R-070"
 section = "6.9"
-phrase = "The verifier gets the public next owner key from the application and takes the proof only if `cipher_suite` is the suite of the group, `RefHash(\"CPB next owner key\", next)` over the NextOwnerKey of that suite and key equals `group.next_owner_key_hash`, and the signature verifies with that key."
+phrase = "The verifier gets the public recovery key from the application and takes the proof only if `cipher_suite` is the suite of the group, `RefHash(\"CPB recovery key\", next)` over the RecoveryKey of that suite and key equals `group.recovery_key_hash`, and the signature verifies with that key."
 tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
@@ -959,8 +959,8 @@ tests = ["tests/conformance/tests/new_group_states.rs::a_member_that_missed_a_gr
 [[receiver_check]]
 id = "R-073"
 section = "11.1"
-phrase = "The application gives the public next owner key each time one is needed, and the device takes it only if `RefHash(\"CPB next owner key\", next)` over the NextOwnerKey equals `next_owner_key_hash` of the Group it holds (Section 6.5)."
-tests = ["tests/conformance/tests/owner_signatures.rs::another_next_owner_key_than_the_group_names_is_refused"]
+phrase = "The application gives the public recovery key each time one is needed, and the device takes it only if `RefHash(\"CPB recovery key\", next)` over the RecoveryKey equals `recovery_key_hash` of the Group it holds (Section 6.5)."
+tests = ["tests/conformance/tests/owner_signatures.rs::another_recovery_key_than_the_group_names_is_refused"]
 
 [[receiver_check]]
 id = "R-074"
@@ -1001,7 +1001,7 @@ tests = ["tests/conformance/tests/application_data.rs::a_new_host_goes_on_with_t
 [[receiver_check]]
 id = "R-080"
 section = "11.5"
-phrase = "`next_owner_key_proof` is of the latest Group of the copy and passes the checks of Section 6.9 with the public next owner key that the application gave."
+phrase = "`recovery_key_proof` is of the latest Group of the copy and passes the checks of Section 6.9 with the public recovery key that the application gave."
 tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]

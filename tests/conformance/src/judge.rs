@@ -36,13 +36,13 @@ const MINOR_VERSION_OFFSET: usize = 1;
 /// The first message kind and the last (format 9.1).
 const FIRST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_GROUP_STATE.0;
 /// See `FIRST_KIND`.
-const LAST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF.0;
+const LAST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF.0;
 /// The kinds between them that the format does not use (format 16.1).
 const UNUSED_KINDS: [u32; 6] = [6, 17, 19, 20, 21, 22];
 /// The kinds that no device takes from the network: a group copy comes only from the application, a
-/// next owner key proof only inside one (format 11.5, 6.9).
+/// recovery key proof only inside one (format 11.5, 6.9).
 const NEVER_ON_THE_NETWORK: [cpb_message_kind; 2] =
-    [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF];
+    [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF];
 
 /// The kinds that only a group member or the host takes, and a bootstrapped device does not (format C.3).
 const FOR_A_GROUP_MEMBER: [cpb_message_kind; 3] = [
@@ -935,7 +935,7 @@ mod tests {
 
     #[test]
     fn a_group_copy_and_a_proof_come_from_no_network() {
-        for kind in [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF] {
+        for kind in [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF] {
             let whole = message(kind, b"signed");
             assert_eq!(header_fault(&whole), None);
             let known = genuine(std::slice::from_ref(&whole));

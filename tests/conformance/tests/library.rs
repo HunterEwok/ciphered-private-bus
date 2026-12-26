@@ -184,7 +184,7 @@ const HOST_RECORDS: [cpb_record_kind; 8] = [
     cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
     cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
     cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
-    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF,
     cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
 ];
 /// The one byte of a record given to a build that cannot keep it.

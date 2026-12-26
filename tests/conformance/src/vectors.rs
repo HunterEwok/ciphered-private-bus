@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn checks_are_found_by_their_names() {
-        for name in ["CPB_CHECK_MALFORMED", "CPB_CHECK_CAPACITY", "CPB_CHECK_NEXT_OWNER_KEY"] {
+        for name in ["CPB_CHECK_MALFORMED", "CPB_CHECK_CAPACITY", "CPB_CHECK_RECOVERY_KEY"] {
             assert_eq!(super::check_named(name).and_then(cpb_sys::cpb_check::name), Some(name));
         }
         assert_eq!(super::check_named("CPB_CHECK_NOTHING"), None);

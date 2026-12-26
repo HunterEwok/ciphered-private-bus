@@ -174,18 +174,18 @@ pub fn epoch_of_owner(world: &World, group: &Group) -> Result<u16, Failure> {
     }
 }
 
-/// The public next owner key of the current epoch and a public key for after it, which an owner key
+/// The public recovery key of the current epoch and a public key for after it, which an owner key
 /// update takes (api.md 8.4).
 ///
 /// # Errors
 ///
 /// The keys cannot be made.
-pub fn next_owner_keys(world: &mut World, group: &Group) -> Result<(Vec<u8>, Vec<u8>), Failure> {
-    /// How far after the owner key of an epoch the next owner key stands, and the key after it.
+pub fn recovery_keys(world: &mut World, group: &Group) -> Result<(Vec<u8>, Vec<u8>), Failure> {
+    /// How far after the owner key of an epoch the recovery key stands, and the key after it.
     const NEXT: u16 = 1;
     const AFTER_NEXT: u16 = 2;
     if let Some(store) = &group.store {
-        return Ok((store.captured.next_owner_key(&store.keys)?, store.captured.new_owner_key(&store.keys)?));
+        return Ok((store.captured.recovery_key(&store.keys)?, store.captured.new_owner_key(&store.keys)?));
     }
     let epoch = epoch_of_owner(world, group)?;
     Ok((
@@ -209,8 +209,8 @@ pub fn owner_moved(world: &mut World, group: &Group, after: &[u8]) -> Result<(),
     Ok(())
 }
 
-/// The group owner goes on from the epoch `epoch` again, that of an older group copy: `next_owner_keys` then
-/// gives the public next owner key of that epoch and the same new next owner key as before, so the update made
+/// The group owner goes on from the epoch `epoch` again, that of an older group copy: `recovery_keys` then
+/// gives the public recovery key of that epoch and the same new recovery key as before, so the update made
 /// with them is the same owner key update (format 11.6, step 2).
 ///
 /// # Errors
@@ -247,7 +247,7 @@ pub fn update_owner_key_in_flight(world: &mut World, test: &str, group: &Group) 
 ///
 /// A step did not give what the text says.
 pub fn update_owner_key_on(world: &mut World, test: &str, group: &Group, device: usize) -> Result<(), Failure> {
-    let (next, after) = next_owner_keys(world, group)?;
+    let (next, after) = recovery_keys(world, group)?;
     let call = world.update_owner_key(device, &next, &after)?;
     step_ok(world, test, "api.md 8.4, format 11.4", call)?;
     owner_moved(world, group, &after)
@@ -264,7 +264,7 @@ pub fn group_closure(world: &mut World, test: &str, group: &Group) -> Result<Vec
         return store.captured.owner_message(&store.keys, "owner_closure", []);
     }
     let host = group.host.device;
-    let (next, _) = next_owner_keys(world, group)?;
+    let (next, _) = recovery_keys(world, group)?;
     let before = world.given_to_application.len();
     let call = world.sign_group_closure(host, &next)?;
     step_ok(world, test, "api.md 8.4, format 6.6", call)?;
@@ -327,7 +327,7 @@ pub fn saved_group_copy(world: &World, device: usize) -> Result<Vec<u8>, Failure
     Ok(copy.bytes.clone())
 }
 
-/// Gives the core at `device` a group copy with the public next owner key, in parts (api.md 8.5).
+/// Gives the core at `device` a group copy with the public recovery key, in parts (api.md 8.5).
 ///
 /// # Errors
 ///
@@ -339,7 +339,7 @@ pub fn give_group_copy(
     device: usize,
     copy: &[u8],
 ) -> Result<(), Failure> {
-    let (next, _) = next_owner_keys(world, group)?;
+    let (next, _) = recovery_keys(world, group)?;
     let call = world.take_group_copy(device, copy, GROUP_COPY_PART, &next)?;
     step_ok(world, test, "api.md 8.5, format 11.5", call)
 }

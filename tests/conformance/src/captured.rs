@@ -254,7 +254,7 @@ impl Captured {
         Ok(ReadMessage { type_name, value })
     }
 
-    /// What the captured device `reader` finds in a group copy given with the public `next_owner_key`. The
+    /// What the captured device `reader` finds in a group copy given with the public `recovery_key`. The
     /// device takes nothing of the copy.
     ///
     /// # Errors
@@ -264,9 +264,9 @@ impl Captured {
         &self,
         world: &mut World,
         reader: &CapturedDevice,
-        (copy, next_owner_key): (&[u8], &[u8]),
+        (copy, recovery_key): (&[u8], &[u8]),
     ) -> Result<CheckedCopy, Failure> {
-        let fields = [("bytes", json::hex(copy)), ("next_owner_key", json::hex(next_owner_key))];
+        let fields = [("bytes", json::hex(copy)), ("recovery_key", json::hex(recovery_key))];
         let result = self.command(world, reader, "group_copy_check", fields)?;
         Ok(CheckedCopy {
             failed: result.get("failed").and_then(Value::as_text).map(str::to_owned),
@@ -336,13 +336,13 @@ impl Captured {
         Ok(u16::try_from(epoch).map_err(|_| "an epoch beyond its field")?)
     }
 
-    /// The public next owner key of the key store `owner`.
+    /// The public recovery key of the key store `owner`.
     ///
     /// # Errors
     ///
     /// The process failed.
-    pub fn next_owner_key(&self, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
-        Ok(bytes_of(&self.owner_command(owner, "owner_group", [])?, "next_owner_key")?)
+    pub fn recovery_key(&self, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
+        Ok(bytes_of(&self.owner_command(owner, "owner_group", [])?, "recovery_key")?)
     }
 
     /// Moves the key store `owner` to the epoch a core reached with an owner key update that named the
@@ -352,7 +352,7 @@ impl Captured {
     ///
     /// The process failed.
     pub fn owner_follows(&self, owner: &OwnerKeys, after: &[u8]) -> Result<(), Failure> {
-        self.owner_command(owner, "owner_follow_update", [("next_owner_key", json::hex(after))])?;
+        self.owner_command(owner, "owner_follow_update", [("recovery_key", json::hex(after))])?;
         Ok(())
     }
 
@@ -378,13 +378,13 @@ impl Captured {
         }
         let epoch = epoch_of_owner(world, group)?;
         let owner_key = world.owner_key(group.owner, epoch)?;
-        let next_owner_key = world.owner_key(group.owner, epoch.saturating_add(1))?;
+        let recovery_key = world.owner_key(group.owner, epoch.saturating_add(1))?;
         let answer = self.request(&json::object([
             ("command", Value::Text("group_of_keys".to_owned())),
             ("suite", Value::Number(i128::from(group.suite.0))),
             ("owner_key", json::hex(&owner_key)),
             ("epoch", Value::Number(i128::from(epoch))),
-            ("next_owner_key", json::hex(&next_owner_key)),
+            ("recovery_key", json::hex(&recovery_key)),
         ]))?;
         Ok(answer.result.get("group").cloned().ok_or("no Group of the keys")?)
     }
@@ -407,7 +407,7 @@ impl Captured {
         Ok(bytes_of(&result, "bytes")?)
     }
 
-    /// The group copy with what the captured host `host` hosts, and the next owner key proof the key
+    /// The group copy with what the captured host `host` hosts, and the recovery key proof the key
     /// store `owner` signs (format 11.5).
     ///
     /// # Errors
@@ -439,7 +439,7 @@ impl Captured {
     }
 
     /// The group copy with the full group state `full_group_state`, the owner key updates `updates` and the
-    /// next owner key proof the key store `owner` signs (format 11.5).
+    /// recovery key proof the key store `owner` signs (format 11.5).
     ///
     /// # Errors
     ///
@@ -856,7 +856,7 @@ pub fn owner_held_group(
     let (owner, store) = key_store(world, captured, suite)?;
     let owner_keys = store.keys.clone();
     let group = captured.owner_group(&owner_keys)?;
-    let keys = (bytes_of(&group, "owner_key")?, captured.next_owner_key(&owner_keys)?);
+    let keys = (bytes_of(&group, "owner_key")?, captured.recovery_key(&owner_keys)?);
     let group = created_group_of(world, test, DeviceConfig::new(suite), (owner, Some(store)), keys)?;
     approve_first_state(world, test, &group)?;
     Ok((group, owner_keys))

@@ -21,7 +21,7 @@ from typing import Any, TextIO
 from cpb_device import group_copy, invalid
 from cpb_device.device import PAIR, Device, HostState, merge
 from cpb_device.owner import NEXT_KEY, Owner
-from cpb_device.wire import DISPLAY_NAME, GROUP_NAME, NEXT_OWNER_KEY, Wire
+from cpb_device.wire import DISPLAY_NAME, GROUP_NAME, RECOVERY_KEY, Wire
 
 HEX_FIELD = "hex"
 # The commands of a group owner, by the name the test gives it.
@@ -30,7 +30,7 @@ OWNER_COMMANDS = frozenset(
         "owner_full_group_state",
         "owner_key_update",
         "owner_closure",
-        "owner_next_owner_key_proof",
+        "owner_recovery_key_proof",
         "owner_group_copy",
     )
 )
@@ -193,7 +193,7 @@ class Server:
                 [bytes.fromhex(message) for message in request["messages"]]
             ),
             "group_copy_check": lambda device, request: {
-                "failed": group_copy.failed_check(device, raw(request, "bytes"), raw(request, "next_owner_key")),
+                "failed": group_copy.failed_check(device, raw(request, "bytes"), raw(request, "recovery_key")),
                 "lines": group_copy.lines_named(device, raw(request, "bytes")),
                 "holds_a_later_tail": group_copy.holds_a_later_tail(device, raw(request, "bytes")),
             },
@@ -222,13 +222,13 @@ class Server:
         if command == "new_owner":
             owner = Owner(request["suite"], raw(request, "seed"))
             self.owners[request["device"]] = owner
-            result = {"group": to_json(owner.group), "next_owner_key": owner.next_key.hex()}
+            result = {"group": to_json(owner.group), "recovery_key": owner.next_key.hex()}
             return {"ok": True, "result": result}
         if command == "owner_group":
             owner = self.owners[request["device"]]
-            return {"ok": True, "result": {"group": to_json(owner.group), "next_owner_key": owner.next_key.hex()}}
+            return {"ok": True, "result": {"group": to_json(owner.group), "recovery_key": owner.next_key.hex()}}
         if command == "owner_follow_update":
-            self.owners[request["device"]].follow_update(raw(request, "next_owner_key"))
+            self.owners[request["device"]].follow_update(raw(request, "recovery_key"))
             return {"ok": True, "result": {}}
         if command == "owner_next_group_state":
             owner = self.owners[request["device"]]
@@ -238,11 +238,11 @@ class Server:
             return {"ok": True, "result": {"bytes": state.hex(), "number": number}}
         if command == "group_of_keys":
             wire = Wire(request["suite"])
-            next_owner = {"cipher_suite": wire.suite_number, "owner_key": raw(request, "next_owner_key")}
+            recovery = {"cipher_suite": wire.suite_number, "owner_key": raw(request, "recovery_key")}
             group = {
                 "owner_key": raw(request, "owner_key"),
                 "epoch": request["epoch"],
-                "next_owner_key_hash": wire.ref(NEXT_OWNER_KEY, wire.write("NextOwnerKey", next_owner)),
+                "recovery_key_hash": wire.ref(RECOVERY_KEY, wire.write("RecoveryKey", recovery)),
             }
             return {"ok": True, "result": {"group": to_json(group)}}
         if command == "new_owner_key":
@@ -315,7 +315,7 @@ class Server:
             {
                 "owner_key": bytes.fromhex(group["owner_key"]),
                 "epoch": group["epoch"],
-                "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
+                "recovery_key_hash": bytes.fromhex(group["recovery_key_hash"]),
             }
         )
 
@@ -347,8 +347,8 @@ class Server:
                 signed_changes=from_changes(request.get("signed_changes", {})),
                 of_previous_epoch=request.get("of_previous_epoch", False),
             )
-        if command == "owner_next_owner_key_proof":
-            return owner.next_owner_key_proof(
+        if command == "owner_recovery_key_proof":
+            return owner.recovery_key_proof(
                 signing=request.get("signing", NEXT_KEY),
                 changes=from_changes(request.get("changes", {})),
                 signed_changes=from_changes(request.get("signed_changes", {})),
@@ -409,7 +409,7 @@ class Server:
         bound = {
             "owner_key": bytes.fromhex(group["owner_key"]),
             "epoch": group["epoch"],
-            "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
+            "recovery_key_hash": bytes.fromhex(group["recovery_key_hash"]),
         }
         changed = merge(value, from_changes(request.get("changes", {})))
         return {"bytes": device.wire.signed(type_name, changed, device.private_key, bound).hex()}

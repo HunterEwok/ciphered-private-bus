@@ -28,7 +28,7 @@ from cpb_device.wire import (
     DISPLAY_NAME,
     ENCAPSULATION_REFERENCE,
     GROUP_NAME,
-    NEXT_OWNER_KEY,
+    RECOVERY_KEY,
     RandomSource,
     Wire,
 )
@@ -769,18 +769,18 @@ class Device:
         """The Group an owner key update moves `group` to, or None if it is not a link from it
         (Section 6.5)."""
         new_owner_key = update["new_owner_key"]
-        named = self.wire.ref(NEXT_OWNER_KEY, self.wire.write("NextOwnerKey", new_owner_key))
+        named = self.wire.ref(RECOVERY_KEY, self.wire.write("RecoveryKey", new_owner_key))
         data = self.wire.write("OwnerKeyUpdate", update)
         if (
             update["group"] != group
-            or named != group["next_owner_key_hash"]
+            or named != group["recovery_key_hash"]
             or not self.wire.verifies("OwnerKeyUpdate", data, new_owner_key["owner_key"], group, by_owner=True)
         ):
             return None
         return {
             "owner_key": new_owner_key["owner_key"],
             "epoch": group["epoch"] + 1,
-            "next_owner_key_hash": update["next_owner_key_hash"],
+            "recovery_key_hash": update["recovery_key_hash"],
         }
 
     def group_reached(self, updates: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -1231,7 +1231,7 @@ class Device:
         return self.wire.ref(label, self.wire.write("SaltedName", salted_name))
 
     def take_owner_key_update(self, update: dict[str, Any]) -> bool:
-        """Takes the next owner key update the group owner gives it (Section 11.4); gives whether it did."""
+        """Takes the recovery key update the group owner gives it (Section 11.4); gives whether it did."""
         group = self.group_reached([update])
         if group is None:
             self.tell("owner_message_refused", type="OwnerKeyUpdate")

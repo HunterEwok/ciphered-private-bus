@@ -17,7 +17,7 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, hosted_group_with,
     new_device, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::manage::{next_owner_keys, owner_moved};
+use cpb_conformance::manage::{recovery_keys, owner_moved};
 use cpb_conformance::observe::{deliver_holding, milliseconds, required};
 use cpb_conformance::open_codes::{MOST_CODES, closed_codes, fill_with_issued_codes};
 use cpb_conformance::runs::{
@@ -254,7 +254,7 @@ impl FullHost {
     fn update_owner_key(&mut self, test: &str) -> Result<Step, Failure> {
         let host = self.host();
         let epoch = state_of(&mut self.world, host)?.epoch;
-        let (next, after_next) = next_owner_keys(&mut self.world, &self.group)?;
+        let (next, after_next) = recovery_keys(&mut self.world, &self.group)?;
         let call = self.world.update_owner_key(host, &next, &after_next)?;
         step_ok(&self.world, test, "api.md 8.4, format 11.4", call)?;
         owner_moved(&mut self.world, &self.group, &after_next)?;

@@ -42,7 +42,7 @@ from cpb_device.device import (
 from cpb_device.owner import CURRENT_KEY, FIRST_GROUP_STATE, FRESH_KEY, NEXT_KEY, Owner
 from cpb_device.server import Server, from_changes, serve, to_changes, to_json
 from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
-from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
+from cpb_device.wire import CODE_NUMBER, RECOVERY_KEY, Wire
 from cpb_format import rules
 from cpb_format.codec import (
     BYTE_ORDER,
@@ -418,7 +418,7 @@ class OwnerKeyMessagesTest(unittest.TestCase):
         owner = Owner(1)
         cases = (
             ({"signed_changes": {"owner_signature": FLIP}}, "signature"),
-            ({"signed_changes": {"next_owner_key_hash": FLIP}}, "signature"),
+            ({"signed_changes": {"recovery_key_hash": FLIP}}, "signature"),
             ({"changes": {"group": {"epoch": 1}}}, "group"),
             ({"revealed": CURRENT_KEY}, "hash"),
             ({"revealed": FRESH_KEY}, "hash"),
@@ -436,7 +436,7 @@ class OwnerKeyMessagesTest(unittest.TestCase):
 
     def test_updates_of_another_suite_differ_only_in_the_suite(self) -> None:
         """An update of a group of another cipher suite is right in that suite; one that reveals a
-        next owner key named for another suite has the hash its Group names and, where the lengths of
+        recovery key named for another suite has the hash its Group names and, where the lengths of
         the owner keys are equal, a signature that verifies: only the suite tells it from an honest one."""
         for suite, other, equal_lengths in ((1, 6, True), (2, 5, False), (3, 4, True)):
             foreign = Owner(suite).key_update(foreign_suite=other)
@@ -453,7 +453,7 @@ class OwnerKeyMessagesTest(unittest.TestCase):
                 continue
             named = other.to_bytes(CIPHER_SUITE_LENGTH, "big") + owner.next_key
             self.assertIn(named, data)
-            self.assertEqual(owner.wire.ref(NEXT_OWNER_KEY, named), owner.group["next_owner_key_hash"])
+            self.assertEqual(owner.wire.ref(RECOVERY_KEY, named), owner.group["recovery_key_hash"])
             self.assertTrue(owner.wire.verifies("OwnerKeyUpdate", data, owner.next_key, owner.group, by_owner=True))
 
     def test_each_group_closure_fails_one_check(self) -> None:
@@ -470,7 +470,7 @@ class OwnerKeyMessagesTest(unittest.TestCase):
             self.assertEqual([name for name, passed in checks.items() if not passed], [failing], arguments)
         self.assertTrue(all(closure_checks(owner.wire, owner.group, owner.closure()).values()))
 
-    def test_each_next_owner_key_proof_fails_one_check(self) -> None:
+    def test_each_recovery_key_proof_fails_one_check(self) -> None:
         """Section 6.9: the hash the Group names, and the signature with the key the group owner holds."""
         owner = Owner(1)
         cases = (
@@ -478,12 +478,12 @@ class OwnerKeyMessagesTest(unittest.TestCase):
             ({"signed_changes": {"group": {"epoch": 1}}}, "signature"),
             ({"signing": CURRENT_KEY}, "signature"),
             ({"signing": FRESH_KEY}, "signature"),
-            ({"changes": {"group": {"next_owner_key_hash": FLIP}}}, "hash"),
+            ({"changes": {"group": {"recovery_key_hash": FLIP}}}, "hash"),
         )
         for arguments, failing in cases:
-            checks = proof_checks(owner.wire, owner.next_key, owner.next_owner_key_proof(**arguments))
+            checks = proof_checks(owner.wire, owner.next_key, owner.recovery_key_proof(**arguments))
             self.assertEqual([name for name, passed in checks.items() if not passed], [failing], arguments)
-        self.assertTrue(all(proof_checks(owner.wire, owner.next_key, owner.next_owner_key_proof()).values()))
+        self.assertTrue(all(proof_checks(owner.wire, owner.next_key, owner.recovery_key_proof()).values()))
 
     def test_a_core_and_the_key_store_make_the_same_group(self) -> None:
         """An update with a key the group owner made before names that key, and the key store that follows
@@ -562,17 +562,17 @@ class OwnerKeyMessagesTest(unittest.TestCase):
         """The proof of a group copy is of the Group its last update reaches (Section 11.5), unless a
         test gives another one or changes the copy."""
         owner = Owner(1)
-        earlier_proof = owner.next_owner_key_proof()
+        earlier_proof = owner.recovery_key_proof()
         full = owner.full_group_state(FIRST_STATE, [(Device(1, b"host", b"host").public_key, b"host")])
         update = owner.key_update(advance=True)
         value = owner.wire.read("GroupCopy", owner.group_copy(full, [update]))
         self.assertEqual(value["owner_key_updates"], [owner.wire.read("OwnerKeyUpdate", update)])
         self.assertEqual(value["full_group_state"], owner.wire.read("FullGroupState", full))
-        self.assertEqual(value["next_owner_key_proof"]["group"], owner.group)
-        for arguments in ({"proof": earlier_proof}, {"changes": {"next_owner_key_proof": {"owner_signature": FLIP}}}):
+        self.assertEqual(value["recovery_key_proof"]["group"], owner.group)
+        for arguments in ({"proof": earlier_proof}, {"changes": {"recovery_key_proof": {"owner_signature": FLIP}}}):
             changed = owner.wire.read("GroupCopy", owner.group_copy(full, [update], **arguments))
             differing = [name for name in value if value[name] != changed[name]]
-            self.assertEqual(differing, ["next_owner_key_proof"], arguments)
+            self.assertEqual(differing, ["recovery_key_proof"], arguments)
         host = (Device(1, b"host", b"host").public_key, b"host")
         two_lines_of_one_key = owner.full_group_state(FIRST_STATE, [host, host])
         self.assertIn(two_lines_of_one_key, owner.group_copy(two_lines_of_one_key, []))
@@ -592,7 +592,7 @@ class GroupCopyTest(unittest.TestCase):
         return self.owner.full_group_state(self.group.number + NEXT_STATE_STEP, self.group.lines(self.group.devices))
 
     def failed(self, device: Device, copied: bytes, key: bytes | None = None) -> str | None:
-        """The check `copied` fails on `device` with `key`, or with the next owner key of the owner."""
+        """The check `copied` fails on `device` with `key`, or with the recovery key of the owner."""
         return group_copy.failed_check(device, copied, key or self.owner.owner_key(NEXT_KEY))
 
     def test_a_right_copy_passes_every_check(self) -> None:
@@ -608,7 +608,7 @@ class GroupCopyTest(unittest.TestCase):
                 self.assertEqual(self.member.epoch, 0)
 
     def test_a_wrong_copy_fails_the_check_of_what_is_wrong(self) -> None:
-        state, earlier_proof = self.state(), self.owner.next_owner_key_proof()
+        state, earlier_proof = self.state(), self.owner.recovery_key_proof()
         first, second = (self.owner.key_update(advance=True) for _ in range(TWO_EPOCHS))
         broken_state = {"full_group_state": {"group_state": {"owner_signature": FLIP}}}
         other_name = {"full_group_state": {"display_names": {"group_name": {"salt": FLIP}}}}
@@ -618,14 +618,14 @@ class GroupCopyTest(unittest.TestCase):
             (group_copy.OWNER_KEY_UPDATES, self.owner.group_copy(state, [second, first])),
             (group_copy.FULL_GROUP_STATE, self.owner.group_copy(state, [first, second], changes=broken_state)),
             (group_copy.FULL_GROUP_STATE, self.owner.group_copy(state, [first, second], changes=other_name)),
-            (group_copy.NEXT_OWNER_KEY_PROOF, self.owner.group_copy(state, [first, second], proof=earlier_proof)),
-            (group_copy.NEXT_OWNER_KEY_PROOF, self.owner.group_copy(state, [first])),
+            (group_copy.RECOVERY_KEY_PROOF, self.owner.group_copy(state, [first, second], proof=earlier_proof)),
+            (group_copy.RECOVERY_KEY_PROOF, self.owner.group_copy(state, [first])),
         ):
             for device in (self.member, self.new_device):
                 self.assertEqual(self.failed(device, copied), expected)
         right = self.owner.group_copy(state, [first, second])
         self.assertIsNone(self.failed(self.member, right))
-        self.assertEqual(self.failed(self.member, right, self.owner.new_key()), group_copy.NEXT_OWNER_KEY_PROOF)
+        self.assertEqual(self.failed(self.member, right, self.owner.new_key()), group_copy.RECOVERY_KEY_PROOF)
 
     def test_a_copy_that_cannot_be_read_is_malformed(self) -> None:
         copied = self.owner.group_copy(self.state(), [])
@@ -637,7 +637,7 @@ class GroupCopyTest(unittest.TestCase):
     def test_a_later_tail_inside_a_copy_is_found(self) -> None:
         state = self.state()
         updates = [self.owner.key_update(advance=True) for _ in range(TWO_EPOCHS)]
-        proof = self.owner.next_owner_key_proof()
+        proof = self.owner.recovery_key_proof()
         copied = self.owner.group_copy(state, updates, proof=proof)
         full = self.owner.wire.read("FullGroupState", state)
         group_state, names = (self.owner.wire.write(kind, full[field]) for kind, field in STATE_PARTS.items())
@@ -873,7 +873,7 @@ class NewGroupStateTest(unittest.TestCase):
                 self.check_open_both_ways(former, member)
 
     def test_an_owner_key_the_group_did_not_promise_is_refused(self) -> None:
-        """An owner key update that reveals another key than `next_owner_key_hash` names, right in
+        """An owner key update that reveals another key than `recovery_key_hash` names, right in
         every other way: neither the host nor a group member moves with it (Section 6.5)."""
         group = JoinedGroup((FIRST_NAME,))
         host, (member,) = group.host, group.members
@@ -1295,13 +1295,13 @@ def evidence_checks(wire: Wire, data: bytes) -> dict[str, bool]:
     }
 
 
-def proof_checks(wire: Wire, next_owner_key: bytes, data: bytes) -> dict[str, bool]:
-    """The checks of Section 6.9 on a next owner key proof, with the key the application gives."""
-    value = wire.read("NextOwnerKeyProof", data)
-    named = wire.write("NextOwnerKey", {"cipher_suite": wire.suite_number, "owner_key": next_owner_key})
+def proof_checks(wire: Wire, recovery_key: bytes, data: bytes) -> dict[str, bool]:
+    """The checks of Section 6.9 on a recovery key proof, with the key the application gives."""
+    value = wire.read("RecoveryKeyProof", data)
+    named = wire.write("RecoveryKey", {"cipher_suite": wire.suite_number, "owner_key": recovery_key})
     return {
-        "hash": wire.ref(NEXT_OWNER_KEY, named) == value["group"]["next_owner_key_hash"],
-        "signature": wire.verifies("NextOwnerKeyProof", data, next_owner_key, value["group"], by_owner=True),
+        "hash": wire.ref(RECOVERY_KEY, named) == value["group"]["recovery_key_hash"],
+        "signature": wire.verifies("RecoveryKeyProof", data, recovery_key, value["group"], by_owner=True),
     }
 
 
@@ -1321,12 +1321,12 @@ def key_checks(
     wire: Wire, group: dict[str, Any], data: bytes, type_name: str, value: dict[str, Any], key: dict[str, Any]
 ) -> dict[str, bool]:
     own_key = {"cipher_suite": wire.suite_number, "owner_key": key["owner_key"]}
-    suite = wire.read("NextOwnerKey", wire.write("NextOwnerKey", own_key))["cipher_suite"]
-    named = wire.ref(NEXT_OWNER_KEY, wire.write("NextOwnerKey", key))
+    suite = wire.read("RecoveryKey", wire.write("RecoveryKey", own_key))["cipher_suite"]
+    named = wire.ref(RECOVERY_KEY, wire.write("RecoveryKey", key))
     return {
         "group": value["group"] == group,
         "suite": value["cipher_suite"] == suite and key["cipher_suite"] == suite,
-        "hash": named == group["next_owner_key_hash"],
+        "hash": named == group["recovery_key_hash"],
         "signature": wire.verifies(type_name, data, key["owner_key"], value["group"], by_owner=True),
     }
 

@@ -52,7 +52,7 @@ MESSAGE_KINDS = {
     "ShortCodeConfirmation": "short_code_confirmation",
     "ShortCodeDeviceConfirmation": "short_code_device_confirmation",
     "GroupCopy": "group_copy",
-    "NextOwnerKeyProof": "next_owner_key_proof",
+    "RecoveryKeyProof": "recovery_key_proof",
     PACKET_TYPE: "packet",
 }
 

@@ -81,11 +81,11 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epoch
 
 [[property]]
 name = "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 
 [[property]]
 name = "group_is_closed_only_by_the_group_owner_or_a_stolen_next_key"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[property]]
 name = "only_the_host_bootstraps_a_new_device"
@@ -301,7 +301,7 @@ oracle = true
 
 [[property]]
 name = "host_holds_only_an_epoch_begun_on_it"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
 
 [[property]]
 name = "new_host_begins_its_epoch_only_with_the_group_owner"
@@ -554,7 +554,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data
 [[run]]
 file = "bus_traces.pyv.part"
 number = 7
-says = "group_owner_closes_the_group life cycle, step 9: \"The group owner makes group closure known, signed with the next owner key, and it ends the group (goal 10).\" the group owner closes the group and a device learns it"
+says = "group_owner_closes_the_group life cycle, step 9: \"The group owner makes group closure known, signed with the recovery key, and it ends the group (goal 10).\" the group owner closes the group and a device learns it"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[run]]
@@ -674,7 +674,7 @@ outside = "the run needs a setup packet made for a session of the receiver that 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 27
-says = "device_takes_one_more_group_state_before_group_closure life cycle, step 9: \"The group owner makes group closure known, signed with the next owner key, and it ends the group (goal 10).\" the group closure is made public; the group owner approves one more group state and a device that has not learned the group closure learns that state, then the group closure"
+says = "device_takes_one_more_group_state_before_group_closure life cycle, step 9: \"The group owner makes group closure known, signed with the recovery key, and it ends the group (goal 10).\" the group closure is made public; the group owner approves one more group state and a device that has not learned the group closure learns that state, then the group closure"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_made_public_early_ends_the_group_after_the_later_group_state"]
 
 [[run]]
@@ -692,7 +692,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 [[run]]
 file = "bus_traces.pyv.part"
 number = 30
-says = "member_becomes_the_host_after_an_owner_key_update goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key, confirms the new owner key with it and approves a group state that names it as host.\" a member becomes the host by an owner key update on it and certifies its first group state; the former host takes that state as a member, and its certificate"
+says = "member_becomes_the_host_after_an_owner_key_update goal 10: \"On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host.\" a member becomes the host by an owner key update on it and certifies its first group state; the former host takes that state as a member, and its certificate"
 tests = ["tests/conformance/tests/new_group_states.rs::a_new_host_tells_each_member_of_its_group_state_once"]
 
 [[run]]
@@ -926,26 +926,26 @@ tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_h
 [[run]]
 file = "bus_traces.pyv.part"
 number = 69
-says = "attacker_with_the_next_owner_key_begins_an_epoch Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the entire group.\" the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and a member moves to the next epoch by that record"
-tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+says = "attacker_with_the_next_owner_key_begins_an_epoch Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen recovery key gives the attacker control of the entire group.\" the recovery key of an epoch is stolen; the adversary approves the owner key update record with it, and a member moves to the next epoch by that record"
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 70
-says = "attacker_with_the_next_owner_key_closes_the_group Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the entire group.\" the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
-tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+says = "attacker_with_the_next_owner_key_closes_the_group Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen recovery key gives the attacker control of the entire group.\" the recovery key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 71
-says = "used_next_owner_key_stolen_closes_the_group_for_a_late_member Residual risk: \"A stolen next owner key that has made its owner key update, including one taken from a copy kept outside the bus, gives the attacker the group members still in the epoch before that update: it can lead them into a branch of its own or close the group for them.\" the group owner moves the group to the next epoch; the next owner key that made that owner key update is stolen after it, and the adversary closes the group with it for a device still in the epoch before"
+says = "used_next_owner_key_stolen_closes_the_group_for_a_late_member Residual risk: \"A stolen recovery key that has made its owner key update, including one taken from a copy kept outside the bus, gives the attacker the group members still in the epoch before that update: it can lead them into a branch of its own or close the group for them.\" the group owner moves the group to the next epoch; the recovery key that made that owner key update is stolen after it, and the adversary closes the group with it for a device still in the epoch before"
 tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 72
-says = "stolen_current_owner_key_gives_no_update_and_no_closure goal 10: \"That key signs only four things: once, when it is made, the confirmation that it is the next owner key of this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next epoch; and group closure, which the group owner may sign with it in advance.\" the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a group closure of that epoch, and the device takes neither: it holds that epoch and has not ended"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+says = "stolen_current_owner_key_gives_no_update_and_no_closure goal 10: \"That key signs only four things: once, when it is made, the confirmation that it is the recovery key of this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next epoch; and group closure, which the group owner may sign with it in advance.\" the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a group closure of that epoch, and the device takes neither: it holds that epoch and has not ended"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1059,7 +1059,7 @@ tests = ["tests/conformance/tests/transfer_memory.rs::an_open_transfer_outlives_
 [[run]]
 file = "bus_traces.pyv.part"
 number = 91
-says = "group_owner_creates_a_group_and_its_first_host life cycle, step 1: \"On the device that will be the first host, the group owner creates the group: makes the owner key and the next owner key, confirms the owner key with a key made for that alone, takes them away and approves the first group state with this host.\" the group owner creates a group on a device and approves on it the first group state, which names it the host; the device starts a session and certifies that state"
+says = "group_owner_creates_a_group_and_its_first_host life cycle, step 1: \"On the device that will be the first host, the group owner creates the group: makes the owner key and the recovery key, confirms the owner key with a key made for that alone, takes them away and approves the first group state with this host.\" the group owner creates a group on a device and approves on it the first group state, which names it the host; the device starts a session and certifies that state"
 tests = ["tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
 
 [[run]]
@@ -1084,7 +1084,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_li
 file = "bus_traces.pyv.part"
 number = 95
 says = "former_host_stops_acting_after_an_owner_key_update goal 10: \"The former host, once it learns of the new one, is no longer the host.\" the host takes an owner key update made elsewhere: it still holds the group state that names it the host, and is the host no more"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1138,31 +1138,31 @@ narrowed_by = "the stopped device begins no session after the restart, so no ses
 [[run]]
 file = "bus_traces.pyv.part"
 number = 104
-says = "thief_of_the_owner_key_approves_a_group_state Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the entire group.\" the owner key of an epoch is stolen and no other key; the adversary approves a group state of that epoch with it, and a member takes it"
-awaits = "no test has a thief of the owner key alone, without the next owner key, approve a group state of the epoch; the core does not yet confirm the owner key of an epoch, so after the first epoch the thief would hold the key that made the owner key update as well"
+says = "thief_of_the_owner_key_approves_a_group_state Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen recovery key gives the attacker control of the entire group.\" the owner key of an epoch is stolen and no other key; the adversary approves a group state of that epoch with it, and a member takes it"
+awaits = "no test has a thief of the owner key alone, without the recovery key, approve a group state of the epoch; the core does not yet confirm the owner key of an epoch, so after the first epoch the thief would hold the key that made the owner key update as well"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 105
-says = "owner_key_update_cures_a_stolen_owner_key Attacker and Assumptions: \"If one of them is stolen, the bus meets its goals again from the next owner key update on for the group members that have taken it.\" a member takes a group state of a thief of the owner key; the group owner updates the owner key and approves a group state of the next epoch, and the member takes that one"
+says = "owner_key_update_cures_a_stolen_owner_key Attacker and Assumptions: \"If one of them is stolen, the bus meets its goals again from the recovery key update on for the group members that have taken it.\" a member takes a group state of a thief of the owner key; the group owner updates the owner key and approves a group state of the next epoch, and the member takes that one"
 awaits = "the core does not yet confirm the owner key of an epoch: the update itself brings the new owner key, and no test has a device pass it after it took a group state of a thief"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 106
-says = "thief_of_the_confirming_key_gives_a_device_its_own_owner_key Outside the Bus: \"Protection against group states approved with a stolen owner key, or with a key that a stolen next owner key confirmed, in its own epoch, before the owner key update.\" the key that confirmed the owner key of an epoch is stolen; the adversary confirms a key of its own with it and approves a group state with that key, and a device that keeps no owner key of the epoch yet takes the group state"
+says = "thief_of_the_confirming_key_gives_a_device_its_own_owner_key Outside the Bus: \"Protection against group states approved with a stolen owner key, or with a key that a stolen recovery key confirmed, in its own epoch, before the owner key update.\" the key that confirmed the owner key of an epoch is stolen; the adversary confirms a key of its own with it and approves a group state with that key, and a device that keeps no owner key of the epoch yet takes the group state"
 awaits = "the core does not yet confirm the owner key of an epoch, so a thief has no confirmation to make: no test can give a device an owner key of the thief in the epoch it holds"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 107
-says = "owner_key_update_cures_a_stolen_confirming_key Attacker and Assumptions: \"If one of them is stolen, the bus meets its goals again from the next owner key update on for the group members that have taken it.\" a device takes a group state under an owner key that a thief confirmed; the group owner updates the owner key and approves a group state of the next epoch, and the device takes that one"
-awaits = "the core does not yet confirm the owner key of an epoch, so no test can give a device an owner key that a thief confirmed, from which the next owner key update would free it"
+says = "owner_key_update_cures_a_stolen_confirming_key Attacker and Assumptions: \"If one of them is stolen, the bus meets its goals again from the recovery key update on for the group members that have taken it.\" a device takes a group state under an owner key that a thief confirmed; the group owner updates the owner key and approves a group state of the next epoch, and the device takes that one"
+awaits = "the core does not yet confirm the owner key of an epoch, so no test can give a device an owner key that a thief confirmed, from which the recovery key update would free it"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 108
-says = "owner_key_is_confirmed_on_the_second_device_of_the_same_update goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key, confirms the new owner key with it and approves a group state that names it as host.\" the group owner updates the owner key on the host and, before it confirms the new owner key there, makes the same owner key update on another device, confirms the new owner key and approves the first group state of the epoch on that one; the former host takes that group state and is the host no more"
+says = "owner_key_is_confirmed_on_the_second_device_of_the_same_update goal 10: \"On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host.\" the group owner updates the owner key on the host and, before it confirms the new owner key there, makes the same owner key update on another device, confirms the new owner key and approves the first group state of the epoch on that one; the former host takes that group state and is the host no more"
 awaits = "the core does not yet confirm the owner key of an epoch: the owner key update names it, so no test can make one update on two devices and confirm the owner key on the second"
 
 [[run]]
@@ -1335,7 +1335,7 @@ refused_by = "once it holds the newer session of the sender, the receiver discar
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 24
-says = "no_other_group_state_takes_the_number_of_group_closure life cycle, step 9: \"The group owner makes group closure known, signed with the next owner key, and it ends the group (goal 10).\" a group state other than the group closure takes the greatest number"
+says = "no_other_group_state_takes_the_number_of_group_closure life cycle, step 9: \"The group owner makes group closure known, signed with the recovery key, and it ends the group (goal 10).\" a group state other than the group closure takes the greatest number"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 refused_by = "the host numbers every full group state it makes below 2^32 - 1, which only the group closure takes (format 6.6)"
 
@@ -1413,7 +1413,7 @@ refused_by = "a certificate of a group state the member does not hold is not tak
 file = "bus_impossible.pyv.part"
 number = 35
 says = "closure_of_an_epoch_the_device_left_is_not_taken axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" a device that moved to a later epoch takes the closure of the epoch it left"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 refused_by = "a device that moved discards the group closure of the epoch it left (format 6.6)"
 
 [[run]]
@@ -1434,7 +1434,7 @@ refused_by = "a group state or group closure of a later epoch is discarded until
 file = "bus_impossible.pyv.part"
 number = 38
 says = "no_epoch_is_entered_with_another_cipher_suite goal 1: \"Any two independent implementations of the same major specification version and the same cipher suite can exchange data over a transport they share, and the entire group uses one cipher suite.\" a device moves by a record that names another suite than the group's"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 refused_by = "a device takes no owner key update that names another suite than its group's (format 6.5)"
 
 [[run]]
@@ -1448,7 +1448,7 @@ refused_by = "a group state or group closure of a later epoch is discarded until
 file = "bus_impossible.pyv.part"
 number = 40
 says = "no_epoch_is_entered_again axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" a device moves to an epoch that is not above its own"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 refused_by = "a device takes an owner key update only when its Group is the one the device holds: an update it took again names the epoch it left (format 6.5)"
 
 [[run]]
@@ -1469,7 +1469,7 @@ refused_by = "a device that moves to the next epoch ends its session and begins 
 file = "bus_impossible.pyv.part"
 number = 43
 says = "no_setup_packet_of_an_epoch_the_device_left_is_accepted goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" a device that moved to a later epoch accepts a setup packet made for a group state of the epoch it left"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 refused_by = "a device that moved ended the session of the epoch it left and discards a setup packet made in it (format 6.5, 7.1)"
 
 [[run]]
@@ -1830,7 +1830,7 @@ refused_by = "a device that moved holds only the Group of the epoch it reached a
 file = "bus_impossible.pyv.part"
 number = 95
 says = "no_group_closure_of_the_left_epoch_is_taken axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" a member that passed into the next epoch by the owner key update record alone takes the group closure of the epoch it left, approved before it passed"
-tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 refused_by = "a device takes the group closure only in the epoch of its group: once it has moved it discards the closure of the epoch it left (format 6.6)"
 
 [[run]]
@@ -1885,7 +1885,7 @@ refused_by = "it discards a group state of its epoch with another host (CPB_CHEC
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 103
-says = "device_does_not_become_the_host_from_the_network goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key, confirms the new owner key with it and approves a group state that names it as host.\" a group member takes a group state that names it the host with no owner key update on it"
+says = "device_does_not_become_the_host_from_the_network goal 10: \"On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host.\" a group member takes a group state that names it the host with no owner key update on it"
 tests = ["tests/conformance/tests/former_hosts.rs::a_member_does_not_become_the_host_by_a_host_line"]
 refused_by = "a device takes a group state that names it as host only by an approval of the group owner on it, and discards a HostLine of one (format 7.4, 11.3)"
 
@@ -1899,14 +1899,14 @@ refused_by = "cpb_core_start_session returns CPB_STATUS_WRONG_STATE (format C.3)
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 105
-says = "host_without_a_group_state_takes_no_state_with_another_host goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key, confirms the new owner key with it and approves a group state that names it as host.\" a device on which the group owner created the group takes a group state that names another host"
+says = "host_without_a_group_state_takes_no_state_with_another_host goal 10: \"On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host.\" a device on which the group owner created the group takes a group state that names another host"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 refused_by = "it takes nothing from the network until it hosts a group state (format C.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 106
-says = "host_without_a_group_state_takes_no_state_of_another_epoch goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key, confirms the new owner key with it and approves a group state that names it as host.\" a device on which the group owner created the group takes a group state of a later epoch that names it the host"
+says = "host_without_a_group_state_takes_no_state_of_another_epoch goal 10: \"On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host.\" a device on which the group owner created the group takes a group state of a later epoch that names it the host"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 refused_by = "it takes nothing from the network until it hosts a group state (format C.3)"
 
@@ -1920,7 +1920,7 @@ refused_by = "the host takes no group copy: cpb_core_take_group_copy returns CPB
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 108
-says = "new_host_begins_no_epoch_without_an_owner_key_update goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key, confirms the new owner key with it and approves a group state that names it as host.\" a group member begins the next epoch as a new host though the group owner did not update the owner key"
+says = "new_host_begins_no_epoch_without_an_owner_key_update goal 10: \"On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host.\" a group member begins the next epoch as a new host though the group owner did not update the owner key"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "cpb_core_draft_begin and cpb_core_approve_draft return CPB_STATUS_NOT_HOST on a device that is not the host (format C.3)"
 
@@ -1928,14 +1928,14 @@ refused_by = "cpb_core_draft_begin and cpb_core_approve_draft return CPB_STATUS_
 file = "bus_impossible.pyv.part"
 number = 109
 says = "former_host_certifies_nothing_after_an_owner_key_update goal 10: \"The former host, once it learns of the new one, is no longer the host.\" the host takes an owner key update made elsewhere and still certifies the group state it holds"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "it is a group member from the owner key update on, and cpb_core_certify_group_state returns CPB_STATUS_NOT_HOST there (format 11.6, C.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 110
 says = "host_is_not_kept_by_an_update_made_elsewhere goal 10: \"The former host, once it learns of the new one, is no longer the host.\" the host takes an owner key update made elsewhere and is still the host"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 refused_by = "it is a group member from the owner key update on (format 11.6)"
 
 [[run]]
@@ -2004,7 +2004,7 @@ refused_by = "it writes the raised boot count before it announces a session unde
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 120
-says = "device_takes_no_group_state_under_a_key_not_confirmed System Components, group member: \"It trusts only the owner key it received when it entered the group and the owner keys that next owner keys confirmed after it, each next owner key named in advance by the epoch before it.\" a key is stolen that no confirmation names for the epoch, the adversary approves a group state with it, and a device takes it"
+says = "device_takes_no_group_state_under_a_key_not_confirmed System Components, group member: \"It trusts only the owner key it received when it entered the group and the owner keys that recovery keys confirmed after it, each recovery key named in advance by the epoch before it.\" a key is stolen that no confirmation names for the epoch, the adversary approves a group state with it, and a device takes it"
 awaits = "the core does not yet confirm the owner key of an epoch, so no test can bring a group state whose key has no confirmation and see the core refuse it for that"
 
 [[run]]
@@ -2127,7 +2127,7 @@ awaits = "the core does not yet confirm the owner key of an epoch: the update it
 
 [[keys_run]]
 lemma = "owner_key_update_cures_a_stolen_confirming_key"
-awaits = "the core does not yet confirm the owner key of an epoch, so no test can give a device an owner key that a thief confirmed, from which the next owner key update would free it"
+awaits = "the core does not yet confirm the owner key of an epoch, so no test can give a device an owner key that a thief confirmed, from which the recovery key update would free it"
 
 [[keys_run]]
 lemma = "group_returns_after_the_new_host_is_stolen"
@@ -2143,55 +2143,55 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host
 name = "WITHOUT_SIGNATURE_ON_OWNER_KEY_UPDATE"
 falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "an owner key update record is taken without its signature"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_EPOCH_IN_OWNER_KEY_UPDATE_SIGNATURE"
 falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the signature on a record leaves out the epoch of the group it leaves"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_CHECK_OF_GROUP_IN_OWNER_KEY_UPDATE"
 falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the group a record names is not compared"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_NEXT_OWNER_KEY_ON_OWNER_KEY_UPDATE"
 falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "a record is signed with the owner key of the group it leaves"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_UPDATE"
 falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the key that signs a record is not compared with the hash it must have"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_UPDATE"
 falsifies = "no_step_into_the_next_epoch_without_its_owner_key"
 says = "the key that signs a record is not compared with the hash it must have"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_NEXT_KEY_HASH_IN_UPDATE_SIGNATURE"
 falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the signature on a record leaves out the hash of the key after it"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_EVERY_OWNER_KEY_UPDATE_IN_ORDER"
 falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "a device passes epochs by a chain with a missing link"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_CHECK_OF_CIPHER_SUITE_IN_UPDATE"
 falsifies = "owner_key_update_keeps_the_cipher_suite"
 says = "the suite in the record is not compared"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_PROOF_OF_LINE_UNDER_ROOT"
@@ -2215,25 +2215,25 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host
 name = "WITHOUT_SIGNATURE_ON_GROUP_CLOSURE"
 falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the group closure is taken without its signature"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_EPOCH_IN_GROUP_CLOSURE_SIGNATURE"
 falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the signature on a closure leaves out the epoch and the next key hash"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_NEXT_OWNER_KEY_ON_GROUP_CLOSURE"
 falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the group closure is signed with the owner key of the group"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_CLOSURE"
 falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the key that signs a group closure is not compared with the hash"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_CHECK_OF_GROUP_IN_GROUP_CLOSURE"
@@ -2485,7 +2485,7 @@ outside = "the variant is the capture of a core after its session ended: the ses
 name = "WITHOUT_END_OF_SESSION_AT_OWNER_KEY_UPDATE"
 falsifies = "session_ended_by_an_owner_key_update_is_not_exposed_after_it"
 says = "a session begun before an owner key update is captured after it"
-outside = "the variant is the capture of a core after an owner key update ended its session: the session private key and the keys of its pipes never leave the core, so no test can capture a core and show what it would still hold; that a device begins a new session when it takes an owner key update, and that a host that took one discards a packet sealed under the keys of its session before it, is checked by tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch and tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"
+outside = "the variant is the capture of a core after an owner key update ended its session: the session private key and the keys of its pipes never leave the core, so no test can capture a core and show what it would still hold; that a device begins a new session when it takes an owner key update, and that a host that took one discards a packet sealed under the keys of its session before it, is checked by tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch and tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"
 
 [[keys_variant]]
 name = "WITHOUT_BINDER_IN_NEW_DEVICE_ANNOUNCEMENT"
@@ -2599,7 +2599,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_
 name = "WITHOUT_LEAVING_THE_EARLIER_EPOCH"
 falsifies = "nothing_is_done_in_an_epoch_already_left"
 says = "a device that moved still acts in the group it left"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_STOP_AFTER_REMOVAL"
@@ -2623,7 +2623,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 name = "WITHOUT_END_OF_EXCHANGE_IN_EARLIER_EPOCH"
 falsifies = "nothing_is_done_in_an_epoch_already_left"
 says = "a device that moved still exchanges in the group it left"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs"]
 
 [[keys_variant]]
 name = "WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANSWER"

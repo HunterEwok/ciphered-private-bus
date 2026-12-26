@@ -55,7 +55,7 @@ FIXED_SIZES = {
     "ShortCodeDeviceAnnouncement": (398, 4960, 5849, 8079, 363, None),
     "ShortCodeConfirmation": (103, 103, 103, 167, 103, None),
     "ShortCodeDeviceConfirmation": (None, None, None, None, 167, None),
-    "NextOwnerKeyProof": (172, 16315, 7262, 7278, 299, 172),
+    "RecoveryKeyProof": (172, 16315, 7262, 7278, 299, 172),
 }
 # GroupCopy is this many bytes, plus its owner key updates and its full group state,
 # in suites 0x0001 to 0x0006.

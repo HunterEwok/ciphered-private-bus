@@ -424,8 +424,8 @@ fn random_bytes_and_a_diagnostics_mode_are_taken_at_any_time() -> Result<(), Fai
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A new device creates a group: it asks for one signature, of the next owner key, keeps the Group and
-/// the next owner key proof as records, sends nothing and becomes a host without a group state; with
+/// A new device creates a group: it asks for one signature, of the recovery key, keeps the Group and
+/// the recovery key proof as records, sends nothing and becomes a host without a group state; with
 /// the first group state the group owner then approves on it, it is the host.
 ///
 /// Requirement: T-118
@@ -442,11 +442,11 @@ fn new_device_creates_a_group() -> Result<(), Failure> {
         let group = created_group(&mut world, TEST, suite)?;
         let host = group.host.device;
         let participant = Participant::Device(host);
-        let next_owner_key = world.owner_key(group.owner, 1)?;
+        let recovery_key = world.owner_key(group.owner, 1)?;
         let asked = world.keys_asked_to_sign_since(participant, mark);
-        let asked_once = asked == [(cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER, next_owner_key.as_slice())];
+        let asked_once = asked == [(cpb_signing_key::CPB_SIGNING_KEY_RECOVERY, recovery_key.as_slice())];
         let sent = sent_kinds(&world, host, mark);
-        let kept = [cpb_record_kind::CPB_RECORD_GROUP, cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF]
+        let kept = [cpb_record_kind::CPB_RECORD_GROUP, cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF]
             .map(|kind| holds_record(&world, host, kind));
         check(
             &world,
@@ -454,11 +454,11 @@ fn new_device_creates_a_group() -> Result<(), Failure> {
                 TEST,
                 &["T-118"],
                 "format C.3, 6.9, 11.2; api.md 8.2",
-                "cpb_core_create_group on a new device asks for one signature, of the next owner key; the device keeps \
-                 CPB_RECORD_GROUP and CPB_RECORD_NEXT_OWNER_KEY_PROOF and sends nothing",
+                "cpb_core_create_group on a new device asks for one signature, of the recovery key; the device keeps \
+                 CPB_RECORD_GROUP and CPB_RECORD_RECOVERY_KEY_PROOF and sends nothing",
             ),
             &format!(
-                "signature requests {}, one of the next owner key: {asked_once}; records kept: {kept:?}; sent {sent:?}",
+                "signature requests {}, one of the recovery key: {asked_once}; records kept: {kept:?}; sent {sent:?}",
                 asked.len()
             ),
             asked_once && kept.into_iter().all(|kept| kept) && sent.is_empty(),

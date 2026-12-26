@@ -3,7 +3,7 @@
 
 //! The group owner (goals, System Components), who holds the owner keys outside every device as bytes
 //! (api.md 8.1). The keys of a group stand in a row: the key at position n is the owner key of epoch
-//! n and, before that epoch, its next owner key. The library makes each of them and signs with them,
+//! n and, before that epoch, its recovery key. The library makes each of them and signs with them,
 //! with the two functions that take no core.
 
 use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_signing_key, cpb_status, cpb_suite_lengths};
@@ -136,7 +136,7 @@ pub(crate) fn group_state_to_sign(request: &SignatureRequest) -> Option<GroupSta
     let suite_and_group = owner_key.checked_add(hash)?.checked_add(TWO_BYTES)?.checked_add(TWO_BYTES)?;
     let number_at = suite_and_group.checked_mul(2)?.checked_add(MESSAGE_HEADER_LENGTH)?;
     let number = request.signed_content.get(number_at..number_at.checked_add(size_of::<u32>())?)?;
-    // The epoch is followed by the hash of the next owner key alone (format 5).
+    // The epoch is followed by the hash of the recovery key alone (format 5).
     let epoch_at = number_at.checked_sub(hash)?.checked_sub(TWO_BYTES)?;
     let epoch = request.signed_content.get(epoch_at..epoch_at.checked_add(TWO_BYTES)?)?;
     Some(GroupStateOrder {

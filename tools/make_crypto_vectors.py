@@ -90,7 +90,7 @@ REF_HASH_LABELS = (
     "CPB group name",
     "CPB group state",
     "CPB group state certificate",
-    "CPB next owner key",
+    "CPB recovery key",
     "CPB encapsulation reference",
 )
 EXPAND_LABELS = ("packet key", "packet iv", "key pointer")
@@ -244,13 +244,13 @@ class SuiteVectors:
         self.context = codec.Context(suite.number)
         self.lengths = suite.lengths
         self.owner_private, self.owner_public = self.signature_key_pair(suite.owner_signature, "owner key, epoch 3")
-        next_owner = self.signature_key_pair(suite.owner_signature, "owner key, epoch 4")
-        self.next_owner_private, self.next_owner_public = next_owner
-        next_owner_key = self.write("NextOwnerKey", {"cipher_suite": suite.number, "owner_key": self.next_owner_public})
+        recovery = self.signature_key_pair(suite.owner_signature, "owner key, epoch 4")
+        self.recovery_private, self.recovery_public = recovery
+        recovery_key = self.write("RecoveryKey", {"cipher_suite": suite.number, "owner_key": self.recovery_public})
         self.group = {
             "owner_key": self.owner_public,
             "epoch": GROUP_EPOCH,
-            "next_owner_key_hash": suite.ref_hash(b"CPB next owner key", next_owner_key),
+            "recovery_key_hash": suite.ref_hash(b"CPB recovery key", recovery_key),
         }
         self.devices = {name: self.device(name) for name in ("A", "B")}
 
@@ -784,35 +784,35 @@ class SuiteVectors:
                         "result": result,
                     }
                 )
-        return cases + self.next_owner_signatures()
+        return cases + self.recovery_signatures()
 
-    def next_owner_signatures(self) -> list[dict[str, Any]]:
-        """The signature of a NextOwnerKeyProof (format.md, Section 6.9): the same key also signs an
+    def recovery_signatures(self) -> list[dict[str, Any]]:
+        """The signature of a RecoveryKeyProof (format.md, Section 6.9): the same key also signs an
         owner key update and a group closure, and the kind in the signed bytes keeps the three apart."""
         scheme = self.suite.owner_signature
         fields = {"cipher_suite": self.suite.number, "group": self.group, "owner_signature": bytes(self.lengths["Nso"])}
-        proof = self.write("NextOwnerKeyProof", fields)
+        proof = self.write("RecoveryKeyProof", fields)
         to_be_signed = proof[: len(proof) - self.lengths["Nso"]]
         signature = scheme.sign(
-            self.next_owner_private, self.signature_content(to_be_signed, self.suite.number, self.group)
+            self.recovery_private, self.signature_content(to_be_signed, self.suite.number, self.group)
         )
         kinds = self.schema.enum_values(codec.MESSAGE_KIND_TYPE)
         cases = []
         for kind, description, result in (
-            ("next_owner_key_proof", "a next owner key proof as made", VALID),
-            ("owner_key_update", "a next owner key proof read as an owner key update", INVALID),
-            ("group_closure", "a next owner key proof read as a group closure", INVALID),
+            ("recovery_key_proof", "a recovery key proof as made", VALID),
+            ("owner_key_update", "a recovery key proof read as an owner key update", INVALID),
+            ("group_closure", "a recovery key proof read as a group closure", INVALID),
         ):
             of_kind = to_be_signed[: codec.KIND_OFFSET] + bytes([kinds[kind]]) + to_be_signed[codec.KIND_OFFSET + 1 :]
             content = self.signature_content(of_kind, self.suite.number, self.group)
-            if scheme.verify(self.next_owner_public, content, signature) != (result == VALID):
+            if scheme.verify(self.recovery_public, content, signature) != (result == VALID):
                 raise AssertionError(f"{self.label('next owner')}: {description} does not verify as {result}")
             cases.append(
                 {
                     "section": "6.9",
-                    "signer": "next_owner",
+                    "signer": "recovery",
                     "description": description,
-                    "public_key": self.next_owner_public.hex(),
+                    "public_key": self.recovery_public.hex(),
                     "signature_content": content.hex(),
                     "signature": signature.hex(),
                     "result": result,

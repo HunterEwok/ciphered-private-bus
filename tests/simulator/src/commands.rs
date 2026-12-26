@@ -519,7 +519,7 @@ impl World {
     }
 
     /// `cpb_core_create_group`: a new device takes the cipher suite, the owner key of epoch 0 and the
-    /// next owner key.
+    /// recovery key.
     ///
     /// # Errors
     ///
@@ -529,7 +529,7 @@ impl World {
         position: usize,
         suite: cpb_cipher_suite,
         owner_key: &[u8],
-        next_owner_key: &[u8],
+        recovery_key: &[u8],
     ) -> Result<Call, String> {
         self.core_command(position, "cpb_core_create_group", |core| {
             // SAFETY: the core is live; the keys are valid for the call.
@@ -539,15 +539,15 @@ impl World {
                     suite,
                     owner_key.as_ptr(),
                     owner_key.len(),
-                    next_owner_key.as_ptr(),
-                    next_owner_key.len(),
+                    recovery_key.as_ptr(),
+                    recovery_key.len(),
                 )
             }
         })
     }
 
     /// `cpb_core_take_group_copy`: gives a group copy in parts of `part_size` bytes, each with the
-    /// public next owner key; the call of the last part given.
+    /// public recovery key; the call of the last part given.
     ///
     /// # Errors
     ///
@@ -557,7 +557,7 @@ impl World {
         position: usize,
         copy: &[u8],
         part_size: usize,
-        next_owner_key: &[u8],
+        recovery_key: &[u8],
     ) -> Result<Call, String> {
         let now = self.now;
         let whole = u64::try_from(copy.len()).unwrap_or(u64::MAX);
@@ -576,8 +576,8 @@ impl World {
                         place,
                         part.as_ptr(),
                         part.len(),
-                        next_owner_key.as_ptr(),
-                        next_owner_key.len(),
+                        recovery_key.as_ptr(),
+                        recovery_key.len(),
                     )
                 }
             })?;
@@ -786,7 +786,7 @@ impl World {
         })
     }
 
-    /// `cpb_core_update_owner_key`, with the public next owner key and the public key after it.
+    /// `cpb_core_update_owner_key`, with the public recovery key and the public key after it.
     ///
     /// # Errors
     ///
@@ -794,8 +794,8 @@ impl World {
     pub fn update_owner_key(
         &mut self,
         position: usize,
-        next_owner_key: &[u8],
-        new_next_owner_key: &[u8],
+        recovery_key: &[u8],
+        new_recovery_key: &[u8],
     ) -> Result<Call, String> {
         let now = self.now;
         self.core_command(position, "cpb_core_update_owner_key", |core| {
@@ -804,25 +804,25 @@ impl World {
                 cpb_sys::cpb_core_update_owner_key(
                     core,
                     now,
-                    next_owner_key.as_ptr(),
-                    next_owner_key.len(),
-                    new_next_owner_key.as_ptr(),
-                    new_next_owner_key.len(),
+                    recovery_key.as_ptr(),
+                    recovery_key.len(),
+                    new_recovery_key.as_ptr(),
+                    new_recovery_key.len(),
                 )
             }
         })
     }
 
-    /// `cpb_core_sign_group_closure`, with the public next owner key. The finished message is the
+    /// `cpb_core_sign_group_closure`, with the public recovery key. The finished message is the
     /// last of `given_to_application`.
     ///
     /// # Errors
     ///
     /// As `core_command`.
-    pub fn sign_group_closure(&mut self, position: usize, next_owner_key: &[u8]) -> Result<Call, String> {
+    pub fn sign_group_closure(&mut self, position: usize, recovery_key: &[u8]) -> Result<Call, String> {
         self.core_command(position, "cpb_core_sign_group_closure", |core| {
             // SAFETY: the core is live; the key is valid for the call.
-            unsafe { cpb_sys::cpb_core_sign_group_closure(core, next_owner_key.as_ptr(), next_owner_key.len()) }
+            unsafe { cpb_sys::cpb_core_sign_group_closure(core, recovery_key.as_ptr(), recovery_key.len()) }
         })
     }
 }

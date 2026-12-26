@@ -6,7 +6,7 @@
 A sample is well formed: the reader of this package takes it without a discard. Its bytes come
 from SHAKE256 of a label, so that the vectors are the same on every run and on every machine. Given
 a Signer, every signature in a sample verifies, and the fields that name its key hold that key: the
-owner key in each Group, the next owner key in each NextOwnerKey with its hash in the Group, the hash
+owner key in each Group, the recovery key in each RecoveryKey with its hash in the Group, the hash
 of the owner key after that one in each owner key update, and the key of one device in every key
 field and line; the other hashes do not match what they name.
 """
@@ -53,14 +53,14 @@ ANNOUNCEMENT_TYPE = "SessionAnnouncement"
 
 
 # Who signs each signed structure (Sections 3.4, 6.5, 6.6, 6.9 and Appendix A.1): the group owner, the
-# next owner key, or a device; a host signs with its device key. After an owner key update the next
-# owner key is the owner key, and the key after it is the next owner key.
+# recovery key, or a device; a host signs with its device key. After an owner key update the next
+# owner key is the owner key, and the key after it is the recovery key.
 OWNER = "owner"
-NEXT_OWNER = "next_owner"
-OWNER_AFTER_NEXT = "owner_after_next"
+RECOVERY = "recovery"
+RECOVERY_AFTER_UPDATE = "recovery_after_update"
 DEVICE = "device"
-SIGNED_BY_NEXT_OWNER = frozenset({"OwnerKeyUpdate", "GroupClosure", "NextOwnerKeyProof"})
-FOLLOWING_OWNER_ROLE = {OWNER: NEXT_OWNER, NEXT_OWNER: OWNER_AFTER_NEXT}
+SIGNED_BY_RECOVERY = frozenset({"OwnerKeyUpdate", "GroupClosure", "RecoveryKeyProof"})
+FOLLOWING_OWNER_ROLE = {OWNER: RECOVERY, RECOVERY: RECOVERY_AFTER_UPDATE}
 # The two announcements that sign NewDeviceContentUnnamed, and the code kind they name (Sections 8.2
 # and 8.6); a new device announcement here answers a code the new device issued.
 UNNAMED_CONTENT = "NewDeviceContentUnnamed"
@@ -71,7 +71,7 @@ UNNAMED_CODE_KINDS = {
 }
 SIGNATURE_CONTENT = "SignatureContent"
 GROUP_TYPE = "Group"
-NEXT_OWNER_KEY_TYPE = "NextOwnerKey"
+RECOVERY_KEY_TYPE = "RecoveryKey"
 LINE_TYPE = "GroupStateLine"
 # Fields that hold the whole public key, or the key reference, of the device that signs.
 DEVICE_KEY_FIELDS = frozenset({"device_key", "member_key"})
@@ -81,13 +81,13 @@ HOST_AND_OWN_LINE_FIELDS = frozenset({HOST_LINE_FIELD, "own_line"})
 DEVICE_REFERENCE_FIELDS = frozenset({"device"})
 # A structure that carries owner key updates beside a group state: that group state, and its
 # certificate where it stands there too, are of the Group the last update reaches (Sections 7.4, 9.7).
-# In a group copy the group state stands inside the full group state, and the next owner key proof is of
+# In a group copy the group state stands inside the full group state, and the recovery key proof is of
 # the Group the last update reaches (Section 11.5).
 LINKS_FIELD = "owner_key_updates"
 LINKED_STATE_FIELD = "group_state"
 FULL_STATE_FIELD = "full_group_state"
-PROOF_FIELD = "next_owner_key_proof"
-PROOF_TYPE = "NextOwnerKeyProof"
+PROOF_FIELD = "recovery_key_proof"
+PROOF_TYPE = "RecoveryKeyProof"
 UPDATE_TYPE = "OwnerKeyUpdate"
 FIELDS_OF_THE_GROUP_REACHED = {
     LINKED_STATE_FIELD: "GroupState",
@@ -95,7 +95,7 @@ FIELDS_OF_THE_GROUP_REACHED = {
     PROOF_FIELD: PROOF_TYPE,
 }
 KEY_REFERENCE_LABEL = b"CPB key reference"
-NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
+RECOVERY_KEY_LABEL = b"CPB recovery key"
 
 
 class Signer(Protocol):
@@ -243,24 +243,24 @@ class SampleMaker:
         """Puts the signer's keys, and the references to them, in the fields that name them."""
         if type_name == GROUP_TYPE:
             value["owner_key"] = signer.public_key(OWNER)
-            value["next_owner_key_hash"] = signer.ref_hash(NEXT_OWNER_KEY_LABEL, self.next_owner_key())
-        if type_name == NEXT_OWNER_KEY_TYPE:
-            value["owner_key"] = signer.public_key(NEXT_OWNER)
+            value["recovery_key_hash"] = signer.ref_hash(RECOVERY_KEY_LABEL, self.recovery_key())
+        if type_name == RECOVERY_KEY_TYPE:
+            value["owner_key"] = signer.public_key(RECOVERY)
         if type_name == UPDATE_TYPE:
-            following = self.next_owner_key(OWNER_AFTER_NEXT)
-            value["next_owner_key_hash"] = signer.ref_hash(NEXT_OWNER_KEY_LABEL, following)
+            following = self.recovery_key(RECOVERY_AFTER_UPDATE)
+            value["recovery_key_hash"] = signer.ref_hash(RECOVERY_KEY_LABEL, following)
         device = signer.public_key(DEVICE)
         for name in DEVICE_KEY_FIELDS & value.keys():
             value[name] = device
         for name in DEVICE_REFERENCE_FIELDS & value.keys():
             value[name] = signer.ref_hash(KEY_REFERENCE_LABEL, device)
 
-    def next_owner_key(self, role: str = NEXT_OWNER) -> bytes:
-        """The NextOwnerKey of the key of `role`, whose hash names it in a Group (Section 5)."""
+    def recovery_key(self, role: str = RECOVERY) -> bytes:
+        """The RecoveryKey of the key of `role`, whose hash names it in a Group (Section 5)."""
         value = {"cipher_suite": self.schema.enum_names(codec.CIPHER_SUITE_TYPE)[self.suite], "owner_key": b""}
         if self.signer is not None:
             value["owner_key"] = self.signer.public_key(role)
-        return codec.write(NEXT_OWNER_KEY_TYPE, value, self.context(), self.schema)
+        return codec.write(RECOVERY_KEY_TYPE, value, self.context(), self.schema)
 
     def sign(self, type_name: str, value: dict[str, Any], signer: Signer) -> None:
         """Replaces the signature of a signed structure with a signature that verifies (Section 3.4)."""
@@ -269,7 +269,7 @@ class SampleMaker:
         last = self.schema.types[type_name]["fields"][-1]["name"]
         role = signer_of(type_name, last)
         # In the Group an owner key update reaches, each owner role is held by the key after it.
-        if role != DEVICE and value.get(GROUP_TYPE.lower(), {}).get("owner_key") == signer.public_key(NEXT_OWNER):
+        if role != DEVICE and value.get(GROUP_TYPE.lower(), {}).get("owner_key") == signer.public_key(RECOVERY):
             role = FOLLOWING_OWNER_ROLE[role]
         value[last] = signer.sign(role, self.signature_content(type_name, value))
 
@@ -333,7 +333,7 @@ def is_signed(schema: Schema, type_name: str) -> bool:
 def signer_of(type_name: str, signature_field: str) -> str:
     """Which key signs a structure, by its type and the name of its signature field."""
     if signature_field == "owner_signature":
-        return NEXT_OWNER if type_name in SIGNED_BY_NEXT_OWNER else OWNER
+        return RECOVERY if type_name in SIGNED_BY_RECOVERY else OWNER
     return DEVICE
 
 
@@ -350,5 +350,5 @@ def group_reached(link: dict[str, Any]) -> dict[str, Any]:
     return {
         "owner_key": link["new_owner_key"]["owner_key"],
         "epoch": link["group"]["epoch"] + 1,
-        "next_owner_key_hash": link["next_owner_key_hash"],
+        "recovery_key_hash": link["recovery_key_hash"],
     }

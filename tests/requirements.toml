@@ -165,7 +165,7 @@ document = "format"
 section = "7.3"
 phrase = "A device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies with its own device key and whose `boot_count` is above its own MUST raise its boot count in nonvolatile memory to that value and announce a session with it."
 party = "core"
-tests = ["tests/conformance/tests/announcements.rs::a_device_that_raised_its_boot_count_announces_no_other_session", "tests/conformance/tests/announcements.rs::a_raised_boot_count_is_written_before_it_is_announced", "tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+tests = ["tests/conformance/tests/announcements.rs::a_device_that_raised_its_boot_count_announces_no_other_session", "tests/conformance/tests/announcements.rs::a_raised_boot_count_is_written_before_it_is_announced", "tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it"]
 
 [[keyword]]
 id = "F-019"
@@ -827,7 +827,7 @@ tests = ["tests/conformance/tests/captured_epochs.rs::a_number_names_a_group_sta
 id = "R-047"
 section = "9.5"
 phrase = "`transfer_number` is at least 1 and greater than every transfer number the sender used before in the same session and group state; the receiver does not accept a transfer at or below its threshold for that sender ([GOALS], goal 4), and takes a setup packet at most once for each `transfer_number` of the sender."
-tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+tests = ["tests/conformance/tests/captured_revocations.rs::a_dropped_revocation_lets_no_packet_be_taken_again", "tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[receiver_check]]
 id = "R-048"
@@ -839,7 +839,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data
 id = "R-049"
 section = "9.5"
 phrase = "A receiver takes a data packet only after the setup packet of its transfer, at most once for each `packet_number`, only if `packet_number` is not above `max_transfer_length` of that setup packet or the receiver's own limit for the transfer, and not if it is at or below the threshold the receiver keeps for that transfer ([GOALS], goals 4 and 7)."
-tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
+tests = ["tests/conformance/tests/captured_revocations.rs::a_dropped_revocation_lets_no_packet_be_taken_again", "tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
 
 [[receiver_check]]
 id = "R-050"
@@ -875,7 +875,7 @@ tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed
 id = "R-055"
 section = "9.7"
 phrase = "It takes `group_state_certificate` as Section 6.7 says; one it does not take is neither an error nor a second acceptance."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number", "tests/conformance/tests/former_hosts.rs::a_member_takes_no_certificate_of_the_new_host_from_the_former_one"]
 
 [[receiver_check]]
 id = "R-056"
@@ -911,7 +911,7 @@ tests = ["tests/conformance/tests/packets.rs::a_line_packet_waits_for_the_line_o
 id = "R-061"
 section = "9.13"
 phrase = "A receiver takes a setup or data packet only if its `group_state_number` is that of the group state it holds (Section 9.5), only once it holds the sender's line in that group state, and only if the sender is the host or that line's `permissions` contain the receiver's line index ([GLOSSARY], Permission)."
-tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
+tests = ["tests/conformance/tests/captured_model.rs::a_host_takes_a_setup_packet_that_overtakes_the_line_packet", "tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
 
 [[receiver_check]]
 id = "R-062"
@@ -1170,7 +1170,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-014"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
+tests = ["tests/conformance/tests/announcements.rs::a_device_treats_both_announcements_of_a_copy_under_its_boot_count_alike", "tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-015"
@@ -1200,7 +1200,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-019"
 state = "Host"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
+tests = ["tests/conformance/tests/announcements.rs::a_device_treats_both_announcements_of_a_copy_under_its_boot_count_alike", "tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
 
 [[transition]]
 id = "T-020"

@@ -911,7 +911,8 @@ class Device:
             return
         named = (certificate["group"]["epoch"], certificate["group_state_number"])
         if named == self.state_order:
-            self.take_certificate(certificate)
+            if self.is_held_host(pipe.peer.device):
+                self.take_certificate(certificate)
         elif self.state_order is not None and named > self.state_order:
             self.state_request(pipe)
 
@@ -955,7 +956,7 @@ class Device:
         content = {"packet_kind": "state_request", "group_state_number": number}
         self.seal_content(pipe, self.wire.write("StateRequestPacketContent", content))
 
-    def take_group_state_update(self, _pipe: Pipe, value: dict[str, Any]) -> None:
+    def take_group_state_update(self, pipe: Pipe, value: dict[str, Any]) -> None:
         state = value["group_state"]
         self.tell("group_state_update_came", names_number=value["group_state_number"])
         if self.state_order is not None and order_of(state) < self.state_order:
@@ -978,7 +979,8 @@ class Device:
             self.group_name, self.own_name = value["group_name"], named["name"]
         if later and named:
             self.show_group_state(new_epoch=moved)
-        if not moved:
+        if not moved and self.is_held_host(pipe.peer.device):
+            # A certificate comes from a session of the host it names alone (Section 9.6).
             self.take_certificate(value["group_state_certificate"])
 
     # As a new device (Sections 8.1 to 8.4 and 9.9).

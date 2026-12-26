@@ -14,7 +14,8 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, bootstrap_captured, bytes_of, join, owner_held_group, supported_suites,
+    Captured, CapturedDevice, Content, bootstrap_captured, bytes_of, captured_host_with_members, holds_pipe_with, join,
+    join_captured_host, owner_held_group, sealed, supported_suites,
 };
 use cpb_conformance::catalog::{
     remove_member, rename_group, restart, short_code_digits, short_code_suites, update_owner_key,
@@ -27,11 +28,12 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{
-    Change, FormerHost, approve, approve_draft, last_group_copy, move_host, move_host_with_copy, recovery_keys,
+    Change, FormerHost, approve, approve_draft, last_group_copy, move_host, move_host_to_captured_in_flight,
+    move_host_with_copy, recovery_keys,
 };
 use cpb_conformance::observe::{
-    announced_epoch, asked_to_write, confirm_first, confirm_the_others, deliver_holding, group_states_taken,
-    holds_record, required, sent_kinds, sent_to, session_announcement,
+    announced_epoch, asked_to_write, confirm_first, confirm_the_others, deliver_holding, epoch_of_group_state,
+    group_states_taken, holds_record, required, sent_kinds, sent_to, session_announcement,
 };
 use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, stays_stopped};
@@ -1035,6 +1037,109 @@ fn a_member_does_not_become_the_host_by_a_host_line() -> Result<(), Failure> {
             && taken.role == cpb_role::CPB_ROLE_MEMBER;
         if record(&world, claim, &observed, is_member)? == Outcome::Failed {
             failed.push(format!("R-032 {suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Whether the group member `member` is ready, with what it shows of its group state for a result line.
+fn readiness(world: &mut World, member: &Member, mark: usize) -> Result<(bool, String), Failure> {
+    let state = state_of(world, member.device)?;
+    let participant = Participant::Device(member.device);
+    let became_ready = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_READY);
+    let shown = format!(
+        "role {:?}, ready {}, epoch {}, epoch of the group state {:?}, group state {}, host number {}; events: {}",
+        state.role,
+        state.ready,
+        state.epoch,
+        epoch_of_group_state(world, member.device),
+        state.group_state_number,
+        state.host_number,
+        event_kinds(world, participant, mark)
+    );
+    Ok((state.ready || became_ready, shown))
+}
+
+/// The group owner moves the group to another host in a new epoch, and a group member takes the owner key
+/// update alone: it still holds the group state that names the former host, and makes a pipe with a session
+/// of that device in the new epoch. The attacker who holds the former host passes on in that pipe a group
+/// state update packet with the group state of the new epoch, the line of the new host and the certificate the
+/// new host signed. The group member takes no group state certificate from it, for the session is none of the
+/// host the certificate names: it is not ready. It is ready once the new host itself sends its certificate to
+/// its session (format 9.6, 9.7, 11.6).
+///
+/// Requirement: R-055
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_takes_no_certificate_of_the_new_host_from_the_former_one() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/former_hosts.rs::a_member_takes_no_certificate_of_the_new_host_from_the_former_one";
+    const SECTION: &str = "format 9.6, 9.7, 11.6";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, former) = captured_host_with_members(&mut world, TEST, &captured, suite, ONE_MEMBER)?;
+        let new_host = join_captured_host(&mut world, TEST, &captured, &mut group, &former, "new host")?;
+        let member = member_at(&group, 0)?;
+        let before = state_of(&mut world, member.device)?;
+        move_host_to_captured_in_flight(&mut world, &mut group, &new_host, FormerHost::Stays)?;
+        // The new host is out of reach: what it sent the group members is lost.
+        let _ = world.take_in_flight();
+        world.isolated.push(Participant::Captured(new_host.position));
+        let update = captured.updates_kept_by(&mut world, &new_host)?.pop().ok_or("the new host keeps no update")?;
+        captured.set(&mut world, &former, "send_certificates", Value::Bool(false))?;
+        captured.command(&mut world, &former, "pass_epoch", [("update", json::hex(&update))])?;
+        let _ = world.inject(Participant::Device(member.device), &former.address, update)?;
+        settle_network(&mut world, TEST)?;
+        let paired = holds_pipe_with(&mut world, &captured, &former, &member.reference)?;
+        let held = state_of(&mut world, member.device)?;
+        let next_epoch = before.epoch.saturating_add(1);
+        step(
+            &world,
+            TEST,
+            "format 6.5, 7.2, 7.5",
+            "a group member that took the owner key update alone is in the next epoch with the group state it held, not \
+             ready, and makes a pipe with the host that group state names",
+            &format!(
+                "epoch {} then {}, group state {} then {}, ready {}; pipe {paired}",
+                before.epoch, held.epoch, before.group_state_number, held.group_state_number, held.ready
+            ),
+            paired && held.epoch == next_epoch && held.group_state_number == before.group_state_number && !held.ready,
+        )?;
+
+        let changes = json::object([
+            ("group_state_number", Value::Number(i128::from(held.group_state_number))),
+            ("owner_key_updates", Value::Array(Vec::new())),
+        ]);
+        let content = Content::honest("GroupStateUpdatePacketContent", changes).made_by(&new_host);
+        let packet = sealed(&mut world, &captured, &former, &member.reference, content)?;
+        let mark = world.mark();
+        let _ = world.inject(Participant::Device(member.device), &former.address, packet)?;
+        settle_network(&mut world, TEST)?;
+        let (ready, observed) = readiness(&mut world, &member, mark)?;
+        let expected = "a group member takes no group state certificate from a group state update packet that a session \
+                        of the former host passes on, though the certificate is that of the new host: it is not ready \
+                        and reports no CPB_EVENT_READY";
+        let claim = required(TEST, &["R-055"], SECTION, expected);
+        if record(&world, claim, &observed, !ready)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: from the former host: {observed}"));
+        }
+
+        world.isolated = vec![Participant::Captured(former.position)];
+        let mark = world.mark();
+        begin_session(&mut world, TEST, member.device)?;
+        let (ready, observed) = readiness(&mut world, &member, mark)?;
+        let after = state_of(&mut world, member.device)?;
+        let expected = "once the new host is in reach, a group member that begins a session holds the first group state \
+                        of the new epoch and takes the certificate the new host sends to that session: it is ready";
+        let is_brought = ready
+            && after.role == cpb_role::CPB_ROLE_MEMBER
+            && after.epoch == next_epoch
+            && after.group_state_number == CPB_FIRST_GROUP_STATE_NUMBER
+            && epoch_of_group_state(&world, member.device) == Some(next_epoch);
+        if record(&world, required(TEST, &[], SECTION, expected), &observed, is_brought)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: from the new host: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

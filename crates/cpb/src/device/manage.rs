@@ -362,6 +362,17 @@ impl Core<'_> {
         self.manager_now(section)
     }
 
+    /// Who manages the group on this device, for a call of the group owner that begins a change of the
+    /// group. None is begun while another change of the group held is being written: it would be made
+    /// from what that change is about to replace.
+    pub(super) fn manager_of_change(&mut self, section: &'static core::ffi::CStr) -> Result<Manager, Failure> {
+        let manager = self.manager(section)?;
+        if self.writes_group_change() {
+            return Err(Failure::new(Status::WrongState, section, here!()));
+        }
+        Ok(manager)
+    }
+
     /// Who manages the group on this device, as the records taken so far say.
     pub(super) fn manager_now(&self, section: &'static core::ffi::CStr) -> Result<Manager, Failure> {
         self.check_going(section)?;
@@ -483,7 +494,7 @@ impl Core<'_> {
     /// owner key of the group state from which the draft is made; `CPB_STATUS_WRONG_STATE` without a draft that has a line of this device, a session lifetime and
     /// the display name of the group, while something approved is not taken yet, and on a host that lacks
     /// the recovery key proof of its Group, without which there is no group copy, or whose group is
-    /// closed; `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
+    /// closed, and while another change of the group held is being written; `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
     /// [`Self::draft_begin`]; `CPB_STATUS_NEEDS_ENTROPY` without a random seed for the salts of new names;
     /// `CPB_STATUS_NUMBER_EXHAUSTED` once the epoch has no group state number left.
     pub fn approve_draft(&mut self, now: u64, owner_key: &[u8]) -> Result<(), Status> {
@@ -493,6 +504,7 @@ impl Core<'_> {
     }
 
     fn begin_approval(&mut self, owner_key: &[u8]) -> Result<(), Failure> {
+        self.manager_of_change(SECTION_MANAGEMENT)?;
         self.check_draft_complete()?;
         if self.management.proof.is_none() || self.lends_approved() {
             return Err(Failure::new(Status::WrongState, SECTION_MANAGEMENT, here!()));
@@ -543,9 +555,9 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key that is not Nko bytes, and with `CPB_CHECK_RECOVERY_KEY`
     /// for one that the Group does not name; `CPB_STATUS_WRONG_STATE` on a device that created the group
-    /// before its first group state, while something approved is not taken yet, and after the group closure;
-    /// `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
-    /// [`Self::draft_begin`]; `CPB_STATUS_NUMBER_EXHAUSTED` in the last epoch; `CPB_STATUS_CAPACITY` if
+    /// before its first group state, while something approved is not taken yet, while another change of the
+    /// group held is being written, and after the group closure; `CPB_STATUS_NOT_HOST` and
+    /// `CPB_STATUS_STOPPED` as [`Self::draft_begin`]; `CPB_STATUS_NUMBER_EXHAUSTED` in the last epoch; `CPB_STATUS_CAPACITY` if
     /// the core no longer keeps an owner key update since its last group state, so that no group copy could
     /// lead from it.
     pub fn update_owner_key(&mut self, now: u64, next: &[u8], new_next: &[u8]) -> Result<(), Status> {
@@ -556,7 +568,7 @@ impl Core<'_> {
 
     fn begin_update(&mut self, next: &[u8], new_next: &[u8]) -> Result<(), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_OWNER_KEY_UPDATE, location);
-        let suite = self.manager(SECTION_OWNER_KEY_UPDATE)?.suite();
+        let suite = self.manager_of_change(SECTION_OWNER_KEY_UPDATE)?.suite();
         let full_length = self.group_records.full_group_state;
         if self.management.has_change() || full_length.is_none() || self.lends_approved() {
             return Err(refuse(Status::WrongState, here!()));
@@ -611,14 +623,15 @@ impl Core<'_> {
     /// # Errors
     ///
     /// As [`Self::update_owner_key`] for the key and the role; `CPB_STATUS_WRONG_STATE` while something
-    /// approved is not taken yet or another group closure is being made.
+    /// approved is not taken yet, another group closure is being made, or another change of the group held
+    /// is being written.
     pub fn sign_group_closure(&mut self, next: &[u8]) -> Result<(), Status> {
         let result = self.begin_closure(next);
         self.finish_management(result)
     }
 
     fn begin_closure(&mut self, next: &[u8]) -> Result<(), Failure> {
-        let suite = self.manager(SECTION_CLOSURE)?.suite();
+        let suite = self.manager_of_change(SECTION_CLOSURE)?.suite();
         if self.management.has_change() || self.management.closure.is_some() {
             return Err(Failure::new(Status::WrongState, SECTION_CLOSURE, here!()));
         }

@@ -471,6 +471,34 @@ fn a_copy_whose_updates_lead_on_moves_a_member_and_is_kept() {
 }
 
 #[test]
+fn the_group_owner_begins_no_change_from_a_group_that_a_copy_taken_is_about_to_replace() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
+    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, u16::try_from(FIRST).unwrap());
+    host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let copy = copy_of(&storages[HOST]);
+    // Every record of the copy is written, and the move into its epoch waits for room in the table of events.
+    let (late, late_storage) = (&mut nodes[FIRST], &mut storages[FIRST]);
+    late.event_kinds();
+    fill_events(&mut late.core);
+    give_copy(&mut late.core, &copy, keys.next(1), copy.len()).unwrap();
+    while late_storage.store_next(&mut late.core).is_some() {}
+    assert_eq!(late.core.state().epoch, TEST_EPOCH);
+    // The recovery key of the Group it still holds signs nothing more: that Group is left behind.
+    assert_eq!(late.core.update_owner_key(START, keys.next(0), keys.next(1)), Err(Status::WrongState));
+    assert_eq!(late.core.sign_group_closure(keys.next(0)), Err(Status::WrongState));
+    late.take_events();
+    assert_eq!(late.core.state().epoch, NEXT_EPOCH);
+    // In the epoch of the copy the group owner makes the update that follows.
+    late_storage.store_all(late);
+    update(late, &keys, 1);
+}
+
+#[test]
 fn a_part_out_of_order_or_of_another_copy_is_refused_and_the_copy_goes_on() {
     let keys = OwnerKeys::new();
     let config = managing_config();

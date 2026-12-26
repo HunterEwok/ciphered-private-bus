@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` and `cpb_core_approve_draft` began a
+  change while another change of the group held was being written, for example while a group copy
+  taken waited for room to report its epoch. The change was then made from a Group that the device
+  left a moment later. They now return `CPB_STATUS_WRONG_STATE` until the other change is taken.
 - A group state certificate that reported more events than `max_queued_outputs` was never taken by a
   group member, which discarded it with `CPB_CHECK_CAPACITY` each time, and never issued by the host
   that had signed and stored it. Such a certificate now waits for an empty table of events, and what

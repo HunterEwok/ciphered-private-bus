@@ -16,22 +16,22 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, bytes_of, captured_host_group, flip, sealed,
-    steps_since, supported_suites, took_step,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, bytes_of, captured_host_group, flip,
+    owner_held_group_of_a_captured_host, sealed, sealed_bytes_under, steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits, skip_without_short_code};
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, reported, settle_network, step, step_ok,
+    CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::observe::deliver_holding;
+use cpb_conformance::observe::{deliver_holding, required};
 use cpb_conformance::states::{
     discard_claim, discards, discards_naming, discards_naming_one_of, message_kind, seen_of_kind,
 };
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_event_kind, cpb_message_kind};
+use cpb_simulator::{Envelope, Participant, Start, World};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0042_4f4f_5453_5452;
@@ -45,6 +45,19 @@ const CODE_SECRET_OFFSET: usize = 7;
 const FLIPPED_BIT: u8 = 1;
 /// The address copied key evidence comes from in the clear: anyone may deliver it.
 const ANYONE_ADDRESS: &[u8] = b"anyone";
+
+/// The bytes a later minor version adds: the fewest, and more than one byte can count.
+const SHORT_TAIL: usize = 1;
+const LONG_TAIL: usize = 289;
+/// The tails of the group state in a bootstrap packet and of the owner key confirmation in it.
+const TAILS: [(usize, usize); 6] = [
+    (SHORT_TAIL, 0),
+    (LONG_TAIL, 0),
+    (0, SHORT_TAIL),
+    (0, LONG_TAIL),
+    (SHORT_TAIL, SHORT_TAIL),
+    (LONG_TAIL, LONG_TAIL),
+];
 
 /// The changes a captured device makes to one message of bootstrapping it signs (`message_changes`).
 fn message_changes(type_name: &str, when: &str, changes: Value) -> Value {
@@ -233,7 +246,7 @@ fn start_with_captured_code(
 ) -> Result<(), Failure> {
     let issued = captured.command(world, host, "issue_code", [])?;
     let call = world.start_bootstrapping(device, &bytes_of(&issued, "code")?, PROPOSED_NAME)?;
-    if call.status == cpb_sys::cpb_status::CPB_STATUS_OK {
+    if call.status == cpb_status::CPB_STATUS_OK {
         Ok(())
     } else {
         Err(Failure::from(format!("cpb_core_start_bootstrapping gave {:?}", call.status)))
@@ -437,7 +450,7 @@ fn acknowledgment_needs_the_code_secret(
 /// A bootstrapping code the core host issues.
 fn issued_code(world: &mut World, host: usize) -> Result<Vec<u8>, Failure> {
     let (call, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
-    if call.status == cpb_sys::cpb_status::CPB_STATUS_OK {
+    if call.status == cpb_status::CPB_STATUS_OK {
         Ok(code.code)
     } else {
         Err(Failure::from(format!("cpb_core_issue_bootstrapping_code gave {:?}", call.status)))
@@ -534,4 +547,101 @@ fn short_code_messages_carry_only_the_fields_of_the_format() -> Result<(), Failu
 /// Whether `part` stands in `bytes` as it is.
 fn in_the_clear(bytes: &[u8], part: &[u8]) -> bool {
     !part.is_empty() && bytes.windows(part.len()).any(|window| window == part)
+}
+
+/// What a new device does with a bootstrap packet, and when it starts again.
+#[derive(Debug)]
+struct Answered {
+    /// What `cpb_core_receive` returns for the packet.
+    status: cpb_status,
+    /// Whether the device reports `CPB_EVENT_BOOTSTRAPPED`.
+    is_bootstrapped: bool,
+    /// Whether its log names `CPB_CHECK_CAPACITY`.
+    names_capacity: bool,
+    /// What its start returns after its power failed with every record written that it asked for.
+    start: cpb_status,
+    /// Its role after that start.
+    role: cpb_role,
+    /// Whether a call or a log record in all this gives `CPB_STATUS_INTERNAL`.
+    fails_internally: bool,
+}
+
+impl Answered {
+    /// The device takes the packet or has no room for it, and starts again as what it then is.
+    fn is_allowed(&self) -> bool {
+        let taken = self.status == cpb_status::CPB_STATUS_OK
+            && self.is_bootstrapped
+            && self.role == cpb_role::CPB_ROLE_NEW_DEVICE;
+        let no_room = self.status == cpb_status::CPB_STATUS_DISCARDED
+            && self.names_capacity
+            && !self.is_bootstrapped
+            && self.role == cpb_role::CPB_ROLE_OUTSIDE;
+        (taken || no_room) && self.start == cpb_status::CPB_STATUS_OK && !self.fails_internally
+    }
+}
+
+/// Gives `device` the packet `packet` of the captured device `host`, then takes its power away and starts it
+/// from its records.
+fn takes_and_starts_again(
+    world: &mut World,
+    test: &str,
+    device: usize,
+    (host, packet): (&CapturedDevice, Vec<u8>),
+) -> Result<Answered, Failure> {
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    let status = world.inject(participant, &host.address, packet)?.status;
+    settle_network(world, test)?;
+    let is_bootstrapped = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+    let names_capacity =
+        world.logs_since(participant, mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_CAPACITY);
+    world.lose_power(device)?;
+    let start = world.start_device(device, Start::default())?.status;
+    settle_network(world, test)?;
+    let role = state_of(world, device)?.role;
+    let internal = cpb_status::CPB_STATUS_INTERNAL;
+    let fails_internally = world.calls_since(participant, mark).iter().any(|call| call.status == internal)
+        || world.logs_since(participant, mark).iter().any(|log| log.status == internal);
+    Ok(Answered { status, is_bootstrapped, names_capacity, start, role, fails_internally })
+}
+
+/// A host of a later minor version bootstraps a new device: the group state in its bootstrap packet, the owner
+/// key confirmation in that, or both have a tail, short or long, and the group owner signed each over its
+/// tail. The new device skips the tails, or has no room for them and discards the packet; the records it asked
+/// for start it again as a bootstrapped device or as a device outside a group (format 3.3, 6.1, 9.9).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_bootstrap_packet_of_a_later_minor_version_is_taken_or_has_no_room() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_bootstrapping.rs::a_bootstrap_packet_of_a_later_minor_version_is_taken_or_has_no_room";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        for (tail, inner_tail) in TAILS {
+            let mut world = World::new(SEED);
+            let captured = Captured::attach(&mut world)?;
+            let (_, host, owner) = owner_held_group_of_a_captured_host(&mut world, TEST, &captured, suite)?;
+            captured.set(&mut world, &host, "send_bootstrap", Value::Bool(false))?;
+            let device = new_device(&mut world, TEST, "new device", suite)?;
+            start_with_captured_code(&mut world, &captured, &host, device)?;
+            settle_network(&mut world, TEST)?;
+            let content = captured.bootstrap_with_tails(&owner, &host, (tail, inner_tail))?;
+            let reference = world.key_reference_of(device)?;
+            let packet = sealed_bytes_under(&mut world, &captured, (&host, BOOTSTRAPPING), &reference, &content)?;
+            let answered = takes_and_starts_again(&mut world, TEST, device, (&host, packet));
+            let held = answered.as_ref().is_ok_and(Answered::is_allowed);
+            let expected = "a new device given a bootstrap packet whose GroupState or its OwnerKeyConfirmation is of a \
+                            later minor version, with a tail that its signature covers, takes it and reports \
+                            CPB_EVENT_BOOTSTRAPPED, or discards it with CPB_CHECK_CAPACITY in the log; no call and no \
+                            log record gives CPB_STATUS_INTERNAL, and after a power loss it starts from the records it \
+                            asked to write with CPB_STATUS_OK, bootstrapped or outside a group";
+            let observed = format!(
+                "{suite:?}, {tail} bytes after the fields of the GroupState, {inner_tail} after those of its \
+                 OwnerKeyConfirmation: {answered:?}"
+            );
+            let claim = required(TEST, &[], "format 3.3, 6.1, 6.10, 9.9; api.md 3.1, 5.2, A.5", expected);
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

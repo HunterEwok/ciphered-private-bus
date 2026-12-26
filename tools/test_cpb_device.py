@@ -49,7 +49,7 @@ from cpb_device.owner import (
     Owner,
 )
 from cpb_device.server import Server, from_changes, serve, to_changes, to_json
-from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
+from cpb_device.short_code import SPAKE2PLUS_OF_SUITE, new_salt
 from cpb_device.wire import CODE_NUMBER, RECOVERY_KEY, Wire
 from cpb_format import rules
 from cpb_format.codec import (
@@ -95,6 +95,11 @@ def with_length_and_minor(whole: bytes, message: bytes, added: int, minor_versio
     length = int.from_bytes(header[HEADER_PREFIX_LENGTH:], BYTE_ORDER) + added
     changed = bytes([header[0], minor_version, header[KIND_OFFSET]]) + length.to_bytes(LENGTH_FIELD_WIDTH, BYTE_ORDER)
     return whole[:start] + changed + whole[start + HEADER_LENGTH :]
+
+
+def length_of(message: bytes) -> int:
+    """The length of the message at the start of `message`, with its header."""
+    return HEADER_LENGTH + int.from_bytes(message[HEADER_PREFIX_LENGTH:HEADER_LENGTH], BYTE_ORDER)
 
 
 class Network:
@@ -223,6 +228,42 @@ class GroupLifeTest(unittest.TestCase):
         host.enter_short_code(digits)
         return host, device, network
 
+    def test_a_bootstrap_packet_with_later_tails_is_taken(self) -> None:
+        """A group state, its owner key confirmation or both with the tail of a later minor version: each is
+        signed over its tail, and a new device reads the same fields as without it (Section 3.3)."""
+        in_one_alone = ((STATE_SUITE, b"t", b""), (STATE_SUITE, b"", b"t"))
+        for suite, tail, inner_tail in (*in_one_alone, *((suite, b"tail", b"t") for suite in SUITES)):
+            with self.subTest(suite=suite, tail=tail, inner_tail=inner_tail):
+                owner = Owner(suite)
+                host, device = Device(suite, b"host", b"host"), Device(suite, b"device", b"device")
+                network = Network({HOST_ADDRESS: host, MEMBER_ADDRESS: device})
+                host.bind_group(owner.group)
+                host.start_session()
+                host.take_from_owner([owner.full_group_state(FIRST_STATE, [(host.public_key, b"host")])])
+                network.run()
+                host.send_bootstrap = False
+                device.accept_code(host.issue_code(), b"device")
+                network.run()
+                self.assertNotIn("bootstrapped", kinds(device))
+                honest = host.bootstrap_packet()
+                content = owner.bootstrap_with_tails(honest, host.group_state, tail, inner_tail)
+                self.assertEqual(len(content), len(honest) + len(tail) + len(inner_tail))
+                read = device.wire.read("BootstrapPacketContent", content)["group_state"]
+                confirmation = read["owner_key_confirmation"]
+                minor_versions = [each["header"]["minor_version"] for each in (read, confirmation)]
+                later = [MINOR_VERSION + bool(each) for each in (tail, inner_tail)]
+                self.assertEqual(minor_versions, later)
+                state = content[1 : 1 + length_of(content[1:])]
+                inner = state[HEADER_LENGTH : HEADER_LENGTH + length_of(state[HEADER_LENGTH:])]
+                for type_name, message, key in (
+                    ("GroupState", state, confirmation["owner_key"]),
+                    ("OwnerKeyConfirmation", inner, owner.confirming_public),
+                ):
+                    self.assertTrue(device.wire.verifies(type_name, message, key, owner.group, by_owner=True))
+                host.send_content(device.reference, "BootstrapPacketContent", {}, "bootstrapping", raw=content)
+                network.run()
+                self.assertIn("bootstrapped", kinds(device))
+
     def test_a_short_code_bootstraps_in_each_suite_that_has_one(self) -> None:
         for suite in SHORT_CODE_SUITES:
             with self.subTest(suite=suite):
@@ -235,6 +276,18 @@ class GroupLifeTest(unittest.TestCase):
                 self.assertEqual(kept["new_device_key"], device.public_key)
                 self.assertEqual(kept["code_number"], host.wire.ref(CODE_NUMBER, device.short_code_salt))
                 self.assertTrue(device.pipes[host.reference, "pair"].ready)
+
+    def test_a_device_announces_a_short_code_with_the_salt_of_another(self) -> None:
+        """A device that repeats the salt another announced has the same code number, and its exchange with
+        the host ends as with a salt of its own."""
+        digits = SHORT_CODES[False]
+        host, device, network = self.short_code_group(STATE_SUITE, digits)
+        salt = new_salt(device.wire, device.random)[::-1]
+        device.announce_short_code(digits, b"device", salt)
+        network.run()
+        self.assertIn("bootstrapped", kinds(device))
+        (kept,) = host.admission_requests
+        self.assertEqual(kept["code_number"], host.wire.ref(CODE_NUMBER, salt))
 
     def test_a_short_code_exchange_needs_the_digits_and_the_shared_key(self) -> None:
         """Other digits fail a confirmation, and a packet of the exchange under keys without K_shared

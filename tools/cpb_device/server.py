@@ -110,7 +110,7 @@ class Server:
                 raw(request, "code"), raw(request, "proposed_name")
             ),
             "announce_short_code": lambda device, request: device.announce_short_code(
-                raw(request, "digits"), raw(request, "proposed_name")
+                raw(request, "digits"), raw(request, "proposed_name"), optional_raw(request, "pbkdf_salt")
             ),
             "enter_short_code": lambda device, request: device.enter_short_code(raw(request, "digits")),
             "issue_code": lambda device, _request: {"code": device.issue_code().hex()},
@@ -265,6 +265,12 @@ class Server:
                 in_context_alone=request["in_context_alone"],
             )
             return {"ok": True, "result": {"bytes": signature.hex()}}
+        if command == "owner_bootstrap_with_tails":
+            holder = self.devices[request["holder"]]
+            content = self.owners[request["device"]].bootstrap_with_tails(
+                holder.bootstrap_packet(), holder.group_state, raw(request, "tail"), raw(request, "inner_tail")
+            )
+            return {"ok": True, "result": {"bytes": content.hex()}}
         if command in OWNER_COMMANDS:
             owner = self.owners[request["device"]]
             return {"ok": True, "result": {"bytes": self.owner_command(owner, command, request).hex()}}

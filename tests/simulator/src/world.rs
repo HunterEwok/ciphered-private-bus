@@ -257,6 +257,9 @@ pub struct Start {
     pub record_part: usize,
     /// The order in which records are given back.
     pub record_order: RecordOrder,
+    /// Whether the application polls the core and answers what it gives after each record, as after every
+    /// input (api.md 3.2), and not only once it has given back all of them.
+    pub polls_between_records: bool,
 }
 
 impl Default for Start {
@@ -266,6 +269,7 @@ impl Default for Start {
             generate_key: None,
             record_part: WHOLE,
             record_order: RecordOrder::FromTheSeed,
+            polls_between_records: false,
         }
     }
 }
@@ -275,8 +279,14 @@ impl Default for Start {
 pub enum RecordOrder {
     /// An order drawn from the seed of the run.
     FromTheSeed,
+    /// The order of the names.
+    ByName,
     /// The reverse of the order of the names.
     Reversed,
+    /// The order of the names, but with the record at this place in it before all others.
+    First(usize),
+    /// The order of the names, but with the record at this place in it after all others.
+    Last(usize),
 }
 
 /// A check run after every step of a run, with the world as it is then: what a test holds to of
@@ -608,9 +618,26 @@ impl World {
         let held = store.records().map(|(name, record)| (*name, RecordMark::of(record))).collect();
         self.log(participant, Happening::RecordsHeld(held));
         let order = self.record_order(names, start.record_order);
-        let call = self.device(position)?.load_records(start.record_part, &order)?;
+        let (last, before) = if start.polls_between_records {
+            order
+                .split_last()
+                .map_or((order.as_slice(), order.as_slice()), |(last, before)| (std::slice::from_ref(last), before))
+        } else {
+            (order.as_slice(), [].as_slice())
+        };
+        for name in before {
+            let call = self.device(position)?.load_records(start.record_part, std::slice::from_ref(name))?;
+            if !self.called(participant, call).is_ok() {
+                return Ok(call);
+            }
+            self.settle(participant)?;
+        }
+        let call = self.device(position)?.load_records(start.record_part, last)?;
         if !self.called(participant, call).is_ok() {
             return Ok(call);
+        }
+        if start.polls_between_records {
+            self.settle(participant)?;
         }
         if let (true, Some(suite)) = (empty, start.generate_key) {
             return self.make_device_key(position, suite);
@@ -658,6 +685,15 @@ impl World {
     fn record_order(&mut self, mut names: Vec<RecordName>, order: RecordOrder) -> Vec<RecordName> {
         match order {
             RecordOrder::Reversed => names.reverse(),
+            RecordOrder::First(place) if place < names.len() => {
+                let name = names.remove(place);
+                names.insert(0, name);
+            }
+            RecordOrder::Last(place) if place < names.len() => {
+                let name = names.remove(place);
+                names.push(name);
+            }
+            RecordOrder::ByName | RecordOrder::First(_) | RecordOrder::Last(_) => {}
             RecordOrder::FromTheSeed => {
                 for last in (1..names.len()).rev() {
                     let bound = u64::try_from(last).unwrap_or(u64::MAX).saturating_add(1);
@@ -1491,6 +1527,21 @@ impl World {
         events
     }
 
+    /// The records a participant asked to write or to delete since `mark`, in order, each with whether it
+    /// asked to write it.
+    #[must_use]
+    pub fn stores_asked_since(&self, participant: Participant, mark: usize) -> Vec<(RecordName, bool)> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::StoreAsked { name, record, .. } => Some((*name, record.is_some())),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The signature requests a participant made since `mark`, by their numbers, in order.
     #[must_use]
     pub fn signature_requests_since(&self, participant: Participant, mark: usize) -> Vec<u32> {
@@ -1687,7 +1738,7 @@ impl ShownPeer {
 mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, Happening, Heard, ShownPeer, World, is_evidence};
+    use super::{DEFAULT_STORAGE_FAILURE_CODE, Happening, Heard, RecordOrder, ShownPeer, World, is_evidence};
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
@@ -1717,6 +1768,21 @@ mod tests {
             assert!(broken.iter().all(|violation| violation.ends_with(&format!("code {code}"))), "{broken:?}");
         }
         Ok(())
+    }
+
+    /// The orders that name a place move that record alone, and a place past the last moves none.
+    #[test]
+    fn a_record_is_given_back_before_or_after_all_others() {
+        let mut world = World::new(SEED);
+        let mut in_order = |order| -> Vec<u32> {
+            let names = (0..4).map(|index| RecordName { kind: 1, index }).collect();
+            world.record_order(names, order).into_iter().map(|name| name.index).collect()
+        };
+        assert_eq!(in_order(RecordOrder::ByName), [0, 1, 2, 3]);
+        assert_eq!(in_order(RecordOrder::Reversed), [3, 2, 1, 0]);
+        assert_eq!(in_order(RecordOrder::First(2)), [2, 0, 1, 3]);
+        assert_eq!(in_order(RecordOrder::Last(1)), [0, 2, 3, 1]);
+        assert_eq!(in_order(RecordOrder::Last(4)), [0, 1, 2, 3]);
     }
 
     /// Whatever the policy, a request waits behind an earlier one for its record, and none is answered before it.

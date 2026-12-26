@@ -1040,6 +1040,29 @@ impl Captured {
         Ok(bytes_of(&self.quietly(world, bearer, "host_line_of", request)?.0, "bytes")?)
     }
 
+    /// The content of the bootstrap packet the captured host `host` sends, made by the next minor version: the
+    /// group state in it with `tail` bytes before the owner signature, and the owner key confirmation in that
+    /// with `inner_tail` bytes before the confirming signature, each signed over its tail (format 3.3).
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn bootstrap_with_tails(
+        &self,
+        owner: &OwnerKeys,
+        host: &CapturedDevice,
+        (tail, inner_tail): (usize, usize),
+    ) -> Result<Vec<u8>, Failure> {
+        /// The byte the tails are filled with.
+        const TAIL_BYTE: u8 = 0x5a;
+        let fields = [
+            ("holder", Value::Text(host.name.clone())),
+            ("tail", json::hex(&vec![TAIL_BYTE; tail])),
+            ("inner_tail", json::hex(&vec![TAIL_BYTE; inner_tail])),
+        ];
+        self.owner_message(owner, "owner_bootstrap_with_tails", fields)
+    }
+
     /// The signature of the group owner over the group state the captured device `holder` holds, were
     /// its Group another one with `group_changes`: in the signature content, and unless
     /// `in_context_alone` in the group state too (`owner_signature_of_state` of
@@ -1136,11 +1159,26 @@ pub fn sealed_bytes(
     peer: &[u8],
     content: &[u8],
 ) -> Result<Vec<u8>, Failure> {
+    sealed_bytes_under(world, captured, (sender, PAIR), peer, content)
+}
+
+/// As `sealed_bytes`, under the key that the first member of `from` holds of the exchange its second names.
+///
+/// # Errors
+///
+/// As `sealed_bytes`.
+pub fn sealed_bytes_under(
+    world: &mut World,
+    captured: &Captured,
+    (sender, exchange): (&CapturedDevice, &str),
+    peer: &[u8],
+    content: &[u8],
+) -> Result<Vec<u8>, Failure> {
     let (result, _) = captured.quietly(
         world,
         sender,
         "send_content",
-        [("peer", json::hex(peer)), ("exchange", Value::Text(PAIR.to_owned())), ("raw", json::hex(content))],
+        [("peer", json::hex(peer)), ("exchange", Value::Text(exchange.to_owned())), ("raw", json::hex(content))],
     )?;
     Ok(bytes_of(&result, "packet")?)
 }

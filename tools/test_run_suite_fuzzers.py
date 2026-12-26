@@ -22,6 +22,13 @@ QUICK, SLOW = "fuzz_quick", "fuzz_slow"
 SECONDS_OF_A_ROUND = {QUICK: 10, SLOW: 40}
 SECONDS_OF_THE_RUN = 200
 TOO_FEW_SECONDS = 1
+# A round of 1600 inputs plays them in schedules of 100.
+SCHEDULES_OF_A_ROUND = 16
+MANY = 1000
+
+
+def seeds_of(test: str, rounds: int) -> list[int]:
+    return [run_suite_fuzzers.seed_of_round(SEED, test, number) for number in range(rounds)]
 
 
 @dataclass
@@ -69,18 +76,24 @@ class RoundsTest(unittest.TestCase):
     def test_each_fuzzer_runs_once_in_the_shortest_run(self) -> None:
         runner = Runner()
         ran(runner, TOO_FEW_SECONDS)
-        self.assertEqual(sorted(runner.rounds), [(QUICK, str(SEED)), (SLOW, str(SEED))])
+        self.assertEqual(sorted(runner.rounds), [(test, str(*seeds_of(test, 1))) for test in (QUICK, SLOW)])
 
     def test_each_round_of_a_fuzzer_has_another_seed(self) -> None:
         runner = Runner()
         quick, _ = ran(runner, SECONDS_OF_THE_RUN)[0]
-        self.assertEqual(runner.seeds(QUICK), list(range(SEED, SEED + quick.rounds)))
+        self.assertEqual(runner.seeds(QUICK), seeds_of(QUICK, quick.rounds))
+
+    def test_no_schedule_is_played_in_two_rounds(self) -> None:
+        # The seed of a schedule is that of its round with the number of the schedule in its last bits.
+        rounds = [{seed ^ schedule for schedule in range(SCHEDULES_OF_A_ROUND)} for seed in seeds_of(QUICK, MANY)]
+        self.assertEqual(len(set().union(*rounds)), SCHEDULES_OF_A_ROUND * MANY)
 
     def test_a_fuzzer_ends_at_its_failure_and_the_others_go_on(self) -> None:
-        runner = Runner(failing_seed=SEED + 1)
+        passing, failing = seeds_of(QUICK, 2)
+        runner = Runner(failing_seed=failing)
         (quick, slow), printed = ran(runner, SECONDS_OF_THE_RUN)
-        self.assertEqual(quick.failed_with, SEED + 1)
-        self.assertEqual(runner.seeds(QUICK), [SEED, SEED + 1])
+        self.assertEqual(quick.failed_with, failing)
+        self.assertEqual(runner.seeds(QUICK), [passing, failing])
         self.assertIsNone(slow.failed_with)
         self.assertGreater(slow.rounds, 1)
         self.assertIn(f"what {QUICK} printed", printed)
@@ -89,10 +102,11 @@ class RoundsTest(unittest.TestCase):
 
 class SummaryTest(unittest.TestCase):
     def test_a_failure_comes_with_the_command_that_repeats_it(self) -> None:
-        text = run_suite_fuzzers.summary(ran(Runner(failing_seed=SEED), SECONDS_OF_THE_RUN)[0])
+        (seed,) = seeds_of(QUICK, 1)
+        text = run_suite_fuzzers.summary(ran(Runner(failing_seed=seed), SECONDS_OF_THE_RUN)[0])
         inputs = run_suite_fuzzers.INPUTS_FOR_EVERY_SUITE
         self.assertIn(
-            f"    CPB_FUZZ_SEED={SEED} CPB_FUZZ_INPUTS={inputs} "
+            f"    CPB_FUZZ_SEED={seed} CPB_FUZZ_INPUTS={inputs} "
             f"python3 tools/run_tests.py --suite core --filter {QUICK}\n",
             text,
         )
@@ -111,7 +125,7 @@ class MainTest(unittest.TestCase):
 
     def test_the_status_says_whether_a_fuzzer_failed(self) -> None:
         self.assertEqual(self.status(Runner(), fuzzers()), 0)
-        self.assertEqual(self.status(Runner(failing_seed=SEED), fuzzers()), 1)
+        self.assertEqual(self.status(Runner(failing_seed=seeds_of(QUICK, 1)[0]), fuzzers()), 1)
 
     def test_a_suite_without_fuzzers_fails_the_run(self) -> None:
         self.assertEqual(self.status(Runner(), []), 1)

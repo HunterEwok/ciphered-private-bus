@@ -10,8 +10,11 @@ SECONDS is how long the fuzzers run, all together; it does not count the build. 
 inputs than another seed. DIR holds a library with the core and the application protocols, as
 `CPB_CONFORMANCE_SUITE=application-protocols sh tools/build_core_library.sh COMMIT DIR` makes it.
 
-A fuzzer runs in rounds. Each round has a seed of its own, SEED and the numbers after it, and enough inputs
-for every cipher suite to be met in every part of every fuzzer (tests/README.md). The next round goes to the
+A fuzzer runs in rounds. Each round has a seed of its own, made of SEED, the name of the fuzzer and the number
+of the round, and enough inputs for every cipher suite to be met in every part of every fuzzer
+(tests/README.md). Seeds that follow one another would not do: the schedules of a round have the seeds that
+differ from its own only in their last bits, so the rounds of such seeds play the same schedules. The next
+round goes to the
 fuzzer that has run the shortest time so far, so a slow fuzzer gets as much time as a quick one. No round
 starts that would end after SECONDS, going by the longest one of that fuzzer, but each fuzzer runs at least
 once. A fuzzer ends at its first failure; the others go on.
@@ -23,6 +26,7 @@ status is 0 if no fuzzer failed, and 1 if one did or if the fuzzers did not buil
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import sys
 import time
@@ -42,6 +46,8 @@ SEED_VARIABLE = "CPB_FUZZ_SEED"
 INPUTS_VARIABLE = "CPB_FUZZ_INPUTS"
 # The most that the table in tests/README.md asks for.
 INPUTS_FOR_EVERY_SUITE = 1600
+# A seed is a number of 64 bits.
+BYTES_OF_A_SEED = 8
 
 
 @dataclass
@@ -94,7 +100,7 @@ class Rounds:
             return chosen
 
     def run_round(self, fuzzer: Fuzzer) -> None:
-        seed, start = self.seed + fuzzer.rounds, self.clock()
+        seed, start = seed_of_round(self.seed, fuzzer.test, fuzzer.rounds), self.clock()
         status, output = run_tests.run(fuzzer.program, fuzzer.test, variables(seed))
         taken = self.clock() - start
         with self.lock:
@@ -107,6 +113,12 @@ class Rounds:
                 print(output)
             word = "failed" if status else "no failure"
             print(f"{fuzzer.test}: seed {seed}, {taken:.0f} s, {word}", flush=True)
+
+
+def seed_of_round(seed: int, test: str, number: int) -> int:
+    """The seed of one round of a fuzzer in a run with the seed `seed`."""
+    digest = hashlib.sha256(f"{seed} {test} {number}".encode()).digest()
+    return int.from_bytes(digest[:BYTES_OF_A_SEED])
 
 
 def variables(seed: int) -> dict[str, str]:

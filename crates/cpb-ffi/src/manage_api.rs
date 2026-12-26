@@ -8,11 +8,12 @@ use core::ffi::CStr;
 
 use cpb::device::Core;
 use cpb::device::failure::Failure;
+use cpb::device::names::GroupStateSource;
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out, struct_size_of, with_core,
-    with_core_read,
+    ApplicationDataHashFields, CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out,
+    struct_size_of, with_core, with_core_read,
 };
 use crate::fields::{given_reference, lent, write_fields};
 
@@ -45,6 +46,38 @@ pub struct AdmissionRequestFields {
     pub proposed_display_name: LentBytes,
     /// `code_number`.
     pub code_number: LentBytes,
+}
+
+/// `cpb_group_state`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct GroupStateFields {
+    /// `struct_size`.
+    pub struct_size: u32,
+    /// `epoch`.
+    pub epoch: u16,
+    /// `group_state_number`.
+    pub group_state_number: u32,
+    /// `application_data_hash`.
+    pub application_data_hash: ApplicationDataHashFields,
+    /// `group_name`.
+    pub group_name: LentBytes,
+    /// `line_count`.
+    pub line_count: u16,
+}
+
+/// `cpb_group_state_line`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct GroupStateLineFields {
+    /// `struct_size`.
+    pub struct_size: u32,
+    /// `device`.
+    pub device: KeyReferenceFields,
+    /// `display_name`.
+    pub display_name: LentBytes,
+    /// `is_host`.
+    pub is_host: bool,
 }
 
 /// `function` on the core, in a build with the host part.
@@ -93,18 +126,18 @@ fn takes_index(place: *mut u16) -> bool {
 pub unsafe extern "C" fn cpb_core_create_group(
     core: *mut CoreHandle,
     cipher_suite: u32,
-    owner_key: *const u8,
-    owner_key_length: usize,
+    confirming_key: *const u8,
+    confirming_key_length: usize,
     recovery_key: *const u8,
     recovery_key_length: usize,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         manage(core, None, |core| {
-            let keys = given_bytes(owner_key, owner_key_length)
-                .and_then(|owner| Ok((owner, given_bytes(recovery_key, recovery_key_length)?)));
-            let (owner, next) = keys.map_err(|status| refused(core, None, status, here!()))?;
-            core.create_group(cipher_suite, owner, next)
+            let keys = given_bytes(confirming_key, confirming_key_length)
+                .and_then(|confirming| Ok((confirming, given_bytes(recovery_key, recovery_key_length)?)));
+            let (confirming, recovery) = keys.map_err(|status| refused(core, None, status, here!()))?;
+            core.create_group(cipher_suite, confirming, recovery)
         })
     }
 }
@@ -263,6 +296,81 @@ pub unsafe extern "C" fn cpb_core_draft_remove_member(core: *mut CoreHandle, dev
     }
 }
 
+/// `cpb_core_get_group_state`. The core is `const` here, so a failure queues no log record.
+///
+/// # Safety
+///
+/// `core` is null or a handle of `cpb_core_init`, and no other call changes it meanwhile; `group_state`
+/// is null or points to a `cpb_group_state` whose `struct_size` is set.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it writes caller memory")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_core_get_group_state(
+    core: *const CoreHandle,
+    source: u32,
+    group_state: *mut GroupStateFields,
+) -> u32 {
+    if !cfg!(feature = "host") {
+        return Status::NotBuilt.value();
+    }
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        with_core_read(core, |core| {
+            let struct_size = struct_size_of(group_state)?;
+            let source = GroupStateSource::from_value(source).ok_or(Status::InvalidArgument)?;
+            let held = core.whole_group_state(source)?;
+            write_fields!(
+                group_state,
+                GroupStateFields {
+                    struct_size: struct_size,
+                    epoch: held.epoch,
+                    group_state_number: held.group_state_number,
+                    application_data_hash: ApplicationDataHashFields::from(&held.application_data_hash),
+                    group_name: lent(held.group_name),
+                    line_count: held.line_count,
+                }
+            );
+            Ok(())
+        })
+    }
+}
+
+/// `cpb_core_get_group_state_line`. The core is `const` here, so a failure queues no log record.
+///
+/// # Safety
+///
+/// `core` is null or a handle of `cpb_core_init`, and no other call changes it meanwhile; `line` is
+/// null or points to a `cpb_group_state_line` whose `struct_size` is set.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it writes caller memory")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_core_get_group_state_line(
+    core: *const CoreHandle,
+    source: u32,
+    line_index: u16,
+    line: *mut GroupStateLineFields,
+) -> u32 {
+    if !cfg!(feature = "host") {
+        return Status::NotBuilt.value();
+    }
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        with_core_read(core, |core| {
+            let struct_size = struct_size_of(line)?;
+            let source = GroupStateSource::from_value(source).ok_or(Status::InvalidArgument)?;
+            let held = core.whole_group_state_line(source, line_index)?;
+            write_fields!(
+                line,
+                GroupStateLineFields {
+                    struct_size: struct_size,
+                    device: KeyReferenceFields::from(&held.device),
+                    display_name: lent(held.display_name),
+                    is_host: held.is_host,
+                }
+            );
+            Ok(())
+        })
+    }
+}
+
 /// `cpb_core_draft_find_member`. The core is `const` here, so a failure queues no log record.
 ///
 /// # Safety
@@ -371,12 +479,24 @@ pub unsafe extern "C" fn cpb_core_draft_set_application_data_hash(
 ///
 /// # Safety
 ///
-/// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile.
-#[allow(unsafe_code, reason = "the name is the one the header declares, and it uses the core behind a handle")]
+/// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile; `owner_key` is
+/// null or points to `owner_key_length` bytes.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it reads caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_core_approve_draft(core: *mut CoreHandle, now: u64) -> u32 {
+pub unsafe extern "C" fn cpb_core_approve_draft(
+    core: *mut CoreHandle,
+    now: u64,
+    owner_key: *const u8,
+    owner_key_length: usize,
+) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
-    unsafe { manage(core, Some(now), |core| core.approve_draft(now)) }
+    unsafe {
+        manage(core, Some(now), |core| {
+            let key = given_bytes(owner_key, owner_key_length);
+            let key = key.map_err(|status| refused(core, Some(now), status, here!()))?;
+            core.approve_draft(now, key)
+        })
+    }
 }
 
 /// `cpb_core_update_owner_key`.
@@ -399,9 +519,9 @@ pub unsafe extern "C" fn cpb_core_update_owner_key(
     unsafe {
         manage(core, Some(now), |core| {
             let keys = given_bytes(recovery_key, recovery_key_length)
-                .and_then(|next| Ok((next, given_bytes(new_recovery_key, new_recovery_key_length)?)));
-            let (next, new_next) = keys.map_err(|status| refused(core, Some(now), status, here!()))?;
-            core.update_owner_key(now, next, new_next)
+                .and_then(|recovery| Ok((recovery, given_bytes(new_recovery_key, new_recovery_key_length)?)));
+            let (recovery, new_recovery) = keys.map_err(|status| refused(core, Some(now), status, here!()))?;
+            core.update_owner_key(now, recovery, new_recovery)
         })
     }
 }

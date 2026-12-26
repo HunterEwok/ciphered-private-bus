@@ -40,7 +40,8 @@ use crate::transfer_api::{cpb_core_open_transfer, cpb_core_send_data, cpb_core_s
 const MEMBER: usize = OTHER;
 const MEMBER_LINE: u16 = 1;
 const MEMBER_NAME: &[u8] = b"kitchen lamp";
-/// The first bytes of the candidates of the owner keys: another key for each epoch.
+/// The first bytes of the candidates of the keys of the group owner: the confirming key of the first epoch, then the
+/// recovery key of each epoch.
 const OWNER_KEYS: [u8; 4] = [0x20, 0x28, 0x30, 0x38];
 /// The key pairs of the group owner, each a private and a public key.
 type Keys = [(Vec<u8>, Vec<u8>); OWNER_KEYS.len()];

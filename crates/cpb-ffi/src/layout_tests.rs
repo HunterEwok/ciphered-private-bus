@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::SuiteLengths;
 use crate::core_api::*;
-use crate::manage_api::AdmissionRequestFields;
+use crate::manage_api::{AdmissionRequestFields, GroupStateFields, GroupStateLineFields};
 use crate::peer_api::PeerStateFields;
 use crate::session_api::{DestinationFields, SignatureRequestFields, Transmit};
 
@@ -155,6 +155,7 @@ fn buffer_structures() -> Vec<Rust> {
                 owner_signature,
                 hash,
                 short_code_digits,
+                owner_key_seed,
             }
         ),
         rust!("cpb_key_reference", KeyReferenceFields { length, bytes }),
@@ -201,6 +202,11 @@ fn buffer_structures() -> Vec<Rust> {
             "cpb_admission_request",
             AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
         ),
+        rust!(
+            "cpb_group_state",
+            GroupStateFields { struct_size, epoch, group_state_number, application_data_hash, group_name, line_count }
+        ),
+        rust!("cpb_group_state_line", GroupStateLineFields { struct_size, device, display_name, is_host }),
         rust!(
             "cpb_core_limits",
             CoreLimits {

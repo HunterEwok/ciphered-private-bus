@@ -177,9 +177,6 @@ impl Core<'_> {
     /// Whether the device holds a group copy that it took to become the host: a group member with a copy,
     /// or a host without a group state.
     fn holds_shown_copy(&self) -> bool {
-        matches!(
-            self.manager_now(SECTION_READING),
-            Ok(Manager::WithoutState { .. } | Manager::MemberWithCopy { .. })
-        )
+        matches!(self.manager_now(SECTION_READING), Ok(Manager::WithoutState { .. } | Manager::MemberWithCopy { .. }))
     }
 }

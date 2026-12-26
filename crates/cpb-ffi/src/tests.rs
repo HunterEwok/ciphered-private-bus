@@ -143,6 +143,8 @@ fn suite_lengths_are_copied_for_every_suite_of_the_build() {
         assert_eq!(usize::try_from(lengths.owner_signature).unwrap(), expected.owner_signature);
         assert_eq!(usize::try_from(lengths.hash).unwrap(), expected.hash);
         assert_eq!(usize::try_from(lengths.short_code_digits).unwrap(), expected.short_code_digits.unwrap_or(0));
+        let seed = cpb::owner_key::owner_key_seed_length(u32::from(suite.value())).unwrap();
+        assert_eq!(usize::try_from(lengths.owner_key_seed).unwrap(), seed);
         assert_eq!(usize::try_from(lengths.struct_size).unwrap(), SUITE_LENGTHS_SIZE);
     }
 }
@@ -158,11 +160,11 @@ fn suite_lengths_refuse_what_the_header_refuses() {
     const WIDER_THAN_THE_FIELD: u32 = 0x1_0001;
     /// Words of a structure of a later minor version, the bytes it adds, and what the test fills
     /// it with so that a write to it shows.
-    const LARGER_WORDS: usize = 9;
+    const LARGER_WORDS: usize = 10;
     const LARGER_EXTRA_BYTES: u32 = 8;
     const UNTOUCHED: u32 = 0x7F7F_7F7F;
     /// Words of the structure of this version, after which the larger one is left alone.
-    const THIS_VERSION_WORDS: usize = 7;
+    const THIS_VERSION_WORDS: usize = 8;
     let size = u32::try_from(SUITE_LENGTHS_SIZE).unwrap();
     // Null and misaligned pointers and a small structure are refused before the suite is looked
     // at, so the first registered suite serves whether or not the build carries it.
@@ -209,7 +211,8 @@ fn suite_lengths_structure_has_the_fields_of_the_header() {
             "owner_public_key",
             "owner_signature",
             "hash",
-            "short_code_digits"
+            "short_code_digits",
+            "owner_key_seed"
         ]
     );
     assert_eq!(SUITE_LENGTHS_SIZE, fields.len() * size_of::<u32>());

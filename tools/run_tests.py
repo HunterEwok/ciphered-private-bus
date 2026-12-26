@@ -72,14 +72,22 @@ def test_program(message: dict[str, object]) -> Program | None:
     return Program(message["executable"], folder, f"{unit}{source}")
 
 
+def build_command(suite: str) -> list[str]:
+    return [*BUILD, *(f"--package={package}" for package in SUITES[suite])]
+
+
+def test_programs(output: str) -> list[Program]:
+    """The test programs that the output of Cargo tells of."""
+    programs = (test_program(json.loads(line)) for line in output.splitlines() if line.startswith("{"))
+    return [program for program in programs if program]
+
+
 def build(suite: str) -> list[Program] | None:
     """Builds the test programs of a suite; none if they do not build, with what Cargo said already printed."""
-    command = [*BUILD, *(f"--package={package}" for package in SUITES[suite])]
-    built = subprocess.run(command, cwd=TESTS, stdout=subprocess.PIPE, text=True, check=False)
+    built = subprocess.run(build_command(suite), cwd=TESTS, stdout=subprocess.PIPE, text=True, check=False)
     if built.returncode:
         return None
-    programs = (test_program(json.loads(line)) for line in built.stdout.splitlines() if line.startswith("{"))
-    return [program for program in programs if program]
+    return test_programs(built.stdout)
 
 
 def tests_of(program: Program) -> list[str]:

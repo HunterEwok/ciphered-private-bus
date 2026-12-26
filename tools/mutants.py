@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -171,3 +172,28 @@ class Trials:
         caught = [trial for trial in self.of_mutants.values() if trial.file == file and trial.outcome == CAUGHT]
         ordered = sorted(caught, key=lambda trial: trial.number, reverse=True)
         return list(dict.fromkeys(trial.test for trial in ordered if trial.test))
+
+
+@dataclass
+class KnownTimes:
+    """How many seconds each test took that passes on the library as it is, kept in a file from run to run as long as
+    the version, which stands for the library and the tests, is the same."""
+
+    path: Path
+    version: str
+    seconds: dict[str, float] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def __post_init__(self) -> None:
+        lines = self.path.read_text().splitlines() if self.path.exists() else []
+        # A run that was ended may have left half a line, which is not written again.
+        whole = [line for line in lines[1:] if line.endswith("]")] if lines[:1] == [json.dumps(self.version)] else []
+        self.seconds = dict(json.loads(line) for line in whole)
+        written = self.path.with_suffix(".new")
+        written.write_text("".join(f"{line}\n" for line in (json.dumps(self.version), *whole)))
+        written.replace(self.path)
+
+    def add(self, test: str, seconds: float) -> None:
+        with self.lock, self.path.open("a") as file:
+            self.seconds[test] = seconds
+            file.write(json.dumps([test, seconds]) + "\n")

@@ -238,6 +238,19 @@ class MainTest(unittest.TestCase):
         self.assertIn("2 tests, 1 long ones at the end, 1 side by side", printed.getvalue())
         self.assertIn("0 of 2 tests done", printed.getvalue())
 
+    def test_valgrind_and_the_repeat_of_a_finding_get_the_suppressions(self) -> None:
+        with (
+            tempfile.NamedTemporaryFile() as file,
+            mock.patch.dict(os.environ, {run_memory_checks.LIBRARY_VARIABLE: "/library"}),
+        ):
+            given = run_memory_checks.read_arguments(["valgrind", "/new", f"--suppressions={file.name}"])
+            checker = run_memory_checks.valgrind(given.suppressions)
+            self.assertIn(f"--suppressions={file.name}", checker.before(Path("/new")))
+            self.assertEqual(checker.options, f" --suppressions {file.name}")
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                run_memory_checks.read_arguments(["sanitizers", "/new", f"--suppressions={file.name}"])
+        self.assertFalse(any("suppressions" in word for word in run_memory_checks.valgrind().before(Path("/new"))))
+
     def test_a_library_of_the_other_build_is_refused(self) -> None:
         with (
             tempfile.TemporaryDirectory() as folder,

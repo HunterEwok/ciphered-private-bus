@@ -16,7 +16,9 @@
 # checked by AddressSanitizer, C code also for undefined behaviour, which ends the program at once, and Rust
 # code keeps its debug assertions and checks of overflow. That takes clang and the nightly toolchain that
 # CPB_SANITIZER_TOOLCHAIN names, "nightly" without it. A program that loads such a library has to be built with
-# AddressSanitizer too. RUSTFLAGS reach both builds: --cfg cpb_mldsa_backend="mldsa_native" chooses the other
+# AddressSanitizer too. With CPB_LIBRARY_BUILD=unoptimized the compiler leaves the code as it is written, Rust and C,
+# for a checker that takes a decision of optimized code for one of the source, as Valgrind can. RUSTFLAGS reach
+# every build: --cfg cpb_mldsa_backend="mldsa_native" chooses the other
 # implementation of ML-DSA.
 #
 #   sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER [PART_LEFT_OUT]
@@ -77,7 +79,12 @@ case ${CPB_LIBRARY_BUILD:-released} in
         # The functions of the sanitizer are in the program that loads the library.
         undefined_symbols=-Wl,-z,undefs
         ;;
-    *) echo "CPB_LIBRARY_BUILD is released or sanitized" >&2; exit 2 ;;
+    unoptimized)
+        export CARGO_PROFILE_RELEASE_OPT_LEVEL=0
+        export CARGO_PROFILE_RELEASE_LTO=off
+        export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+        ;;
+    *) echo "CPB_LIBRARY_BUILD is released, sanitized or unoptimized" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

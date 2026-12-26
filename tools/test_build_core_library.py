@@ -57,13 +57,20 @@ class BuildOfTheLibraryTest(unittest.TestCase):
         command = ["git", "-C", str(self.repository), *arguments]
         return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
 
-    def test_the_system_libraries_are_read_without_the_codes_of_colours(self) -> None:
-        environment = {**os.environ, "CARGO_TERM_COLOR": "always", "CPB_REPOSITORY": str(self.repository)}
+    def build(self, **variables: str) -> list[str]:
+        """Builds the library and gives the lines of build-info.txt."""
+        environment = {**os.environ, "CPB_REPOSITORY": str(self.repository), **variables}
         command = ["sh", str(SCRIPT), self.git("rev-parse", "HEAD"), str(self.output)]
         built = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
         self.assertEqual(built.returncode, 0, built.stderr)
         self.assertTrue((self.output / "libcpb.so").is_file())
-        lines = (self.output / "build-info.txt").read_text().splitlines()
+        return (self.output / "build-info.txt").read_text().splitlines()
+
+    def test_the_library_is_built_without_optimization_when_asked(self) -> None:
+        self.assertIn("build: unoptimized", self.build(CPB_LIBRARY_BUILD="unoptimized"))
+
+    def test_the_system_libraries_are_read_without_the_codes_of_colours(self) -> None:
+        lines = self.build(CARGO_TERM_COLOR="always")
         libraries = next(line for line in lines if line.startswith(SYSTEM_LIBRARIES)).removeprefix(SYSTEM_LIBRARIES)
         self.assertIn("-lc", libraries.split())
         self.assertTrue(all(library.startswith("-l") for library in libraries.split()), libraries)

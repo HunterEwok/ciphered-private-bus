@@ -5,7 +5,7 @@
 """Runs every test of the conformance workspace, the long ones too, under a checker of memory.
 
     CPB_LIBRARY_DIR=DIR python3 tools/run_memory_checks.py CHECKER FOLDER [--jobs NUMBER] [--filter TEXT]
-        [--report-seconds NUMBER] [--memory-gib NUMBER]
+        [--report-seconds NUMBER] [--memory-gib NUMBER] [--suppressions FILE]
 
 CHECKER is one of:
 
@@ -16,7 +16,10 @@ CHECKER is one of:
               nightly toolchain that CPB_SANITIZER_TOOLCHAIN names.
   valgrind    Valgrind's memcheck on the library as it is released: besides the above, decisions that depend
               on memory nobody has written. It is much slower. CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
-              at the build of the library gives the reports their lines and leaves the code as it is.
+              at the build of the library gives the reports their lines and leaves the code as it is. The
+              optimizer may test bytes that nobody has written where the outcome does not depend on them:
+              --suppressions gives Valgrind a file of such reports to leave out. On a library built with
+              CPB_LIBRARY_BUILD=unoptimized there are none, so what the file hides is checked there.
 
 DIR holds a library with the core and the application protocols. FOLDER is new or empty and receives the
 findings: a report of the checker, or a test that fails. A report says whose code it names, since the simulator and
@@ -65,7 +68,7 @@ TOOLCHAIN_VARIABLE = "CPB_SANITIZER_TOOLCHAIN"
 RESULTS_VARIABLE = "CPB_RESULTS_LOG"
 # A call takes many times longer under a checker; that is no finding of a fuzzer.
 SECONDS_FOR_ONE_INPUT = {"CPB_FUZZ_INPUT_SECONDS": "3600"}
-# The checked code has larger frames than the released code.
+# The code built with checks or without optimization has larger frames than the released code.
 STACK_MIB = 256
 STACK_BYTES = STACK_MIB * 1024**2
 CALLS_OF_A_STACK = 40
@@ -85,6 +88,8 @@ class Checker:
     variables: Mapping[str, str]
     before: Callable[[Path], list[str]]
     read: Callable[[str], list[Report]]
+    # The options of this script that the command which repeats a finding has to have.
+    options: str = ""
     # What follows those words when the first test with a report of a new kind runs once more, if it does.
     when_repeated: Sequence[str] = ()
 
@@ -122,10 +127,13 @@ def sanitizers() -> Checker:
     return Checker("sanitizers", True, variables, in_folder, memory_reports.of_sanitizers)
 
 
-def valgrind() -> Checker:
+def valgrind(suppressions: Path | None = None) -> Checker:
+    left_out = [f"--suppressions={suppressions}"] if suppressions else []
+
     def in_folder(folder: Path) -> list[str]:
         return [
             "valgrind",
+            *left_out,
             f"--error-exitcode={REPORTED}",
             "--leak-check=full",
             "--show-leak-kinds=definite",
@@ -133,11 +141,20 @@ def valgrind() -> Checker:
             "--child-silent-after-fork=yes",
             f"--num-callers={CALLS_OF_A_STACK}",
             f"--max-stackframe={STACK_BYTES}",
+            f"--main-stacksize={STACK_BYTES}",
             "--xml=yes",
             f"--xml-file={folder / REPORT_FILE}",
         ]
 
-    return Checker("valgrind", False, {}, in_folder, memory_reports.of_valgrind, ["--track-origins=yes"])
+    return Checker(
+        "valgrind",
+        is_library_sanitized=False,
+        variables={"RUST_MIN_STACK": str(STACK_BYTES)},
+        before=in_folder,
+        read=memory_reports.of_valgrind,
+        options=f" --suppressions {suppressions}" if suppressions else "",
+        when_repeated=["--track-origins=yes"],
+    )
 
 
 CHECKERS = {"sanitizers": sanitizers, "valgrind": valgrind}
@@ -214,7 +231,9 @@ class Run:
         status, too_large, text = self.start(test, folder)
         reports = self.checker.read(text)
         printed = random_findings.end_of(folder / OUTPUT_FILE)
-        repeat = f"python3 tools/run_memory_checks.py {self.checker.name} FOLDER --filter {test.name}"
+        repeat = (
+            f"python3 tools/run_memory_checks.py {self.checker.name} FOLDER --filter {test.name}{self.checker.options}"
+        )
         new = []
         for each in dict.fromkeys(reports):
             check = {"owner": each.owner, "observed": str(each)}
@@ -322,9 +341,12 @@ def read_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--filter", default="")
     parser.add_argument("--report-seconds", type=float, default=REPORT_SECONDS)
     parser.add_argument("--memory-gib", type=float, default=MEMORY_GIB)
+    parser.add_argument("--suppressions", type=lambda name: Path(name).resolve(strict=True))
     arguments = parser.parse_args(argv)
     if arguments.jobs < 1:
         parser.error("--jobs takes a number of at least 1")
+    if arguments.suppressions and arguments.checker != "valgrind":
+        parser.error("--suppressions is for valgrind")
     if LIBRARY_VARIABLE not in os.environ:
         parser.error(f"{LIBRARY_VARIABLE} names no library")
     if arguments.folder.exists() and any(arguments.folder.iterdir()):
@@ -336,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     arguments = read_arguments(argv)
     folder = arguments.folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    checker = CHECKERS[arguments.checker]()
+    checker = valgrind(arguments.suppressions) if arguments.suppressions else CHECKERS[arguments.checker]()
     library = Path(os.environ[LIBRARY_VARIABLE]) / memory_reports.LIBRARY_FILE
     if is_sanitized(library) != checker.is_library_sanitized:
         print(f"{library} is not the build that the checker {checker.name} needs")

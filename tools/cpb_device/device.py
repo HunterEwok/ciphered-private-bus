@@ -267,6 +267,11 @@ class Device:
         # As the host: bring the group members to a group state it has become the host of, and one
         # that announces itself under an earlier group state to the latest, with a HostLine.
         self.send_host_lines = True
+        # As the host: answer a device its group state does not name in the two steps of the removal
+        # notice (Section 7.6); a test turns this on. What it answered in its session: the type of the
+        # message answered, the key reference and the session reference in it.
+        self.answer_unknown_keys = False
+        self.answered_sessions: set[tuple[str, bytes, bytes]] = set()
         self.send_bootstrap = True
         # As a new device, acknowledge the bootstrap packet at once; a test turns this off to send
         # the acknowledgment itself.
@@ -331,6 +336,7 @@ class Device:
         self.ended_pipes.update(self.pipes)
         self.pipes.clear()
         self.certificate_in_session = False
+        self.answered_sessions.clear()
         return self.session
 
     def session_announcement(self) -> bytes:
@@ -473,6 +479,7 @@ class Device:
             return
         if line_state is not None and self.passes_over_line_of(line_state, value["device"]):
             return
+        self.answer_unknown_key(type_name, data, value, from_address)
         member_key = self.key_of(value["device"], line)
         if member_key is None and self.group_state is not None and not self.answer_everyone:
             self.tell("announcement_of_an_unknown_key", device=value["device"])
@@ -522,6 +529,69 @@ class Device:
             self.send(device_for(peer.device, from_address), self.with_line(self.addressed_announcement(pipe)))
         self.complete(pipe)
         self.offer_line(pipe)
+
+    def answers_first(self, type_name: str, value: dict[str, Any]) -> bool:
+        """Whether this host has not answered a message of `type_name` with the session in the announcement
+        `value` yet: it answers each session of a key once in each of its own, in both steps of the removal
+        notice, and remembers which (Section 7.6)."""
+        answered = (type_name, value["device"], self.wire.session_reference(value["session_key"]))
+        if answered in self.answered_sessions:
+            return False
+        self.answered_sessions.add(answered)
+        return True
+
+    def is_unknown(self, device: bytes) -> bool:
+        """Whether the group state this host holds does not name `device`, nor has it bootstrapped it."""
+        return (
+            self.is_host
+            and self.group_state is not None
+            and self.line_of(device) is None
+            and device not in self.new_devices
+        )
+
+    def answer_unknown_key(self, type_name: str, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
+        """Step 1 of the removal notice: the host answers the announcement of a device it does not know with a
+        KeyNotInGroup, if it serves the epoch of the announcement (Section 7.6)."""
+        session = self.require_session()
+        is_for_another = type_name == "AddressedSessionAnnouncement" and (
+            (value["addressee"], value["addressee_session"]) != (self.reference, session.reference)
+        )
+        if (
+            self.answer_unknown_keys
+            and self.is_unknown(value["device"])
+            and self.group_of(value["epoch"]) is not None
+            and not is_for_another
+            and self.answers_first("SessionAnnouncement", value)
+        ):
+            self.send(reply_to(from_address), self.key_not_in_group(data))
+            self.tell("unknown_key_answered", device=value["device"])
+
+    def take_announcement_with_state(self, message: dict[str, Any], from_address: bytes) -> None:
+        """Step 3 of the removal notice: the host answers a device it does not name, which shows the group
+        state it holds, with the HostLine that proves its key absent (Section 7.6)."""
+        held, state, line = self.state_order, message["group_state"], message["line"]
+        type_name, value = self.wire.read_any(message["announcement"])
+        member_key = line["line"]["member_key"]
+        state_group, group = self.group_of(order_of(state)[0]), self.group_of(value["epoch"])
+        updates = self.updates_from(value["epoch"])
+        if (
+            not self.answer_unknown_keys
+            or not self.is_unknown(value["device"])
+            or held is None
+            or state_group is None
+            or group is None
+            or updates is None
+            or order_of(state) > held
+            or not self.approved(state, state_group, of_a_copy=True)
+            or not self.leads_to_root(line, state)
+            or self.wire.key_reference(member_key) != value["device"]
+            or not self.wire.verifies(type_name, message["announcement"], member_key, group)
+        ):
+            self.tell("announcement_with_state_refused", device=value["device"])
+            return
+        if self.answers_first("AnnouncementWithState", value):
+            self.send(reply_to(from_address), self.host_line_message(value["device"], {"owner_key_updates": updates}))
+            self.tell("removal_shown", device=value["device"])
 
     def bring_forward(self, pipe: Pipe, epoch: int, line_state: StateOrder | None) -> None:
         """As the host that has issued its certificate: brings a group member that announces itself
@@ -1670,6 +1740,8 @@ class Device:
             self.take_announcement(value["announcement"], value["line"], from_address, line_state)
         elif type_name == "HostLine":
             self.take_host_line(value)
+        elif type_name == "AnnouncementWithState":
+            self.take_announcement_with_state(value, from_address)
         elif type_name == "NewDeviceAnnouncement":
             self.take_new_device_announcement(data, value, from_address)
         elif type_name == "BootstrapHostAnnouncement":
@@ -1873,6 +1945,17 @@ class Device:
             "session": self.wire.session_reference(value["session_key"]),
         }
         return self.wire.write("KeyNotInGroup", message)
+
+    def announcement_with_state(self) -> bytes:
+        """The AnnouncementWithState this device answers a KeyNotInGroup with that names it and its session:
+        the group state it holds, its line in it and its session announcement (Section 7.6)."""
+        message = {
+            "header": {},
+            "group_state": self.group_state,
+            "line": self.own_line,
+            "announcement": self.session_announcement(),
+        }
+        return self.wire.write("AnnouncementWithState", message)
 
     def host_line_message(
         self,

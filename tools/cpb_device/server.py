@@ -40,6 +40,7 @@ SETTABLE = frozenset(
         "boot_count",
         "answer_everyone",
         "answer_announcements",
+        "answer_unknown_keys",
         "send_certificates",
         "send_host_lines",
         "send_updates",

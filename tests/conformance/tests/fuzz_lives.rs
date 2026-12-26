@@ -6,7 +6,8 @@
 //! random steps chosen by the seed of its life. The group owner admits and removes devices, moves the host and
 //! updates the owner key; a captured host revokes keys and takes the revocations back; the attacker repeats
 //! earlier messages, cuts devices off and copies one. A life takes about half of the kinds of moves, so that
-//! one kind does not always undo what another began.
+//! one kind does not always undo what another began, and at least one of the moves of several steps
+//! (`Move::STORIES`): in each a device has to refuse, or to take, a message because of what came before it.
 //!
 //! The oracle (`cpb_conformance::oracle`) checks after every step what the bus model forbids, that no packet is
 //! taken twice, that a certificate comes from the host it names, that a device beside its copy stops, and that
@@ -15,7 +16,7 @@
 //! group and they stop.
 //!
 //! A run gives `CPB_FUZZ_INPUTS` steps, 200 unless set, in lives of `STEPS_OF_A_LIFE`; the lives go to the cipher
-//! suites of the library in turns, and the seed of a life says its suite. With `CPB_FUZZ_SCHEDULE_SEED` set to the
+//! suites of the library in turns, and the seed of a life says its suite and its story. With `CPB_FUZZ_SCHEDULE_SEED` set to the
 //! seed of a result line it plays that life alone, and a life that fails then adds the account of its run
 //! (`cpb_conformance::account`).
 
@@ -31,7 +32,7 @@ use std::collections::BTreeMap;
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::judge::a_running_group_admits;
 use cpb_conformance::lives::{
-    CAPTURED_MEMBERS, CORE_MEMBERS, Life, faults_of_a_life, moves_of_a_life, next_move, unlawful_calls,
+    CAPTURED_MEMBERS, CORE_MEMBERS, Life, Move, faults_of_a_life, moves_of_a_life, next_move, unlawful_calls,
 };
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::schedules::tell_the_run;
@@ -91,6 +92,14 @@ fn suite_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<cpb_cipher_suite> 
     suites.get(fuzz::turn_of(0, SEED ^ seed, LIVES_OF_A_SUITE, suites.len())).copied()
 }
 
+/// The story (`Move::STORIES`) that the life with the seed `seed` has for certain: one after another, and with
+/// each round of the `suites` cipher suites one further, so that every suite meets every story.
+fn story_of(seed: u64, suites: usize) -> Option<Move> {
+    let number = SEED ^ seed;
+    let lives_of_a_round = LIVES_OF_A_SUITE.saturating_mul(u64::try_from(suites).unwrap_or(1));
+    Move::STORIES.get(fuzz::turn_of(number, number, lives_of_a_round, Move::STORIES.len())).copied()
+}
+
 /// Records a finding of a life; gives it.
 fn found(world: &World, observed: String) -> Result<String, Failure> {
     let claim = Claim {
@@ -108,16 +117,16 @@ fn found(world: &World, observed: String) -> Result<String, Failure> {
 /// Plays the life of `seed`, the one numbered `played` of the run; gives its findings and its account.
 fn play(
     watchdog: &Watchdog,
-    (seed, suite): (u64, cpb_cipher_suite),
+    (seed, suite, story): (u64, cpb_cipher_suite, Move),
     (played, lives): (u64, u64),
     is_told: bool,
 ) -> Result<(Vec<String>, Account), Failure> {
     let mut failed = Vec::new();
     let mut world = World::new(seed);
     let mut random = Random::new(seed);
-    let has_a_captured_host = random.chance(1, 2);
+    let has_a_captured_host = story.needs_a_captured_host().unwrap_or(random.chance(1, 2));
     let is_closed = random.chance(1, CLOSED_ONE_IN);
-    let moves = moves_of_a_life(&mut random);
+    let moves = moves_of_a_life(&mut random, story);
     let name = format!(
         "{}={seed}: life in suite 0x{:04X} with a {} host and the moves {moves:?}",
         fuzz::SCHEDULE_SEED_VARIABLE,
@@ -189,7 +198,8 @@ fn fuzz_lives_of_a_group() -> Result<(), Failure> {
     let mut account = Account::default();
     for (played, seed) in (0_u64..).zip(&seeds) {
         let suite = suite_of(*seed, &suites).ok_or("no cipher suite has the life")?;
-        let (findings, of_the_life) = play(&watchdog, (*seed, suite), (played, lives), asked.is_some())?;
+        let story = story_of(*seed, suites.len()).ok_or("no story is left for the life")?;
+        let (findings, of_the_life) = play(&watchdog, (*seed, suite, story), (played, lives), asked.is_some())?;
         failed.extend(findings);
         account.add(of_the_life);
     }
@@ -211,13 +221,28 @@ fn fuzz_lives_of_a_group() -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SEED, suite_of};
+    use std::collections::BTreeSet;
+
+    use super::{LIVES_OF_A_SUITE, SEED, story_of, suite_of};
     use cpb_conformance::SUITES;
+    use cpb_conformance::lives::Move;
 
     #[test]
     fn the_seed_of_a_life_says_its_suite() {
         assert_eq!(suite_of(SEED, &SUITES), SUITES.first().copied());
         assert_eq!(suite_of(SEED ^ 2, &SUITES), SUITES.get(1).copied());
         assert_eq!(suite_of(SEED, &[]), None);
+    }
+
+    #[test]
+    fn four_lives_in_a_row_have_the_four_stories_and_every_suite_meets_each() {
+        let of = |life: u64| story_of(SEED ^ life, SUITES.len());
+        let stories: BTreeSet<Option<Move>> = (0..4).map(of).collect();
+        assert_eq!(stories, Move::STORIES.into_iter().map(Some).collect());
+        let suites = u64::try_from(SUITES.len()).unwrap_or_default();
+        let lives = 0..LIVES_OF_A_SUITE.saturating_mul(suites).saturating_mul(4);
+        let met: BTreeSet<_> =
+            lives.map(|life| (suite_of(SEED ^ life, &SUITES).map(|suite| suite.0), of(life))).collect();
+        assert_eq!(met.len(), SUITES.len().saturating_mul(Move::STORIES.len()));
     }
 }

@@ -39,6 +39,8 @@ use crate::owed::what_followed;
 use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
 
+mod stories;
+
 /// Core devices besides the host at the start of a life.
 pub const CORE_MEMBERS: usize = 3;
 /// Captured devices besides the host at the start of a life.
@@ -105,11 +107,22 @@ pub enum Move {
     Partition,
     /// A second device starts from a copy of the records of a group member.
     Copy,
+    /// A group member that has not heard of its copy is given what the copy announced (format 7.2, 7.3).
+    HeardOfACopy,
+    /// A captured host revokes the key of a sender and takes that back, and the packets a device took from that
+    /// sender are given to it again (format 6.7, 9.5).
+    RevocationTakenBack,
+    /// The host moves from a captured device to another that nobody hears yet; the former one passes on what the
+    /// new one signed, in the epoch the group members reach by the owner key update alone (format 9.6, 11.6).
+    NewHostNotHeard,
+    /// A group member begins a session, and its transfer to the host overtakes what it sent there before
+    /// (format 7.5, 9.13).
+    OvertakenPackets,
 }
 
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 19] = [
+    pub const OPTIONAL: [Self; 23] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -129,14 +142,33 @@ impl Move {
         Self::Replay,
         Self::Partition,
         Self::Copy,
+        Self::HeardOfACopy,
+        Self::RevocationTakenBack,
+        Self::NewHostNotHeard,
+        Self::OvertakenPackets,
     ];
+
+    /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
+    /// least one.
+    pub const STORIES: [Self; 4] =
+        [Self::HeardOfACopy, Self::RevocationTakenBack, Self::NewHostNotHeard, Self::OvertakenPackets];
+
+    /// Whether the move needs a captured host (true) or a core one (false); none if it needs neither.
+    #[must_use]
+    pub fn needs_a_captured_host(self) -> Option<bool> {
+        match self {
+            Self::Revocation | Self::RevocationTakenBack | Self::NewHostNotHeard => Some(true),
+            Self::OvertakenPackets => Some(false),
+            _ => None,
+        }
+    }
 }
 
-/// Which moves a life takes: a life with few kinds of moves goes further with each than one with all.
+/// Which moves a life takes, `story` among them: a life with few kinds of moves goes further with each than one
+/// with all.
 #[must_use]
-pub fn moves_of_a_life(random: &mut Random) -> Vec<Move> {
-    let chosen: Vec<Move> = Move::OPTIONAL.into_iter().filter(|_| random.chance(1, 2)).collect();
-    if chosen.is_empty() { Move::OPTIONAL.to_vec() } else { chosen }
+pub fn moves_of_a_life(random: &mut Random, story: Move) -> Vec<Move> {
+    Move::OPTIONAL.into_iter().filter(|one| random.chance(1, 2) || *one == story).collect()
 }
 
 /// The next move: more than half deliver.
@@ -314,15 +346,7 @@ impl Life {
     /// captured devices failed.
     pub fn take(&mut self, world: &mut World, test: &str, random: &mut Random, step: Move) -> Result<(), Failure> {
         match step {
-            Move::Deliver => {
-                for _ in 0..=random.below(MOST_MESSAGES_OF_A_STEP) {
-                    self.cut(world);
-                    if world.network.is_empty() {
-                        break;
-                    }
-                    world.step()?;
-                }
-            }
+            Move::Deliver => self.deliver_some(world, random)?,
             Move::Rest => self.rest(world)?,
             Move::Transfer => self.transfer(world, random)?,
             Move::CapturedTransfer => self.captured_transfer(world, random)?,
@@ -355,7 +379,14 @@ impl Life {
             Move::PassedOnState => self.passed_on_state(world, random)?,
             Move::Replay => self.replay(world, random)?,
             Move::Partition => self.partition(world, random),
-            Move::Copy => self.copy(world, test, random)?,
+            Move::Copy => {
+                let is_cut_off = random.chance(1, 2);
+                self.copy(world, test, random, is_cut_off)?;
+            }
+            Move::HeardOfACopy => self.heard_of_a_copy(world, test, random)?,
+            Move::RevocationTakenBack => self.revocation_taken_back(world, random)?,
+            Move::NewHostNotHeard => self.new_host_not_heard(world, random)?,
+            Move::OvertakenPackets => self.overtaken_packets(world, random)?,
         }
         Ok(world.observe()?)
     }
@@ -368,6 +399,18 @@ impl Life {
         for id in sent {
             world.network.take(id);
         }
+    }
+
+    /// The network delivers a few messages, as its faults say.
+    fn deliver_some(&self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
+        for _ in 0..=random.below(MOST_MESSAGES_OF_A_STEP) {
+            self.cut(world);
+            if world.network.is_empty() {
+                break;
+            }
+            world.step()?;
+        }
+        Ok(())
     }
 
     /// The network delivers all it holds, as its faults say.
@@ -398,38 +441,49 @@ impl Life {
     }
 
     fn captured_transfer(&mut self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
-        /// A transfer of two data packets of which the first is sent, so that the transfer goes on.
+        let pairs = self.captured_pairs(world, |_| true)?;
+        let Some((sender, receiver)) = one_of(random, &pairs) else { return Ok(()) };
+        self.captured_transfer_between(world, &sender, &receiver)
+    }
+
+    /// A transfer of two data packets of which the first is sent, so that the transfer goes on.
+    fn captured_transfer_between(
+        &mut self,
+        world: &mut World,
+        sender: &CapturedDevice,
+        receiver: &Member,
+    ) -> Result<(), Failure> {
         const LENGTH: i128 = 2;
         const NOT_THE_LAST: i128 = 0;
-        let Some((sender, receiver)) = self.captured_pair(world, random)? else { return Ok(()) };
         for (type_name, field, value) in [
             ("SetupPacketContent", "max_transfer_length", LENGTH),
             ("DataPacketContent", "end_of_transfer", NOT_THE_LAST),
         ] {
             let content = Content::honest(type_name, json::object([(field, Value::Number(value))]));
-            let packet = sealed(world, &self.captured, &sender, &receiver.reference, content)?;
-            put_in_flight(world, &sender, &receiver, packet);
+            let packet = sealed(world, &self.captured, sender, &receiver.reference, content)?;
+            put_in_flight(world, sender, receiver, packet);
         }
         self.meet("transfers of a captured device");
         Ok(())
     }
 
-    /// A captured device and a living core device that hold the keys of a pipe with each other.
-    fn captured_pair(
+    /// The captured devices for which `is_wanted` and the living core devices, two by two, that hold the keys of
+    /// a pipe with each other.
+    fn captured_pairs(
         &self,
         world: &mut World,
-        random: &mut Random,
-    ) -> Result<Option<(CapturedDevice, Member)>, Failure> {
+        is_wanted: impl Fn(&CapturedDevice) -> bool,
+    ) -> Result<Vec<(CapturedDevice, Member)>, Failure> {
         let mut pairs = Vec::new();
         let living = self.living(world);
-        for holder in &self.holders {
+        for holder in self.holders.iter().filter(|holder| is_wanted(holder)) {
             for member in &living {
                 if holds_pipe_with(world, &self.captured, holder, &member.reference)? {
                     pairs.push((holder.clone(), member.clone()));
                 }
             }
         }
-        Ok(one_of(random, &pairs))
+        Ok(pairs)
     }
 
     fn new_session(&self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
@@ -612,14 +666,7 @@ impl Life {
                 candidates.push(Acting::Core(member));
             }
         }
-        // A captured device is given the next owner key update alone, not those of a group copy.
-        let epoch = i128::from(manage::epoch_of_owner(world, &self.group)?);
-        for holder in self.captured_members() {
-            let state = self.captured.command(world, &holder, "state", [])?;
-            if state.get("epoch").and_then(Value::as_number) == Some(epoch) {
-                candidates.push(Acting::Captured(holder));
-            }
-        }
+        candidates.extend(self.captured_in_the_epoch_of_the_owner(world)?.into_iter().map(Acting::Captured));
         let Some(new_host) = one_of(random, &candidates) else { return Ok(()) };
         let is_needed = self.group.captured_host.is_none() && self.honest_members(world).len() <= LEAST_CORE_MEMBERS;
         let former = if random.chance(1, 4) && !is_needed { FormerHost::Removed } else { FormerHost::Stays };
@@ -672,27 +719,29 @@ impl Life {
 
     fn passed_on_state(&mut self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
         let Some(host) = self.certifying_host(world)? else { return Ok(()) };
-        let mut pairs = Vec::new();
-        let named: Vec<Member> = self.group.members.clone();
-        for member in named.into_iter().filter(|member| !self.is_copied(member)) {
-            if !lives(world, member.device) {
-                continue;
-            }
-            for holder in self.holders.iter().filter(|holder| **holder != host) {
-                if holds_pipe_with(world, &self.captured, holder, &member.reference)? {
-                    pairs.push((holder.clone(), member.clone()));
-                }
-            }
-        }
+        let named: Vec<Vec<u8>> = self.group.members.iter().map(|member| member.reference.clone()).collect();
+        let mut pairs = self.captured_pairs(world, |holder| *holder != host)?;
+        pairs.retain(|(_, member)| named.contains(&member.reference) && !self.is_copied(member));
         let Some((holder, member)) = one_of(random, &pairs) else { return Ok(()) };
+        self.pass_on_state(world, &host, &holder, &member)
+    }
+
+    /// `holder` seals to `member` the group state update packet that `host` would send it.
+    fn pass_on_state(
+        &mut self,
+        world: &mut World,
+        host: &CapturedDevice,
+        holder: &CapturedDevice,
+        member: &Member,
+    ) -> Result<(), Failure> {
         let held = state_of(world, member.device)?;
         let changes = json::object([
             ("group_state_number", Value::Number(i128::from(held.group_state_number))),
             ("owner_key_updates", Value::Array(Vec::new())),
         ]);
-        let content = Content::honest("GroupStateUpdatePacketContent", changes).made_by(&host);
-        let packet = sealed(world, &self.captured, &holder, &member.reference, content)?;
-        put_in_flight(world, &holder, &member, packet);
+        let content = Content::honest("GroupStateUpdatePacketContent", changes).made_by(host);
+        let packet = sealed(world, &self.captured, holder, &member.reference, content)?;
+        put_in_flight(world, holder, member, packet);
         self.meet("group states of the host passed on by another device");
         Ok(())
     }
@@ -761,9 +810,8 @@ impl Life {
         self.cut_off = None;
     }
 
-    /// A second device starts from the records of a group member, which half of the time is cut off and so does
-    /// not hear of it.
-    fn copy(&mut self, world: &mut World, test: &str, random: &mut Random) -> Result<(), Failure> {
+    /// A second device starts from the records of a group member, which does not hear of it if `is_cut_off`.
+    fn copy(&mut self, world: &mut World, test: &str, random: &mut Random, is_cut_off: bool) -> Result<(), Failure> {
         let members = self.honest_members(world);
         if self.copied.is_some() || members.len() <= LEAST_CORE_MEMBERS {
             return Ok(());
@@ -772,7 +820,7 @@ impl Life {
         if state_of(world, member.device)?.role != cpb_role::CPB_ROLE_MEMBER {
             return Ok(());
         }
-        if random.chance(1, 2) {
+        if is_cut_off {
             self.cut_off_from(world, Participant::Device(member.device));
         }
         let holder = world.devices.get(member.device).ok_or("no such device")?;
@@ -1063,6 +1111,7 @@ mod tests {
             world.faults = faults_of_a_life(&mut random);
             for step in 0..STEPS {
                 let next = next_move(&mut random, &Move::OPTIONAL);
+                // A new device is a core.
                 if next == Move::Bootstrapping {
                     continue;
                 }

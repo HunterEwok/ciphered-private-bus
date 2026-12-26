@@ -591,7 +591,8 @@ const ALWAYS_TAKEN: [&str; 11] = [
 /// Whether the text lets `function` return `status` in a running group whose members have power,
 /// memory and storage, and lose nothing but messages and power: a call that opens a transfer waits
 /// for a session, a certificate or the end of a suspension, or is not permitted (api.md 4, 6.1); a
-/// data packet right after it waits only for room (6.1); a message is taken or discarded (4.1).
+/// data packet right after it waits only for room (6.1); a message is taken or discarded (4.1); the host gives
+/// `CPB_STATUS_EMPTY` past its last admission request (Appendix B).
 #[must_use]
 pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
     match function {
@@ -609,6 +610,7 @@ pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
         ]
         .contains(&status),
         "cpb_core_send_data" => [cpb_status::CPB_STATUS_OK, cpb_status::CPB_STATUS_BLOCKED].contains(&status),
+        "cpb_core_get_admission_request" => status == cpb_status::CPB_STATUS_EMPTY || Refusal::AnyStatus.admits(status),
         _ if ALWAYS_TAKEN.contains(&function) => status == cpb_status::CPB_STATUS_OK,
         _ => Refusal::AnyStatus.admits(status),
     }
@@ -626,8 +628,7 @@ const REFUSED_WHILE_A_RECORD_IS_MISSING: [&str; 5] = [
 /// As `a_running_group_admits`, in a group whose applications may be slow to store a record or fail to: what
 /// the group owner approved then waits, and until it is taken the host gives `CPB_STATUS_WRONG_STATE` to the
 /// next approval (api.md 8.3); a call that needs a random value before the random seed of the startup is
-/// stored gives `CPB_STATUS_SEED_NOT_STORED` (api.md 2.5). A startup is admitted nothing more. The host gives
-/// `CPB_STATUS_EMPTY` past its last admission request.
+/// stored gives `CPB_STATUS_SEED_NOT_STORED` (api.md 2.5). A startup is admitted nothing more.
 #[must_use]
 pub fn a_group_with_failing_storage_admits(function: &str, status: cpb_status) -> bool {
     let waits = match status {
@@ -635,10 +636,7 @@ pub fn a_group_with_failing_storage_admits(function: &str, status: cpb_status) -
         cpb_status::CPB_STATUS_WRONG_STATE => function != "cpb_core_receive",
         _ => false,
     };
-    let is_past_the_last = function == "cpb_core_get_admission_request" && status == cpb_status::CPB_STATUS_EMPTY;
-    a_running_group_admits(function, status)
-        || is_past_the_last
-        || (waits && REFUSED_WHILE_A_RECORD_IS_MISSING.contains(&function))
+    a_running_group_admits(function, status) || (waits && REFUSED_WHILE_A_RECORD_IS_MISSING.contains(&function))
 }
 
 /// Who is given a bootstrapping code.
@@ -1119,6 +1117,8 @@ mod tests {
         assert!(!a_running_group_admits("cpb_core_load_record", cpb_status::CPB_STATUS_INVALID_RECORD));
         assert!(a_running_group_admits("cpb_core_cancel_suspension", cpb_status::CPB_STATUS_WRONG_STATE));
         assert!(!a_running_group_admits("cpb_core_cancel_suspension", cpb_status::CPB_STATUS_NOT_BUILT));
+        assert!(a_running_group_admits("cpb_core_get_admission_request", cpb_status::CPB_STATUS_EMPTY));
+        assert!(!a_running_group_admits("cpb_core_open_transfer", cpb_status::CPB_STATUS_EMPTY));
     }
 
     #[test]

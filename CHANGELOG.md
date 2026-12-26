@@ -255,6 +255,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- An owner key update that came from the network while the same one, approved on the device, was
+  being taken was logged as discarded by `CPB_CHECK_CAPACITY` of `api 5.2`. It fails no check: the
+  log now names `CPB_CHECK_NONE` and `format 11.4`.
 - A host whose device key is held outside the library asked for the signature of a group state
   certificate after the group closure, when it started again before it had issued its first
   certificate, and before its first session had begun, and wrote the record of that certificate.

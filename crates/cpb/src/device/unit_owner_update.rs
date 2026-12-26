@@ -265,6 +265,9 @@ fn updates_that_follow_one_another_all_go_to_all_devices_also_from_a_host_that_k
     }
 }
 
+/// The section of the text that the log names for an owner key update approved on the device.
+const SECTION_OF_UPDATE: &core::ffi::CStr = c"format 11.4";
+
 #[test]
 fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work_of_the_host() {
     let keys = OwnerKeys::new();
@@ -283,6 +286,9 @@ fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work
     update(host, &keys, 0);
     assert_eq!(storages[HOST].store_next(&mut host.core), Some(UPDATE_RECORDS[0]));
     assert_eq!(give(&mut host.core, &anyone_at(), &same), Err(Status::Discarded));
+    // It fails no check: the core takes it in its order, from what was approved on it (format 11.4).
+    assert_eq!(discarded_by(&host.core), Rule::None);
+    assert_eq!(host.core.last_error().unwrap().section, SECTION_OF_UPDATE);
     storages[HOST].store_all(host);
     assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Host, NEXT_EPOCH));
 

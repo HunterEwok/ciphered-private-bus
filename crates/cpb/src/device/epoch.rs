@@ -32,6 +32,8 @@ use crate::status::Status;
 const SECTION_EPOCH: &core::ffi::CStr = c"format 6.5";
 /// The section of the records and their confirmation.
 const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
+/// The section of an owner key update that the group owner approved on the device.
+const SECTION_APPROVED_UPDATE: &core::ffi::CStr = c"format 11.4";
 
 /// The records the move writes before the core moves: the Group of the next epoch.
 const GROUP_RECORDS: usize = 1;
@@ -118,7 +120,12 @@ impl Core<'_> {
         } else {
             StoreQueue::has_room(self.store_table, GROUP_RECORDS)
         };
-        if self.changes_group() || !has_room || self.is_approved_update(link) {
+        // The update approved on this device fails no check: the core takes it in its order, from what
+        // was approved on it, and the same one from the network changes nothing (format 11.4).
+        if self.is_approved_update(link) {
+            return Err(discard(Rule::None, SECTION_APPROVED_UPDATE, here!()));
+        }
+        if self.changes_group() || !has_room {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let epoch = match self.follow(link, message) {

@@ -688,7 +688,7 @@ fn draft_bitmaps<'a>(
 /// The number of the next certificate: one above the highest drafted, or above the issued one's.
 fn next_host_number(hosted: Hosted) -> Option<u32> {
     let issued = hosted.issued.map(|issued| issued.host_number);
-    hosted.last_drafted.max(issued).map_or(Some(FIRST_HOST_NUMBER), |last| last.checked_add(1))
+    hosted.last_drafted.max(issued).map_or(Some(FIRST_HOST_NUMBER), |last| crate::limits::next_host_number(last).ok())
 }
 
 /// What the bitmaps of `marks` say of line `line_index`: suspended, revoked.

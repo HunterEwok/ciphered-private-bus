@@ -2065,7 +2065,8 @@ impl<'m> Core<'m> {
                 return Err(failure);
             }
         }
-        let Some(boot_count) = self.boot_count.checked_add(1) else {
+        let Ok(boot_count) = crate::limits::next_boot_count(self.boot_count).map(crate::limits::NextBootCount::count)
+        else {
             // The session with the largest boot count has ended: the device stops (format 13.2).
             self.stop(StopReason::BootCountExhausted)?;
             return Err(Failure::new(Status::Stopped, SECTION_NUMBERS, here!()));

@@ -445,7 +445,7 @@ impl Core<'_> {
     /// Whether the session held is the one with the largest boot count, which has no session after it:
     /// a step that would begin a new session stops the core instead (format 13.2).
     pub(super) const fn is_last_session(&self) -> bool {
-        self.boot_count.checked_add(1).is_none()
+        crate::limits::next_boot_count(self.boot_count).is_err()
     }
 
     /// The events a step needs room for that reports one event and then begins a new session: in the

@@ -244,14 +244,12 @@ pub(crate) enum NumberLimit {
     /// an owner key update or a group closure (format 13.2).
     NoGroupStateInEpoch,
     /// The host certifies nothing more until a new group state (format 13.2).
-    #[cfg(any(test, kani))]
     NoCertificateInGroupState,
     /// The owner key no longer changes; the group goes on in this epoch or ends by a group
     /// closure (format 13.2).
     NoOwnerKeyUpdate,
     /// The device starts no further session; it returns only by bootstrapping with a new
     /// device key (format 13.2).
-    #[cfg(any(test, kani))]
     NoFurtherSession,
 }
 
@@ -273,7 +271,6 @@ pub(crate) const fn next_group_state_number(current: u32) -> Result<u32, NumberL
 /// # Errors
 ///
 /// [`NumberLimit::NoCertificateInGroupState`].
-#[cfg(any(test, kani))]
 pub(crate) const fn next_host_number(current: u32) -> Result<u32, NumberLimit> {
     match current.checked_add(1) {
         Some(next) => Ok(next),
@@ -301,7 +298,6 @@ const _: () = {
 
 /// The boot count of a session the device begins by its own start (format 13.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(test, kani))]
 pub(crate) enum NextBootCount {
     /// A session with this count; another may follow.
     Session(u32),
@@ -315,12 +311,20 @@ pub(crate) enum NextBootCount {
 /// # Errors
 ///
 /// [`NumberLimit::NoFurtherSession`]: the count is already 2^32 - 1.
-#[cfg(any(test, kani))]
 pub(crate) const fn next_boot_count(current: u32) -> Result<NextBootCount, NumberLimit> {
     match current.checked_add(1) {
         Some(u32::MAX) => Ok(NextBootCount::LastSession(u32::MAX)),
         Some(next) => Ok(NextBootCount::Session(next)),
         None => Err(NumberLimit::NoFurtherSession),
+    }
+}
+
+impl NextBootCount {
+    /// The boot count itself.
+    pub(crate) const fn count(self) -> u32 {
+        match self {
+            Self::Session(count) | Self::LastSession(count) => count,
+        }
     }
 }
 

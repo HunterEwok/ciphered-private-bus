@@ -5,7 +5,7 @@
 //! (api.md 11.3). A test drives it step by step or lets it run; every input and output goes into
 //! the history, from which a failed run is told and repeated.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
@@ -282,6 +282,12 @@ pub enum RecordOrder {
 /// A check run after every step of a run, with the world as it is then: what a test holds to of
 /// the whole run, beside what it checks itself.
 pub trait Observer: std::fmt::Debug {
+    /// How many packets it held a device to take so far: a run that gave none that a device has to take shows
+    /// nothing about that.
+    fn packets_owed(&self) -> usize {
+        0
+    }
+
     /// Looks at the world after a step; an error ends the run.
     ///
     /// # Errors
@@ -289,6 +295,24 @@ pub trait Observer: std::fmt::Debug {
     /// What the observer holds to does not hold.
     fn after_step(&mut self, world: &mut World) -> Result<(), String>;
 }
+
+/// A setup packet or a data packet of a transfer that a device sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransferPacket {
+    /// The position of the sender.
+    pub sender: usize,
+    /// The key reference of the receiver.
+    pub receiver: Vec<u8>,
+    /// The number of the transfer.
+    pub transfer_number: u32,
+    /// The number of the data packet, or `SETUP_PACKET_NUMBER`.
+    pub packet_number: u32,
+    /// Whether someone was given it with other bytes than the sender put in flight.
+    pub is_changed: bool,
+}
+
+/// The number of the setup packet of a transfer (format 9.5).
+pub const SETUP_PACKET_NUMBER: u32 = 0;
 
 /// The simulation.
 #[derive(Debug)]
@@ -333,6 +357,8 @@ pub struct World {
     /// Every message put in flight, in order, as the attacker who owns the network saw it, to
     /// repeat it later or deliver it elsewhere.
     pub seen: Vec<Envelope>,
+    /// The packets that `open_transfer` and `send_data` put in flight, by the number of the message.
+    pub transfer_packets: BTreeMap<u64, TransferPacket>,
     /// Participants the network does not reach: a message for them is not delivered to them,
     /// though the attacker may still give it to them with `deliver_to` or `inject`.
     pub isolated: Vec<Participant>,
@@ -387,6 +413,7 @@ impl World {
             captured: Vec::new(),
             heard: BTreeSet::new(),
             unpolled: Vec::new(),
+            transfer_packets: BTreeMap::new(),
             captured_devices: None,
             random: Random::new(seed),
             owner_key_random: Random::new(!seed),
@@ -1270,6 +1297,7 @@ impl World {
     /// The participant broke a rule of the interface or has no power.
     pub fn deliver_to(&mut self, envelope: &Envelope, recipient: Participant) -> Result<Call, String> {
         let now = self.now;
+        self.note_a_change(envelope);
         self.heard.insert(Heard { recipient, address: envelope.from_address.clone(), origin: envelope.from });
         let call = match recipient {
             Participant::Device(position) => {
@@ -1291,6 +1319,38 @@ impl World {
         self.log(recipient, Happening::Delivered { id: envelope.id, call });
         self.settle(recipient)?;
         Ok(call)
+    }
+
+    /// Notes that a packet of a transfer is given with other bytes than its sender put in flight.
+    fn note_a_change(&mut self, given: &Envelope) {
+        let Some(packet) = self.transfer_packets.get_mut(&given.id) else {
+            return;
+        };
+        let sent = self.seen.iter().rev().find(|envelope| envelope.id == given.id);
+        packet.is_changed |= sent.is_none_or(|sent| sent.bytes != given.bytes);
+    }
+
+    /// Keeps the packet that a command of a transfer put in flight since `mark`: the one message for the
+    /// receiver. What the command sent is not known if there are more.
+    pub(crate) fn note_transfer_packet(&mut self, mark: usize, packet: TransferPacket) {
+        let sender = Participant::Device(packet.sender);
+        let is_for_the_receiver = |id: u64| {
+            let sent = self.seen.iter().rev().find(|envelope| envelope.id == id);
+            sent.is_some_and(|envelope| {
+                matches!(&envelope.destination, Destination::Device { key_reference, .. } if *key_reference == packet.receiver)
+            })
+        };
+        let entries = self.history.get(mark..).unwrap_or_default().iter();
+        let ids: Vec<u64> = entries
+            .filter(|entry| entry.participant == sender)
+            .filter_map(|entry| match entry.happening {
+                Happening::Sent { id, .. } if is_for_the_receiver(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        if let [id] = ids.as_slice() {
+            self.transfer_packets.insert(*id, packet);
+        }
     }
 
     /// Gives a participant a message that the attacker sends from `from_address`, as the network

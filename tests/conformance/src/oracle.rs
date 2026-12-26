@@ -26,6 +26,7 @@ use cpb_sys::{
 };
 
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
+use crate::owed::{NotTaken, Owed, PeerShown, Shown};
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
@@ -205,6 +206,8 @@ pub struct Oracle {
     sealed: BTreeMap<Vec<u8>, u64>,
     /// The session public key an honest device announced under each boot count, by its key reference.
     announced: BTreeMap<(Vec<u8>, u32), Vec<u8>>,
+    /// The packets that devices have to take.
+    owed: Owed,
 }
 
 impl Oracle {
@@ -219,7 +222,21 @@ impl Oracle {
             captured_keys: BTreeSet::new(),
             sealed: BTreeMap::new(),
             announced: BTreeMap::new(),
+            owed: Owed::default(),
         }
+    }
+
+    /// The result of a packet that a device had to take and did not.
+    fn a_packet_was_owed(&self, world: &World, not_taken: &NotTaken) -> Result<(), String> {
+        let claim = Claim {
+            test: &self.test,
+            requirements: &[],
+            section: "format 9.5, 9.13, C.3",
+            expected: not_taken.expected,
+            strength: Strength::Required,
+        };
+        record(world, claim, &not_taken.observed, false).map_err(|failure| failure.0)?;
+        Err(format!("{}: a packet that a device has to take was not taken: {}", self.test, not_taken.observed))
     }
 
     fn view(&mut self, device: usize) -> &mut View {
@@ -509,6 +526,7 @@ impl Oracle {
     /// (api.md 5.3), and is returned as the error of the step.
     fn snapshots(&mut self, world: &mut World) -> Result<Vec<Broken>, String> {
         let mut broken = Vec::new();
+        self.owed.begin_snapshots();
         for device in 0..world.devices.len() {
             let Some(holder) = world.devices.get_mut(device) else {
                 continue;
@@ -530,12 +548,24 @@ impl Oracle {
             if self.shows_nothing_yet(device, state.role, kept) {
                 continue;
             }
+            let mut shown = shown_state(&state);
+            shown.is_held_up = state.suspended
+                || !holder.store.pending().is_empty()
+                || holder.layer.is_some()
+                || holder.leaves_events
+                || world.unpolled.contains(&Participant::Device(device));
+            shown.places = usize::try_from(holder.config.limits.max_open_transfers).unwrap_or(0);
+            shown.window = u64::from(holder.config.limits.receive_window);
+            shown.deadline = world.deadlines.get(device).copied().flatten();
             let mut host = None;
             let mut shown_uncopied = Vec::new();
             let mut shown_copied = Vec::new();
             let mut shown_sessions = Vec::new();
             for position in 0..state.peer_count {
                 if let Ok((call, peer)) = holder.peer(position) {
+                    if call.is_ok() {
+                        shown.peers.insert(reference(&peer.device), shown_peer(&peer));
+                    }
                     if call.is_ok() && peer.is_host {
                         host = Some(reference(&peer.device));
                     }
@@ -547,6 +577,9 @@ impl Oracle {
                         shown_copied.push(SessionFields::of(&peer));
                     }
                 }
+            }
+            if [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST].contains(&state.role) {
+                self.owed.shows(device, shown);
             }
             let view = self.view(device);
             view.snapshot_given = true;
@@ -577,6 +610,27 @@ impl Oracle {
             }
         }
         Ok(broken)
+    }
+}
+
+/// What `Owed` reads of the state of a device.
+fn shown_state(state: &cpb_core_state) -> Shown {
+    Shown {
+        reference: reference(&state.device),
+        boot_count: state.boot_count,
+        is_host: state.role == cpb_role::CPB_ROLE_HOST,
+        group_state: (state.epoch, state.group_state_number),
+        is_ready: state.ready,
+        ..Shown::default()
+    }
+}
+
+/// What `Owed` reads of another device in the state of a device.
+fn shown_peer(peer: &cpb_peer_state) -> PeerShown {
+    PeerShown {
+        boot_count: peer.boot_count,
+        is_host: peer.is_host,
+        is_held_back: peer.suspended || peer.key_revoked || peer.key_copied,
     }
 }
 
@@ -1059,13 +1113,21 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
 }
 
 impl Observer for Oracle {
+    fn packets_owed(&self) -> usize {
+        self.owed.count()
+    }
+
     fn after_step(&mut self, world: &mut World) -> Result<(), String> {
+        let position = self.position;
         // What happened comes first: a wipe ends the snapshots of a device, restored records make it
         // a captured one, and the state it shows is the one its last events led to.
         let mut broken = self.read_history(world);
         broken.extend(self.snapshots(world)?);
+        let entries = world.history.get(position..).unwrap_or_default();
+        let honest: BTreeSet<usize> = (0..world.devices.len()).filter(|device| self.honest(*device)).collect();
+        let not_taken = self.owed.after_step(world, entries, |device| honest.contains(&device));
         let Some(first) = broken.into_iter().next() else {
-            return Ok(());
+            return not_taken.map_or(Ok(()), |not_taken| self.a_packet_was_owed(world, &not_taken));
         };
         let section = format!("models/bus/bus.pyv, safety [{}]", first.property);
         let claim = Claim {

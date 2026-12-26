@@ -14,7 +14,7 @@ use crate::interface::{
     UNWRITTEN, Violation, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, written_bytes,
 };
 use crate::network::Participant;
-use crate::world::World;
+use crate::world::{SETUP_PACKET_NUMBER, TransferPacket, World};
 
 /// The room given for a bootstrapping code written by the core: far above the largest code of any
 /// cipher suite (format 8.1), so that a call never fails for want of room.
@@ -154,6 +154,8 @@ impl World {
         max_transfer_length: u32,
         application_protocol: u16,
     ) -> Result<(Call, u32), String> {
+        let mark = self.mark();
+        let key_reference = receiver.to_vec();
         let receiver = reference(receiver)?;
         let now = self.now;
         let mut transfer_number = 0u32;
@@ -170,6 +172,16 @@ impl World {
                 )
             }
         })?;
+        if call.is_ok() {
+            let packet = TransferPacket {
+                sender: position,
+                receiver: key_reference,
+                transfer_number,
+                packet_number: SETUP_PACKET_NUMBER,
+                is_changed: false,
+            };
+            self.note_transfer_packet(mark, packet);
+        }
         Ok((call, transfer_number))
     }
 
@@ -187,9 +199,11 @@ impl World {
         end_of_transfer: bool,
         payload: &[u8],
     ) -> Result<Call, String> {
+        let mark = self.mark();
+        let key_reference = receiver.to_vec();
         let receiver = reference(receiver)?;
         let now = self.now;
-        self.core_command(position, "cpb_core_send_data", |core| {
+        let call = self.core_command(position, "cpb_core_send_data", |core| {
             // SAFETY: the core is live; the pointers are valid for the call.
             unsafe {
                 cpb_sys::cpb_core_send_data(
@@ -203,7 +217,18 @@ impl World {
                     payload.len(),
                 )
             }
-        })
+        })?;
+        if call.is_ok() {
+            let packet = TransferPacket {
+                sender: position,
+                receiver: key_reference,
+                transfer_number,
+                packet_number,
+                is_changed: false,
+            };
+            self.note_transfer_packet(mark, packet);
+        }
+        Ok(call)
     }
 
     /// `cpb_core_cancel_transfer`.

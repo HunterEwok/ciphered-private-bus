@@ -285,6 +285,14 @@ model reads its relations:
 | a message a core puts in flight, by its kind and the key reference it is addressed to | `sent_setup`, `sent_d`, `hstate_packet` and the other steps that send |
 | the records of a device given to another core or put back older | `bad(D)`: the oracle checks nothing of what that device does |
 
+The properties of the model say what a device must not do, and a device that discarded everything would
+keep to them. So the oracle also holds a device to the packets it has to take
+(`tests/conformance/src/owed.rs`): a setup or data packet of an honest sender, given unchanged and for
+the first time, has to be accepted where the interface shows that every condition of
+`docs/spec/format.md`, Sections 9.5 and 9.13, holds, whatever the network delivered before it or lost.
+Where a condition does not show, such as whether a group member holds the line of another, the packet is
+not judged. The fuzzer of schedules says how many packets it judged, and fails if there were none.
+
 The interface does not show the memory of a device that no event, record or snapshot reports: the
 owner key update records it keeps, the rank of a packet under the receiver's limit, the sessions of
 the attacker. The properties about them are `outside` or are checked by the tests their rows name.

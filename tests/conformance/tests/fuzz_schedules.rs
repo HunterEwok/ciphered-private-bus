@@ -15,6 +15,9 @@
 //! session: then every group member is ready in the epoch and the group state of the host, and a transfer
 //! passes between two of them.
 //!
+//! The oracle also holds each device to the packets of transfers that it has to take (`cpb_conformance::owed`),
+//! and a run that gave no such packet fails: it would show nothing about them.
+//!
 //! No host sends a `HostLine` that brings a group state of an epoch before that of the session it holds of the
 //! device the message goes to.
 //!
@@ -228,6 +231,28 @@ fn host_lines_too_early(world: &World, suite: cpb_cipher_suite, mark: usize) -> 
     found
 }
 
+/// Records whether a host sent such a `HostLine` in `schedule`, played in the cipher suite of `run` since its
+/// mark; gives the finding.
+fn record_early_host_lines(
+    world: &World,
+    test: &str,
+    run: (cpb_cipher_suite, usize),
+    schedule: &str,
+) -> Result<Option<String>, Failure> {
+    let early = host_lines_too_early(world, run.0, run.1);
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "format 7.4",
+        expected: "a host sends a device whose session it holds a HostLine only with a group state of an epoch not \
+                   before that of the session",
+        strength: Strength::Required,
+    };
+    let observed = format!("{schedule}: HostLines before such a group state: {early:?}");
+    record(world, claim, &observed, early.is_empty())?;
+    Ok((!early.is_empty()).then_some(observed))
+}
+
 /// The seeds of the schedules of a run with the seed `seed`: the one asked for alone, or the first ones and
 /// those of `KEPT_SCHEDULES`.
 fn schedules_of_the_run(seed: u64, asked: Option<u64>) -> Vec<u64> {
@@ -261,6 +286,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     let schedules = schedules_of_the_run(run_seed, asked);
     let all_steps = u64::try_from(schedules.len()).unwrap_or(u64::MAX).saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
+    let mut packets_owed = 0_usize;
     for (played, seed) in (0_u64..).zip(schedules) {
         let suite = suite_of(seed, &suites).ok_or("no cipher suite has the schedule")?;
         let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
@@ -311,10 +337,11 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             strength: Strength::Required,
         };
         let observed = format!(
-            "{schedule}: {} steps, each within a limit of {} seconds; calls that returned \
-             another status: {found:?}",
+            "{schedule}: {} steps, each within a limit of {} seconds; packets of transfers that a device had to \
+             take: {}; calls that returned another status: {found:?}",
             steps.len(),
-            watchdog.limit().as_secs()
+            watchdog.limit().as_secs(),
+            world.observer.as_ref().map_or(0, |observer| observer.packets_owed())
         );
         if !found.is_empty() {
             failed.push(observed.clone());
@@ -326,23 +353,15 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
                 failed.push(format!("{schedule}, after its steps: {failure:?}"));
             }
         }
-        let early = host_lines_too_early(&world, suite, mark);
-        let claim = Claim {
-            test: TEST,
-            requirements: &[],
-            section: "format 7.4",
-            expected: "a host sends a device whose session it holds a HostLine only with a group state of an epoch \
-                       not before that of the session",
-            strength: Strength::Required,
-        };
-        let observed = format!("{schedule}: HostLines before such a group state: {early:?}");
-        if !early.is_empty() {
-            failed.push(observed.clone());
-        }
-        record(&world, claim, &observed, early.is_empty())?;
+        packets_owed =
+            packets_owed.saturating_add(world.observer.as_ref().map_or(0, |observer| observer.packets_owed()));
+        failed.extend(record_early_host_lines(&world, TEST, (suite, mark), &schedule)?);
         if asked.is_some() && failed.len() > failed_before {
             failed.push(tell_the_run(&mut world, TEST, &devices(&group), &steps)?);
         }
+    }
+    if packets_owed == 0 && asked.is_none() {
+        failed.push("no device was given a packet of a transfer that it has to take".to_owned());
     }
     fail_if_any(TEST, run_seed, &failed)
 }

@@ -90,8 +90,12 @@ VERIFIERS: dict[tuple[int, str], tuple[Verifier, SecondCurve]] = {
     (suites.SUITE_0X0006, "device"): (second_signatures.sm2_accepts, CURVE_SM2),
     (suites.SUITE_0X0006, "owner"): (second_signatures.sm2_accepts, CURVE_SM2),
 }
+# The other keys of the group owner are of the algorithm of the owner key.
 VERIFIERS |= {
-    (number, "recovery"): VERIFIERS[(number, "owner")] for number, signer in list(VERIFIERS) if signer == "owner"
+    (number, other): VERIFIERS[(number, signer)]
+    for number, signer in list(VERIFIERS)
+    if signer == "owner"
+    for other in ("confirming", "recovery")
 }
 SUITES_WITH_KEYS_OF_POINTS = frozenset(number for number, _ in VERIFIERS)
 

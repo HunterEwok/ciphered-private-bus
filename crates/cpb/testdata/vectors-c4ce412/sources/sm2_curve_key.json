@@ -1,0 +1,12 @@
+{
+ "source": "OpenSSL 3.4.0, test/recipes/30-test_evp_data/evppkey_sm2.txt",
+ "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.4.0/test/recipes/30-test_evp_data/evppkey_sm2.txt",
+ "sha256": "0f89faa0b5d087c28b65ae937dfc2517d6dad59263b003876b1ac016c54a5457",
+ "cases": [
+  {
+   "section": "SM2_key1",
+   "private_key": "d09156733017bdad809fd9bbd8c693f60230593169b6f94aaf1c8ee138cc99b5",
+   "public_key": "04393a2ad9e27e43acaaab85a19d3b85591e14406157175addd37bf77ff0caf9ed37fcf3a8b4f55c038523261fca6636afe6a7afa2a1482a606f5cb3a18b2e2a1e"
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+{
+ "source": "OpenSSL 3.4.0, test/sm2_internal_test.c (the signature example of GM/T 0003.5-2012, Annex A)",
+ "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.4.0/test/sm2_internal_test.c",
+ "sha256": "0ae5dca5b3784e904fd2f5b138ea1e6b1092d654cb0c9817699e85191663adaa",
+ "cases": [
+  {
+   "section": "GM/T 0003.5-2012, Annex A",
+   "message": "6d65737361676520646967657374",
+   "private_key": "3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8",
+   "nonce": "59276e27d506861a16680f3ad9c02dccef3cc1fa3cdbe4ce6d54b80deac1bc21",
+   "r": "f5a03b0648d2c4630eeac513e1bb81a15944da3827d5b74143ac7eaceee720b3",
+   "s": "b1b6aa29df212fd8763182bc0d421ca1bb9038fd1f7f42d4840b69c485bbc1aa"
+  }
+ ]
+}

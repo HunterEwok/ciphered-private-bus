@@ -809,6 +809,85 @@
    "result": "valid"
   }
  ],
+ "owner_key_seeds": [
+  {
+   "description": "a published key pair",
+   "source": "RFC 7836, Guidelines on the Cryptographic Algorithms to Accompany the Usage of Standards GOST R 34.10-2012 and GOST R 34.11-2012: B, example 7",
+   "seed": "67b63ca4ac8d2bb32618d89296c7476dbeb9f9048496f202b1902cf2ce41dbc2f847712d960483458d4b380867f426c7ca0ff5782702dbc44ee8fc72d9ec90c9",
+   "public_key": "aab0eda4abff21208d18799fb9a8556654ba783070eba10cb9abb253ec56dcf5d3ccba6192e464e6e5bcb6dea137792f2431f6c897eb1b3c0cc14327b1adc0a7914613a3074e363aedb204d38d3563971bd8758e878c9db11403721b48002d38461f92472d40ea92f9958c0ffa4c93756401b97f89fdbe0b5e46e4a4631cdb5a",
+   "result": "valid"
+  },
+  {
+   "description": "a published key pair",
+   "source": "RFC 7836, Guidelines on the Cryptographic Algorithms to Accompany the Usage of Standards GOST R 34.10-2012 and GOST R 34.11-2012: B, example 7",
+   "seed": "dbd09213a592da5bbfd8ed068cccccbbfbeda4feac96b9b4908591440b0714803b9eb763ef932266d4c0181a9b73eacf9013efc65ec07c888515f1b6f759c848",
+   "public_key": "192fe183b9713a077253c72c8735de2ea42a3dbc66ea317838b65fa32523cd5efca974eda7c863f4954d1147f1f2b25c395fce1c129175e876d132e94ed5a65104883b414c9b592ec4dc84826f07d0b6d9006dda176ce48c391e3f97d102e03bb598bf132a228a45f7201aba08fc524a2d77e43a362ab022ad4028f75bde3b79",
+   "result": "valid"
+  },
+  {
+   "description": "every byte 0xff",
+   "source": null,
+   "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "d = 1",
+   "source": null,
+   "seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+   "public_key": "03000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a4f21552cb89a589b8f535c25ffe2880e9413a0ea5e6753de936d04fbe2616df21a9efcbfd648077c1abf1ac931c5ecee65054e216881ba6e36a837ae8cf0375",
+   "result": "valid"
+  },
+  {
+   "description": "the largest d",
+   "source": null,
+   "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff27e69532f48d89116ff22b8d4e0560609b4b38abfad2b85dcacdb1411f10b274",
+   "public_key": "03000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000230beaad34765a76470aca3da001d77f16bec5f15a198ac216c92fb041d9e920de561034029b7f883e540e536ce3a13119afab1de977e4591c957c851730fc8a",
+   "result": "valid"
+  },
+  {
+   "description": "d = 0",
+   "source": null,
+   "seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "one above the largest d",
+   "source": null,
+   "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff27e69532f48d89116ff22b8d4e0560609b4b38abfad2b85dcacdb1411f10b275",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "the first byte zero",
+   "source": null,
+   "seed": "0020a32fbe4e47c7c5de9bc0ef8324b0114e08f2a012c6633a69b06563746afcd29adaa156b95d595af07db36a1dbe136ff4cc031597f4cd65e48e1fb702cf39",
+   "public_key": "ceebd8c25ca20c81d84a45c89f257d1a9b52e15e43e78e0e7ace8ed7d9534fa7cc47693a2912c99165afc1e2b4f8cb3bf0a23057c7ca4b27c71b18548fb2df54d42ce4dafc3bc3b8d2a3c5a6c5215cd330f0ce9f9b33a063ad68b44f3f4b717f07440c5f5630d40ac398e8f99f44c8014ae7e9045b9f25870615ebd296ed6b2d",
+   "result": "valid"
+  },
+  {
+   "description": "one byte missing",
+   "source": null,
+   "seed": "0f20a32fbe4e47c7c5de9bc0ef8324b0114e08f2a012c6633a69b06563746afcd29adaa156b95d595af07db36a1dbe136ff4cc031597f4cd65e48e1fb702cf",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "one byte too many",
+   "source": null,
+   "seed": "0f20a32fbe4e47c7c5de9bc0ef8324b0114e08f2a012c6633a69b06563746afcd29adaa156b95d595af07db36a1dbe136ff4cc031597f4cd65e48e1fb702cf3900",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "no byte",
+   "source": null,
+   "seed": "",
+   "public_key": null,
+   "result": "invalid"
+  }
+ ],
  "short_code": {
   "section": "8.6",
   "run": {

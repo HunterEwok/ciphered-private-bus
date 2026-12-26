@@ -2,9 +2,10 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The cryptographic vectors of each built cipher suite
-//! (`crates/cpb/testdata/vectors-31b34b5/crypto/`): key derivation, references, binders,
-//! signatures, key encapsulation and packets, through the provider and [`super::schedule`]. The tests
-//! of [`super::short_code`] read the short code.
+//! (`crates/cpb/testdata/vectors-c4ce412/crypto/`): key derivation, references, binders,
+//! signatures, key encapsulation and packets, through the provider and [`super::schedule`], and the
+//! owner key pairs that seeds determine, through [`crate::owner_key`]. The tests of
+//! [`super::short_code`] read the short code.
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -25,6 +26,8 @@ use crate::codec::{
     BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, PACKET_HEADER_LENGTH, REGISTERED_SUITES,
     RefHashInput, RefHashValue, SliceWriter, label,
 };
+use crate::owner_key::{make_owner_key_pair_from_seed, owner_key_pair_lengths};
+use crate::status::Status;
 
 /// The size of the buffers the tests encode into: larger than any input of a vector.
 const ENCODE_BUFFER: usize = 8192;
@@ -316,6 +319,29 @@ fn packets(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     cases.len()
 }
 
+/// The owner key pair that each seed determines, or that it determines none (`api.md` 8.1).
+fn owner_key_seeds(suite: CipherSuite, vectors: &Value) -> usize {
+    let number = u32::from(suite.value());
+    let lengths = owner_key_pair_lengths(number).unwrap();
+    let cases = vectors["owner_key_seeds"].as_array().unwrap();
+    for case in cases {
+        let (mut private, mut public) = (vec![0; lengths.private_key], vec![0; lengths.public_key]);
+        let made = make_owner_key_pair_from_seed(number, &hex(&case["seed"]), &mut private, &mut public);
+        match outcome(case) {
+            Outcome::Valid => {
+                assert_eq!(made, Ok(()), "{}", case["description"]);
+                assert_eq!(public, hex(&case["public_key"]), "{}", case["description"]);
+            }
+            Outcome::Invalid => {
+                assert_eq!(made, Err(Status::InvalidArgument), "{}", case["description"]);
+                assert!(case["public_key"].is_null());
+            }
+            Outcome::Acceptable => panic!("a seed determines a key pair or none: {}", case["description"]),
+        }
+    }
+    cases.len()
+}
+
 /// Reads the vectors of `suite` and checks every part the core has.
 fn check_suite(suite: CipherSuite, text: &str) {
     let vectors = source(text);
@@ -332,6 +358,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
         ("signatures", signatures(crypto, &vectors)),
         ("key_encapsulation", key_encapsulation(crypto, &vectors)),
         ("packets", packets(crypto, &vectors)),
+        ("owner_key_seeds", owner_key_seeds(suite, &vectors)),
     ];
     for (part, count) in counts {
         assert!(count > 0, "{part}: no vectors");
@@ -344,7 +371,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
 fn crypto_vectors_of_suite_0x0001() {
     check_suite(
         CipherSuite::P256ChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-31b34b5/crypto/0x0001.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0001.json"),
     );
 }
 
@@ -353,7 +380,7 @@ fn crypto_vectors_of_suite_0x0001() {
 fn crypto_vectors_of_suite_0x0002() {
     check_suite(
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-31b34b5/crypto/0x0002.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0002.json"),
     );
 }
 
@@ -362,7 +389,7 @@ fn crypto_vectors_of_suite_0x0002() {
 fn crypto_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-31b34b5/crypto/0x0003.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0003.json"),
     );
 }
 
@@ -371,7 +398,7 @@ fn crypto_vectors_of_suite_0x0003() {
 fn crypto_vectors_of_suite_0x0004() {
     check_suite(
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
-        include_str!("../../testdata/vectors-31b34b5/crypto/0x0004.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0004.json"),
     );
 }
 
@@ -380,14 +407,14 @@ fn crypto_vectors_of_suite_0x0004() {
 fn crypto_vectors_of_suite_0x0005() {
     check_suite(
         CipherSuite::Gost256Gost512KuznyechikMgmStreebog256,
-        include_str!("../../testdata/vectors-31b34b5/crypto/0x0005.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0005.json"),
     );
 }
 
 #[cfg(feature = "suite-0x0006")]
 #[test]
 fn crypto_vectors_of_suite_0x0006() {
-    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-31b34b5/crypto/0x0006.json"));
+    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-c4ce412/crypto/0x0006.json"));
 }
 
 /// A refused input leaves no error unnamed: the third secret of a pair exchange is refused.
@@ -489,7 +516,7 @@ fn a_third_secret_has_the_length_of_its_exchange() {
 #[test]
 fn suite_0x0006_has_no_short_code() {
     assert!(suite_crypto(CipherSuite::Sm2Sm4GcmSm3).unwrap().short_code().is_none());
-    let vectors = source(include_str!("../../testdata/vectors-31b34b5/crypto/0x0006.json"));
+    let vectors = source(include_str!("../../testdata/vectors-c4ce412/crypto/0x0006.json"));
     assert!(vectors["short_code"].is_null());
 }
 

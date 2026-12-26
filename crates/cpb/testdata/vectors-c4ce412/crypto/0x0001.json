@@ -799,6 +799,78 @@
    "result": "valid"
   }
  ],
+ "owner_key_seeds": [
+  {
+   "description": "a published key pair",
+   "source": "RFC 6979, Deterministic Usage of DSA and ECDSA: A.2.5",
+   "seed": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+   "public_key": "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+   "result": "valid"
+  },
+  {
+   "description": "every byte 0xff",
+   "source": null,
+   "seed": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "d = 1",
+   "source": null,
+   "seed": "0000000000000000000000000000000000000000000000000000000000000001",
+   "public_key": "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+   "result": "valid"
+  },
+  {
+   "description": "the largest d",
+   "source": null,
+   "seed": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550",
+   "public_key": "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a",
+   "result": "valid"
+  },
+  {
+   "description": "d = 0",
+   "source": null,
+   "seed": "0000000000000000000000000000000000000000000000000000000000000000",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "one above the largest d",
+   "source": null,
+   "seed": "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "the first byte zero",
+   "source": null,
+   "seed": "003f8fe4e0e458b5b0f790d96986dfa94be1ddf6c43dd02c3bd565412d354cf0",
+   "public_key": "043fe70c1aa5e2e07d50752e16cc3cca75989ffe59e18bccebb1dca387af8e9016884e53e35b55efa31cb3a5a211619d8d7c00639cb66fd68de80736817dd45125",
+   "result": "valid"
+  },
+  {
+   "description": "one byte missing",
+   "source": null,
+   "seed": "8f3f8fe4e0e458b5b0f790d96986dfa94be1ddf6c43dd02c3bd565412d354c",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "one byte too many",
+   "source": null,
+   "seed": "8f3f8fe4e0e458b5b0f790d96986dfa94be1ddf6c43dd02c3bd565412d354cf000",
+   "public_key": null,
+   "result": "invalid"
+  },
+  {
+   "description": "no byte",
+   "source": null,
+   "seed": "",
+   "public_key": null,
+   "result": "invalid"
+  }
+ ],
  "short_code": {
   "section": "8.6",
   "run": {

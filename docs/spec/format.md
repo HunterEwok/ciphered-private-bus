@@ -56,9 +56,8 @@ Appendix B is informative.
   - 6.6. Group Closure
   - 6.7. Group State Certificate
   - 6.8. Key Tree and Proof of Absence
-    - 6.9. Recovery Key Proof
+  - 6.9. Recovery Key Proof
   - 6.10. Owner Key Confirmation
-
 - 7\. Session Messages
   - 7.1. Session Announcement
   - 7.2. Addressed Session Announcement

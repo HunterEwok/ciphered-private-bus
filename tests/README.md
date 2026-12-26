@@ -365,7 +365,9 @@ right before it, right after it, or before it while the requests that wait with 
 request fails and the power is lost later, after the next request or once the device asks for none. Of requests
 that a device makes at once any may have been carried out when its power fails. The act has to come about once it
 is done again, and a device that lost a write and went on is started again before its records are looked at. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
-each way, and one for each choice among requests made at once. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
+each way, and one for each choice among requests made at once. Both name each kind of finding once, with the number
+of its runs and the account of the first, which begins with `CPB_FUZZ_STORE_FAULT=` and the name of the run; with
+that variable `long_every_store_request_goes_wrong_once` plays that run alone. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
 removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
 the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
 number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the
@@ -415,6 +417,7 @@ These variables before the command change the run:
 | `CPB_FUZZ_INPUT_SECONDS` | the longest a call on one input may take, in seconds | 5 |
 | `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
+| `CPB_FUZZ_STORE_FAULT` | the one run of `long_every_store_request_goes_wrong_once` to play again, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
 | `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as

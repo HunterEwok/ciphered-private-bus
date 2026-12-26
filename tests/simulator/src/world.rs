@@ -225,7 +225,28 @@ pub enum StoreFault {
     },
 }
 
+/// One word, by which `StoreFault::named` finds it.
+impl std::fmt::Display for StoreFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FailsAndPowerIsLost { after: u64::MAX } => formatter.write_str("FailsAndPowerIsLostAtRest"),
+            Self::FailsAndPowerIsLost { after } => write!(formatter, "FailsAndPowerIsLostAfter{after}"),
+            Self::PowerLostWith { carried_out } => write!(formatter, "PowerLostWith{carried_out:#b}"),
+            Self::Fails | Self::PowerLostBefore | Self::PowerLostAfter | Self::PowerLostBeforeItAlone => {
+                write!(formatter, "{self:?}")
+            }
+        }
+    }
+}
+
 impl StoreFault {
+    /// The way of the name that `Display` gives it, if one of those at a store request has it.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        let with_others = (0..=u8::MAX).map(|carried_out| Self::PowerLostWith { carried_out });
+        Self::EACH_REQUEST.into_iter().chain(with_others).find(|fault| fault.to_string() == name)
+    }
+
     /// The ways in which any one store request goes wrong. After one that failed the device goes on with those it
     /// does not need it for, so that its power may fail when some of them are done; it asks for none before
     /// `u64::MAX` of them.
@@ -2220,6 +2241,14 @@ mod tests {
             let said = ended.err().and_then(|said| said.downcast::<String>().ok()).map(|said| *said);
             assert_eq!(said, (!has_failed).then(|| ENDED.to_owned()));
         }
+    }
+
+    #[test]
+    fn a_store_fault_is_found_by_its_name() {
+        for fault in StoreFault::WAYS {
+            assert_eq!(StoreFault::named(&fault.to_string()), Some(fault), "{fault}");
+        }
+        assert_eq!(StoreFault::named("Never"), None);
     }
 
     #[test]

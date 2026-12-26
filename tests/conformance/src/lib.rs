@@ -27,6 +27,7 @@ pub mod catalog;
 pub mod core_commands;
 pub mod course;
 pub mod deliveries;
+pub mod found;
 pub mod full_load;
 pub mod fuzz;
 pub mod group;

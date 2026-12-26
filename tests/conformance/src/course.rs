@@ -104,6 +104,16 @@ impl Scene {
     }
 }
 
+/// The acts of the scene in order, as in `OwnerKeyUpdate+NewHost`.
+impl std::fmt::Display for Scene {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for act in self.before {
+            write!(formatter, "{act:?}+")?;
+        }
+        write!(formatter, "{:?}", self.act)
+    }
+}
+
 impl Act {
     /// One cycle of the life of a group, which ends with as many group members as it began with. Devices hear of
     /// each other in new sessions, so that a transfer between two of them follows those (format 7.5).
@@ -294,6 +304,10 @@ impl Course {
         settle_network(world, test)?;
         for (device, _) in crate::schedules::devices(&self.group) {
             starts_again(world, device)?;
+            settle_network(world, test)?;
+        }
+        // A start whose write of the boot count failed announced no session, so that device starts once more.
+        if world.start_again_after_failures()? {
             settle_network(world, test)?;
         }
         let missing = self.missing(world, act, before)?;

@@ -45,6 +45,8 @@ pub const DEFAULT_INPUT_SECONDS: u64 = 5;
 pub const INPUT_SECONDS_VARIABLE: &str = "CPB_FUZZ_INPUT_SECONDS";
 /// The variable that gives the seed of the one schedule to play again.
 pub const SCHEDULE_SEED_VARIABLE: &str = "CPB_FUZZ_SCHEDULE_SEED";
+/// The environment variable with the one run with a fault in a store request to play again.
+pub const STORE_FAULT_VARIABLE: &str = "CPB_FUZZ_STORE_FAULT";
 /// The variable that names a file to which the fuzzers append how far they are.
 pub const PROGRESS_VARIABLE: &str = "CPB_FUZZ_PROGRESS";
 /// A fuzzer notes how far it is after this many inputs.
@@ -137,6 +139,15 @@ pub fn run_seed(fixed: u64) -> Result<u64, Failure> {
 /// `CPB_FUZZ_SCHEDULE_SEED` is set to something else than a number of 64 bits.
 pub fn schedule_seed_asked() -> Result<Option<u64>, Failure> {
     seed_asked(SCHEDULE_SEED_VARIABLE)
+}
+
+/// The text of the variable `CPB_FUZZ_STORE_FAULT`: the one run with a fault in a store request to play again, as a
+/// finding names it; none in a run that looks for findings.
+#[must_use]
+pub fn store_fault_asked() -> Option<String> {
+    std::env::var_os(STORE_FAULT_VARIABLE)
+        .map(|value| value.to_string_lossy().into_owned())
+        .filter(|value| !value.is_empty())
 }
 
 /// What repeats the input number `input` of a fuzzer with the seed `seed`: the fuzzer gives the same inputs up

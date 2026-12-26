@@ -14,7 +14,9 @@
 //!
 //! `long_every_store_request_goes_wrong_once` takes every request of every act in one cipher suite. The fuzzer
 //! takes one in each of its runs, of `INPUTS_OF_A_RUN` inputs, in an act, a suite and a way that the seed of the
-//! run says; `CPB_FUZZ_SCHEDULE_SEED` plays the run of one seed.
+//! run says; `CPB_FUZZ_SCHEDULE_SEED` plays the run of one seed. Each names a kind of finding once, with the
+//! account of its first run; `CPB_FUZZ_STORE_FAULT` makes `long_every_store_request_goes_wrong_once` play the one
+//! run that a finding names.
 //!
 //! `fuzz_one_group_lives_on` keeps one group for the whole run: as many cycles of acts as `CPB_FUZZ_INPUTS` has
 //! `INPUTS_OF_A_CYCLE`, with admissions, removals, new hosts and owner keys, and a rest after each cycle.
@@ -30,10 +32,13 @@ use std::collections::BTreeMap;
 
 use cpb_conformance::at_rest::rest;
 use cpb_conformance::course::{Act, Course, Scene};
+use cpb_conformance::found::{Findings, without_history};
 use cpb_conformance::full_load::check_full_load;
 use cpb_conformance::fuzz;
 use cpb_conformance::observe::supported_suites;
-use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
+use cpb_conformance::schedules::tell_the_run;
+use cpb_conformance::{Claim, Failure, SUITES, Strength, fail_if_any, life_cycle_suite, record};
+use cpb_simulator::results::Outcome;
 use cpb_simulator::world::{MetFault, PlannedFault, StoreFault};
 use cpb_simulator::{Random, World};
 use cpb_sys::cpb_cipher_suite;
@@ -64,38 +69,81 @@ struct Played {
     begun: usize,
 }
 
-/// One act of a new group, with the fault `planned` or none, and the rest after it.
-fn play(
-    test: &str,
-    (suite, seed): (cpb_cipher_suite, u64),
+/// One act of a new group, with a fault or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Subject {
+    suite: cpb_cipher_suite,
     scene: Scene,
     planned: Option<PlannedFault>,
+}
+
+/// What separates the parts of the name of a run.
+const BETWEEN_PARTS: char = ',';
+
+/// The name of the run, which `CPB_FUZZ_STORE_FAULT` takes.
+impl std::fmt::Display for Subject {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "0x{:04X}{BETWEEN_PARTS}{}", self.suite.0, self.scene)?;
+        self.planned.map_or(Ok(()), |PlannedFault { request, fault }| {
+            write!(formatter, "{BETWEEN_PARTS}{request}{BETWEEN_PARTS}{fault}")
+        })
+    }
+}
+
+impl Subject {
+    /// The run of a name.
+    fn named(name: &str) -> Option<Self> {
+        let mut parts = name.trim().split(BETWEEN_PARTS);
+        let (suite, scene) = (parts.next()?, parts.next()?);
+        let (request, fault) = (parts.next()?.parse().ok()?, StoreFault::named(parts.next()?)?);
+        let suite = SUITES.into_iter().find(|one| format!("0x{:04X}", one.0) == suite)?;
+        let scene = Scene::STORING.into_iter().find(|one| one.to_string() == scene)?;
+        let subject = Self { suite, scene, planned: Some(PlannedFault { request, fault }) };
+        parts.next().is_none().then_some(subject)
+    }
+}
+
+/// Plays `subject` in `world`, and the rest after it; `steps` tells where in the history the act begins.
+fn play_in(
+    world: &mut World,
+    test: &str,
+    subject: Subject,
+    steps: &mut Vec<(usize, String)>,
 ) -> Result<Played, Failure> {
-    let mut world = World::new(seed);
-    let mut course = Course::begin(&mut world, test, suite, MEMBERS, scene)?;
+    let Subject { suite, scene, planned } = subject;
+    let mut course = Course::begin(world, test, suite, MEMBERS, scene)?;
+    steps.push((world.mark(), format!("{:?}, whose store requests are counted from 0", scene.act)));
     world.stores_answered = 0;
     world.asked_at_once.clear();
     world.planned_fault = planned;
-    let begun = course.perform(&mut world, test, scene.act)?;
+    let begun = course.perform(world, test, scene.act)?;
     let (requests, asked_at_once) = (world.stores_answered, world.asked_at_once.clone());
     world.end()?;
     Ok(Played { requests, asked_at_once, met: world.met_fault, begun })
 }
 
-/// Plays `scene` with the fault `planned`; gives what it found.
-fn found_with(
+/// Plays a scene without a fault, to count its store requests.
+fn play(test: &str, (suite, seed): (cpb_cipher_suite, u64), scene: Scene) -> Result<Played, Failure> {
+    play_in(&mut World::new(seed), test, Subject { suite, scene, planned: None }, &mut Vec::new())
+}
+
+/// Plays `subject` and adds to `findings` what it found, under the name of the run with `prefix` before it, and
+/// with the account of the run if it is the first of its kind.
+fn look_at(
     test: &'static str,
-    (suite, seed): (cpb_cipher_suite, u64),
-    scene: Scene,
-    planned: PlannedFault,
-) -> Result<Option<String>, Failure> {
-    let name = format!("suite 0x{:04X}, {scene:?}, store request {}, {:?}", suite.0, planned.request, planned.fault);
-    let (is_well, observed) = match play(test, (suite, seed), scene, Some(planned)) {
+    seed: u64,
+    subject: Subject,
+    prefix: &str,
+    findings: &mut Findings,
+) -> Result<(), Failure> {
+    let name = format!("{prefix}{}={subject}", fuzz::STORE_FAULT_VARIABLE);
+    let (mut world, mut steps) = (World::new(seed), Vec::new());
+    let (is_well, observed) = match play_in(&mut world, test, subject, &mut steps) {
         // A run without its fault would show nothing: up to the fault it is the run that counted the requests.
         Ok(Played { requests, met, begun, .. }) => {
             (met.is_some(), format!("{name}: begun {begun} times, {requests} store requests, the fault met {met:?}"))
         }
-        Err(failure) => (false, format!("{name}: {failure:?}")),
+        Err(failure) => (false, format!("{name}: {}", without_history(&failure))),
     };
     let claim = Claim {
         test,
@@ -105,8 +153,20 @@ fn found_with(
                    and at rest every device holds the records of its state and takes its full load",
         strength: Strength::Required,
     };
-    record(&World::new(seed), claim, &observed, is_well)?;
-    Ok((!is_well).then_some(observed))
+    if record(&world, claim, &observed, is_well)? != Outcome::Failed {
+        return Ok(());
+    }
+    world.leave_out_the_ending();
+    let found = observed.strip_prefix(&name).unwrap_or(&observed);
+    if findings.add(&subject.scene.to_string(), &name, found) {
+        let mut devices = Vec::new();
+        for device in 0..world.devices.len() {
+            // A device that has no key yet has no name but its position.
+            devices.push((device, world.key_reference_of(device).unwrap_or_default()));
+        }
+        findings.tell_more(&tell_the_run(&mut world, test, &devices, &steps)?);
+    }
+    Ok(())
 }
 
 /// Every store request of every act goes wrong in every way, one in each run.
@@ -114,19 +174,26 @@ fn found_with(
 #[ignore = "needs an implementation of include/cpb.h"]
 fn long_every_store_request_goes_wrong_once() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_storage_faults.rs::long_every_store_request_goes_wrong_once";
+    let mut findings = Findings::default();
+    if let Some(name) = fuzz::store_fault_asked() {
+        let asked = Subject::named(&name)
+            .ok_or_else(|| format!("{} is {name:?}, which names no run", fuzz::STORE_FAULT_VARIABLE))?;
+        look_at(TEST, SEED, asked, "", &mut findings)?;
+        return findings.fail_if_any(TEST, SEED);
+    }
     let suite = life_cycle_suite();
-    let mut failed = Vec::new();
     for scene in Scene::STORING {
-        let Played { requests, asked_at_once, .. } = play(TEST, (suite, SEED), scene, None)?;
+        let Played { requests, asked_at_once, .. } = play(TEST, (suite, SEED), scene)?;
         let of_one = (0..requests).flat_map(|request| StoreFault::EACH_REQUEST.map(|fault| (request, fault)));
         let of_several = asked_at_once.into_iter().flat_map(|(first, waiting)| {
             StoreFault::choices_among(waiting).into_iter().map(move |fault| (first, fault))
         });
         for (request, fault) in of_one.chain(of_several) {
-            failed.extend(found_with(TEST, (suite, SEED), scene, PlannedFault { request, fault })?);
+            let subject = Subject { suite, scene, planned: Some(PlannedFault { request, fault }) };
+            look_at(TEST, SEED, subject, "", &mut findings)?;
         }
     }
-    fail_if_any(TEST, SEED, &failed)
+    findings.fail_if_any(TEST, SEED)
 }
 
 /// What the run with the seed `seed` is about: the scenes one after another, each time around in the next suite of
@@ -157,21 +224,21 @@ fn fuzz_one_store_request_goes_wrong() -> Result<(), Failure> {
         None => (0..runs).map(|run| run_seed ^ run).collect(),
     };
     let mut requests_of: BTreeMap<(u32, Scene), u64> = BTreeMap::new();
-    let mut failed = Vec::new();
+    let mut findings = Findings::default();
     for (played, seed) in (1_u64..).zip(seeds) {
         let (suite, scene, fault) =
             subject_of(seed, &suites).ok_or("the library supports no cipher suite (format 4.11)")?;
         let requests = match requests_of.get(&(suite.0, scene)) {
             Some(requests) => *requests,
-            None => play(TEST, (suite, SEED), scene, None)?.requests,
+            None => play(TEST, (suite, SEED), scene)?.requests,
         };
         requests_of.insert((suite.0, scene), requests);
         let request = Random::new(seed).below(requests.max(1));
-        let found = found_with(TEST, (suite, SEED), scene, PlannedFault { request, fault })?;
-        failed.extend(found.map(|found| format!("{}={seed}: {found}", fuzz::SCHEDULE_SEED_VARIABLE)));
+        let subject = Subject { suite, scene, planned: Some(PlannedFault { request, fault }) };
+        look_at(TEST, SEED, subject, &format!("{}={seed}, ", fuzz::SCHEDULE_SEED_VARIABLE), &mut findings)?;
         fuzz::progress(TEST, played.saturating_mul(INPUTS_OF_A_RUN), runs.saturating_mul(INPUTS_OF_A_RUN));
     }
-    fail_if_any(TEST, run_seed, &failed)
+    findings.fail_if_any(TEST, run_seed)
 }
 
 /// One group lives through cycle after cycle, and nothing that a cycle leaves behind keeps the next from
@@ -228,8 +295,22 @@ fn live_a_cycle(world: &mut World, test: &str, course: &mut Course) -> Result<()
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{SEED, Scene, StoreFault, subject_of};
+    use super::{PlannedFault, SEED, Scene, StoreFault, Subject, subject_of};
     use cpb_conformance::SUITES;
+
+    #[test]
+    fn a_run_is_found_by_its_name() {
+        const REQUEST: u64 = 24;
+        for (scene, fault) in Scene::STORING.into_iter().zip(StoreFault::WAYS.into_iter().cycle()) {
+            for suite in SUITES {
+                let subject = Subject { suite, scene, planned: Some(PlannedFault { request: REQUEST, fault }) };
+                assert_eq!(Subject::named(&subject.to_string()), Some(subject), "{subject}");
+            }
+        }
+        let names =
+            ["", "0x0001,NewHost", "0x0001,NewHost,x,Fails", "0x0009,NewHost,1,Fails", "0x0001,NewHost,1,Fails,2"];
+        assert!(names.into_iter().all(|name| Subject::named(name).is_none()));
+    }
 
     #[test]
     fn the_runs_in_a_row_meet_every_scene_in_every_suite_and_way() {

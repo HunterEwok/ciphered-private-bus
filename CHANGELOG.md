@@ -255,6 +255,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host owed a group member a `HostLine` again when the announcement of its session came once
+  more without its line in the group state of the host, after the group member had shown that
+  line in the same session. It owes none any more once the line was shown (format 7.4).
 - A host that had made an owner key update and held the group state of the epoch before answered
   a device of the epoch reached, which that group state does not name, with a `HostLine` of the
   epoch before. The device could not check it over its Group, and the host answered that device

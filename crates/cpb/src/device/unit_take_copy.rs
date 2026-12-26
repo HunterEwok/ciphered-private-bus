@@ -1407,21 +1407,36 @@ fn a_host_whose_updates_were_made_again_on_another_device_follows_it_past_them()
     }
 }
 
+/// What the group owner approved on a host that did not take it.
+#[derive(Clone, Copy, Debug)]
+enum Begun {
+    /// The owner key update that the new host makes later.
+    OwnerKeyUpdate,
+    /// A group state.
+    GroupState,
+}
+
 /// The devices of [`devices_with_copy`] after `copied` owner key updates, with the first group member as
 /// the host of the next epoch: it took the copy, the next update was made on it, and a group state
-/// approved, of which nothing has reached the others yet. If `begun`, the group owner had approved the
-/// same update on the host before, and the group copy with it was not saved.
+/// approved, of which nothing has reached the others yet. Before that the group owner had approved `begun`
+/// on the host, if anything, and the group copy with it was not saved.
 fn devices_with_host_about_to_be_lost<'m>(
     memories: &'m mut [Memory],
     keys: &OwnerKeys,
     copied: usize,
-    begun: bool,
+    begun: Option<Begun>,
 ) -> (Vec<Node<'m>>, Vec<Storage>) {
     let config = managing_config();
     let (mut nodes, mut storages, _) = devices_with_copy(memories, config, keys, [copied, 0]);
     let copy = copy_of(&storages[HOST]);
-    if begun {
-        update(&mut nodes[HOST], keys, copied);
+    if let Some(approved) = begun {
+        match approved {
+            Begun::OwnerKeyUpdate => update(&mut nodes[HOST], keys, copied),
+            Begun::GroupState => {
+                nodes[HOST].core.draft_begin().unwrap();
+                approve_signed(&mut nodes[HOST], keys);
+            }
+        }
         let approved = storages[HOST].store_next(&mut nodes[HOST].core).map(|(kind, ..)| kind);
         let failed = Storage::fail_next(&mut nodes[HOST].core);
         assert_eq!((approved, failed), (Some(RecordKind::ApprovedChange), Some(RecordKind::GroupCopy)));
@@ -1437,11 +1452,13 @@ fn devices_with_host_about_to_be_lost<'m>(
 
 /// Passes the messages of `nodes` and writes their records until nothing is left. Of the records of the
 /// last device, the one after `failed` others fails, and nothing more is passed once that device has no
-/// other record to write: the kind of that record, or `None` if the device has no more than `failed` records.
+/// other record to write; or, if `lost`, that device loses its power before that record is written. The kind
+/// of that record, or `None` if the device has no more than `failed` records.
 fn settle_with_failed_record_of_last(
     nodes: &mut [Node<'_>],
     storages: &mut [Storage],
     failed: usize,
+    lost: bool,
 ) -> Option<RecordKind> {
     let (storage, others) = storages.split_last_mut().unwrap();
     let (mut written, mut rounds) = (0_usize, Rounds::default());
@@ -1452,6 +1469,9 @@ fn settle_with_failed_record_of_last(
         let device = nodes.last_mut().unwrap();
         while let Some(polled) = poll_record(&mut device.core) {
             rounds.begin();
+            if written == failed && lost {
+                return Some(polled.kind);
+            }
             if written == failed {
                 failed_kind = Some(polled.kind);
                 device.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
@@ -1471,17 +1491,20 @@ fn settle_with_failed_record_of_last(
 fn a_former_host_starts_from_the_records_it_left_whichever_one_of_them_failed() {
     let keys = OwnerKeys::new();
     let config = managing_config();
-    // The owner key updates before the copy, and whether the update the new host makes was begun on the
-    // host too.
-    for (copied, begun) in [(0, false), (0, true), (1, false), (1, true)] {
+    // The owner key updates before the copy, and what the group owner had approved on the host that it did
+    // not take: the update the new host makes, or a group state.
+    let begun = [None, Some(Begun::OwnerKeyUpdate), Some(Begun::GroupState)];
+    let cases = [0, 1].into_iter().flat_map(|copied| begun.map(|begun| (copied, begun)));
+    // Either a record fails and the others are written, or the power is lost before a record is written.
+    for ((copied, begun), lost) in cases.flat_map(|case| [false, true].map(|lost| (case, lost))) {
         let (mut failed, mut rounds) = (0_usize, Rounds::default());
         loop {
             rounds.begin();
             let mut memories = memories(&config, DEVICES);
             let mut memory = Memory::new(&config, 0);
             let (mut nodes, mut storages) = devices_with_host_about_to_be_lost(&mut memories, &keys, copied, begun);
-            let Some(kind) = settle_with_failed_record_of_last(&mut nodes, &mut storages, failed) else { break };
-            let case = format!("{copied} updates, begun {begun}, record {failed} ({kind:?}) failed");
+            let Some(kind) = settle_with_failed_record_of_last(&mut nodes, &mut storages, failed, lost) else { break };
+            let case = format!("{copied} updates, begun {begun:?}, record {failed} ({kind:?}) failed, lost {lost}");
             // The power is lost here.
             let started = storages[HOST].try_start(&mut memory, config);
             assert!(started.is_ok(), "{case}: {:?} with {:?}", started.err(), storages[HOST].kept());

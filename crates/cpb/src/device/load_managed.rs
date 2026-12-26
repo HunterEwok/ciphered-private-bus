@@ -109,8 +109,12 @@ impl Core<'_> {
         Ok(update.update.group == self.given_group()? && self.given_proof()?.is_some_and(reaches))
     }
 
-    /// The message of the full group state given back and its Group.
+    /// The message of the full group state given back and its Group. A former host holds none: what it held
+    /// of the group state it hosted is erased, and the record is deleted with its other records of a host.
     fn given_full_state(&self) -> Result<Option<(&[u8], Group<'_>)>, Failure> {
+        if self.former_host.deletes() {
+            return Ok(None);
+        }
         let Some(length) = self.group_records.full_group_state else { return Ok(None) };
         let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
         let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;

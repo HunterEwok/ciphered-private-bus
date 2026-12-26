@@ -255,6 +255,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A former host on which the group owner had approved a group state that it did not take did not start
+  again if it lost its power, or a record failed, while it wrote the records of the group state of the new
+  host: `cpb_core_start_session` gave `CPB_STATUS_INTERNAL`. The start read the full group state of the
+  host it had been after erasing it. Such a device now starts as a group member of the new host and has
+  its records of a host deleted.
 - A host answered a key that its group state does not name once in each of its own sessions, whatever
   session that device was in. A removed device that missed the answer, or that began a new session
   while the host answered the one before, was told no more and did not learn of its removal before

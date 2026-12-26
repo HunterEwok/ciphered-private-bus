@@ -52,7 +52,8 @@ MESSAGE_KINDS = {
     "ShortCodeConfirmation": "short_code_confirmation",
     "ShortCodeDeviceConfirmation": "short_code_device_confirmation",
     "GroupCopy": "group_copy",
-    "NextOwnerKeyProof": "next_owner_key_proof",
+    "RecoveryKeyProof": "recovery_key_proof",
+    "OwnerKeyConfirmation": "owner_key_confirmation",
     PACKET_TYPE: "packet",
 }
 
@@ -97,6 +98,8 @@ NO_SUITE_FIELD = "no_suite"
 NO_SUITE = 0
 RESERVED_SUITE_NAME = "reserved"
 SUITE_FIELD = "cipher_suite"
+# The message that names the cipher suite of the message that holds it (Section 6.1).
+SUITE_CARRIER_TYPE = "OwnerKeyConfirmation"
 
 # The ranges of Section 13.1 and the comments of the structures, beyond what the width allows.
 FIRST_GROUP_STATE_NUMBER_NAME = "first_group_state_number"
@@ -110,7 +113,7 @@ WEIGHT_BEYOND_PLAINTEXT = 2
 WEIGHT_BLOCK_LENGTH = 16
 # P, the weight of the longest packet in suite 0x0005, a group state update packet (Section 9.2): a
 # heavier packet of that suite is malformed and is not opened (Sections 9.1 and 9.10).
-LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_923
+LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_940
 SESPAKE_ITERATIONS = 2000
 # A proof of absence between two leaves (Section 6.8).
 TWO_NEIGHBORS = 2
@@ -413,8 +416,8 @@ def _check_bootstrap_packet(_schema: Schema, value: dict[str, Any], _suite: int)
 
 
 def _check_owner_key_update(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
-    if value["new_owner_key"]["cipher_suite"] != value["cipher_suite"]:
-        raise FormatError(CHECK_CIPHER_SUITE, "6.5", "new_owner_key names another cipher suite than the group")
+    if value["confirming_key"]["cipher_suite"] != value["cipher_suite"]:
+        raise FormatError(CHECK_CIPHER_SUITE, "6.5", "confirming_key names another cipher suite than the group")
 
 
 def _check_group_closure(_schema: Schema, value: dict[str, Any], _suite: int) -> None:

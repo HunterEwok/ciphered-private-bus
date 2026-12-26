@@ -43,6 +43,7 @@ _Static_assert(sizeof(cpb_message_kind) == sizeof(uint32_t), "cpb_message_kind i
 _Static_assert(sizeof(cpb_packet_kind) == sizeof(uint32_t), "cpb_packet_kind is 32 bits");
 _Static_assert(sizeof(cpb_destination_kind) == sizeof(uint32_t), "cpb_destination_kind is 32 bits");
 _Static_assert(sizeof(cpb_role) == sizeof(uint32_t), "cpb_role is 32 bits");
+_Static_assert(sizeof(cpb_group_state_source) == sizeof(uint32_t), "cpb_group_state_source is 32 bits");
 _Static_assert(sizeof(cpb_stop_reason) == sizeof(uint32_t), "cpb_stop_reason is 32 bits");
 _Static_assert(sizeof(cpb_key_location) == sizeof(uint32_t), "cpb_key_location is 32 bits");
 _Static_assert(sizeof(cpb_signing_key) == sizeof(uint32_t), "cpb_signing_key is 32 bits");
@@ -78,6 +79,10 @@ int cpb_header_test(void)
         cpb_cipher_suite, const uint8_t *, size_t, uint8_t *, size_t, size_t *, uint8_t *, size_t, size_t *) =
         cpb_make_owner_key_pair;
     (void)cpb_make_owner_key_pair_pointer;
+    cpb_status (*cpb_make_owner_key_pair_from_seed_pointer)(
+        cpb_cipher_suite, const uint8_t *, size_t, uint8_t *, size_t, size_t *, uint8_t *, size_t, size_t *) =
+        cpb_make_owner_key_pair_from_seed;
+    (void)cpb_make_owner_key_pair_from_seed_pointer;
     cpb_status (*cpb_sign_with_owner_key_pointer)(
         cpb_cipher_suite, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t, size_t *) =
         cpb_sign_with_owner_key;
@@ -272,6 +277,14 @@ int cpb_header_test(void)
         cpb_core *, const cpb_key_reference *) =
         cpb_core_draft_remove_member;
     (void)cpb_core_draft_remove_member_pointer;
+    cpb_status (*cpb_core_get_group_state_pointer)(
+        const cpb_core *, cpb_group_state_source, cpb_group_state *) =
+        cpb_core_get_group_state;
+    (void)cpb_core_get_group_state_pointer;
+    cpb_status (*cpb_core_get_group_state_line_pointer)(
+        const cpb_core *, cpb_group_state_source, uint16_t, cpb_group_state_line *) =
+        cpb_core_get_group_state_line;
+    (void)cpb_core_get_group_state_line_pointer;
     cpb_status (*cpb_core_draft_find_member_pointer)(
         const cpb_core *, const cpb_key_reference *, uint16_t *) =
         cpb_core_draft_find_member;
@@ -292,7 +305,9 @@ int cpb_header_test(void)
         cpb_core *, const uint8_t *, size_t) =
         cpb_core_draft_set_application_data_hash;
     (void)cpb_core_draft_set_application_data_hash_pointer;
-    cpb_status (*cpb_core_approve_draft_pointer)(cpb_core *, uint64_t) = cpb_core_approve_draft;
+    cpb_status (*cpb_core_approve_draft_pointer)(
+        cpb_core *, uint64_t, const uint8_t *, size_t) =
+        cpb_core_approve_draft;
     (void)cpb_core_approve_draft_pointer;
     cpb_status (*cpb_core_update_owner_key_pointer)(
         cpb_core *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t) =

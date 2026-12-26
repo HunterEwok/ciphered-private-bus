@@ -22,7 +22,7 @@ fn the_kdf_label_buffer_holds_the_largest_key_context_of_every_suite() {
         let context = KeyContext {
             exchange: Exchange::Bootstrapping,
             cipher_suite: suite,
-            group: Group { owner_key: &owner_key, epoch: u16::MAX, next_owner_key_hash: &hash },
+            group: Group { confirming_key: &owner_key, epoch: u16::MAX, recovery_key_hash: &hash },
             sender: &hash,
             sender_session: &hash,
             sender_boot_count: u32::MAX,

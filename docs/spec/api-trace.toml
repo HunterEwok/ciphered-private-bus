@@ -25,7 +25,7 @@
 
 [[bus_step]]
 step = "owner_decide"
-elements = ["cpb_core_draft_begin", "cpb_core_draft_add_member", "cpb_core_draft_remove_member", "cpb_core_draft_find_member", "cpb_core_draft_set_permissions", "cpb_core_draft_set_session_lifetime", "cpb_core_draft_set_group_name", "cpb_core_draft_set_application_data_hash", "cpb_core_approve_draft", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY"]
+elements = ["cpb_core_draft_begin", "cpb_core_draft_add_member", "cpb_core_draft_remove_member", "cpb_core_draft_find_member", "cpb_core_get_group_state", "cpb_core_get_group_state_line", "cpb_core_draft_set_permissions", "cpb_core_draft_set_session_lifetime", "cpb_core_draft_set_group_name", "cpb_core_draft_set_application_data_hash", "cpb_core_approve_draft", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY"]
 
 [[bus_step]]
 step = "owner_close"
@@ -33,7 +33,7 @@ elements = ["cpb_core_sign_group_closure", "CPB_DESTINATION_APPLICATION"]
 
 [[bus_step]]
 step = "owner_update"
-elements = ["cpb_core_update_owner_key", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY", "CPB_RECORD_NEXT_OWNER_KEY_PROOF", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_update_owner_key", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY", "CPB_RECORD_RECOVERY_KEY_PROOF", "CPB_SIGNING_KEY_RECOVERY"]
 
 [[bus_step]]
 step = "bind"
@@ -41,7 +41,7 @@ elements = ["CPB_RECORD_GROUP"]
 
 [[bus_step]]
 step = "create_group"
-elements = ["cpb_core_create_group", "cpb_core_take_group_copy", "CPB_RECORD_GROUP", "CPB_RECORD_NEXT_OWNER_KEY_PROOF", "CPB_ROLE_HOST_WITHOUT_GROUP_STATE"]
+elements = ["cpb_core_create_group", "cpb_core_take_group_copy", "CPB_RECORD_GROUP", "CPB_RECORD_RECOVERY_KEY_PROOF", "CPB_ROLE_HOST_WITHOUT_GROUP_STATE"]
 
 [[bus_step]]
 step = "continue_group"
@@ -155,6 +155,10 @@ elements = ["cpb_core_forget_packets", "cpb_core_limits.receive_window"]
 step = "recv_d"
 elements = ["cpb_core_receive", "CPB_EVENT_PACKET_ACCEPTED"]
 
+[[bus_step]]
+step = "confirm_key"
+elements = ["cpb_core_approve_draft", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_CONFIRMING", "CPB_CHECK_OWNER_KEY", "CPB_RECORD_APPROVED_CHANGE"]
+
 [[bus_step_outside]]
 step = "adv_announce"
 reason = "A step of the attacker: an announcement it makes reaches the core through cpb_core_receive, which checks it as any other."
@@ -189,23 +193,31 @@ reason = "A step of the attacker: a last data packet it makes reaches the core t
 
 [[bus_step_outside]]
 step = "adv_steal"
-reason = "The attacker steals an owner key or a next owner key; the interface offers no function that exports a private key."
+reason = "The attacker steals an owner key or a recovery key; the interface offers no function that exports a private key."
+
+[[bus_step_outside]]
+step = "adv_decide"
+reason = "A step of the attacker holding the owner key of an epoch: a group state it approves reaches the core through cpb_core_receive."
+
+[[bus_step_outside]]
+step = "adv_confirm"
+reason = "A step of the attacker holding the confirming key of an epoch: the owner key confirmation it makes reaches the core inside a group state, through cpb_core_receive."
 
 [[bus_step_outside]]
 step = "adv_update"
-reason = "A step of the attacker holding a next owner key: an owner key update it makes reaches the core through cpb_core_receive."
+reason = "A step of the attacker holding a recovery key: an owner key update it makes reaches the core through cpb_core_receive."
 
 [[bus_step_outside]]
 step = "adv_close"
-reason = "A step of the attacker holding a next owner key: a group closure it makes reaches the core through cpb_core_receive."
+reason = "A step of the attacker holding a recovery key: a group closure it makes reaches the core through cpb_core_receive."
 
 [[bus_step_outside]]
 step = "adv_update_current"
-reason = "A step of the attacker holding the owner key of an epoch: the core checks an owner key update with the next owner key and refuses this one (CPB_CHECK_NEXT_OWNER_KEY)."
+reason = "A step of the attacker holding the owner key of an epoch: the core checks an owner key update with the recovery key and refuses this one (CPB_CHECK_RECOVERY_KEY)."
 
 [[bus_step_outside]]
 step = "adv_close_current"
-reason = "A step of the attacker holding the owner key of an epoch: the core checks a group closure with the next owner key and refuses this one (CPB_CHECK_NEXT_OWNER_KEY)."
+reason = "A step of the attacker holding the owner key of an epoch: the core checks a group closure with the recovery key and refuses this one (CPB_CHECK_RECOVERY_KEY)."
 
 [[bus_step_outside]]
 step = "compromise"
@@ -214,7 +226,7 @@ reason = "The attacker takes the keys of a device; the interface offers no funct
 # --------------------------------------------------------------- rules of models/keys/keys.spthy
 
 [[keys_rule]]
-rule = "Owner"
+rule = "NextOwner"
 elements = ["cpb_core_create_group", "cpb_make_owner_key_pair"]
 
 [[keys_rule]]
@@ -235,7 +247,7 @@ elements = ["cpb_core_draft_add_member", "cpb_core_approve_draft"]
 
 [[keys_rule]]
 rule = "ApproveUpdate"
-elements = ["cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_RECOVERY"]
 
 
 [[keys_rule]]
@@ -248,7 +260,7 @@ elements = ["cpb_core_sign_group_closure"]
 
 [[keys_rule]]
 rule = "ProveNextKey"
-elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_RECOVERY"]
 
 [[keys_rule]]
 rule = "TakeCopy"
@@ -402,9 +414,25 @@ elements = ["cpb_core_receive", "CPB_EVENT_UPDATE_UNAVAILABLE", "cpb_core_state.
 rule = "CloseWindow"
 elements = ["cpb_core_poll_deadline", "cpb_core_handle_timeout", "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED"]
 
+[[keys_rule]]
+rule = "ConfirmOwnerKey"
+elements = ["cpb_core_approve_draft", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_CONFIRMING", "cpb_make_owner_key_pair"]
+
+[[keys_rule]]
+rule = "TakeOwnerKey"
+elements = ["cpb_core_receive", "cpb_core_take_group_copy", "CPB_RECORD_GROUP_STATE", "CPB_CHECK_OWNER_KEY"]
+
 [[keys_rule_outside]]
-rule = "RevealOwner"
-reason = "The attacker learns the owner key; the interface offers no function that exports a private key."
+rule = "RevealNextOwner"
+reason = "The attacker learns a recovery key, or the key that began the first epoch; the interface offers no function that exports a private key."
+
+[[keys_rule_outside]]
+rule = "RevealOwnerKey"
+reason = "The attacker learns the owner key of an epoch; the interface offers no function that exports a private key."
+
+[[keys_rule_outside]]
+rule = "MakeOwnerKey"
+reason = "A rule of one variant of the model only, in which the group owner confirms one owner key in two epochs: the interface has no function for it."
 
 [[keys_rule_outside]]
 rule = "Capture"
@@ -561,8 +589,12 @@ kind = "group_copy"
 elements = ["cpb_core_approve_draft", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_GROUP_COPY"]
 
 [[message_kind]]
-kind = "next_owner_key_proof"
-elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_NEXT_OWNER_KEY_PROOF"]
+kind = "recovery_key_proof"
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_RECOVERY_KEY_PROOF"]
+
+[[message_kind]]
+kind = "owner_key_confirmation"
+elements = ["cpb_core_approve_draft", "cpb_core_receive", "cpb_core_take_group_copy", "CPB_SIGNING_KEY_CONFIRMING", "CPB_RECORD_GROUP_STATE", "CPB_CHECK_OWNER_KEY"]
 
 # --------------------------------------------------------------- packet kinds (format 16.2)
 
@@ -855,8 +887,8 @@ elements = ["CPB_EVENT_STOPPED", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSE
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "That key signs only three things"
-elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_CHECK_NEXT_OWNER_KEY"]
+phrase = "That key signs only four things"
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "cpb_core_approve_draft", "CPB_SIGNING_KEY_RECOVERY", "CPB_SIGNING_KEY_CONFIRMING", "CPB_CHECK_RECOVERY_KEY"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -865,7 +897,7 @@ elements = ["CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host."
+phrase = "On that device the group owner moves the group to a new epoch with the recovery key"
 elements = ["cpb_core_take_group_copy", "cpb_core_update_owner_key", "cpb_core_draft_begin", "cpb_core_approve_draft"]
 
 [[goal]]
@@ -1066,6 +1098,16 @@ elements = ["cpb_build_features", "CPB_STATUS_NOT_BUILT"]
 rule = "The core asks for every signature of the group owner and holds no private owner key; a group owner who keeps the keys as bytes makes and uses them without a core."
 section = "8.1. Owner Keys and Owner Signatures"
 elements = ["cpb_core_poll_signature_request", "cpb_make_owner_key_pair", "cpb_sign_with_owner_key"]
+
+[[interface_rule]]
+rule = "A seed makes the same owner key pair in every version and build, so a group owner may keep the seed in place of the private key."
+section = "8.1. Owner Keys and Owner Signatures"
+elements = ["cpb_make_owner_key_pair_from_seed", "cpb_suite_lengths.owner_key_seed"]
+
+[[interface_rule]]
+rule = "The application shows a group state with all its lines, before any signature too: the one the host holds, that of a group copy taken, or the draft."
+section = "8.3. Drafts and Their Approval"
+elements = ["cpb_core_get_group_state", "cpb_core_get_group_state_line", "CPB_GROUP_STATE_SOURCE_HOSTED", "CPB_GROUP_STATE_SOURCE_COPY", "CPB_GROUP_STATE_SOURCE_DRAFT"]
 
 [[interface_rule]]
 rule = "The group copy alone leaves the device: the application saves it and gives it to a new host, and the core does not load it."

@@ -28,7 +28,7 @@ from cpb_device.wire import (
     DISPLAY_NAME,
     ENCAPSULATION_REFERENCE,
     GROUP_NAME,
-    NEXT_OWNER_KEY,
+    RECOVERY_KEY,
     RandomSource,
     Wire,
 )
@@ -88,8 +88,13 @@ FROM_HOST = frozenset({"certificate", "group_state_update", "update_unavailable"
 StateOrder = tuple[int, int]
 
 
+def group_of(group_state: dict[str, Any]) -> dict[str, Any]:
+    """The Group a group state is of, which its owner key confirmation names (format.md, Section 6.1)."""
+    return group_state["owner_key_confirmation"]["group"]
+
+
 def order_of(group_state: dict[str, Any]) -> StateOrder:
-    return group_state["group"]["epoch"], group_state["group_state_number"]
+    return group_of(group_state)["epoch"], group_state["group_state_number"]
 
 
 def device_for(destination_reference: bytes, address: bytes = b"") -> dict[str, Any]:
@@ -768,19 +773,19 @@ class Device:
     def next_group(self, group: dict[str, Any], update: dict[str, Any]) -> dict[str, Any] | None:
         """The Group an owner key update moves `group` to, or None if it is not a link from it
         (Section 6.5)."""
-        new_owner_key = update["new_owner_key"]
-        named = self.wire.ref(NEXT_OWNER_KEY, self.wire.write("NextOwnerKey", new_owner_key))
+        confirming_key = update["confirming_key"]
+        named = self.wire.ref(RECOVERY_KEY, self.wire.write("RecoveryKey", confirming_key))
         data = self.wire.write("OwnerKeyUpdate", update)
         if (
             update["group"] != group
-            or named != group["next_owner_key_hash"]
-            or not self.wire.verifies("OwnerKeyUpdate", data, new_owner_key["owner_key"], group, by_owner=True)
+            or named != group["recovery_key_hash"]
+            or not self.wire.verifies("OwnerKeyUpdate", data, confirming_key["public_key"], group, by_owner=True)
         ):
             return None
         return {
-            "owner_key": new_owner_key["owner_key"],
+            "confirming_key": confirming_key["public_key"],
             "epoch": group["epoch"] + 1,
-            "next_owner_key_hash": update["next_owner_key_hash"],
+            "recovery_key_hash": update["recovery_key_hash"],
         }
 
     def group_reached(self, updates: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -793,12 +798,27 @@ class Device:
             group = self.next_group(group, update)
         return group
 
-    def approved(self, group_state: dict[str, Any], group: dict[str, Any]) -> bool:
-        """Whether the group owner signed `group_state` in `group`."""
+    def approved(self, group_state: dict[str, Any], group: dict[str, Any], *, of_a_copy: bool = False) -> bool:
+        """Whether the group owner signed `group_state` in `group`: the confirming key of `group` confirmed the
+        owner key in it, that key signed the state (Sections 6.1 and 6.10), and it is the owner key of that
+        epoch where this device has one, unless the state is `of_a_copy` (Sections 7.4 and 11.5)."""
+        confirmation = group_state["owner_key_confirmation"]
+        owner_key = confirmation["owner_key"]
+        confirmed = self.wire.write("OwnerKeyConfirmation", confirmation)
         data = self.wire.write("GroupState", group_state)
-        return group_state["group"] == group and self.wire.verifies(
-            "GroupState", data, group["owner_key"], group, by_owner=True
+        return (
+            confirmation["cipher_suite"] == self.wire.suite_name
+            and confirmation["group"] == group
+            and self.wire.verifies("OwnerKeyConfirmation", confirmed, group["confirming_key"], group, by_owner=True)
+            and self.wire.verifies("GroupState", data, owner_key, group, by_owner=True)
+            and (of_a_copy or self.owner_key_of(group["epoch"]) in {None, owner_key})
         )
+
+    def owner_key_of(self, epoch: int) -> bytes | None:
+        """The owner key of `epoch` that the group state it holds fixed (Section 6.1), or None."""
+        if self.group_state is None or self.epoch_of_state() != epoch:
+            return None
+        return self.group_state["owner_key_confirmation"]["owner_key"]
 
     def leads_to_root(self, proven_line: dict[str, Any], group_state: dict[str, Any]) -> bool:
         proof = proven_line["proof"]
@@ -810,7 +830,7 @@ class Device:
 
     def epoch_of_state(self) -> int:
         """The epoch of the group state it holds, or its own while it holds none."""
-        return self.group_state["group"]["epoch"] if self.group_state else self.epoch
+        return group_of(self.group_state)["epoch"] if self.group_state else self.epoch
 
     def updates_from(self, epoch: int) -> list[dict[str, Any]] | None:
         """The owner key updates from `epoch` to the epoch of the group state it holds, or None if it
@@ -1197,7 +1217,10 @@ class Device:
         return sorted(self.wire.key_reference(line["member_key"]) for line in self.host.lines)
 
     def absence_proof(self, device: bytes) -> dict[str, Any]:
-        keys = self.sorted_key_references()
+        return self.absence_among(self.sorted_key_references(), device)
+
+    def absence_among(self, keys: list[bytes], device: bytes) -> dict[str, Any]:
+        """The proof that `device` is not among the sorted key references `keys` (Section 6.2)."""
         positions = tree.absence_neighbors(keys, device) or []
         neighbors = [
             {
@@ -1208,15 +1231,17 @@ class Device:
         ]
         return {"neighbors": neighbors}
 
-    def full_group_state_holds(self, value: dict[str, Any], group: dict[str, Any] | None) -> bool:
-        """Whether a FullGroupState is what the group owner signed in `group`: the signature, the two
+    def full_group_state_holds(
+        self, value: dict[str, Any], group: dict[str, Any] | None, *, of_a_copy: bool = False
+    ) -> bool:
+        """Whether a FullGroupState is what the group owner signed in `group`: the signatures, the two
         roots over the lines and the hash of each name (Sections 6.1 to 6.4 and 6.8)."""
         state, lines, names = value["group_state"], value["lines"], value["display_names"]
         encoded = [self.wire.write("GroupStateLine", line) for line in lines]
         keys = sorted({self.wire.key_reference(line["member_key"]) for line in lines})
         return (
             group is not None
-            and self.approved(state, group)
+            and self.approved(state, group, of_a_copy=of_a_copy)
             and len(keys) == len(lines) == len(names["member_names"]) == state["line_count"]
             and tree.root(self.wire.digest, encoded) == state["root"]
             and tree.root(self.wire.digest, keys) == state["key_root"]
@@ -1231,7 +1256,7 @@ class Device:
         return self.wire.ref(label, self.wire.write("SaltedName", salted_name))
 
     def take_owner_key_update(self, update: dict[str, Any]) -> bool:
-        """Takes the next owner key update the group owner gives it (Section 11.4); gives whether it did."""
+        """Takes the recovery key update the group owner gives it (Section 11.4); gives whether it did."""
         group = self.group_reached([update])
         if group is None:
             self.tell("owner_message_refused", type="OwnerKeyUpdate")
@@ -1254,7 +1279,7 @@ class Device:
         own_index = next((index for index, line in enumerate(lines) if line["member_key"] == self.public_key), None)
         own_line = None if own_index is None else self.proven_among(lines, own_index)
         host_line = self.proven_among(lines, state["host"])
-        epoch_before = self.group_state["group"]["epoch"] if self.group_state else self.epoch
+        epoch_before = self.epoch_of_state()
         self.hold_group_state([], self.require_group(), state, host_line, own_line)
         names = value["display_names"]
         self.group_name = names["group_name"]
@@ -1327,7 +1352,7 @@ class Device:
         value = {
             "header": {},
             "cipher_suite": self.wire.suite_number,
-            "group": self.group_state["group"],
+            "group": group_of(self.group_state),
             "group_state_number": self.group_state["group_state_number"],
             "host": self.group_state["host"],
             "host_number": self.host.host_number,
@@ -1818,11 +1843,22 @@ class Device:
     def earlier_update_to(self, device: bytes, number: int) -> bytes:
         """Seals to `device` the group state update packet of a group state it hosted before, under
         the group state certificate it issued for it."""
+        return self.update_as_host_of(self.hosted[number], device, number)
+
+    def update_of(self, full_group_state: bytes, device: bytes, held_number: int) -> bytes:
+        """Seals to `device`, which holds the group state `held_number`, the group state update packet of
+        any full group state, as if it hosted that one, under a group state certificate it issues for it."""
+        full = self.wire.read("FullGroupState", full_group_state)
+        return self.update_as_host_of(HostState(full, full["lines"]), device, held_number)
+
+    def update_as_host_of(self, hosted: HostState, device: bytes, held_number: int) -> bytes:
+        """Seals to `device` the group state update packet it would send were `hosted` what it hosts; it
+        issues a group state certificate if `hosted` has none."""
         current, current_state = self.host, self.group_state
-        self.host = self.hosted[number]
-        self.group_state = self.host.full["group_state"]
+        self.host, self.group_state = hosted, hosted.full["group_state"]
         try:
-            content = self.group_state_update(device, number)
+            hosted.certificate = hosted.certificate or self.make_certificate({})
+            content = self.group_state_update(device, held_number)
         finally:
             self.host, self.group_state = current, current_state
         return self.seal_content(self.pipe_with(device), content)
@@ -1867,9 +1903,9 @@ class Device:
         return self.wire.write("HostLine", merge(message, changes))
 
     def host_line_of(self, full_group_state: bytes, device: bytes, updates: list[bytes]) -> bytes:
-        """The HostLine for `device` of any full group state that names it (Section 7.4), whoever is
-        its host, with the owner key updates `updates`: anyone who holds the lines can make it, since
-        only the group owner signs in it."""
+        """The HostLine for `device` of any full group state (Section 7.4), whoever is its host, with the
+        owner key updates `updates` and the line of the device, or the proof that its key is absent: anyone
+        who holds the lines can make it, since only the group owner signs in it."""
         value = self.wire.read("FullGroupState", full_group_state)
         state, lines = value["group_state"], value["lines"]
         keys = [self.wire.key_reference(line["member_key"]) for line in lines]
@@ -1878,8 +1914,8 @@ class Device:
             "owner_key_updates": [self.wire.read("OwnerKeyUpdate", update) for update in updates],
             "group_state": state,
             "host_line": self.proven_among(lines, state["host"]),
-            "own_line": [self.proven_among(lines, keys.index(device))],
-            "own_absence": NO_NEIGHBORS,
+            "own_line": [self.proven_among(lines, keys.index(device))] if device in keys else [],
+            "own_absence": NO_NEIGHBORS if device in keys else self.absence_among(sorted(keys), device),
         }
         return self.wire.write("HostLine", message)
 

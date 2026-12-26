@@ -21,7 +21,7 @@ use super::events::{
     EVENT_KIND_UPDATE_UNAVAILABLE,
 };
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
-use super::session::SIGNING_KEY_NEXT_OWNER;
+use super::session::SIGNING_KEY_RECOVERY;
 use super::transmit::Destination;
 use super::unit_behind::sent_by;
 use super::unit_bootstrap_support::kind_of;
@@ -43,12 +43,12 @@ const UPDATE_RECORDS: [(RecordKind, u32, bool); 5] = [
     (RecordKind::ApprovedChange, 0, false),
     (RecordKind::GroupCopy, 0, false),
     (RecordKind::OwnerKeyUpdate, FIRST_INDEX, false),
-    (RecordKind::NextOwnerKeyProof, 0, false),
+    (RecordKind::RecoveryKeyProof, 0, false),
     (RecordKind::Group, 0, false),
 ];
 
 #[test]
-fn the_host_moves_the_group_to_the_next_owner_key_and_stays_its_host() {
+fn the_host_moves_the_group_to_the_next_epoch_and_stays_its_host() {
     let keys = OwnerKeys::new();
     let config = managing_config();
     let mut memories = memories(&config, DEVICES);
@@ -73,10 +73,10 @@ fn the_host_moves_the_group_to_the_next_owner_key_and_stays_its_host() {
     let copy = GroupCopy::read(&mut Reader::new(&copy), first_suite()).unwrap();
     let updates: Vec<_> = copy.owner_key_updates.iter().map(|link| link.unwrap()).collect();
     assert_eq!(updates.iter().map(|link| link.group).collect::<Vec<_>>(), [group.group()]);
-    let next_owner_key_hash = updates[0].next_owner_key_hash;
-    let reached = Group { owner_key: keys.next(0), epoch: NEXT_EPOCH, next_owner_key_hash };
-    assert_eq!(copy.next_owner_key_proof.group, reached);
-    assert_eq!(copy.full_group_state.group_state.group, group.group());
+    let recovery_key_hash = updates[0].recovery_key_hash;
+    let reached = Group { confirming_key: keys.next(0), epoch: NEXT_EPOCH, recovery_key_hash };
+    assert_eq!(copy.recovery_key_proof.group, reached);
+    assert_eq!(copy.full_group_state.group_state.group(), group.group());
 
     // The update goes to all devices, before the new session.
     let sent = poll_message(&mut nodes[HOST].core).unwrap();
@@ -159,7 +159,7 @@ fn an_owner_key_update_needs_the_key_the_group_names_and_no_other_change() {
     let host = &mut nodes[HOST];
     for wrong in [keys.public(0), after] {
         assert_eq!(refused(host, wrong, after), Status::InvalidArgument);
-        assert_eq!(host.core.last_error().map(|record| record.rule), Some(Rule::NextOwnerKey));
+        assert_eq!(host.core.last_error().map(|record| record.rule), Some(Rule::RecoveryKey));
         assert_eq!(host.core.sign_group_closure(wrong), Err(Status::InvalidArgument));
     }
     let short = |key: &[u8]| key.split_last().unwrap().1.to_vec();
@@ -191,7 +191,7 @@ fn an_update_whose_signature_does_not_come_leaves_the_epoch_and_the_draft() {
             host.core.supply_signature(id, &signature).unwrap();
         }
         let request = host.core.poll_signature_request().unwrap().unwrap();
-        assert_eq!((request.public_key, request.signing_key), (keys.next(answered), SIGNING_KEY_NEXT_OWNER));
+        assert_eq!((request.public_key, request.signing_key), (keys.next(answered), SIGNING_KEY_RECOVERY));
         let (id, wrong) = (request.request_id, keys.sign(keys.public(0), request.signed_content));
         assert_eq!(host.core.supply_signature(id, &wrong), Err(Status::InvalidArgument));
         host.core.cancel_signature_request(id).unwrap();
@@ -282,7 +282,7 @@ fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work
     storages[HOST].store_all(host);
     assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Host, NEXT_EPOCH));
 
-    // Another one from the same epoch, which names another next owner key, is not that of the host.
+    // Another one from the same epoch, which names another recovery key, is not that of the host.
     let mut third_memory = Memory::new(&config, 0);
     let mut third_storage = earlier.clone();
     let mut third = third_storage.start(&mut third_memory, config);
@@ -311,7 +311,7 @@ fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work
     former_storage.store_all(&mut former);
     assert_eq!((former.core.state().role, former.core.state().epoch), (Role::Member, NEXT_EPOCH + 1));
     assert_eq!(former.core.draft_begin(), Err(Status::NotHost));
-    assert!(!former_storage.has(RecordKind::NextOwnerKeyProof) && !former_storage.has(RecordKind::FullGroupState));
+    assert!(!former_storage.has(RecordKind::RecoveryKeyProof) && !former_storage.has(RecordKind::FullGroupState));
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn a_group_closure_made_on_the_host_goes_to_the_application_and_changes_nothing_
     host.core.cancel_signature_request(id).unwrap();
     assert!(poll_message(&mut host.core).is_none());
     host.core.sign_group_closure(keys.next(0)).unwrap();
-    assert_eq!(keys.answer(&mut host.core), [(MessageKind::GroupClosure, SIGNING_KEY_NEXT_OWNER)]);
+    assert_eq!(keys.answer(&mut host.core), [(MessageKind::GroupClosure, SIGNING_KEY_RECOVERY)]);
     let closure = poll_message(&mut host.core).unwrap();
     assert_eq!(closure.destination, Destination::Application);
     assert!(poll_message(&mut host.core).is_none());

@@ -196,6 +196,8 @@ class Reader:
             raise FormatError(rules.CHECK_LENGTH, "3.5", f"{type_name} runs past the end of the enclosing field")
         whole = cursor.take(HEADER_LENGTH + length, type_name)
         value = read_message(type_name, whole, context, self.schema)
+        if type_name == rules.SUITE_CARRIER_TYPE:
+            suite_box[0] = self.schema.enum_values(CIPHER_SUITE_TYPE)[value[rules.SUITE_FIELD]]
         # A message inside another fills its own length exactly, as any message does (Section 3.3).
         body = strip_tail(type_name, whole, read_header(whole, self.schema), context, self.schema)
         check_whole(type_name, body, context, self.schema)

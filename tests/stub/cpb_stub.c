@@ -162,6 +162,10 @@ cpb_status cpb_make_owner_key_pair(cpb_cipher_suite cipher_suite, const uint8_t 
     (void)cipher_suite; (void)random_bytes; (void)random_length; (void)private_key; (void)private_key_capacity; (void)private_key_length; (void)public_key; (void)public_key_capacity; (void)public_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
+cpb_status cpb_make_owner_key_pair_from_seed(cpb_cipher_suite cipher_suite, const uint8_t * seed, size_t seed_length, uint8_t * private_key, size_t private_key_capacity, size_t * private_key_length, uint8_t * public_key, size_t public_key_capacity, size_t * public_key_length) {
+    (void)cipher_suite; (void)seed; (void)seed_length; (void)private_key; (void)private_key_capacity; (void)private_key_length; (void)public_key; (void)public_key_capacity; (void)public_key_length; return CPB_STATUS_NOT_BUILT;
+}
+
 cpb_status cpb_sign_with_owner_key(cpb_cipher_suite cipher_suite, const uint8_t * private_key, size_t private_key_length, const uint8_t * random_bytes, size_t random_length, const uint8_t * content, size_t content_length, uint8_t * signature, size_t signature_capacity, size_t * signature_length) {
     (void)cipher_suite; (void)private_key; (void)private_key_length; (void)random_bytes; (void)random_length; (void)content; (void)content_length; (void)signature; (void)signature_capacity; (void)signature_length; return CPB_STATUS_NOT_BUILT;
 }
@@ -342,12 +346,12 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core * core, uint64_t now, uin
     (void)core; (void)now; (void)code_id; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_core_create_group(cpb_core * core, cpb_cipher_suite cipher_suite, const uint8_t * owner_key, size_t owner_key_length, const uint8_t * next_owner_key, size_t next_owner_key_length) {
-    (void)core; (void)cipher_suite; (void)owner_key; (void)owner_key_length; (void)next_owner_key; (void)next_owner_key_length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_create_group(cpb_core * core, cpb_cipher_suite cipher_suite, const uint8_t * confirming_key, size_t confirming_key_length, const uint8_t * recovery_key, size_t recovery_key_length) {
+    (void)core; (void)cipher_suite; (void)confirming_key; (void)confirming_key_length; (void)recovery_key; (void)recovery_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_core_take_group_copy(cpb_core * core, uint64_t now, uint64_t copy_length, uint64_t offset, const uint8_t * bytes, size_t length, const uint8_t * next_owner_key, size_t next_owner_key_length) {
-    (void)core; (void)now; (void)copy_length; (void)offset; (void)bytes; (void)length; (void)next_owner_key; (void)next_owner_key_length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_take_group_copy(cpb_core * core, uint64_t now, uint64_t copy_length, uint64_t offset, const uint8_t * bytes, size_t length, const uint8_t * recovery_key, size_t recovery_key_length) {
+    (void)core; (void)now; (void)copy_length; (void)offset; (void)bytes; (void)length; (void)recovery_key; (void)recovery_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
 cpb_status cpb_core_get_admission_request(const cpb_core * core, uint32_t position, cpb_admission_request * request) {
@@ -370,6 +374,14 @@ cpb_status cpb_core_draft_remove_member(cpb_core * core, const cpb_key_reference
     (void)core; (void)device; return CPB_STATUS_NOT_BUILT;
 }
 
+cpb_status cpb_core_get_group_state(const cpb_core * core, cpb_group_state_source source, cpb_group_state * group_state) {
+    (void)core; (void)source; (void)group_state; return CPB_STATUS_NOT_BUILT;
+}
+
+cpb_status cpb_core_get_group_state_line(const cpb_core * core, cpb_group_state_source source, uint16_t line_index, cpb_group_state_line * line) {
+    (void)core; (void)source; (void)line_index; (void)line; return CPB_STATUS_NOT_BUILT;
+}
+
 cpb_status cpb_core_draft_find_member(const cpb_core * core, const cpb_key_reference * device, uint16_t * line_index) {
     (void)core; (void)device; (void)line_index; return CPB_STATUS_NOT_BUILT;
 }
@@ -390,14 +402,14 @@ cpb_status cpb_core_draft_set_application_data_hash(cpb_core * core, const uint8
     (void)core; (void)hash; (void)hash_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_core_approve_draft(cpb_core * core, uint64_t now) {
-    (void)core; (void)now; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_approve_draft(cpb_core * core, uint64_t now, const uint8_t * owner_key, size_t owner_key_length) {
+    (void)core; (void)now; (void)owner_key; (void)owner_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_core_update_owner_key(cpb_core * core, uint64_t now, const uint8_t * next_owner_key, size_t next_owner_key_length, const uint8_t * new_next_owner_key, size_t new_next_owner_key_length) {
-    (void)core; (void)now; (void)next_owner_key; (void)next_owner_key_length; (void)new_next_owner_key; (void)new_next_owner_key_length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_update_owner_key(cpb_core * core, uint64_t now, const uint8_t * recovery_key, size_t recovery_key_length, const uint8_t * new_recovery_key, size_t new_recovery_key_length) {
+    (void)core; (void)now; (void)recovery_key; (void)recovery_key_length; (void)new_recovery_key; (void)new_recovery_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_core_sign_group_closure(cpb_core * core, const uint8_t * next_owner_key, size_t next_owner_key_length) {
-    (void)core; (void)next_owner_key; (void)next_owner_key_length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_sign_group_closure(cpb_core * core, const uint8_t * recovery_key, size_t recovery_key_length) {
+    (void)core; (void)recovery_key; (void)recovery_key_length; return CPB_STATUS_NOT_BUILT;
 }

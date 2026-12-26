@@ -23,6 +23,7 @@ use cpb_conformance::group::{
     bootstrap_with_host_code, created_group, group_with_members, hosted_group, hosted_group_with, new_device,
     next_group_state, settle_network, state_of, step, step_ok,
 };
+use cpb_conformance::manage::approve_draft;
 use cpb_conformance::observe::{CERTIFICATE, group_states_taken, names_kind, required};
 use cpb_conformance::states::{Snapshot, snapshot};
 use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
@@ -202,7 +203,7 @@ fn a_refused_device_loses_its_line_in_the_draft() -> Result<(), Failure> {
         let number = numbers.get(REFUSED).ok_or("no request of the refused device")?;
         let dropped = world.drop_admission_request(host, number)?.status;
         let in_draft = lines_in_the_draft(&mut world, host, &devices)?;
-        let approved = world.approve_draft(host)?.status;
+        let approved = approve_draft(&mut world, &group, host)?.status;
         settle_network(&mut world, TEST)?;
         let begun = world.draft_begin(host)?;
         step_ok(&world, TEST, "api.md 8.3", begun)?;
@@ -268,7 +269,7 @@ fn approved_and_waiting(
 ) -> Result<Option<SignatureRequest>, Failure> {
     let host = group.host.device;
     world.owners.get_mut(group.owner).ok_or("the group has no owner")?.answer = OwnerAnswer::Hold;
-    let approved = world.approve_draft(host)?;
+    let approved = approve_draft(world, group, host)?;
     step_ok(world, test, "api.md 8.3", approved)?;
     world.owners.get_mut(group.owner).ok_or("the group has no owner")?.answer = OwnerAnswer::Sign;
     let (asker, request) = world.held_signatures.pop().ok_or("the host asked for no signature")?;
@@ -322,7 +323,7 @@ fn a_device_of_an_approved_group_state_is_not_refused() -> Result<(), Failure> {
             if waits == WaitsFor::CancelledSignature {
                 world.cancel_signature(Participant::Device(host), request.request_id)?;
                 let dropped = world.drop_admission_request(host, &refused)?.status;
-                again = Some([dropped, world.approve_draft(host)?.status]);
+                again = Some([dropped, approve_draft(&mut world, &group, host)?.status]);
             } else {
                 world.sign_held(Participant::Device(host), &request)?;
             }
@@ -397,7 +398,7 @@ fn an_admission_request_stays_until_a_group_state_names_the_device() -> Result<(
     step_ok(&world, TEST, "api.md 8.3", added)?;
     let mut held = vec![names_held(&mut world, host)?];
     world.store_policy.hold = true;
-    let approved = world.approve_draft(host)?;
+    let approved = approve_draft(&mut world, &group, host)?;
     step_ok(&world, TEST, "api.md 8.3", approved)?;
     held.push(names_held(&mut world, host)?);
     world.answer_picked_stores(host, |pending| names_kind(pending, APPROVED_CHANGE))?;
@@ -476,9 +477,10 @@ fn number_of(world: &mut World, host: usize, name: &[u8]) -> Result<Option<Vec<u
 fn decides_and_the_record_stays(
     world: &mut World,
     test: &str,
-    host: usize,
+    group: &Group,
     (decision, name): (Decision, &[u8]),
 ) -> Result<(), Failure> {
+    let host = group.host.device;
     let number = number_of(world, host, name)?.ok_or("no request of the device")?;
     let records = request_records(world, host);
     world.kept_at_deletion.push((host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST));
@@ -488,7 +490,7 @@ fn decides_and_the_record_stays(
             step_ok(world, test, "api.md 8.3", begun)?;
             let (added, _) = world.draft_add_member(host, Some(&number), name)?;
             step_ok(world, test, "api.md 8.3", added)?;
-            let approved = world.approve_draft(host)?;
+            let approved = approve_draft(world, group, host)?;
             step_ok(world, test, "api.md 8.3", approved)?;
         }
         Decision::Refused => {
@@ -552,7 +554,7 @@ fn starts_after_a_failed_deletion(
     for name in [Some(arrivals.decided), arrivals.beside].into_iter().flatten() {
         arrives(&mut world, test, &group, name)?;
     }
-    decides_and_the_record_stays(&mut world, test, host, (decision, arrivals.decided))?;
+    decides_and_the_record_stays(&mut world, test, &group, (decision, arrivals.decided))?;
     arrives(&mut world, test, &group, arrivals.later)?;
     let records = request_records(&world, host);
 
@@ -722,7 +724,7 @@ fn the_first_draft_needs_the_device_a_lifetime_and_a_name() -> Result<(), Failur
     // The last draft lacks only the group name, and stays as it is.
     let call = name(&mut world)?;
     step_ok(&world, TEST, "api.md 8.2", call)?;
-    let approved = world.approve_draft(host)?;
+    let approved = approve_draft(&mut world, &group, host)?;
     let role = state_of(&mut world, host)?.role;
     let observed = format!("with the missing part {:?}, role {role:?}", approved.status);
     let expected = "a draft refused for want of the group name stays: given it, it is approved, and the device takes \
@@ -753,7 +755,7 @@ fn a_restart_or_a_new_draft_drops_the_draft() -> Result<(), Failure> {
         if by_restart {
             restart(&mut world, TEST, host)?;
             let before = snapshot(&mut world, host)?;
-            gone = world.approve_draft(host)?.status == cpb_status::CPB_STATUS_WRONG_STATE
+            gone = approve_draft(&mut world, &group, host)?.status == cpb_status::CPB_STATUS_WRONG_STATE
                 && unchanged(&mut world, host, &before)?;
         }
         let begun = world.draft_begin(host)?;
@@ -761,7 +763,7 @@ fn a_restart_or_a_new_draft_drops_the_draft() -> Result<(), Failure> {
         let changed = world.draft_set_session_lifetime(host, NEXT_SESSION_LIFETIME_SECONDS)?;
         step_ok(&world, TEST, "api.md 8.3", changed)?;
         let mark = world.mark();
-        let approved = world.approve_draft(host)?;
+        let approved = approve_draft(&mut world, &group, host)?;
         settle_network(&mut world, TEST)?;
         let taken = group_states_taken(&world, host, mark);
         let names: Vec<_> = taken.iter().map(|(_, name)| String::from_utf8_lossy(name).into_owned()).collect();

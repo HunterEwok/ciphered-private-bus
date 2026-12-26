@@ -14,10 +14,11 @@
     feature = "suite-0x0006"
 ))]
 
+use super::Core;
 use super::bootstrap_codes::CodeCloseReason;
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_BOOTSTRAPPED, EVENT_KIND_HOST_LOST, Event};
-use super::names::{KeyLocation, RecordKind, Role, Rule, StoreOperation};
+use super::names::{GroupStateSource, KeyLocation, RecordKind, Role, Rule, StoreOperation};
 use super::short_code_records::MAX_SHORT_CODE_DIGITS;
 use super::unit_bootstrap_support::{
     HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, closed_codes, deliver_all, issue, issue_own, sent, start,
@@ -237,7 +238,7 @@ fn approval_that_adds<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<
     let core = &mut nodes[HOST].core;
     core.draft_begin().unwrap();
     core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    core.approve_draft(START).unwrap();
+    core.approve_draft(START, &keys.owner_of(core)).unwrap();
     (nodes, storages, number)
 }
 
@@ -281,7 +282,7 @@ fn a_device_is_not_refused_while_the_approval_that_adds_it_waits_for_random_byte
     let mut host = storages[HOST].start(&mut again, config());
     host.core.draft_begin().unwrap();
     host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     assert!(host.core.poll_signature_request().unwrap().is_none());
     assert_not_refused(&mut host, &number);
     storages[HOST].store_all(&mut host);
@@ -691,6 +692,73 @@ fn a_bootstrapped_device_becomes_the_host_by_a_group_copy() {
 }
 
 #[test]
+fn a_bootstrapped_device_takes_a_copy_with_a_later_group_state_that_does_not_name_it() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    // The group owner approves a group state after the bootstrapping, with the line of the host alone; the
+    // device does not have it from the network.
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let copy = copy_of(&storages[HOST]);
+    // No group state that the device held named it, so nothing removed it (format 11.5, check 6).
+    give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
+    storages[NEW].store_all(&mut nodes[NEW]);
+    // It goes on as before, with the group state it was shown, and holds the copy beside it.
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert!(storages[NEW].has(RecordKind::RecoveryKeyProof));
+    let copied = |core: &Core<'_>| {
+        let shown = core.whole_group_state(GroupStateSource::Copy).unwrap();
+        (shown.group_state_number, shown.line_count)
+    };
+    assert_eq!(copied(&nodes[NEW].core), (NEXT_STATE_NUMBER, HOST_LINE + 1));
+    // Its request waits at the host, whose certificate of the later group state it does not take.
+    let discarded = settle(&mut nodes, &mut storages);
+    assert!(discarded.iter().all(|by| *by == (NEW, Rule::GroupStateNumber)), "{discarded:?}");
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(copied(&nodes[NEW].core), (NEXT_STATE_NUMBER, HOST_LINE + 1));
+    assert!(!request_number(&nodes, NEW).is_empty());
+    // It becomes the host as any device with a copy: it adds its own line, and no admission request passes
+    // to it (format 8.5).
+    update(&mut nodes[NEW], &keys, 0);
+    storages[NEW].store_all(&mut nodes[NEW]);
+    assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
+    assert_eq!(copied(&nodes[NEW].core), (NEXT_STATE_NUMBER, HOST_LINE + 1));
+    nodes[NEW].core.draft_begin().unwrap();
+    assert_eq!(nodes[NEW].core.draft_add_member(None, GIVEN_NAME), Ok(NEW_LINE));
+    {
+        let (node, storage) = (&mut nodes[NEW], &mut storages[NEW]);
+        approve_drafted(node, storage, &keys);
+    }
+    settle(&mut nodes, &mut storages);
+    assert_eq!(stands(&nodes[NEW]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[HOST]), (Role::Member, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert!(!storages[HOST].has(RecordKind::AdmissionRequest));
+    assert_eq!(nodes[NEW].core.admission_request(0), Err(Status::Empty));
+    assert!(nodes.iter().all(|node| node.core.state().ready));
+}
+
+#[test]
+fn a_bootstrapped_device_takes_a_copy_with_a_later_group_state_that_names_it() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    // The group owner admits the device, which does not have that group state from the network yet.
+    let line = admit(&mut nodes, &mut storages, &keys, NEW);
+    let copy = copy_of(&storages[HOST]);
+    give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
+    storages[NEW].store_all(&mut nodes[NEW]);
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    let shown = nodes[NEW].core.whole_group_state(GroupStateSource::Copy).unwrap();
+    assert_eq!((shown.group_state_number, shown.line_count), (NEXT_STATE_NUMBER, line + 1));
+    // The group state from the network makes it a group member, which holds the copy still.
+    settle(&mut nodes, &mut storages);
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert!(nodes[NEW].core.whole_group_state(GroupStateSource::Copy).is_ok());
+}
+
+#[test]
 fn an_update_made_on_the_host_ends_what_was_approved_on_a_bootstrapped_device_whose_copy_was_not_saved() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), PAIR);
@@ -725,7 +793,7 @@ fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     let last = reached.last().unwrap().clone();
     assert!(reached.iter().all(|held| [&before, &last].contains(&held)), "{reached:?}");
     assert_eq!(last.0, Role::NewDevice);
-    assert!(last.3.contains(&(RecordKind::NextOwnerKeyProof, 0)));
+    assert!(last.3.contains(&(RecordKind::RecoveryKeyProof, 0)));
     // With the copy, the owner key update.
     give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
     storages[NEW].store_all(&mut nodes[NEW]);
@@ -879,7 +947,7 @@ fn a_device_that_becomes_a_host_deletes_the_records_of_its_short_code() {
         // What makes it a host is written first.
         let (first, last) = written.split_at(written.len().checked_sub(CODE_RECORDS.len()).unwrap());
         assert_eq!(last, deletions_of_a_code());
-        assert!(first.iter().any(|(kind, _, _)| *kind == RecordKind::NextOwnerKeyProof), "{first:?}");
+        assert!(first.iter().any(|(kind, _, _)| *kind == RecordKind::RecoveryKeyProof), "{first:?}");
         assert!(new.core.areas.own_short_code.iter().all(|byte| *byte == 0));
         // Records left by a loss of power are deleted after the next start.
         for (kind, bytes) in code {
@@ -935,7 +1003,7 @@ fn a_device_bootstrapped_first_creates_no_group() {
     assert!(nodes[NEW].core.is_bootstrapped());
     // Its creation is dropped: nothing waits for the signature.
     assert!(keys.answer(&mut nodes[NEW].core).is_empty());
-    assert!(!storages[NEW].has(RecordKind::NextOwnerKeyProof));
+    assert!(!storages[NEW].has(RecordKind::RecoveryKeyProof));
     assert_eq!(nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)), Err(Status::WrongState));
 }
 
@@ -1027,7 +1095,7 @@ fn a_request_of_a_device_admitted_whose_record_stayed_is_deleted_at_the_next_sta
     let host = &mut nodes[HOST];
     host.core.draft_begin().unwrap();
     host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     assert_eq!(keys.answer(&mut host.core).len(), 1);
     assert_eq!(store_without_deletions(&mut nodes, &mut storages), 1);
     let requests =

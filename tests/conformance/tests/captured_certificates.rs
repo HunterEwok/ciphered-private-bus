@@ -197,7 +197,7 @@ fn certificate_faults(
         ),
         fault(
             "another Group under the same epoch",
-            json::object([("group", json::object([("owner_key", flip())]))]),
+            json::object([("group", json::object([("confirming_key", flip())]))]),
             none(),
             cpb_check::CPB_CHECK_EPOCH,
             false,

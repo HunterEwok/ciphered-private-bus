@@ -301,6 +301,33 @@ T = [
   restart
   assert count_twice
 }"""),
+ # a device takes a group state and does not keep the owner key it is signed with: it takes the next one of the epoch
+ #   under an owner key a thief confirmed
+ ('a_device_does_not_keep_the_owner_key_it_takes', 'device_takes_one_owner_key_in_an_epoch', """sat trace {
+  owner_decide
+  bind
+  take_state
+  adv_steal
+  adv_confirm
+  adv_steal
+  adv_decide
+  take_state
+  assert exists D, W, K1, K2. took_key(D, W, K1) & took_key(D, W, K2) & K1 != K2 & !bad(D)
+}"""),
+ # ... and a new device does not keep the owner key of the group state it is shown when it is bootstrapped
+ ('a_new_device_does_not_keep_the_owner_key_it_is_shown', 'device_takes_one_owner_key_in_an_epoch', """sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  bootstrap
+  adv_steal
+  adv_confirm
+  adv_steal
+  adv_decide
+  take_state
+  assert exists D, H, E, W, K1, K2. bootstrapped(D, H, E) & took_key(D, W, K1) & took_key(D, W, K2) & K1 != K2 & !bad(D)
+}"""),
 ]
 for name, prop, tr in T:
     src = open(f"{sys.argv[1]}/mut_{name}.pyv").read()

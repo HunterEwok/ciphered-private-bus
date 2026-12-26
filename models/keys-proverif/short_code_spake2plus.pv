@@ -203,7 +203,11 @@ let NewDevice(device_signing_key: signing_key) =
     shared_key)) in
   let receiving_secret = hkdf_extract(short_code_key_material(host_secret, own_secret,
     shared_key)) in
-  in(network, (packet_pointer: key_pointer, sealed: bitstring, lines: line_list));
+  (* The owner key of the epoch and its confirmation come from anyone, as in bootstrap.pv. *)
+  in(network, (packet_pointer: key_pointer, sealed: bitstring, lines: line_list,
+    owner_key: verification_key, owner_key_confirmation: bitstring));
+  (* [GOALS], goal 10 *)
+  if owner_key_is_confirmed(host_group, owner_key, owner_key_confirmation) then
   (* breakage of new_device_learns_by_short_code_the_state_of_its_host: the new device takes the
      bootstrap packet without opening it with the key of the exchange
      breakage code: let bootstrap_packet_content(state, owner_signature, host_line) = sealed in
@@ -212,7 +216,6 @@ let NewDevice(device_signing_key: signing_key) =
     expand_packet_key(receiving_secret, host_context),
     packet_nonce(expand_packet_iv(receiving_secret, host_context), bootstrap_sequence_number),
     bootstrap_packet_header(packet_pointer, bootstrap_sequence_number), sealed) in
-  let group_of(owner_key, epoch, next_hash) = host_group in
   (* format, Section 9.9 *)
   if verify(owner_key, signature_content(group_cipher_suite, host_group, kind_group_state, state),
     owner_signature) then

@@ -27,7 +27,7 @@ use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{
     CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, CPB_API_VERSION_MINOR,
     CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_diagnostics_mode, cpb_error_class,
-    cpb_key_location, cpb_record_kind, cpb_status,
+    cpb_group_state_source, cpb_key_location, cpb_record_kind, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -113,6 +113,7 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
     let generated = world.prepare_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
     let host_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_HOST);
     let (owner_key_made, _) = OwnerKeyPair::try_make(suite, &OWNER_KEY_RANDOM)?;
+    let (made_from_seed, _) = OwnerKeyPair::from_seed(suite, &OWNER_KEY_RANDOM)?;
     let hosting = host_calls(&mut world, device, suite)?;
     let claim = Claim {
         test: TEST,
@@ -120,18 +121,21 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
         section: "api.md 2.7",
         expected: "a function of a part of the interface returns CPB_STATUS_NOT_BUILT exactly when cpb_build_features \
                    leaves that part out: every function of a host and every function of Section 8 on a core for \
-                   hosting, and cpb_core_generate_device_key and cpb_make_owner_key_pair for keys held in the library",
+                   hosting, and cpb_core_generate_device_key, cpb_make_owner_key_pair and cpb_make_owner_key_pair_from_seed for keys \
+                   held in the library",
         strength: Strength::Required,
     };
     let observed = format!(
         "cpb_build_features {features:#x}; the functions of a host {}; making a device key {:?}, an owner key pair \
-         {owner_key_made:?}",
+         {owner_key_made:?}, from a seed {made_from_seed:?}",
         described(&hosting),
         generated.status
     );
     let held = hosting.iter().all(|call| as_built(host_built, *call))
         && as_built(key_built, generated)
-        && (owner_key_made == cpb_status::CPB_STATUS_NOT_BUILT) != key_built;
+        && [owner_key_made, made_from_seed]
+            .iter()
+            .all(|status| (*status == cpb_status::CPB_STATUS_NOT_BUILT) != key_built);
     check(&world, claim, &observed, held)?;
     left_out_on_a_wiped_core_too(&mut world, TEST, device, (host_built, key_built))
 }
@@ -164,7 +168,9 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
         world.draft_set_session_lifetime(device, GROUP_SESSION_LIFETIME_SECONDS)?,
         world.draft_set_group_name(device, GROUP_NAME)?,
         world.draft_set_application_data_hash(device, &zero_hash)?,
-        world.approve_draft(device)?,
+        world.approve_draft(device, &no_key)?,
+        world.shown_group_state(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT)?.0,
+        world.shown_line(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT, HOST_LINE)?.0,
         world.update_owner_key(device, &no_key, &no_key)?,
         world.sign_group_closure(device, &no_key)?,
     ])
@@ -184,7 +190,7 @@ const HOST_RECORDS: [cpb_record_kind; 8] = [
     cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
     cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
     cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
-    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF,
     cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
 ];
 /// The one byte of a record given to a build that cannot keep it.

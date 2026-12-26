@@ -6,7 +6,7 @@
 //! group copy. A core host does it through the functions of `include/cpb.h`; a captured host is
 //! given what the group owner of `tools/cpb_device/owner.py` approves.
 
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Call, Participant, World};
 use cpb_sys::cpb_role;
 
 use crate::Failure;
@@ -67,7 +67,7 @@ pub fn approve_in_flight(world: &mut World, test: &str, group: &Group, changes: 
     let call = world.draft_begin(host)?;
     step_ok(world, test, "api.md 8.3", call)?;
     apply(world, test, host, changes)?;
-    let call = world.approve_draft(host)?;
+    let call = approve_draft(world, group, host)?;
     step_ok(world, test, "api.md 8.3, format 11.3", call)
 }
 
@@ -174,23 +174,53 @@ pub fn epoch_of_owner(world: &World, group: &Group) -> Result<u16, Failure> {
     }
 }
 
-/// The public next owner key of the current epoch and a public key for after it, which an owner key
+/// The public owner key of the current epoch, which signs its group states (api.md 8.3, format 6.10).
+///
+/// # Errors
+///
+/// The key cannot be made.
+pub fn owner_key(world: &mut World, group: &Group) -> Result<Vec<u8>, Failure> {
+    if let Some(store) = &group.store {
+        return store.captured.owner_key(&store.keys);
+    }
+    let epoch = epoch_of_owner(world, group)?;
+    Ok(world.owner_key(group.owner, epoch)?)
+}
+
+/// The group owner approves the draft of the core at `device` with the owner key of the epoch that core is
+/// in (api.md 8.3, format 11.3): a host that is out of reach, or whose owner key update was called for without
+/// `owner_moved`, may be in another epoch than the one the group owner goes on from.
+///
+/// # Errors
+///
+/// The device or the key does not exist, or the device broke a rule of the interface.
+pub fn approve_draft(world: &mut World, group: &Group, device: usize) -> Result<Call, Failure> {
+    let owner_key = if group.store.is_some() {
+        owner_key(world, group)?
+    } else {
+        let epoch = state_of(world, device)?.epoch;
+        world.owner_key(group.owner, epoch)?
+    };
+    Ok(world.approve_draft(device, &owner_key)?)
+}
+
+/// The public recovery key of the current epoch and a public key for after it, which an owner key
 /// update takes (api.md 8.4).
 ///
 /// # Errors
 ///
 /// The keys cannot be made.
-pub fn next_owner_keys(world: &mut World, group: &Group) -> Result<(Vec<u8>, Vec<u8>), Failure> {
-    /// How far after the owner key of an epoch the next owner key stands, and the key after it.
+pub fn recovery_keys(world: &mut World, group: &Group) -> Result<(Vec<u8>, Vec<u8>), Failure> {
+    /// How far after the confirming key of an epoch the recovery key stands, and the key after it.
     const NEXT: u16 = 1;
     const AFTER_NEXT: u16 = 2;
     if let Some(store) = &group.store {
-        return Ok((store.captured.next_owner_key(&store.keys)?, store.captured.new_owner_key(&store.keys)?));
+        return Ok((store.captured.recovery_key(&store.keys)?, store.captured.new_recovery_key(&store.keys)?));
     }
     let epoch = epoch_of_owner(world, group)?;
     Ok((
-        world.owner_key(group.owner, epoch.saturating_add(NEXT))?,
-        world.owner_key(group.owner, epoch.saturating_add(AFTER_NEXT))?,
+        world.confirming_key(group.owner, epoch.saturating_add(NEXT))?,
+        world.confirming_key(group.owner, epoch.saturating_add(AFTER_NEXT))?,
     ))
 }
 
@@ -209,8 +239,8 @@ pub fn owner_moved(world: &mut World, group: &Group, after: &[u8]) -> Result<(),
     Ok(())
 }
 
-/// The group owner goes on from the epoch `epoch` again, that of an older group copy: `next_owner_keys` then
-/// gives the public next owner key of that epoch and the same new next owner key as before, so the update made
+/// The group owner goes on from the epoch `epoch` again, that of an older group copy: `recovery_keys` then
+/// gives the public recovery key of that epoch and the same new recovery key as before, so the update made
 /// with them is the same owner key update (format 11.6, step 2).
 ///
 /// # Errors
@@ -247,7 +277,7 @@ pub fn update_owner_key_in_flight(world: &mut World, test: &str, group: &Group) 
 ///
 /// A step did not give what the text says.
 pub fn update_owner_key_on(world: &mut World, test: &str, group: &Group, device: usize) -> Result<(), Failure> {
-    let (next, after) = next_owner_keys(world, group)?;
+    let (next, after) = recovery_keys(world, group)?;
     let call = world.update_owner_key(device, &next, &after)?;
     step_ok(world, test, "api.md 8.4, format 11.4", call)?;
     owner_moved(world, group, &after)
@@ -264,7 +294,7 @@ pub fn group_closure(world: &mut World, test: &str, group: &Group) -> Result<Vec
         return store.captured.owner_message(&store.keys, "owner_closure", []);
     }
     let host = group.host.device;
-    let (next, _) = next_owner_keys(world, group)?;
+    let (next, _) = recovery_keys(world, group)?;
     let before = world.given_to_application.len();
     let call = world.sign_group_closure(host, &next)?;
     step_ok(world, test, "api.md 8.4, format 6.6", call)?;
@@ -327,7 +357,7 @@ pub fn saved_group_copy(world: &World, device: usize) -> Result<Vec<u8>, Failure
     Ok(copy.bytes.clone())
 }
 
-/// Gives the core at `device` a group copy with the public next owner key, in parts (api.md 8.5).
+/// Gives the core at `device` a group copy with the public recovery key, in parts (api.md 8.5).
 ///
 /// # Errors
 ///
@@ -339,7 +369,7 @@ pub fn give_group_copy(
     device: usize,
     copy: &[u8],
 ) -> Result<(), Failure> {
-    let (next, _) = next_owner_keys(world, group)?;
+    let (next, _) = recovery_keys(world, group)?;
     let call = world.take_group_copy(device, copy, GROUP_COPY_PART, &next)?;
     step_ok(world, test, "api.md 8.5, format 11.5", call)
 }
@@ -425,7 +455,7 @@ pub fn approve_on_new_host(
     renumber(world, test, device, group, former)?;
     let (found, host_line) = world.draft_find_member(device, &new_host.reference)?;
     step_ok(world, test, "api.md 8.5", found)?;
-    let call = world.approve_draft(device)?;
+    let call = approve_draft(world, group, device)?;
     step_ok(world, test, "api.md 8.5, format 11.3, 11.6", call)?;
     take_over(group, Member { line: host_line, ..new_host.clone() }, former);
     Ok(())

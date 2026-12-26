@@ -21,7 +21,7 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, epochs_changed_to, hosted_group, hosted_group_with, new_device, next_group_state,
     reported, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::manage::{next_owner_keys, update_owner_key_in_flight};
+use cpb_conformance::manage::{recovery_keys, update_owner_key_in_flight};
 use cpb_conformance::observe::{asks_to_store, first_of_kind, names_kind, relay, required, run_for};
 use cpb_conformance::open_codes::{MOST_CODES, closed_codes, fill_with_issued_codes};
 use cpb_conformance::runs::run_suite;
@@ -569,7 +569,7 @@ fn a_host_reports_every_code_an_owner_key_update_closes() -> Result<(), Failure>
 }
 
 /// The group owner begins an owner key update on a host that holds a code open and does not sign it: the
-/// application cancels the signature of the update, or that of the next owner key proof. The host takes
+/// application cancels the signature of the update, or that of the recovery key proof. The host takes
 /// nothing, so it closes no code, and the code, whatever its source, still bootstraps a new device into
 /// the epoch of the host (format 8.1, 11.1).
 ///
@@ -580,7 +580,7 @@ fn a_cancelled_owner_key_update_closes_no_code() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/code_closing.rs::a_cancelled_owner_key_update_closes_no_code";
     /// What the group owner is asked to sign for an owner key update (format 11.4).
     const SIGNED: [cpb_message_kind; 2] =
-        [cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE, cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF];
+        [cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE, cpb_message_kind::CPB_MESSAGE_RECOVERY_KEY_PROOF];
     let mut failed = Vec::new();
     for ((suite, source), unsigned) in
         code_sources(TEST)?.into_iter().flat_map(|case| SIGNED.map(|unsigned| (case, unsigned)))
@@ -636,7 +636,7 @@ fn cancel_an_owner_key_update(
     unsigned: cpb_message_kind,
 ) -> Result<(), Failure> {
     let host = group.host.device;
-    let (next, after_next) = next_owner_keys(world, group)?;
+    let (next, after_next) = recovery_keys(world, group)?;
     world.owners.get_mut(group.owner).ok_or("the group has no owner")?.answer = OwnerAnswer::Hold;
     let call = world.update_owner_key(host, &next, &after_next)?;
     step_ok(world, test, "api.md 8.4, format 11.4", call)?;

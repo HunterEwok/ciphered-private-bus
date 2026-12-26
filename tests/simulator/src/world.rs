@@ -348,6 +348,15 @@ pub struct World {
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
+    /// The random values of owner keys and of their confirmations. They have a generator of their own, so
+    /// that the group owner takes nothing for them from the choices a seed gives a run.
+    owner_key_random: Random,
+}
+
+/// The public key of `epoch` among `keys`, one for each epoch from the first.
+fn key_at(keys: &[OwnerKeyPair], epoch: u16) -> Result<Vec<u8>, String> {
+    let pair = keys.get(usize::from(epoch)).ok_or_else(|| format!("no key of epoch {epoch}"))?;
+    Ok(pair.public_key.clone())
 }
 
 impl World {
@@ -380,6 +389,7 @@ impl World {
             unpolled: Vec::new(),
             captured_devices: None,
             random: Random::new(seed),
+            owner_key_random: Random::new(!seed),
         }
     }
 
@@ -478,26 +488,46 @@ impl World {
         position
     }
 
-    /// The public key of the group owner at `position` that is the owner key of `epoch`, made now,
-    /// with every key before it, if the group owner has not made it yet.
+    /// The public confirming key of `epoch` of the group owner at `position`, which is the recovery key of
+    /// the epoch before, made now, with every key before it, if the group owner has not made it yet.
     ///
     /// # Errors
     ///
     /// The group owner does not exist, or `cpb_make_owner_key_pair` did not return `CPB_STATUS_OK`.
-    pub fn owner_key(&mut self, position: usize, epoch: u16) -> Result<Vec<u8>, String> {
-        let place = usize::from(epoch);
-        loop {
-            let owner = self.owners.get(position).ok_or_else(|| format!("no group owner {position}"))?;
-            if let Some(pair) = owner.keys.get(place) {
-                return Ok(pair.public_key.clone());
-            }
-            let cipher_suite = owner.cipher_suite;
+    pub fn confirming_key(&mut self, position: usize, epoch: u16) -> Result<Vec<u8>, String> {
+        while let Some(suite) = self.suite_of_a_missing_key(position, epoch, |owner| &owner.confirming_keys)? {
             let random = self.random.bytes(CPB_MIN_ENTROPY_LENGTH as usize);
-            let pair = OwnerKeyPair::make(cipher_suite, &random)?;
-            if let Some(owner) = self.owners.get_mut(position) {
-                owner.keys.push(pair);
-            }
+            self.owner_at(position)?.confirming_keys.push(OwnerKeyPair::make(suite, &random)?);
         }
+        key_at(&self.owner_at(position)?.confirming_keys, epoch)
+    }
+
+    /// As `confirming_key`, for the owner key of `epoch`, which signs the group states of that epoch.
+    ///
+    /// # Errors
+    ///
+    /// As `confirming_key`.
+    pub fn owner_key(&mut self, position: usize, epoch: u16) -> Result<Vec<u8>, String> {
+        while let Some(suite) = self.suite_of_a_missing_key(position, epoch, |owner| &owner.owner_keys)? {
+            let random = self.owner_key_random.bytes(CPB_MIN_ENTROPY_LENGTH as usize);
+            self.owner_at(position)?.owner_keys.push(OwnerKeyPair::make(suite, &random)?);
+        }
+        key_at(&self.owner_at(position)?.owner_keys, epoch)
+    }
+
+    fn owner_at(&mut self, position: usize) -> Result<&mut GroupOwner, String> {
+        self.owners.get_mut(position).ok_or_else(|| format!("no group owner {position}"))
+    }
+
+    /// The cipher suite of the group owner at `position` while it has no key of `epoch` among `keys`.
+    fn suite_of_a_missing_key(
+        &mut self,
+        position: usize,
+        epoch: u16,
+        keys: impl Fn(&GroupOwner) -> &Vec<OwnerKeyPair>,
+    ) -> Result<Option<cpb_cipher_suite>, String> {
+        let owner = self.owner_at(position)?;
+        Ok((keys(owner).len() <= usize::from(epoch)).then_some(owner.cipher_suite))
     }
 
     /// Has a message given to every device, as the group owner has a group closure given (api.md 8.4):
@@ -893,7 +923,9 @@ impl World {
     }
 
     fn owner_signature(&mut self, pair: &OwnerKeyPair, request: &SignatureRequest) -> Result<Vec<u8>, String> {
-        let random = self.random.bytes(CPB_MIN_ENTROPY_LENGTH as usize);
+        let confirms = request.signing_key == cpb_signing_key::CPB_SIGNING_KEY_CONFIRMING;
+        let source = if confirms { &mut self.owner_key_random } else { &mut self.random };
+        let random = source.bytes(CPB_MIN_ENTROPY_LENGTH as usize);
         pair.sign(request.cipher_suite, &random, &request.signed_content)
     }
 

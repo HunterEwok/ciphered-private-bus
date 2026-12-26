@@ -46,7 +46,7 @@ fn create(device: &mut Device) -> Result<(), Failure> {
     let suite = u32::from(SUITE.value());
     let keys = device.make_owner_keys(suite)?;
     device.make_device_key(suite)?;
-    device.call(PHRASE, |core, _| core.create_group(suite, &keys.owner, &keys.next_owner))?;
+    device.call(PHRASE, |core, _| core.create_group(suite, &keys.confirming, &keys.recovery))?;
     device.work().map(|_| ())
 }
 
@@ -56,7 +56,7 @@ fn approve(device: &mut Device, name: &str, group: &str) -> Result<(), Failure> 
     device.call("This name cannot be used.", |core, _| core.draft_add_member(None, name.as_bytes()))?;
     device.call("This name of the group cannot be used.", |core, _| core.draft_set_group_name(group.as_bytes()))?;
     device.call(PHRASE, |core, _| core.draft_set_session_lifetime(SESSION_LIFETIME))?;
-    device.call(PHRASE, cpb::device::Core::approve_draft)?;
+    device.approve_draft(PHRASE)?;
     device.work()?;
     let role = device.core.state().role;
     if role != Role::Host {
@@ -69,7 +69,7 @@ fn tell(device: &Device) -> Result<(), Failure> {
     let (name, group) = device.core.held_names();
     say(format!("The group {} is made. Its host is this device, {}.", quoted(group), quoted(name)))?;
     say("Keep the directory of the owner apart from the devices: whoever has it decides who is in the group.")?;
-    say("Keep the directory of the next owner key apart from both: it takes the place of an owner key that is lost.")
+    say("Keep the directory of the recovery key apart from both: it is the remedy if the owner key is lost or stolen.")
 }
 
 #[cfg(test)]

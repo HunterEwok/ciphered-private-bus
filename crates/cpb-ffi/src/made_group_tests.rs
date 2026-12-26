@@ -31,7 +31,7 @@ use crate::bootstrap_api::{cpb_core_issue_bootstrapping_code, cpb_core_start_boo
 use crate::core_api::*;
 use crate::device_tests::*;
 use crate::manage_api::*;
-use crate::manage_tests::life::{owner_key, sign};
+use crate::manage_tests::life::{approve_draft, owner_key, sign, sign_approval};
 use crate::peer_api::cpb_core_receive;
 use crate::session_api::{Transmit, cpb_core_poll_transmit};
 
@@ -159,21 +159,22 @@ pub(crate) fn add_line(host: &Device, code_number: &[u8], name: &[u8], line: u16
 
 /// The group owner approves the draft of `host`, and its records are written.
 pub(crate) fn approve(host: &Device, keys: &[(Vec<u8>, Vec<u8>)]) {
-    // SAFETY: the core is live.
-    ok(unsafe { cpb_core_approve_draft(host.core, TIME) });
+    approve_draft(host.core, TIME);
     // The random seed of the salts is written before the group owner is asked to sign.
     store_all(host.core);
-    assert_eq!(sign(host.core, keys).len(), 1);
+    sign_approval(host.core, keys);
     store_all(host.core);
 }
 
-/// Makes `host` the host of a group of `suite` that its owner makes on it: the first of `keys` is the owner key, the
-/// second the next one.
+/// Makes `host` the host of a group of `suite` that its owner makes on it: the first of `keys` is the confirming key
+/// of the first epoch, the second its recovery key.
 pub(crate) fn make_group(suite: CipherSuite, host: &Device, keys: &[(Vec<u8>, Vec<u8>)]) {
-    let [(_, owner), (_, next), ..] = keys else { panic!("a group needs an owner key and the next one") };
+    let [(_, confirming), (_, next), ..] = keys else { panic!("a group needs a confirming key and a recovery key") };
     let suite = u32::from(suite.value());
     // SAFETY: the core is live and the bytes are the test's, here and below.
-    ok(unsafe { cpb_core_create_group(host.core, suite, owner.as_ptr(), owner.len(), next.as_ptr(), next.len()) });
+    ok(unsafe {
+        cpb_core_create_group(host.core, suite, confirming.as_ptr(), confirming.len(), next.as_ptr(), next.len())
+    });
     assert_eq!(sign(host.core, keys).len(), 1);
     store_all(host.core);
     // SAFETY: as above.

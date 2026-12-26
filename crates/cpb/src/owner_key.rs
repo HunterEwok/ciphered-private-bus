@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Owner keys that a group owner keeps as bytes (`api.md` 8.1): a key pair made from random bytes,
-//! and a signature with it. Neither takes a core, neither keeps a key, and both erase what they
-//! work with before they return.
+//! Owner keys that a group owner keeps as bytes (`api.md` 8.1): a key pair made from random bytes or
+//! from a seed that the group owner keeps in its place, and a signature with it. None of them takes a
+//! core or keeps a key, and each erases what it works with before it returns.
 //!
 //! The private key is given in the form of this library, which begins with the version of that form
 //! as a record does:
@@ -95,10 +95,7 @@ fn make(cipher_suite: u32, random_bytes: &[u8], private_key: &mut [u8], public_k
     let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
     let signer = library_signer(crypto).ok_or(Status::NotBuilt)?;
     let mut generator = generator_of(random_bytes, KEY_PAIR_PURPOSE)?;
-    let (header, private) = private_key.split_at_mut_checked(HEADER_LENGTH).ok_or(Status::Internal)?;
-    let (form, suite_place) = header.split_at_mut_checked(FORM_LENGTH).ok_or(Status::Internal)?;
-    form.copy_from_slice(&PRIVATE_KEY_FORM.to_be_bytes());
-    suite_place.copy_from_slice(&suite.value().to_be_bytes());
+    let private = private_place(suite, private_key)?;
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let length = crypto.private_lengths().signature(Signer::Owner).candidate;
     let candidate = drawn.get_mut(..length).ok_or(Status::Internal)?;
@@ -111,6 +108,79 @@ fn make(cipher_suite: u32, random_bytes: &[u8], private_key: &mut [u8], public_k
         }
     }
     Err(Status::Internal)
+}
+
+/// Writes the form and the cipher suite at the start of `private_key`; the place of the private key itself
+/// after them.
+fn private_place(suite: CipherSuite, private_key: &mut [u8]) -> Result<&mut [u8], Status> {
+    let (header, private) = private_key.split_at_mut_checked(HEADER_LENGTH).ok_or(Status::Internal)?;
+    let (form, suite_place) = header.split_at_mut_checked(FORM_LENGTH).ok_or(Status::Internal)?;
+    form.copy_from_slice(&PRIVATE_KEY_FORM.to_be_bytes());
+    suite_place.copy_from_slice(&suite.value().to_be_bytes());
+    Ok(private)
+}
+
+/// Bytes of the seed of an owner key pair of `cipher_suite` (`owner_key_seed` of `cpb_suite_lengths`): what
+/// the signature of the group owner of the suite makes a key pair from (`api.md` 8.1).
+///
+/// # Errors
+///
+/// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
+pub fn owner_key_seed_length(cipher_suite: u32) -> Result<usize, Status> {
+    let crypto = suite_crypto(supported(cipher_suite)?).ok_or(Status::UnsupportedCipherSuite)?;
+    Ok(crypto.private_lengths().signature(Signer::Owner).candidate)
+}
+
+/// Makes the owner key pair that `seed` determines in `cipher_suite` into `private_key` and `public_key`,
+/// each of its length in [`owner_key_pair_lengths`]: the same seed gives the same key pair. A failure leaves
+/// zeros in both.
+///
+/// # Errors
+///
+/// - `CPB_STATUS_NOT_BUILT` in a build that holds no private key in the library.
+/// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
+/// - `CPB_STATUS_INVALID_ARGUMENT` for a seed of another length than [`owner_key_seed_length`], or one
+///   outside the range of the private keys of the suite.
+/// - `CPB_STATUS_INTERNAL` for a buffer of another length.
+pub fn make_owner_key_pair_from_seed(
+    cipher_suite: u32,
+    seed: &[u8],
+    private_key: &mut [u8],
+    public_key: &mut [u8],
+) -> Result<(), Status> {
+    let made = make_from_seed(cipher_suite, seed, private_key, public_key);
+    if made.is_err() {
+        private_key.zeroize();
+        public_key.zeroize();
+    }
+    made
+}
+
+/// The work of [`make_owner_key_pair_from_seed`].
+fn make_from_seed(cipher_suite: u32, seed: &[u8], private_key: &mut [u8], public_key: &mut [u8]) -> Result<(), Status> {
+    let suite = supported(cipher_suite)?;
+    let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
+    let signer = library_signer(crypto).ok_or(Status::NotBuilt)?;
+    if seed.len() != crypto.private_lengths().signature(Signer::Owner).candidate {
+        return Err(Status::InvalidArgument);
+    }
+    let private = private_place(suite, private_key)?;
+    let mut held = Zeroizing::new([0; MAX_DRAWN_BYTES]);
+    let candidate = held.get_mut(..seed.len()).ok_or(Status::Internal)?;
+    candidate.copy_from_slice(seed);
+    if keeps_least_significant_byte_first(suite) {
+        candidate.reverse();
+    }
+    signer.owner_key_pair(candidate, private, public_key).map_err(|error| match error {
+        CryptoError::NotAKey => Status::InvalidArgument,
+        _ => Status::Internal,
+    })
+}
+
+/// Whether the cryptography of `suite` keeps the private owner key, an integer, with its least significant
+/// byte first (format 4.7), while a seed has the most significant byte first in every suite (`api.md` 8.1).
+const fn keeps_least_significant_byte_first(suite: CipherSuite) -> bool {
+    matches!(suite, CipherSuite::Gost256Gost512KuznyechikMgmStreebog256)
 }
 
 /// Bytes of a signature of the group owner with `cipher_suite`, Nso.

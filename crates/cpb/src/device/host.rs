@@ -30,7 +30,7 @@ use crate::codec::{
     label, split_signature,
 };
 use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
-use crate::signed::verify_signed;
+use crate::signed::{verify_group_state, verify_signed};
 use crate::tree::{TreeHash, inclusion_path, leaf_hash, root_of};
 
 use super::config::{Config, Limits};
@@ -606,11 +606,10 @@ pub(crate) fn take_hosted_group(
     // The group state: of the Group the device holds, or of an earlier one after an owner key update
     // until the group owner's next group state comes, signed with the owner key of its epoch (format
     // 3.4, 6.1, 6.5).
-    super::group::check_follows_state(crypto, &state.group, &group)?;
-    let (to_be_signed, signature) =
+    super::group::check_follows_state(crypto, &state.group(), &group)?;
+    let (to_be_signed, _) =
         split_signature(state_bytes, lengths.owner_signature).map_err(|_| refused_set(Rule::Length, here!()))?;
-    verify_signed(crypto, Signer::Owner, state.group.owner_key, &state.group, to_be_signed, signature)
-        .map_err(|_| refused_set(Rule::Signature, here!()))?;
+    verify_group_state(crypto, state, state_bytes).map_err(|_| refused_set(Rule::Signature, here!()))?;
 
     // No more lines than the core hosts, whatever the suite: the areas of the host are sized for
     // `max_hosted_members` lines, and it never stores a group state it cannot hold (format 6.7).
@@ -641,7 +640,7 @@ pub(crate) fn take_hosted_group(
     let held = HeldGroup {
         suite,
         epoch: group.epoch,
-        state_epoch: state.group.epoch,
+        state_epoch: state.group().epoch,
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,
@@ -724,14 +723,14 @@ fn issued_for(
     marks: &mut [u8],
 ) -> Result<Option<IssuedCertificate>, Failure> {
     let state = &full.group_state;
-    let suite = state.cipher_suite;
+    let suite = state.cipher_suite();
     let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
     let (certificate_suite, message, certificate) = decode_issued_certificate(bytes, config)
         .map_err(|refusal| Failure::new(refusal.status, super::failure::SECTION_RECORDS, here!()))?;
     if certificate_suite != suite {
         return Err(refused_set(Rule::CipherSuite, here!()));
     }
-    if certificate.group != state.group || certificate.group_state_number != state.group_state_number {
+    if certificate.group != state.group() || certificate.group_state_number != state.group_state_number {
         return Ok(None);
     }
     if certificate.host != state.host {
@@ -740,7 +739,7 @@ fn issued_for(
     certificate.check_against(state.line_count).map_err(|_| refused_set(Rule::Malformed, here!()))?;
     let (certified, host_signature) =
         split_signature(message, suite.lengths().device_signature).map_err(|_| refused_set(Rule::Length, here!()))?;
-    verify_signed(crypto, Signer::Device, device_public, &state.group, certified, host_signature)
+    verify_signed(crypto, Signer::Device, device_public, &state.group(), certified, host_signature)
         .map_err(|_| refused_set(Rule::Signature, here!()))?;
     let (suspended, revoked) = split_marks(marks).ok_or_else(|| internal(here!()))?;
     for index in certificate.suspended.indexes() {

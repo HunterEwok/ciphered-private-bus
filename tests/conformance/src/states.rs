@@ -20,7 +20,7 @@ use crate::group::{
     Group, application_data_hash_of, bootstrap_with_host_code, created_group, event_kinds, group_with_members,
     hosted_group, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
-use crate::manage::{GROUP_COPY_PART, close_group, next_owner_keys};
+use crate::manage::{GROUP_COPY_PART, close_group, recovery_keys};
 use crate::observe::{CERTIFICATE, asks_to_store, confirm_all_but, holds_record};
 use crate::{Claim, Failure, Strength, record};
 
@@ -624,16 +624,16 @@ fn discards_and_answers(
     Ok(held)
 }
 
-/// A group copy with the public next owner key the application gives with it (api.md 8.5).
+/// A group copy with the public recovery key the application gives with it (api.md 8.5).
 #[derive(Clone, Debug)]
 pub struct GivenCopy {
     /// The copy.
     pub bytes: Vec<u8>,
     /// The key.
-    pub next_owner_key: Vec<u8>,
+    pub recovery_key: Vec<u8>,
 }
 
-/// Gives the device a group copy with the public next owner key of the group owner, in parts, and records
+/// Gives the device a group copy with the public recovery key of the group owner, in parts, and records
 /// whether it discarded the copy and changed nothing: `cpb_core_take_group_copy` returns
 /// `CPB_STATUS_DISCARDED` for the last part, the device queues a log record that names one of `allowed`,
 /// which may be empty for any, and does nothing else (format 11.5; api.md 8.5).
@@ -649,12 +649,12 @@ pub fn discards_group_copy(
     copy: &[u8],
     allowed: &[cpb_check],
 ) -> Result<bool, Failure> {
-    let (next_owner_key, _) = next_owner_keys(world, group)?;
-    let given = GivenCopy { bytes: copy.to_vec(), next_owner_key };
+    let (recovery_key, _) = recovery_keys(world, group)?;
+    let given = GivenCopy { bytes: copy.to_vec(), recovery_key };
     refuses_group_copy(world, claim, device, &given, allowed)
 }
 
-/// As `discards_group_copy`, with the public next owner key of `given`.
+/// As `discards_group_copy`, with the public recovery key of `given`.
 ///
 /// # Errors
 ///
@@ -669,7 +669,7 @@ pub fn refuses_group_copy(
     let before = snapshot(world, device)?;
     let mark = world.mark();
     let participant = Participant::Device(device);
-    let call = world.take_group_copy(device, &given.bytes, GROUP_COPY_PART, &given.next_owner_key)?;
+    let call = world.take_group_copy(device, &given.bytes, GROUP_COPY_PART, &given.recovery_key)?;
     let after = snapshot(world, device)?;
     let sent = world.sent_since(participant, mark).len();
     let events = event_kinds(world, participant, mark);

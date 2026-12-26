@@ -167,7 +167,7 @@ fn gives_one_request(
     Ok((of_the_device, format!("admission requests given: {given:?}, then {:?}", last.status)))
 }
 
-/// An admission request that the host holds when the group moves to the next owner key is not lost:
+/// An admission request that the host holds when the group moves to the recovery key is not lost:
 /// the host keeps what it says of the new device and gives it afterwards.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]

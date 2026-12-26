@@ -134,7 +134,7 @@ fn takes_from_host_line(nodes: &mut [Node<'_>], node: usize, group: &TestGroup, 
 fn a_former_host_announces_its_new_session_beside_its_line_and_once_more_in_the_first_state_of_the_epoch() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, state_config());
-    let hosted = numbered(group_of(&nodes, HOST_LINE), EARLIER).naming_next_owner();
+    let hosted = numbered(group_of(&nodes, HOST_LINE), EARLIER).naming_recovery_key();
     let later = group_of(&nodes, SECOND_LINE).in_next_epoch(LATER);
     join(&mut nodes[FIRST].core, &hosted, FIRST_LINE);
     join(&mut nodes[SECOND].core, &hosted, SECOND_LINE);

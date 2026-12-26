@@ -114,12 +114,12 @@ status = "text"
 section = "System Components"
 phrase = "They manage the group on the host and approve each change with a"
 status = "proven"
-properties = ["device_holds_only_group_states_the_group_owner_approved", "group_state_is_approved_by_the_group_owner", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"]
+properties = ["device_holds_only_group_states_the_group_owner_approved", "group_state_is_approved_by_the_group_owner", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "group_state_is_taken_only_under_a_confirmed_owner_key", "group_state_is_of_the_group_owner_or_a_thief_of_its_epoch", "group_owner_approves_only_with_the_owner_key_of_the_epoch"]
 note = "that the group owner does it on the host is not in the models: they take each approval as a step of the group owner"
 
 [[sentence]]
 section = "System Components"
-phrase = "They keep the owner key and, apart from it, the next owner key"
+phrase = "They keep the owner key and, apart from it, the recovery key"
 status = "text"
 
 [[sentence]]
@@ -168,7 +168,8 @@ status = "text"
 section = "System Components"
 phrase = "It trusts only the owner key it received when it entered the group and"
 status = "proven"
-properties = ["next_epoch_is_approved_by_the_named_next_owner_key", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "missed_epochs_are_passed_one_by_one_in_order", "group_state_is_approved_by_the_group_owner"]
+properties = ["next_epoch_is_approved_by_the_named_next_owner_key", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "missed_epochs_are_passed_one_by_one_in_order", "group_state_is_approved_by_the_group_owner", "group_state_is_signed_by_a_confirmed_owner_key", "group_state_is_taken_only_under_a_confirmed_owner_key", "device_takes_one_owner_key_in_an_epoch", "device_holds_one_owner_key_in_an_epoch", "confirming_key_does_not_mislead_a_holder_of_the_owner_key"]
+note = "a device takes group states only under the owner key it holds, takes no other in that epoch, and follows only the recovery key named in advance"
 
 [[sentence]]
 section = "System Components"
@@ -361,7 +362,7 @@ status = "text"
 section = "Axioms"
 phrase = "A device never replaces what it has accepted with anything new"
 status = "proven"
-properties = ["device_never_returns_to_an_earlier_group_state", "device_never_takes_a_certificate_with_a_lower_number", "device_never_returns_to_an_epoch_it_left", "device_takes_no_group_state_of_an_epoch_it_left", "host_never_signs_two_certificates_under_one_number", "device_never_takes_another_certificate_under_the_same_number"]
+properties = ["device_never_returns_to_an_earlier_group_state", "device_never_takes_a_certificate_with_a_lower_number", "device_never_returns_to_an_epoch_it_left", "device_takes_no_group_state_of_an_epoch_it_left", "host_never_signs_two_certificates_under_one_number", "device_never_takes_another_certificate_under_the_same_number", "device_takes_one_owner_key_in_an_epoch"]
 
 [[sentence]]
 section = "Axioms"
@@ -818,7 +819,7 @@ section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "The group owner makes any device the host, a new device included."
 status = "proven"
 properties = ["host_is_a_group_member", "replaced_host_certifies_nothing_a_member_holds", "group_state_is_approved_by_the_group_owner", "new_host_takes_only_a_group_state_that_names_it", "new_host_begins_its_epoch_only_with_the_group_owner", "host_holds_only_an_epoch_begun_on_it"]
-runs = ["member_becomes_the_host_after_an_owner_key_update", "new_device_becomes_the_host_from_a_signed_copy", "group_owner_creates_a_group_and_its_first_host", "group_member_becomes_the_host_in_a_new_epoch"]
+runs = ["member_becomes_the_host_after_an_owner_key_update", "new_device_becomes_the_host_from_a_signed_copy", "group_owner_creates_a_group_and_its_first_host", "group_member_becomes_the_host_in_a_new_epoch", "group_returns_after_the_new_host_is_stolen"]
 event = true
 
 [[sentence]]
@@ -828,15 +829,15 @@ status = "proven"
 properties = ["group_copy_gives_only_a_group_of_the_owner_key_named"]
 runs = ["new_device_becomes_the_host_from_a_group_copy"]
 event = true
-note = "proven: a new device that takes a copy holds a group that the group owner made with the next owner key given to it, and the run takes one; how the copy is saved and reaches the device is outside the models; that a device takes the group state in it as one from anyone, and its other checks, are in docs/spec/format.md, Section 11.5"
+note = "proven: a new device that takes a copy holds a group that the group owner made with the recovery key given to it, and the run takes one; how the copy is saved and reaches the device is outside the models; that a device takes the group state in it as one from anyone, and its other checks, are in docs/spec/format.md, Section 11.5"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "On that device the group owner moves the group to a new epoch with the next"
+phrase = "On that device the group owner moves the group to a new epoch with the recovery"
 status = "proven"
-properties = ["new_host_begins_its_epoch_only_with_the_group_owner", "host_holds_only_an_epoch_begun_on_it", "new_host_takes_only_a_group_state_that_names_it", "device_enters_an_epoch_only_with_its_owner_key_update", "no_step_into_the_next_epoch_without_its_owner_key", "group_state_is_approved_by_the_group_owner"]
+properties = ["new_host_begins_its_epoch_only_with_the_group_owner", "host_holds_only_an_epoch_begun_on_it", "new_host_takes_only_a_group_state_that_names_it", "device_enters_an_epoch_only_with_its_owner_key_update", "no_step_into_the_next_epoch_without_its_owner_key", "group_state_is_approved_by_the_group_owner", "group_state_is_signed_by_a_confirmed_owner_key", "group_state_is_taken_only_under_a_confirmed_owner_key"]
 note = "how the group owner gives the signatures on that device is in docs/spec/format.md, Section 11.6"
-runs = ["new_device_becomes_the_host_from_a_signed_copy", "member_becomes_the_host_after_an_owner_key_update", "new_device_becomes_the_host_from_a_group_copy"]
+runs = ["new_device_becomes_the_host_from_a_signed_copy", "member_becomes_the_host_after_an_owner_key_update", "new_device_becomes_the_host_from_a_group_copy", "owner_key_is_confirmed_on_the_second_device_of_the_same_update", "group_returns_after_the_new_host_is_stolen"]
 event = true
 
 [[sentence]]
@@ -857,29 +858,36 @@ event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "Each epoch names, by its hash, the owner key of the next epoch."
+phrase = "Each epoch names, by its hash, the recovery key."
 status = "proven"
 properties = ["next_epoch_is_approved_by_the_named_next_owner_key", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"]
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "That key signs only three things: once, when it is made,"
+phrase = "That key signs only four things: once, when it is made,"
 status = "proven"
-properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "group_is_closed_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key", "group_closure_is_signed_with_the_next_owner_key", "group_copy_gives_only_a_group_of_the_owner_key_named"]
-note = "the confirmation is the proof in a group copy: a new device takes none that the next owner key of the group did not sign (group_copy_gives_only_a_group_of_the_owner_key_named); that the key signs it once is a duty of the group owner (docs/spec/format.md, Section 6.9)"
+properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "group_is_closed_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key", "group_closure_is_signed_with_the_next_owner_key", "group_copy_gives_only_a_group_of_the_owner_key_named", "group_state_is_signed_by_a_confirmed_owner_key", "group_state_is_taken_only_under_a_confirmed_owner_key", "owner_key_of_an_epoch_is_the_same_for_all_group_members", "owner_key_of_an_epoch_is_confirmed_on_one_device"]
+note = "the confirmation that it is the recovery key of the group is the proof in a group copy: a new device takes none that the recovery key of the group did not sign (group_copy_gives_only_a_group_of_the_owner_key_named); that the key signs it once, and the confirmation of the owner key once, is a duty of the group owner (docs/spec/format.md, Section 6.9), which the model of the keys takes as a restriction (`Once`)"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The owner key of an epoch approves only the group states of that epoch."
-status = "wider"
-properties = ["group_state_is_approved_by_the_group_owner"]
-note = "the keys model proves that a device takes a group state only if the owner key of its group signed that state for that group, whose name holds the epoch; what the owner key signs is wider there: it signs a group state of any epoch the network asks for (ApproveRoot), and that the group owner signs only what it means to is assumption 9 of the goals"
+phrase = "The owner key of an epoch approves only the group states of that epoch, and"
+status = "proven"
+properties = ["group_state_is_approved_by_the_group_owner", "group_state_is_of_the_group_owner_or_a_thief_of_its_epoch", "group_owner_approves_only_with_the_owner_key_of_the_epoch", "confirming_key_does_not_mislead_a_holder_of_the_owner_key", "device_holds_one_owner_key_in_an_epoch"]
+note = "that the group owner signs only what it means to is assumption 9 of the goals"
+runs = ["owner_key_used_again_is_not_cured_by_an_update"]
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The group owner destroys the owner key of an epoch that has ended once a"
+phrase = "The group owner destroys the owner key of an epoch that has ended."
 status = "outside"
-note = "when the copy is saved and the key destroyed is not modelled: a past owner key may be stolen at any time (stolen_owner_key_of_a_past_epoch_leads_a_member_away)"
+note = "when the key is destroyed is not modelled: the owner key of an epoch that has ended may be stolen at any time (stolen_owner_key_of_a_past_epoch_approves_a_group_state)"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "They destroy the key that confirmed the owner key of an epoch once a"
+status = "outside"
+note = "when the copy is saved and the key is destroyed is not modelled: a recovery key that has made its owner key update may be stolen at any time (used_next_owner_key_of_a_past_epoch_leads_a_member_away)"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -988,9 +996,9 @@ status = "text"
 
 [[sentence]]
 section = "Outside the Bus"
-phrase = "Protection against group states approved with a stolen owner key in"
+phrase = "Protection against group states approved with a stolen owner key, or with"
 status = "text"
-runs = ["stolen_owner_key_approves_a_group_state"]
+runs = ["stolen_owner_key_approves_a_group_state", "stolen_confirming_key_approves_a_group_state", "stolen_confirming_key_gives_a_display_name", "stolen_confirming_key_gives_two_names_to_the_group", "stolen_confirming_key_removes_a_group_member", "stolen_confirming_key_names_a_host_to_a_new_device", "thief_of_the_owner_key_approves_a_group_state", "thief_of_the_confirming_key_gives_a_device_its_own_owner_key"]
 
 [[sentence]]
 section = "Outside the Bus"
@@ -1076,21 +1084,23 @@ status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "No next owner key has been stolen before the owner key update that"
+phrase = "No recovery key has been stolen before the owner key update that"
 status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "If the owner key of an epoch is stolen, the bus meets its goals again"
+phrase = "If one of them is stolen, the bus meets its goals again"
 status = "proven"
-properties = ["device_never_returns_to_an_epoch_it_left", "nothing_is_done_in_an_epoch_already_left", "device_takes_no_group_state_of_an_epoch_it_left", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key"]
-note = "the model of the bus shows that a device that took the owner key update takes and does nothing of the epoch it left and that the next epoch begins only by the group owner or with a stolen next owner key; that the update is approved by the next owner key named before is in the model of the keys"
+properties = ["device_never_returns_to_an_epoch_it_left", "nothing_is_done_in_an_epoch_already_left", "device_takes_no_group_state_of_an_epoch_it_left", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key", "group_state_is_of_the_group_owner_or_a_thief_of_its_epoch"]
+note = "the model of the bus shows that a device that took the owner key update takes and does nothing of the epoch it left and that the next epoch begins only by the group owner or with a stolen recovery key; that the update is approved by the recovery key named before is proved in the model of the keys"
+runs = ["owner_key_update_cures_a_stolen_owner_key", "owner_key_update_cures_a_stolen_confirming_key"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "The group owner does not approve two group states with the same number"
 status = "text"
-note = "an assumption on the group owner: the keys model takes it as restrictions (`Once` of a group state number, and one owner key update record for each group it leaves: a record is unique for its group, owner key, epoch and next owner key hash together, not for the next owner key alone, which is a weaker assumption), the bus model as its assumption 1; the host asks for at most one owner key update with each next owner key (docs/spec/format.md, Section 11.4)"
+note = "an assumption on the group owner: the keys model takes it as restrictions (`Once` of a group state number, one confirmation of an owner key for each group, and one owner key update record for each group it leaves: a record and a confirmation are unique for the key that began the epoch, the epoch and the recovery key hash together, not for one key alone, which is a weaker assumption; an owner key is made new for each group), the bus model as its assumption 1, where the owner key the group owner confirms is a function of the epoch and is confirmed on one device; the host asks for at most one owner key update with each recovery key (docs/spec/format.md, Section 11.4)"
+properties = ["owner_key_of_an_epoch_is_the_same_for_all_group_members", "owner_key_of_an_epoch_is_confirmed_on_one_device"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
@@ -1152,7 +1162,8 @@ note = "outside the models, which take every key and random value as new; the ru
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "**Residual risk.** A compromised host can suspend group members until"
-status = "text"
+status = "proven"
+properties = ["group_state_is_approved_by_the_group_owner", "device_holds_only_group_states_the_group_owner_approved"]
 runs = ["compromised_host_signs_any_certificate"]
 
 [[sentence]]
@@ -1162,36 +1173,30 @@ status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "Without the group owner's signature, a compromised host does not"
-status = "proven"
-properties = ["group_state_is_approved_by_the_group_owner", "device_holds_only_group_states_the_group_owner_approved"]
-
-[[sentence]]
-section = "Attacker and Assumptions"
 phrase = "A copy of the full group state may lag behind the last change"
 status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A stolen owner key of the current epoch gives the attacker control of"
+phrase = "A stolen owner key of an epoch approves the group states of that epoch"
 status = "text"
-runs = ["stolen_owner_key_approves_a_group_state", "stolen_owner_key_gives_a_display_name", "stolen_owner_key_gives_two_names_to_the_group", "stolen_next_owner_key_closes_the_group", "stolen_next_owner_key_makes_a_false_group_copy", "stolen_owner_key_removes_a_group_member", "stolen_next_owner_key_leads_a_member_away", "member_led_away_follows_further_keys_of_the_attacker", "stolen_next_owner_key_changes_the_cipher_suite", "stolen_owner_key_names_a_host_to_a_new_device"]
+runs = ["stolen_owner_key_approves_a_group_state", "stolen_owner_key_gives_a_display_name", "stolen_owner_key_gives_two_names_to_the_group", "stolen_owner_key_removes_a_group_member", "stolen_owner_key_names_a_host_to_a_new_device", "thief_of_the_owner_key_approves_a_group_state", "stolen_owner_key_of_a_past_epoch_approves_a_group_state"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A stolen owner key of an epoch the group has left, including one taken"
+phrase = "A stolen recovery key controls the entire group"
 status = "text"
-runs = ["stolen_owner_key_of_a_past_epoch_approves_a_group_state", "stolen_owner_key_of_a_past_epoch_closes_the_group", "stolen_owner_key_of_a_past_epoch_leads_a_member_away"]
+runs = ["stolen_next_owner_key_closes_the_group", "stolen_next_owner_key_makes_a_false_group_copy", "stolen_next_owner_key_leads_a_member_away", "member_led_away_follows_further_keys_of_the_attacker", "stolen_next_owner_key_changes_the_cipher_suite"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A stolen owner key of the current epoch does the same to the group members"
+phrase = "A stolen recovery key that has already made its owner key update"
 status = "text"
-runs = ["stolen_owner_key_leads_a_member_behind_away"]
+runs = ["used_next_owner_key_closes_the_group_for_a_member_behind", "used_next_owner_key_of_a_past_epoch_leads_a_member_away", "used_next_owner_key_leads_a_member_behind_away", "used_next_owner_key_stolen_closes_the_group_for_a_late_member", "thief_of_the_confirming_key_gives_a_device_its_own_owner_key"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A group member led away in this way does not return by itself; it"
+phrase = "A group member led away or removed in this way does not return by itself"
 status = "text"
 
 [[sentence]]
@@ -1207,13 +1212,13 @@ note = "outside the models, which take every key and random value as new; the ru
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "From a device with a random number generator of its own, such a copy"
+phrase = "If the device has a random number generator of its own, such a copy"
 status = "text"
 note = "outside the models, which take every key and random value as new; the rule of the random seed is docs/spec/format.md, Section 15"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "An attacker that holds a copied device key and the whole network"
+phrase = "An attacker with a copied device key and the whole network"
 status = "text"
 
 # ---------- Group Life Cycle
@@ -1358,15 +1363,15 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The group owner can replace the owner key with a new owner key whose hash"
+phrase = "The group owner can replace the owner key with a new owner key, which"
 status = "proven"
-properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key"]
+properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key", "group_state_is_signed_by_a_confirmed_owner_key", "group_state_is_taken_only_under_a_confirmed_owner_key", "group_state_is_of_the_group_owner_or_a_thief_of_its_epoch"]
 runs = ["host_and_group_member_pass_to_the_next_epoch"]
 event = true
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The new owner key signs the record of the update."
+phrase = "The recovery key signs the record of the update."
 status = "proven"
 properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"]
 runs = ["host_and_group_member_pass_to_the_next_epoch"]
@@ -1374,7 +1379,7 @@ event = true
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "At each update the group owner at once creates the next owner key"
+phrase = "At each update the group owner at once creates a new recovery key"
 status = "outside"
 note = "a step of the group owner; in the keys model every update names the hash of the key after it"
 
@@ -1382,8 +1387,8 @@ note = "a step of the group owner; in the keys model every update names the hash
 section = "Group Life Cycle"
 phrase = "The update begins a new epoch and changes only the owner key"
 status = "proven"
-properties = ["device_enters_an_epoch_only_with_its_owner_key_update", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "no_transfer_until_the_group_state_is_of_the_current_epoch"]
-note = "the record names only the new owner key (keys ApproveUpdate); a member that passes by the record keeps the group state it holds (bus pass_epoch)"
+properties = ["device_enters_an_epoch_only_with_its_owner_key_update", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "no_transfer_until_the_group_state_is_of_the_current_epoch", "group_owner_approves_only_with_the_owner_key_of_the_epoch"]
+note = "the record names only the recovery key that begins the epoch and the hash of the one after it (keys ApproveUpdate); a member that passes by the record keeps the group state it holds (bus pass_epoch)"
 runs = ["host_and_group_member_pass_to_the_next_epoch"]
 event = true
 
@@ -1410,7 +1415,7 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The group owner makes group closure known, signed with the next owner"
+phrase = "The group owner makes group closure known, signed with the recovery"
 status = "proven"
 properties = ["group_is_closed_only_by_the_group_owner_or_a_stolen_next_key", "group_closure_is_signed_with_the_next_owner_key", "device_that_took_group_closure_keeps_it", "closed_group_has_no_host_no_members_and_no_permissions", "group_closure_is_the_last_group_state_of_its_epoch", "last_number_of_an_epoch_belongs_to_group_closure"]
 runs = ["group_member_takes_the_group_closure", "member_behind_passes_an_epoch_and_takes_the_closure"]

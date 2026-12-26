@@ -20,7 +20,7 @@ use cpb_conformance::group::{
     next_group_state, settle_network, state_of, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{Change, FormerHost, approve, last_group_copy, move_host};
+use cpb_conformance::manage::{Change, FormerHost, approve, approve_draft, last_group_copy, move_host};
 use cpb_conformance::observe::{
     application_data_hashes_told, deliver_holding, require_suites, required, sent_kinds, suite_lengths,
     supported_suites,
@@ -192,7 +192,7 @@ fn the_first_group_state_has_the_hash_its_draft_was_given() -> Result<(), Failur
         let call = world.draft_set_application_data_hash(host, &hash)?;
         step_ok(&world, TEST, "api.md 8.2", call)?;
         let mark = world.mark();
-        let call = world.approve_draft(host)?;
+        let call = approve_draft(&mut world, &group, host)?;
         step_ok(&world, TEST, "api.md 8.3", call)?;
         settle_network(&mut world, TEST)?;
         let expected = "the first group state has the application data hash the group owner set in its draft: the host \
@@ -255,7 +255,7 @@ fn a_hash_of_another_length_is_refused() -> Result<(), Failure> {
             }
         }
         let mark = world.mark();
-        let call = world.approve_draft(host)?;
+        let call = approve_draft(&mut world, &group, host)?;
         step_ok(&world, TEST, "api.md 8.3", call)?;
         settle_network(&mut world, TEST)?;
         let expected = "a draft that was given only hashes of a wrong length keeps the one it began with: the next group \

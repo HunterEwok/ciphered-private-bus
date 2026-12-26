@@ -25,8 +25,8 @@ use super::session::held_group;
 use super::store::{RecordPlace, StoreContent, StoreQueue};
 use super::{Core, DeviceKey, GroupRecordLengths, NEXT_INDEX, ONLY_INDEX};
 use crate::codec::{RefHashValue, label, split_signature};
-use crate::crypto::{Signer, suite_crypto};
-use crate::signed::verify_signed;
+use crate::crypto::suite_crypto;
+use crate::signed::verify_group_state;
 
 impl Core<'_> {
     /// Takes the records given back of a device that was shown the group state numbered `number` and has
@@ -80,7 +80,7 @@ impl Core<'_> {
         // The Group is written last: one of an earlier epoch is left from a bootstrapping before.
         Ok(state.state.group_state_number == number
             && line.generation == state.generation
-            && state.state.group.epoch <= group.epoch)
+            && state.state.group().epoch <= group.epoch)
     }
 
     /// Checks the records of a bootstrapped device together, as those of a group member are (format 6.2,
@@ -100,12 +100,9 @@ impl Core<'_> {
             return Err(refused_set(Rule::CipherSuite, here!()));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
-        let of_state = state.state.group;
+        let of_state = state.state.group();
         group::check_follows_state(crypto, &of_state, &group)?;
-        let (to_be_signed, signature) = split_signature(state.message, suite.lengths().owner_signature)
-            .map_err(|_| refused_set(Rule::Length, here!()))?;
-        verify_signed(crypto, Signer::Owner, of_state.owner_key, &of_state, to_be_signed, signature)
-            .map_err(|_| refused_set(Rule::Signature, here!()))?;
+        verify_group_state(crypto, &state.state, state.message).map_err(|_| refused_set(Rule::Signature, here!()))?;
         if host.line.line.proof.line_index != state.state.host {
             return Err(refused_set(Rule::Host, here!()));
         }
@@ -135,7 +132,7 @@ impl Core<'_> {
         Ok(HeldGroup {
             suite,
             epoch: group.epoch,
-            state_epoch: state.group.epoch,
+            state_epoch: state.group().epoch,
             group_state_number: state.group_state_number,
             host: state.host,
             line_count: state.line_count,

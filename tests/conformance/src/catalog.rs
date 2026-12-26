@@ -135,7 +135,7 @@ pub fn rename_group(world: &mut World, test: &str, group: &Group, name: &[u8]) -
     manage::approve(world, test, group, &[Change::GroupName(name)])
 }
 
-/// The group owner moves the group to the next owner key (api.md 8.4, format 6.5, 11.4); the network settles.
+/// The group owner moves the group to the recovery key (api.md 8.4, format 6.5, 11.4); the network settles.
 ///
 /// # Errors
 ///

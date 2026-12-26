@@ -144,7 +144,7 @@ fn group_of_two(suite: CipherSuite, host: Option<&[u8]>) -> TestGroup {
         [FIRST_KEY_BYTES[HOST], FIRST_KEY_BYTES[NEW]].map(|first| key_pair_from(crypto, Signer::Device, first).1);
     let [first, second] = keys;
     let host = host.map_or(first, <[u8]>::to_vec);
-    numbered(TestGroup::new(suite, &[host, second], HOST_LINE).naming_next_owner(), SHOWN)
+    numbered(TestGroup::new(suite, &[host, second], HOST_LINE).naming_recovery_key(), SHOWN)
 }
 
 #[test]

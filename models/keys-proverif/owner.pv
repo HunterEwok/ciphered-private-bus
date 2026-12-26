@@ -1,9 +1,9 @@
 (* SPDX-License-Identifier: MPL-2.0 *)
 (* SPDX-FileCopyrightText: 2026 HunterEwok *)
 
-(* What the group owner signs and what the host signs: the group state (format, Section 6.1), the
-   owner key update (format, Section 6.5), the group closure (format, Section 6.6), the next owner
-   key proof and the group copy that a device continues the group from (format, Sections 6.9, 11.5
+(* What the group owner signs and what the host signs: the confirmation of the owner key of an epoch
+   ([GOALS], goal 10), the group state (format, Section 6.1), the owner key update (format, Section
+   6.5), the group closure (format, Section 6.6), the recovery key proof and the group copy that a device continues the group from (format, Sections 6.9, 11.5
    and 11.6), the group state certificate (format, Section 6.7) and the removal of a device by a
    group state whose key tree does not hold its key (format, Sections 6.8, 7.4 and 7.6). A group
    state names its host by a line index, and a device compares that index with the line of the host,
@@ -12,25 +12,32 @@
    The attacker chooses the Group that a device holds. So each Group that a device comes to hold, from
    bootstrapping or after any number of owner key updates, in the group or in a branch made with a
    stolen key, is one of those that the properties speak about. The attacker may steal the owner key
-   of any epoch, capture any device, and is given every signature of a device key of the kinds that
-   the other parts model. *)
+   and the confirming key of any epoch, capture any device, and is given every signature of a device
+   key of the kinds that the other parts model. *)
 
 (* ---------------------------------------------------------------------------------------------- *)
 (* Structures of this part. A group state keeps here its number, the line index of its host, the
    root of the tree of lines and the root of the key tree (format, Sections 6.1 and 6.8). *)
 
-(* The owner keys of a group, one for each epoch. The group owner makes one owner key update from
-   each Group: after an update that was dropped, it names the same new next owner key again (format,
-   Section 11.4), so an epoch never has a second key. *)
+(* The keys of a group owner, two for each epoch. The confirming key began the epoch: it is the recovery
+   key of the epoch before, or, in the first epoch, a key made for this alone, and it confirms
+   the owner key of the epoch ([GOALS], goal 10, and Group Life Cycle, 1). The owner key approves the
+   group states of the epoch. The group owner makes one owner key update from each Group: after an
+   update that was dropped, it names the same new recovery key again (format, Section 11.4), so an
+   epoch never has a second key of either kind. *)
 type group_seed.
+fun confirming_signing_key(group_seed, nat): signing_key [private].
 fun owner_signing_key(group_seed, nat): signing_key [private].
+
+letfun confirming_key_of_epoch(seed: group_seed, epoch: nat) =
+  verification_key_of(confirming_signing_key(seed, epoch)).
 
 letfun owner_key_of_epoch(seed: group_seed, epoch: nat) =
   verification_key_of(owner_signing_key(seed, epoch)).
 
 letfun group_in_epoch(seed: group_seed, epoch: nat) =
-  group_of(owner_key_of_epoch(seed, epoch), epoch,
-    next_owner_key_hash(owner_key_of_epoch(seed, next_epoch(epoch)))).
+  group_of(confirming_key_of_epoch(seed, epoch), epoch,
+    next_owner_key_hash(confirming_key_of_epoch(seed, next_epoch(epoch)))).
 
 fun group_state_content(bitstring, line_index, bitstring, bitstring): bitstring [data].
 fun owner_key_update_content(verification_key, bitstring): bitstring [data].
@@ -66,217 +73,513 @@ clauses
 (* ---------------------------------------------------------------------------------------------- *)
 (* Events. *)
 
-event OwnerKey(verification_key).
+(* The stay of a device in one epoch: from when it takes the owner key of the epoch to the end of the
+   epoch. *)
+type epoch_stay.
+
+(* The way of a new host from the Group of its group copy to the epoch in which it is the host. *)
+type updates_passed.
+const one_update: updates_passed.
+const two_updates: updates_passed.
+
+event ConfirmingKey(verification_key).
+event OwnerConfirmedOwnerKey(group, verification_key).
 event OwnerApprovedGroupState(group, bitstring, line_list, key_reference_list).
 event OwnerMadeOwnerKeyUpdate(group, verification_key).
 event OwnerSignedGroupClosure(group, verification_key).
 event OwnerMadeNextOwnerKeyProof(group, verification_key).
-event OwnerKeyStolen(verification_key, bitstring).
+event OwnerKeyStolen(verification_key).
+event ConfirmingKeyStolen(verification_key, bitstring).
 event DeviceCaptured(verification_key).
 event DeviceKey(verification_key).
-event TookGroupState(verification_key, group, bitstring, verification_key).
+event TookOwnerKey(verification_key, epoch_stay, group, verification_key).
+event TookGroupState(verification_key, epoch_stay, group, verification_key, bitstring,
+  verification_key).
 event TookOwnerKeyUpdate(verification_key, group, verification_key).
 event TookGroupClosure(verification_key, group, verification_key).
 event HostIssuedCertificate(verification_key, group, bitstring, bitstring).
-event TookCertificate(verification_key, group, bitstring, verification_key, bitstring).
-event RemovedFromGroup(verification_key, group, bitstring).
-event BecameHost(verification_key, group, group, bitstring).
+event TookCertificate(verification_key, group, verification_key, bitstring, verification_key,
+  bitstring).
+event RemovedFromGroup(verification_key, group, verification_key, bitstring).
+event BecameHost(verification_key, updates_passed, group, group, group, verification_key, bitstring).
 
 (* ---------------------------------------------------------------------------------------------- *)
 (* Properties.
 
-   A theft is one event for each owner key (OwnerKeyStolen, with the hash that names the key). The
-   next owner key of epoch e and the owner key of epoch e + 1 are one key, so one event stands for
-   both; the properties do not tell a theft before the key is in use from one after. *)
+   A theft is one event for each key: OwnerKeyStolen for the owner key of an epoch, and
+   ConfirmingKeyStolen, with the hash that names the key, for the key that is the recovery key of
+   epoch e and the confirming key of epoch e + 1. The properties do not tell a theft before the key is
+   in use from one after. A property names in its exceptions the keys of one epoch only, so a theft in
+   another epoch never excuses it.
+
+   A run whose query is a property with one theft left out shows that this exception is needed: the
+   attacker breaks the property with that key alone. *)
+
+(* property owner_key_is_confirmed_by_the_next_owner_key
+   System Components: "It trusts only the owner key it received when it entered the group and the owner keys confirmed after it by recovery keys" *)
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, stolen_hash: bitstring;
+  event(TookOwnerKey(device, stay, group_of(confirming_key, epoch, next_hash), owner_key))
+    && event(ConfirmingKey(confirming_key)) ==>
+    event(OwnerConfirmedOwnerKey(group_of(confirming_key, epoch, next_hash), owner_key))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
+
+(* run a_stolen_confirming_key_confirms_another_owner_key
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key;
+  event(TookOwnerKey(device, stay, group_of(confirming_key, epoch, next_hash), owner_key))
+    && event(ConfirmingKey(confirming_key)) ==>
+    event(OwnerConfirmedOwnerKey(group_of(confirming_key, epoch, next_hash), owner_key)).
 
 (* property group_state_is_approved_by_the_group_owner
-   goal 2: "The group owner approves a group state" *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
-    state: bitstring, host_key: verification_key, lines: line_list, keys: key_reference_list,
-    stolen_hash: bitstring;
-  event(TookGroupState(device, group_of(owner_key, epoch, next_hash), state, host_key))
-    && event(OwnerKey(owner_key)) ==>
-    event(OwnerApprovedGroupState(group_of(owner_key, epoch, next_hash), state, lines, keys))
-    || event(OwnerKeyStolen(owner_key, stolen_hash)).
+   goal 2: "The group owner approves a group state"
+   Assumptions, 1: "If one of them is stolen, the bus meets its goals again from the next owner key update on for the group members that have taken it." *)
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, state: bitstring,
+    host_key: verification_key, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(TookGroupState(device, stay, group_of(confirming_key, epoch, next_hash), owner_key, state,
+      host_key)) && event(ConfirmingKey(confirming_key)) ==>
+    event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash), state, lines, keys))
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
-(* The same query: the theft it admits is that of the owner key of the epoch of the group state,
-   never of another epoch's. *)
+(* run a_stolen_owner_key_approves_a_group_state_of_its_epoch
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, state: bitstring,
+    host_key: verification_key, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(TookGroupState(device, stay, group_of(confirming_key, epoch, next_hash), owner_key, state,
+      host_key)) && event(ConfirmingKey(confirming_key)) ==>
+    event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash), state, lines, keys))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
+
+(* run a_stolen_confirming_key_leads_to_a_group_state_of_the_attacker
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, state: bitstring,
+    host_key: verification_key, lines: line_list, keys: key_reference_list;
+  event(TookGroupState(device, stay, group_of(confirming_key, epoch, next_hash), owner_key, state,
+      host_key)) && event(ConfirmingKey(confirming_key)) ==>
+    event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash), state, lines, keys))
+    || event(OwnerKeyStolen(owner_key)).
+
+(* The same query: the thefts it admits are those of the owner key and the confirming key of the epoch
+   of the group state, never of another epoch's. *)
 (* property owner_key_approves_only_its_own_epoch
-   goal 10: "The owner key of an epoch approves only the group states of that epoch" *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
-    state: bitstring, host_key: verification_key, lines: line_list, keys: key_reference_list,
-    stolen_hash: bitstring;
-  event(TookGroupState(device, group_of(owner_key, epoch, next_hash), state, host_key))
-    && event(OwnerKey(owner_key)) ==>
-    event(OwnerApprovedGroupState(group_of(owner_key, epoch, next_hash), state, lines, keys))
-    || event(OwnerKeyStolen(owner_key, stolen_hash)).
+   goal 10: "The owner key of an epoch approves only the group states of that epoch, and each epoch has a new one" *)
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, state: bitstring,
+    host_key: verification_key, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(TookGroupState(device, stay, group_of(confirming_key, epoch, next_hash), owner_key, state,
+      host_key)) && event(ConfirmingKey(confirming_key)) ==>
+    event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash), state, lines, keys))
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
+
+(* A device takes one owner key in an epoch and holds it to the end of the epoch. If the group owner
+   confirmed that key, the theft of the confirming key does not harm the device in this epoch: the
+   query admits only the theft of the owner key it holds. *)
+(* property stolen_confirming_key_spares_the_holder_of_the_owner_key
+   goal 10: "once, the confirmation of the owner key of that next epoch" *)
+query device: verification_key, stay: epoch_stay, held: group, held_key: verification_key,
+    used_key: verification_key, state: bitstring, host_key: verification_key, lines: line_list,
+    keys: key_reference_list;
+  event(TookOwnerKey(device, stay, held, held_key))
+    && event(TookGroupState(device, stay, held, used_key, state, host_key))
+    && event(OwnerConfirmedOwnerKey(held, held_key)) ==>
+    event(OwnerApprovedGroupState(held, state, lines, keys))
+    || event(OwnerKeyStolen(held_key)).
+
+(* run a_stolen_owner_key_harms_a_device_that_holds_it
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
+query device: verification_key, stay: epoch_stay, held: group, held_key: verification_key,
+    used_key: verification_key, state: bitstring, host_key: verification_key, lines: line_list,
+    keys: key_reference_list;
+  event(TookOwnerKey(device, stay, held, held_key))
+    && event(TookGroupState(device, stay, held, used_key, state, host_key))
+    && event(OwnerConfirmedOwnerKey(held, held_key)) ==>
+    event(OwnerApprovedGroupState(held, state, lines, keys)).
 
 (* The group state names its host by a line index, and the device that a group member takes for the
    host is the one whose line stands at that index in the group state that the group owner approved
    (format, Sections 6.1, 6.2 and 7.4). *)
 (* property group_member_takes_the_host_that_the_group_state_names
    System Components: "The group owner designates a group member as the host" *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
-    number: bitstring, host_index: line_index, root: bitstring, key_root: bitstring,
-    host_key: verification_key, host_permissions: index_list, host_name_hash: bitstring,
-    lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
-  event(TookGroupState(device, group_of(owner_key, epoch, next_hash),
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, number: bitstring, host_index: line_index,
+    root: bitstring, key_root: bitstring, host_key: verification_key,
+    host_permissions: index_list, host_name_hash: bitstring, lines: line_list,
+    keys: key_reference_list, stolen_hash: bitstring;
+  event(TookGroupState(device, stay, group_of(confirming_key, epoch, next_hash), owner_key,
       group_state_content(number, host_index, root, key_root), host_key))
-    && event(OwnerKey(owner_key)) ==>
-    (event(OwnerApprovedGroupState(group_of(owner_key, epoch, next_hash),
+    && event(ConfirmingKey(confirming_key)) ==>
+    (event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash),
         group_state_content(number, host_index, root, key_root), lines, keys))
       && line_in_list(group_state_line(host_index, host_key, host_permissions, host_name_hash),
         lines))
-    || event(OwnerKeyStolen(owner_key, stolen_hash)).
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
+
+(* run a_stolen_confirming_key_names_another_host
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, number: bitstring, host_index: line_index,
+    root: bitstring, key_root: bitstring, host_key: verification_key,
+    host_permissions: index_list, host_name_hash: bitstring, lines: line_list,
+    keys: key_reference_list;
+  event(TookGroupState(device, stay, group_of(confirming_key, epoch, next_hash), owner_key,
+      group_state_content(number, host_index, root, key_root), host_key))
+    && event(ConfirmingKey(confirming_key)) ==>
+    (event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash),
+        group_state_content(number, host_index, root, key_root), lines, keys))
+      && line_in_list(group_state_line(host_index, host_key, host_permissions, host_name_hash),
+        lines))
+    || event(OwnerKeyStolen(owner_key)).
 
 (* A device that holds a Group passes to the next epoch only by an update that the group owner made
    over that very Group, or with the key that the Group names by its hash stolen; the theft of the
-   owner key of the epoch does not suffice. The Group is any Group a device may hold, a branch made
-   with a stolen key included (format, Section 15, "Owner key pre-rotation"). *)
+   owner key or of the confirming key of the epoch does not suffice. The device needs no owner key of
+   the epoch it leaves. The Group is any Group a device may hold, a branch made with a stolen key
+   included (format, Section 15, "Owner key pre-rotation"). *)
 (* property only_the_next_owner_key_moves_to_the_next_epoch
-   goal 10: "Each epoch names, by its hash, the owner key of the next epoch. That key signs only three things" *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
-    new_owner_key: verification_key, stolen_key: verification_key;
-  event(TookOwnerKeyUpdate(device, group_of(owner_key, epoch, next_hash), new_owner_key))
-    && event(OwnerKey(new_owner_key)) ==>
-    event(OwnerMadeOwnerKeyUpdate(group_of(owner_key, epoch, next_hash), new_owner_key))
-    || event(OwnerKeyStolen(stolen_key, next_hash)).
+   goal 10: "Each epoch names, by its hash, the recovery key. That key signs only four things" *)
+query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
+    next_owner_key: verification_key, stolen_key: verification_key;
+  event(TookOwnerKeyUpdate(device, group_of(confirming_key, epoch, next_hash), next_owner_key))
+    && event(ConfirmingKey(next_owner_key)) ==>
+    event(OwnerMadeOwnerKeyUpdate(group_of(confirming_key, epoch, next_hash), next_owner_key))
+    || event(ConfirmingKeyStolen(stolen_key, next_hash)).
 
 (* property only_the_group_owner_closes_the_group
-   Group Life Cycle step 9: "The group owner makes group closure known, signed with the next owner key" *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
+   Group Life Cycle step 9: "The group owner makes group closure known, signed with the recovery key" *)
+query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
     closing_key: verification_key, stolen_key: verification_key;
-  event(TookGroupClosure(device, group_of(owner_key, epoch, next_hash), closing_key))
-    && event(OwnerKey(closing_key)) ==>
-    event(OwnerSignedGroupClosure(group_of(owner_key, epoch, next_hash), closing_key))
-    || event(OwnerKeyStolen(stolen_key, next_hash)).
+  event(TookGroupClosure(device, group_of(confirming_key, epoch, next_hash), closing_key))
+    && event(ConfirmingKey(closing_key)) ==>
+    event(OwnerSignedGroupClosure(group_of(confirming_key, epoch, next_hash), closing_key))
+    || event(ConfirmingKeyStolen(stolen_key, next_hash)).
 
 (* The group owner may name any key as the host; the three properties below are for a host that is a
    device of the model (event DeviceKey), since a key the attacker made and the owner named signs
    what the attacker wants. *)
 (* property certificate_is_issued_by_the_named_host
    goal 2: "The host issues a group state certificate for it with the suspensions and key revocations, signs it with its key and distributes it to group members." *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
-    state: bitstring, host_key: verification_key, certificate: bitstring, stolen_hash: bitstring;
-  event(TookCertificate(device, group_of(owner_key, epoch, next_hash), state, host_key,
-      certificate)) && event(OwnerKey(owner_key)) && event(DeviceKey(host_key)) ==>
-    event(HostIssuedCertificate(host_key, group_of(owner_key, epoch, next_hash), state,
+query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
+    owner_key: verification_key, state: bitstring, host_key: verification_key,
+    certificate: bitstring, stolen_hash: bitstring;
+  event(TookCertificate(device, group_of(confirming_key, epoch, next_hash), owner_key, state,
+      host_key, certificate)) && event(ConfirmingKey(confirming_key)) && event(DeviceKey(host_key)) ==>
+    event(HostIssuedCertificate(host_key, group_of(confirming_key, epoch, next_hash), state,
       certificate))
-    || event(DeviceCaptured(host_key)) || event(OwnerKeyStolen(owner_key, stolen_hash)).
+    || event(DeviceCaptured(host_key))
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
+
+(* A certificate names the number of its group state and the line index of the host, so with a stolen
+   key the attacker has a device take it for another group state of the same number. *)
+(* run a_stolen_confirming_key_moves_a_certificate_to_another_state
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
+    owner_key: verification_key, state: bitstring, host_key: verification_key,
+    certificate: bitstring;
+  event(TookCertificate(device, group_of(confirming_key, epoch, next_hash), owner_key, state,
+      host_key, certificate)) && event(ConfirmingKey(confirming_key)) && event(DeviceKey(host_key)) ==>
+    event(HostIssuedCertificate(host_key, group_of(confirming_key, epoch, next_hash), state,
+      certificate))
+    || event(DeviceCaptured(host_key))
+    || event(OwnerKeyStolen(owner_key)).
 
 (* property host_records_suspensions_in_its_certificate
    goal 9: "The host records suspensions in the group state certificate under a host number." *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
-    state: bitstring, host_key: verification_key, certificate: bitstring, stolen_hash: bitstring;
-  event(TookCertificate(device, group_of(owner_key, epoch, next_hash), state, host_key,
-      certificate)) && event(OwnerKey(owner_key)) && event(DeviceKey(host_key)) ==>
-    event(HostIssuedCertificate(host_key, group_of(owner_key, epoch, next_hash), state,
+query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
+    owner_key: verification_key, state: bitstring, host_key: verification_key,
+    certificate: bitstring, stolen_hash: bitstring;
+  event(TookCertificate(device, group_of(confirming_key, epoch, next_hash), owner_key, state,
+      host_key, certificate)) && event(ConfirmingKey(confirming_key)) && event(DeviceKey(host_key)) ==>
+    event(HostIssuedCertificate(host_key, group_of(confirming_key, epoch, next_hash), state,
       certificate))
-    || event(DeviceCaptured(host_key)) || event(OwnerKeyStolen(owner_key, stolen_hash)).
+    || event(DeviceCaptured(host_key))
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
 (* Two group members that hold certificates of one group state under one host number hold the same
-   certificate (format, Section 6.7). *)
+   certificate (format, Section 6.7), whatever owner keys are stolen: only the key of the host signs
+   certificates. *)
 (* property one_host_number_names_one_certificate
    goal 9: "The host records suspensions in the group state certificate under a host number." *)
-query first_device: verification_key, second_device: verification_key,
-    owner_key: verification_key, epoch: nat, next_hash: bitstring, state: bitstring,
+query first_device: verification_key, second_device: verification_key, held: group,
+    first_owner_key: verification_key, second_owner_key: verification_key, state: bitstring,
     host_key: verification_key, number: bitstring, host_index: line_index,
     host_number: bitstring, first_suspended: index_list, first_revoked: index_list,
-    second_suspended: index_list, second_revoked: index_list, stolen_hash: bitstring;
-  event(TookCertificate(first_device, group_of(owner_key, epoch, next_hash), state, host_key,
+    second_suspended: index_list, second_revoked: index_list;
+  event(TookCertificate(first_device, held, first_owner_key, state, host_key,
       group_state_certificate_content(number, host_index, host_number, first_suspended,
         first_revoked)))
-    && event(TookCertificate(second_device, group_of(owner_key, epoch, next_hash), state, host_key,
+    && event(TookCertificate(second_device, held, second_owner_key, state, host_key,
       group_state_certificate_content(number, host_index, host_number, second_suspended,
         second_revoked)))
-    && event(OwnerKey(owner_key)) && event(DeviceKey(host_key)) ==>
+    && event(DeviceKey(host_key)) ==>
     (first_suspended = second_suspended && first_revoked = second_revoked)
-    || event(DeviceCaptured(host_key)) || event(OwnerKeyStolen(owner_key, stolen_hash)).
+    || event(DeviceCaptured(host_key)).
 
 (* A captured host cannot remove a device: only the owner signature and the proof of absence do. *)
 (* property removal_needs_an_owner_approved_group_state
    goal 2: "A group member is removed if a new group state that the group owner approved does not name its key." *)
-query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
-    state: bitstring, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
-  event(RemovedFromGroup(device, group_of(owner_key, epoch, next_hash), state))
-    && event(OwnerKey(owner_key)) ==>
-    (event(OwnerApprovedGroupState(group_of(owner_key, epoch, next_hash), state, lines, keys))
+query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
+    owner_key: verification_key, state: bitstring, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(RemovedFromGroup(device, group_of(confirming_key, epoch, next_hash), owner_key, state))
+    && event(ConfirmingKey(confirming_key)) ==>
+    (event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash), state, lines, keys))
       && key_reference_absent(key_reference(device), keys))
-    || event(OwnerKeyStolen(owner_key, stolen_hash)).
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
-(* Format, Sections 6.9, 11.5 and 11.6: a device becomes the host from a group copy only with the
-   next owner key proof of the copy's latest Group, the owner key update from that Group and a
-   group state of the new epoch whose line at the line index of the host holds its key, all three
-   made by the group owner over those Groups, unless the next owner key was stolen. *)
+(* run a_stolen_confirming_key_removes_a_device
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
+    owner_key: verification_key, state: bitstring, lines: line_list, keys: key_reference_list;
+  event(RemovedFromGroup(device, group_of(confirming_key, epoch, next_hash), owner_key, state))
+    && event(ConfirmingKey(confirming_key)) ==>
+    (event(OwnerApprovedGroupState(group_of(confirming_key, epoch, next_hash), state, lines, keys))
+      && key_reference_absent(key_reference(device), keys))
+    || event(OwnerKeyStolen(owner_key)).
+
+(* Format, Sections 6.9, 11.5 and 11.6, and [GOALS], goal 10: a device becomes the host from a group
+   copy only with the recovery key proof of the copy's latest Group, the owner key update from that
+   Group, the confirmation of the owner key of the new epoch, and a group state of the new epoch whose
+   line at the line index of the host holds its key, all made by the group owner over those Groups,
+   unless the recovery key or the owner key that it confirmed was stolen. *)
 (* property new_host_needs_owner_key_update_and_approval
-   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host" *)
+   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host" *)
 query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
-    next_hash: bitstring, number: bitstring, host_index: line_index, root: bitstring,
-    key_root: bitstring, own_permissions: index_list, own_name_hash: bitstring, lines: line_list,
-    keys: key_reference_list, stolen_hash: bitstring;
-  event(BecameHost(device, latest, group_of(next_owner_key, epoch, next_hash),
-      group_state_content(number, host_index, root, key_root)))
-    && event(OwnerKey(next_owner_key)) ==>
+    next_hash: bitstring, owner_key: verification_key, number: bitstring, host_index: line_index,
+    root: bitstring, key_root: bitstring, own_permissions: index_list, own_name_hash: bitstring,
+    lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(BecameHost(device, one_update, latest, latest, group_of(next_owner_key, epoch, next_hash),
+      owner_key, group_state_content(number, host_index, root, key_root)))
+    && event(ConfirmingKey(next_owner_key)) ==>
     (event(OwnerMadeNextOwnerKeyProof(latest, next_owner_key))
       && event(OwnerMadeOwnerKeyUpdate(latest, next_owner_key))
+      && event(OwnerConfirmedOwnerKey(group_of(next_owner_key, epoch, next_hash), owner_key))
       && event(OwnerApprovedGroupState(group_of(next_owner_key, epoch, next_hash),
         group_state_content(number, host_index, root, key_root), lines, keys))
       && line_in_list(group_state_line(host_index, device, own_permissions, own_name_hash), lines))
-    || event(OwnerKeyStolen(next_owner_key, stolen_hash)).
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(next_owner_key, stolen_hash)).
+
+(* run a_stolen_owner_key_names_a_new_host
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
+query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
+    next_hash: bitstring, owner_key: verification_key, number: bitstring, host_index: line_index,
+    root: bitstring, key_root: bitstring, own_permissions: index_list, own_name_hash: bitstring,
+    lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(BecameHost(device, one_update, latest, latest, group_of(next_owner_key, epoch, next_hash),
+      owner_key, group_state_content(number, host_index, root, key_root)))
+    && event(ConfirmingKey(next_owner_key)) ==>
+    (event(OwnerMadeNextOwnerKeyProof(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(latest, next_owner_key))
+      && event(OwnerConfirmedOwnerKey(group_of(next_owner_key, epoch, next_hash), owner_key))
+      && event(OwnerApprovedGroupState(group_of(next_owner_key, epoch, next_hash),
+        group_state_content(number, host_index, root, key_root), lines, keys))
+      && line_in_list(group_state_line(host_index, device, own_permissions, own_name_hash), lines))
+    || event(ConfirmingKeyStolen(next_owner_key, stolen_hash)).
+
+(* When a new host is stolen with the owner key it keeps, another device that has the older group copy
+   passes the same owner key update, which gives it the same Group, and then the next one, and becomes
+   the host in the epoch after. The theft of the owner key of the epoch between the two is not among
+   the exceptions. *)
+(* property new_host_after_two_updates_needs_both_updates_and_approval
+   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host" *)
+query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
+    next_hash: bitstring, later_owner_key: verification_key, later_epoch: nat,
+    later_next_hash: bitstring, owner_key: verification_key, number: bitstring,
+    host_index: line_index, root: bitstring, key_root: bitstring, own_permissions: index_list,
+    own_name_hash: bitstring, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(BecameHost(device, two_updates, latest, group_of(next_owner_key, epoch, next_hash),
+      group_of(later_owner_key, later_epoch, later_next_hash), owner_key,
+      group_state_content(number, host_index, root, key_root)))
+    && event(ConfirmingKey(next_owner_key)) ==>
+    (event(OwnerMadeNextOwnerKeyProof(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(group_of(next_owner_key, epoch, next_hash),
+        later_owner_key))
+      && event(OwnerConfirmedOwnerKey(group_of(later_owner_key, later_epoch, later_next_hash),
+        owner_key))
+      && event(OwnerApprovedGroupState(group_of(later_owner_key, later_epoch, later_next_hash),
+        group_state_content(number, host_index, root, key_root), lines, keys))
+      && line_in_list(group_state_line(host_index, device, own_permissions, own_name_hash), lines))
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(next_owner_key, stolen_hash))
+    || event(ConfirmingKeyStolen(later_owner_key, stolen_hash)).
+
+(* run a_stolen_owner_key_names_a_new_host_after_two_updates
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
+query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
+    next_hash: bitstring, later_owner_key: verification_key, later_epoch: nat,
+    later_next_hash: bitstring, owner_key: verification_key, number: bitstring,
+    host_index: line_index, root: bitstring, key_root: bitstring, own_permissions: index_list,
+    own_name_hash: bitstring, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(BecameHost(device, two_updates, latest, group_of(next_owner_key, epoch, next_hash),
+      group_of(later_owner_key, later_epoch, later_next_hash), owner_key,
+      group_state_content(number, host_index, root, key_root)))
+    && event(ConfirmingKey(next_owner_key)) ==>
+    (event(OwnerMadeNextOwnerKeyProof(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(group_of(next_owner_key, epoch, next_hash),
+        later_owner_key))
+      && event(OwnerConfirmedOwnerKey(group_of(later_owner_key, later_epoch, later_next_hash),
+        owner_key))
+      && event(OwnerApprovedGroupState(group_of(later_owner_key, later_epoch, later_next_hash),
+        group_state_content(number, host_index, root, key_root), lines, keys))
+      && line_in_list(group_state_line(host_index, device, own_permissions, own_name_hash), lines))
+    || event(ConfirmingKeyStolen(next_owner_key, stolen_hash))
+    || event(ConfirmingKeyStolen(later_owner_key, stolen_hash)).
+
+(* run a_stolen_first_next_owner_key_misleads_a_new_host
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
+    next_hash: bitstring, later_owner_key: verification_key, later_epoch: nat,
+    later_next_hash: bitstring, owner_key: verification_key, number: bitstring,
+    host_index: line_index, root: bitstring, key_root: bitstring, own_permissions: index_list,
+    own_name_hash: bitstring, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(BecameHost(device, two_updates, latest, group_of(next_owner_key, epoch, next_hash),
+      group_of(later_owner_key, later_epoch, later_next_hash), owner_key,
+      group_state_content(number, host_index, root, key_root)))
+    && event(ConfirmingKey(next_owner_key)) ==>
+    (event(OwnerMadeNextOwnerKeyProof(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(group_of(next_owner_key, epoch, next_hash),
+        later_owner_key))
+      && event(OwnerConfirmedOwnerKey(group_of(later_owner_key, later_epoch, later_next_hash),
+        owner_key))
+      && event(OwnerApprovedGroupState(group_of(later_owner_key, later_epoch, later_next_hash),
+        group_state_content(number, host_index, root, key_root), lines, keys))
+      && line_in_list(group_state_line(host_index, device, own_permissions, own_name_hash), lines))
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(later_owner_key, stolen_hash)).
+
+(* run a_stolen_second_next_owner_key_misleads_a_new_host
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
+    next_hash: bitstring, later_owner_key: verification_key, later_epoch: nat,
+    later_next_hash: bitstring, owner_key: verification_key, number: bitstring,
+    host_index: line_index, root: bitstring, key_root: bitstring, own_permissions: index_list,
+    own_name_hash: bitstring, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
+  event(BecameHost(device, two_updates, latest, group_of(next_owner_key, epoch, next_hash),
+      group_of(later_owner_key, later_epoch, later_next_hash), owner_key,
+      group_state_content(number, host_index, root, key_root)))
+    && event(ConfirmingKey(next_owner_key)) ==>
+    (event(OwnerMadeNextOwnerKeyProof(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(latest, next_owner_key))
+      && event(OwnerMadeOwnerKeyUpdate(group_of(next_owner_key, epoch, next_hash),
+        later_owner_key))
+      && event(OwnerConfirmedOwnerKey(group_of(later_owner_key, later_epoch, later_next_hash),
+        owner_key))
+      && event(OwnerApprovedGroupState(group_of(later_owner_key, later_epoch, later_next_hash),
+        group_state_content(number, host_index, root, key_root), lines, keys))
+      && line_in_list(group_state_line(host_index, device, own_permissions, own_name_hash), lines))
+    || event(OwnerKeyStolen(owner_key))
+    || event(ConfirmingKeyStolen(next_owner_key, stolen_hash)).
 
 (* Runs. Each names what the group owner did as well, since the attacker can make a group of its own. *)
 
+(* run a_device_takes_a_confirmed_owner_key
+   goal 10: "once, the confirmation of the owner key of that next epoch" *)
+query device: verification_key, stay: epoch_stay, held: group, owner_key: verification_key;
+  event(TookOwnerKey(device, stay, held, owner_key))
+    && event(OwnerConfirmedOwnerKey(held, owner_key)).
+
 (* run a_device_takes_an_approved_group_state
    goal 2: "The group owner approves a group state" *)
-query device: verification_key, held: group, state: bitstring, host_key: verification_key,
-    lines: line_list, keys: key_reference_list;
-  event(TookGroupState(device, held, state, host_key))
+query device: verification_key, stay: epoch_stay, held: group, owner_key: verification_key,
+    state: bitstring, host_key: verification_key, lines: line_list, keys: key_reference_list;
+  event(TookGroupState(device, stay, held, owner_key, state, host_key))
+    && event(OwnerConfirmedOwnerKey(held, owner_key))
     && event(OwnerApprovedGroupState(held, state, lines, keys)).
 
 (* run a_device_moves_to_the_next_epoch
-   goal 10: "Each epoch names, by its hash, the owner key of the next epoch. That key signs only three things" *)
-query device: verification_key, held: group, new_owner_key: verification_key;
-  event(TookOwnerKeyUpdate(device, held, new_owner_key))
-    && event(OwnerMadeOwnerKeyUpdate(held, new_owner_key)).
+   goal 10: "Each epoch names, by its hash, the recovery key. That key signs only four things" *)
+query device: verification_key, held: group, next_owner_key: verification_key;
+  event(TookOwnerKeyUpdate(device, held, next_owner_key))
+    && event(OwnerMadeOwnerKeyUpdate(held, next_owner_key)).
+
+(* run a_device_passes_two_owner_key_updates_in_order
+   goal 10: "A group member that was absent passes through the epochs it missed in order" *)
+query device: verification_key, confirming_key: verification_key, epoch: nat,
+    next_owner_key: verification_key, later_owner_key: verification_key;
+  event(TookOwnerKeyUpdate(device,
+      group_of(confirming_key, epoch, next_owner_key_hash(next_owner_key)), next_owner_key))
+    && event(OwnerMadeOwnerKeyUpdate(
+      group_of(confirming_key, epoch, next_owner_key_hash(next_owner_key)), next_owner_key))
+    && event(TookOwnerKeyUpdate(device,
+      group_of(next_owner_key, epoch + 1, next_owner_key_hash(later_owner_key)), later_owner_key))
+    && event(OwnerMadeOwnerKeyUpdate(
+      group_of(next_owner_key, epoch + 1, next_owner_key_hash(later_owner_key)), later_owner_key)).
 
 (* run a_device_takes_the_group_closure
-   Group Life Cycle step 9: "The group owner makes group closure known, signed with the next owner key" *)
+   Group Life Cycle step 9: "The group owner makes group closure known, signed with the recovery key" *)
 query device: verification_key, held: group, closing_key: verification_key;
   event(TookGroupClosure(device, held, closing_key))
     && event(OwnerSignedGroupClosure(held, closing_key)).
 
 (* run a_group_member_takes_a_certificate
    goal 2: "The host issues a group state certificate for it with the suspensions and key revocations, signs it with its key and distributes it to group members." *)
-query device: verification_key, held: group, state: bitstring, host_key: verification_key,
-    certificate: bitstring, lines: line_list, keys: key_reference_list;
-  event(TookCertificate(device, held, state, host_key, certificate))
+query device: verification_key, held: group, owner_key: verification_key, state: bitstring,
+    host_key: verification_key, certificate: bitstring, lines: line_list,
+    keys: key_reference_list;
+  event(TookCertificate(device, held, owner_key, state, host_key, certificate))
     && event(HostIssuedCertificate(host_key, held, state, certificate))
     && event(OwnerApprovedGroupState(held, state, lines, keys)).
 
 (* run a_removed_device_learns_of_its_removal
    goal 2: "A group member is removed if a new group state that the group owner approved does not name its key." *)
-query device: verification_key, held: group, state: bitstring, lines: line_list,
-    keys: key_reference_list;
-  event(RemovedFromGroup(device, held, state))
+query device: verification_key, held: group, owner_key: verification_key, state: bitstring,
+    lines: line_list, keys: key_reference_list;
+  event(RemovedFromGroup(device, held, owner_key, state))
     && event(OwnerApprovedGroupState(held, state, lines, keys)).
 
 (* run a_device_becomes_the_host_from_a_group_copy
-   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host" *)
-query device: verification_key, latest: group, new_group: group, state: bitstring,
-    lines: line_list, keys: key_reference_list;
-  event(BecameHost(device, latest, new_group, state))
+   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new owner key with it and approves a group state that names it as host" *)
+query device: verification_key, latest: group, new_group: group, owner_key: verification_key,
+    state: bitstring, lines: line_list, keys: key_reference_list;
+  event(BecameHost(device, one_update, latest, latest, new_group, owner_key, state))
+    && event(OwnerConfirmedOwnerKey(new_group, owner_key))
     && event(OwnerApprovedGroupState(new_group, state, lines, keys)).
 
+(* The Group that the first device reaches and the Group that the second one passes are one Group,
+   since both take the same owner key update. *)
+(* run another_device_becomes_the_host_after_a_new_host_is_stolen
+   goal 10: "The group owner makes any device the host, a new device included" *)
+query stolen_host: verification_key, device: verification_key, latest: group, between: group,
+    new_group: group, stolen_key: verification_key, owner_key: verification_key,
+    first_state: bitstring, state: bitstring, lines: line_list, keys: key_reference_list;
+  event(BecameHost(stolen_host, one_update, latest, latest, between, stolen_key, first_state))
+    && event(OwnerKeyStolen(stolen_key))
+    && event(BecameHost(device, two_updates, latest, between, new_group, owner_key, state))
+    && event(OwnerConfirmedOwnerKey(new_group, owner_key))
+    && event(OwnerApprovedGroupState(new_group, state, lines, keys))
+    && stolen_host <> device.
+
 (* ---------------------------------------------------------------------------------------------- *)
-(* The group owner (format, Sections 11.1 to 11.4). It approves any group state shown to it on the
-   host ([GOALS], Assumptions, 9), makes the owner key update of any epoch, the group closure of any
-   epoch, in advance or not, and the next owner key proof of each Group. Each group state gets a new
-   number, since the group owner "does not approve two group states with the same number"
-   ([GOALS], Assumptions, 1). The application gives a device the public next owner key of the group
-   ([GOALS], System Components). The attacker may steal the owner key of any epoch. *)
+(* The group owner (format, Sections 11.1 to 11.4). It confirms the owner key of each epoch, one for
+   an epoch ("does not confirm two owner keys with the same key or one owner key in two
+   epochs", [GOALS], Assumptions, 1), approves any group state shown to it on the host ([GOALS],
+   Assumptions, 9), makes the owner key update of any epoch, the group closure of any epoch, in
+   advance or not, and the recovery key proof of each Group. Each group state gets a new number,
+   since the group owner "does not approve two group states with the same number" ([GOALS],
+   Assumptions, 1). The application gives a device the public recovery key of the group ([GOALS],
+   System Components). The attacker may steal the owner key and the confirming key of any epoch. *)
 
 let GroupOwner(seed: group_seed) =
-  ( ! in(network, epoch: nat); event OwnerKey(owner_key_of_epoch(seed, epoch)) )
+  ( ! in(network, epoch: nat); event ConfirmingKey(confirming_key_of_epoch(seed, epoch)) )
+  | ( ! in(network, epoch: nat);
+      let owner_group = group_in_epoch(seed, epoch) in
+      let owner_key = owner_key_of_epoch(seed, epoch) in
+      event OwnerConfirmedOwnerKey(owner_group, owner_key);
+      out(network, (owner_key, sign(confirming_signing_key(seed, epoch),
+        signature_content(group_cipher_suite, owner_group, kind_owner_key_confirmation,
+          owner_key_confirmation_content(owner_key))))) )
   | ( ! in(network, (epoch: nat, host_index: line_index, lines: line_list,
         keys: key_reference_list));
       new number: bitstring;
@@ -287,27 +590,33 @@ let GroupOwner(seed: group_seed) =
         signature_content(group_cipher_suite, owner_group, kind_group_state, state)))) )
   | ( ! in(network, epoch: nat);
       let owner_group = group_in_epoch(seed, epoch) in
-      let update = owner_key_update_content(owner_key_of_epoch(seed, next_epoch(epoch)),
-        next_owner_key_hash(owner_key_of_epoch(seed, next_epoch(next_epoch(epoch))))) in
-      event OwnerMadeOwnerKeyUpdate(owner_group, owner_key_of_epoch(seed, next_epoch(epoch)));
-      out(network, (update, sign(owner_signing_key(seed, next_epoch(epoch)),
+      let next_owner_key = confirming_key_of_epoch(seed, next_epoch(epoch)) in
+      let update = owner_key_update_content(next_owner_key,
+        next_owner_key_hash(confirming_key_of_epoch(seed, next_epoch(next_epoch(epoch))))) in
+      event OwnerMadeOwnerKeyUpdate(owner_group, next_owner_key);
+      out(network, (update, sign(confirming_signing_key(seed, next_epoch(epoch)),
         signature_content(group_cipher_suite, owner_group, kind_owner_key_update, update)))) )
   | ( ! in(network, epoch: nat);
       let owner_group = group_in_epoch(seed, epoch) in
-      let closure = group_closure_content(owner_key_of_epoch(seed, next_epoch(epoch))) in
-      event OwnerSignedGroupClosure(owner_group, owner_key_of_epoch(seed, next_epoch(epoch)));
-      out(network, (closure, sign(owner_signing_key(seed, next_epoch(epoch)),
+      let next_owner_key = confirming_key_of_epoch(seed, next_epoch(epoch)) in
+      let closure = group_closure_content(next_owner_key) in
+      event OwnerSignedGroupClosure(owner_group, next_owner_key);
+      out(network, (closure, sign(confirming_signing_key(seed, next_epoch(epoch)),
         signature_content(group_cipher_suite, owner_group, kind_group_closure, closure)))) )
   | ( ! in(network, epoch: nat);
       let owner_group = group_in_epoch(seed, epoch) in
-      event OwnerMadeNextOwnerKeyProof(owner_group, owner_key_of_epoch(seed, next_epoch(epoch)));
-      out(network, sign(owner_signing_key(seed, next_epoch(epoch)),
+      event OwnerMadeNextOwnerKeyProof(owner_group,
+        confirming_key_of_epoch(seed, next_epoch(epoch)));
+      out(network, sign(confirming_signing_key(seed, next_epoch(epoch)),
         signature_content(group_cipher_suite, owner_group, kind_next_owner_key_proof,
           next_owner_key_proof_content))) )
   | ( ! in(network, epoch: nat);
-      event OwnerKeyStolen(owner_key_of_epoch(seed, epoch),
-        next_owner_key_hash(owner_key_of_epoch(seed, epoch)));
-      out(network, owner_signing_key(seed, epoch)) ).
+      event OwnerKeyStolen(owner_key_of_epoch(seed, epoch));
+      out(network, owner_signing_key(seed, epoch)) )
+  | ( ! in(network, epoch: nat);
+      event ConfirmingKeyStolen(confirming_key_of_epoch(seed, epoch),
+        next_owner_key_hash(confirming_key_of_epoch(seed, epoch)));
+      out(network, confirming_signing_key(seed, epoch)) ).
 
 (* The signatures of a device key on the kinds that the other parts model. *)
 let OtherDeviceSignatures(device_signing_key: signing_key) =
@@ -320,50 +629,54 @@ let OtherDeviceSignatures(device_signing_key: signing_key) =
 (* ---------------------------------------------------------------------------------------------- *)
 (* A device. *)
 
+(* The last step of a new host: in the epoch it has come to, it takes the confirmed owner key and a
+   group state that names it as host (format, Section 11.6). *)
+let BecomeHost(device_key: verification_key, updates: updates_passed, latest: group,
+    previous: group, new_group: group) =
+  in(network, (owner_key: verification_key, confirmation: bitstring));
+  (* breakage of new_host_needs_owner_key_update_and_approval: the confirmation of the owner key of
+     the new epoch is not checked *)
+  (* breakage of new_host_after_two_updates_needs_both_updates_and_approval: the confirmation of the
+     owner key of the new epoch is not checked *)
+  if owner_key_is_confirmed(new_group, owner_key, confirmation) then
+  in(network, (state: bitstring, owner_signature: bitstring, lines: line_list,
+    own_line: bitstring));
+  (* breakage of new_host_needs_owner_key_update_and_approval: the owner signature of the group
+     state is not checked *)
+  (* breakage of new_host_after_two_updates_needs_both_updates_and_approval: the owner signature of
+     the group state is not checked *)
+  if verify(owner_key, signature_content(group_cipher_suite, new_group, kind_group_state, state),
+    owner_signature) then
+  let group_state_content(number, host_index, root, key_root) = state in
+  (* format, Sections 6.2 and 11.6 *)
+  if root = lines_root(lines) && line_in_list(own_line, lines) then
+  let group_state_line(own_index, =device_key, own_permissions, own_name_hash) = own_line in
+  (* breakage of new_host_needs_owner_key_update_and_approval: the line index of its own line is not
+     compared with the one that the group state names as host *)
+  (* breakage of new_host_after_two_updates_needs_both_updates_and_approval: the line index of its
+     own line is not compared with the one that the group state names as host *)
+  if own_index = host_index then
+  event BecameHost(device_key, updates, latest, previous, new_group, owner_key, state).
+
 let Device(seed: group_seed, device_signing_key: signing_key) =
   let device_key = verification_key_of(device_signing_key) in
   (
     (* An owner key update: a link from a Group it holds (format, Section 6.5). *)
-    ( ! in(network, (held: group, update: bitstring, owner_signature: bitstring));
-        let group_of(owner_key, epoch, next_hash) = held in
-        let owner_key_update_content(new_owner_key, new_next_hash) = update in
+    ( ! in(network, (held: group, update: bitstring, update_signature: bitstring));
+        let group_of(confirming_key, epoch, next_hash) = held in
+        let owner_key_update_content(next_owner_key, new_next_hash) = update in
         (* breakage of only_the_next_owner_key_moves_to_the_next_epoch: the update's key is not
            compared with the hash that the held Group names *)
-        if next_owner_key_hash(new_owner_key) = next_hash then
+        if next_owner_key_hash(next_owner_key) = next_hash then
         (* breakage of only_the_next_owner_key_moves_to_the_next_epoch: the update's signature is not
            checked *)
-        if verify(new_owner_key, signature_content(group_cipher_suite, held,
-          kind_owner_key_update, update), owner_signature) then
-        event TookOwnerKeyUpdate(device_key, held, new_owner_key) )
-    |
-    (* A group state of the epoch it holds, with the line of its host and its own line (format,
-       Sections 6.1 and 7.4). *)
-    ( ! in(network, (held: group, state: bitstring, owner_signature: bitstring, lines: line_list,
-          host_line: bitstring, own_line: bitstring));
-        let group_of(owner_key, epoch, next_hash) = held in
-        (* breakage of group_state_is_approved_by_the_group_owner: the owner signature is not
-           checked *)
-        (* breakage of owner_key_approves_only_its_own_epoch: the owner signature is not checked *)
-        (* breakage of group_member_takes_the_host_that_the_group_state_names: the owner signature
-           is not checked *)
-        if verify(owner_key, signature_content(group_cipher_suite, held, kind_group_state, state),
-          owner_signature) then
-        let group_state_content(number, host_index, root, key_root) = state in
-        let group_state_line(host_line_index, host_key, host_permissions, host_name_hash) =
-          host_line in
-        (* breakage of group_member_takes_the_host_that_the_group_state_names: the line index of the
-           host line is not compared with the one that the group state names *)
-        if host_line_index = host_index then
-        (* format, Sections 6.2 and 7.4 *)
-        if root = lines_root(lines) && line_in_list(host_line, lines) then
-        let group_state_line(own_index, =device_key, own_permissions, own_name_hash) = own_line in
-        (* format, Sections 6.2 and 7.4 *)
-        if line_in_list(own_line, lines) then
-        event TookGroupState(device_key, held, state, host_key) )
+        if verify(next_owner_key, signature_content(group_cipher_suite, held,
+          kind_owner_key_update, update), update_signature) then
+        event TookOwnerKeyUpdate(device_key, held, next_owner_key) )
     |
     (* The group closure of the epoch it holds (format, Section 6.6). *)
-    ( ! in(network, (held: group, closure: bitstring, owner_signature: bitstring));
-        let group_of(owner_key, epoch, next_hash) = held in
+    ( ! in(network, (held: group, closure: bitstring, closure_signature: bitstring));
+        let group_of(confirming_key, epoch, next_hash) = held in
         let group_closure_content(closing_key) = closure in
         (* breakage of only_the_group_owner_closes_the_group: the closing key is not compared with
            the hash that the held Group names *)
@@ -371,99 +684,155 @@ let Device(seed: group_seed, device_signing_key: signing_key) =
         (* breakage of only_the_group_owner_closes_the_group: the closure's signature is not
            checked *)
         if verify(closing_key, signature_content(group_cipher_suite, held, kind_group_closure,
-          closure), owner_signature) then
+          closure), closure_signature) then
         event TookGroupClosure(device_key, held, closing_key) )
     |
-    (* A group state certificate, checked with the host's line of the group state it holds
-       (format, Sections 6.7 and 9.6). *)
-    ( ! in(network, (held: group, state: bitstring, owner_signature: bitstring, lines: line_list,
-          host_line: bitstring, certificate: bitstring, host_signature: bitstring));
-        let group_of(owner_key, epoch, next_hash) = held in
-        if verify(owner_key, signature_content(group_cipher_suite, held, kind_group_state, state),
-          owner_signature) then
-        let group_state_content(number, host_index, root, key_root) = state in
-        (* format, Sections 6.2 and 6.7 *)
-        if root = lines_root(lines) && line_in_list(host_line, lines) then
-        let group_state_line(=host_index, host_key, host_permissions, host_name_hash) = host_line in
-        (* breakage of certificate_is_issued_by_the_named_host: the host's signature is not
-           checked *)
-        (* breakage of host_records_suspensions_in_its_certificate: the host's signature is not
-           checked *)
-        if verify(host_key, signature_content(group_cipher_suite, held,
-          kind_group_state_certificate, certificate), host_signature) then
-        let group_state_certificate_content(=number, =host_index, host_number, suspended,
-          revoked) = certificate in
-        event TookCertificate(device_key, held, state, host_key, certificate) )
+    (* A stay in one epoch: the device takes from anyone one owner key with its confirmation, and checks
+       every group state of the epoch with that key. The name of the stay holds the Group and the key,
+       so ProVerif knows that one stay has one of each. *)
+    ( ! in(network, (held: group, owner_key: verification_key, confirmation: bitstring));
+        (* breakage of owner_key_is_confirmed_by_the_next_owner_key: the confirmation of the owner
+           key is not checked *)
+        (* breakage of group_state_is_approved_by_the_group_owner: the confirmation of the owner key
+           is not checked *)
+        (* breakage of owner_key_approves_only_its_own_epoch: the confirmation of the owner key is
+           not checked *)
+        (* breakage of group_member_takes_the_host_that_the_group_state_names: the confirmation of
+           the owner key is not checked *)
+        (* breakage of certificate_is_issued_by_the_named_host: the confirmation of the owner key is
+           not checked *)
+        (* breakage of host_records_suspensions_in_its_certificate: the confirmation of the owner
+           key is not checked *)
+        (* breakage of removal_needs_an_owner_approved_group_state: the confirmation of the owner
+           key is not checked *)
+        if owner_key_is_confirmed(held, owner_key, confirmation) then
+        new stay[held, owner_key]: epoch_stay;
+        event TookOwnerKey(device_key, stay, held, owner_key);
+        (
+          (* A group state of the epoch, with the line of its host and its own line (format, Sections
+             6.1 and 7.4). *)
+          ( ! in(network, (state: bitstring, owner_signature: bitstring, lines: line_list,
+                host_line: bitstring, own_line: bitstring));
+              (* breakage of stolen_confirming_key_spares_the_holder_of_the_owner_key:
+                 the device takes a second confirmed owner key in the epoch
+                 breakage code: in(network, (used_key: verification_key, second_confirmation: bitstring)); if owner_key_is_confirmed(held, used_key, second_confirmation) then *)
+              let used_key = owner_key in
+              (* breakage of group_state_is_approved_by_the_group_owner: the owner signature is not
+                 checked *)
+              (* breakage of owner_key_approves_only_its_own_epoch: the owner signature is not
+                 checked *)
+              (* breakage of group_member_takes_the_host_that_the_group_state_names: the owner
+                 signature is not checked *)
+              if verify(used_key, signature_content(group_cipher_suite, held, kind_group_state,
+                state), owner_signature) then
+              let group_state_content(number, host_index, root, key_root) = state in
+              let group_state_line(host_line_index, host_key, host_permissions, host_name_hash) =
+                host_line in
+              (* breakage of group_member_takes_the_host_that_the_group_state_names: the line index
+                 of the host line is not compared with the one that the group state names *)
+              if host_line_index = host_index then
+              (* format, Sections 6.2 and 7.4 *)
+              if root = lines_root(lines) && line_in_list(host_line, lines) then
+              let group_state_line(own_index, =device_key, own_permissions, own_name_hash) =
+                own_line in
+              (* format, Sections 6.2 and 7.4 *)
+              if line_in_list(own_line, lines) then
+              event TookGroupState(device_key, stay, held, used_key, state, host_key) )
+          |
+          (* A group state certificate, checked with the host's line of the group state it holds
+             (format, Sections 6.7 and 9.6). *)
+          ( ! in(network, (state: bitstring, owner_signature: bitstring, lines: line_list,
+                host_line: bitstring, certificate: bitstring, host_signature: bitstring));
+              if verify(owner_key, signature_content(group_cipher_suite, held, kind_group_state,
+                state), owner_signature) then
+              let group_state_content(number, host_index, root, key_root) = state in
+              (* format, Sections 6.2 and 6.7 *)
+              if root = lines_root(lines) && line_in_list(host_line, lines) then
+              let group_state_line(=host_index, host_key, host_permissions, host_name_hash) =
+                host_line in
+              (* breakage of certificate_is_issued_by_the_named_host: the host's signature is not
+                 checked *)
+              (* breakage of host_records_suspensions_in_its_certificate: the host's signature is not
+                 checked *)
+              if verify(host_key, signature_content(group_cipher_suite, held,
+                kind_group_state_certificate, certificate), host_signature) then
+              let group_state_certificate_content(=number, =host_index, host_number, suspended,
+                revoked) = certificate in
+              event TookCertificate(device_key, held, owner_key, state, host_key, certificate) )
+          |
+          (* A group state with the proof that its key is not in it (format, Sections 7.4 and 7.6). *)
+          ( ! in(network, (state: bitstring, owner_signature: bitstring,
+                keys: key_reference_list));
+              (* breakage of removal_needs_an_owner_approved_group_state: the owner signature is not
+                 checked *)
+              if verify(owner_key, signature_content(group_cipher_suite, held, kind_group_state,
+                state), owner_signature) then
+              let group_state_content(number, host_index, root, key_root) = state in
+              (* breakage of removal_needs_an_owner_approved_group_state: the proof of absence is not
+                 checked *)
+              if key_root = key_tree_root(keys)
+                && key_reference_absent(key_reference(device_key), keys) then
+              event RemovedFromGroup(device_key, held, owner_key, state) )
+          |
+          (* As the host of a group state that names it as host, it issues group state
+             certificates. *)
+          ( ! in(network, (state: bitstring, owner_signature: bitstring, lines: line_list,
+                own_line: bitstring));
+              if verify(owner_key, signature_content(group_cipher_suite, held, kind_group_state,
+                state), owner_signature) then
+              let group_state_content(number, host_index, root, key_root) = state in
+              if root = lines_root(lines) && line_in_list(own_line, lines) then
+              let group_state_line(=host_index, =device_key, own_permissions, own_name_hash) =
+                own_line in
+              ! in(network, (suspended: index_list, revoked: index_list));
+                (* The host raises the host number with each certificate (format, Section 6.7), so
+                   each has a number of its own. *)
+                (* breakage of one_host_number_names_one_certificate: the host number is taken from
+                   the network, so two certificates may have one
+                   breakage code: in(network, host_number: bitstring); *)
+                new host_number[suspended, revoked]: bitstring;
+                let certificate = group_state_certificate_content(number, host_index, host_number,
+                  suspended, revoked) in
+                event HostIssuedCertificate(device_key, held, state, certificate);
+                out(network, (certificate, sign(device_signing_key, signature_content(
+                  group_cipher_suite, held, kind_group_state_certificate, certificate)))) )
+        ) )
     |
-    (* A group state with the proof that its key is not in it (format, Sections 7.4 and 7.6). *)
-    ( ! in(network, (held: group, state: bitstring, owner_signature: bitstring, keys: key_reference_list));
-        let group_of(owner_key, epoch, next_hash) = held in
-        (* breakage of removal_needs_an_owner_approved_group_state: the owner signature is not
-           checked *)
-        if verify(owner_key, signature_content(group_cipher_suite, held, kind_group_state, state),
-          owner_signature) then
-        let group_state_content(number, host_index, root, key_root) = state in
-        (* breakage of removal_needs_an_owner_approved_group_state: the proof of absence is not
-           checked *)
-        if key_root = key_tree_root(keys) && key_reference_absent(key_reference(device_key), keys)
-        then
-        event RemovedFromGroup(device_key, held, state) )
-    |
-    (* A group copy, then the owner key update and the approval made on it (format, Sections
-       11.5 and 11.6). The application gives the public next owner key of the group; the copy's
-       next owner key proof of its latest Group must verify with it. *)
+    (* A group copy, then one owner key update or two, and the confirmation and the approval made on
+       it (format, Sections 11.5 and 11.6). The application gives the public recovery key of the
+       group; the copy's recovery key proof of its latest Group must verify with it. *)
     ( ! in(network, (epoch: nat, latest: group, key_proof: bitstring));
-        let next_owner_key = owner_key_of_epoch(seed, next_epoch(epoch)) in
-        let group_of(latest_owner_key, latest_epoch, latest_next_hash) = latest in
+        let next_owner_key = confirming_key_of_epoch(seed, next_epoch(epoch)) in
+        let group_of(latest_confirming_key, latest_epoch, latest_next_hash) = latest in
         (* format, Section 6.9 *)
         if next_owner_key_hash(next_owner_key) = latest_next_hash then
-        (* breakage of new_host_needs_owner_key_update_and_approval: the next owner key proof is
-           not checked *)
+        (* breakage of new_host_needs_owner_key_update_and_approval: the recovery key proof is not
+           checked *)
+        (* breakage of new_host_after_two_updates_needs_both_updates_and_approval: the recovery
+           key proof is not checked *)
         if verify(next_owner_key, signature_content(group_cipher_suite, latest,
           kind_next_owner_key_proof, next_owner_key_proof_content), key_proof) then
         in(network, (update: bitstring, update_signature: bitstring));
         let owner_key_update_content(=next_owner_key, new_next_hash) = update in
         (* breakage of new_host_needs_owner_key_update_and_approval: the owner key update's
            signature is not checked *)
+        (* breakage of new_host_after_two_updates_needs_both_updates_and_approval: the owner key
+           update's signature is not checked *)
         if verify(next_owner_key, signature_content(group_cipher_suite, latest,
           kind_owner_key_update, update), update_signature) then
         let new_group = group_of(next_owner_key, next_epoch(latest_epoch), new_next_hash) in
-        in(network, (state: bitstring, owner_signature: bitstring, lines: line_list,
-          own_line: bitstring));
-        (* breakage of new_host_needs_owner_key_update_and_approval: the owner signature of the
-           group state is not checked *)
-        if verify(next_owner_key, signature_content(group_cipher_suite, new_group,
-          kind_group_state, state), owner_signature) then
-        let group_state_content(number, host_index, root, key_root) = state in
-        (* format, Sections 6.2 and 11.6 *)
-        if root = lines_root(lines) && line_in_list(own_line, lines) then
-        let group_state_line(own_index, =device_key, own_permissions, own_name_hash) = own_line in
-        (* breakage of new_host_needs_owner_key_update_and_approval: the line index of its own line
-           is not compared with the one that the group state names as host *)
-        if own_index = host_index then
-        event BecameHost(device_key, latest, new_group, state) )
-    |
-    (* As the host of a group state that names it as host, it issues group state certificates. *)
-    ( ! in(network, (held: group, state: bitstring, owner_signature: bitstring, lines: line_list,
-          own_line: bitstring));
-        let group_of(owner_key, epoch, next_hash) = held in
-        if verify(owner_key, signature_content(group_cipher_suite, held, kind_group_state, state),
-          owner_signature) then
-        let group_state_content(number, host_index, root, key_root) = state in
-        if root = lines_root(lines) && line_in_list(own_line, lines) then
-        let group_state_line(=host_index, =device_key, own_permissions, own_name_hash) = own_line in
-        ! in(network, (suspended: index_list, revoked: index_list));
-          (* The host raises the host number with each certificate (format, Section 6.7), so each
-             has a number of its own. *)
-          (* breakage of one_host_number_names_one_certificate: the host number is taken from the
-             network, so two certificates may have one
-             breakage code: in(network, host_number: bitstring); *)
-          new host_number[suspended, revoked]: bitstring;
-          let certificate = group_state_certificate_content(number, host_index, host_number,
-            suspended, revoked) in
-          event HostIssuedCertificate(device_key, held, state, certificate);
-          out(network, (certificate, sign(device_signing_key, signature_content(
-            group_cipher_suite, held, kind_group_state_certificate, certificate)))) )
+        ( BecomeHost(device_key, one_update, latest, latest, new_group)
+        | ( in(network, (later_update: bitstring, later_update_signature: bitstring));
+            let owner_key_update_content(later_owner_key, later_next_hash) = later_update in
+            (* breakage of new_host_after_two_updates_needs_both_updates_and_approval: the key of the
+               second update is not compared with the hash that the first one names *)
+            if next_owner_key_hash(later_owner_key) = new_next_hash then
+            (* breakage of new_host_after_two_updates_needs_both_updates_and_approval: the second
+               owner key update's signature is not checked *)
+            if verify(later_owner_key, signature_content(group_cipher_suite, new_group,
+              kind_owner_key_update, later_update), later_update_signature) then
+            BecomeHost(device_key, two_updates, latest, new_group, group_of(later_owner_key,
+              next_epoch(next_epoch(latest_epoch)), later_next_hash)) ) ) )
     |
     OtherDeviceSignatures(device_signing_key)
     |

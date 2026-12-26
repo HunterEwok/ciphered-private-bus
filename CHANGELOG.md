@@ -8,6 +8,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- The core confirms the owner key of each epoch: every group state it writes carries the owner key
+  confirmation, the first approval of an epoch asks for two signatures in turn, and a device takes no
+  group state of an epoch signed with another owner key than the one it holds for that epoch.
+  `cpb_core_approve_draft` takes the owner key, and `cpb_core_create_group` the confirming key.
+- Reading of a whole group state through `cpb_core_get_group_state` and
+  `cpb_core_get_group_state_line`: the one a host holds, the group copy of a device, or the open draft.
+- `cpb_make_owner_key_pair_from_seed` makes an owner key pair from a seed whose length
+  `cpb_suite_lengths` gives in `owner_key_seed`.
 - Release from a tag (`docs/releases.md`): archives of the static libraries for eight targets, the source, a list
   of dependencies and checksums, each with an attestation of its build. The conformance suite and a program
   in C run with the libraries of the archives before the draft of a release is made.
@@ -70,10 +78,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   links it into a C program in which two devices use each protocol.
 - Example application `crates/cpb-tcp-example`: a command-line program for macOS and Linux that
   makes a group, lets a device join it with a bootstrapping code and exchanges messages over TCP
-  with the application protocols. It is not a part of the bus. It keeps the key of the next owner in a
+  with the application protocols. It is not a part of the bus. It keeps the recovery key in a
   directory of its own, refuses files that other users can read, and goes on with a group that it was
   stopped while making. It states the kind of device and the operating system in its description, and
-  shows what another device states.
+  shows what another device states. On the host it lists the devices of the group.
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
@@ -82,10 +90,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   each fails when a rule it rests on is taken away, and runs from the creation of the group show
   that what they speak about happens. CI runs the whole of it.
 - Second, independent model of the keys and messages of the bus in ProVerif,
-  `models/keys-proverif/`, written from the specification: it proves 34 properties for any number of
-  devices, groups and sessions, reaches the events of each in 22 runs, and breaks each but one by
-  removing a check or exposing a key it rests on. CI runs every check when the model changes. The
-  table of models gains a status column.
+  `models/keys-proverif/`, written from the specification: it proves 37 properties for any number of
+  devices, groups and sessions, reaches their events, or shows that an exception is needed, in 40
+  runs, and breaks each but one by removing a check or exposing a key it rests on. CI runs every
+  check when the model changes. The table of
+  models gains a status column.
 - Goals and glossary of the bus in `docs/spec/`: six axioms (permitted actions, membership,
   hierarchy, subordination, no rollback and the pipe), what the bus guarantees, against whom,
   what an application receives from it, and the terms the specification is written in; the
@@ -108,8 +117,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   packet; a group member keeps the host number and the hash of the last one it accepted, so no
   other certificate replaces it under the same number, also after a restart. A group member
   keeps only its own line, the host's line and the group state; each device brings its line,
-  with the epoch and number of its group state, with its session announcement. Each epoch names the next owner key by its hash, and only that
-  key moves the group to the next epoch or closes it; a group member takes an owner key update
+  with the epoch and number of its group state, with its session announcement. Each epoch names the recovery key by its hash, and only that
+  key moves the group to the next epoch, confirms the owner key of that epoch or closes the group;
+  every group state carries the owner key confirmation. A group member takes an owner key update
   from anyone. Only the group owner closes the group: a group member that takes the group
   closure stops, and the host from then on only brings group members that fell behind to the
   epoch of the closure. A host line carries a later group state with the receiver's own line or
@@ -138,7 +148,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   gives and the bus does not interpret. The group owner approves group states, updates the owner key
   and closes the group on the host, and holds the owner keys outside the bus. A group copy, which
   the application carries to a new host, holds the group state, the display names, the owner key
-  updates and a proof made with the next owner key; a device that takes it with that key becomes
+  updates and a proof made with the recovery key; a device that takes it with that key becomes
   the host once the group owner updates the owner key and approves a group state on it, whether
   the former host works or is lost.
 - Application protocols above the bus in `docs/spec/application-protocols.md`: the form Request and
@@ -162,7 +172,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   messages to send, records to keep with confirmation, events, signature requests and log
   records. On the host the group owner creates the group, decides on admission requests, approves
   group states from a draft, updates the owner key and signs the group closure in advance; every
-  signature of an owner key is a signature request, so the core never holds a private owner key.
+  signature of the group owner is a signature request, so the core never holds a private key of theirs.
   Each approval gives the application a group copy to keep outside the host. Records stay on the device and carry the version of their form.
   The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
   device can close the window of its short code before their time, an owner key update on the host
@@ -214,9 +224,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Changed
 
-- Goal 10 is shorter, and the group owner destroys the owner key of an epoch that has ended once a group copy
-  made after that owner key update is saved outside the host, no longer at the update itself: until then that
-  key repeats the update on another device if the new host is lost. The format and the interface say the same.
+- Goal 10 is shorter, and each epoch has a new owner key, which approves only the group states of that epoch.
+  The recovery key that began the epoch no longer becomes its owner key: it confirms the owner key once. The
+  group owner destroys it once a group copy made after that confirmation, or after the end of that epoch, is
+  saved outside the host: until then it repeats the owner key update on another device if the new host is lost.
+- Message format: a `GroupState` begins with an `OwnerKeyConfirmation` (0x22) in place of its cipher suite and
+  Group, and the first key of a `Group` is `confirming_key`.
+- C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
+  confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
+  `CPB_CHECK_OWNER_KEY` are new.
+- C interface: `cpb_core_get_group_state` and `cpb_core_get_group_state_line` read a whole group state, that of
+  the host, of a group copy taken or of the draft; `cpb_make_owner_key_pair_from_seed` makes an owner key pair
+  from a seed the group owner keeps, whose length `cpb_get_suite_lengths` gives.
 - Contribution policy: code from outside is not accepted; the repository is written by its
   maintainer alone. Issues and private security reports stay open.
 - The repository hygiene check now also scans dot-files and directories (previously
@@ -236,6 +255,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A bootstrapped device refused a group copy whose group state was later than the one it was shown and
+  did not name it, with `CPB_CHECK_LINE_NOT_HELD`. No group state it held named it, so nothing removed
+  it: it now takes the copy.
 - A host started again with the record of an admission request that had ended and the record of a later
   one refused both with `CPB_STATUS_INVALID_RECORD` and went no further. That happened when the deletion of
   the first record failed, or the power failed before it, and the next device was bootstrapped meanwhile:

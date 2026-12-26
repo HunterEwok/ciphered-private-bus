@@ -431,6 +431,16 @@ pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengt
     (status == cpb_sys::cpb_status::CPB_STATUS_OK).then_some(lengths)
 }
 
+/// A cipher suite the library supports whose owner keys, owner signatures and hashes are as long as those
+/// of `suite`, if there is one.
+#[must_use]
+pub fn suite_of_equal_lengths(suite: cpb_cipher_suite) -> Option<cpb_cipher_suite> {
+    let lengths_of =
+        |suite| suite_lengths(suite).map(|lengths| (lengths.owner_public_key, lengths.owner_signature, lengths.hash));
+    let own = lengths_of(suite)?;
+    SUITES.into_iter().find(|other| *other != suite && lengths_of(*other) == Some(own))
+}
+
 /// The bytes of a message header (format 3.1).
 pub const MESSAGE_HEADER_LENGTH: usize = 7;
 /// Where `length` is in a message header.

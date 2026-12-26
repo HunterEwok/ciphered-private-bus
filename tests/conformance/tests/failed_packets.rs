@@ -52,7 +52,7 @@ const BLOCK_LENGTH: usize = 16;
 /// (format 9.10: 2 + ceil((length of sealed - Nt) / 16)).
 const WEIGHT_BEYOND_PLAINTEXT: usize = 2;
 /// The weight of the longest packet in suite 0x0005, P (format 9.2).
-const LONGEST_PACKET_WEIGHT: usize = 1_889_923;
+const LONGEST_PACKET_WEIGHT: usize = 1_889_940;
 /// The shortest plaintext of a packet: one byte (format 9.1).
 const SHORTEST_PLAINTEXT: usize = 1;
 /// The bytes of a part of a packet given in parts.
@@ -82,6 +82,21 @@ const FIRST_SEQUENCE_NUMBER_NOT_SENT: u64 = 1 << 42;
 const FILLER: u8 = 0;
 /// The bit flipped in the last byte of a packet, which is part of its tag.
 const TAG_BIT: u8 = 1;
+
+/// The longest weight these tests go by is P of suite 0x0005 as the format gives it (format 9.2).
+#[test]
+fn the_longest_weight_is_that_of_the_format() -> Result<(), String> {
+    const FORMAT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.md");
+    const BEFORE: &str = "blocks in the longest packet, ";
+    const AFTER: &str = " in that suite";
+    let text = std::fs::read_to_string(FORMAT).map_err(|error| format!("{FORMAT}: {error}"))?;
+    let (_, rest) = text.split_once(BEFORE).ok_or("section 9.2 gives no weight of the longest packet")?;
+    let (weight, _) = rest.split_once(AFTER).ok_or("section 9.2 names no suite after that weight")?;
+    if weight.replace(' ', "") == LONGEST_PACKET_WEIGHT.to_string() {
+        return Ok(());
+    }
+    Err(format!("the format gives P = {weight}, these tests {LONGEST_PACKET_WEIGHT}"))
+}
 
 /// A copy of the real packet `real` with the sequence number `sequence` and `plaintext` bytes of
 /// filler and a tag of filler as its sealed part: `AEAD-Open` fails on it under the key.
@@ -295,7 +310,7 @@ fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
             TEST,
             &["F-028", "F-029"],
             "format 9.2, 9.10",
-            "two failed packets of weight P = 1 889 923 are discarded naming CPB_CHECK_PACKET_KEY and leave the key; \
+            "two failed packets of weight P are discarded naming CPB_CHECK_PACKET_KEY and leave the key; \
              three heavier ones, the first by one byte, are discarded naming CPB_CHECK_MALFORMED in suite 0x0005 (before any key is looked \
              up) and CPB_CHECK_PACKET_KEY in the other suites; the member's next transfer is taken",
         );
@@ -612,7 +627,7 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
     let expected = format!(
         "the receiver discards 2^21 - 1 failed packets under one key naming CPB_CHECK_PACKET_KEY, the first \
          with a plaintext of {first_plaintext} bytes and the others of one, the later half of them with sequence numbers from 2^42 \
-         on; three packets heavier than P = 1 889 923 blocks, the \
+         on; three packets heavier than P = {LONGEST_PACKET_WEIGHT} blocks, the \
          first by one byte, naming {}; and three whose sealed part is a tag or less naming CPB_CHECK_MALFORMED; it \
          does nothing more and drops no key",
         named.join(" or ")
@@ -799,7 +814,7 @@ fn a_new_device_discards_a_packet_longer_than_it_takes() -> Result<(), Failure> 
             TEST,
             &["F-028"],
             "format 9.2, 9.9, 9.10",
-            "a new device discards failed packets of 64 KiB and of weight P = 1 889 923 naming CPB_CHECK_PACKET_KEY \
+            "a new device discards failed packets of 64 KiB and of weight P naming CPB_CHECK_PACKET_KEY \
              or CPB_CHECK_CAPACITY, and in suite 0x0005 one heavier than P by a byte naming CPB_CHECK_MALFORMED or \
              CPB_CHECK_CAPACITY; it does nothing more and drops no key",
         );
@@ -839,7 +854,7 @@ fn a_new_device_bootstraps_after_a_long_packet_it_discarded() -> Result<(), Fail
                 TEST,
                 &["T-051"],
                 "format 9.9, C.3; api.md 2.6",
-                "a new device that discarded a packet of 64 KiB, or of weight P = 1 889 923, takes the bootstrap \
+                "a new device that discarded a packet of 64 KiB, or of weight P, takes the bootstrap \
                  packet of the host that comes next and reports CPB_EVENT_BOOTSTRAPPED",
             );
             let observed = format!(

@@ -22,7 +22,7 @@ use super::records::ONLY_INDEX;
 use super::session::SIGNING_KEY_OWNER;
 use super::transmit::Destination;
 use super::unit_chain::LIST_LENGTH;
-use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
+use super::unit_group_support::{TEST_EPOCH, TestGroup, confirming_key_pair};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
@@ -73,10 +73,10 @@ const TAKEN: [(RecordKind, u32); 5] = [
     (RecordKind::BootCountAndSeed, 0),
     (RecordKind::Group, 0),
     (RecordKind::FullGroupState, 0),
-    (RecordKind::NextOwnerKeyProof, 0),
+    (RecordKind::RecoveryKeyProof, 0),
 ];
 
-/// Gives `core` the group copy `copy` in parts of `part` bytes with the public next owner key `next`.
+/// Gives `core` the group copy `copy` in parts of `part` bytes with the public recovery key `next`.
 pub(super) fn give_copy(core: &mut Core<'_>, copy: &[u8], next: &[u8], part: usize) -> Result<(), Status> {
     let length = u64::try_from(copy.len()).unwrap();
     let mut offset = 0_u64;
@@ -147,7 +147,7 @@ const OF_A_HOST: [RecordKind; 8] = [
     RecordKind::OldestKeptEpoch,
     RecordKind::GroupStateCertificate,
     RecordKind::FullGroupState,
-    RecordKind::NextOwnerKeyProof,
+    RecordKind::RecoveryKeyProof,
     RecordKind::AdmissionRequest,
 ];
 
@@ -196,7 +196,7 @@ fn a_new_device_takes_a_copy_in_any_parts_and_is_a_host_without_a_group_state() 
         let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
         give_copy(&mut node.core, &copy, keys.next(0), part).unwrap();
         assert_eq!(node.core.state().role, Role::Outside);
-        let written = [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof, RecordKind::Group];
+        let written = [RecordKind::FullGroupState, RecordKind::RecoveryKeyProof, RecordKind::Group];
         assert_eq!(storage.store_all(&mut node), written.map(|kind| (kind, 0, false)));
         assert_eq!(storage.kept(), TAKEN);
         let state = node.core.state();
@@ -234,7 +234,11 @@ fn a_new_device_becomes_the_host_and_the_former_one_is_removed() {
     let former = nodes[HOST].device();
     new_host.core.draft_begin().unwrap();
     assert_eq!(new_host.core.draft_find_member(former.as_bytes()), Ok(HOST_LINE));
-    assert_eq!(new_host.core.approve_draft(START), Err(Status::WrongState), "it has no line of the device");
+    assert_eq!(
+        new_host.core.approve_draft(START, &keys.owner_of(&new_host.core)),
+        Err(Status::WrongState),
+        "it has no line of the device"
+    );
     let line = new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     new_host.core.draft_remove_member(former.as_bytes()).unwrap();
     let own = new_host.device();
@@ -255,7 +259,8 @@ fn a_new_device_becomes_the_host_and_the_former_one_is_removed() {
     nodes[HOST] = storages[HOST].start(&mut restarted, config);
     storages[HOST].store_all(&mut nodes[HOST]);
     nodes[HOST].core.draft_begin().unwrap();
-    nodes[HOST].core.approve_draft(START).unwrap();
+    let owner_key = keys.owner_of(&nodes[HOST].core);
+    nodes[HOST].core.approve_draft(START, &owner_key).unwrap();
     assert_eq!(keys.answer(&mut nodes[HOST].core).len(), 1);
     assert_eq!(storages[HOST].store_next(&mut nodes[HOST].core), Some((RecordKind::ApprovedChange, ONLY_INDEX, false)));
     let copy = poll_record(&mut nodes[HOST].core).unwrap();
@@ -314,7 +319,7 @@ fn a_group_member_becomes_the_host_and_the_former_one_a_group_member() {
         assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true));
     }
     // The former host keeps nothing of what it managed the group with.
-    for kind in [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof, RecordKind::GroupStateCertificate] {
+    for kind in [RecordKind::FullGroupState, RecordKind::RecoveryKeyProof, RecordKind::GroupStateCertificate] {
         assert!(!storages[HOST].has(kind), "{kind:?}");
     }
     assert_eq!(nodes[HOST].core.draft_begin(), Err(Status::NotHost));
@@ -447,15 +452,15 @@ fn a_copy_that_is_changed_anywhere_is_refused_whole() {
             assert!(poll_record(core).is_none());
         }
     }
-    // An empty one, and one with the next owner key of another epoch.
+    // An empty one, and one with the recovery key of another epoch.
     assert_eq!(new.core.take_group_copy(START, 0, 0, &[], next), Err(Status::Discarded));
     assert_eq!(give_copy(&mut new.core, &copy, keys.next(1), copy.len()), Err(Status::Discarded));
-    assert_eq!(refused_by(&new.core), Rule::NextOwnerKey);
+    assert_eq!(refused_by(&new.core), Rule::RecoveryKey);
     for (node, storage) in [(&mut new, &mut storage), (&mut nodes[FIRST], &mut storages[FIRST])] {
         give_copy(&mut node.core, &copy, next, copy.len()).unwrap();
         storage.store_all(node);
         assert_eq!(node.core.state().epoch, THIRD_EPOCH);
-        assert!(storage.has(RecordKind::NextOwnerKeyProof));
+        assert!(storage.has(RecordKind::RecoveryKeyProof));
     }
 }
 
@@ -507,7 +512,7 @@ fn a_later_copy_replaces_the_one_before_and_an_update_from_the_network_ends_it()
     // What is left of the one before is deleted first.
     let deleted = |kind| written.iter().position(|(one, _, deleted)| *one == kind && *deleted).unwrap();
     let put = |kind| written.iter().position(|(one, _, deleted)| *one == kind && !*deleted).unwrap();
-    for kind in [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof] {
+    for kind in [RecordKind::FullGroupState, RecordKind::RecoveryKeyProof] {
         assert!(deleted(kind) < put(kind), "{written:?}");
     }
     assert_eq!(storages[FIRST].kept(), with_copy);
@@ -520,7 +525,7 @@ fn a_later_copy_replaces_the_one_before_and_an_update_from_the_network_ends_it()
     assert_eq!(nodes[FIRST].core.state().epoch, THIRD_EPOCH);
     for kind in [
         RecordKind::FullGroupState,
-        RecordKind::NextOwnerKeyProof,
+        RecordKind::RecoveryKeyProof,
         RecordKind::OwnerKeyUpdate,
         RecordKind::OldestKeptEpoch,
     ] {
@@ -586,7 +591,7 @@ fn a_loss_of_power_or_a_failed_record_leaves_a_copy_taken_or_not() {
         let before = &reached[0];
         let after = reached.last().unwrap();
         assert_eq!((after.0, after.1), (role, THIRD_EPOCH));
-        assert!(after.3.contains(&(RecordKind::NextOwnerKeyProof, 0)));
+        assert!(after.3.contains(&(RecordKind::RecoveryKeyProof, 0)));
         for held in &reached {
             // What was written of a copy not taken is deleted at the next start.
             assert!(held == before || held == after, "{held:?} is neither {before:?} nor {after:?}");
@@ -785,12 +790,12 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     }
     // The proof is signed with the key given, which is not the one the latest Group names.
     let crypto = suite_crypto(first_suite()).unwrap();
-    let another = owner_key_pair(crypto, THIRD_EPOCH);
-    let length = super::approved::next_owner_key_proof_length(first_suite());
+    let another = confirming_key_pair(crypto, THIRD_EPOCH);
+    let length = super::approved::recovery_key_proof_length(first_suite());
     let without_proof = &alone[..alone.len().checked_sub(length).unwrap()];
-    let signed_by_another = [without_proof, &group.next_owner_key_proof_signed(&another.0)].concat();
+    let signed_by_another = [without_proof, &group.recovery_key_proof_signed(&another.0)].concat();
     assert_eq!(give_copy(&mut new.core, &signed_by_another, &another.1, alone.len()), Err(Status::Discarded));
-    assert_eq!(refused_by(&new.core), Rule::NextOwnerKey);
+    assert_eq!(refused_by(&new.core), Rule::RecoveryKey);
     assert_eq!(new.core.last_error().unwrap().section, c"format 6.9");
     // The key given is the one the Group names, and the signature is not its.
     assert_eq!(give_copy(&mut new.core, &signed_by_another, keys.next(0), alone.len()), Err(Status::Discarded));
@@ -857,6 +862,8 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
         (&longer_update, PREFIX_LENGTH),
         (&longer_state, state),
         (&longer_state, group_state),
+        // The owner key confirmation, the first field of the group state.
+        (&longer_state, group_state.checked_add(MESSAGE_HEADER_LENGTH).unwrap()),
         (&with_longer_message(&copy, proof, more), proof),
     ] {
         let later = with_later_minor_version(longer.clone(), place);
@@ -1016,9 +1023,10 @@ fn devices_with_new_host<'m>(
         new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     }
     // A device started again stores its boot count before it asks for the signature.
-    new_host.core.approve_draft(START).unwrap();
+    new_host.core.approve_draft(START, &keys.owner_of(&new_host.core)).unwrap();
     storage.store_all(&mut new_host);
-    assert_eq!(keys.answer(&mut new_host.core), [(MessageKind::GroupState, SIGNING_KEY_OWNER)]);
+    // The first group state of the epoch of the new host: its owner key is confirmed first.
+    assert_eq!(keys.answer(&mut new_host.core), [CONFIRMATION_SIGNED, (MessageKind::GroupState, SIGNING_KEY_OWNER)]);
     nodes.push(new_host);
     storages.push(storage);
     settle_stored(&mut nodes, &mut storages);

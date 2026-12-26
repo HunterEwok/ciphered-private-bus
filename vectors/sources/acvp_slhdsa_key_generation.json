@@ -1,0 +1,25 @@
+{
+ "source": "NIST ACVP server, SLH-DSA-keyGen-FIPS205",
+ "url": "https://raw.githubusercontent.com/usnistgov/ACVP-Server/c719d09ba78c58c8a2083f0967c23fafb2e088bc/gen-val/json-files/SLH-DSA-keyGen-FIPS205/internalProjection.json",
+ "sha256": "37e3005b8c9592ea602157e46eb7d9cd17d95455b9c5fc0c1a1a4726609c8592",
+ "cases": [
+  {
+   "section": "tcId 41",
+   "parameter_set": "SLH-DSA-SHA2-192s",
+   "seed": "d08bb6f89d7de5cd278a63db307e7b1e03b451581f4c96d2fc2a0a9952b69f67b0d6f36f9ffb7b187b5950b1a717c96cdab8eb6860170221ce520c3a8eb37b0b1c5a2dc4af309f50",
+   "public_key": "dab8eb6860170221ce520c3a8eb37b0b1c5a2dc4af309f50895b8a319ca3fa026cd4d8a1f17f91746c32f85522bcba51"
+  },
+  {
+   "section": "tcId 42",
+   "parameter_set": "SLH-DSA-SHA2-192s",
+   "seed": "0018acc7d32beb60e31a3c43ea245b3b04c981932ba2f92b1d4c3e4111ce8436b3ab2e55f9ea0d2c274913b662718c86318e205236bdfd12284d670f07a5a2e17ec19ee88f49a0a7",
+   "public_key": "318e205236bdfd12284d670f07a5a2e17ec19ee88f49a0a7ec07792d485066dc183e74a459988712beb2b77f829e1777"
+  },
+  {
+   "section": "tcId 43",
+   "parameter_set": "SLH-DSA-SHA2-192s",
+   "seed": "ed4dafda097fe2d94575a6655ed0ac69b1c78d03c7ed82efc4bd3a24cb1cae6685b750d3612bbbdb0e52d9896020f93e8972147baa83c25a8f28666d0a89ff353f5af7f315969f3b",
+   "public_key": "8972147baa83c25a8f28666d0a89ff353f5af7f315969f3b571974df516d7c13110f645727278a0ee74d81a3ee8083c1"
+  }
+ ]
+}

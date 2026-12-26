@@ -23,7 +23,7 @@ const ORDER_FOUR: &str = "77592f8c11c5e7acc09d6af3d1805dbc5393c3955d5ab438750035
 /// The example of RFC 8133, Appendix A.2.6.
 fn example() -> Value {
     let [case] =
-        <[Value; 1]>::try_from(cases(include_str!("../../../testdata/vectors-e9e98b2/sources/rfc8133.json"))).unwrap();
+        <[Value; 1]>::try_from(cases(include_str!("../../../testdata/vectors-c4ce412/sources/rfc8133.json"))).unwrap();
     case
 }
 

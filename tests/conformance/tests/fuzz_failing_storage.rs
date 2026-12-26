@@ -45,7 +45,7 @@ use cpb_conformance::group::{
     state_of, step, step_ok,
 };
 use cpb_conformance::judge::a_group_with_failing_storage_admits;
-use cpb_conformance::manage::{Change, approve, last_group_copy, next_owner_keys, owner_goes_back_to};
+use cpb_conformance::manage::{Change, approve, approve_draft, last_group_copy, owner_goes_back_to, recovery_keys};
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::schedules::{
     approve_next_name, devices, epoch_of_copy, make_host, pick, powered, send_a_transfer, starts_beside_a_kept_record,
@@ -66,7 +66,7 @@ const SCHEDULE_STEPS: u64 = 100;
 /// This many schedules in a row are of one cipher suite.
 const SCHEDULES_OF_A_SUITE: u64 = 2;
 /// The signatures of the group owner that one step takes, at most (`fuzz_schedules.rs`).
-const OWNER_SIGNATURES_OF_A_STEP: u32 = 3;
+const OWNER_SIGNATURES_OF_A_STEP: u32 = 4;
 /// Group members besides the host.
 const MEMBERS: usize = 2;
 /// One message in this many is lost.
@@ -115,7 +115,7 @@ enum Action {
     Suspension,
     /// The group owner approves a next group state.
     NextGroupState,
-    /// The group owner moves the group to the next owner key.
+    /// The group owner moves the group to the recovery key.
     OwnerKeyUpdate,
     /// The group owner makes a group member the host with the group copy saved last.
     NewHost,
@@ -264,7 +264,7 @@ fn update_owner_key(world: &mut World, group: &Group) -> Result<(), Failure> {
         return Ok(());
     }
     owner_goes_back_to(world, group, epoch)?;
-    let (next, after) = next_owner_keys(world, group)?;
+    let (next, after) = recovery_keys(world, group)?;
     world.update_owner_key(host, &next, &after)?;
     Ok(())
 }
@@ -282,7 +282,7 @@ fn change_host(
     // What waited may be a later group copy, and the host then takes the update that made it: the copy saved
     // last and its epoch are read only now.
     let copy = last_group_copy(world, group)?;
-    let epoch = epoch_of_copy(&copy, group.suite).ok_or("the group copy is shorter than its next owner key proof")?;
+    let epoch = epoch_of_copy(&copy, group.suite).ok_or("the group copy is shorter than its recovery key proof")?;
     if epoch < LAST_EPOCH {
         owner_goes_back_to(world, group, epoch)?;
         world.start_session(device)?;
@@ -352,14 +352,15 @@ fn decide_and_the_record_stays(
         arrives(world, test, group, new).map_err(told)?;
     }
     world.kept_at_deletion.push((host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST));
-    decide(world, random, host, new)?;
+    decide(world, random, group, new)?;
     arrives(world, test, group, new).map_err(told)?;
     starts_again(world, host)
 }
 
 /// The group owner refuses or admits one of the new devices whose admission requests the host holds. While what
 /// it approved before is not taken, the host refuses the draft, or to drop a device named in it (api.md 8.3).
-fn decide(world: &mut World, random: &mut Random, host: usize, new: &mut NewDevices) -> Result<(), String> {
+fn decide(world: &mut World, random: &mut Random, group: &Group, new: &mut NewDevices) -> Result<(), String> {
+    let host = group.host.device;
     let (_, requests) = world.admission_requests(host)?;
     let Some(request) = requests.get(pick(random, requests.len().max(1))) else {
         return Ok(());
@@ -377,7 +378,7 @@ fn decide(world: &mut World, random: &mut Random, host: usize, new: &mut NewDevi
         }
         let (added, _) = world.draft_add_member(host, Some(&request.code_number), &request.proposed_display_name)?;
         if added.is_ok() {
-            world.approve_draft(host)?;
+            approve_draft(world, group, host).map_err(|failure| format!("{failure:?}"))?;
         }
         added
     };
@@ -423,7 +424,7 @@ fn take(
             world.advance_to_next_deadline()?;
         }
         Action::Suspension if other != host => suspend_or_cancel(world, random, host, &other_reference)?,
-        Action::NextGroupState => approve_next_name(world, host, round)?,
+        Action::NextGroupState => approve_next_name(world, group, host, round).map_err(told)?,
         Action::OwnerKeyUpdate => update_owner_key(world, group).map_err(told)?,
         Action::NewHost if is_member && device != host => {
             change_host(world, test, (group, new), device).map_err(told)?;
@@ -431,7 +432,7 @@ fn take(
         Action::NewDevice if new.arrived.len() < MOST_NEW_DEVICES => {
             begin_with_a_code(world, test, group, new).map_err(told)?;
         }
-        Action::Decision => decide(world, random, host, new)?,
+        Action::Decision => decide(world, random, group, new)?,
         Action::DecisionWhoseRecordStays => decide_and_the_record_stays(world, random, test, (group, new))?,
         _ => {}
     }

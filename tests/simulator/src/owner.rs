@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The group owner (goals, System Components), who holds the owner keys outside every device as bytes
-//! (api.md 8.1). The keys of a group stand in a row: the key at position n is the owner key of epoch
-//! n and, before that epoch, its next owner key. The library makes each of them and signs with them,
-//! with the two functions that take no core.
+//! The group owner (goals, System Components), who holds its keys outside every device as bytes (api.md
+//! 8.1). The confirming keys of a group stand in a row: the key at position n is the confirming key of
+//! epoch n and, before that epoch, the recovery key of epoch n - 1. Beside them each epoch has an owner
+//! key of its own, which signs its group states. The library makes each of them and signs with them,
+//! with the functions that take no core.
 
 use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_signing_key, cpb_status, cpb_suite_lengths};
 
@@ -13,10 +14,24 @@ use crate::interface::{SignatureRequest, UNWRITTEN, written_bytes};
 /// The room given for an owner key or an owner signature: above the largest of any cipher suite
 /// (format 4.2).
 const KEY_AND_SIGNATURE_CAPACITY: usize = 65_536;
-/// The function that makes an owner key pair.
+/// The functions that make an owner key pair.
 const MAKE_FUNCTION: &str = "cpb_make_owner_key_pair";
+const MAKE_FROM_SEED_FUNCTION: &str = "cpb_make_owner_key_pair_from_seed";
 
-/// An owner key pair as bytes.
+/// The signature of the two functions that make an owner key pair.
+type MakePair = unsafe extern "C" fn(
+    cpb_cipher_suite,
+    *const u8,
+    usize,
+    *mut u8,
+    usize,
+    *mut usize,
+    *mut u8,
+    usize,
+    *mut usize,
+) -> cpb_status;
+
+/// A key pair of the owner signature algorithm as bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerKeyPair {
     /// The private key, in the form of the library.
@@ -42,15 +57,33 @@ impl OwnerKeyPair {
     ///
     /// A length it gave does not fit its buffer.
     pub fn try_make(cipher_suite: cpb_cipher_suite, random: &[u8]) -> Result<(cpb_status, Option<Self>), String> {
+        Self::made_by(MAKE_FUNCTION, cpb_sys::cpb_make_owner_key_pair, cipher_suite, random)
+    }
+
+    /// `cpb_make_owner_key_pair_from_seed`: its status, and the key pair if that is `CPB_STATUS_OK`.
+    ///
+    /// # Errors
+    ///
+    /// A length it gave does not fit its buffer.
+    pub fn from_seed(cipher_suite: cpb_cipher_suite, seed: &[u8]) -> Result<(cpb_status, Option<Self>), String> {
+        Self::made_by(MAKE_FROM_SEED_FUNCTION, cpb_sys::cpb_make_owner_key_pair_from_seed, cipher_suite, seed)
+    }
+
+    fn made_by(
+        function: &'static str,
+        make: MakePair,
+        cipher_suite: cpb_cipher_suite,
+        given: &[u8],
+    ) -> Result<(cpb_status, Option<Self>), String> {
         let mut private_key = vec![UNWRITTEN; KEY_AND_SIGNATURE_CAPACITY];
         let mut public_key = vec![UNWRITTEN; KEY_AND_SIGNATURE_CAPACITY];
         let (mut private_length, mut public_length) = (0usize, 0usize);
         // SAFETY: each buffer holds the capacity given with it, and all of them outlive the call.
         let status = unsafe {
-            cpb_sys::cpb_make_owner_key_pair(
+            make(
                 cipher_suite,
-                random.as_ptr(),
-                random.len(),
+                given.as_ptr(),
+                given.len(),
                 private_key.as_mut_ptr(),
                 private_key.len(),
                 &raw mut private_length,
@@ -62,7 +95,7 @@ impl OwnerKeyPair {
         if status != cpb_status::CPB_STATUS_OK {
             return Ok((status, None));
         }
-        let taken = |buffer, length| written_bytes(MAKE_FUNCTION, buffer, length).map_err(|broken| broken.to_string());
+        let taken = |buffer, length| written_bytes(function, buffer, length).map_err(|broken| broken.to_string());
         let pair =
             Self { private_key: taken(private_key, private_length)?, public_key: taken(public_key, public_length)? };
         Ok((status, Some(pair)))
@@ -115,9 +148,8 @@ pub struct GroupStateOrder {
 }
 
 /// The order of the group state in the content of a request to sign it with the owner key: its Group
-/// stands behind the cipher suite and the Group of the signature content, and behind the header and
-/// the cipher suite of the group state, and its number behind that (format 3.4, 6.1). None for any
-/// other request.
+/// stands behind the cipher suite of the signature content, and its number behind the header and the
+/// owner key confirmation of the group state (format 3.4, 6.1, 6.10). None for any other request.
 pub(crate) fn group_state_to_sign(request: &SignatureRequest) -> Option<GroupStateOrder> {
     if request.message_kind != cpb_message_kind::CPB_MESSAGE_GROUP_STATE {
         return None;
@@ -132,12 +164,14 @@ pub(crate) fn group_state_to_sign(request: &SignatureRequest) -> Option<GroupSta
         return None;
     }
     let owner_key = usize::try_from(lengths.owner_public_key).ok()?;
+    let signature = usize::try_from(lengths.owner_signature).ok()?;
     let hash = usize::try_from(lengths.hash).ok()?;
-    let suite_and_group = owner_key.checked_add(hash)?.checked_add(TWO_BYTES)?.checked_add(TWO_BYTES)?;
-    let number_at = suite_and_group.checked_mul(2)?.checked_add(MESSAGE_HEADER_LENGTH)?;
+    let epoch_at = TWO_BYTES.checked_add(owner_key)?;
+    let suite_and_group = epoch_at.checked_add(TWO_BYTES)?.checked_add(hash)?;
+    let confirmation =
+        MESSAGE_HEADER_LENGTH.checked_add(suite_and_group)?.checked_add(owner_key)?.checked_add(signature)?;
+    let number_at = suite_and_group.checked_add(MESSAGE_HEADER_LENGTH)?.checked_add(confirmation)?;
     let number = request.signed_content.get(number_at..number_at.checked_add(size_of::<u32>())?)?;
-    // The epoch is followed by the hash of the next owner key alone (format 5).
-    let epoch_at = number_at.checked_sub(hash)?.checked_sub(TWO_BYTES)?;
     let epoch = request.signed_content.get(epoch_at..epoch_at.checked_add(TWO_BYTES)?)?;
     Some(GroupStateOrder {
         epoch: u16::from_be_bytes(epoch.try_into().ok()?),
@@ -166,8 +200,11 @@ pub struct GroupOwner {
     pub address: Vec<u8>,
     /// The cipher suite of the group.
     pub cipher_suite: cpb_cipher_suite,
-    /// The keys made so far, by the epoch each is the owner key of.
-    pub keys: Vec<OwnerKeyPair>,
+    /// The confirming keys made so far, by the epoch each begins; the one of the next epoch is the
+    /// recovery key.
+    pub confirming_keys: Vec<OwnerKeyPair>,
+    /// The owner keys made so far, by the epoch each signs the group states of.
+    pub owner_keys: Vec<OwnerKeyPair>,
     /// How it answers.
     pub answer: OwnerAnswer,
     /// The epoch the group owner last moved the group to, as the test notes it.
@@ -182,19 +219,20 @@ impl GroupOwner {
             name: name.to_owned(),
             address: address.to_vec(),
             cipher_suite,
-            keys: Vec::new(),
+            confirming_keys: Vec::new(),
+            owner_keys: Vec::new(),
             answer: OwnerAnswer::default(),
             epoch: 0,
         }
     }
 
-    /// The key pair whose public key a signature request names, if it asks for an owner key this
-    /// group owner holds.
+    /// The key pair whose public key a signature request names, if it asks for a key this group
+    /// owner holds.
     #[must_use]
     pub fn key_for(&self, request: &SignatureRequest) -> Option<&OwnerKeyPair> {
         if request.signing_key == cpb_signing_key::CPB_SIGNING_KEY_DEVICE {
             return None;
         }
-        self.keys.iter().find(|pair| pair.public_key == request.public_key)
+        self.confirming_keys.iter().chain(&self.owner_keys).find(|pair| pair.public_key == request.public_key)
     }
 }

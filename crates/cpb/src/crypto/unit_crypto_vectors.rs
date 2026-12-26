@@ -2,9 +2,10 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The cryptographic vectors of each built cipher suite
-//! (`crates/cpb/testdata/vectors-e9e98b2/crypto/`): key derivation, references, binders,
-//! signatures, key encapsulation and packets, through the provider and [`super::schedule`]. The tests
-//! of [`super::short_code`] read the short code.
+//! (`crates/cpb/testdata/vectors-c4ce412/crypto/`): key derivation, references, binders,
+//! signatures, key encapsulation and packets, through the provider and [`super::schedule`], and the
+//! owner key pairs that seeds determine, through [`crate::owner_key`]. The tests of
+//! [`super::short_code`] read the short code.
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -25,6 +26,8 @@ use crate::codec::{
     BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, PACKET_HEADER_LENGTH, REGISTERED_SUITES,
     RefHashInput, RefHashValue, SliceWriter, label,
 };
+use crate::owner_key::{make_owner_key_pair_from_seed, owner_key_pair_lengths};
+use crate::status::Status;
 
 /// The size of the buffers the tests encode into: larger than any input of a vector.
 const ENCODE_BUFFER: usize = 8192;
@@ -35,7 +38,7 @@ const KEY_CONTEXT_START: usize = 3;
 /// Bytes of `epoch` in `Group` (format 5).
 const EPOCH_BYTES: usize = 2;
 /// References of Nh bytes between the end of `group` and the sender's boot count: the
-/// `next_owner_key_hash` of the group, `sender` and `sender_session`.
+/// `recovery_key_hash` of the group, `sender` and `sender_session`.
 const HASHES_BEFORE_SENDER_BOOT: usize = 3;
 /// References of Nh bytes between the two boot counts: `sender_encapsulation`, `receiver` and
 /// `receiver_session`.
@@ -91,7 +94,7 @@ fn expansion_label(text: &str) -> Label {
 
 fn group(vectors: &Value) -> (Vec<u8>, u16, Vec<u8>) {
     let group = &vectors["keys"]["group"];
-    (hex(&group["owner_key"]), u16::try_from(number(&group["epoch"])).unwrap(), hex(&group["next_owner_key_hash"]))
+    (hex(&group["confirming_key"]), u16::try_from(number(&group["epoch"])).unwrap(), hex(&group["recovery_key_hash"]))
 }
 
 fn expansions(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
@@ -146,8 +149,8 @@ fn boot_count(context: &[u8], offset: usize) -> u32 {
 fn packet_keys(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     let suite = crypto.suite();
     let lengths = suite.lengths();
-    let (owner_key, epoch, next_owner_key_hash) = group(vectors);
-    let group = Group { owner_key: &owner_key, epoch, next_owner_key_hash: &next_owner_key_hash };
+    let (owner_key, epoch, recovery_key_hash) = group(vectors);
+    let group = Group { confirming_key: &owner_key, epoch, recovery_key_hash: &recovery_key_hash };
     let devices = &vectors["keys"]["devices"];
     let cases = vectors["packet_keys"].as_array().unwrap();
     for case in cases {
@@ -252,7 +255,7 @@ fn signatures(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
         let signer = match case["signer"].as_str().unwrap() {
             "device" => Signer::Device,
             other => {
-                assert!(["owner", "next_owner"].contains(&other), "unknown signer {other}");
+                assert!(["owner", "confirming", "recovery"].contains(&other), "unknown signer {other}");
                 Signer::Owner
             }
         };
@@ -316,6 +319,29 @@ fn packets(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     cases.len()
 }
 
+/// The owner key pair that each seed determines, or that it determines none (`api.md` 8.1).
+fn owner_key_seeds(suite: CipherSuite, vectors: &Value) -> usize {
+    let number = u32::from(suite.value());
+    let lengths = owner_key_pair_lengths(number).unwrap();
+    let cases = vectors["owner_key_seeds"].as_array().unwrap();
+    for case in cases {
+        let (mut private, mut public) = (vec![0; lengths.private_key], vec![0; lengths.public_key]);
+        let made = make_owner_key_pair_from_seed(number, &hex(&case["seed"]), &mut private, &mut public);
+        match outcome(case) {
+            Outcome::Valid => {
+                assert_eq!(made, Ok(()), "{}", case["description"]);
+                assert_eq!(public, hex(&case["public_key"]), "{}", case["description"]);
+            }
+            Outcome::Invalid => {
+                assert_eq!(made, Err(Status::InvalidArgument), "{}", case["description"]);
+                assert!(case["public_key"].is_null());
+            }
+            Outcome::Acceptable => panic!("a seed determines a key pair or none: {}", case["description"]),
+        }
+    }
+    cases.len()
+}
+
 /// Reads the vectors of `suite` and checks every part the core has.
 fn check_suite(suite: CipherSuite, text: &str) {
     let vectors = source(text);
@@ -332,6 +358,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
         ("signatures", signatures(crypto, &vectors)),
         ("key_encapsulation", key_encapsulation(crypto, &vectors)),
         ("packets", packets(crypto, &vectors)),
+        ("owner_key_seeds", owner_key_seeds(suite, &vectors)),
     ];
     for (part, count) in counts {
         assert!(count > 0, "{part}: no vectors");
@@ -344,7 +371,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
 fn crypto_vectors_of_suite_0x0001() {
     check_suite(
         CipherSuite::P256ChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-e9e98b2/crypto/0x0001.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0001.json"),
     );
 }
 
@@ -353,7 +380,7 @@ fn crypto_vectors_of_suite_0x0001() {
 fn crypto_vectors_of_suite_0x0002() {
     check_suite(
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-e9e98b2/crypto/0x0002.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0002.json"),
     );
 }
 
@@ -362,7 +389,7 @@ fn crypto_vectors_of_suite_0x0002() {
 fn crypto_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-e9e98b2/crypto/0x0003.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0003.json"),
     );
 }
 
@@ -371,7 +398,7 @@ fn crypto_vectors_of_suite_0x0003() {
 fn crypto_vectors_of_suite_0x0004() {
     check_suite(
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
-        include_str!("../../testdata/vectors-e9e98b2/crypto/0x0004.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0004.json"),
     );
 }
 
@@ -380,14 +407,14 @@ fn crypto_vectors_of_suite_0x0004() {
 fn crypto_vectors_of_suite_0x0005() {
     check_suite(
         CipherSuite::Gost256Gost512KuznyechikMgmStreebog256,
-        include_str!("../../testdata/vectors-e9e98b2/crypto/0x0005.json"),
+        include_str!("../../testdata/vectors-c4ce412/crypto/0x0005.json"),
     );
 }
 
 #[cfg(feature = "suite-0x0006")]
 #[test]
 fn crypto_vectors_of_suite_0x0006() {
-    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-e9e98b2/crypto/0x0006.json"));
+    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-c4ce412/crypto/0x0006.json"));
 }
 
 /// A refused input leaves no error unnamed: the third secret of a pair exchange is refused.
@@ -405,7 +432,7 @@ fn a_third_secret_in_a_pair_exchange_is_refused() {
     let context = KeyContext {
         exchange: Exchange::Pair,
         cipher_suite: suite,
-        group: Group { owner_key: &owner_key, epoch: 0, next_owner_key_hash: &hash },
+        group: Group { confirming_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
         sender: &hash,
         sender_session: &hash,
         sender_boot_count: 0,
@@ -444,7 +471,7 @@ fn a_third_secret_has_the_length_of_its_exchange() {
         let context = KeyContext {
             exchange: Exchange::Bootstrapping,
             cipher_suite: suite,
-            group: Group { owner_key: &owner_key, epoch: 0, next_owner_key_hash: &hash },
+            group: Group { confirming_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
             sender: &hash,
             sender_session: &hash,
             sender_boot_count: 0,
@@ -489,7 +516,7 @@ fn a_third_secret_has_the_length_of_its_exchange() {
 #[test]
 fn suite_0x0006_has_no_short_code() {
     assert!(suite_crypto(CipherSuite::Sm2Sm4GcmSm3).unwrap().short_code().is_none());
-    let vectors = source(include_str!("../../testdata/vectors-e9e98b2/crypto/0x0006.json"));
+    let vectors = source(include_str!("../../testdata/vectors-c4ce412/crypto/0x0006.json"));
     assert!(vectors["short_code"].is_null());
 }
 

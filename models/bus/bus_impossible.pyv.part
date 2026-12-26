@@ -470,7 +470,7 @@ unsat trace {
   assert dup
 }
 # no_other_group_state_takes_the_number_of_group_closure
-#   life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the
+#   life cycle, step 9: "The group owner makes group closure known, signed with the recovery key, and it ends the
 #   group (goal 10)."
 #   a group state other than the group closure takes the greatest number
 #   guard: owner_decide__g2
@@ -1857,8 +1857,8 @@ unsat trace {
   assert exists D, H. D != H & begun_on(D, oepoch(D)) & known(D) != zero & g_epoch(known(D)) = oepoch(D) & host(known(D), H)
 }
 # device_does_not_become_the_host_from_the_network
-#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
-#   group state that names it as host."
+#   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
+#   owner key with it and approves a group state that names it as host."
 #   a group member takes a group state that names it the host with no owner key update on it
 #   guard: take_state__g11
 unsat trace {
@@ -1877,8 +1877,8 @@ unsat trace {
   assert exists D. stateless(D) & !pending(D)
 }
 # host_without_a_group_state_takes_no_state_with_another_host
-#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
-#   group state that names it as host."
+#   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
+#   owner key with it and approves a group state that names it as host."
 #   a device on which the group owner created the group takes a group state that names another host
 #   guard: take_state__g10
 unsat trace {
@@ -1888,8 +1888,8 @@ unsat trace {
   assert exists D. begun_on(D, oepoch(D)) & known(D) != zero & !host(known(D), D)
 }
 # host_without_a_group_state_takes_no_state_of_another_epoch
-#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
-#   group state that names it as host."
+#   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
+#   owner key with it and approves a group state that names it as host."
 #   a device on which the group owner created the group takes a group state of a later epoch that names it the host
 #   guard: take_state__g12
 unsat trace {
@@ -1913,8 +1913,8 @@ unsat trace {
   assert exists D, W. updated_on(D, W) & begun_on(D, W) & known(D) != zero
 }
 # new_host_begins_no_epoch_without_an_owner_key_update
-#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
-#   group state that names it as host."
+#   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
+#   owner key with it and approves a group state that names it as host."
 #   a group member begins the next epoch as a new host though the group owner did not update the owner key
 #   guard: continue_group__g5
 unsat trace {
@@ -2089,4 +2089,102 @@ unsat trace {
   take_own
   restart
   assert exists D, S. own_raised(D, S) & boot(D) = S
+}
+# device_takes_no_group_state_under_a_key_not_confirmed
+#   System Components, group member: "It trusts only the owner key it received when it entered the group and the owner
+#   keys confirmed after it by recovery keys, each named in advance by the epoch it ends."
+#   a key is stolen that no confirmation names for the epoch, the adversary approves a group state with it, and a
+#   device takes it
+#   guard: take_state__g15
+unsat trace {
+  bind
+  adv_steal
+  adv_decide
+  take_state
+  assert exists D. known(D) != zero & s_key(known(D)) != ekey(g_epoch(known(D)))
+}
+# member_takes_no_group_state_under_a_second_owner_key
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   a thief of the key that confirms the owner key confirms one of its own, and a member that holds a group state of
+#   the epoch takes another one of the same epoch under that key
+#   guard: take_state__g16
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  adv_steal
+  adv_confirm
+  adv_steal
+  adv_decide
+  take_state
+  assert exists D, W. took_key(D, W, ekey(W)) & g_epoch(known(D)) = W & s_key(known(D)) != ekey(W)
+}
+# member_is_not_removed_under_a_second_owner_key
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   a thief of the key that confirms the owner key confirms one of its own, and a member that holds a group state of
+#   the epoch is removed by a group state under that key
+#   guard: take_state__g16
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  adv_steal
+  adv_confirm
+  adv_steal
+  adv_decide
+  take_state
+  assert exists D, E. rm_by(D, E) & g_epoch(known(D)) = g_epoch(E) & s_key(known(D)) = ekey(g_epoch(E)) & s_key(E) != ekey(g_epoch(E))
+}
+# bootstrapped_device_takes_no_state_under_another_owner_key
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   a new device is shown a group state when it is bootstrapped, a thief of the key that confirms the owner key
+#   confirms one of its own, and the device takes a group state of the epoch under that key
+#   guard: take_state__g16
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  bootstrap
+  adv_steal
+  adv_confirm
+  adv_steal
+  adv_decide
+  take_state
+  assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & s_key(E) = ekey(g_epoch(E)) & g_epoch(known(D)) = g_epoch(E) & s_key(known(D)) != s_key(E)
+}
+# host_with_a_confirmed_owner_key_takes_no_state_under_another
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   the group owner confirms the owner key of the epoch on the host and approves no group state of it yet; a thief of
+#   the key that confirms it confirms one of its own, and the host takes a group state of the epoch under that key
+#   guard: take_state__g16
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  host_update
+  restart
+  confirm_key
+  adv_steal
+  adv_confirm
+  adv_steal
+  adv_decide
+  take_state
+  assert exists D, W. key_on(D, W) & g_epoch(known(D)) = W & s_key(known(D)) != ekey(W)
+}
+# owner_key_of_an_epoch_left_gives_nothing_in_the_next
+#   goal 10: "The owner key of an epoch approves only the group states of that epoch, and each epoch has a new one."
+#   the owner key of an epoch is stolen; the group owner updates the owner key, and a device takes a group state of
+#   the next epoch that the adversary approved, though neither the owner key of that epoch nor the key that confirmed
+#   it is stolen
+#   guard: take_state__g15
+unsat trace {
+  bind
+  adv_steal
+  owner_update
+  adv_decide
+  take_state
+  assert exists D, W1, W2. moved(D, W1, W2) & stolen(ekey(W1)) & !stolen(ekey(W2)) & !stolen(ckey(W2)) & !own_issued(known(D)) & g_epoch(known(D)) = W2 & known(D) != zero & !closed_at(known(D))
 }

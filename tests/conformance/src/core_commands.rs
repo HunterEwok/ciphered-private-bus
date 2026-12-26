@@ -12,7 +12,7 @@ use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_status};
 
 use crate::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
 use crate::group::{CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, step_ok};
-use crate::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
+use crate::manage::{GROUP_COPY_PART, last_group_copy, owner_key, recovery_keys};
 use crate::states::{Subject, snapshot};
 use crate::{Claim, Failure, record};
 
@@ -244,15 +244,17 @@ impl Command {
     }
 }
 
-/// Arguments for every command, valid apart from the state of the device: owner keys and a group
+/// Arguments for every command, valid apart from the state of the device: keys of the group owner and a group
 /// copy of the subject's group, a peer, codes made by a donor group, and digits of the suite's length.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arguments {
-    /// The public next owner key of the epoch the subject's group is in, which `cpb_core_create_group`
-    /// is given as the owner key.
-    pub next_owner_key: Vec<u8>,
-    /// A public owner key after it.
-    pub new_next_owner_key: Vec<u8>,
+    /// The public recovery key of the epoch the subject's group is in, which `cpb_core_create_group`
+    /// is given as the confirming key.
+    pub recovery_key: Vec<u8>,
+    /// A public recovery key after it.
+    pub new_recovery_key: Vec<u8>,
+    /// The public owner key of that epoch.
+    pub owner_key: Vec<u8>,
     /// The last group copy of the subject's group, or the donor's while its host gave none.
     pub group_copy: Vec<u8>,
     /// The key reference of another device: a group member other than the host for a group
@@ -275,8 +277,9 @@ impl Arguments {
     #[must_use]
     pub const fn of_no_device(suite: cpb_cipher_suite) -> Self {
         Self {
-            next_owner_key: Vec::new(),
-            new_next_owner_key: Vec::new(),
+            recovery_key: Vec::new(),
+            new_recovery_key: Vec::new(),
+            owner_key: Vec::new(),
             group_copy: Vec::new(),
             peer: Vec::new(),
             host_code: Vec::new(),
@@ -333,7 +336,8 @@ pub fn donor(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<D
 /// The owner keys of the group cannot be made.
 pub fn arguments(world: &mut World, subject: &Subject, donor: &Donor) -> Result<Arguments, Failure> {
     let group = &subject.group;
-    let (next_owner_key, new_next_owner_key) = next_owner_keys(world, group)?;
+    let (recovery_key, new_recovery_key) = recovery_keys(world, group)?;
+    let owner_key = owner_key(world, group)?;
     let group_copy = last_group_copy(world, group).unwrap_or_else(|_| donor.group_copy.clone());
     let peer = if subject.device == group.host.device {
         group.members.first().map_or_else(|| donor.host_reference.clone(), |member| member.reference.clone())
@@ -348,8 +352,9 @@ pub fn arguments(world: &mut World, subject: &Subject, donor: &Donor) -> Result<
     };
     let digits_count = usize::try_from(short_code_digits(group.suite)).unwrap_or(0);
     Ok(Arguments {
-        next_owner_key,
-        new_next_owner_key,
+        recovery_key,
+        new_recovery_key,
+        owner_key,
         group_copy,
         peer,
         host_code: donor.host_code.clone(),
@@ -369,10 +374,10 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
     let peer = arguments.peer.as_slice();
     let call = match command {
         Command::CreateGroup => {
-            world.create_group(device, arguments.suite, &arguments.next_owner_key, &arguments.new_next_owner_key)?
+            world.create_group(device, arguments.suite, &arguments.recovery_key, &arguments.new_recovery_key)?
         }
         Command::TakeGroupCopy => {
-            world.take_group_copy(device, &arguments.group_copy, GROUP_COPY_PART, &arguments.next_owner_key)?
+            world.take_group_copy(device, &arguments.group_copy, GROUP_COPY_PART, &arguments.recovery_key)?
         }
         Command::DraftBegin => world.draft_begin(device)?,
         Command::DraftAddMember => world.draft_add_member(device, None, PROPOSED_NAME)?.0,
@@ -388,15 +393,15 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
             // An application data hash and a key reference are both Nh bytes.
             world.draft_set_application_data_hash(device, &vec![COMMAND_HASH_BYTE; peer.len()])?
         }
-        Command::ApproveDraft => world.approve_draft(device)?,
+        Command::ApproveDraft => world.approve_draft(device, &arguments.owner_key)?,
         Command::DropAdmissionRequest => {
             // A code number and a key reference are both Nh bytes.
             world.drop_admission_request(device, &vec![CODE_NUMBER_NOT_USED; peer.len()])?
         }
         Command::UpdateOwnerKey => {
-            world.update_owner_key(device, &arguments.next_owner_key, &arguments.new_next_owner_key)?
+            world.update_owner_key(device, &arguments.recovery_key, &arguments.new_recovery_key)?
         }
-        Command::SignGroupClosure => world.sign_group_closure(device, &arguments.next_owner_key)?,
+        Command::SignGroupClosure => world.sign_group_closure(device, &arguments.recovery_key)?,
         Command::StartSession => world.start_session(device)?,
         Command::SetSessionLifetime => world.set_session_lifetime(device, SHORTER_SESSION_LIFETIME_SECONDS)?,
         Command::OpenTransfer => world.open_transfer(device, peer, COMMAND_TRANSFER_LENGTH, COMMAND_PROTOCOL)?.0,

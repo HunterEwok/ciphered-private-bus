@@ -39,7 +39,7 @@ const EPOCH_BYTES: usize = 2;
 const BOOT_COUNT_BYTES: usize = 4;
 /// References of Nh bytes in `KeyContext`: sender, sender session, sender encapsulation,
 /// receiver, receiver session, receiver encapsulation (format 10.2), and the
-/// `next_owner_key_hash` of its `Group` (format 5).
+/// `recovery_key_hash` of its `Group` (format 5).
 const KEY_CONTEXT_HASHES: usize = 7;
 /// Boot counts in `KeyContext`: the sender's and the receiver's (format 10.2).
 const KEY_CONTEXT_BOOT_COUNTS: usize = 2;

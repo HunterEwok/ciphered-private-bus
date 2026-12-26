@@ -25,6 +25,7 @@ from gostcrypto.gostsignature import gost_34_10_2012 as gost_signature
 from cpb_crypto.curves import PointError, PrimeCurve
 from cpb_crypto.hashing import HashFunction, hmac
 from cpb_crypto.kem import WeierstrassGroup
+from cpb_crypto.signatures import scalar_from_seed, scalar_of_owner_seed
 
 BLOCK_LENGTH = 16
 BLOCK_BITS = 128
@@ -286,8 +287,18 @@ class GostSignature:
 
     def key_pair(self, seed: bytes) -> tuple[bytes, bytes]:
         """d in [1, q - 1] from a seed, by this tool's own rule; the private key is d little-endian."""
-        order = self.parameters.curve.order
-        secret = int.from_bytes(seed, "big") % (order - 1) + 1
+        return self.key_pair_of_scalar(scalar_from_seed(seed, self.parameters.curve.order))
+
+    @property
+    def largest_private_key(self) -> int:
+        return self.parameters.curve.order - 1
+
+    def owner_key_pair(self, seed: bytes) -> tuple[bytes, bytes] | None:
+        """The key pair of d, the seed read big-endian, 0 < d < q (api.md, Section 8.1); None for another seed."""
+        secret = scalar_of_owner_seed(seed, self.seed_length, self.largest_private_key)
+        return None if secret is None else self.key_pair_of_scalar(secret)
+
+    def key_pair_of_scalar(self, secret: int) -> tuple[bytes, bytes]:
         length = self.parameters.length
         public = self.parameters.signer.public_key_generate(bytearray(secret.to_bytes(length, "big")))
         public_key = bytes(reversed(public[:length])) + bytes(reversed(public[length:]))

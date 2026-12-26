@@ -28,6 +28,7 @@
 use zeroize::Zeroize;
 
 use super::Core;
+use super::approved::ApprovedChange;
 use super::ending::Ending;
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
@@ -37,6 +38,7 @@ use super::group::{
 };
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
+use super::manage::{Change, Subject};
 use super::names::{RecordKind, Role, Rule};
 use super::packets::{CertificateHeld, CertificateTaken, begin_sealing, seal_written};
 use super::peers::PeerLink;
@@ -52,7 +54,7 @@ use crate::codec::{
     StateRequestPacketContent, label, split_signature,
 };
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
-use crate::signed::verify_signed;
+use crate::signed::{verify_group_state, verify_signed};
 use crate::status::Status;
 use crate::tree::{leaf_hash, proves_inclusion};
 
@@ -151,7 +153,7 @@ impl Core<'_> {
         let held = self.group.ok_or(Rule::None)?;
         self.follow_all(offered.owner_key_updates)?;
         let (suite, crypto) = self.group_crypto().map_err(|_| Rule::None)?;
-        if offered.group_state.group != self.reached_group().map_err(|_| Rule::None)? {
+        if offered.group_state.group() != self.reached_group().map_err(|_| Rule::None)? {
             return Err(Rule::Epoch);
         }
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
@@ -165,11 +167,15 @@ impl Core<'_> {
         .map_err(|_| Rule::Capacity)?;
         let record = self.areas.next_group_state.get(..length).ok_or(Rule::None)?;
         let message = group::decode_group_state(record, &self.config).map_err(|_| Rule::Malformed)?.message;
-        let (to_be_signed, signature) =
-            split_signature(message, suite.lengths().owner_signature).map_err(|_| Rule::Malformed)?;
-        let group = offered.group_state.group;
-        if verify_signed(crypto, Signer::Owner, group.owner_key, &group, to_be_signed, signature).is_err() {
+        let group = offered.group_state.group();
+        if verify_group_state(crypto, offered.group_state, message).is_err() {
             return Err(Rule::Signature);
+        }
+        // A device that has the owner key of an epoch takes no group state of that epoch with another
+        // (format 6.1; 7.4, check 2).
+        let owner_key = self.epoch_owner_key(group.epoch).map_err(|_| Rule::None)?;
+        if owner_key.is_some_and(|held| held != offered.group_state.owner_key()) {
+            return Err(Rule::OwnerKey);
         }
         let number = offered.group_state.group_state_number;
         // Group states are ordered by epoch, then by number (format 5): any of a later epoch is later
@@ -180,6 +186,8 @@ impl Core<'_> {
             core::cmp::Ordering::Greater => Offer::Later,
             core::cmp::Ordering::Equal => {
                 // One number, one group state: another under the number held conflicts (goal 2).
+                let (to_be_signed, _) =
+                    split_signature(message, suite.lengths().owner_signature).map_err(|_| Rule::Malformed)?;
                 let hash = self.reference(label::GROUP_STATE, to_be_signed).map_err(|_| Rule::None)?;
                 if held.group_state_hash.get(..suite.lengths().hash) != Some(hash.as_bytes()) {
                     return Err(Rule::ConflictingGroupState);
@@ -188,6 +196,26 @@ impl Core<'_> {
             }
         };
         Ok((offer, length))
+    }
+
+    /// The owner key of `epoch`, if the device has it: the `owner_key` of the group state of that epoch
+    /// that the group owner approved on it and it has not taken yet, or that it holds (format 6.1, 11.3).
+    pub(super) fn epoch_owner_key(&self, epoch: u16) -> Result<Option<&[u8]>, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
+        let approves = |change: &Change| change.subject == Subject::GroupState && change.is_approved();
+        if self.management.change.as_ref().is_some_and(approves)
+            && let ApprovedChange::GroupState { full, .. } = self.approved_change()?
+            && full.group_state.group().epoch == epoch
+        {
+            return Ok(Some(full.group_state.owner_key()));
+        }
+        if self.group.is_none_or(|held| held.state_epoch != epoch) {
+            return Ok(None);
+        }
+        let length = self.group_records.group_state;
+        let record = length.and_then(|length| self.areas.group_state.get(..length)).ok_or_else(|| internal(here!()))?;
+        let state = group::decode_group_state(record, &self.config).map_err(|_| internal(here!()))?.state;
+        Ok(Some(state.owner_key()))
     }
 
     /// Checks the lines of an offer against its group state (format 7.4, checks 4 and 5): the host's
@@ -207,7 +235,7 @@ impl Core<'_> {
         // An epoch has one host (format 6.1).
         let held = self.group.ok_or(Rule::None)?;
         let host_key = offered.host_line.line.member_key;
-        if state.group.epoch == held.state_epoch && !self.is_host_key(host_key).map_err(|_| Rule::None)? {
+        if state.group().epoch == held.state_epoch && !self.is_host_key(host_key).map_err(|_| Rule::None)? {
             return Err(Rule::OtherHostInEpoch);
         }
         let own_public = self.device_public_key().ok_or(Rule::None)?;
@@ -495,7 +523,7 @@ impl Core<'_> {
         let certificate = &content.group_state_certificate;
         let state = &content.group_state;
         self.next_certificate_length = None;
-        if certificate.group != state.group || certificate.group_state_number != state.group_state_number {
+        if certificate.group != state.group() || certificate.group_state_number != state.group_state_number {
             return Err(Rule::GroupStateNumber);
         }
         if certificate.host != state.host {
@@ -549,7 +577,7 @@ impl Core<'_> {
         let suite = held.suite;
         let offered = self.areas.next_group_state.get(..state_length).ok_or(Rule::None)?;
         let offered = group::decode_group_state(offered, &self.config).map_err(|_| Rule::None)?;
-        let (epoch, group_state_number) = (offered.state.group.epoch, offered.state.group_state_number);
+        let (epoch, group_state_number) = (offered.state.group().epoch, offered.state.group_state_number);
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
         // A `HostLine` brings no display name (format 7.4), but the line of a device whose name stays
         // carries the hash of the name held: with it the device sends its line packets as soon as it

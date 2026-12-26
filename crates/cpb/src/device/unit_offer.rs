@@ -139,7 +139,7 @@ fn a_host_line_that_makes_the_member_itself_the_host_of_the_next_epoch_is_refuse
     let mut memories = memories(&host_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, host_config());
     let own = u16::try_from(FIRST).unwrap();
-    let held = numbered(group_of(&nodes, HOST_LINE), EARLIER).naming_next_owner();
+    let held = numbered(group_of(&nodes, HOST_LINE), EARLIER).naming_recovery_key();
     join(&mut nodes[FIRST].core, &held, own);
     // It is a group state of its own epoch that a third device may be the host of then.
     for (host, refused) in [(own, true), (u16::try_from(SECOND).unwrap(), false)] {
@@ -175,7 +175,7 @@ fn an_update_whose_certificate_is_not_of_its_group_state_or_host_is_refused_whol
         (offer(&|parts| parts.certificate.group_state_number = LATER), Rule::GroupStateNumber),
         (
             offer(&|parts| {
-                parts.certificate.next_owner_key_hash = last_flipped(&parts.certificate.next_owner_key_hash);
+                parts.certificate.recovery_key_hash = last_flipped(&parts.certificate.recovery_key_hash);
             }),
             Rule::GroupStateNumber,
         ),

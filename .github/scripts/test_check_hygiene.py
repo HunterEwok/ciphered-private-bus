@@ -334,6 +334,20 @@ class TerminologyTests(unittest.TestCase):
         ]:
             self.assertEqual(term_errors(text), [], text)
 
+    def test_the_recovery_key_has_one_name(self) -> None:
+        for text in [
+            "The next owner key signs the owner key update.",
+            "Next owner keys are kept apart from the host.",
+        ]:
+            errors = term_errors(text)
+            self.assertNotEqual(errors, [], text)
+            self.assertTrue(all("CPB.Terms" in e for e in errors), errors)
+        for text in [
+            "The bus meets its goals again from the next owner key update on.",
+            "In the code of the models the recovery key is named `next_owner_key`.",
+        ]:
+            self.assertEqual(term_errors(text), [], text)
+
     def test_error_names_the_line(self) -> None:
         errors = term_errors("first line\nsecond line, see decision 2\n")
         self.assertEqual(len(errors), 1, errors)

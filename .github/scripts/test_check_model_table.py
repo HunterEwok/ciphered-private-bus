@@ -217,6 +217,9 @@ class NamedTest(unittest.TestCase):
     def test_a_member_is_named_where_it_is_read(self) -> None:
         self.assertTrue(checker.named_in_tests("cpb_core_limits.receive_window", "limits.receive_window = 4"))
 
+    def test_a_member_is_named_where_a_pattern_takes_it_out(self) -> None:
+        self.assertTrue(checker.named_in_tests("cpb_core_limits.receive_window", "let Limits { receive_window, .. } ="))
+
     def test_a_member_of_another_name_is_not(self) -> None:
         self.assertFalse(checker.named_in_tests("cpb_core_limits.receive_window", "limits.max_peers = 4"))
 

@@ -10,9 +10,9 @@ use super::bootstrap::{
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
 };
 use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
-use super::group_copy::{GroupCopy, NextOwnerKeyProof};
+use super::group_copy::{GroupCopy, RecoveryKeyProof};
 use super::group_state::{
-    DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate,
+    DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyConfirmation, OwnerKeyUpdate,
 };
 use super::kinds::MessageKind;
 use super::list::Element;
@@ -98,15 +98,17 @@ pub(crate) struct Frame<'a> {
 /// on the cipher suite (format 7.1, 7.3, 8.1, 8.4, 8.6).
 const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
     match kind {
-        MessageKind::GroupState
-        | MessageKind::GroupClosure
+        // A group state begins with its owner key confirmation, whose header comes first (format 6.1).
+        MessageKind::GroupState => Some(MESSAGE_HEADER_LENGTH),
+        MessageKind::GroupClosure
         | MessageKind::OwnerKeyUpdate
         | MessageKind::GroupStateCertificate
         | MessageKind::CopiedKeyEvidence
         | MessageKind::BootstrapHostAnnouncement
         | MessageKind::ShortCodeHostAnnouncement
         | MessageKind::GroupCopy
-        | MessageKind::NextOwnerKeyProof => Some(0),
+        | MessageKind::RecoveryKeyProof
+        | MessageKind::OwnerKeyConfirmation => Some(0),
         MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice => Some(CODE_SECRET_LENGTH),
         MessageKind::FullGroupState
         | MessageKind::DisplayNames
@@ -447,8 +449,10 @@ pub enum AnyMessage<'a> {
     ShortCodeDeviceConfirmation(ShortCodeDeviceConfirmation<'a>),
     /// A `GroupCopy` message.
     GroupCopy(GroupCopy<'a>),
-    /// A `NextOwnerKeyProof` message.
-    NextOwnerKeyProof(NextOwnerKeyProof<'a>),
+    /// A `RecoveryKeyProof` message.
+    RecoveryKeyProof(RecoveryKeyProof<'a>),
+    /// An `OwnerKeyConfirmation` message.
+    OwnerKeyConfirmation(OwnerKeyConfirmation<'a>),
 }
 
 impl<'a> AnyMessage<'a> {
@@ -501,7 +505,8 @@ impl<'a> AnyMessage<'a> {
             MessageKind::AnnouncementWithState => Self::AnnouncementWithState(read_whole(bytes, suite)?),
             MessageKind::ShortCodeDeviceConfirmation => Self::ShortCodeDeviceConfirmation(read_whole(bytes, suite)?),
             MessageKind::GroupCopy => Self::GroupCopy(read_whole(bytes, suite)?),
-            MessageKind::NextOwnerKeyProof => Self::NextOwnerKeyProof(read_whole(bytes, suite)?),
+            MessageKind::RecoveryKeyProof => Self::RecoveryKeyProof(read_whole(bytes, suite)?),
+            MessageKind::OwnerKeyConfirmation => Self::OwnerKeyConfirmation(read_whole(bytes, suite)?),
         };
         Ok(message)
     }
@@ -540,7 +545,8 @@ impl<'a> AnyMessage<'a> {
             Self::AnnouncementWithState(message) => message.write(suite, sink),
             Self::ShortCodeDeviceConfirmation(message) => message.write(suite, sink),
             Self::GroupCopy(message) => message.write(suite, sink),
-            Self::NextOwnerKeyProof(message) => message.write(suite, sink),
+            Self::RecoveryKeyProof(message) => message.write(suite, sink),
+            Self::OwnerKeyConfirmation(message) => message.write(suite, sink),
         }
     }
 }

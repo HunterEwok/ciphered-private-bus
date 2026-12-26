@@ -43,7 +43,7 @@ const UNCHECKED_HASH_BYTE: u8 = 0x5A;
 /// The byte of the salt of the name of the group.
 const GROUP_NAME_SALT: u8 = 0x47;
 /// The name of the group.
-const GROUP_NAME: &[u8] = b"test group";
+pub(super) const GROUP_NAME: &[u8] = b"test group";
 /// Where a candidate of an owner key holds the epochs after [`TEST_EPOCH`]: past the first byte, so that no byte order
 /// makes the candidates of one epoch larger than those of another by much.
 const EPOCH_IN_CANDIDATE: core::ops::Range<usize> = 1..3;

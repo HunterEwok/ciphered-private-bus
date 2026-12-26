@@ -169,6 +169,49 @@ impl KeyLocation {
     }
 }
 
+/// Which group state the core reads for the application (`cpb_group_state_source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupStateSource {
+    /// The group state that the host holds.
+    Hosted,
+    /// The group state of the group copy that the device took to become the host, until it is the host. Its
+    /// epoch may be earlier than the latest one of the copy.
+    Copy,
+    /// The draft, until the group owner has approved it.
+    Draft,
+}
+
+impl GroupStateSource {
+    /// Every value, in the order of the header.
+    pub const ALL: [Self; 3] = [Self::Hosted, Self::Copy, Self::Draft];
+
+    /// The value of the enumeration in the header.
+    #[must_use]
+    pub const fn value(self) -> u32 {
+        match self {
+            Self::Hosted => 1,
+            Self::Copy => 2,
+            Self::Draft => 3,
+        }
+    }
+
+    /// The value of the header this names, if any.
+    #[must_use]
+    pub fn from_value(value: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|item| item.value() == value)
+    }
+
+    /// The name in the header.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Hosted => "CPB_GROUP_STATE_SOURCE_HOSTED",
+            Self::Copy => "CPB_GROUP_STATE_SOURCE_COPY",
+            Self::Draft => "CPB_GROUP_STATE_SOURCE_DRAFT",
+        }
+    }
+}
+
 /// How much of the cause an error description shows (`cpb_diagnostics_mode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiagnosticsMode {

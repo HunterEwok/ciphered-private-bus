@@ -51,7 +51,7 @@ const SALTED_NAME: u8 = 2;
 /// Bytes of the length of a display name.
 const NAME_LENGTH: usize = 1;
 /// Bytes of a display name in the draft: its mark, its salt, its length and the longest name.
-const NAME_ROOM: usize = NAME_MARK + SALT_LENGTH + NAME_LENGTH + MAX_DISPLAY_NAME_LENGTH;
+pub(super) const NAME_ROOM: usize = NAME_MARK + SALT_LENGTH + NAME_LENGTH + MAX_DISPLAY_NAME_LENGTH;
 
 /// Bytes of the entry of a line of `suite` in a draft of up to `members` lines.
 fn entry_length(suite: CipherSuite, members: u16) -> usize {
@@ -60,7 +60,7 @@ fn entry_length(suite: CipherSuite, members: u16) -> usize {
 
 /// Where the application data hash of a draft of `suite` lies in its area: after the display name of the
 /// group, before the entries.
-fn data_hash_range(suite: CipherSuite) -> core::ops::Range<usize> {
+pub(super) fn data_hash_range(suite: CipherSuite) -> core::ops::Range<usize> {
     NAME_ROOM..NAME_ROOM.saturating_add(suite.lengths().hash)
 }
 
@@ -78,7 +78,7 @@ pub(super) fn draft_length(suite: CipherSuite, members: u16) -> usize {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Draft {
     /// The number of lines.
-    line_count: u16,
+    pub(super) line_count: u16,
     /// How many of them, from the first one on, the draft began with: each line after them is that of a
     /// new device, or of this device itself.
     begun_with: u16,
@@ -139,7 +139,7 @@ impl<'a> Entries<'a> {
 }
 
 /// The lines of a draft whose names all have their salts, as a group state has them.
-struct Lines<'a> {
+pub(super) struct Lines<'a> {
     bytes: &'a [u8],
     suite: CipherSuite,
     length: usize,
@@ -147,12 +147,12 @@ struct Lines<'a> {
 
 impl<'a> Lines<'a> {
     /// The lines of the draft in `area`.
-    fn split(area: &'a [u8], suite: CipherSuite, members: u16) -> Option<Self> {
+    pub(super) fn split(area: &'a [u8], suite: CipherSuite, members: u16) -> Option<Self> {
         Some(Self { bytes: area.get(data_hash_range(suite).end..)?, suite, length: entry_length(suite, members) })
     }
 
     /// The line of index `line`.
-    fn line(&self, line: u16) -> Option<NewLine<'a>> {
+    pub(super) fn line(&self, line: u16) -> Option<NewLine<'a>> {
         let start = usize::from(line).checked_mul(self.length)?;
         let entry = self.bytes.get(start..start.checked_add(self.length)?)?;
         let (name, rest) = entry.split_at_checked(NAME_ROOM)?;
@@ -180,7 +180,7 @@ fn put_name(room: &mut [u8], salt: Option<&[u8]>, name: &[u8]) -> Option<()> {
 }
 
 /// The name in its room, with a salt of zeros if it has none yet; `None` without a name.
-fn name_in(room: &[u8]) -> Option<SaltedName<'_>> {
+pub(super) fn name_in(room: &[u8]) -> Option<SaltedName<'_>> {
     let (mark, rest) = room.split_first()?;
     let (salt, rest) = rest.split_at_checked(SALT_LENGTH)?;
     let (length, bytes) = rest.split_first()?;
@@ -517,7 +517,7 @@ impl Core<'_> {
     }
 
     /// The draft, for a call that reads or changes it.
-    fn open_draft(&self) -> Result<(CipherSuite, Draft), Failure> {
+    pub(super) fn open_draft(&self) -> Result<(CipherSuite, Draft), Failure> {
         let suite = self.drafting_suite()?;
         let draft = self.management.draft;
         draft.map(|draft| (suite, draft)).ok_or_else(|| Failure::new(Status::WrongState, SECTION_DRAFT, here!()))
@@ -596,7 +596,7 @@ impl Core<'_> {
     }
 
     /// Bytes of the record of the full group state from which a draft is made.
-    fn drafted_from_length(&self) -> Option<usize> {
+    pub(super) fn drafted_from_length(&self) -> Option<usize> {
         match self.hosted {
             Some(hosted) => Some(hosted.record_length),
             None => self.group_records.full_group_state,

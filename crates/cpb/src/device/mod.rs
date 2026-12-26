@@ -77,6 +77,7 @@ pub mod taken_sessions;
 pub mod transfers;
 pub mod transmit;
 mod waiting;
+pub mod whole_state;
 pub mod window;
 
 // The tests of the core need a cipher suite and are built only with one (each file says so);
@@ -223,6 +224,8 @@ mod unit_taken_sessions;
 mod unit_transfers;
 #[cfg(test)]
 mod unit_waiting;
+#[cfg(test)]
+mod unit_whole_state;
 #[cfg(test)]
 mod unit_window;
 

@@ -40,8 +40,8 @@ pub(crate) const MILLISECONDS_PER_SECOND: u64 = 1000;
 pub const SIGNING_KEY_DEVICE: u32 = 0;
 /// `CPB_SIGNING_KEY_OWNER`: the owner key of the current epoch.
 pub const SIGNING_KEY_OWNER: u32 = 1;
-/// `CPB_SIGNING_KEY_NEXT_OWNER`: the next owner key.
-pub const SIGNING_KEY_NEXT_OWNER: u32 = 2;
+/// `CPB_SIGNING_KEY_RECOVERY`: the recovery key.
+pub const SIGNING_KEY_RECOVERY: u32 = 2;
 
 /// The purpose of the signature of a session announcement, in the words of `api.md` 5.4.
 pub const PURPOSE_SESSION_ANNOUNCEMENT: &CStr = c"announce a new session of this device";
@@ -132,7 +132,7 @@ pub struct SignatureRequest<'a> {
     pub request_id: u32,
     /// The suite whose device signature algorithm to use.
     pub cipher_suite: CipherSuite,
-    /// Which key signs: [`SIGNING_KEY_DEVICE`], [`SIGNING_KEY_OWNER`] or [`SIGNING_KEY_NEXT_OWNER`].
+    /// Which key signs: [`SIGNING_KEY_DEVICE`], [`SIGNING_KEY_OWNER`] or [`SIGNING_KEY_RECOVERY`].
     pub signing_key: u32,
     /// The public key that signs.
     pub public_key: &'a [u8],
@@ -186,7 +186,7 @@ pub(super) fn write_signature_content(
     writer.put(&suite.value().to_be_bytes(), place).map_err(internal)?;
     writer.put(group.owner_key, place).map_err(internal)?;
     writer.put(&group.epoch.to_be_bytes(), place).map_err(internal)?;
-    writer.put(group.next_owner_key_hash, place).map_err(internal)?;
+    writer.put(group.recovery_key_hash, place).map_err(internal)?;
     write(&mut writer).map_err(internal)?;
     Ok(writer.written())
 }
@@ -526,7 +526,7 @@ impl Core<'_> {
                     super::pipes::PURPOSE_ADDRESSED_ANNOUNCEMENT,
                 )));
             }
-            let request = self.next_owner_request()?;
+            let request = self.owner_request_in_turn()?;
             return Ok(request
                 .map(|request| (request.request_id, request.content_length, request.message_kind, request.purpose)));
         };

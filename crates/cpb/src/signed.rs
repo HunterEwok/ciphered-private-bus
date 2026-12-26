@@ -20,7 +20,7 @@ struct Prefix {
 /// Checks the lengths of `group` for the suite of `crypto` and gives the encoded numbers.
 fn prefix(crypto: &dyn SuiteCrypto, group: &Group<'_>) -> Result<Prefix, CryptoError> {
     let lengths = crypto.suite().lengths();
-    if group.owner_key.len() != lengths.owner_key || group.next_owner_key_hash.len() != lengths.hash {
+    if group.owner_key.len() != lengths.owner_key || group.recovery_key_hash.len() != lengths.hash {
         return Err(CryptoError::Length);
     }
     Ok(Prefix { suite: crypto.suite().value().to_be_bytes(), epoch: group.epoch.to_be_bytes() })
@@ -28,7 +28,7 @@ fn prefix(crypto: &dyn SuiteCrypto, group: &Group<'_>) -> Result<Prefix, CryptoE
 
 /// The parts of `SignatureContent` for `group` and `to_be_signed`.
 fn content<'p>(prefix: &'p Prefix, group: &Group<'p>, to_be_signed: &'p [u8]) -> [&'p [u8]; CONTENT_PARTS] {
-    [&prefix.suite, group.owner_key, &prefix.epoch, group.next_owner_key_hash, to_be_signed]
+    [&prefix.suite, group.owner_key, &prefix.epoch, group.recovery_key_hash, to_be_signed]
 }
 
 /// Verifies `signature` by `signer` with `public_key` over the `SignatureContent` of `group` and

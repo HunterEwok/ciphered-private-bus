@@ -7,17 +7,17 @@
 //! The records of a change are written in one order (see [`super::manage_records`]), so any loss of power
 //! leaves one of these:
 //!
-//! - a full group state, a next owner key proof or owner key updates without a Group: a new device whose
+//! - a full group state, a recovery key proof or owner key updates without a Group: a new device whose
 //!   group was not created, or whose group copy was not taken. The records are deleted;
 //! - a Group and no records of a group member or a host in that epoch, with the proof of that Group or of
 //!   the one that an approved owner key update leads on to: a host without a group state;
 //! - an approved change that leads on from what the core holds: the core gives the application the group
 //!   copy again and takes the change;
 //! - an approved change that the core holds already: the records left of the state before are deleted;
-//! - a next owner key proof, an approved change or parts of a group copy that belong to no Group held:
+//! - a recovery key proof, an approved change or parts of a group copy that belong to no Group held:
 //!   they are deleted.
 
-use super::approved::{ApprovedChange, decode_approved_change, decode_next_owner_key_proof};
+use super::approved::{ApprovedChange, decode_approved_change, decode_recovery_key_proof};
 use super::failure::{Failure, here};
 use super::former_host::FormerHost;
 use super::group::{HeldGroup, decode_group_state, refused_set};
@@ -84,11 +84,11 @@ impl Core<'_> {
         Ok(self.is_own_suite(suite).then_some(change))
     }
 
-    /// The Group of the next owner key proof given back, and whether it was asked for on this device.
+    /// The Group of the recovery key proof given back, and whether it was asked for on this device.
     fn given_proof(&self) -> Result<Option<(Group<'_>, bool)>, Failure> {
-        let Some(length) = self.group_records.next_owner_key_proof else { return Ok(None) };
-        let record = self.areas.next_owner_key_proof.get(..length).ok_or_else(|| internal(here!()))?;
-        let kept = decode_next_owner_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
+        let Some(length) = self.group_records.recovery_key_proof else { return Ok(None) };
+        let record = self.areas.recovery_key_proof.get(..length).ok_or_else(|| internal(here!()))?;
+        let kept = decode_recovery_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
         Ok(self.is_own_suite(kept.suite).then_some((kept.proof.group, kept.made_here)))
     }
 
@@ -154,7 +154,7 @@ impl Core<'_> {
         let has_member = lengths.has_member_records();
         if lengths.group.is_none() {
             let managed = lengths.full_group_state.is_some()
-                || lengths.next_owner_key_proof.is_some()
+                || lengths.recovery_key_proof.is_some()
                 || lengths.approved_change.is_some()
                 || self.has_given_kept_records();
             let of_host = lengths.issued_certificate.is_some() || self.has_hosted();
@@ -256,7 +256,7 @@ impl Core<'_> {
         }
         let epoch = group.epoch;
         if !self.has_given_proof_or_next()? {
-            return Err(refused_set(Rule::NextOwnerKey, here!()));
+            return Err(refused_set(Rule::RecoveryKey, here!()));
         }
         self.take_kept_epochs(suite, epoch, None)?;
         self.check_given_full_state(suite)?;
@@ -308,14 +308,14 @@ impl Core<'_> {
         let closed = self.group_records.group_closure.is_some();
         let on_the_way = !closed && follows == Some(GivenChange::Follows(Subject::OwnerKeyUpdate));
         let has_copy = self.group_records.full_group_state.is_some()
-            && self.group_records.next_owner_key_proof.is_some()
+            && self.group_records.recovery_key_proof.is_some()
             && (has_proof || on_the_way)
             && !self.former_host.deletes();
         if hosts {
             if has_proof || on_the_way {
                 self.take_given_proof()?;
             } else {
-                self.management.leftovers.add(Leftover::Proof, self.group_records.next_owner_key_proof.is_some());
+                self.management.leftovers.add(Leftover::Proof, self.group_records.recovery_key_proof.is_some());
             }
         } else if has_copy {
             self.check_given_full_state(held.suite)?;
@@ -340,10 +340,10 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Holds the next owner key proof given back.
+    /// Holds the recovery key proof given back.
     fn take_given_proof(&mut self) -> Result<(), Failure> {
         let made_here = self.given_proof()?.map(|(_, made_here)| made_here);
-        let length = self.group_records.next_owner_key_proof.take();
+        let length = self.group_records.recovery_key_proof.take();
         self.management.proof = length.zip(made_here).map(|(length, made_here)| ProofHeld { length, made_here });
         Ok(())
     }
@@ -363,8 +363,8 @@ impl Core<'_> {
 
     /// Has the records of a group copy given back that is not whole, or of no Group held, deleted.
     pub(super) fn drop_given_copy(&mut self) {
-        self.management.leftovers.add(Leftover::Proof, self.group_records.next_owner_key_proof.take().is_some());
-        self.areas.next_owner_key_proof.fill(0);
+        self.management.leftovers.add(Leftover::Proof, self.group_records.recovery_key_proof.take().is_some());
+        self.areas.recovery_key_proof.fill(0);
         let has_full_group_state = self.group_records.full_group_state.take().is_some();
         // A former host has those it held deleted with its other records.
         if !self.former_host.deletes() {

@@ -206,7 +206,7 @@ fn a_full_group_state_whose_group_state_does_not_verify_or_is_of_another_group_i
                 (RecordKind::FullGroupState, full),
             ]
         },
-        Rule::NextOwnerKey,
+        Rule::RecoveryKey,
     );
 }
 
@@ -458,8 +458,8 @@ fn a_device_is_the_host_only_with_the_record_that_it_is_the_host_in_the_epoch_it
         let mut member = hosted_group(&public);
         member.host = MEMBER_INDEX;
         member.lines.iter_mut().for_each(|line| line.permissions.clear());
-        let member = member.naming_next_owner();
-        let hosting = hosted_group(&public).naming_next_owner().in_next_epoch(TEST_GROUP_STATE_NUMBER);
+        let member = member.naming_recovery_key();
+        let hosting = hosted_group(&public).naming_recovery_key().in_next_epoch(TEST_GROUP_STATE_NUMBER);
         let mut records = member.member_records(HOST_INDEX);
         records.retain(|(kind, _)| *kind != RecordKind::Group);
         records

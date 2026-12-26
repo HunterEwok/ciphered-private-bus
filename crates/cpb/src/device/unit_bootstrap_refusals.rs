@@ -604,7 +604,7 @@ fn a_code_that_names_the_group_of_another_epoch_is_not_answered() {
     let suite = first_suite();
     // The code as a host of the epoch after wrote it, with the same secret.
     let read = read_code(&code, suite).unwrap();
-    let next = group.naming_next_owner().in_next_epoch(1);
+    let next = group.naming_recovery_key().in_next_epoch(1);
     let host = nodes[HOST].device();
     let names = CodeNames::ByHost { group: next.group(), host: host.as_bytes(), new_device: None };
     let mut other = Bytes::default();

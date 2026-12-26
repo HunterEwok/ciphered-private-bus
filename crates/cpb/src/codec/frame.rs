@@ -10,7 +10,7 @@ use super::bootstrap::{
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
 };
 use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
-use super::group_copy::{GroupCopy, NextOwnerKeyProof};
+use super::group_copy::{GroupCopy, RecoveryKeyProof};
 use super::group_state::{
     DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate,
 };
@@ -106,7 +106,7 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
         | MessageKind::BootstrapHostAnnouncement
         | MessageKind::ShortCodeHostAnnouncement
         | MessageKind::GroupCopy
-        | MessageKind::NextOwnerKeyProof => Some(0),
+        | MessageKind::RecoveryKeyProof => Some(0),
         MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice => Some(CODE_SECRET_LENGTH),
         MessageKind::FullGroupState
         | MessageKind::DisplayNames
@@ -447,8 +447,8 @@ pub enum AnyMessage<'a> {
     ShortCodeDeviceConfirmation(ShortCodeDeviceConfirmation<'a>),
     /// A `GroupCopy` message.
     GroupCopy(GroupCopy<'a>),
-    /// A `NextOwnerKeyProof` message.
-    NextOwnerKeyProof(NextOwnerKeyProof<'a>),
+    /// A `RecoveryKeyProof` message.
+    RecoveryKeyProof(RecoveryKeyProof<'a>),
 }
 
 impl<'a> AnyMessage<'a> {
@@ -501,7 +501,7 @@ impl<'a> AnyMessage<'a> {
             MessageKind::AnnouncementWithState => Self::AnnouncementWithState(read_whole(bytes, suite)?),
             MessageKind::ShortCodeDeviceConfirmation => Self::ShortCodeDeviceConfirmation(read_whole(bytes, suite)?),
             MessageKind::GroupCopy => Self::GroupCopy(read_whole(bytes, suite)?),
-            MessageKind::NextOwnerKeyProof => Self::NextOwnerKeyProof(read_whole(bytes, suite)?),
+            MessageKind::RecoveryKeyProof => Self::RecoveryKeyProof(read_whole(bytes, suite)?),
         };
         Ok(message)
     }
@@ -540,7 +540,7 @@ impl<'a> AnyMessage<'a> {
             Self::AnnouncementWithState(message) => message.write(suite, sink),
             Self::ShortCodeDeviceConfirmation(message) => message.write(suite, sink),
             Self::GroupCopy(message) => message.write(suite, sink),
-            Self::NextOwnerKeyProof(message) => message.write(suite, sink),
+            Self::RecoveryKeyProof(message) => message.write(suite, sink),
         }
     }
 }

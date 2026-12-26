@@ -72,7 +72,7 @@ const ONE_UPDATE: u32 = 1;
 
 /// The group of the keys of `nodes` on the group state [`EARLIER`] of the former host.
 fn with_former_host(nodes: &[Node<'_>]) -> TestGroup {
-    numbered(group_of(nodes, HOST_LINE), EARLIER).naming_next_owner()
+    numbered(group_of(nodes, HOST_LINE), EARLIER).naming_recovery_key()
 }
 
 /// The same group in the next epoch, in which the second member is the host, on the group state
@@ -279,7 +279,7 @@ fn a_new_host_tells_each_other_member_once_however_few_outputs_it_queues() {
             public
         })
         .collect();
-    let earlier = numbered(TestGroup::new(first_suite(), &members, FIRST_LINE), EARLIER).naming_next_owner();
+    let earlier = numbered(TestGroup::new(first_suite(), &members, FIRST_LINE), EARLIER).naming_recovery_key();
     let later = TestGroup::new(first_suite(), &members, NEW_HOST_LINE).in_next_epoch(LATER);
     let certificate = becomes_host(&mut node, &earlier, &later);
     assert_eq!(told(&sent_by(&mut node), &later), []);
@@ -354,7 +354,7 @@ fn only_a_device_that_was_not_the_host_before_tells_the_members() {
     assert_eq!(told_from(NEW_HOST, &records, &next_hosted), 0);
     assert_eq!(told_from(NEW_HOST, &next_hosted.host_records(), &next_hosted), 0);
     // It was the host, then a group member under another host, and now is the host again.
-    let hosted_first = numbered(group_of(&nodes, NEW_HOST_LINE), EARLIER).naming_next_owner();
+    let hosted_first = numbered(group_of(&nodes, NEW_HOST_LINE), EARLIER).naming_recovery_key();
     let member_between = group_of(&nodes, HOST_LINE).in_next_epoch(LATER);
     let hosted_again = with_new_host(&nodes, LATER).in_next_epoch(LATER);
     let mut records = records_of_both(&member_between, NEW_HOST_LINE, &hosted_again);

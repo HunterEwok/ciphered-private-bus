@@ -6,14 +6,14 @@
 //! A copy is as long as every owner key update of its group and a full group state together, so no area
 //! holds it whole. Each message in it is put together as its parts come: an owner key update is checked
 //! and kept beside those of the core, only the last ones that the core would keep; the full group state
-//! and the next owner key proof wait side by side for the checks that need them all. Nothing the core
+//! and the recovery key proof wait side by side for the checks that need them all. Nothing the core
 //! holds changes before the last check, and then the copy is a change like any other the group owner makes
 //! (see [`super::manage_records`]).
 //!
 //! The first check that fails is remembered and refuses the copy with its last part; a copy that cannot be
 //! read is refused by the rule of reading it breaks.
 
-use super::approved::{encode_next_owner_key_proof, next_owner_key_proof_length, proof_place};
+use super::approved::{encode_recovery_key_proof, recovery_key_proof_length, proof_place};
 use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
 use super::group::{encode_group_record, line_count_place, with_header};
 use super::group_copy::COPY_PREFIX_LENGTH;
@@ -27,7 +27,7 @@ use super::store::{StoreContent, StoreQueue};
 use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, DecodeError, Element, FullGroupState, Group, MAX_OWNER_KEY_UPDATE_ELEMENTS, MESSAGE_HEADER_LENGTH,
-    MessageKind, NextOwnerKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, Sink, is_later_minor_version,
+    MessageKind, RecoveryKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, Sink, is_later_minor_version,
     read_message_header, split_signature,
 };
 use crate::crypto::{Signer, suite_crypto};
@@ -37,7 +37,7 @@ use crate::status::Status;
 
 /// The section of the group copy.
 const SECTION_COPY: &core::ffi::CStr = c"format 11.5";
-/// The section of the next owner key proof.
+/// The section of the recovery key proof.
 const SECTION_PROOF: &core::ffi::CStr = c"format 6.9";
 /// Where the length of the list of owner key updates begins in a copy.
 const LIST_PLACE: usize = COPY_PREFIX_LENGTH - size_of::<u32>();
@@ -53,7 +53,7 @@ enum Stage {
     Update,
     /// The full group state.
     FullGroupState,
-    /// The next owner key proof.
+    /// The recovery key proof.
     Proof,
     /// What a later minor version puts after them.
     Tail,
@@ -115,7 +115,7 @@ pub(super) struct IncomingCopy {
     minor_version: u8,
     /// Bytes of the record of its full group state.
     state_length: usize,
-    /// Bytes of the record of its next owner key proof.
+    /// Bytes of the record of its recovery key proof.
     proof_length: usize,
     /// The first check it failed; it is read on.
     failed: Option<Refused>,
@@ -171,7 +171,7 @@ impl Core<'_> {
     ///   approved and not yet taken or writes or deletes records of another change of the group, before
     ///   the first session of a device in a group, and without a device key; `CPB_STATUS_STOPPED` once
     ///   stopped. The core keeps the parts it has, and takes this one when it is given again.
-    /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order or past the end of the copy, for a next owner
+    /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order or past the end of the copy, for a recovery
     ///   key that is not Nko bytes, and for another one than with the parts before.
     /// - With the last part: `CPB_STATUS_DISCARDED` for a copy that cannot be read or fails a check, which
     ///   the log record names; `CPB_STATUS_CAPACITY` for one beyond the limits of the core: with more
@@ -183,10 +183,10 @@ impl Core<'_> {
         copy_length: u64,
         offset: u64,
         bytes: &[u8],
-        next_owner_key: &[u8],
+        recovery_key: &[u8],
     ) -> Result<(), Status> {
         self.take_time(now);
-        let result = self.take_copy_part(copy_length, offset, bytes, next_owner_key);
+        let result = self.take_copy_part(copy_length, offset, bytes, recovery_key);
         self.finish_management(result)
     }
 
@@ -219,22 +219,22 @@ impl Core<'_> {
         copy_length: u64,
         offset: u64,
         bytes: &[u8],
-        next_owner_key: &[u8],
+        recovery_key: &[u8],
     ) -> Result<(), Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_PARTS, location);
         let suite = self.check_takes_copy()?;
-        if next_owner_key.len() != suite.lengths().owner_key {
+        if recovery_key.len() != suite.lengths().owner_key {
             return Err(invalid(here!()));
         }
         let end = offset.checked_add(wide(bytes.len())).filter(|end| *end <= copy_length);
         let end = end.ok_or_else(|| invalid(here!()))?;
-        let key = self.areas.next_owner_key.get_mut(..next_owner_key.len()).ok_or_else(|| internal(here!()))?;
+        let key = self.areas.recovery_key.get_mut(..recovery_key.len()).ok_or_else(|| internal(here!()))?;
         let mut copy = if offset == 0 {
-            key.copy_from_slice(next_owner_key);
+            key.copy_from_slice(recovery_key);
             IncomingCopy::new(copy_length)
         } else {
             let same = |copy: &IncomingCopy| copy.length == copy_length && copy.received == offset;
-            let copy = self.management.incoming.filter(same).filter(|_| *key == *next_owner_key);
+            let copy = self.management.incoming.filter(same).filter(|_| *key == *recovery_key);
             copy.ok_or_else(|| invalid(here!()))?
         };
         self.read_copy(&mut copy, suite, bytes)?;
@@ -310,7 +310,7 @@ impl Core<'_> {
             Stage::FullGroupState => {
                 (MessageKind::FullGroupState, longest_full_group_state(suite, hosted_members(self.config.limits())))
             }
-            Stage::Proof => (MessageKind::NextOwnerKeyProof, next_owner_key_proof_length(suite)),
+            Stage::Proof => (MessageKind::RecoveryKeyProof, recovery_key_proof_length(suite)),
         };
         if copy.held < MESSAGE_HEADER_LENGTH {
             return Ok(Ok(MESSAGE_HEADER_LENGTH));
@@ -409,7 +409,7 @@ impl Core<'_> {
         Ok(Ok(()))
     }
 
-    /// Reads the next owner key update of `copy`, follows it from the one before it, and keeps it (format
+    /// Reads the owner key update that follows of `copy`, follows it from the one before it, and keeps it (format
     /// 11.5, check 2).
     fn read_copied_update(
         &mut self,
@@ -474,7 +474,7 @@ impl Core<'_> {
         Ok(Some(Group {
             owner_key: update.new_owner_key.owner_key,
             epoch: next_epoch(update.group.epoch).map_err(|_| internal(here!()))?,
-            next_owner_key_hash: update.next_owner_key_hash,
+            recovery_key_hash: update.recovery_key_hash,
         }))
     }
 
@@ -502,7 +502,7 @@ impl Core<'_> {
         Ok(Ok(()))
     }
 
-    /// Reads the next owner key proof of `copy` and writes its record after that of the full group state.
+    /// Reads the recovery key proof of `copy` and writes its record after that of the full group state.
     fn read_copied_proof(
         &mut self,
         copy: &mut IncomingCopy,
@@ -510,12 +510,12 @@ impl Core<'_> {
     ) -> Result<Result<(), Refused>, Failure> {
         let areas = &mut self.areas;
         let message = areas.owner_scratch.get(..copy.held).ok_or_else(|| internal(here!()))?;
-        if let Err(error) = NextOwnerKeyProof::read(&mut Reader::new(message), suite) {
+        if let Err(error) = RecoveryKeyProof::read(&mut Reader::new(message), suite) {
             return Ok(Err(Refused::unreadable(&error, here!())));
         }
         let out = areas.approved.get_mut(copy.state_length..).ok_or_else(|| internal(here!()))?;
         let write = |sink: &mut dyn Sink| sink.put(message, proof_place());
-        copy.proof_length = encode_next_owner_key_proof(suite, false, &write, out).map_err(|_| internal(here!()))?;
+        copy.proof_length = encode_recovery_key_proof(suite, false, &write, out).map_err(|_| internal(here!()))?;
         copy.stage = Stage::Tail;
         Ok(Ok(()))
     }
@@ -583,7 +583,7 @@ impl Core<'_> {
             return refused(failure.rule, here!());
         }
 
-        let proof = super::approved::decode_next_owner_key_proof(
+        let proof = super::approved::decode_recovery_key_proof(
             copy.state_length
                 .checked_add(copy.proof_length)
                 .and_then(|end| self.areas.approved.get(copy.state_length..end))
@@ -591,13 +591,13 @@ impl Core<'_> {
             &self.config,
         )
         .map_err(|_| internal(here!()))?;
-        let next_key = self.areas.next_owner_key.get(..suite.lengths().owner_key).ok_or_else(|| internal(here!()))?;
+        let next_key = self.areas.recovery_key.get(..suite.lengths().owner_key).ok_or_else(|| internal(here!()))?;
         let (to_be_signed, signature) =
             split_signature(proof.message, owner_signature).map_err(|_| internal(here!()))?;
         let refused_proof =
             |rule, location| Err(Refused { section: SECTION_PROOF, ..Refused::by(rule, location) }.failure());
-        if proof.proof.group != latest || !super::epoch::is_next_owner_key(crypto, &latest, next_key)? {
-            return refused_proof(Rule::NextOwnerKey, here!());
+        if proof.proof.group != latest || !super::epoch::is_recovery_key(crypto, &latest, next_key)? {
+            return refused_proof(Rule::RecoveryKey, here!());
         }
         if verify_signed(crypto, Signer::Owner, next_key, &latest, to_be_signed, signature).is_err() {
             return refused_proof(Rule::Signature, here!());

@@ -329,9 +329,9 @@ pub enum Rule {
     ShortCode,
     /// A proof of absence in a `HostLine` or a group state update packet does not verify (format 6.8, 7.4, 9.7).
     AbsenceProof,
-    /// The next owner key that an owner key update or a group closure reveals, or that the application gives, does
-    /// not have the next owner key hash of the Group (format 6.5, 6.6, 6.9, 11.1).
-    NextOwnerKey,
+    /// The recovery key that an owner key update or a group closure reveals, or that the application gives, does
+    /// not have the recovery key hash of the Group (format 6.5, 6.6, 6.9, 11.1).
+    RecoveryKey,
     /// A group state names another host than the group state of the same epoch that the device holds (format 6.1,
     /// 7.4, 9.7).
     OtherHostInEpoch,
@@ -376,7 +376,7 @@ impl Rule {
         Self::KeyRevoked,
         Self::ShortCode,
         Self::AbsenceProof,
-        Self::NextOwnerKey,
+        Self::RecoveryKey,
         Self::OtherHostInEpoch,
         Self::Capacity,
     ];
@@ -417,7 +417,7 @@ impl Rule {
             Self::KeyRevoked => 31,
             Self::ShortCode => 32,
             Self::AbsenceProof => 33,
-            Self::NextOwnerKey => 34,
+            Self::RecoveryKey => 34,
             Self::OtherHostInEpoch => 35,
             Self::Capacity => 30,
         }
@@ -465,7 +465,7 @@ impl Rule {
             Self::KeyRevoked => "CPB_CHECK_KEY_REVOKED",
             Self::ShortCode => "CPB_CHECK_SHORT_CODE",
             Self::AbsenceProof => "CPB_CHECK_ABSENCE_PROOF",
-            Self::NextOwnerKey => "CPB_CHECK_NEXT_OWNER_KEY",
+            Self::RecoveryKey => "CPB_CHECK_RECOVERY_KEY",
             Self::OtherHostInEpoch => "CPB_CHECK_OTHER_HOST_IN_EPOCH",
             Self::Capacity => "CPB_CHECK_CAPACITY",
         }
@@ -566,11 +566,11 @@ pub enum RecordKind {
     HostedGroup,
     /// Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5).
     AdmissionRequest,
-    /// Host, and a device that took a group copy: the next owner key proof of the Group it holds, which it puts into
+    /// Host, and a device that took a group copy: the recovery key proof of the Group it holds, which it puts into
     /// each group copy (format 6.9, 11.5).
-    NextOwnerKeyProof,
+    RecoveryKeyProof,
     /// Host, and a device that took a group copy: what the group owner approved and the device has not yet taken, a
-    /// group state with its number, or an owner key update with its next owner key proof. Written before the group
+    /// group state with its number, or an owner key update with its recovery key proof. Written before the group
     /// copy (format 11.3, 11.4).
     ApprovedChange,
     /// Host, and a device that took a group copy: the group copy with the last approved group state or owner key
@@ -603,7 +603,7 @@ impl RecordKind {
         Self::OldestKeptEpoch,
         Self::HostedGroup,
         Self::AdmissionRequest,
-        Self::NextOwnerKeyProof,
+        Self::RecoveryKeyProof,
         Self::ApprovedChange,
         Self::GroupCopy,
     ];
@@ -632,7 +632,7 @@ impl RecordKind {
             Self::OldestKeptEpoch => 17,
             Self::HostedGroup => 18,
             Self::AdmissionRequest => 19,
-            Self::NextOwnerKeyProof => 31,
+            Self::RecoveryKeyProof => 31,
             Self::ApprovedChange => 32,
             Self::GroupCopy => 33,
         }
@@ -668,7 +668,7 @@ impl RecordKind {
             Self::OldestKeptEpoch => "CPB_RECORD_OLDEST_KEPT_EPOCH",
             Self::HostedGroup => "CPB_RECORD_HOSTED_GROUP",
             Self::AdmissionRequest => "CPB_RECORD_ADMISSION_REQUEST",
-            Self::NextOwnerKeyProof => "CPB_RECORD_NEXT_OWNER_KEY_PROOF",
+            Self::RecoveryKeyProof => "CPB_RECORD_RECOVERY_KEY_PROOF",
             Self::ApprovedChange => "CPB_RECORD_APPROVED_CHANGE",
             Self::GroupCopy => "CPB_RECORD_GROUP_COPY",
         }

@@ -61,7 +61,7 @@ use crate::status::Status;
 use crate::tree::{leaf_hash, proves_inclusion, written_leaf_hash};
 
 use super::config::Config;
-use super::epoch::is_next_owner_key;
+use super::epoch::is_recovery_key;
 use super::failure::{Failure, SECTION_RECORDS, here};
 use super::log::MAX_HASH_LENGTH;
 use super::names::{RecordKind, Rule};
@@ -309,8 +309,8 @@ pub(super) fn check_follows_state(
     if of_state.epoch >= group.epoch {
         return Err(refused_set(Rule::Epoch, here!()));
     }
-    if of_state.epoch.checked_add(1) == Some(group.epoch) && !is_next_owner_key(crypto, of_state, group.owner_key)? {
-        return Err(refused_set(Rule::NextOwnerKey, here!()));
+    if of_state.epoch.checked_add(1) == Some(group.epoch) && !is_recovery_key(crypto, of_state, group.owner_key)? {
+        return Err(refused_set(Rule::RecoveryKey, here!()));
     }
     Ok(())
 }
@@ -327,8 +327,8 @@ pub(super) fn check_one_group(
     if of_state.epoch <= group.epoch {
         return check_follows_state(crypto, of_state, group);
     }
-    if group.epoch.checked_add(1) == Some(of_state.epoch) && !is_next_owner_key(crypto, group, of_state.owner_key)? {
-        return Err(refused_set(Rule::NextOwnerKey, here!()));
+    if group.epoch.checked_add(1) == Some(of_state.epoch) && !is_recovery_key(crypto, group, of_state.owner_key)? {
+        return Err(refused_set(Rule::RecoveryKey, here!()));
     }
     Ok(())
 }

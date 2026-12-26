@@ -468,7 +468,7 @@ fn a_group_state_whose_signature_does_not_verify_is_refused() {
 /// The Group and the group state of `group`, with the Group of another group of the same epoch.
 fn records_of_two_groups(group: &TestGroup) -> [(RecordKind, Vec<u8>); 2] {
     let mut other = group.clone();
-    *other.next_owner_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
+    *other.recovery_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
     [(RecordKind::Group, other.group_record()), (RecordKind::GroupState, group.group_state_record())]
 }
 
@@ -498,7 +498,7 @@ fn a_group_state_that_a_bootstrapping_left_of_another_group_does_not_keep_the_de
     let group = group_of(&public);
     let [_, (_, left)] = records_of_two_groups(&group);
     let mut own = group;
-    *own.next_owner_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
+    *own.recovery_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
     own.sign();
     load_all(&mut core, &own.member_records(OWN_INDEX));
     load_at(&mut core, RecordKind::GroupState, SECOND_INDEX, &left, LOAD_PART).unwrap();

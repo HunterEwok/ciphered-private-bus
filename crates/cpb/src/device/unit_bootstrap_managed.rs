@@ -725,7 +725,7 @@ fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     let last = reached.last().unwrap().clone();
     assert!(reached.iter().all(|held| [&before, &last].contains(&held)), "{reached:?}");
     assert_eq!(last.0, Role::NewDevice);
-    assert!(last.3.contains(&(RecordKind::NextOwnerKeyProof, 0)));
+    assert!(last.3.contains(&(RecordKind::RecoveryKeyProof, 0)));
     // With the copy, the owner key update.
     give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
     storages[NEW].store_all(&mut nodes[NEW]);
@@ -879,7 +879,7 @@ fn a_device_that_becomes_a_host_deletes_the_records_of_its_short_code() {
         // What makes it a host is written first.
         let (first, last) = written.split_at(written.len().checked_sub(CODE_RECORDS.len()).unwrap());
         assert_eq!(last, deletions_of_a_code());
-        assert!(first.iter().any(|(kind, _, _)| *kind == RecordKind::NextOwnerKeyProof), "{first:?}");
+        assert!(first.iter().any(|(kind, _, _)| *kind == RecordKind::RecoveryKeyProof), "{first:?}");
         assert!(new.core.areas.own_short_code.iter().all(|byte| *byte == 0));
         // Records left by a loss of power are deleted after the next start.
         for (kind, bytes) in code {
@@ -935,7 +935,7 @@ fn a_device_bootstrapped_first_creates_no_group() {
     assert!(nodes[NEW].core.is_bootstrapped());
     // Its creation is dropped: nothing waits for the signature.
     assert!(keys.answer(&mut nodes[NEW].core).is_empty());
-    assert!(!storages[NEW].has(RecordKind::NextOwnerKeyProof));
+    assert!(!storages[NEW].has(RecordKind::RecoveryKeyProof));
     assert_eq!(nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)), Err(Status::WrongState));
 }
 

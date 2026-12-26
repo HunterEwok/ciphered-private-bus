@@ -4,7 +4,7 @@
 //! Group state messages (format 6): the group state, display names, the full group state, the
 //! owner key update, the group closure and the group state certificate.
 
-use super::common::{Group, GroupStateLine, NextOwnerKey, SaltedName};
+use super::common::{Group, GroupStateLine, RecoveryKey, SaltedName};
 use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{
     Extent, SignatureField, check_suite_for, read_frame, read_suite, read_tail, write_message, write_suite,
@@ -360,10 +360,10 @@ fn write_counted(
 }
 
 const OWNER_KEY_UPDATE: Place = Place::new("OwnerKeyUpdate", "header", "6.5");
-const OWNER_KEY_UPDATE_NEXT: Place = Place::new("OwnerKeyUpdate", "next_owner_key_hash", "6.5");
+const OWNER_KEY_UPDATE_NEXT: Place = Place::new("OwnerKeyUpdate", "recovery_key_hash", "6.5");
 const OWNER_KEY_UPDATE_SIGNATURE: Place = Place::new("OwnerKeyUpdate", "owner_signature", "6.5");
 
-/// `OwnerKeyUpdate` (format 6.5): the next owner key reveals itself, names the hash of the
+/// `OwnerKeyUpdate` (format 6.5): the recovery key reveals itself, names the hash of the
 /// owner key after it and signs the move to the next epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnerKeyUpdate<'a> {
@@ -373,10 +373,10 @@ pub struct OwnerKeyUpdate<'a> {
     pub(crate) cipher_suite: CipherSuite,
     /// `group`: the Group of epoch w.
     pub(crate) group: Group<'a>,
-    /// `new_owner_key`, named by `group.next_owner_key_hash`.
-    pub(crate) new_owner_key: NextOwnerKey<'a>,
-    /// `next_owner_key_hash`: names the owner key of epoch w + 2.
-    pub(crate) next_owner_key_hash: &'a [u8],
+    /// `new_owner_key`, named by `group.recovery_key_hash`.
+    pub(crate) new_owner_key: RecoveryKey<'a>,
+    /// `recovery_key_hash`: names the owner key of epoch w + 2.
+    pub(crate) recovery_key_hash: &'a [u8],
     /// Fields of a later minor version.
     pub(crate) tail: &'a [u8],
     /// `owner_signature`, made with `new_owner_key`.
@@ -403,7 +403,7 @@ impl OwnerKeyUpdate<'_> {
                 write_suite(sink, suite)?;
                 self.group.write(suite, sink)?;
                 self.new_owner_key.write(suite, sink)?;
-                put_fixed(sink, self.next_owner_key_hash, lengths.hash, OWNER_KEY_UPDATE_NEXT)
+                put_fixed(sink, self.recovery_key_hash, lengths.hash, OWNER_KEY_UPDATE_NEXT)
             },
         )
     }
@@ -419,8 +419,8 @@ impl<'a> Element<'a> for OwnerKeyUpdate<'a> {
             minor_version: frame.minor_version,
             cipher_suite: read_suite(&mut fields, suite)?,
             group: Group::read(&mut fields, suite)?,
-            new_owner_key: NextOwnerKey::read(&mut fields, suite)?,
-            next_owner_key_hash: fields.bytes(lengths.hash, OWNER_KEY_UPDATE_NEXT)?,
+            new_owner_key: RecoveryKey::read(&mut fields, suite)?,
+            recovery_key_hash: fields.bytes(lengths.hash, OWNER_KEY_UPDATE_NEXT)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
             owner_signature: frame.signature,
         })
@@ -436,7 +436,7 @@ const GROUP_CLOSURE: Place = Place::new("GroupClosure", "header", "6.6");
 const GROUP_CLOSURE_SIGNATURE: Place = Place::new("GroupClosure", "owner_signature", "6.6");
 
 /// `GroupClosure` (format 6.6): the group state with number 2^32 - 1 of its epoch, signed with
-/// the next owner key it reveals.
+/// the recovery key it reveals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupClosure<'a> {
     /// `minor_version` of the message.
@@ -445,8 +445,8 @@ pub struct GroupClosure<'a> {
     pub(crate) cipher_suite: CipherSuite,
     /// `group`: the last epoch.
     pub(crate) group: Group<'a>,
-    /// `closing_key`, named by `group.next_owner_key_hash`.
-    pub(crate) closing_key: NextOwnerKey<'a>,
+    /// `closing_key`, named by `group.recovery_key_hash`.
+    pub(crate) closing_key: RecoveryKey<'a>,
     /// Fields of a later minor version.
     pub(crate) tail: &'a [u8],
     /// `owner_signature`, made with `closing_key`.
@@ -486,7 +486,7 @@ impl<'a> Element<'a> for GroupClosure<'a> {
             minor_version: frame.minor_version,
             cipher_suite: read_suite(&mut fields, suite)?,
             group: Group::read(&mut fields, suite)?,
-            closing_key: NextOwnerKey::read(&mut fields, suite)?,
+            closing_key: RecoveryKey::read(&mut fields, suite)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
             owner_signature: frame.signature,
         })

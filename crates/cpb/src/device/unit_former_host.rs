@@ -497,10 +497,10 @@ fn a_host_that_has_told_no_one_tells_the_group_beside_what_is_left_of_a_set_that
     let mut groups = epochs(&nodes, 1);
     let later = with_new_host(groups.pop().unwrap());
     let hosted = groups.pop().unwrap();
-    // It went on from a host without a group state: it has the proof of the next owner key, and its group
+    // It went on from a host without a group state: it has the proof of the recovery key, and its group
     // state certificate was not written before the group state of the other host came.
     let mut initial = records_of_host(&hosted);
-    initial.insert((RecordKind::NextOwnerKeyProof.value(), ONLY_INDEX), hosted.next_owner_key_proof_record());
+    initial.insert((RecordKind::RecoveryKeyProof.value(), ONLY_INDEX), hosted.recovery_key_proof_record());
     for written in every_part_of(GENERATION.len()).into_iter().filter(|written| written.contains(&false)) {
         let mut stores = left_of_a_later_state(&initial, [&hosted, &later], &written, WriteLost::PowerLost);
         let mut memories = [(); 2].map(|()| Memory::new(&former_config(), RANDOMNESS_BYTE));
@@ -825,7 +825,7 @@ pub(super) fn records_of_a_removed_host(links: usize) -> Stored {
     removed.truncate(length);
     let mut records = hosted.host_records();
     records.push(certificate_record(&nodes[HOST], hosted));
-    records.push((RecordKind::NextOwnerKeyProof, hosted.next_owner_key_proof_record()));
+    records.push((RecordKind::RecoveryKeyProof, hosted.recovery_key_proof_record()));
     records.push((RecordKind::HostedGroup, groups[0].hosted_group_record()));
     records.push((RecordKind::Removed, removed));
     let mut stored: Stored = records
@@ -844,7 +844,7 @@ fn of_a_host(stored: &Stored) -> usize {
         RecordKind::GroupStateCertificate,
         RecordKind::FullGroupState,
         RecordKind::HostedGroup,
-        RecordKind::NextOwnerKeyProof,
+        RecordKind::RecoveryKeyProof,
     ]
     .map(RecordKind::value);
     stored.keys().filter(|(kind, _)| kinds.contains(kind)).count()

@@ -350,7 +350,7 @@ fn a_host_that_another_device_moves_on_drops_all_it_had_begun_and_has_none_of_it
         storage.store_all(node);
         let state = node.core.state();
         assert_eq!((state.role, state.epoch), (Role::Member, NEXT_EPOCH));
-        for kind in [RecordKind::ApprovedChange, RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof] {
+        for kind in [RecordKind::ApprovedChange, RecordKind::FullGroupState, RecordKind::RecoveryKeyProof] {
             assert!(!storage.has(kind), "{kind:?}");
         }
         assert!(node.core.poll_signature_request().unwrap().is_none());
@@ -366,7 +366,7 @@ fn a_host_that_another_device_moves_on_drops_all_it_had_begun_and_has_none_of_it
     assert_eq!(host.core.state().role, Role::HostWithoutGroupState);
     assert_eq!(host.core.draft_find_member(host.device().as_bytes()), Err(Status::WrongState), "no draft is left");
     host.core.sign_group_closure(keys.next(2)).unwrap();
-    assert_eq!(keys.answer(&mut host.core), [(MessageKind::GroupClosure, super::session::SIGNING_KEY_NEXT_OWNER)]);
+    assert_eq!(keys.answer(&mut host.core), [(MessageKind::GroupClosure, super::session::SIGNING_KEY_RECOVERY)]);
 }
 
 #[test]

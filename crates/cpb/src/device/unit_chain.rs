@@ -59,7 +59,7 @@ const SECOND_BOOT_COUNT: u32 = 2;
 /// The group on the group state [`EARLIER`] and in each of the `links` epochs after it, on the group
 /// state [`LATER`].
 pub(super) fn epochs(nodes: &[Node<'_>], links: usize) -> Vec<TestGroup> {
-    let mut groups = vec![numbered(group_of(nodes, HOST_LINE), EARLIER).naming_next_owner()];
+    let mut groups = vec![numbered(group_of(nodes, HOST_LINE), EARLIER).naming_recovery_key()];
     for _ in 0..links {
         let next = groups.last().unwrap().in_next_epoch(LATER);
         groups.push(next);
@@ -330,8 +330,8 @@ fn a_chain_is_taken_only_link_by_link_from_the_group_held() {
     *broken[1].last_mut().unwrap() ^= 1;
     assert_refused(&mut nodes, reached, &broken, Rule::Signature);
     let (first, last) = (&groups[0], &groups[LINKS]);
-    let other = first.owner_key_update_signed(&last.owner_public, &last.next_owner_key_hash, &last.owner_private);
-    assert_refused(&mut nodes, reached, &[other], Rule::NextOwnerKey);
+    let other = first.owner_key_update_signed(&last.owner_public, &last.recovery_key_hash, &last.owner_private);
+    assert_refused(&mut nodes, reached, &[other], Rule::RecoveryKey);
     // Links that pass before a group state that does not.
     let mut unsigned = reached.clone();
     *unsigned.state.last_mut().unwrap() ^= 1;
@@ -373,7 +373,7 @@ fn a_group_state_of_a_later_epoch_removes_a_device_it_does_not_name() {
         TestGroup {
             owner_private: last.owner_private,
             owner_public: last.owner_public,
-            next_owner_key_hash: last.next_owner_key_hash,
+            recovery_key_hash: last.recovery_key_hash,
             epoch: last.epoch,
             ..without
         },
@@ -441,7 +441,7 @@ fn a_restart_before_the_group_is_written_goes_on_from_the_group_state() {
         let core = &mut nodes[FIRST].core;
         assert_eq!((core.state().epoch, core.state().group_state_number), (REACHED_EPOCH, LATER));
         assert!(!core.group.unwrap().waits_for_state());
-        // It follows the next owner key update from there.
+        // It follows the owner key update that follows from there.
         confirm_with(core, Status::Ok);
         give(core, &anyone(), &reached.owner_key_update(&groups[LINKS + 1])).unwrap();
         let written = write_records(core);
@@ -456,10 +456,10 @@ fn a_group_state_of_the_next_epoch_under_a_key_not_named_is_refused_under_either
     let mut nodes = nodes_in(&mut memories, state_config());
     let groups = epochs(&nodes, LINKS);
     let mut before = groups[0].clone();
-    before.next_owner_key_hash.clone_from(&groups[1].next_owner_key_hash);
+    before.recovery_key_hash.clone_from(&groups[1].recovery_key_hash);
     for (node, index) in [(FIRST, ONLY_INDEX), (SECOND, NEXT_INDEX)] {
         let node = &mut nodes[node];
         assert_eq!(start_from_under(node, &groups[1], &before.group_record(), index), Err(Status::InvalidRecord));
-        assert_eq!(node.core.last_error().unwrap().rule, Rule::NextOwnerKey, "{index}");
+        assert_eq!(node.core.last_error().unwrap().rule, Rule::RecoveryKey, "{index}");
     }
 }

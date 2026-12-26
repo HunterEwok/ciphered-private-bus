@@ -60,10 +60,10 @@ const FIRST_TRANSFER: u32 = 1;
 /// The length of a cipher suite in a message.
 const SUITE_LENGTH: usize = 2;
 
-/// The group of `nodes` on the group state [`EARLIER`], which names the next owner key, and the
+/// The group of `nodes` on the group state [`EARLIER`], which names the recovery key, and the
 /// same group in the next epoch on the group state [`LATER`].
 fn two_epochs(nodes: &[Node<'_>]) -> (TestGroup, TestGroup) {
-    let earlier = numbered(group_of(nodes, HOST_LINE), EARLIER).naming_next_owner();
+    let earlier = numbered(group_of(nodes, HOST_LINE), EARLIER).naming_recovery_key();
     let next = earlier.in_next_epoch(LATER);
     (earlier, next)
 }
@@ -182,7 +182,7 @@ fn an_owner_key_update_is_taken_only_as_format_6_5_allows() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, earlier, next) = ready_nodes(&mut memories);
     let after = next.in_next_epoch(LATER);
-    let hash = &next.next_owner_key_hash;
+    let hash = &next.recovery_key_hash;
     let mut broken = earlier.owner_key_update(&next);
     *broken.last_mut().unwrap() ^= 1;
     let mut other_suite = earlier.owner_key_update(&next);
@@ -193,8 +193,8 @@ fn an_owner_key_update_is_taken_only_as_format_6_5_allows() {
         // A link that leaves another epoch than the one held.
         (next.owner_key_update(&after), Rule::Epoch),
         // The owner key of the epoch held, and one no Group names, reveal nothing (goal 10).
-        (earlier.owner_key_update_signed(&earlier.owner_public, hash, &earlier.owner_private), Rule::NextOwnerKey),
-        (earlier.owner_key_update_signed(&after.owner_public, hash, &after.owner_private), Rule::NextOwnerKey),
+        (earlier.owner_key_update_signed(&earlier.owner_public, hash, &earlier.owner_private), Rule::RecoveryKey),
+        (earlier.owner_key_update_signed(&after.owner_public, hash, &after.owner_private), Rule::RecoveryKey),
         // The key named, signed by the owner key of the epoch held.
         (earlier.owner_key_update_signed(&next.owner_public, hash, &earlier.owner_private), Rule::Signature),
         (broken, Rule::Signature),
@@ -212,12 +212,12 @@ fn an_owner_key_update_is_taken_only_as_format_6_5_allows() {
 fn no_link_leads_past_the_last_epoch() {
     let mut memories = memories(&test_config(), 1);
     let nodes = nodes_in(&mut memories, test_config());
-    let mut last = group_of(&nodes, FIRST_LINE).naming_next_owner();
+    let mut last = group_of(&nodes, FIRST_LINE).naming_recovery_key();
     let next = last.in_next_epoch(LATER);
     let crypto = suite_crypto(last.suite).unwrap();
     for (epoch, reached) in [(MAX_EPOCH - 1, Ok(MAX_EPOCH)), (MAX_EPOCH, Err(Rule::Epoch))] {
         last.epoch = epoch;
-        let update = last.owner_key_update_signed(&next.owner_public, &next.next_owner_key_hash, &next.owner_private);
+        let update = last.owner_key_update_signed(&next.owner_public, &next.recovery_key_hash, &next.owner_private);
         let Ok(AnyMessage::OwnerKeyUpdate(link)) = AnyMessage::decode(&update, last.suite) else {
             panic!("not an owner key update");
         };
@@ -407,13 +407,13 @@ fn a_group_that_does_not_follow_that_of_the_group_state_is_refused() {
             before.epoch = TEST_EPOCH - 1;
             before.group_record()
         },
-        Rule::NextOwnerKey,
+        Rule::RecoveryKey,
     );
     // Another Group of the epoch of the group state.
     refused(
         |earlier, next| {
             let mut other = earlier.clone();
-            other.next_owner_key_hash.clone_from(&next.next_owner_key_hash);
+            other.recovery_key_hash.clone_from(&next.recovery_key_hash);
             other.group_record()
         },
         Rule::Epoch,
@@ -425,7 +425,7 @@ fn a_group_that_does_not_follow_that_of_the_group_state_is_refused() {
             other.owner_public.clone_from(&earlier.owner_public);
             other.group_record()
         },
-        Rule::NextOwnerKey,
+        Rule::RecoveryKey,
     );
 }
 

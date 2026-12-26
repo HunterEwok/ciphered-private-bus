@@ -14,7 +14,7 @@
 //! could not be written, the approval is undone and the draft stays.
 
 use super::Core;
-use super::approved::{encode_next_owner_key_proof, proof_place};
+use super::approved::{encode_recovery_key_proof, proof_place};
 use super::failure::{Failure, here};
 use super::group::{NEXT_INDEX, encode_group_record, mark_record};
 use super::kept::{Origin, encode_kept_update, update_record};
@@ -53,8 +53,8 @@ pub(crate) enum ManagedRecord {
     /// `CPB_RECORD_FULL_GROUP_STATE` of the group state approved or of the group copy taken, lent from the
     /// area of what was approved.
     FullGroupState,
-    /// `CPB_RECORD_NEXT_OWNER_KEY_PROOF` of the Group that the change reaches.
-    NextOwnerKeyProof,
+    /// `CPB_RECORD_RECOVERY_KEY_PROOF` of the Group that the change reaches.
+    RecoveryKeyProof,
     /// `CPB_RECORD_OWNER_KEY_UPDATE` of the update approved, or of one of the group copy taken.
     KeptUpdate {
         /// The epoch it leaves.
@@ -85,7 +85,7 @@ impl ManagedRecord {
             Self::ApprovedChange => RecordKind::ApprovedChange,
             Self::GroupCopy => RecordKind::GroupCopy,
             Self::FullGroupState => RecordKind::FullGroupState,
-            Self::NextOwnerKeyProof => RecordKind::NextOwnerKeyProof,
+            Self::RecoveryKeyProof => RecordKind::RecoveryKeyProof,
             Self::KeptUpdate { .. } => RecordKind::OwnerKeyUpdate,
             Self::Group => RecordKind::Group,
             Self::Delete { kind, .. } => kind,
@@ -119,7 +119,7 @@ pub(super) enum Leftover {
     FullGroupState,
     /// The epoch of the oldest owner key update of a group copy.
     OldestEpoch,
-    /// The next owner key proof.
+    /// The recovery key proof.
     Proof,
     /// What the group owner approved.
     Approved,
@@ -249,7 +249,7 @@ impl Core<'_> {
     /// The record of `subject` that is written after `written` others before the core takes the change;
     /// `None` after the last one.
     fn taken_record(&self, subject: Subject, written: usize) -> Option<ManagedRecord> {
-        let group = [ManagedRecord::NextOwnerKeyProof, ManagedRecord::Group];
+        let group = [ManagedRecord::RecoveryKeyProof, ManagedRecord::Group];
         match subject {
             Subject::Creation => group.get(written).copied(),
             Subject::GroupState => (written == 0).then_some(ManagedRecord::FullGroupState),
@@ -294,7 +294,7 @@ impl Core<'_> {
                     return delete(RecordKind::OldestKeptEpoch, ONLY_INDEX);
                 }
                 Leftover::OldestEpoch => {}
-                Leftover::Proof => return delete(RecordKind::NextOwnerKeyProof, ONLY_INDEX),
+                Leftover::Proof => return delete(RecordKind::RecoveryKeyProof, ONLY_INDEX),
                 // After it a start of the device takes the core for what its other records say.
                 Leftover::Approved => {
                     return if in_any_order { delete(RecordKind::ApprovedChange, ONLY_INDEX) } else { None };
@@ -333,17 +333,17 @@ impl Core<'_> {
         let internal = |_: Failure| Status::Internal;
         let suite = self.managed_or_created_suite().map_err(internal)?;
         match (record, change.subject) {
-            (ManagedRecord::NextOwnerKeyProof, Subject::Creation) => {
-                copy_into(self.areas.next_owner_key_proof.get(..change.length).ok_or(Status::Internal)?, out)
+            (ManagedRecord::RecoveryKeyProof, Subject::Creation) => {
+                copy_into(self.areas.recovery_key_proof.get(..change.length).ok_or(Status::Internal)?, out)
             }
-            (ManagedRecord::NextOwnerKeyProof, Subject::Copy { proof_length, .. }) => {
+            (ManagedRecord::RecoveryKeyProof, Subject::Copy { proof_length, .. }) => {
                 let end = change.length.checked_add(proof_length).ok_or(Status::Internal)?;
                 copy_into(self.areas.approved.get(change.length..end).ok_or(Status::Internal)?, out)
             }
-            (ManagedRecord::NextOwnerKeyProof, _) => {
+            (ManagedRecord::RecoveryKeyProof, _) => {
                 let update = self.approved_update().map_err(internal)?;
                 let write = |sink: &mut dyn crate::codec::Sink| sink.put(update.proof_message, proof_place());
-                encode_next_owner_key_proof(suite, true, &write, out)
+                encode_recovery_key_proof(suite, true, &write, out)
             }
             (ManagedRecord::KeptUpdate { epoch }, Subject::Copy { .. }) => {
                 let record = update_record(self.areas.copy_updates, u32::from(epoch), &self.config);
@@ -396,7 +396,7 @@ impl Core<'_> {
             RecordKind::FullGroupState => leftovers.remove(Leftover::FullGroupState),
             // Without that record it is no leftover any more.
             RecordKind::OldestKeptEpoch => self.oldest_epoch_deleted(),
-            RecordKind::NextOwnerKeyProof => leftovers.remove(Leftover::Proof),
+            RecordKind::RecoveryKeyProof => leftovers.remove(Leftover::Proof),
             RecordKind::ApprovedChange => leftovers.remove(Leftover::Approved),
             _ => self.note_member_record(kind, index, false),
         }

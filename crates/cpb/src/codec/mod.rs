@@ -36,7 +36,7 @@ pub(crate) use bootstrap::{
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
 };
 pub(crate) use common::{
-    DisplayName, Group, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, NextOwnerKey, ProvenKey,
+    DisplayName, Group, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, RecoveryKey, ProvenKey,
     ProvenLine, SaltedName,
 };
 pub(crate) use derived::{
@@ -50,7 +50,7 @@ pub(crate) use error::{Check, DecodeError, EncodeProblem, Place};
 pub use frame::{AnyMessage, MESSAGE_HEADER_LENGTH};
 pub(crate) use frame::{is_later_minor_version, read_whole};
 pub(crate) use frame::{message_header_bytes, named_cipher_suite, read_message_header, split_signature};
-pub(crate) use group_copy::NextOwnerKeyProof;
+pub(crate) use group_copy::RecoveryKeyProof;
 pub(crate) use group_state::{
     FullGroupState, GroupClosure, GroupStateCertificate, NewLine, OwnerKeyUpdate, write_new_full_group_state,
 };

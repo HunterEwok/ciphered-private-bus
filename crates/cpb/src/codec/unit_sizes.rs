@@ -150,8 +150,8 @@ fn short_code_messages_have_the_sizes_of_13_4() {
 
 #[test]
 fn the_group_copy_and_its_proof_have_the_sizes_of_13_4() {
-    check("NextOwnerKeyProof", all([172, 16_315, 7262, 7278, 299, 172]), |s| {
-        Some(size(s.suite, &s.next_owner_key_proof()))
+    check("RecoveryKeyProof", all([172, 16_315, 7262, 7278, 299, 172]), |s| {
+        Some(size(s.suite, &s.recovery_key_proof()))
     });
     for updates in 0..=TRIED_UPDATES {
         check("GroupCopy", all([185, 16_328, 7275, 7291, 312, 185]), |s| {

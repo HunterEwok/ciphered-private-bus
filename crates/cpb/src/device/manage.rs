@@ -22,10 +22,10 @@
 //! again at the next `cpb_core_handle_timeout` or after a restart.
 
 use super::approved::{
-    ApprovedChange, ApprovedUpdate, decode_approved_change, decode_next_owner_key_proof, encode_next_owner_key_proof,
+    ApprovedChange, ApprovedUpdate, decode_approved_change, decode_recovery_key_proof, encode_recovery_key_proof,
 };
 use super::drafts::Draft;
-use super::epoch::next_owner_key_hash;
+use super::epoch::recovery_key_hash;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_NUMBERS, SECTION_SIGNATURES, here};
 use super::group::{encode_group_record, with_header};
 use super::host::hosted_members;
@@ -33,13 +33,13 @@ use super::kept::Epochs;
 use super::log::LogRecord;
 use super::manage_records::{Leftover, Leftovers, ManagedRecord, MemberRecords};
 use super::names::{LogLevel, RecordKind, Rule};
-use super::session::{SIGNING_KEY_NEXT_OWNER, SIGNING_KEY_OWNER, held_group, write_signature_content};
+use super::session::{SIGNING_KEY_RECOVERY, SIGNING_KEY_OWNER, held_group, write_signature_content};
 use super::store::{StoreContent, StoreQueue};
 use super::take_copy::IncomingCopy;
 use super::{Core, Phase};
 use crate::codec::{
-    CipherSuite, Element, FIRST_EPOCH, Group, GroupClosure, MESSAGE_HEADER_LENGTH, MessageKind, NextOwnerKey,
-    NextOwnerKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, SliceWriter, split_signature,
+    CipherSuite, Element, FIRST_EPOCH, Group, GroupClosure, MESSAGE_HEADER_LENGTH, MessageKind, RecoveryKey,
+    RecoveryKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, SliceWriter, split_signature,
 };
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
 use crate::limits::next_epoch;
@@ -59,9 +59,9 @@ const SECTION_CLOSURE: &core::ffi::CStr = c"format 6.6";
 /// The purpose of the signature of a group state, as the interface gives it.
 const PURPOSE_GROUP_STATE: &core::ffi::CStr = c"approve a group state";
 /// The purpose of the signature of an owner key update.
-const PURPOSE_OWNER_KEY_UPDATE: &core::ffi::CStr = c"move the group to the next owner key";
-/// The purpose of the signature of a next owner key proof.
-const PURPOSE_NEXT_OWNER_KEY_PROOF: &core::ffi::CStr = c"prove that the next owner key is held";
+const PURPOSE_OWNER_KEY_UPDATE: &core::ffi::CStr = c"move the group to the recovery key";
+/// The purpose of the signature of a recovery key proof.
+const PURPOSE_RECOVERY_KEY_PROOF: &core::ffi::CStr = c"prove that the recovery key is held";
 /// The purpose of the signature of a group closure.
 const PURPOSE_GROUP_CLOSURE: &core::ffi::CStr = c"close the group";
 
@@ -83,7 +83,7 @@ pub(super) enum Subject {
         updates: Epochs,
         /// Whether the core moves to the latest Group of the copy, or holds it already.
         moves: bool,
-        /// Bytes of the record of the next owner key proof of the copy, after that of its full group state in
+        /// Bytes of the record of the recovery key proof of the copy, after that of its full group state in
         /// the area of what was approved.
         proof_length: usize,
     },
@@ -157,7 +157,7 @@ struct ClosureMade {
     signature: OwnerSignature,
 }
 
-/// The next owner key proof of the Group held.
+/// The recovery key proof of the Group held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ProofHeld {
     /// Bytes of its record in its area.
@@ -189,7 +189,7 @@ enum Wanted {
 pub(super) struct Management {
     /// The device is a host without a group state.
     pub(super) without_state: Option<WithoutState>,
-    /// The next owner key proof of the Group held: of a host, of a host without a group state, or of
+    /// The recovery key proof of the Group held: of a host, of a host without a group state, or of
     /// the group copy that a group member holds.
     pub(super) proof: Option<ProofHeld>,
     /// The draft of the next group state.
@@ -295,13 +295,13 @@ pub(super) fn longest_owner_signature_content(suite: CipherSuite, members: u16) 
     let longest = super::group::group_state_length(suite)
         .max(super::kept::longest_kept_update(suite))
         .max(super::ending::longest_group_closure(suite))
-        .max(super::approved::next_owner_key_proof_length(suite));
+        .max(super::approved::recovery_key_proof_length(suite));
     super::session::signature_content_length(suite, longest)
 }
 
-/// Bytes of the area of the public next owner key that signs a proof; 0 for a device that never hosts.
+/// Bytes of the area of the public recovery key that signs a proof; 0 for a device that never hosts.
 #[must_use]
-pub(super) fn next_owner_key_length(suite: CipherSuite, members: u16) -> usize {
+pub(super) fn recovery_key_length(suite: CipherSuite, members: u16) -> usize {
     if members == 0 { 0 } else { suite.lengths().owner_key }
 }
 
@@ -321,7 +321,7 @@ pub(super) fn owner_scratch_length(suite: CipherSuite, members: u16) -> usize {
     super::host::hosted_keys_length(suite, members)
         .max(suite.lengths().owner_signature)
         .max(super::kept::longest_kept_update(suite))
-        .max(super::approved::next_owner_key_proof_length(suite))
+        .max(super::approved::recovery_key_proof_length(suite))
 }
 
 /// A defect of the core.
@@ -365,7 +365,7 @@ impl Core<'_> {
         Err(Failure::new(Status::NotHost, section, here!()))
     }
 
-    /// Whether a group member holds a group copy: its next owner key proof is the last of its records.
+    /// Whether a group member holds a group copy: its recovery key proof is the last of its records.
     pub(super) const fn holds_copy(&self) -> bool {
         self.management.proof.is_some()
     }
@@ -392,31 +392,31 @@ impl Core<'_> {
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a suite other than that of the device key or a key that is not
     /// Nko bytes; `CPB_STATUS_CAPACITY` on a device whose configuration hosts no group.
-    pub fn create_group(&mut self, cipher_suite: u32, owner_key: &[u8], next_owner_key: &[u8]) -> Result<(), Status> {
-        let result = self.begin_creation(cipher_suite, owner_key, next_owner_key);
+    pub fn create_group(&mut self, cipher_suite: u32, owner_key: &[u8], recovery_key: &[u8]) -> Result<(), Status> {
+        let result = self.begin_creation(cipher_suite, owner_key, recovery_key);
         self.finish_management(result)
     }
 
-    fn begin_creation(&mut self, cipher_suite: u32, owner_key: &[u8], next_owner_key: &[u8]) -> Result<(), Failure> {
+    fn begin_creation(&mut self, cipher_suite: u32, owner_key: &[u8], recovery_key: &[u8]) -> Result<(), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_CREATION, location);
         self.check_going(SECTION_CREATION)?;
         self.check_outside_group(SECTION_CREATION)?;
         let key = self.device_key.ok_or_else(|| refuse(Status::WrongState, here!()))?;
         let suite = self.configured_suite(cipher_suite)?;
         let lengths = suite.lengths();
-        if suite != key.suite || owner_key.len() != lengths.owner_key || next_owner_key.len() != lengths.owner_key {
+        if suite != key.suite || owner_key.len() != lengths.owner_key || recovery_key.len() != lengths.owner_key {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         if hosted_members(self.config.limits()) == 0 {
             return Err(Failure::new(Status::Capacity, SECTION_LIMITS, here!()));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
-        let hash = next_owner_key_hash(crypto, next_owner_key)?;
-        let next_owner_key_hash = hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?;
-        let group = Group { owner_key, epoch: FIRST_EPOCH, next_owner_key_hash };
+        let hash = recovery_key_hash(crypto, recovery_key)?;
+        let recovery_key_hash = hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?;
+        let group = Group { owner_key, epoch: FIRST_EPOCH, recovery_key_hash };
         self.management.incoming = None;
         let areas = &mut self.areas;
-        let proof = NextOwnerKeyProof {
+        let proof = RecoveryKeyProof {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
             group,
@@ -424,13 +424,13 @@ impl Core<'_> {
             owner_signature: areas.owner_scratch.get(..lengths.owner_signature).ok_or_else(|| internal(here!()))?,
         };
         let write = |sink: &mut dyn crate::codec::Sink| proof.write(suite, sink);
-        let length = encode_next_owner_key_proof(suite, true, &write, areas.next_owner_key_proof)
+        let length = encode_recovery_key_proof(suite, true, &write, areas.recovery_key_proof)
             .map_err(|_| internal(here!()))?;
         areas
-            .next_owner_key
-            .get_mut(..next_owner_key.len())
+            .recovery_key
+            .get_mut(..recovery_key.len())
             .ok_or_else(|| internal(here!()))?
-            .copy_from_slice(next_owner_key);
+            .copy_from_slice(recovery_key);
         self.management.change = Some(Change::signing(Subject::Creation, length, 1));
         self.step(SECTION_CREATION, here!());
         Ok(())
@@ -453,7 +453,7 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_WRONG_STATE` without a draft that has a line of this device, a session lifetime and
     /// the display name of the group, while something approved is not taken yet, and on a host that lacks
-    /// the next owner key proof of its Group, without which there is no group copy, or whose group is
+    /// the recovery key proof of its Group, without which there is no group copy, or whose group is
     /// closed; `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
     /// [`Self::draft_begin`]; `CPB_STATUS_NEEDS_ENTROPY` without a random seed for the salts of new names;
     /// `CPB_STATUS_NUMBER_EXHAUSTED` once the epoch has no group state number left.
@@ -477,13 +477,13 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// The group owner moves the group to the next owner key, `next`, and names `new_next` as the one
+    /// The group owner moves the group to the recovery key, `next`, and names `new_next` as the one
     /// after it (`cpb_core_update_owner_key`; format 6.5, 11.4). A host that takes the update closes the
     /// bootstrapping codes it issued (format 8.1).
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_INVALID_ARGUMENT` for a key that is not Nko bytes, and with `CPB_CHECK_NEXT_OWNER_KEY`
+    /// `CPB_STATUS_INVALID_ARGUMENT` for a key that is not Nko bytes, and with `CPB_CHECK_RECOVERY_KEY`
     /// for one that the Group does not name; `CPB_STATUS_WRONG_STATE` on a device that created the group
     /// before its first group state, while something approved is not taken yet, and after the group closure;
     /// `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
@@ -513,8 +513,8 @@ impl Core<'_> {
         if !self.can_lead_from_full_state()? {
             return Err(Failure::new(Status::Capacity, SECTION_LIMITS, here!()));
         }
-        let hash = next_owner_key_hash(crypto, new_next)?;
-        let next_owner_key_hash = hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?;
+        let hash = recovery_key_hash(crypto, new_next)?;
+        let recovery_key_hash = hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?;
         self.management.incoming = None;
         let areas = &mut self.areas;
         let group = held_group(areas.group, self.group_records.group, &self.config)?;
@@ -523,15 +523,15 @@ impl Core<'_> {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
             group,
-            new_owner_key: NextOwnerKey { cipher_suite: suite, owner_key: next },
-            next_owner_key_hash,
+            new_owner_key: RecoveryKey { cipher_suite: suite, owner_key: next },
+            recovery_key_hash,
             tail: &[],
             owner_signature,
         };
-        let proof = NextOwnerKeyProof {
+        let proof = RecoveryKeyProof {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
-            group: Group { owner_key: next, epoch: reached, next_owner_key_hash },
+            group: Group { owner_key: next, epoch: reached, recovery_key_hash },
             tail: &[],
             owner_signature,
         };
@@ -541,7 +541,7 @@ impl Core<'_> {
         };
         let length = encode_group_record(RecordKind::ApprovedChange, suite, &write, areas.approved)
             .map_err(|_| internal(here!()))?;
-        areas.next_owner_key.get_mut(..new_next.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(new_next);
+        areas.recovery_key.get_mut(..new_next.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(new_next);
         self.management.change = Some(Change::signing(Subject::OwnerKeyUpdate, length, CHANGE_SIGNATURES));
         self.step(SECTION_OWNER_KEY_UPDATE, here!());
         Ok(())
@@ -573,7 +573,7 @@ impl Core<'_> {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
             group,
-            closing_key: NextOwnerKey { cipher_suite: suite, owner_key: next },
+            closing_key: RecoveryKey { cipher_suite: suite, owner_key: next },
             tail: &[],
             owner_signature: owner_signature.ok_or_else(|| internal(here!()))?,
         };
@@ -585,7 +585,7 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Checks that `next` is the next owner key the Group held names; the provider of `suite`.
+    /// Checks that `next` is the recovery key the Group held names; the provider of `suite`.
     fn check_named_key(
         &self,
         suite: CipherSuite,
@@ -597,8 +597,8 @@ impl Core<'_> {
             return Err(invalid(here!()));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
-        if !super::epoch::is_next_owner_key(crypto, &self.managed_group()?, next)? {
-            return Err(invalid(here!()).with_rule(Rule::NextOwnerKey));
+        if !super::epoch::is_recovery_key(crypto, &self.managed_group()?, next)? {
+            return Err(invalid(here!()).with_rule(Rule::RecoveryKey));
         }
         Ok(crypto)
     }
@@ -670,8 +670,8 @@ impl Core<'_> {
         };
         let change = self.management.change.ok_or_else(|| internal(here!()))?;
         if change.subject == Subject::Creation {
-            let record = areas.next_owner_key_proof.get(..change.length).ok_or_else(|| internal(here!()))?;
-            let kept = decode_next_owner_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
+            let record = areas.recovery_key_proof.get(..change.length).ok_or_else(|| internal(here!()))?;
+            let kept = decode_recovery_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
             return self.unsigned_proof(kept.message, change.length, kept.proof.group);
         }
         match self.approved_change()? {
@@ -697,17 +697,17 @@ impl Core<'_> {
         }
     }
 
-    /// The next owner key proof `message` of `group`, which ends at `end` in its area, as a message that waits
+    /// The recovery key proof `message` of `group`, which ends at `end` in its area, as a message that waits
     /// for its signature.
     fn unsigned_proof<'a>(&'a self, message: &'a [u8], end: usize, group: Group<'a>) -> Result<Unsigned<'a>, Failure> {
-        let key = self.areas.next_owner_key.get(..group.owner_key.len()).ok_or_else(|| internal(here!()))?;
+        let key = self.areas.recovery_key.get(..group.owner_key.len()).ok_or_else(|| internal(here!()))?;
         Ok(Unsigned {
             message,
             end,
             group,
             key,
-            kind: MessageKind::NextOwnerKeyProof,
-            purpose: PURPOSE_NEXT_OWNER_KEY_PROOF,
+            kind: MessageKind::RecoveryKeyProof,
+            purpose: PURPOSE_RECOVERY_KEY_PROOF,
         })
     }
 
@@ -751,8 +751,8 @@ impl Core<'_> {
         self.managed_suite().or(self.device_key.map(|key| key.suite)).ok_or_else(|| internal(here!()))
     }
 
-    /// Opens the next owner signature request, or gives the one that is open again.
-    pub(super) fn next_owner_request(&mut self) -> Result<Option<OwnerRequest>, Failure> {
+    /// Opens the owner signature request that is due, or gives the one that is open again.
+    pub(super) fn owner_request_in_turn(&mut self) -> Result<Option<OwnerRequest>, Failure> {
         let requested = |stands: OwnerSignature| matches!(stands, OwnerSignature::Requested(_));
         if self.wanted_signatures().any(|(_, stands)| requested(stands)) {
             return Ok(None);
@@ -778,7 +778,7 @@ impl Core<'_> {
     pub(super) fn owner_request_key(&self, request_id: u32) -> Option<(u32, &[u8], CipherSuite)> {
         let unsigned = self.unsigned_message(self.requested_signature(request_id)?).ok()?;
         let signing_key =
-            if unsigned.kind == MessageKind::GroupState { SIGNING_KEY_OWNER } else { SIGNING_KEY_NEXT_OWNER };
+            if unsigned.kind == MessageKind::GroupState { SIGNING_KEY_OWNER } else { SIGNING_KEY_RECOVERY };
         Some((signing_key, unsigned.key, self.managed_or_created_suite().ok()?))
     }
 
@@ -804,7 +804,7 @@ impl Core<'_> {
         let creates = self.management.change.is_some_and(|change| change.subject == Subject::Creation);
         let area = match wanted {
             Wanted::OfClosure => &mut *self.areas.owner_closure,
-            Wanted::OfChange(_) if creates => &mut *self.areas.next_owner_key_proof,
+            Wanted::OfChange(_) if creates => &mut *self.areas.recovery_key_proof,
             Wanted::OfChange(_) => &mut *self.areas.approved,
         };
         end.checked_sub(length)
@@ -853,7 +853,7 @@ impl Core<'_> {
         Ok(Some(closure.length))
     }
 
-    /// Writes the next owner key update taken on this device that has not gone to all devices into the area
+    /// Writes the owner key update that follows taken on this device that has not gone to all devices into the area
     /// of messages lent; its length (format 6.5).
     pub(super) fn write_made_update(&mut self) -> Result<Option<usize>, Failure> {
         let Some(epoch) = self.management.update_to_send.take() else { return Ok(None) };
@@ -913,7 +913,7 @@ impl Core<'_> {
     /// further; a record of what was approved is lent to its end.
     pub(super) fn drop_change(&mut self) {
         self.management.change = None;
-        self.areas.next_owner_key.zeroize();
+        self.areas.recovery_key.zeroize();
         StoreQueue::unqueue(self.store_table, StoreContent::is_managed);
         self.store.abandon(self.store_table, |content| *content == StoreContent::Managed(ManagedRecord::GroupCopy));
     }

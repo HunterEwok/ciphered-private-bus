@@ -412,7 +412,7 @@ pub(super) fn pair_on_disks(memories: &mut [Memory], number: u32) -> (Vec<Node<'
         .enumerate()
         .map(|(position, (memory, disk))| device_on(memory, position, disk))
         .collect();
-    let group = TestGroup::new(first_suite(), &[nodes[HOST].public.clone()], HOST_LINE).naming_next_owner();
+    let group = TestGroup::new(first_suite(), &[nodes[HOST].public.clone()], HOST_LINE).naming_recovery_key();
     let group = numbered(group, number);
     disks[HOST].put(group.host_records(), &bootstrap_config());
     for (kind, bytes) in group.host_records() {
@@ -451,7 +451,7 @@ pub(super) fn bootstrap_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) {
 /// The group of the host of `nodes` and the new device in the group state `number`, which names both.
 pub(super) fn naming_new_device(nodes: &[Node<'_>], number: u32) -> TestGroup {
     let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
-    numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_next_owner(), number)
+    numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_recovery_key(), number)
 }
 
 /// Signs `content` with the device key `private`, as the application does outside the library.

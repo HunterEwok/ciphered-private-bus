@@ -237,7 +237,7 @@ fn no_record_given_back_makes_the_core_panic() {
     let removed = [&removed_kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.to_be_bytes()].concat();
     removed_records.push((RecordKind::Removed, removed));
     // A host that kept the updates of two epochs before, and was the host in one before those.
-    let mut epochs = vec![host_group.naming_next_owner()];
+    let mut epochs = vec![host_group.naming_recovery_key()];
     for _ in 0..=INPUT_KEPT_UPDATES {
         let next = epochs.last().unwrap().in_next_epoch(NEXT_NUMBER);
         epochs.push(next);

@@ -124,7 +124,7 @@ fn new_device_signature_verifies(
     let verified = match *names {
         CodeNames::ByHost { group, .. } => {
             let epoch = group.epoch.to_be_bytes();
-            let content = [&start[..], group.owner_key, &epoch, group.next_owner_key_hash, to_be_signed];
+            let content = [&start[..], group.owner_key, &epoch, group.recovery_key_hash, to_be_signed];
             crypto.verify(Signer::Device, device_key, &content, signature)
         }
         CodeNames::ByDevice { .. } => {

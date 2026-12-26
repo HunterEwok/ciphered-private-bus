@@ -8,7 +8,7 @@
 
 use super::Core;
 use super::TakenGroup;
-use super::approved::encode_next_owner_key_proof;
+use super::approved::encode_recovery_key_proof;
 use super::events::{Event, PayloadPlace};
 use super::failure::{Failure, here};
 use super::former_host::FormerHost;
@@ -90,7 +90,7 @@ impl Core<'_> {
     fn end_change(&mut self, approved: bool) {
         self.management.change = None;
         self.management.leftovers.add(Leftover::Approved, approved);
-        self.areas.next_owner_key.zeroize();
+        self.areas.recovery_key.zeroize();
         if !approved {
             self.areas.approved.zeroize();
         }
@@ -285,13 +285,13 @@ impl Core<'_> {
         let left = self.managed_group()?.epoch;
         self.keep_made_update(suite, left, hosts)?;
         // The proof is of the Group reached, which it is read with before the one held is replaced.
-        let proof_area = core::mem::take(&mut self.areas.next_owner_key_proof);
+        let proof_area = core::mem::take(&mut self.areas.recovery_key_proof);
         let written = self.approved_update().and_then(|update| {
             let write =
                 |sink: &mut dyn crate::codec::Sink| sink.put(update.proof_message, super::approved::proof_place());
-            encode_next_owner_key_proof(suite, true, &write, proof_area).map_err(|_| internal(here!()))
+            encode_recovery_key_proof(suite, true, &write, proof_area).map_err(|_| internal(here!()))
         });
-        self.areas.next_owner_key_proof = proof_area;
+        self.areas.recovery_key_proof = proof_area;
         let proof_length = written?;
         let epoch = self.write_group_reached(change)?;
         self.take_next_group();
@@ -394,8 +394,8 @@ impl Core<'_> {
         areas.full_group_state.get_mut(..change.length).ok_or_else(|| internal(here!()))?.copy_from_slice(record);
         let end = change.length.checked_add(proof_length).ok_or_else(|| internal(here!()))?;
         let proof = areas.approved.get(change.length..end).ok_or_else(|| internal(here!()))?;
-        areas.next_owner_key_proof.fill(0);
-        areas.next_owner_key_proof.get_mut(..proof_length).ok_or_else(|| internal(here!()))?.copy_from_slice(proof);
+        areas.recovery_key_proof.fill(0);
+        areas.recovery_key_proof.get_mut(..proof_length).ok_or_else(|| internal(here!()))?.copy_from_slice(proof);
         if moves {
             let epoch = self.write_group_reached(change)?;
             if self.group.is_some() {

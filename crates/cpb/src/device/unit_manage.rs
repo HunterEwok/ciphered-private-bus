@@ -17,7 +17,7 @@
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
-use super::session::{SIGNING_KEY_NEXT_OWNER, SIGNING_KEY_OWNER};
+use super::session::{SIGNING_KEY_RECOVERY, SIGNING_KEY_OWNER};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::Node;
 use super::unit_session_support::START;
@@ -32,7 +32,7 @@ const CREATED: [(RecordKind, u32); 4] = [
     (RecordKind::DeviceKey, 0),
     (RecordKind::BootCountAndSeed, 0),
     (RecordKind::Group, 0),
-    (RecordKind::NextOwnerKeyProof, 0),
+    (RecordKind::RecoveryKeyProof, 0),
 ];
 /// The records of a host of its first group state.
 const HOSTING: [(RecordKind, u32); 7] = [
@@ -42,7 +42,7 @@ const HOSTING: [(RecordKind, u32); 7] = [
     (RecordKind::FullGroupState, 0),
     (RecordKind::GroupStateCertificate, 0),
     (RecordKind::HostedGroup, 0),
-    (RecordKind::NextOwnerKeyProof, 0),
+    (RecordKind::RecoveryKeyProof, 0),
 ];
 /// The records of a device outside any group.
 const OUTSIDE: [(RecordKind, u32); 2] = [(RecordKind::DeviceKey, 0), (RecordKind::BootCountAndSeed, 0)];
@@ -62,9 +62,9 @@ fn a_device_creates_a_group_and_is_the_host_without_a_group_state_once_its_recor
     core.create_group(suite_value(), keys.public(0), keys.public(1)).unwrap();
     assert_eq!(core.create_group(suite_value(), keys.public(0), keys.public(1)), Err(Status::WrongState));
     assert!(poll_record(core).is_none(), "nothing is written before the proof is signed");
-    assert_eq!(keys.answer(core), [(MessageKind::NextOwnerKeyProof, SIGNING_KEY_NEXT_OWNER)]);
+    assert_eq!(keys.answer(core), [(MessageKind::RecoveryKeyProof, SIGNING_KEY_RECOVERY)]);
     let proof = storage.store_next(core);
-    assert_eq!(proof, Some((RecordKind::NextOwnerKeyProof, 0, false)));
+    assert_eq!(proof, Some((RecordKind::RecoveryKeyProof, 0, false)));
     assert_eq!(core.state().role, Role::Outside);
     assert_eq!(storage.store_all(&mut node), [(RecordKind::Group, 0, false)]);
     let state = node.core.state();
@@ -175,7 +175,7 @@ fn the_first_group_state_is_hosted_once_its_copy_is_saved() {
     let copy = <GroupCopy<'_> as crate::codec::Element<'_>>::read(&mut Reader::new(&copy), first_suite()).unwrap();
     let group = copy.full_group_state.group_state.group;
     assert_eq!((group.owner_key, group.epoch), (keys.public(0), FIRST_EPOCH));
-    assert_eq!(copy.next_owner_key_proof.group, group);
+    assert_eq!(copy.recovery_key_proof.group, group);
     check_first_state(&copy.full_group_state);
 }
 

@@ -14,14 +14,14 @@
     feature = "suite-0x0006"
 ))]
 
-use super::approved::{encode_next_owner_key_proof, proof_place};
+use super::approved::{encode_recovery_key_proof, proof_place};
 use super::ending::GROUP_CLOSURE_FORM;
 use super::group::{self, CertificateNumber};
 use super::kept::HOSTED_GROUP_FORM;
 use super::names::RecordKind;
 use crate::codec::{
     CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupClosure, GroupState, List,
-    MAX_MEMBER_LIST_ELEMENTS, NextOwnerKey, NextOwnerKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader,
+    MAX_MEMBER_LIST_ELEMENTS, RecoveryKey, RecoveryKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader,
     RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label, split_signature,
 };
 use crate::crypto::schedule::ref_hash;
@@ -37,7 +37,7 @@ pub(super) const EPOCH_STEP: u16 = 1;
 pub(super) const TEST_GROUP_STATE_NUMBER: u32 = 6;
 /// Its longest session lifetime, in seconds.
 pub(super) const TEST_SESSION_LIFETIME: u32 = 3600;
-/// The byte of the hashes the test group names but never checks: the next owner key.
+/// The byte of the hashes the test group names but never checks: the recovery key.
 const UNCHECKED_HASH_BYTE: u8 = 0x5A;
 /// The byte of the salt of the name of the group.
 const GROUP_NAME_SALT: u8 = 0x47;
@@ -137,7 +137,7 @@ pub(super) struct TestGroup {
     pub(super) suite: CipherSuite,
     pub(super) owner_private: Vec<u8>,
     pub(super) owner_public: Vec<u8>,
-    pub(super) next_owner_key_hash: Vec<u8>,
+    pub(super) recovery_key_hash: Vec<u8>,
     pub(super) epoch: u16,
     pub(super) host: u16,
     pub(super) lines: Vec<TestLine>,
@@ -187,7 +187,7 @@ impl TestGroup {
             suite,
             owner_private,
             owner_public,
-            next_owner_key_hash: vec![UNCHECKED_HASH_BYTE; suite.lengths().hash],
+            recovery_key_hash: vec![UNCHECKED_HASH_BYTE; suite.lengths().hash],
             application_data_hash: test_data_hash(suite, FIRST_DATA_HASH_BYTE),
             epoch: TEST_EPOCH,
             host,
@@ -206,20 +206,20 @@ impl TestGroup {
     }
 
     /// The same group, whose Group names the owner key the tests use in the next epoch (format 6.5).
-    pub(super) fn naming_next_owner(mut self) -> Self {
+    pub(super) fn naming_recovery_key(mut self) -> Self {
         let next = self.epoch.checked_add(EPOCH_STEP).unwrap();
-        self.next_owner_key_hash = self.next_hash_of(&owner_key_pair(self.crypto(), next).1);
+        self.recovery_key_hash = self.next_hash_of(&owner_key_pair(self.crypto(), next).1);
         self.sign();
         self
     }
 
-    /// `RefHash("CPB next owner key", next)` of the owner key `owner_key`.
+    /// `RefHash("CPB recovery key", next)` of the owner key `owner_key`.
     fn next_hash_of(&self, owner_key: &[u8]) -> Vec<u8> {
         let mut encoded = Bytes::default();
-        let next = NextOwnerKey { cipher_suite: self.suite, owner_key };
+        let next = RecoveryKey { cipher_suite: self.suite, owner_key };
         crate::codec::Element::write(&next, self.suite, &mut encoded).unwrap();
         let mut hash = vec![0; self.suite.lengths().hash];
-        let input = RefHashInput { label: label::NEXT_OWNER_KEY, value: RefHashValue::Bytes(&encoded.0) };
+        let input = RefHashInput { label: label::RECOVERY_KEY, value: RefHashValue::Bytes(&encoded.0) };
         ref_hash(self.crypto(), &input, &mut hash).unwrap();
         hash
     }
@@ -229,30 +229,30 @@ impl TestGroup {
     pub(super) fn in_next_epoch(&self, group_state_number: u32) -> Self {
         let epoch = self.epoch.checked_add(EPOCH_STEP).unwrap();
         let (owner_private, owner_public) = owner_key_pair(self.crypto(), epoch);
-        Self { owner_private, owner_public, epoch, group_state_number, ..self.clone() }.naming_next_owner()
+        Self { owner_private, owner_public, epoch, group_state_number, ..self.clone() }.naming_recovery_key()
     }
 
     /// The owner key update from this epoch to that of `next`, signed with the owner key of `next`.
     pub(super) fn owner_key_update(&self, next: &Self) -> Vec<u8> {
-        self.owner_key_update_signed(&next.owner_public, &next.next_owner_key_hash, &next.owner_private)
+        self.owner_key_update_signed(&next.owner_public, &next.recovery_key_hash, &next.owner_private)
     }
 
     /// The owner key update from the Group of this epoch that reveals `owner_public`, names
-    /// `next_owner_key_hash` and is signed with `owner_private`.
+    /// `recovery_key_hash` and is signed with `owner_private`.
     pub(super) fn owner_key_update_signed(
         &self,
         owner_public: &[u8],
-        next_owner_key_hash: &[u8],
+        recovery_key_hash: &[u8],
         owner_private: &[u8],
     ) -> Vec<u8> {
-        self.owner_key_update_of_version(owner_public, next_owner_key_hash, owner_private, OWN_MINOR_VERSION, &[])
+        self.owner_key_update_of_version(owner_public, recovery_key_hash, owner_private, OWN_MINOR_VERSION, &[])
     }
 
     /// As [`Self::owner_key_update_signed`], with `minor_version` and the tail `tail`.
     pub(super) fn owner_key_update_of_version(
         &self,
         owner_public: &[u8],
-        next_owner_key_hash: &[u8],
+        recovery_key_hash: &[u8],
         owner_private: &[u8],
         minor_version: u8,
         tail: &[u8],
@@ -262,8 +262,8 @@ impl TestGroup {
             minor_version,
             cipher_suite: self.suite,
             group: self.group(),
-            new_owner_key: NextOwnerKey { cipher_suite: self.suite, owner_key: owner_public },
-            next_owner_key_hash,
+            new_owner_key: RecoveryKey { cipher_suite: self.suite, owner_key: owner_public },
+            recovery_key_hash,
             tail,
             owner_signature: &placeholder,
         };
@@ -287,7 +287,7 @@ impl TestGroup {
     }
 
     /// The group closure of this epoch, signed with the owner key the tests use in the next one,
-    /// which its Group names ([`Self::naming_next_owner`]).
+    /// which its Group names ([`Self::naming_recovery_key`]).
     pub(super) fn group_closure(&self) -> Vec<u8> {
         let (owner_private, owner_public) = owner_key_pair(self.crypto(), self.epoch.checked_add(EPOCH_STEP).unwrap());
         self.group_closure_signed(&owner_public, &owner_private, OWN_MINOR_VERSION, &[])
@@ -307,7 +307,7 @@ impl TestGroup {
             minor_version,
             cipher_suite: self.suite,
             group: self.group(),
-            closing_key: NextOwnerKey { cipher_suite: self.suite, owner_key: owner_public },
+            closing_key: RecoveryKey { cipher_suite: self.suite, owner_key: owner_public },
             tail,
             owner_signature: &placeholder,
         };
@@ -320,17 +320,17 @@ impl TestGroup {
         whole.0
     }
 
-    /// The next owner key proof of the Group of this epoch, signed with the owner key the tests use in the
-    /// next one, which the Group names ([`Self::naming_next_owner`]).
-    pub(super) fn next_owner_key_proof(&self) -> Vec<u8> {
+    /// The recovery key proof of the Group of this epoch, signed with the owner key the tests use in the
+    /// next one, which the Group names ([`Self::naming_recovery_key`]).
+    pub(super) fn recovery_key_proof(&self) -> Vec<u8> {
         let next = self.epoch.checked_add(EPOCH_STEP).unwrap();
-        self.next_owner_key_proof_signed(&owner_key_pair(self.crypto(), next).0)
+        self.recovery_key_proof_signed(&owner_key_pair(self.crypto(), next).0)
     }
 
-    /// The next owner key proof of the Group of this epoch, signed with `owner_private`.
-    pub(super) fn next_owner_key_proof_signed(&self, owner_private: &[u8]) -> Vec<u8> {
+    /// The recovery key proof of the Group of this epoch, signed with `owner_private`.
+    pub(super) fn recovery_key_proof_signed(&self, owner_private: &[u8]) -> Vec<u8> {
         let placeholder = vec![0; self.suite.lengths().owner_signature];
-        let mut proof = NextOwnerKeyProof {
+        let mut proof = RecoveryKeyProof {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: self.suite,
             group: self.group(),
@@ -347,12 +347,12 @@ impl TestGroup {
         whole.0
     }
 
-    /// `CPB_RECORD_NEXT_OWNER_KEY_PROOF` of the Group of this epoch, asked for on the device.
-    pub(super) fn next_owner_key_proof_record(&self) -> Vec<u8> {
-        let message = self.next_owner_key_proof();
+    /// `CPB_RECORD_RECOVERY_KEY_PROOF` of the Group of this epoch, asked for on the device.
+    pub(super) fn recovery_key_proof_record(&self) -> Vec<u8> {
+        let message = self.recovery_key_proof();
         let mut out = vec![0; RECORD_BUFFER];
         let write = |sink: &mut dyn Sink| sink.put(&message, proof_place());
-        let length = encode_next_owner_key_proof(self.suite, true, &write, &mut out).unwrap();
+        let length = encode_recovery_key_proof(self.suite, true, &write, &mut out).unwrap();
         out.truncate(length);
         out
     }
@@ -366,7 +366,7 @@ impl TestGroup {
 
     /// The `Group` of the epoch.
     pub(super) fn group(&self) -> Group<'_> {
-        Group { owner_key: &self.owner_public, epoch: self.epoch, next_owner_key_hash: &self.next_owner_key_hash }
+        Group { owner_key: &self.owner_public, epoch: self.epoch, recovery_key_hash: &self.recovery_key_hash }
     }
 
     pub(super) fn line_count(&self) -> u16 {

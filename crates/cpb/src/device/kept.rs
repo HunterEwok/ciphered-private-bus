@@ -23,7 +23,7 @@
 
 use super::Core;
 use super::config::{Config, Limits};
-use super::epoch::is_next_owner_key;
+use super::epoch::is_recovery_key;
 use super::failure::{Failure, here};
 use super::group::{
     TAIL_ALLOWANCE, close, decode_group, encode_group_record, group_length, group_record_length, internal, open, place,
@@ -977,10 +977,10 @@ impl Core<'_> {
             }
             let update = &kept.update;
             if update.new_owner_key.owner_key != reached.owner_key
-                || update.next_owner_key_hash != reached.next_owner_key_hash
-                || !is_next_owner_key(crypto, &update.group, reached.owner_key)?
+                || update.recovery_key_hash != reached.recovery_key_hash
+                || !is_recovery_key(crypto, &update.group, reached.owner_key)?
             {
-                return Err(refused_set(Rule::NextOwnerKey, here!()));
+                return Err(refused_set(Rule::RecoveryKey, here!()));
             }
             // The group state held is of the Group of its epoch.
             if Some(update.group.epoch) == state_epoch

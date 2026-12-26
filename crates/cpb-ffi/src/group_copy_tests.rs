@@ -192,7 +192,7 @@ fn fill_events(host: &Device, member: &Device) {
     assert_eq!(open_transfer(member, host), Err(Status::Capacity));
 }
 
-/// Gives `member` the group copy `copy`, which leads to the epoch whose next owner key is `next`.
+/// Gives `member` the group copy `copy`, which leads to the epoch whose recovery key is `next`.
 fn give_copy(member: &Device, copy: &[u8], next: &[u8]) {
     let length = u64::try_from(copy.len()).unwrap();
     let mut offset = 0_u64;
@@ -232,7 +232,7 @@ struct Course {
 }
 
 /// A group member of `suite` receives the first part of a long message, takes a group copy that waits for
-/// room among the events, receives the rest of the message, whose next owner key update leads past the
+/// room among the events, receives the rest of the message, whose owner key update that follows leads past the
 /// epoch of the copy, and is polled again.
 fn take_copy_between_the_parts(suite: CipherSuite, course: Course) {
     let keys: Keys = owner_keys(suite, OWNER_KEYS);

@@ -134,8 +134,8 @@ fn check_group_closure(
     }
     // Reading refused a closing key of another suite than that of the group.
     let owner_key = closure.closing_key.owner_key;
-    if !super::epoch::is_next_owner_key(crypto, group, owner_key).map_err(|_| Rule::None)? {
-        return Err(Rule::NextOwnerKey);
+    if !super::epoch::is_recovery_key(crypto, group, owner_key).map_err(|_| Rule::None)? {
+        return Err(Rule::RecoveryKey);
     }
     let (to_be_signed, signature) =
         split_signature(message, crypto.suite().lengths().owner_signature).map_err(|_| Rule::Malformed)?;

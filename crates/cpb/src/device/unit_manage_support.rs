@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use super::Core;
 use super::config::{Config, Limits};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StoreOperation};
-use super::session::{SIGNING_KEY_NEXT_OWNER, SIGNING_KEY_OWNER};
+use super::session::{SIGNING_KEY_RECOVERY, SIGNING_KEY_OWNER};
 use super::transmit::TransportAddress;
 use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
 use super::unit_pipes_support::{HOST, Node, collect, discarded_by, give, group_of, reaches};
@@ -255,8 +255,8 @@ pub(super) fn draft_first(core: &mut Core<'_>) {
 /// and gives its two signatures.
 pub(super) fn update(node: &mut Node<'_>, keys: &OwnerKeys, after: usize) {
     node.core.update_owner_key(START, keys.next(after), keys.next(after.checked_add(1).unwrap())).unwrap();
-    let signed = [MessageKind::OwnerKeyUpdate, MessageKind::NextOwnerKeyProof];
-    assert_eq!(keys.answer(&mut node.core), signed.map(|kind| (kind, SIGNING_KEY_NEXT_OWNER)));
+    let signed = [MessageKind::OwnerKeyUpdate, MessageKind::RecoveryKeyProof];
+    assert_eq!(keys.answer(&mut node.core), signed.map(|kind| (kind, SIGNING_KEY_RECOVERY)));
 }
 
 /// Approves a draft of `node` that changes nothing, and writes every record of it.
@@ -272,20 +272,20 @@ pub(super) fn approve_drafted(node: &mut Node<'_>, storage: &mut Storage, keys: 
     storage.store_all(node);
 }
 
-/// Two group members and the host of a group whose Group names the next owner key, with their storages; no
+/// Two group members and the host of a group whose Group names the recovery key, with their storages; no
 /// session is begun.
 pub(super) fn managed_group(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, Vec<Storage>, TestGroup) {
     let devices = memories.iter_mut().enumerate();
     let (nodes, storages): (Vec<_>, Vec<_>) =
         devices.map(|(position, memory)| new_device(memory, config, position)).unzip();
-    let group = numbered(group_of(&nodes, u16::try_from(HOST).unwrap()), EARLIER).naming_next_owner();
+    let group = numbered(group_of(&nodes, u16::try_from(HOST).unwrap()), EARLIER).naming_recovery_key();
     (nodes, storages, group)
 }
 
-/// Gives the host of `group` its records and the next owner key proof, and begins its session.
+/// Gives the host of `group` its records and the recovery key proof, and begins its session.
 pub(super) fn host_starts(node: &mut Node<'_>, storage: &mut Storage, group: &TestGroup) {
     let mut records = group.host_records();
-    records.push((RecordKind::NextOwnerKeyProof, group.next_owner_key_proof_record()));
+    records.push((RecordKind::RecoveryKeyProof, group.recovery_key_proof_record()));
     begins_with(node, storage, records);
 }
 

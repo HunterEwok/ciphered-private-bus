@@ -35,7 +35,7 @@ const KEY_CONTEXT_START: usize = 3;
 /// Bytes of `epoch` in `Group` (format 5).
 const EPOCH_BYTES: usize = 2;
 /// References of Nh bytes between the end of `group` and the sender's boot count: the
-/// `next_owner_key_hash` of the group, `sender` and `sender_session`.
+/// `recovery_key_hash` of the group, `sender` and `sender_session`.
 const HASHES_BEFORE_SENDER_BOOT: usize = 3;
 /// References of Nh bytes between the two boot counts: `sender_encapsulation`, `receiver` and
 /// `receiver_session`.
@@ -91,7 +91,7 @@ fn expansion_label(text: &str) -> Label {
 
 fn group(vectors: &Value) -> (Vec<u8>, u16, Vec<u8>) {
     let group = &vectors["keys"]["group"];
-    (hex(&group["owner_key"]), u16::try_from(number(&group["epoch"])).unwrap(), hex(&group["next_owner_key_hash"]))
+    (hex(&group["owner_key"]), u16::try_from(number(&group["epoch"])).unwrap(), hex(&group["recovery_key_hash"]))
 }
 
 fn expansions(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
@@ -146,8 +146,8 @@ fn boot_count(context: &[u8], offset: usize) -> u32 {
 fn packet_keys(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     let suite = crypto.suite();
     let lengths = suite.lengths();
-    let (owner_key, epoch, next_owner_key_hash) = group(vectors);
-    let group = Group { owner_key: &owner_key, epoch, next_owner_key_hash: &next_owner_key_hash };
+    let (owner_key, epoch, recovery_key_hash) = group(vectors);
+    let group = Group { owner_key: &owner_key, epoch, recovery_key_hash: &recovery_key_hash };
     let devices = &vectors["keys"]["devices"];
     let cases = vectors["packet_keys"].as_array().unwrap();
     for case in cases {
@@ -405,7 +405,7 @@ fn a_third_secret_in_a_pair_exchange_is_refused() {
     let context = KeyContext {
         exchange: Exchange::Pair,
         cipher_suite: suite,
-        group: Group { owner_key: &owner_key, epoch: 0, next_owner_key_hash: &hash },
+        group: Group { owner_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
         sender: &hash,
         sender_session: &hash,
         sender_boot_count: 0,
@@ -444,7 +444,7 @@ fn a_third_secret_has_the_length_of_its_exchange() {
         let context = KeyContext {
             exchange: Exchange::Bootstrapping,
             cipher_suite: suite,
-            group: Group { owner_key: &owner_key, epoch: 0, next_owner_key_hash: &hash },
+            group: Group { owner_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
             sender: &hash,
             sender_session: &hash,
             sender_boot_count: 0,

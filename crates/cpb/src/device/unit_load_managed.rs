@@ -58,7 +58,7 @@ fn a_record_of_a_change_without_a_group_is_deleted_whichever_it_is() {
     let [working, _] = working_host(&keys);
     let records = [
         (RecordKind::FullGroupState, 0),
-        (RecordKind::NextOwnerKeyProof, 0),
+        (RecordKind::RecoveryKeyProof, 0),
         (RecordKind::OwnerKeyUpdate, u32::from(TEST_EPOCH)),
         (RecordKind::ApprovedChange, 0),
     ];
@@ -93,8 +93,8 @@ fn records_of_a_member_or_a_host_without_a_group_are_refused_and_stay() {
             let (_, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
             storage.put(kind, index, holder.bytes_of(kind, index));
             if with_proof {
-                let proof = working.bytes_of(RecordKind::NextOwnerKeyProof, 0);
-                storage.put(RecordKind::NextOwnerKeyProof, 0, proof);
+                let proof = working.bytes_of(RecordKind::RecoveryKeyProof, 0);
+                storage.put(RecordKind::RecoveryKeyProof, 0, proof);
             }
             let mut memory = Memory::new(&config, 0);
             let mut core = memory.core(config);
@@ -123,8 +123,8 @@ fn a_host_without_a_group_state_takes_its_records_once_and_not_if_it_is_removed(
             // What it is does not depend on whether the core has taken them.
             assert_eq!(core.state().role, before.role);
         }
-        let proof = storage.bytes_of(RecordKind::NextOwnerKeyProof, 0);
-        let given = load_at(&mut core, RecordKind::NextOwnerKeyProof, 0, &proof, proof.len());
+        let proof = storage.bytes_of(RecordKind::RecoveryKeyProof, 0);
+        let given = load_at(&mut core, RecordKind::RecoveryKeyProof, 0, &proof, proof.len());
         (before.role, before.stop_reason, given)
     };
     let mut memory = Memory::new(&config, 0);
@@ -160,7 +160,7 @@ fn records_of_another_change_are_deleted_beside_those_of_a_member_and_of_a_host(
     let member = storages[FIRST].clone();
     storages[HOST].store_all(&mut nodes[HOST]);
     settle_stored(&mut nodes, &mut storages);
-    let proof = earlier.bytes_of(RecordKind::NextOwnerKeyProof, 0);
+    let proof = earlier.bytes_of(RecordKind::RecoveryKeyProof, 0);
     let full = earlier.bytes_of(RecordKind::FullGroupState, 0);
     let host_later = &storages[HOST];
     // An update that a group member approved goes on only from a whole group copy.
@@ -173,7 +173,7 @@ fn records_of_another_change_are_deleted_beside_those_of_a_member_and_of_a_host(
         ),
         (
             &storages[FIRST],
-            vec![(RecordKind::FullGroupState, &full), (RecordKind::NextOwnerKeyProof, &proof)],
+            vec![(RecordKind::FullGroupState, &full), (RecordKind::RecoveryKeyProof, &proof)],
             (Role::Member, NEXT_EPOCH),
         ),
         (host_later, vec![(RecordKind::ApprovedChange, &approved)], (Role::Host, NEXT_EPOCH)),
@@ -195,12 +195,12 @@ fn records_of_another_change_are_deleted_beside_those_of_a_member_and_of_a_host(
     }
     // The proof of an epoch before is not that of the host.
     let mut storage = host_later.clone();
-    storage.put(RecordKind::NextOwnerKeyProof, 0, proof);
+    storage.put(RecordKind::RecoveryKeyProof, 0, proof);
     let mut memory = Memory::new(&config, 0);
     let mut node = storage.start(&mut memory, config);
     storage.store_all(&mut node);
     assert_eq!(node.core.state().role, Role::Host);
-    assert!(!storage.has(RecordKind::NextOwnerKeyProof));
+    assert!(!storage.has(RecordKind::RecoveryKeyProof));
 }
 
 #[test]

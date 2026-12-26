@@ -47,9 +47,9 @@ pub(super) struct CertificateFields {
     /// The number of lines both sets are written for: that of the group state, unless a test
     /// writes them for another.
     pub(super) set_lines: u16,
-    /// The `next_owner_key_hash` of its group: that of the group of the tests, unless a test
+    /// The `recovery_key_hash` of its group: that of the group of the tests, unless a test
     /// names another.
-    pub(super) next_owner_key_hash: Vec<u8>,
+    pub(super) recovery_key_hash: Vec<u8>,
     /// Its tail; a certificate with a tail is of a later minor version (format 3.3).
     pub(super) tail: Vec<u8>,
 }
@@ -65,7 +65,7 @@ impl CertificateFields {
             suspended: Vec::new(),
             revoked: Vec::new(),
             set_lines: group.line_count(),
-            next_owner_key_hash: group.next_owner_key_hash.clone(),
+            recovery_key_hash: group.recovery_key_hash.clone(),
             tail: Vec::new(),
         }
     }
@@ -85,7 +85,7 @@ pub(super) fn certificate(group: &TestGroup, fields: &CertificateFields, private
     let suspended_bytes = line_set(&fields.suspended, fields.set_lines);
     let revoked_bytes = line_set(&fields.revoked, fields.set_lines);
     let placeholder = vec![0; suite.lengths().device_signature];
-    let named_group = Group { next_owner_key_hash: &fields.next_owner_key_hash, ..group.group() };
+    let named_group = Group { recovery_key_hash: &fields.recovery_key_hash, ..group.group() };
     let mut message = GroupStateCertificate {
         minor_version: if fields.tail.is_empty() { OWN_MINOR_VERSION } else { LATER_MINOR_VERSION },
         cipher_suite: suite,

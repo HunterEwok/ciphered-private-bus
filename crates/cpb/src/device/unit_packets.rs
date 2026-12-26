@@ -482,7 +482,7 @@ fn a_key_that_may_seal_no_further_packet_begins_a_new_session() {
 
 /// Lines beyond the group state that a set written for a larger group state may name.
 const LINES_BEYOND: u16 = 8;
-/// The byte of the `next_owner_key_hash` of another group.
+/// The byte of the `recovery_key_hash` of another group.
 const OTHER_HASH_BYTE: u8 = 0x6E;
 /// The byte of the tail of a certificate of a later minor version.
 const TAIL_BYTE: u8 = 0x7A;
@@ -496,7 +496,7 @@ fn a_certificate_of_another_group_or_of_a_wrong_form_is_discarded_and_the_longes
     let fields = CertificateFields::of(&group, FIRST_HOST_NUMBER);
     // Another group.
     let mut other_group = fields.clone();
-    other_group.next_owner_key_hash = vec![OTHER_HASH_BYTE; first_suite().lengths().hash];
+    other_group.recovery_key_hash = vec![OTHER_HASH_BYTE; first_suite().lengths().hash];
     assert_eq!(certify(&mut nodes, &group, &other_group, FIRST), Err(Status::Discarded));
     assert_eq!(refused(&nodes, FIRST), Rule::Epoch);
     // A set that names a line beyond the group state.

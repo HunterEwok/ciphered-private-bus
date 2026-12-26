@@ -9,7 +9,7 @@
 //! while it is lent.
 
 use super::Core;
-use super::approved::{ApprovedChange, decode_next_owner_key_proof};
+use super::approved::{ApprovedChange, decode_recovery_key_proof};
 use super::failure::{Failure, here};
 use super::group::with_header;
 use super::host::decode_full_group_state;
@@ -41,7 +41,7 @@ struct CopyMessages<'a> {
     /// The update approved, which is its last one.
     approved_update: Option<&'a [u8]>,
     full_group_state: &'a [u8],
-    next_owner_key_proof: &'a [u8],
+    recovery_key_proof: &'a [u8],
 }
 
 impl Core<'_> {
@@ -51,13 +51,13 @@ impl Core<'_> {
         match self.approved_change()? {
             ApprovedChange::GroupState { message, .. } => {
                 let length = self.management.proof.ok_or_else(|| internal(here!()))?.length;
-                let record = self.areas.next_owner_key_proof.get(..length).ok_or_else(|| internal(here!()))?;
-                let proof = decode_next_owner_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
+                let record = self.areas.recovery_key_proof.get(..length).ok_or_else(|| internal(here!()))?;
+                let proof = decode_recovery_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
                 Ok(CopyMessages {
                     kept,
                     approved_update: None,
                     full_group_state: message,
-                    next_owner_key_proof: proof.message,
+                    recovery_key_proof: proof.message,
                 })
             }
             ApprovedChange::OwnerKeyUpdate(update) => {
@@ -66,7 +66,7 @@ impl Core<'_> {
                     kept,
                     approved_update: Some(update.message),
                     full_group_state: record.get(with_header(0)..).ok_or_else(|| internal(here!()))?,
-                    next_owner_key_proof: update.proof_message,
+                    recovery_key_proof: update.proof_message,
                 })
             }
         }
@@ -99,7 +99,7 @@ impl Core<'_> {
         }
         let suite = self.managed_suite().ok_or_else(|| internal(here!()))?;
         let body =
-            [SUITE_LENGTH, LIST_LENGTH, list, messages.full_group_state.len(), messages.next_owner_key_proof.len()]
+            [SUITE_LENGTH, LIST_LENGTH, list, messages.full_group_state.len(), messages.recovery_key_proof.len()]
                 .into_iter()
                 .try_fold(0_usize, usize::checked_add)
                 .and_then(|length| u32::try_from(length).ok())
@@ -114,7 +114,7 @@ impl Core<'_> {
             take(update)?;
         }
         take(messages.full_group_state)?;
-        take(messages.next_owner_key_proof)
+        take(messages.recovery_key_proof)
     }
 
     /// Bytes of the group copy of the change being made.
@@ -153,7 +153,7 @@ impl Core<'_> {
     pub(super) fn group_reached(&self, change: Change) -> Result<Group<'_>, Failure> {
         let areas = &self.areas;
         let record = match change.subject {
-            Subject::Creation => areas.next_owner_key_proof.get(..change.length),
+            Subject::Creation => areas.recovery_key_proof.get(..change.length),
             Subject::Copy { proof_length, .. } => {
                 change.length.checked_add(proof_length).and_then(|end| areas.approved.get(change.length..end))
             }
@@ -161,7 +161,7 @@ impl Core<'_> {
             Subject::OwnerKeyUpdate => return Ok(self.approved_update()?.proof.group),
         };
         let record = record.ok_or_else(|| internal(here!()))?;
-        decode_next_owner_key_proof(record, &self.config).map(|kept| kept.proof.group).map_err(|_| internal(here!()))
+        decode_recovery_key_proof(record, &self.config).map(|kept| kept.proof.group).map_err(|_| internal(here!()))
     }
 
     /// Whether `update` reaches the Group that the owner key update approved on this device reaches from
@@ -172,7 +172,7 @@ impl Core<'_> {
         approved.is_some_and(|approved| {
             approved.update.group == update.group
                 && approved.update.new_owner_key.owner_key == update.new_owner_key.owner_key
-                && approved.update.next_owner_key_hash == update.next_owner_key_hash
+                && approved.update.recovery_key_hash == update.recovery_key_hash
                 && next_epoch(update.group.epoch).ok() == Some(approved.proof.group.epoch)
         })
     }

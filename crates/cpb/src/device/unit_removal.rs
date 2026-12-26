@@ -339,7 +339,7 @@ fn the_host_checks_the_group_state_a_removed_device_shows_it() {
     assert_refused(&mut nodes, HOST, FIRST, &with_state_of(&earlier, SECOND, &first), Rule::LineNotHeld);
     // A group state of another Group, signed by its owner.
     let mut other_group = numbered(group_of(&nodes, HOST_LINE), EARLIER);
-    *other_group.next_owner_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
+    *other_group.recovery_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
     other_group.sign();
     assert_refused(&mut nodes, HOST, FIRST, &with_state_of(&other_group, FIRST, &first), Rule::Epoch);
     // An announcement of another epoch, signed by its device.

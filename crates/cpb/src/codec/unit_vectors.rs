@@ -197,8 +197,8 @@ macro_rules! json_structure {
 }
 
 json_structure! {
-    Group { owner_key, epoch, next_owner_key_hash }
-    NextOwnerKey { cipher_suite, owner_key }
+    Group { owner_key, epoch, recovery_key_hash }
+    RecoveryKey { cipher_suite, owner_key }
     SaltedName { salt, name }
     GroupStateLine { member_key, permissions, display_name_hash }
     ProvenLine { line, proof }
@@ -247,7 +247,7 @@ json_message! {
     }
     DisplayNames { group_name, member_names }
     FullGroupState { group_state, lines, display_names }
-    OwnerKeyUpdate { cipher_suite, group, new_owner_key, next_owner_key_hash, owner_signature }
+    OwnerKeyUpdate { cipher_suite, group, new_owner_key, recovery_key_hash, owner_signature }
     GroupClosure { cipher_suite, group, closing_key, owner_signature }
     GroupStateCertificate {
         cipher_suite, group, group_state_number, host, host_number, suspended, revoked, host_signature
@@ -282,8 +282,8 @@ json_message! {
     ShortCodeConfirmation { addressee, addressee_session, confirm_p }
     KeyNotInGroup { device, session }
     ShortCodeDeviceConfirmation { addressee, addressee_session, confirm_b, device_signature }
-    GroupCopy { cipher_suite, owner_key_updates, full_group_state, next_owner_key_proof }
-    NextOwnerKeyProof { cipher_suite, group, owner_signature }
+    GroupCopy { cipher_suite, owner_key_updates, full_group_state, recovery_key_proof }
+    RecoveryKeyProof { cipher_suite, group, owner_signature }
 }
 
 /// `announcement` of an `AnnouncementWithState` is a byte string that holds a whole
@@ -343,7 +343,7 @@ impl Json for AnyMessage<'_> {
             Self::AnnouncementWithState(message) => message.json(suite),
             Self::ShortCodeDeviceConfirmation(message) => message.json(suite),
             Self::GroupCopy(message) => message.json(suite),
-            Self::NextOwnerKeyProof(message) => message.json(suite),
+            Self::RecoveryKeyProof(message) => message.json(suite),
         }
     }
 }
@@ -465,7 +465,7 @@ fn read(vector: &Vector<'_>, suite: CipherSuite) -> Option<Reading> {
         ("structure", Some("GroupStateLine")) => read_element::<GroupStateLine<'_>>(bytes, suite),
         ("structure", Some("InclusionProof")) => read_element::<InclusionProof<'_>>(bytes, suite),
         ("structure", Some("ProvenLine")) => read_element::<ProvenLine<'_>>(bytes, suite),
-        ("structure", Some("NextOwnerKey")) => read_element::<NextOwnerKey<'_>>(bytes, suite),
+        ("structure", Some("RecoveryKey")) => read_element::<RecoveryKey<'_>>(bytes, suite),
         ("structure", Some("ProvenKey")) => read_element::<ProvenKey<'_>>(bytes, suite),
         ("structure", Some("KeyAbsenceProof")) => read_element::<KeyAbsenceProof<'_>>(bytes, suite),
         ("structure", Some("AnnouncedSession")) => read_element::<AnnouncedSession<'_>>(bytes, suite),
@@ -501,7 +501,7 @@ fn group_of(value: &Value) -> Group<'static> {
     Group {
         owner_key: bytes_of(&value["owner_key"]),
         epoch: number(&value["epoch"]),
-        next_owner_key_hash: bytes_of(&value["next_owner_key_hash"]),
+        recovery_key_hash: bytes_of(&value["recovery_key_hash"]),
     }
 }
 

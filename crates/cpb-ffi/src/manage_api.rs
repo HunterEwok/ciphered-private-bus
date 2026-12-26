@@ -95,14 +95,14 @@ pub unsafe extern "C" fn cpb_core_create_group(
     cipher_suite: u32,
     owner_key: *const u8,
     owner_key_length: usize,
-    next_owner_key: *const u8,
-    next_owner_key_length: usize,
+    recovery_key: *const u8,
+    recovery_key_length: usize,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         manage(core, None, |core| {
             let keys = given_bytes(owner_key, owner_key_length)
-                .and_then(|owner| Ok((owner, given_bytes(next_owner_key, next_owner_key_length)?)));
+                .and_then(|owner| Ok((owner, given_bytes(recovery_key, recovery_key_length)?)));
             let (owner, next) = keys.map_err(|status| refused(core, None, status, here!()))?;
             core.create_group(cipher_suite, owner, next)
         })
@@ -114,7 +114,7 @@ pub unsafe extern "C" fn cpb_core_create_group(
 /// # Safety
 ///
 /// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile; `bytes` and
-/// `next_owner_key` are null or point to as many bytes as their lengths say.
+/// `recovery_key` are null or point to as many bytes as their lengths say.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it reads caller memory")]
 #[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
 #[unsafe(no_mangle)]
@@ -125,14 +125,14 @@ pub unsafe extern "C" fn cpb_core_take_group_copy(
     offset: u64,
     bytes: *const u8,
     length: usize,
-    next_owner_key: *const u8,
-    next_owner_key_length: usize,
+    recovery_key: *const u8,
+    recovery_key_length: usize,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         manage(core, Some(now), |core| {
             let given = given_bytes(bytes, length)
-                .and_then(|part| Ok((part, given_bytes(next_owner_key, next_owner_key_length)?)));
+                .and_then(|part| Ok((part, given_bytes(recovery_key, recovery_key_length)?)));
             let (part, next) = given.map_err(|status| refused(core, Some(now), status, here!()))?;
             core.take_group_copy(now, copy_length, offset, part, next)
         })
@@ -390,16 +390,16 @@ pub unsafe extern "C" fn cpb_core_approve_draft(core: *mut CoreHandle, now: u64)
 pub unsafe extern "C" fn cpb_core_update_owner_key(
     core: *mut CoreHandle,
     now: u64,
-    next_owner_key: *const u8,
-    next_owner_key_length: usize,
-    new_next_owner_key: *const u8,
-    new_next_owner_key_length: usize,
+    recovery_key: *const u8,
+    recovery_key_length: usize,
+    new_recovery_key: *const u8,
+    new_recovery_key_length: usize,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         manage(core, Some(now), |core| {
-            let keys = given_bytes(next_owner_key, next_owner_key_length)
-                .and_then(|next| Ok((next, given_bytes(new_next_owner_key, new_next_owner_key_length)?)));
+            let keys = given_bytes(recovery_key, recovery_key_length)
+                .and_then(|next| Ok((next, given_bytes(new_recovery_key, new_recovery_key_length)?)));
             let (next, new_next) = keys.map_err(|status| refused(core, Some(now), status, here!()))?;
             core.update_owner_key(now, next, new_next)
         })
@@ -411,18 +411,18 @@ pub unsafe extern "C" fn cpb_core_update_owner_key(
 /// # Safety
 ///
 /// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile;
-/// `next_owner_key` is null or points to `next_owner_key_length` bytes.
+/// `recovery_key` is null or points to `recovery_key_length` bytes.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it reads caller memory")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cpb_core_sign_group_closure(
     core: *mut CoreHandle,
-    next_owner_key: *const u8,
-    next_owner_key_length: usize,
+    recovery_key: *const u8,
+    recovery_key_length: usize,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         manage(core, None, |core| {
-            let next = given_bytes(next_owner_key, next_owner_key_length);
+            let next = given_bytes(recovery_key, recovery_key_length);
             let next = next.map_err(|status| refused(core, None, status, here!()))?;
             core.sign_group_closure(next)
         })

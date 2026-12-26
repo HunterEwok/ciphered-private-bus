@@ -306,7 +306,7 @@ fn a_removed_device_of_an_epoch_the_host_does_not_serve_gets_no_answer() {
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
     let first_epoch = epochs(&nodes, 0).remove(0);
-    let next = without_first(&nodes, REMOVING).naming_next_owner().in_next_epoch(REMOVING);
+    let next = without_first(&nodes, REMOVING).naming_recovery_key().in_next_epoch(REMOVING);
     join(&mut nodes[FIRST].core, &first_epoch, 0);
     host_joins(&mut nodes[HOST].core, &next);
     sent_by(&mut nodes[HOST]);

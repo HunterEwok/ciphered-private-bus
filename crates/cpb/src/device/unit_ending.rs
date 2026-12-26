@@ -92,8 +92,8 @@ fn a_group_closure_is_taken_only_as_format_6_6_allows() {
         // The closure of a later epoch waits until the member passed the epochs it missed.
         (group.in_next_epoch(LATER).group_closure(), Rule::Epoch),
         // The owner key of the epoch held closes nothing, and neither does one no Group names.
-        (signed(&group.owner_public, &group.owner_private), Rule::NextOwnerKey),
-        (signed(&later_public, &later_private), Rule::NextOwnerKey),
+        (signed(&group.owner_public, &group.owner_private), Rule::RecoveryKey),
+        (signed(&later_public, &later_private), Rule::RecoveryKey),
         (signed(&closing_public, &group.owner_private), Rule::Signature),
         (broken, Rule::Signature),
         // One with a tail longer than the core holds.
@@ -171,7 +171,7 @@ fn restarted(node: &mut Node<'_>, group: &TestGroup, more: &[(RecordKind, Vec<u8
 fn a_device_whose_part_ended_stays_stopped_after_a_restart() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, state_config());
-    let group = group_of(&nodes, HOST_LINE).naming_next_owner();
+    let group = group_of(&nodes, HOST_LINE).naming_recovery_key();
     let record = group.group_closure_record(&group.group_closure());
     let given = [(RecordKind::GroupClosure, record.clone())];
     assert_eq!(restarted(&mut nodes[FIRST], &group, &given), Err(Status::Stopped));
@@ -202,7 +202,7 @@ fn a_wipe_leaves_nothing_of_the_group_closure() {
 fn a_record_of_a_group_closure_that_is_not_of_the_group_is_refused() {
     let mut memories = memories(&state_config(), DEVICES);
     let nodes = nodes_in(&mut memories, state_config());
-    let group = group_of(&nodes, HOST_LINE).naming_next_owner();
+    let group = group_of(&nodes, HOST_LINE).naming_recovery_key();
     let mut broken = group.group_closure();
     *broken.last_mut().unwrap() ^= 1;
     for (closure, rule) in [(group.in_next_epoch(LATER).group_closure(), Rule::Epoch), (broken, Rule::Signature)] {
@@ -220,7 +220,7 @@ fn a_record_of_a_group_closure_that_is_not_of_the_group_is_refused() {
 fn the_records_of_an_end_are_read_as_strictly_as_a_message() {
     let mut memories = memories(&state_config(), DEVICES);
     let nodes = nodes_in(&mut memories, state_config());
-    let group = group_of(&nodes, HOST_LINE).naming_next_owner();
+    let group = group_of(&nodes, HOST_LINE).naming_recovery_key();
     let crypto = suite_crypto(first_suite()).unwrap();
     let (private, public) = owner_key_pair(crypto, TEST_EPOCH + 1);
     let closure = group.group_closure_record(&group.group_closure());

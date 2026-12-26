@@ -888,7 +888,7 @@ const HOST_RECORDS: [RecordKind; 8] = [
     RecordKind::OldestKeptEpoch,
     RecordKind::HostedGroup,
     RecordKind::AdmissionRequest,
-    RecordKind::NextOwnerKeyProof,
+    RecordKind::RecoveryKeyProof,
     RecordKind::ApprovedChange,
 ];
 

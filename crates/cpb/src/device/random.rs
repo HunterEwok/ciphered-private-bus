@@ -289,6 +289,27 @@ impl RandomSource {
             && matches!(self.startup, Startup::None)
             && self.made_seeds == 0
     }
+
+    /// Leaves the generator of this startup, whose seed is stored, `requests` requests before its last
+    /// (SP 800-90A, Section 9.3.1). Only the tests of the core, which need a cipher suite, ask.
+    #[cfg(all(
+        test,
+        any(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005",
+            feature = "suite-0x0006"
+        )
+    ))]
+    pub(super) fn leave_requests_for_tests(&mut self, requests: u64) {
+        if let Startup::Stored(generator) = &mut self.startup {
+            let (value, key, _) = generator.state();
+            let served = crate::crypto::drbg::RESEED_INTERVAL.saturating_sub(requests).saturating_add(1);
+            *generator = HmacDrbg::from_state(*value, *key, served);
+        }
+    }
 }
 
 /// Takes `bytes` into `generator` as the additional input of a `Generate` that returns no bits.

@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A new name of an approved draft was marked as salted before the generator gave its salt. If the
+  generator had served its last request at that moment, the next step took the name with a salt of
+  zeros into the group state. A name now has a salt only once the generator gave it, and the group
+  state waits.
 - A packet longer than the area for messages received was opened only under the first key that had
   its key pointer. If the receiving key of another pipe had the pointer of the host's, a group
   state update packet of the host was discarded. Such a packet is now opened under the key of the

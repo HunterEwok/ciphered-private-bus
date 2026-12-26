@@ -289,8 +289,11 @@ impl Core<'_> {
                 .get_mut(start..start.saturating_add(part.len()))
                 .ok_or_else(|| invalid(here!()))?;
             place.copy_from_slice(part);
-        } else {
-            self.take_long_part(&receiving, start, part)?;
+        } else if let Err(failure) = self.take_long_part(&receiving, start, part) {
+            // Nothing of a message that the core failed to read is held, and no part of it follows.
+            self.receiving = None;
+            self.drop_long_message();
+            return Err(failure);
         }
         if end < message_length {
             self.receiving = Some(Receiving { received: end, ..receiving });

@@ -286,6 +286,31 @@ fn a_long_packet_that_does_not_open_counts_against_its_key() {
     give_in_parts(&mut nodes[FIRST].core, &packet, PART).unwrap();
 }
 
+#[test]
+fn a_long_packet_with_more_text_than_its_key_opens_is_discarded_as_its_last_part_comes() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let content = long_update(&nodes, &groups);
+    let packet = sealed_long(&mut nodes, &content);
+    let length = u64::try_from(packet.len()).unwrap();
+    let core = &mut nodes[FIRST].core;
+    let mut parts = (0..).step_by(PART).zip(packet.chunks(PART));
+    let (offset, first) = parts.next().unwrap();
+    core.receive(MESSAGE_TIME, &anyone(), length, offset, first).unwrap();
+    core.end_text_of_long_packet();
+    // No part before the last one has an outcome, and the last one says that the packet is malformed, as
+    // one longer than any packet of its suite is (format 9.2).
+    let outcomes: Vec<_> =
+        parts.map(|(offset, part)| core.receive(MESSAGE_TIME, &anyone(), length, offset, part)).collect();
+    let (last, before) = outcomes.split_last().unwrap();
+    assert!(before.iter().all(|outcome| *outcome == Ok(())), "{before:?}");
+    assert_eq!((*last, discarded_by(core)), (Err(Status::Discarded), Rule::Malformed));
+    assert!(core.areas.message_in.iter().all(|byte| *byte == 0) && core.long_message.is_none());
+    assert_unmoved(&mut nodes);
+    // The packet itself still opens.
+    give_in_parts(&mut nodes[FIRST].core, &packet, PART).unwrap();
+}
+
 /// What node `node` logs, sends, writes and reports now, in the form a test compares.
 fn left_by(nodes: &mut [Node<'_>], node: usize) -> String {
     let core = &mut nodes[node].core;

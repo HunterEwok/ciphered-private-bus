@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A packet longer than the area for messages received with more text than its key opens made
+  `cpb_core_receive` return `CPB_STATUS_INTERNAL`, and the same part given again returned it too.
+  The packet is now discarded as its last part comes, with `CPB_CHECK_MALFORMED`. After any part
+  that the core fails to read it holds nothing of the message any more.
 - While a group copy moved a group member through several epochs and the table of events had no
   room for all of them at once, `cpb_core_get_state` still gave the epoch before the first of them
   with the `state_version` of a `CPB_EVENT_EPOCH_CHANGED` already reported. The snapshot now gives

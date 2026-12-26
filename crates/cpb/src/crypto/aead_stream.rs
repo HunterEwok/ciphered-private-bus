@@ -144,6 +144,23 @@ impl AeadStream {
         }
     }
 
+    /// Counts as much text as the stream can, so that any part that follows is longer than the algorithm
+    /// takes: a test reaches that end without the text before it.
+    #[cfg(all(
+        test,
+        any(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005",
+            feature = "suite-0x0006"
+        )
+    ))]
+    pub(crate) const fn count_every_text(&mut self) {
+        self.text_length = u64::MAX;
+    }
+
     /// Counts `part` as text.
     fn count(&mut self, part: &[u8]) -> Result<(), CryptoError> {
         self.text_length = self.text_length.checked_add(length_of(part)?).ok_or(CryptoError::Length)?;

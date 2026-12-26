@@ -42,6 +42,28 @@ const NUMBERED: [cpb_record_kind; 5] = [
     cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
 ];
 
+/// The kinds of record that a device may hold under two indexes at once, the one taken last and the one before:
+/// their index is one of `TWO_SLOTS` (api.md 5.2, A.3).
+const TWOFOLD: [cpb_record_kind; 3] = [
+    cpb_record_kind::CPB_RECORD_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_OWN_LINE,
+    cpb_record_kind::CPB_RECORD_HOST_LINE,
+];
+const TWO_SLOTS: std::ops::RangeInclusive<u32> = 0..=1;
+
+/// What a device holds as host. A device that has stopped being the host deletes it, and after a restart in
+/// between it first finishes deleting it (format 11.6).
+const OF_THE_HOST: [cpb_record_kind; 8] = [
+    cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+    cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
+    cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
+    cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
+    cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
+    cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
+];
+
 /// Whether a device in some state holds a record of some kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
@@ -89,8 +111,12 @@ struct Past {
     copied: BTreeSet<Vec<u8>>,
     /// The records that the core asked for at least once.
     asked_for: BTreeSet<RecordName>,
-    /// The records whose deletion failed and was not asked for again since the last startup.
+    /// The records whose deletion failed since the last startup and was not asked for again.
     not_deleted: BTreeSet<RecordName>,
+    /// The records that the last startup found although their deletion had failed, or although the power had
+    /// failed at a store request, after which their deletion may have been due. The device goes on from what
+    /// the application holds, and the text asks no second deletion of it (api.md 5.2).
+    left_by_a_startup: BTreeSet<RecordName>,
 }
 
 impl Past {
@@ -104,6 +130,27 @@ impl Past {
         } else {
             self.marks.remove(&mark);
         }
+    }
+
+    /// Whether a record that the state of the device has no use for may still be there.
+    fn is_excused(&self, name: RecordName) -> bool {
+        let is_of_the_host = |kind: &cpb_record_kind| kind.0 == name.kind;
+        let was_the_host = self.asked_for.iter().any(|asked| asked.kind == cpb_record_kind::CPB_RECORD_HOSTED_GROUP.0);
+        let has_to_go = was_the_host && OF_THE_HOST.iter().any(is_of_the_host);
+        self.not_deleted.contains(&name) || (self.left_by_a_startup.contains(&name) && !has_to_go)
+    }
+
+    /// Whether a record of `kind` may still be there although its deletion was due.
+    fn excuses_one_of(&self, kind: cpb_record_kind) -> bool {
+        self.not_deleted.iter().chain(&self.left_by_a_startup).any(|name| name.kind == kind.0)
+    }
+
+    fn starts_with(&mut self, held: &[RecordName], is_interrupted: bool) {
+        self.left_by_a_startup.append(&mut self.not_deleted);
+        if is_interrupted {
+            self.left_by_a_startup.extend(held);
+        }
+        self.left_by_a_startup.retain(|name| held.contains(name));
     }
 
     fn of(world: &World, device: usize) -> Self {
@@ -121,9 +168,12 @@ impl Past {
                         past.copy = GroupCopy::Unclear;
                     }
                 }
-                Happening::RecordsHeld(_) => {
+                Happening::RecordsHeld(held) => {
                     past.mark(Mark::Runs, false);
-                    past.not_deleted.clear();
+                    let held: Vec<RecordName> = held.iter().map(|(name, _)| *name).collect();
+                    // A request that the last run left without an answer interrupted what it was doing.
+                    past.starts_with(&held, !requests.is_empty());
+                    requests.clear();
                 }
                 Happening::Delivered { .. } => follows_a_message = true,
                 Happening::Call(call) => {
@@ -139,10 +189,11 @@ impl Past {
                     requests.insert(*store_id, (*name, record.is_some()));
                     past.asked_for.insert(*name);
                     past.not_deleted.remove(name);
+                    past.left_by_a_startup.remove(name);
                 }
                 Happening::StoreWaits { .. } => past.mark(Mark::AnswersWaited, true),
                 Happening::Stored { store_id, written } => {
-                    past.answered(requests.get(store_id).copied(), *written);
+                    past.answered(requests.remove(store_id), *written);
                 }
                 Happening::Event(event) => past.reported(event.kind, &event.detail, follows_a_message),
                 _ => {}
@@ -257,7 +308,8 @@ impl Standing {
                 (self.in_roles(&[BEFORE, BOOTSTRAPPED, MEMBER, HOST, CLOSED], &[STOPPED]), "format 11.2, 13.3")
             }
             cpb_record_kind::CPB_RECORD_GROUP_STATE => {
-                (self.in_roles(&[MEMBER, HOST], &[BOOTSTRAPPED, CLOSED, STOPPED]), "format 6.1, 11.6")
+                // What the host holds of it is in its full group state (format 6.4).
+                (self.in_roles(&[MEMBER], &[BOOTSTRAPPED, HOST, CLOSED, STOPPED]), "format 6.1, 11.6")
             }
             cpb_record_kind::CPB_RECORD_OWN_LINE => {
                 (self.in_roles(&[MEMBER], &[HOST, CLOSED, STOPPED]), "format 7.5, 11.6")
@@ -269,7 +321,9 @@ impl Standing {
                 let due: &[cpb_role] = if self.has_a_certificate { &[MEMBER] } else { &[] };
                 (self.in_roles(due, &[BEFORE, BOOTSTRAPPED, MEMBER, HOST, CLOSED, STOPPED]), "format 6.7")
             }
-            cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE => (in_a_group, "goals, goal 2"),
+            cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE => {
+                (if self.role == MEMBER { Place::Leftover } else { in_a_group }, "goals, goal 2; format C.1")
+            }
             cpb_record_kind::CPB_RECORD_REMOVED => {
                 (one_if(self.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED), "format 7.6; api.md 7.4")
             }
@@ -394,13 +448,17 @@ impl Holding {
             }
             // A test may put a record there that the core never asked for.
             let left = indexes.iter().map(|index| RecordName { kind: kind.0, index: *index }).filter(|name| {
-                place == Place::Leftover && self.past.asked_for.contains(name) && !self.past.not_deleted.contains(name)
+                place == Place::Leftover && self.past.asked_for.contains(name) && !self.past.is_excused(*name)
             });
             let left: Vec<u32> = left.map(|name| name.index).collect();
             if !left.is_empty() {
                 self.find(section, &format!("still holds {kind:?}, index {left:?}"));
             }
-            if indexes.len() > 1 && !NUMBERED.contains(&kind) {
+            if TWOFOLD.contains(&kind) {
+                if indexes.iter().any(|index| !TWO_SLOTS.contains(index)) {
+                    self.find("api.md A.3", &format!("holds {kind:?} under the indexes {indexes:?}"));
+                }
+            } else if indexes.len() > 1 && !NUMBERED.contains(&kind) {
                 self.find("api.md A.3", &format!("holds {} records {kind:?}", indexes.len()));
             }
         }
@@ -415,11 +473,9 @@ impl Holding {
         let epoch = u32::from(self.state.epoch);
         let count = u32::try_from(updates.len()).unwrap_or(u32::MAX);
         let latest: Vec<u32> = (epoch.saturating_sub(count)..epoch).collect();
-        let is_undeleted = self.past.not_deleted.iter().any(|name| {
-            name.kind == cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE.0
-                || name.kind == cpb_record_kind::CPB_RECORD_HOSTED_GROUP.0
-        });
-        if is_undeleted {
+        if self.past.excuses_one_of(cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE)
+            || self.past.excuses_one_of(cpb_record_kind::CPB_RECORD_HOSTED_GROUP)
+        {
             return;
         }
         if count > kept_updates || updates != latest {
@@ -438,8 +494,9 @@ impl Holding {
         }
     }
 
-    /// One record of a copied key for each device whose key the device reported copied, and evidence only
-    /// where it has still to be sent, or on the host for the devices of its group state.
+    /// At most one evidence and one reference for each device whose key the device reported copied, and evidence
+    /// only where it has still to be sent, or on the host for the devices of its group state. A device that
+    /// became the host may hold both of one device: the reference is of the time when it was a group member.
     fn compare_the_copied_keys(&mut self, lines: &BTreeSet<Vec<u8>>, holds_the_host: bool) {
         // After a power loss the device may hold evidence that it had no time to report.
         if self.past.has(Mark::LostPower) {
@@ -448,11 +505,11 @@ impl Holding {
         let evidence = self.indexes(cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE).len();
         let references = self.indexes(cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE).len();
         let copied = self.past.copied.len();
-        let is_undeleted = |name: &RecordName| name.kind == cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE.0;
-        if self.past.not_deleted.iter().any(is_undeleted) || self.state.role == cpb_role::CPB_ROLE_STOPPED {
+        let is_excused = self.past.excuses_one_of(cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE);
+        if is_excused || self.state.role == cpb_role::CPB_ROLE_STOPPED {
             return;
         }
-        if evidence.saturating_add(references) > copied {
+        if evidence > copied || references > copied {
             let text = format!("holds {evidence} evidence and {references} references of {copied} copied keys");
             self.find("format 7.3", &text);
         }
@@ -480,9 +537,8 @@ fn holding(world: &mut World, device: usize) -> Result<Option<Holding>, Failure>
     if holding.state.role == cpb_role::CPB_ROLE_HOST {
         let (_, requests) = world.admission_requests(device)?;
         let held = holding.indexes(cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
-        let is_undeleted =
-            holding.past.not_deleted.iter().any(|name| name.kind == cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST.0);
-        if held.len() != requests.len() && !is_undeleted {
+        let is_excused = holding.past.excuses_one_of(cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
+        if held.len() != requests.len() && !is_excused {
             let text = format!("holds {} records of the {} admission requests it gives", held.len(), requests.len());
             holding.find("format 8.5", &text);
         }
@@ -606,8 +662,6 @@ pub(crate) fn state_if_any(world: &mut World, device: usize) -> Result<Option<cp
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use cpb_simulator::device::Call;
     use cpb_simulator::interface::{Event, EventDetail};
     use cpb_simulator::storage::RecordName;
@@ -622,6 +676,7 @@ mod tests {
     const HOSTED_EPOCHS: u32 = 2;
     const STORE: u32 = 1;
     const OTHER_STORE: u32 = 2;
+    const MARK: RecordMark = RecordMark { length: 0, hash: 0 };
 
     fn standing(role: cpb_role, copy: GroupCopy) -> Standing {
         Standing {
@@ -726,24 +781,58 @@ mod tests {
         assert_eq!(past_of(without_power).copy, GroupCopy::Unclear);
     }
 
-    /// A deletion that failed leaves its record until the device asks again or starts again.
-    #[test]
-    fn a_failed_deletion_excuses_its_record_until_the_next_startup() {
-        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST.0, index: 0 };
-        let failed = vec![
-            Happening::StoreAsked { store_id: STORE, name, record: Some(RecordMark { length: 0, hash: 0 }) },
+    /// The happenings of a device that writes the record `name` and then fails to delete it.
+    fn with_a_failed_deletion(name: RecordName) -> Vec<Happening> {
+        vec![
+            Happening::StoreAsked { store_id: STORE, name, record: Some(MARK) },
             Happening::Stored { store_id: STORE, written: true },
             Happening::StoreAsked { store_id: OTHER_STORE, name, record: None },
             Happening::Stored { store_id: OTHER_STORE, written: false },
-        ];
-        let past = past_of(failed.clone());
-        assert_eq!(past.not_deleted, BTreeSet::from([name]));
-        assert_eq!(past.asked_for, BTreeSet::from([name]));
-        let mut started = failed;
-        started.push(Happening::RecordsHeld(Vec::new()));
-        started.push(call("cpb_core_start_session"));
-        let past = past_of(started);
-        assert!(past.not_deleted.is_empty() && past.has(Mark::Runs));
+        ]
+    }
+
+    fn started_with(held: &[RecordName]) -> [Happening; 2] {
+        [Happening::RecordsHeld(held.iter().map(|name| (*name, MARK)).collect()), call("cpb_core_start_session")]
+    }
+
+    /// A deletion that failed excuses its record, also after a startup, until the device asks for it again.
+    #[test]
+    fn a_failed_deletion_excuses_its_record() {
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE.0, index: 0 };
+        let mut happenings = with_a_failed_deletion(name);
+        assert!(past_of(happenings.clone()).is_excused(name));
+        happenings.extend(started_with(&[name]));
+        let past = past_of(happenings.clone());
+        assert!(past.is_excused(name) && past.has(Mark::Runs));
+        happenings.push(Happening::StoreAsked { store_id: STORE, name, record: None });
+        assert!(!past_of(happenings).is_excused(name));
+    }
+
+    /// What a former host held it finishes deleting after a restart (format 11.6).
+    #[test]
+    fn a_former_host_finishes_its_deletions_after_a_startup() {
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_HOSTED_GROUP.0, index: 0 };
+        let mut happenings = with_a_failed_deletion(name);
+        assert!(past_of(happenings.clone()).is_excused(name));
+        happenings.extend(started_with(&[name]));
+        assert!(!past_of(happenings).is_excused(name));
+    }
+
+    /// Power that failed at a store request excuses what the device held; power that failed at rest nothing.
+    #[test]
+    fn a_power_loss_excuses_records_only_at_a_store_request() {
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE.0, index: 0 };
+        let written = with_a_failed_deletion(name).into_iter().take(2);
+        let mut at_rest: Vec<Happening> = written.collect();
+        let mut at_a_request = at_rest.clone();
+        at_rest.push(Happening::PowerLost);
+        at_rest.extend(started_with(&[name]));
+        assert!(!past_of(at_rest).is_excused(name));
+        let group = RecordName { kind: cpb_record_kind::CPB_RECORD_GROUP.0, index: 0 };
+        at_a_request.push(Happening::StoreAsked { store_id: OTHER_STORE, name: group, record: Some(MARK) });
+        at_a_request.push(Happening::PowerLost);
+        at_a_request.extend(started_with(&[name]));
+        assert!(past_of(at_a_request).is_excused(name));
     }
 
     #[test]
@@ -760,7 +849,12 @@ mod tests {
         let mut right = holding(cpb_role::CPB_ROLE_MEMBER, &member);
         right.compare_the_kinds();
         assert_eq!(right.found, Vec::<String>::new());
+        let twofold = super::TWOFOLD.map(|kind| (kind, 1));
+        let mut right = holding(cpb_role::CPB_ROLE_MEMBER, &[member.as_slice(), &twofold].concat());
+        right.compare_the_kinds();
+        assert_eq!(right.found, Vec::<String>::new());
         let mut wrong: Vec<(cpb_record_kind, u32)> = member.into_iter().skip(1).collect();
+        wrong.push((cpb_record_kind::CPB_RECORD_GROUP_STATE, 2));
         wrong.extend([(cpb_record_kind::CPB_RECORD_HOSTED_GROUP, 1), (cpb_record_kind::CPB_RECORD_GROUP, 1)]);
         let mut wrong = holding(cpb_role::CPB_ROLE_MEMBER, &wrong);
         wrong.compare_the_kinds();
@@ -769,6 +863,7 @@ mod tests {
             [
                 "holds no CPB_RECORD_DEVICE_KEY (goals, assumption 3)",
                 "holds 2 records CPB_RECORD_GROUP (api.md A.3)",
+                "holds CPB_RECORD_GROUP_STATE under the indexes [0, 2] (api.md A.3)",
                 "still holds CPB_RECORD_HOSTED_GROUP, index [1] (format 11.6, 13.3)",
             ]
         );
@@ -791,6 +886,23 @@ mod tests {
             host.compare_the_epochs(KEPT_UPDATES, HOSTED_EPOCHS);
             assert_eq!(host.found.len(), expected, "{:?}", host.found);
         }
+    }
+
+    #[test]
+    fn a_host_holds_its_full_group_state_and_at_times_what_it_held_as_a_member() {
+        let host = standing(cpb_role::CPB_ROLE_HOST, GroupCopy::None);
+        assert_eq!(host.place_of(cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE).0, Place::Due);
+        for kind in super::TWOFOLD {
+            assert_eq!(host.place_of(kind).0, Place::Open, "{kind:?}");
+        }
+        let both = [
+            (cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE, 0),
+            (cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE, 0),
+        ];
+        let mut host = holding(cpb_role::CPB_ROLE_HOST, &both);
+        host.past.copied.insert(b"copied device".to_vec());
+        host.compare_the_copied_keys(&host.past.copied.clone(), true);
+        assert_eq!(host.found, Vec::<String>::new());
     }
 
     #[test]

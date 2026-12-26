@@ -171,15 +171,17 @@ pub fn moves_of_a_life(random: &mut Random, story: Move) -> Vec<Move> {
     Move::OPTIONAL.into_iter().filter(|one| random.chance(1, 2) || *one == story).collect()
 }
 
-/// The next move: more than half deliver.
-pub fn next_move(random: &mut Random, moves: &[Move]) -> Move {
-    /// Of `TURNS` moves, those that deliver and those after which the network is at rest.
+/// The next move: more than half deliver, and some take the `story` of the life.
+pub fn next_move(random: &mut Random, moves: &[Move], story: Move) -> Move {
+    /// Of `TURNS` moves, those that deliver, those after which the network is at rest and those of the story.
     const TURNS: u64 = 20;
     const DELIVERING: u64 = 10;
     const RESTING: u64 = 12;
+    const TELLING: u64 = 14;
     match random.below(TURNS) {
         turn if turn < DELIVERING => Move::Deliver,
         turn if turn < RESTING => Move::Rest,
+        turn if turn < TELLING => story,
         _ => moves.get(pick(random, moves.len())).copied().unwrap_or(Move::Deliver),
     }
 }
@@ -345,6 +347,12 @@ impl Life {
     /// A device broke a rule of the interface or did otherwise than the text says, or the process of the
     /// captured devices failed.
     pub fn take(&mut self, world: &mut World, test: &str, random: &mut Random, step: Move) -> Result<(), Failure> {
+        if Move::STORIES.contains(&step) {
+            self.meet("stories begun");
+            if let Some(is_captured) = step.needs_a_captured_host() {
+                self.host_of_a_kind(world, test, random, is_captured)?;
+            }
+        }
         match step {
             Move::Deliver => self.deliver_some(world, random)?,
             Move::Rest => self.rest(world)?,
@@ -657,9 +665,8 @@ impl Life {
         Ok(())
     }
 
-    /// The group owner makes a core or a captured group member the host, and at times removes the former one or
-    /// finds the new one cut off.
-    fn new_host(&mut self, world: &mut World, test: &str, random: &mut Random) -> Result<(), Failure> {
+    /// The group members that the group owner can make the host.
+    fn candidates(&self, world: &mut World) -> Result<Vec<Acting>, Failure> {
         let mut candidates = Vec::new();
         for member in self.honest_members(world) {
             if state_of(world, member.device)?.role == cpb_role::CPB_ROLE_MEMBER {
@@ -667,39 +674,84 @@ impl Life {
             }
         }
         candidates.extend(self.captured_in_the_epoch_of_the_owner(world)?.into_iter().map(Acting::Captured));
-        let Some(new_host) = one_of(random, &candidates) else { return Ok(()) };
+        Ok(candidates)
+    }
+
+    /// The group owner makes a captured device the host, or a core one, if the host is not of that kind; the
+    /// former host stays, and everyone hears of the new one.
+    fn host_of_a_kind(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        random: &mut Random,
+        is_captured: bool,
+    ) -> Result<(), Failure> {
+        if self.group.captured_host.is_some() == is_captured {
+            return Ok(());
+        }
+        self.reach_all(world);
+        self.rest(world)?;
+        let mut candidates = self.candidates(world)?;
+        candidates.retain(|candidate| matches!(candidate, Acting::Captured(_)) == is_captured);
+        if let Some(new_host) = one_of(random, &candidates) {
+            self.move_host_to(world, test, &new_host, FormerHost::Stays)?;
+            self.rest(world)?;
+        } else {
+            self.meet("stories without a host of their kind");
+        }
+        Ok(())
+    }
+
+    /// The group owner makes a core or a captured group member the host, and at times removes the former one or
+    /// finds the new one cut off.
+    fn new_host(&mut self, world: &mut World, test: &str, random: &mut Random) -> Result<(), Failure> {
+        let Some(new_host) = one_of(random, &self.candidates(world)?) else { return Ok(()) };
         let is_needed = self.group.captured_host.is_none() && self.honest_members(world).len() <= LEAST_CORE_MEMBERS;
         let former = if random.chance(1, 4) && !is_needed { FormerHost::Removed } else { FormerHost::Stays };
+        if self.move_host_to(world, test, &new_host, former)? && random.chance(1, 3) {
+            let participant = match new_host {
+                Acting::Core(member) => Participant::Device(member.device),
+                Acting::Captured(holder) => Participant::Captured(holder.position),
+            };
+            self.cut_off_from(world, participant);
+        }
+        Ok(())
+    }
+
+    /// The group owner makes `new_host` the host, unless a core device refuses the last group copy, which may
+    /// lag behind the group state it holds; whether it did.
+    fn move_host_to(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        new_host: &Acting,
+        former: FormerHost,
+    ) -> Result<bool, Failure> {
         let before = self.group.host.clone();
         let was_captured = self.group.captured_host.is_some();
-        let participant = match &new_host {
+        match new_host {
             Acting::Core(member) => {
                 if !give_last_copy(world, &self.group, member.device)? {
-                    return Ok(());
+                    return Ok(false);
                 }
                 update_owner_key_on(world, test, &self.group, member.device)?;
                 approve_on_new_host(world, test, &mut self.group, member, former)?;
-                Participant::Device(member.device)
             }
             Acting::Captured(holder) => {
                 move_host_to_captured_in_flight(world, &mut self.group, holder, former)?;
-                Participant::Captured(holder.position)
             }
-        };
+        }
         if former == FormerHost::Removed && !was_captured {
             self.removed.push(before);
         }
         self.forget_the_certificate();
-        if random.chance(1, 3) {
-            self.cut_off_from(world, participant);
-        }
         self.meet(match (was_captured, matches!(new_host, Acting::Captured(_))) {
             (true, true) => "moves from a captured host to a captured one",
             (true, false) => "moves from a captured host to a core one",
             (false, true) => "moves from a core host to a captured one",
             (false, false) => "moves from a core host to a core one",
         });
-        Ok(())
+        Ok(true)
     }
 
     /// The attacker gives every device but the host the owner key updates that a captured host keeps.
@@ -1109,8 +1161,9 @@ mod tests {
             let mut random = Random::new(seed);
             let mut life = Life::begin(&mut world, TEST, life_cycle_suite(), true, (0, CAPTURED_ALONE))?;
             world.faults = faults_of_a_life(&mut random);
+            let story = super::one_of(&mut random, &Move::STORIES).ok_or("no story")?;
             for step in 0..STEPS {
-                let next = next_move(&mut random, &Move::OPTIONAL);
+                let next = next_move(&mut random, &Move::OPTIONAL, story);
                 // A new device is a core.
                 if next == Move::Bootstrapping {
                     continue;
@@ -1133,6 +1186,8 @@ mod tests {
             "removals",
             "revocations",
             "revocations taken back",
+            "stories begun",
+            "stories without a host of their kind",
         ];
         assert_eq!(met.into_iter().collect::<Vec<_>>(), expected);
         Ok(())

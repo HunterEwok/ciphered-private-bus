@@ -371,8 +371,9 @@ attacker gives earlier messages again, to their receiver or to another device, b
 alone, cuts a device off and starts a copy of one. Each life takes about half of these kinds of steps, and at
 least one of four that are several steps in a row: a device hears what a copy of it announced, packets come
 again after a revocation was taken back, a former host passes on what a new one that nobody hears yet signed,
-and a transfer to the host overtakes the line packet of its sender. Four lives in a row have the four, and
-the last result line of a run says how often each situation came about. Every run of the schedules of `fuzz_schedules.rs`
+and a transfer to the host overtakes the line packet of its sender. A life takes one of the four more often
+than any other step, after a move of the host to a device of the kind it needs; four lives in a row have the
+four. The last result line of a run, and each life that fails, says how often each situation came about. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
 be what a participant made, and a refusal has to name its check and to change nothing. The messages of

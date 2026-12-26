@@ -7,7 +7,9 @@
 //! updates the owner key; a captured host revokes keys and takes the revocations back; the attacker repeats
 //! earlier messages, cuts devices off and copies one. A life takes about half of the kinds of moves, so that
 //! one kind does not always undo what another began, and at least one of the moves of several steps
-//! (`Move::STORIES`): in each a device has to refuse, or to take, a message because of what came before it.
+//! (`Move::STORIES`), which it takes more often than any other: in each a device has to refuse, or to take, a
+//! message because of what came before it. Before it the group owner moves the host to a device of the kind the
+//! story needs.
 //!
 //! The oracle (`cpb_conformance::oracle`) checks after every step what the bus model forbids, that no packet is
 //! taken twice, that a certificate comes from the host it names, that a device beside its copy stops, and that
@@ -138,7 +140,7 @@ fn play(
     let mark = world.mark();
     let mut steps = Vec::new();
     for round in 0..STEPS_OF_A_LIFE {
-        let next = next_move(&mut random, &moves);
+        let next = next_move(&mut random, &moves, story);
         let label = format!("{name}, step {round} ({next:?})");
         steps.push((world.mark(), label.clone()));
         watchdog.begin(watchdog.too_long(TEST, SECTION, seed, &label));
@@ -178,6 +180,9 @@ fn play(
         if let Err(failure) = world.end() {
             failed.push(format!("{name}, at rest: {failure}"));
         }
+    }
+    for finding in &mut failed {
+        *finding = format!("{finding}\nthe life until then: {account:?}");
     }
     if is_told && !failed.is_empty() {
         failed.push(tell_the_run(&mut world, TEST, &life.named_devices(), &steps)?);

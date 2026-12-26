@@ -172,6 +172,8 @@ mod unit_packets;
 #[cfg(test)]
 mod unit_packets_support;
 #[cfg(test)]
+mod unit_parts_written;
+#[cfg(test)]
 mod unit_pipes;
 #[cfg(test)]
 mod unit_pipes_support;

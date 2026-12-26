@@ -212,6 +212,7 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_epoch_before_or_the_one_begun()
         node.core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
     };
     let reached = lose_power_at_every_record(&config, &keys, &storages[HOST], &begin);
+    write_every_part_of_every_set(&config, &keys, &storages[HOST], &begin, &reached);
     let number = |held: &Held| (held.0, held.1, held.2);
     // Before the record of what was approved, and from it on.
     assert_eq!(number(&reached[0]), (Role::Host, TEST_EPOCH, EARLIER));
@@ -398,10 +399,12 @@ fn a_host_keeps_the_latest_updates_and_the_groups_of_the_epochs_before_them() {
     }
     // A loss of power while the last update takes the place of the earliest leaves the same.
     let before = earlier.unwrap();
-    let reached = lose_power_at_every_record(&config, &keys, &before, &|node| {
+    let begin = |node: &mut Node<'_>| {
         let (next, after) = (keys.next(UPDATES - 1), keys.next(UPDATES));
         node.core.update_owner_key(START, next, after).unwrap();
-    });
+    };
+    let reached = lose_power_at_every_record(&config, &keys, &before, &begin);
+    write_every_part_of_every_set(&config, &keys, &before, &begin, &reached);
     let after = reached.last().unwrap();
     assert!(reached.iter().skip(1).all(|held| held == after), "{reached:?}");
 

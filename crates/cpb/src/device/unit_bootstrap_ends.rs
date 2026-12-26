@@ -26,7 +26,7 @@ use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, Passed, collect, fill_events, memories};
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::host_line_message;
-use super::unit_support::{Memory, Rounds, built_suites, first_suite, poll_record};
+use super::unit_support::{Memory, Polled, Rounds, WriteLost, built_suites, every_part_of, first_suite, poll_record};
 use super::{Core, KeyReference};
 use crate::codec::{MessageKind, PacketKind};
 use crate::limits::SealCounter;
@@ -474,6 +474,67 @@ fn a_session_begun_before_the_host_answers_keeps_the_group_state_being_written()
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     let state = nodes[NEW].core.state();
     assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING));
+}
+
+/// The sets of records that wait together, at most, for the first group state of a new device.
+const MOST_SETS: usize = 16;
+
+/// The new device of a pair, bootstrapped, takes the group state that names it. Of the set `set` of the
+/// records that wait together for it, the part that `kept` names is written and the rest lost as `lost`
+/// says, or all of it without `kept`; then the device starts again, which must pass. How many records the
+/// set has, and what the device is.
+fn new_device_after_part(set: usize, kept: Option<(&[bool], WriteLost)>) -> (usize, (Role, u32)) {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let message = host_line_message(&naming_new_device(&nodes, NAMING), NEW_LINE);
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &message), Ok(()));
+    let (new, disk) = (&mut nodes[NEW], &mut disks[NEW]);
+    let mut waiting: Vec<Polled> = Vec::new();
+    for _ in 0..=set {
+        for polled in waiting.drain(..) {
+            new.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+            disk.apply(polled);
+        }
+        new.take_events();
+        waiting.extend(core::iter::from_fn(|| poll_record(&mut new.core)));
+    }
+    let size = waiting.len();
+    let whole = vec![true; size];
+    let (kept, lost) = kept.unwrap_or((&whole, WriteLost::Failed));
+    for (polled, kept) in waiting.into_iter().zip(kept) {
+        if lost == WriteLost::Failed {
+            let status = if *kept { Status::Ok } else { Status::StorageFailed };
+            new.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+        }
+        if *kept {
+            disk.apply(polled);
+        }
+    }
+    if lost == WriteLost::Failed {
+        store_on(new, disk);
+    }
+    let case = format!("set {set}, written {kept:?}, {lost:?}");
+    let mut node = disk.try_restart(&mut again, new).unwrap_or_else(|status| panic!("{case}: {status:?}"));
+    assert_eq!(start_on(&mut node, disk), Ok(()), "{case}");
+    let state = node.core.state();
+    (size, (state.role, state.group_state_number))
+}
+
+#[test]
+fn a_new_device_starts_with_any_part_of_the_records_of_its_first_group_state() {
+    let sizes: Vec<_> =
+        (0..MOST_SETS).map(|set| new_device_after_part(set, None).0).take_while(|size| *size > 0).collect();
+    assert!(sizes.iter().any(|records| *records > 1) && sizes.len() < MOST_SETS, "{sizes:?}");
+    for (set, size) in sizes.iter().enumerate().filter(|(_, size)| **size > 1) {
+        let parts = every_part_of(*size).into_iter().flat_map(|part| WriteLost::ALL.map(|lost| (part.clone(), lost)));
+        for (part, lost) in parts {
+            let (_, (role, number)) = new_device_after_part(set, Some((&part, lost)));
+            let admitted = (role, number) == (Role::Member, NAMING);
+            assert!(admitted || role == Role::NewDevice, "set {set} {part:?} {lost:?}: {role:?} {number}");
+        }
+    }
 }
 
 #[test]

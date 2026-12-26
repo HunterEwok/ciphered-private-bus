@@ -721,6 +721,7 @@ fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     let before = held(&nodes[NEW].core, &storages[NEW]);
     let take = |node: &mut Node<'_>| give_copy(&mut node.core, &copy, keys.public(1), COPY_PART).unwrap();
     let reached = lose_power_at_every_record(&configuration, &keys, &storages[NEW], &take);
+    write_every_part_of_every_set(&configuration, &keys, &storages[NEW], &take, &reached);
     let last = reached.last().unwrap().clone();
     assert!(reached.iter().all(|held| [&before, &last].contains(&held)), "{reached:?}");
     assert_eq!(last.0, Role::NewDevice);
@@ -729,6 +730,7 @@ fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
     storages[NEW].store_all(&mut nodes[NEW]);
     let reached = lose_power_at_every_record(&configuration, &keys, &storages[NEW], &|node| update(node, &keys, 0));
+    write_every_part_of_every_set(&configuration, &keys, &storages[NEW], &|node| update(node, &keys, 0), &reached);
     let last = reached.last().unwrap().clone();
     let with_copy = held(&nodes[NEW].core, &storages[NEW]);
     assert!(reached.iter().all(|held| [&with_copy, &last].contains(&held)), "{reached:?}");

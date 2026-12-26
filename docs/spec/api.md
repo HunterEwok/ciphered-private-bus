@@ -668,15 +668,16 @@ the references of copied keys, bootstraps no device and issues no group state ce
 on as a group member in the epoch it reached; if a group state it takes does not name the device, it
 stops as a removed device (Section 7.4).
 
-When the host takes the group closure of the group state it hosts, it does not stop ([GOALS],
-goal 10; [FORMAT], Section 6.6). It stores `CPB_RECORD_GROUP_CLOSURE`, reports
-`CPB_EVENT_GROUP_CLOSED`, and its role in the state snapshot becomes `CPB_ROLE_HOST_AFTER_CLOSURE`.
-From then on, also after a restart, it only brings group members that fell behind to the epoch of
-the group closure and gives them the group closure. It takes no group state, HostLine or packet
-(`CPB_CHECK_GROUP_CLOSED`), and a function that would send a transfer, bootstrap a device or issue a
-group state certificate returns `CPB_STATUS_GROUP_CLOSED`. It stops only as any device does, when it
-holds evidence that its own key is copied (Section 3.3). The group owner changes nothing more in a
-closed group: the functions of Section 8 return `CPB_STATUS_WRONG_STATE` there.
+When the host takes the group closure of the group state it hosts, it does not stop ([GOALS], goal
+10; [FORMAT], Section 6.6). It stores `CPB_RECORD_GROUP_CLOSURE`, reports `CPB_EVENT_GROUP_CLOSED`,
+and its role in the state snapshot becomes `CPB_ROLE_HOST_AFTER_CLOSURE`. From then on, also after a
+restart, it only brings group members that fell behind to the epoch of the group closure and gives
+them the group closure. It takes no group state, HostLine or packet (`CPB_CHECK_GROUP_CLOSED`), and
+a function that would send a transfer, bootstrap a device or issue a group state certificate returns
+`CPB_STATUS_GROUP_CLOSED`. It stops only as any device does, when it holds evidence that its own key
+is copied (Section 3.3). The group owner changes nothing more in a closed group: the functions of
+Section 8 that take a core return `CPB_STATUS_WRONG_STATE` there. Only the group state that the host
+holds can still be read (Section 8.3).
 
 ### 7.2. Bootstrapping
 
@@ -783,7 +784,8 @@ only by bootstrapping with a new device key.
 The group owner manages the group on the host ([GOALS], System Components; [FORMAT], Section 11),
 with functions of the same core. A build MAY leave out the host (Section 2.7); these functions then
 return `CPB_STATUS_NOT_BUILT`, and on a core that is not the host those that need one return
-`CPB_STATUS_NOT_HOST` (Section 8.5 names the exception).
+`CPB_STATUS_NOT_HOST` (Section 8.5 names the exception). Reading a group state needs no host, only a
+core that holds that group state (Section 8.3).
 
 | Task | Functions | Signatures the core asks for |
 | --- | --- | --- |
@@ -953,10 +955,10 @@ The role of a new device is `CPB_ROLE_HOST_WITHOUT_GROUP_STATE` from the copy on
 a bootstrapped device keep their role, and the copy beside it in their records, until the owner key
 is updated: the core then ends its session and has that role too, with the same device key. If such
 a device moves to another epoch by an owner key update that was not made on it, it drops the copy,
-and the functions of Section 8 give `CPB_STATUS_NOT_HOST` again. A copy whose later group state has
-no line of the group member shows that the group owner has removed it; the group member does not
-take it and can become the host only as a new device with a new device key, in a new core. The host
-and a host without a group state take no copy.
+and the functions of Section 8 that need a host give `CPB_STATUS_NOT_HOST` again. A copy whose later
+group state has no line of the group member shows that the group owner has removed it; the group
+member does not take it and can become the host only as a new device with a new device key, in a new
+core. The host and a host without a group state take no copy.
 
 The admission requests and the suspensions of the former host do not pass to the new one: the new
 devices are bootstrapped again, and the application suspends again whom it needs to.

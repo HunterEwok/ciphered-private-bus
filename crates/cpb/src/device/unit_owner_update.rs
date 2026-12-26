@@ -229,6 +229,9 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_epoch_before_or_the_one_begun()
     assert_eq!(failed.iter().filter(|(_, held)| held.1 == TEST_EPOCH).count(), 1);
 }
 
+/// The owner key updates that the test makes one after the other.
+const UPDATES_IN_A_ROW: u32 = 2;
+
 #[test]
 fn updates_that_follow_one_another_all_go_to_all_devices_also_from_a_host_that_keeps_none() {
     let keys = OwnerKeys::new();
@@ -239,9 +242,10 @@ fn updates_that_follow_one_another_all_go_to_all_devices_also_from_a_host_that_k
         let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
         update(&mut nodes[HOST], &keys, 0);
         storages[HOST].store_all(&mut nodes[HOST]);
-        // A group copy leads from its group state on: a host that keeps no update of that way makes none.
+        // A group copy leads from its group state on, through no more updates than a device of these limits
+        // keeps: a host that keeps fewer than two makes no second one in a row.
         let host = &mut nodes[HOST];
-        if kept == 0 {
+        if kept < UPDATES_IN_A_ROW {
             assert_eq!(host.core.update_owner_key(START, keys.next(1), keys.next(2)), Err(Status::Capacity));
         } else {
             update(host, &keys, 1);

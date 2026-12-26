@@ -1241,19 +1241,34 @@ fn every_device_follows_a_host_that_made_several_owner_key_updates_after_its_cop
 }
 
 #[test]
-fn a_host_that_made_more_updates_than_it_keeps_brings_no_device_of_the_copy_to_itself() {
+fn the_group_owner_makes_no_more_updates_in_a_row_than_a_copy_may_lead_through() {
     let keys = OwnerKeys::new();
     let config = managing_config();
-    let made = usize::try_from(KEPT_UPDATES).unwrap() + 1;
-    let mut memories = memories(&config, DEVICES + 1 + made);
-    let nodes = devices_with_new_host(&mut memories, &keys, [0, made], (false, false));
-    let (new_host, others) = nodes.split_last().unwrap();
-    let state = new_host.core.state();
-    assert_eq!((state.role, state.epoch), (Role::Host, epoch_after(made)));
-    // The first link is gone, so no device can check what the later ones lead to (format 7.4, 13.3).
-    for node in others {
-        assert_eq!(node.core.state().epoch, TEST_EPOCH);
+    let kept = usize::try_from(KEPT_UPDATES).unwrap();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
+    host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
+    let host = &mut nodes[HOST];
+    for after in 0..kept {
+        update(host, &keys, after);
+        storages[HOST].store_all(host);
     }
+    // One more, and the copy would lead through more updates after its group state than a device of
+    // these limits keeps: no such device could take it.
+    let one_more = host.core.update_owner_key(START, keys.next(kept), keys.next(kept + 1));
+    assert_eq!(one_more, Err(Status::Capacity));
+    let copy = copy_of(&storages[HOST]);
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new.core, &copy, keys.next(kept), copy.len()).unwrap();
+    storage.store_all(&mut new);
+    assert_eq!((new.core.state().role, new.core.state().epoch), (Role::HostWithoutGroupState, epoch_after(kept)));
+    // Nor does the device that took the copy make one more from the same group state.
+    let one_more = new.core.update_owner_key(START, keys.next(kept), keys.next(kept + 1));
+    assert_eq!(one_more, Err(Status::Capacity));
+    // Once a group state of the epoch reached is approved, the next update is made.
+    approve_state(host, &mut storages[HOST], &keys);
+    update(host, &keys, kept);
 }
 
 #[test]

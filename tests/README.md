@@ -301,6 +301,17 @@ in between (`docs/spec/format.md`, Section 9.5); a group member becomes ready on
 host that it then shows (Section 9.6); and a device that is given an announcement of a copy of itself
 stops (Sections 7.2 and 7.3).
 
+A run that ended well is not over: when its world is dropped, the network loses nothing more and reaches
+everyone, every waiting store request is carried out and the time passes on, and then two things are
+checked of every device (`tests/conformance/src/at_rest.rs`, `full_load.rs`). Its nonvolatile memory holds
+the records of the state it is in, as `docs/spec/format.md`, Appendix C.1, and `docs/spec/api.md`, Appendix
+A.3, list them, and no other. And it still has the room its limits state: it is filled with transfers, the
+host with bootstrapping codes, both twice, and after new sessions of all the host and each ready group
+member hold the session of each other. No test asks for this ending and none can leave it out; a test that
+fails or whose library broke a rule of the interface has none, and of a test that builds many groups the
+first eight take the full load, of a fuzzer every one. `tests/conformance/tests/at_rest.rs` checks that in
+a quiet group the ending reaches every device.
+
 The interface does not show the memory of a device that no event, record or snapshot reports: the
 owner key update records it keeps, the rank of a packet under the receiver's limit, the sessions of
 the attacker. The properties about them are `outside` or are checked by the tests their rows name.

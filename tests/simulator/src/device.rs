@@ -1030,6 +1030,11 @@ impl Device {
         Ok(call("cpb_core_get_state", status))
     }
 
+    /// Whether the device has power and a core that gives its state.
+    pub fn gives_a_state(&mut self) -> bool {
+        self.get_state_sized(struct_size::<cpb_core_state>()).is_ok_and(Call::is_ok)
+    }
+
     /// The state snapshot (api.md 5.3).
     ///
     /// # Errors

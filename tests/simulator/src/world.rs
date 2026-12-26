@@ -5,6 +5,7 @@
 //! (api.md 11.3). A test drives it step by step or lets it run; every input and output goes into
 //! the history, from which a failed run is told and repeated.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -299,7 +300,16 @@ pub trait Observer: std::fmt::Debug {
     ///
     /// What the observer holds to does not hold.
     fn after_step(&mut self, world: &mut World) -> Result<(), String>;
+
+    /// What a run that ended well is still put to when its world is dropped, if anything; an error fails the
+    /// test (`World`, `Drop`).
+    fn ending(&self) -> Option<Ending> {
+        None
+    }
 }
+
+/// The last checks of a run, with its observer in place.
+pub type Ending = Box<dyn FnOnce(&mut World) -> Result<(), String>>;
 
 /// A setup packet or a data packet of a transfer that a device sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,6 +322,8 @@ pub struct TransferPacket {
     pub transfer_number: u32,
     /// The number of the data packet, or `SETUP_PACKET_NUMBER`.
     pub packet_number: u32,
+    /// Whether it carries the end-of-transfer flag.
+    pub is_last: bool,
 }
 
 /// The number of the setup packet of a transfer (format 9.5).
@@ -381,6 +393,8 @@ pub struct World {
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
+    /// Whether a check of the run failed (`note_a_failure`).
+    has_failed: Cell<bool>,
     /// The random values of owner keys and of their confirmations. They have a generator of their own, so
     /// that the group owner takes nothing for them from the choices a seed gives a run.
     owner_key_random: Random,
@@ -390,6 +404,20 @@ pub struct World {
 fn key_at(keys: &[OwnerKeyPair], epoch: u16) -> Result<Vec<u8>, String> {
     let pair = keys.get(usize::from(epoch)).ok_or_else(|| format!("no key of epoch {epoch}"))?;
     Ok(pair.public_key.clone())
+}
+
+/// A run that ended well is put to the ending of its observer: a test need not ask for it, and no test
+/// leaves it out. A run in which a check failed or a rule of the interface was broken has none.
+impl Drop for World {
+    fn drop(&mut self) {
+        if std::thread::panicking() || self.has_failed.get() || !self.violations().is_empty() {
+            return;
+        }
+        let ending = self.observer.as_ref().and_then(|observer| observer.ending());
+        if let Some(Err(failure)) = ending.map(|ending| ending(self)) {
+            std::panic::panic_any(failure);
+        }
+    }
 }
 
 impl World {
@@ -425,8 +453,52 @@ impl World {
             quiet_deliveries: 0,
             captured_devices: None,
             random: Random::new(seed),
+            has_failed: Cell::new(false),
             owner_key_random: Random::new(!seed),
         }
+    }
+
+    /// Notes that a check of the run failed: the run has no ending then.
+    pub fn note_a_failure(&self) {
+        self.has_failed.set(true);
+    }
+
+    /// Ends every disturbance the test set up: from now on the network loses nothing and reaches everyone,
+    /// every store request is answered and carried out, those that wait included, the application polls every
+    /// device, and the signatures that wait for the test are cancelled. A core that gives no state, as one that was
+    /// wiped, is taken away.
+    ///
+    /// # Errors
+    ///
+    /// A device broke a rule of the interface.
+    pub fn calm(&mut self) -> Result<(), String> {
+        self.faults = Faults::default();
+        self.store_policy = StorePolicy::default();
+        self.isolated.clear();
+        self.left_unconfirmed.clear();
+        self.kept_at_deletion.clear();
+        self.unpolled.clear();
+        for (position, device) in self.devices.iter_mut().enumerate() {
+            device.leaves_events = false;
+            if !device.gives_a_state() {
+                device.power_off();
+                if let Some(deadline) = self.deadlines.get_mut(position) {
+                    *deadline = None;
+                }
+            }
+        }
+        let powered: Vec<usize> = (0..self.devices.len())
+            .filter(|position| self.devices.get(*position).is_some_and(Device::is_powered))
+            .collect();
+        for position in &powered {
+            self.answer_held_stores(*position)?;
+        }
+        for (participant, request) in std::mem::take(&mut self.held_signatures) {
+            if powered.iter().any(|position| Participant::Device(*position) == participant) {
+                self.cancel_signature(participant, request.request_id)?;
+            }
+        }
+        Ok(())
     }
 
     /// Runs the observer, if there is one, on the world as it is now. The simulator runs it after
@@ -1756,7 +1828,7 @@ impl ShownPeer {
 mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, Happening, Heard, ShownPeer, World, is_evidence};
+    use super::{DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, ShownPeer, World, is_evidence};
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
@@ -1767,6 +1839,45 @@ mod tests {
     /// A store request the library of these tests never made, so it refuses the answer.
     const NEVER_MADE: StoreRequest =
         StoreRequest { store_id: 1, name: RecordName { kind: 1, index: 0 }, operation: Operation::Delete };
+
+    /// What an ending that failed says.
+    const ENDED: &str = "ended";
+
+    /// An observer whose runs end badly.
+    #[derive(Debug)]
+    struct EndsBadly;
+
+    impl Observer for EndsBadly {
+        fn after_step(&mut self, _world: &mut World) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ending(&self) -> Option<Ending> {
+            Some(Box::new(|world| {
+                if world.observer.is_none() {
+                    return Err("the observer is not in place".to_owned());
+                }
+                Err(ENDED.to_owned())
+            }))
+        }
+    }
+
+    /// The ending runs when the world of a run is dropped, and what it says fails the test, unless a check of
+    /// the run failed before.
+    #[test]
+    fn a_run_without_a_failure_is_put_to_its_ending() {
+        for has_failed in [false, true] {
+            let ended = std::panic::catch_unwind(|| {
+                let mut world = World::new(SEED);
+                world.observer = Some(Box::new(EndsBadly));
+                if has_failed {
+                    world.note_a_failure();
+                }
+            });
+            let said = ended.err().and_then(|said| said.downcast::<String>().ok()).map(|said| *said);
+            assert_eq!(said, (!has_failed).then(|| ENDED.to_owned()));
+        }
+    }
 
     fn world_with_a_device() -> Result<(World, usize), String> {
         let mut world = World::new(SEED);

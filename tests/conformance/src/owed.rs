@@ -579,8 +579,13 @@ mod tests {
 
         /// `sender` sends the packet `packet_number` as message `id`.
         fn sends(&mut self, id: u64, (sender, receiver): (usize, usize), packet_number: u32) {
-            let packet =
-                TransferPacket { sender, receiver: reference(receiver), transfer_number: TRANSFER, packet_number };
+            let packet = TransferPacket {
+                sender,
+                receiver: reference(receiver),
+                transfer_number: TRANSFER,
+                packet_number,
+                is_last: false,
+            };
             self.world.transfer_packets.insert(id, packet);
             self.world.seen.push(Envelope {
                 id,

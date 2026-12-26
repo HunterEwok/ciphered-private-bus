@@ -18,13 +18,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::owner::GroupStateOrder;
-use cpb_simulator::world::{Happening, Observer};
+use cpb_simulator::world::{Ending, Happening, Observer};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
     cpb_transfer_direction,
 };
 
+use crate::at_rest::end_at_rest;
 use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown};
@@ -1152,6 +1153,11 @@ impl Observer for Oracle {
         };
         record(world, claim, &first.observed, false).map_err(|failure| failure.0)?;
         Err(format!("{}: the property {} of the bus does not hold: {}", self.test, first.property, first.observed))
+    }
+
+    fn ending(&self) -> Option<Ending> {
+        let test = self.test.clone();
+        Some(Box::new(move |world| end_at_rest(world, &test).map_err(|failure| failure.0)))
     }
 }
 

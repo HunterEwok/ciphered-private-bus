@@ -21,10 +21,12 @@
 
 pub mod account;
 pub mod announcements;
+pub mod at_rest;
 pub mod captured;
 pub mod catalog;
 pub mod core_commands;
 pub mod deliveries;
+pub mod full_load;
 pub mod fuzz;
 pub mod group;
 pub mod json;
@@ -195,6 +197,9 @@ pub fn record(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Re
         outcome,
     };
     result.log().map_err(|error| Failure(format!("cannot write the result line: {error}")))?;
+    if outcome == Outcome::Failed {
+        world.note_a_failure();
+    }
     Ok(outcome)
 }
 

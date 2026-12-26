@@ -3180,7 +3180,7 @@ lemma member_told_so_waits_and_goes_on_by_the_missing_records [heuristic={named_
     & Start(B, ekB) @ sb & Start(H, ekH) @ sh & #sb < #m2 & #m < #sh
     & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB) @ b
     & Answered(H, ekH, B, ekB, ssH) @ b2
-    & AnsweredAnnouncementTo(B, ssB, 'any') @ b & AnsweredAnnouncementTo(H, ssH, <H, ekH, aenc(ssB, ekH)>) @ b2
+    & AnsweredAnnouncementTo(H, ssH, 'any') @ b2 & AnsweredAnnouncementTo(B, ssB, <B, ekB, aenc(ssH, ekB)>) @ b
     & Accepted(B, ekB, H, ekH, ssH) @ b3 & Accepted(H, ekH, B, ekB, ssB) @ b4
     & Moved(H, <O1, w1>, <O2, w2>, s) @ m & #m < #i
     & StatePacketSent(H, ekH, B, ekB, <O1, w1>, e, <'unavailable'>) @ i

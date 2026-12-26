@@ -155,6 +155,10 @@ elements = ["cpb_core_forget_packets", "cpb_core_limits.receive_window"]
 step = "recv_d"
 elements = ["cpb_core_receive", "CPB_EVENT_PACKET_ACCEPTED"]
 
+[[bus_step]]
+step = "confirm_key"
+elements = ["cpb_core_approve_draft", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_CONFIRMING", "CPB_CHECK_OWNER_KEY", "CPB_RECORD_APPROVED_CHANGE"]
+
 [[bus_step_outside]]
 step = "adv_announce"
 reason = "A step of the attacker: an announcement it makes reaches the core through cpb_core_receive, which checks it as any other."
@@ -197,11 +201,7 @@ reason = "A step of the attacker holding the owner key of an epoch: a group stat
 
 [[bus_step_outside]]
 step = "adv_confirm"
-reason = "A step of the attacker holding the key that confirms the owner key of an epoch: the interface has no function that takes such a confirmation."
-
-[[bus_step_outside]]
-step = "confirm_key"
-reason = "The group owner confirms the owner key of the epoch on the host: the interface has no function for it."
+reason = "A step of the attacker holding the confirming key of an epoch: the owner key confirmation it makes reaches the core inside a group state, through cpb_core_receive."
 
 [[bus_step_outside]]
 step = "adv_update"
@@ -414,6 +414,14 @@ elements = ["cpb_core_receive", "CPB_EVENT_UPDATE_UNAVAILABLE", "cpb_core_state.
 rule = "CloseWindow"
 elements = ["cpb_core_poll_deadline", "cpb_core_handle_timeout", "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED"]
 
+[[keys_rule]]
+rule = "ConfirmOwnerKey"
+elements = ["cpb_core_approve_draft", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_CONFIRMING", "cpb_make_owner_key_pair"]
+
+[[keys_rule]]
+rule = "TakeOwnerKey"
+elements = ["cpb_core_receive", "cpb_core_take_group_copy", "CPB_RECORD_GROUP_STATE", "CPB_CHECK_OWNER_KEY"]
+
 [[keys_rule_outside]]
 rule = "RevealNextOwner"
 reason = "The attacker learns a next owner key, or the key that began the first epoch; the interface offers no function that exports a private key."
@@ -423,16 +431,8 @@ rule = "RevealOwnerKey"
 reason = "The attacker learns the owner key of an epoch; the interface offers no function that exports a private key."
 
 [[keys_rule_outside]]
-rule = "ConfirmOwnerKey"
-reason = "The group owner makes the owner key of the epoch on the host and confirms it: the interface has no function for it."
-
-[[keys_rule_outside]]
 rule = "MakeOwnerKey"
 reason = "A rule of one variant of the model only, in which the group owner confirms one owner key in two epochs: the interface has no function for it."
-
-[[keys_rule_outside]]
-rule = "TakeOwnerKey"
-reason = "A device takes the owner key of the epoch with its confirmation: the interface has no message that brings it."
 
 [[keys_rule_outside]]
 rule = "Capture"
@@ -591,6 +591,10 @@ elements = ["cpb_core_approve_draft", "cpb_core_update_owner_key", "cpb_core_tak
 [[message_kind]]
 kind = "next_owner_key_proof"
 elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_NEXT_OWNER_KEY_PROOF"]
+
+[[message_kind]]
+kind = "owner_key_confirmation"
+elements = ["cpb_core_approve_draft", "cpb_core_receive", "cpb_core_take_group_copy", "CPB_SIGNING_KEY_CONFIRMING", "CPB_RECORD_GROUP_STATE", "CPB_CHECK_OWNER_KEY"]
 
 # --------------------------------------------------------------- packet kinds (format 16.2)
 
@@ -884,7 +888,7 @@ elements = ["CPB_EVENT_STOPPED", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSE
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "That key signs only four things"
-elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_CHECK_NEXT_OWNER_KEY"]
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "cpb_core_approve_draft", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_SIGNING_KEY_CONFIRMING", "CPB_CHECK_NEXT_OWNER_KEY"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"

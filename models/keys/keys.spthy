@@ -3555,7 +3555,7 @@ lemma device_holds_one_owner_key_in_an_epoch:
 // took it. It rests on the group owner confirming one owner key for a group (`Once` in `ConfirmOwnerKey`).
 // The variant is searched in the default order of the prover.
 // property (assumption 1): all group members hold the same owner key in an epoch.
-//   "does not confirm two owner keys with the same next owner key"
+//   "does not confirm two owner keys with the same key"
 #ifdef WITHOUT_ONE_CONFIRMATION_OF_AN_OWNER_KEY
 lemma owner_key_of_an_epoch_is_the_same_for_all_group_members:
   "All A B O w K1 K2 #i #j #o. TookOwnerKey(A, <O, w>, K1) @ i & TookOwnerKey(B, <O, w>, K2) @ j & NextOwner(O) @ o ==>
@@ -5472,8 +5472,8 @@ lemma proposed_display_name_is_read_only_by_the_host [heuristic={sessions}]:
 
 // exception (Residual risk): with the owner key stolen, a device takes a group state that the group owner never
 //   approved.
-//   "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the
-//   group owner makes an owner key update"
+//   "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the
+//   group"
 lemma stolen_owner_key_approves_a_group_state: exists-trace
   "Ex A O w e H D K #i #o #r #ck1 #tk1. Learned(A, <O, w>, e, H, D) @ i & NextOwner(O) @ o & RevealOwnerKey(<O, w>, K) @ r & #r < #i
     & not (Ex #j. Approved(<O, w>, e, H, D) @ j)
@@ -5494,7 +5494,7 @@ lemma stolen_owner_key_approves_a_group_state: exists-trace
 // further down are of the exceptions of the other lemmas. The group owner has confirmed no owner key in them.
 // exception (Outside the Bus): with the confirming key stolen, a device takes a group state that the group owner never
 //   approved.
-//   "with a key that a stolen next owner key confirmed, in its own epoch, before the owner key update"
+//   "with one that a stolen key confirmed, in its own epoch, before the owner key update"
 lemma stolen_confirming_key_approves_a_group_state: exists-trace
   "Ex A O w e H D K #i #o #r #tk1. Learned(A, <O, w>, e, H, D) @ i & NextOwner(O) @ o & RevealNextOwner(O) @ r & #r < #i
     & not (Ex #j. Approved(<O, w>, e, H, D) @ j)
@@ -5514,7 +5514,7 @@ lemma stolen_confirming_key_approves_a_group_state: exists-trace
 // on. The group owner approved no group state.
 // exception (Residual risk): with the owner key of a past epoch stolen, a group member behind takes a group state of
 //   the attacker.
-//   "gives the attacker the group members still in that epoch"
+//   "this affects each group member until it accepts the owner key update and passes into the next epoch"
 lemma stolen_owner_key_of_a_past_epoch_approves_a_group_state: exists-trace
   "Ex A O1 w1 N G2 e H D s K #f #u #r #i #o1 #o2 #ck1 #tk1.
       Founded(A, <O1, w1, h(N)>) @ f & NextOwner(O1) @ o1 & NextOwner(N) @ o2
@@ -5663,8 +5663,8 @@ lemma group_returns_after_the_new_host_is_stolen: exists-trace
 // root alone: no group state of the owner is approved there, and without the owner key no other root is signed.
 // exception (Residual risk): with the owner key stolen, a device takes a display name that the group owner never
 //   gave.
-//   "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the
-//   group owner makes an owner key update"
+//   "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the
+//   group"
 lemma stolen_owner_key_gives_a_display_name: exists-trace
   "Ex A ekA H ekH O w e dn l what ssA ssH K #i #o #r #d #l1 #l2 #l3 #a1 #a2 #a3 #a4 #e1 #f1 #f2 #ck1 #tk1 #tk2.
       NameTaken(A, <O, w>, e, H, dn) @ i & NextOwner(O) @ o & RevealOwnerKey(<O, w>, K) @ r & #r < #i & Device(H) @ d
@@ -5701,7 +5701,7 @@ lemma stolen_owner_key_gives_a_display_name: exists-trace
 
 // exception (Outside the Bus): with the confirming key stolen, a device takes a display name that the group owner
 //   never gave.
-//   "with a key that a stolen next owner key confirmed, in its own epoch, before the owner key update"
+//   "with one that a stolen key confirmed, in its own epoch, before the owner key update"
 lemma stolen_confirming_key_gives_a_display_name: exists-trace
   "Ex A ekA H ekH O w e dn l what ssA ssH K #i #o #r #d #l1 #l2 #l3 #a1 #a2 #a3 #a4 #e1 #f1 #f2 #tk1 #tk2.
       NameTaken(A, <O, w>, e, H, dn) @ i & NextOwner(O) @ o & RevealNextOwner(O) @ r & #r < #i & Device(H) @ d
@@ -5736,8 +5736,8 @@ lemma stolen_confirming_key_gives_a_display_name: exists-trace
     & not (Ex v0 v1 #x. ConfirmedOwnerKey(v0, v1) @ x)"
 
 // exception (Residual risk): with the owner key stolen, a device takes two names of the group under one number.
-//   "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the
-//   group owner makes an owner key update"
+//   "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the
+//   group"
 lemma stolen_owner_key_gives_two_names_to_the_group: exists-trace
   "Ex A ekA H ekH O w e n1 n2 l what ssA ssX K #i #j #d #o #r #c #l1 #a1 #a2 #ck1 #tk1.
       NameTaken(A, <O, w>, e, 'group', n1) @ i & NameTaken(A, <O, w>, e, 'group', n2) @ j & not (n1 = n2) & #i < #j
@@ -5774,7 +5774,7 @@ lemma stolen_owner_key_gives_two_names_to_the_group: exists-trace
 
 // exception (Outside the Bus): with the confirming key stolen, a device takes two names of the group under
 //   one number.
-//   "with a key that a stolen next owner key confirmed, in its own epoch, before the owner key update"
+//   "with one that a stolen key confirmed, in its own epoch, before the owner key update"
 lemma stolen_confirming_key_gives_two_names_to_the_group: exists-trace
   "Ex A ekA H ekH O w e n1 n2 l what ssA ssX K #i #j #d #o #r #c #l1 #a1 #a2 #tk1.
       NameTaken(A, <O, w>, e, 'group', n1) @ i & NameTaken(A, <O, w>, e, 'group', n2) @ j & not (n1 = n2) & #i < #j
@@ -5812,7 +5812,7 @@ lemma stolen_confirming_key_gives_two_names_to_the_group: exists-trace
 // unrevealed, and only the next owner key is revealed.
 // exception (Residual risk): with the next owner key stolen, a device takes a closure that the group owner never
 //   approved.
-//   "a stolen next owner key gives the attacker control of the entire group"
+//   "A stolen next owner key controls the entire group"
 lemma stolen_next_owner_key_closes_the_group: exists-trace
   "Ex A O w N e #i #c #r. LearnedClosure(A, <O, w, h(N)>, e) @ i & Committed(<O, w, h(N)>, N) @ c & RevealNextOwner(N) @ r & #r < #i
     & not (O = N) & (All P #x. RevealNextOwner(P) @ x ==> P = N)
@@ -5855,7 +5855,7 @@ lemma used_next_owner_key_closes_the_group_for_a_member_behind: exists-trace
 // device takes a group copy that names a group the group owner neither created nor moved to.
 // exception (Residual risk): with the next owner key stolen, a new device takes a group that the group owner never
 //   made.
-//   "a stolen next owner key gives the attacker control of the entire group"
+//   "A stolen next owner key controls the entire group"
 lemma stolen_next_owner_key_makes_a_false_group_copy: exists-trace
   "Ex D O w N #i #o #r.
       TookCopy(D, <O, w, h(N)>, N) @ i & NextOwner(N) @ o & RevealNextOwner(N) @ r & #r < #i
@@ -5964,8 +5964,8 @@ lemma group_member_takes_a_new_state_from_any_device: exists-trace
     & not (Ex D c #x. Raised(D, c) @ x)"
 
 // exception (Residual risk): with the owner key stolen, a device is removed without the group owner.
-//   "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the
-//   group owner makes an owner key update"
+//   "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the
+//   group"
 lemma stolen_owner_key_removes_a_group_member: exists-trace
   "Ex A O w e K #i #o #r #ck1 #tk1. Removed(A, <O, w>, e) @ i & NextOwner(O) @ o & RevealOwnerKey(<O, w>, K) @ r & #r < #i
     & not (Ex #j. ApprovedAbsent(<O, w>, e, A) @ j)
@@ -5983,7 +5983,7 @@ lemma stolen_owner_key_removes_a_group_member: exists-trace
     & not (Ex P0 #x. RevealNextOwner(P0) @ x)"
 
 // exception (Outside the Bus): with the confirming key stolen, a device is removed without the group owner.
-//   "with a key that a stolen next owner key confirmed, in its own epoch, before the owner key update"
+//   "with one that a stolen key confirmed, in its own epoch, before the owner key update"
 lemma stolen_confirming_key_removes_a_group_member: exists-trace
   "Ex A O w e K #i #o #r #tk1. Removed(A, <O, w>, e) @ i & NextOwner(O) @ o & RevealNextOwner(O) @ r & #r < #i
     & not (Ex #j. ApprovedAbsent(<O, w>, e, A) @ j)
@@ -6000,7 +6000,7 @@ lemma stolen_confirming_key_removes_a_group_member: exists-trace
     & not (Ex v0 v1 #x. ConfirmedOwnerKey(v0, v1) @ x)"
 
 // exception (Residual risk): with the next owner key stolen, a device passes to an epoch of the attacker.
-//   "a stolen next owner key gives the attacker control of the entire group"
+//   "A stolen next owner key controls the entire group"
 lemma stolen_next_owner_key_leads_a_member_away: exists-trace
   "Ex H O1 w1 G2 N s #i #c #r. Moved(H, <O1, w1, h(N)>, G2, s) @ i
     & Committed(<O1, w1, h(N)>, N) @ c & RevealNextOwner(N) @ r & #r < #i
@@ -6019,7 +6019,7 @@ lemma stolen_next_owner_key_leads_a_member_away: exists-trace
 // the thief's making, with any host there. No host is captured.
 // exception (Residual risk): with a next owner key used two updates ago stolen, a group member behind is led into a
 //   branch.
-//   "it can lead them into a branch of its own"
+//   "into a branch of the group of its own"
 lemma used_next_owner_key_of_a_past_epoch_leads_a_member_away: exists-trace
   "Ex A O1 w1 N G2 G2b G3 s s3 s2 #f #u1 #u2 #r #i.
       Founded(A, <O1, w1, h(N)>) @ f
@@ -6041,7 +6041,7 @@ lemma used_next_owner_key_of_a_past_epoch_leads_a_member_away: exists-trace
 // epoch. No host is captured.
 // exception (Residual risk): with the next owner key that began the current epoch stolen, a group member behind is led
 //   into a branch.
-//   "A stolen next owner key that has made its owner key update"
+//   "A stolen next owner key that has already made its owner key update"
 lemma used_next_owner_key_leads_a_member_behind_away: exists-trace
   "Ex A O1 w1 N G2 G2b s s2 #f #u #r #i #o1 #o2.
       Founded(A, <O1, w1, h(N)>) @ f & NextOwner(O1) @ o1 & NextOwner(N) @ o2
@@ -6066,7 +6066,7 @@ lemma used_next_owner_key_leads_a_member_behind_away: exists-trace
 // owner key revealed, a device is led into a group of the thief's making whose next key is the thief's own, and moves
 // on from there by a record that key signs. No host is captured.
 // exception (Residual risk): a device led away passes on to an epoch signed with a key of the attacker.
-//   "a stolen next owner key gives the attacker control of the entire group"
+//   "A stolen next owner key controls the entire group"
 lemma member_led_away_follows_further_keys_of_the_attacker: exists-trace
   "Ex D O1 w1 N w2 N3 G3 s s3 #f #r #i #j.
       Founded(D, <O1, w1, h(N)>) @ f & RevealNextOwner(N) @ r & #r < #i
@@ -6084,7 +6084,7 @@ lemma member_led_away_follows_further_keys_of_the_attacker: exists-trace
 // The exception of owner_key_update_keeps_the_cipher_suite: with the key that begins the epoch revealed, a device moves
 // to a group for which that key chose another suite; the record is signed with the revealed key and not approved.
 // exception (Residual risk): with the next owner key stolen, a device passes to an epoch with another cipher suite.
-//   "a stolen next owner key gives the attacker control of the entire group"
+//   "A stolen next owner key controls the entire group"
 lemma stolen_next_owner_key_changes_the_cipher_suite: exists-trace
   "Ex H G1 O2 w2 s s2 #i #o #r. Moved(H, G1, <O2, w2>, s) @ i
     & NextOwnerSuite(O2, s2) @ o & not (s = s2)
@@ -6098,7 +6098,7 @@ lemma stolen_next_owner_key_changes_the_cipher_suite: exists-trace
     & not (Ex D c #x. Raised(D, c) @ x)"
 
 // exception (Residual risk): a compromised host signs a certificate that says anything of a group member.
-//   "A compromised host can suspend group members until there is a new group state from the group owner."
+//   "A compromised host can suspend group members until there is a new group state from the group owner"
 lemma compromised_host_signs_any_certificate: exists-trace
   "Ex A ekA O e H ekH l what ssA ssX K #i #d #r #l1 #a1 #a2 #ck1 #tk1.
       CStateTaken(A, O, e, H, l, H, what) @ i & Device(H) @ d & Captured(H) @ r & #r < #i & not (A = H)
@@ -7133,8 +7133,8 @@ lemma read_code_and_copied_host_key_replace_the_named_host: exists-trace
 // Every honest step of the run is named, and there is no other of its kind: a run of this form is a run of the
 // exception, with a group of one founder and two next owner keys.
 // exception (Residual risk): with the owner key stolen, a new device takes a host that the group owner never named.
-//   "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the
-//   group owner makes an owner key update"
+//   "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the
+//   group"
 lemma stolen_owner_key_names_a_host_to_a_new_device: exists-trace
   "Ex N ekN H ekH code_secret s ssH ssN e P w1 Q K #i #r #v #a1 #a2 #a3 #g #l #f #n #k #o1 #o2 #ck1 #tk1.
       BootstrapTaken(N, ekN, H, ekH, code_secret, <P, w1, h(Q)>) @ i
@@ -7182,7 +7182,7 @@ lemma stolen_owner_key_names_a_host_to_a_new_device: exists-trace
 
 // exception (Outside the Bus): with the confirming key stolen, a new device takes a host that the group owner
 //   never named.
-//   "with a key that a stolen next owner key confirmed, in its own epoch, before the owner key update"
+//   "with one that a stolen key confirmed, in its own epoch, before the owner key update"
 lemma stolen_confirming_key_names_a_host_to_a_new_device: exists-trace
   "Ex N ekN H ekH code_secret s ssH ssN e P w1 Q K #i #r #v #a1 #a2 #a3 #g #l #f #n #k #o1 #o2 #tk1.
       BootstrapTaken(N, ekN, H, ekH, code_secret, <P, w1, h(Q)>) @ i

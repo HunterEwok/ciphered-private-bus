@@ -110,7 +110,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   other certificate replaces it under the same number, also after a restart. A group member
   keeps only its own line, the host's line and the group state; each device brings its line,
   with the epoch and number of its group state, with its session announcement. Each epoch names the next owner key by its hash, and only that
-  key moves the group to the next epoch or closes it; a group member takes an owner key update
+  key moves the group to the next epoch, confirms the owner key of that epoch or closes the group;
+  every group state carries the owner key confirmation. A group member takes an owner key update
   from anyone. Only the group owner closes the group: a group member that takes the group
   closure stops, and the host from then on only brings group members that fell behind to the
   epoch of the closure. A host line carries a later group state with the receiver's own line or
@@ -163,7 +164,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   messages to send, records to keep with confirmation, events, signature requests and log
   records. On the host the group owner creates the group, decides on admission requests, approves
   group states from a draft, updates the owner key and signs the group closure in advance; every
-  signature of an owner key is a signature request, so the core never holds a private owner key.
+  signature of the group owner is a signature request, so the core never holds a private key of theirs.
   Each approval gives the application a group copy to keep outside the host. Records stay on the device and carry the version of their form.
   The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
   device can close the window of its short code before their time, an owner key update on the host
@@ -215,9 +216,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Changed
 
-- Goal 10 is shorter, and the group owner destroys the owner key of an epoch that has ended once a group copy
-  made after that owner key update is saved outside the host, no longer at the update itself: until then that
-  key repeats the update on another device if the new host is lost. The format and the interface say the same.
+- Goal 10 is shorter, and each epoch has a new owner key, which approves only the group states of that epoch.
+  The next owner key that began the epoch no longer becomes its owner key: it confirms the owner key once. The
+  group owner destroys it once a group copy made after that confirmation, or after the end of that epoch, is
+  saved outside the host: until then it repeats the owner key update on another device if the new host is lost.
+- Message format: a `GroupState` begins with an `OwnerKeyConfirmation` (0x22) in place of its cipher suite and
+  Group, and the first key of a `Group` is `confirming_key`.
+- C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
+  confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
+  `CPB_CHECK_OWNER_KEY` are new.
 - Contribution policy: code from outside is not accepted; the repository is written by its
   maintainer alone. Issues and private security reports stay open.
 - The repository hygiene check now also scans dot-files and directories (previously

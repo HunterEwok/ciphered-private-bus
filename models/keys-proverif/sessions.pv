@@ -137,7 +137,7 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
    member accepts a transfer under a group state that the group owner did not approve. The runs ask for
    less than either property, so a trace of one breaks both. *)
 (* run a_stolen_owner_key_admits_the_sender_of_a_transfer
-   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update" *)
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
     state: bitstring, sender_line: bitstring, lines: line_list;
@@ -146,7 +146,7 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
     event(OwnerApprovedGroupState(held_group, state, lines)) || event(ConfirmingKeyStolen(held_group)).
 
 (* run a_stolen_confirming_key_admits_the_sender_of_a_transfer
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
     state: bitstring, sender_line: bitstring, lines: line_list;

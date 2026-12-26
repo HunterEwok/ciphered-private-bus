@@ -56,7 +56,9 @@ Appendix B is informative.
   - 6.6. Group Closure
   - 6.7. Group State Certificate
   - 6.8. Key Tree and Proof of Absence
-  - 6.9. Next Owner Key Proof
+    - 6.9. Next Owner Key Proof
+  - 6.10. Owner Key Confirmation
+
 - 7\. Session Messages
   - 7.1. Session Announcement
   - 7.2. Addressed Session Announcement
@@ -154,9 +156,9 @@ epoch, owner key, owner key update, group closure, session, session announcement
 session lifetime, pipe, boot count, bootstrapping, stop, suspension, key revocation, cipher suite,
 packet, setup packet, transfer, payload, end-of-transfer flag, application protocol, application
 data hash, display name, specification version, transport) are used as the Glossary [GLOSSARY]
-defines them. The structure `Group` (Section 5) names a group in one epoch, by its owner key, its
-epoch number and the hash of the next owner key; the word group keeps the meaning of the Glossary.
-This document adds the following terms for parts of messages.
+defines them. The structure `Group` (Section 5) names a group in one epoch, by its confirming key,
+its epoch number and the hash of the next owner key; the word group keeps the meaning of the
+Glossary. This document adds the following terms for parts of messages.
 
 - **Key reference.** The hash of the public key of a device (Section 10.4).
 - **Session reference.** The hash of the public key of a session key pair (Section 10.4).
@@ -172,10 +174,13 @@ This document adds the following terms for parts of messages.
   removed it from the group, with the proof that its key is not in the group state (Section 7.6).
 - **Full group state.** The group state with all its lines and the display names, as the host holds
   it.
-- **Next owner key.** The owner key of the next epoch, which the Group of an epoch names by its hash
-  before the key is used. **Owner key update.** The message in which the next owner key reveals
-  itself, names the hash of the owner key after it and signs the move to the next epoch (Section
-  6.5).
+- **Next owner key.** The key that begins the next epoch and confirms its owner key; the Group of an
+  epoch names it by its hash before it is used. **Owner key update.** The message in which the next
+  owner key reveals itself, names the hash of the next owner key after it and signs the move to the
+  next epoch (Section 6.5).
+- **Confirming key.** The key that began an epoch: the next owner key that made the owner key update
+  into it, or in epoch 0 a key made for this alone. **Owner key confirmation.** The message with
+  which the confirming key of an epoch signs, once, the owner key of that epoch (Section 6.10).
 - **Next owner key proof.** The signature of a next owner key, made once, over the Group that names
   it (Section 6.9).
 - **Group copy.** The message in which the host gives the application the full group state, with the
@@ -344,7 +349,8 @@ enum : uint8 {
     announcement_with_state(0x1E),
     short_code_device_confirmation(0x1F),
     group_copy(0x20),
-    next_owner_key_proof(0x21)
+    next_owner_key_proof(0x21),
+    owner_key_confirmation(0x22)
 } MessageKind;
 
 struct {
@@ -415,14 +421,14 @@ struct {
 
 `to_be_signed` has no length of its own: it runs to the end of the signed input. `cipher_suite` and
 `group` are those of the group in which the message is made: for a message that carries them, the
-same values again; for a session announcement and an addressed session announcement, which carry
-only the epoch, the cipher suite and the Group of that epoch, which the signer and the verifier both
-hold (Section 7.1); for a bootstrap device announcement, a short code device announcement and a
-short code device confirmation, which carry neither, the values the signer and the verifier both
-hold. The exceptions are the new device announcement and the short code announcement, which sign
-another content (Sections 8.2 and 8.6). That content begins with the reserved cipher suite 0x0000,
-which no SignatureContent has, so the two are never read as one another. The rule has no further
-exception.
+same values again, which a group state holds in its owner key confirmation (Section 6.1); for a
+session announcement and an addressed session announcement, which carry only the epoch, the cipher
+suite and the Group of that epoch, which the signer and the verifier both hold (Section 7.1); for a
+bootstrap device announcement, a short code device announcement and a short code device
+confirmation, which carry neither, the values the signer and the verifier both hold. The exceptions
+are the new device announcement and the short code announcement, which sign another content
+(Sections 8.2 and 8.6). That content begins with the reserved cipher suite 0x0000, which no
+SignatureContent has, so the two are never read as one another. The rule has no further exception.
 
 The label of a signature is the first three bytes of `to_be_signed`: `major_version`,
 `minor_version` and `kind`. Each signed message has its own kind, so a signature of one kind is never
@@ -434,7 +440,8 @@ The signer and the verifier use the signature algorithm of the cipher suite on `
 (Section 4.9). The hash of a signed message, where one is needed (Sections 6.1 and 10.4), is taken
 over `to_be_signed` only, without the signature: an ECDSA signature can be changed into another
 valid one without the key (s into n - s), so a hash over the signature could tell one message from
-itself.
+itself. The signature of the owner key confirmation inside a group state is part of the
+`to_be_signed` of that group state, so a change to it makes the owner signature fail.
 
 ### 3.5. Reading a Message
 
@@ -499,7 +506,7 @@ value 0x0000 is reserved, and the values from 0x0007 to 0xEFFF are unassigned (S
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Nkd | public key of a device | 65 | 1312 | 1952 | 2592 | 64 | 65 |
 | Nsd | signature of a device | 64 | 2420 | 3309 | 4627 | 64 | 64 |
-| Nko | public owner key | 65 | 48 | 2592 | 2592 | 128 | 65 |
+| Nko | public key of the group owner: owner key, next owner key or confirming key | 65 | 48 | 2592 | 2592 | 128 | 65 |
 | Nso | signature of the group owner | 64 | 16 224 | 4627 | 4627 | 128 | 64 |
 | Nks | public key of a session key pair | 65 | 1216 | 1216 | 1568 | 64 | 65 |
 | Nenc | encapsulation | 65 | 1120 | 1120 | 1568 | 64 | 65 |
@@ -572,12 +579,12 @@ taken first, as ECDSA in suite 0x0001 signs `SignatureContent` with the hashing 
 | Key derivation | HKDF with SHA-256 [RFC5869] | |
 
 Both signatures use ML-DSA, so that both private keys can be kept in the key storage of a device's
-hardware: the Secure Enclave of Apple devices makes ML-DSA-65 and ML-DSA-87 private keys from iOS and
-macOS 26 (`SecureEnclave.MLDSA65` and `SecureEnclave.MLDSA87` [APPLE-PQ]), and the Android Keystore
-supports ML-DSA-65 and ML-DSA-87 from Android 17 [ANDROID-PQ]. The device key is ML-DSA-65, of
-security category 3, and the owner key, which signs for the whole group, is ML-DSA-87, of category 5
-([FIPS204], Section 4, Table 1). ML-DSA is used as in suite 0x0002 (Section 4.4). The key
-encapsulation, the authenticated encryption and the hash are those of suite 0x0002.
+hardware: the Secure Enclave of Apple devices makes ML-DSA-65 and ML-DSA-87 private keys from iOS
+and macOS 26 (`SecureEnclave.MLDSA65` and `SecureEnclave.MLDSA87` [APPLE-PQ]), and the Android
+Keystore supports ML-DSA-65 and ML-DSA-87 from Android 17 [ANDROID-PQ]. The device key is ML-DSA-65,
+of security category 3, and the keys of the group owner, which sign for the whole group, are
+ML-DSA-87, of category 5 ([FIPS204], Section 4, Table 1). ML-DSA is used as in suite 0x0002 (Section
+4.4). The key encapsulation, the authenticated encryption and the hash are those of suite 0x0002.
 
 ### 4.6. Suite 0x0004
 
@@ -707,7 +714,7 @@ opaque KeyRef[Nh];                 /* Section 10.4 */
 opaque SessionRef[Nh];             /* Section 10.4 */
 
 struct {
-    opaque owner_key[Nko];
+    opaque confirming_key[Nko];        /* Section 6.10 */
     uint16 epoch;
     opaque next_owner_key_hash[Nh];    /* Section 6.5 */
 } Group;
@@ -743,10 +750,10 @@ enum : uint16 {
 opaque TreeHash[Nh];               /* a node of the tree of lines, Section 6.2 */
 ```
 
-- **Group.** The structure `Group` names a group in one epoch: the owner key of that epoch, the
-  number of the epoch and the hash of the owner key of the next epoch (Section 6.5). Epochs are
-  numbered from zero ([GLOSSARY], Epoch). Everything the group owner
-  approves names the group and epoch it is made in.
+- **Group.** The structure `Group` names a group in one epoch: the confirming key of that epoch, the
+  number of the epoch and the hash of the next owner key (Section 6.5). It does not name the owner
+  key of the epoch, which the confirming key confirms (Section 6.10). Epochs are numbered from zero
+  ([GLOSSARY], Epoch). Everything the group owner approves names the group and epoch it is made in.
 - **Group state number.** A group state is ordered by the pair (epoch, `group_state_number`), epoch
   first. `group_state_number` is a `uint32` within the epoch and begins at
   `first_group_state_number` in each epoch, so 0 is no group state number, as the serial number of a
@@ -790,13 +797,12 @@ opaque TreeHash[Nh];               /* a node of the tree of lines, Section 6.2 *
 
 ### 6.1. Group State
 
-Made and signed by the group owner with the owner key of the epoch it names.
+Made and signed by the group owner with the owner key of its epoch.
 
 ```
 struct {
     MessageHeader header;               /* kind = group_state */
-    CipherSuite cipher_suite;
-    Group group;
+    OwnerKeyConfirmation owner_key_confirmation;   /* of the epoch of the group state */
     uint32 group_state_number;          /* from first_group_state_number, below closure_state_number */
     LineIndex host;
     uint32 max_session_lifetime;        /* seconds */
@@ -805,10 +811,12 @@ struct {
     uint16 line_count;                  /* 1 .. max_members */
     opaque root[Nh];
     opaque key_root[Nh];
-    opaque owner_signature[Nso];
+    opaque owner_signature[Nso];        /* with owner_key_confirmation.owner_key */
 } GroupState;
 ```
 
+- `owner_key_confirmation` holds the cipher suite of the group, the Group of the epoch and the owner
+  key of the epoch (Section 6.10).
 - `host` is the line index of the host; it is less than `line_count`.
 - `max_session_lifetime` is the longest session lifetime in the group ([GOALS], goal 8), in seconds,
   at least `min_session_lifetime`; a GroupState with a smaller value is malformed (Section 3.5).
@@ -821,6 +829,13 @@ struct {
   ([RFC9162], Section 2.1.3.2).
 - `root` is the root of the tree of lines (Section 6.2).
 - `key_root` is the root of the key tree, over the key references of the same lines (Section 6.8).
+
+A group state verifies over a Group if its `owner_key_confirmation` verifies over that Group
+(Section 6.10) and `owner_signature` verifies with `owner_key_confirmation.owner_key`. An epoch has
+one owner key: the group owner confirms no second one ([GOALS], Assumptions, 1), and the first group
+state of an epoch that a device takes, or that the group owner approves on it (Section 11.3), gives
+it the owner key of that epoch. From then on it takes no group state of that epoch with another
+`owner_key`. It compares the keys, not the confirmations.
 
 Two group states with the same group and `group_state_number` are the same group state if their
 `to_be_signed` bytes are equal; a device that keeps only a hash keeps
@@ -922,9 +937,10 @@ restart it still checks each announcement with the line it holds (Section 7.5) a
 
 ### 6.5. Owner Key Update
 
-Every Group names, by its hash, the owner key of the next epoch before that key is used, and only that
-key moves the group to the next epoch: it reveals itself in the owner key update and signs it. The
-update names in its turn the hash of the owner key of the epoch after it.
+Every Group names, by its hash, the next owner key before that key is used, and only that key moves
+the group to the next epoch: it reveals itself in the owner key update and signs it, and is then the
+confirming key of that epoch (Section 6.10). The update names in its turn the hash of the next owner
+key after it.
 
 ```
 struct {
@@ -936,30 +952,30 @@ struct {
     MessageHeader header;               /* kind = owner_key_update */
     CipherSuite cipher_suite;
     Group group;                        /* epoch w */
-    NextOwnerKey new_owner_key;         /* named by group.next_owner_key_hash */
-    opaque next_owner_key_hash[Nh];     /* names the owner key of epoch w + 2 */
-    opaque owner_signature[Nso];        /* with new_owner_key */
+    NextOwnerKey confirming_key;        /* of epoch w + 1, named by group.next_owner_key_hash */
+    opaque next_owner_key_hash[Nh];     /* names the confirming key of epoch w + 2 */
+    opaque owner_signature[Nso];        /* with confirming_key */
 } OwnerKeyUpdate;
 ```
 
 - The next owner key hash is `RefHash("CPB next owner key", next)` over the encoded NextOwnerKey
   (Section 10.4), so it covers the cipher suite of the key as well as the key. `cipher_suite` stands
   before `owner_key` in NextOwnerKey because it sets the key's length. In this version of the
-  specification `new_owner_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take an
-  owner key update that names another suite.
-- The update is signed with `new_owner_key.owner_key` over the `SignatureContent` of the cipher suite
-  and the Group of epoch w (Section 3.4). It does not state w + 1: the device counts it.
+  specification `confirming_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take
+  an owner key update that names another suite.
+- The update is signed with `confirming_key.owner_key` over the `SignatureContent` of the cipher
+  suite and the Group of epoch w (Section 3.4). It does not state w + 1: the device counts it.
 - An OwnerKeyUpdate is a link. A device that holds the Group G of epoch w takes a link only if the
   link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and
-  `new_owner_key.cipher_suite` are the suite of its group, `RefHash("CPB next owner key",
-  new_owner_key)` equals `G.next_owner_key_hash`, and the signature verifies with
-  `new_owner_key.owner_key`. It then holds the Group of epoch w + 1, made of
-  `new_owner_key.owner_key`, `G.epoch + 1` and the link's `next_owner_key_hash`, and moves into that
-  epoch. A list of OwnerKeyUpdate values is in order of epoch, each link's `group` equal to the Group
-  that the link before it reached.
-- An owner key update names only the new owner key: by itself it changes neither the host, nor the
-  group members, nor the permissions ([GOALS], Group Life Cycle, step 8). The new owner key approves
-  the group states of epoch w + 1 as any owner key does.
+  `confirming_key.cipher_suite` are the suite of its group,
+  `RefHash("CPB next owner key", confirming_key)` equals `G.next_owner_key_hash`, and the signature
+  verifies with `confirming_key.owner_key`. It then holds the Group of epoch w + 1, made of
+  `confirming_key.owner_key`, `G.epoch + 1` and the link's `next_owner_key_hash`, and moves into
+  that epoch. A list of OwnerKeyUpdate values is in order of epoch, each link's `group` equal to the
+  Group that the link before it reached.
+- By itself an owner key update changes neither the host, nor the group members, nor the permissions
+  ([GOALS], Group Life Cycle, step 8). It does not name the owner key of epoch w + 1: every group
+  state of that epoch brings that key with its confirmation (Section 6.10).
 
 A device takes an owner key update from anyone, on its own in the clear or inside another message,
 since its owner signature does not depend on who delivers it. A group member that takes one on its
@@ -968,21 +984,23 @@ own holds the Group of the next epoch, ends its session and begins a new one in 
 (Sections 9.6 and 9.11). A host that takes one from the network, which was not made on it, stops
 being the host at once (Section 11.6).
 
-The group owner makes the owner key of epoch 0 and the first next owner key together at the creation
-of the group, and a new next owner key at each owner key update, and keeps each next owner key apart
-from the current owner key ([GOALS], System Components). A next owner key signs at most three
-things: once, when it is made, the proof that it is the next owner key of its Group (Section 6.9);
-the group closure of its epoch, if the group owner closes the group or signs a closure in advance
-(Section 6.6); and the owner key update that reveals it. The bus holds neither key. The group owner
-destroys the owner key of an epoch that has ended once a group copy made after that update is saved
-outside the host ([GOALS], goal 10). In KERI each key ends the same way: "Finally on the following
-rotation that keypair is discarded" ([KERI], Section 4.2). This is the pre-rotation of KERI: each
-establishment event "cryptographically commits to a new set of rotation keys but without exposing
-them", and a rotation event "MUST include a list of the set of pre-rotated public keys (not their
-digests) thereby exposing them and MUST be signed by a set of private keys from these newly exposed
-newly controlling but pre-rotated keypairs" ([KERI], Sections 1.3 and 1.5.2). A party that holds the
-owner key of an epoch but not the next owner key can approve group states of that epoch only, until
-the update, and can neither move the group to a key of its own nor close it (Section 15).
+The group owner makes the first next owner key at the creation of the group and a new one at each
+owner key update, and keeps each next owner key apart from the current owner key ([GOALS], System
+Components). A next owner key signs at most four things: once, when it is made, the proof that it is
+the next owner key of its Group (Section 6.9); the group closure of its epoch, if the group owner
+closes the group or signs a closure in advance (Section 6.6); the owner key update that reveals it;
+and once, as the confirming key of the epoch it begins, the confirmation of the owner key of that
+epoch (Section 6.10). The bus holds none of these keys. The group owner destroys the owner key of an
+epoch that has ended, and a next owner key that has made its owner key update once a group copy made
+after its confirmation, or after the end of the epoch it began, is saved outside the host ([GOALS],
+goal 10). In KERI each key ends the same way: "Finally on the following rotation that keypair is
+discarded" ([KERI], Section 4.2). This is the pre-rotation of KERI: each establishment event
+"cryptographically commits to a new set of rotation keys but without exposing them", and a rotation
+event "MUST include a list of the set of pre-rotated public keys (not their digests) thereby
+exposing them and MUST be signed by a set of private keys from these newly exposed newly controlling
+but pre-rotated keypairs" ([KERI], Sections 1.3 and 1.5.2). A party that holds the owner key of an
+epoch but not the next owner key can approve group states of that epoch only, until the update, and
+can neither move the group to a key of its own nor close it (Section 15).
 
 ### 6.6. Group Closure
 
@@ -1134,8 +1152,8 @@ struct {
 ```
 
 - It is an ordinary signed message (Section 3.4), signed with the next owner key of `group`. Its
-  kind is in the signed bytes, so it is never taken for an owner key update or a group closure,
-  which the same key signs.
+  kind is in the signed bytes, so it is never taken for an owner key update, a group closure or an
+  owner key confirmation, which the same key signs.
 - It is made once for each Group, when the next owner key of that Group is made: at the creation of
   the group for the Group of epoch 0 (Section 11.2), and at each owner key update for the Group of
   the new epoch, with the new next owner key (Section 11.4). It shows that the group owner holds the
@@ -1149,6 +1167,29 @@ struct {
 - It is never sent on the network: it travels inside a group copy (Section 11.5), where it shows a
   device that is to become the host that the copy belongs to the group of whoever holds that next
   owner key.
+
+### 6.10. Owner Key Confirmation
+
+```
+struct {
+    MessageHeader header;               /* kind = owner_key_confirmation */
+    CipherSuite cipher_suite;
+    Group group;                        /* of the epoch of owner_key */
+    opaque owner_key[Nko];              /* the owner key of that epoch */
+    opaque confirming_signature[Nso];   /* with group.confirming_key */
+} OwnerKeyConfirmation;
+```
+
+- It is an ordinary signed message (Section 3.4), signed with the confirming key of `group`. It
+  verifies over a Group if `cipher_suite` is the suite of the group, `group` equals that Group and
+  `confirming_signature` verifies with `group.confirming_key`.
+- It is made once in each epoch, with the first approval of a group state in that epoch (Section
+  11.3), for an owner key that serves that epoch alone. The Group does not name that key, so the
+  same owner key update made on another device leads to the same Group (Section 11.4).
+- It is never sent on its own: every group state of the epoch carries it (Section 6.1), so whoever
+  takes a group state has with it the key that verifies it. DNSSEC divides its keys in the same way:
+  "the private key corresponding to a key signing key will sign a zone signing key, which in turn
+  has a corresponding private key that will sign other zone data" ([RFC4033], Section 2).
 
 ## 7. Session Messages
 
@@ -1168,16 +1209,16 @@ struct {
 } SessionAnnouncement;
 ```
 
-The cipher suite and the owner key are not on the wire; the epoch is. All three are in the signed
-`SignatureContent` (Section 3.4). A device signs its announcement over the Group of the epoch it
-holds and writes that epoch in `epoch`. The receiver checks the signature over exactly one Group, the
-one of `epoch`, and discards the announcement if it keeps no Group of that epoch; a group member
-keeps only the Group of the epoch it holds. The epoch in the clear lets the receiver choose the
-Group without trying each one, as the epoch in a DTLS 1.3 record lets the receiver choose the keys:
-"the epoch determines the keys" and "the epoch bits unambiguously indicate the correct key to use"
-([RFC9147], Section 4.2.2). Since `epoch` is also in the Group under the signature, a changed
-`epoch` makes the signature fail. The receiver finds the key of `device` in the line that comes with
-the announcement (Section 7.5) or, for a host, in the host's line it holds (Sections 7.4 and 9.7).
+Of the cipher suite and the Group only the epoch is on the wire; the signed `SignatureContent` holds
+them whole (Section 3.4). A device signs its announcement over the Group of the epoch it holds and
+writes that epoch in `epoch`. The receiver checks the signature over exactly one Group, the one of
+`epoch`, and discards the announcement if it keeps no Group of that epoch; a group member keeps only
+the Group of the epoch it holds. The epoch in the clear lets the receiver choose the Group without
+trying each one, as the epoch in a DTLS 1.3 record lets the receiver choose the keys: "the epoch
+determines the keys" and "the epoch bits unambiguously indicate the correct key to use" ([RFC9147],
+Section 4.2.2). Since `epoch` is also in the Group under the signature, a changed `epoch` makes the
+signature fail. The receiver finds the key of `device` in the line that comes with the announcement
+(Section 7.5) or, for a host, in the host's line it holds (Sections 7.4 and 9.7).
 
 A device ends each session at the latest when `max_session_lifetime` of the group state it holds has
 passed since the session began, and then begins a new one; the application may end it sooner
@@ -1263,7 +1304,7 @@ struct {
 ```
 
 - Each `AnnouncedSession` carries the group in which that announcement was signed, because the
-  announcement carries only its epoch, not the owner key (Section 7.1); `announcement` is read by its own header and
+  announcement carries only its epoch, not the Group (Section 7.1); `announcement` is read by its own header and
   `length`. Both announcements are of the cipher suite `cipher_suite`: a device key belongs to one
   cipher suite, and each SignatureContent takes that suite.
 - The evidence is valid if both announcements name `RefHash("CPB key reference", device_key)` as
@@ -1343,10 +1384,11 @@ owner signature, so anyone may deliver it, as a group closure. The receiver chec
 order, and discards the whole message at the first check that fails:
 
 1. It reads `owner_key_updates` one link at a time (Section 13.3) and takes each link as Section 6.5
-   says, the first from the Group and owner key it holds, each later one from the Group and owner
-   key the link before it reached.
-2. The owner signature of `group_state` verifies over the Group reached by the last link, or over
-   the Group the receiver holds if the list is empty.
+   says, the first from the Group it holds, each later one from the Group the link before it
+   reached.
+2. `group_state` verifies over the Group reached by the last link, or over the Group the receiver
+   holds if the list is empty. If the receiver has the owner key of that epoch, `group_state` has
+   the same `owner_key` (Section 6.1).
 3. `group_state` is later than the group state the receiver holds.
 4. `host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to
    `group_state.root` (Section 6.2). If `group_state` is of the epoch of the group state the
@@ -1369,7 +1411,7 @@ and discards a HostLine whose `group_state` names it as host. A host that takes 
 `group_state` names another host, which check 4 lets it do only while it holds no group state of the
 epoch the message reaches, stops being the host at once and goes on as Section 11.6 says of the
 former host. With `default_kept_owner_key_updates` owner key updates, the default number the host
-keeps, and the receiver's line, a HostLine is at most 78 862 bytes in suite 0x0001 and 4 209 629
+keeps, and the receiver's line, a HostLine is at most 78 998 bytes in suite 0x0001 and 4 225 908
 bytes in suite 0x0002.
 
 The host itself sends a HostLine in two cases besides that of Section 7.6, each only once it has
@@ -1532,7 +1574,7 @@ struct {
    11.6). A new device that no group state it held has named, a host without a group state and a
    host that has taken the group closure discard a KeyNotInGroup.
 3. The host checks the AnnouncementWithState: the epoch of `group_state` is one it serves (Section
-   7.1), and its owner signature verifies over the Group of that epoch; the epoch of the
+   7.1), and `group_state` verifies over the Group of that epoch (Section 6.1); the epoch of the
    announcement is one from which on it holds every owner key update (Section 13.3); `group_state`
    is not later than the host's latest group state; the inclusion proof of `line` leads to its
    `root`; `RefHash("CPB key reference", line.line.member_key)` equals `device` of the announcement,
@@ -1989,7 +2031,7 @@ telling q packets of s blocks in all from random data is at most (s + q + 1)^2 /
 at or below 2^-57, the target of [RFC9001], Appendix B; the same holds for SM4-GCM in suite 0x0006
 (Section 4.8). For MGM in suite 0x0005 the chance is at most 3(s + 4q)^2 / 2^128 for each key of
 TLSTREE ([RFC9058], Section 6), and a key of TLSTREE seals at most 8 packets (Section 4.7). With P
-blocks in the longest packet, 1 889 923 in that suite (a group state update packet), the sum over
+blocks in the longest packet, 1 889 940 in that suite (a group state update packet), the sum over
 the keys of TLSTREE is at most 3 × (8P + 32) × (s + 4q) / 2^128, where s + 4q now counts every
 packet sealed under the key of the direction; every packet has at least 2 blocks of associated data,
 so s + 4q is at most twice the weighted count, and Nseal = 2^42 keeps that chance at or below 2^-57.
@@ -2201,7 +2243,7 @@ struct {
   the packet.
 
 The certificate packet and the group state update packet are two kinds, so that the host does not
-send a GroupState with an owner signature (16 455 bytes in suite 0x0002) in answer to every session
+send a GroupState with an owner signature (32 734 bytes in suite 0x0002) in answer to every session
 announcement (Section 2.3).
 
 ### 9.8. Update Unavailable Packet
@@ -2257,7 +2299,7 @@ struct {
 The host sends the bootstrap packet; it shows that the host knows the code secret, or with a short
 bootstrapping code the shared key of SPAKE2+ or SESPAKE, because only a key derived with it opens
 it, and gives the new device the group state the host holds and the host's line. The new device
-takes it only if the owner signature of `group_state` verifies over the Group of the bootstrap host
+takes it only if `group_state` verifies (Section 6.1) over the Group of the bootstrap host
 announcement or of the short code host announcement (for a code issued by the host, the Group of the
 code, Section 8.3), `host_line_proof.line_index` equals `group_state.host`, `host_line.member_key`
 equals `device_key` of the bootstrap host announcement or the short code host announcement, and the
@@ -2306,7 +2348,7 @@ The count is 2^63 there: with at most 2^36 - 1 sealed (Section 9.2) it keeps s +
 and the chance at or below 2^-64; suite 0x0006 takes the same count for SM4-GCM (Section 4.8). For
 MGM in suite 0x0005 one forgery of l blocks under a key of TLSTREE that has sealed s blocks in q
 packets succeeds with chance at most (3(s + 4q + l + 3)^2 + 2) / 2^128 ([RFC9058], Section 6). A
-key of TLSTREE seals at most 8 packets, so with P = 1 889 923 blocks in the longest packet
+key of TLSTREE seals at most 8 packets, so with P = 1 889 940 blocks in the longest packet
 (Section 9.2) each failed packet has a chance of at most 3(9P + 35)^2 / 2^128 + 2^-127, below 2^-78.
 Every failed packet adds at least 3 to the count, so a count of 2^18 allows fewer than 2^16.5 of
 them and keeps the chance at or below 2^-57; a data packet of the largest payload adds 68, so a key
@@ -2420,8 +2462,8 @@ ExpandWithLabel(Secret, Label, Context, Length) =
 ```
 
 This is the construction of [RFC8446], Section 7.1 (`HkdfLabel`) and [RFC9420], Section 8
-(`KDFLabel`). The context has a 2-byte length because the key context below holds an owner key, which
-can exceed 255 bytes in a private-use suite.
+(`KDFLabel`). The context has a 2-byte length because the key context below holds a public key of
+the group owner, which can exceed 255 bytes in a private-use suite.
 
 ### 10.2. Packet Keys
 
@@ -2527,14 +2569,16 @@ host as a group copy (Section 11.5).
 
 ### 11.1. Owner Signatures
 
-The bus holds no private owner key. For each signature of the group owner the device gives the
-application the content to sign, which is the `SignatureContent` of the message (Section 3.4), the
-kind of the message and the key that signs it, and the application gives back the signature. Where
-the group owner keeps the owner keys is outside the bus ([GOALS], System Components).
+The bus holds no private key of the group owner. For each signature of the group owner the device
+gives the application the content to sign, which is the `SignatureContent` of the message (Section
+3.4), the kind of the message and the key that signs it, and the application gives back the
+signature. Where the group owner keeps the owner keys is outside the bus ([GOALS], System
+Components).
 
 | Signed with | Message | When |
 | --- | --- | --- |
 | owner key of the current epoch | GroupState | the approval of a group state (Section 11.3) |
+| confirming key of the current epoch | OwnerKeyConfirmation | the first approval of a group state in the epoch (Section 11.3) |
 | next owner key, once it is made | NextOwnerKeyProof of the Group that names it | the creation of the group (Section 11.2); an owner key update (Section 11.4) |
 | next owner key of the current epoch | OwnerKeyUpdate, which reveals it | an owner key update (Section 11.4) |
 | next owner key of the current epoch | GroupClosure, which reveals it | the closure of the group, or its preparation in advance (Section 6.6) |
@@ -2549,11 +2593,12 @@ give, changes nothing.
 ### 11.2. Creation of the Group
 
 The group is created on the device that will be its first host ([GOALS], Group Life Cycle, step 1).
-The application gives a new device the cipher suite, the public owner key of epoch 0 and the public
-next owner key. The device makes the Group of epoch 0 from them and asks for the NextOwnerKeyProof
-of that Group (Section 6.9). Once the proof verifies, the device keeps the cipher suite, the Group
-and the proof in nonvolatile memory. It is then a host without a group state (Appendix C): it holds
-no session, announces nothing and takes nothing from the network.
+The application gives a new device the cipher suite, the public confirming key of epoch 0 and the
+public next owner key. The confirming key of epoch 0 signs nothing but the confirmation of the owner
+key of that epoch (Section 6.10). The device makes the Group of epoch 0 from them and asks for the
+NextOwnerKeyProof of that Group (Section 6.9). Once the proof verifies, the device keeps the cipher
+suite, the Group and the proof in nonvolatile memory. It is then a host without a group state
+(Appendix C): it holds no session, announces nothing and takes nothing from the network.
 
 The first group state has one line, that of the device itself, and names it as host. The group owner
 approves it as Section 11.3 says, and with it the device becomes the host. Every other device enters
@@ -2568,12 +2613,19 @@ the maximum session lifetime, the name of the group and the application data has
 with the `application_data_hash` of the group state it is made from, and the draft of the first
 group state with Nh zero bytes. The host of a draft is the device that makes it, so its own line
 stays in the draft. A draft can add the devices whose admission requests the host holds (Section
-8.5), and has no more lines than the device can hold. The approval gives the group state its number
-(Section 6.1) and goes in this order, each step only once what the one before it stores is in
-nonvolatile memory:
+8.5), and has no more lines than the device can hold.
 
-1. The host asks for the owner signature of the GroupState, verifies it and stores the group state
-   as approved and not yet taken, with its number.
+With each approval the application gives the device the public owner key of the epoch. If the device
+holds a group state of that epoch, the key is the `owner_key` of that group state. Otherwise the
+approval is the first of the epoch and the key is a new one: the device takes neither the confirming
+key of its Group, nor the next owner key that the Group names, nor the owner key of the group state
+from which the draft is made. The approval gives the group state its number (Section 6.1) and goes
+in this order, each step only once what the one before it stores is in nonvolatile memory:
+
+1. In the first approval of an epoch the host asks for the signature of the OwnerKeyConfirmation
+   with the confirming key and verifies it; in a later one it uses the confirmation of the group
+   state it holds. It then asks for the owner signature of the GroupState, verifies it and stores
+   the group state as approved and not yet taken, with its number.
 2. The host gives the application the group copy that carries the group state (Section 11.5) and
    waits until the application confirms that the copy is saved.
 3. The host takes the group state, issues the first group state certificate of it at once (Section
@@ -2588,9 +2640,12 @@ takes the group closure or stops. A device that has stopped being the host appro
 again only after an owner key update on it (Section 11.6), in an epoch with numbers of its own. The
 group owner has approved a group state once step 1 is done, and a device never asks for the approval
 of a second group state with that number ([GOALS], Assumptions, 1), also after a loss of power. A
-loss of power before the end of step 1 leaves nothing behind: the signature, if it was made, has
-left the device in no message, and the next draft that the group owner approves gets the same
-number. No group member learns of a change before the application has a copy that holds it.
+loss of power before the end of step 1 leaves nothing behind: a signature that was made has left the
+device in no message, and the next draft that the group owner approves gets the same number and, in
+the first approval of an epoch, the same owner key ([GOALS], Assumptions, 1). If the group owner has
+lost the owner key of an epoch, they update the owner key again (Section 11.4) and confirm a new one
+in the epoch that begins. No group member learns of a change before the application has a copy that
+holds it.
 
 ### 11.4. Owner Key Update
 
@@ -2609,9 +2664,9 @@ the next update is made: it is then the same owner key update, and the group has
 ([GOALS], Assumptions, 1; Section 11.6, step 2). If the same update comes from the network before
 the copy is saved, the device discards it and takes the update in this order.
 
-The update changes only the owner key. The group owner approves the first group state of the new
-epoch as any other (Section 11.3). Owner key updates may follow one another with no group state
-between them.
+The update changes only the owner key: the group owner confirms the new one with the approval of the
+first group state of the new epoch (Section 11.3). Owner key updates may follow one another with no
+group state between them.
 
 ### 11.5. Group Copy
 
@@ -2637,7 +2692,7 @@ struct {
   them reaches.
 - `next_owner_key_proof` is the proof of the latest Group of the copy (Section 6.9).
 - The message has no signature of its own: everything in it is signed by the group owner with an
-  owner key or a next owner key, or is covered by such a signature (Section 6.4).
+  owner key, a confirming key or a next owner key, or is covered by such a signature (Section 6.4).
 - It carries no private key, random seed or boot count, no group state certificate, suspension, key
   revocation or copied key evidence, no group closure, no admission request and none of the data
   that `application_data_hash` stands for.
@@ -2656,8 +2711,9 @@ A device checks a group copy in this order and takes nothing of it at the first 
    before the Group of `full_group_state` too; each link's `group` equals the Group that the link
    before it reached; and, if there is any link, one begins at the Group of `full_group_state` or
    the last one reaches it.
-3. The owner signature of the GroupState in `full_group_state` verifies over its Group, and the
-   lines and the display names agree with it (Sections 6.3 and 6.4).
+3. The GroupState in `full_group_state` verifies over its Group (Section 6.1), and the lines and the
+   display names agree with it (Sections 6.3 and 6.4). Its `owner_key` may differ from that of the
+   group state the device holds, which the copy does not replace.
 4. `next_owner_key_proof` is of the latest Group of the copy and passes the checks of Section 6.9
    with the public next owner key that the application gave.
 5. If the device holds a Group, that Group is the latest Group of the copy, or the links lead from
@@ -2694,9 +2750,10 @@ device, from the group copy that the application saved last.
    owner has already signed an owner key update from this Group, on a device that was lost before
    the copy with it was saved, the group owner names the same new next owner key again: it is then
    the same owner key update, and the group has one from this Group ([GOALS], Assumptions, 1).
-3. The group owner approves a group state on it (Section 11.3), which names this device as host. The
-   draft is made from the full group state of the copy; the group owner adds this device to it,
-   unless it has a line of this device already, and may remove the former host.
+3. The group owner approves a group state on it (Section 11.3), which names this device as host, and
+   with it confirms the owner key of the new epoch. The draft is made from the full group state of
+   the copy; the group owner adds this device to it, unless it has a line of this device already,
+   and may remove the former host.
 
 The device sends nothing of the owner key update in step 2, since it has no session then. With step
 3 it becomes the host and tells the group members of itself with a HostLine (Section 7.4). The group
@@ -2726,12 +2783,12 @@ holds an earlier group state takes the new one from a HostLine too, so the group
 the former host being reached.
 
 A host that has begun an epoch by an owner key update made on it, and holds no group state of that
-epoch yet, takes the first one that names another host from a HostLine as any group member does
-(Section 7.4), and is then the former host. This is so when the device was lost before the copy with
-that update was saved, the group owner made the same update on another device (step 2), and the
-first device is found later. A host that holds a group state of its epoch discards one of the same
-epoch with another host. A group state that names the device itself as host it takes only by an
-approval on it (Section 11.3).
+epoch yet, takes the first one that names another host from a HostLine as any group member does,
+under the owner key of the epoch if it has one (Section 7.4), and is then the former host. This is
+so when the device was lost before the copy with that update was saved, the group owner made the
+same update on another device (step 2), and the first device is found later. A host that holds a
+group state of its epoch discards one of the same epoch with another host. A group state that names
+the device itself as host it takes only by an approval on it (Section 11.3).
 
 A host without a group state takes nothing from the network and no other group copy (Section 11.5).
 If the group owner continues the group on another device instead, this device has no further part in
@@ -2765,7 +2822,7 @@ Section 13.4 gives their sizes.
 | Field | Width | Range | Reason |
 | --- | --- | --- | --- |
 | `major_version`, `minor_version` | uint8 each | 0..255 | the major and minor numbers of the specification version ([GLOSSARY]); one byte each, as D-Bus carries the major protocol version [DBUS]; the patch number changes no byte |
-| `kind`, `packet_kind` | uint8 | 27 and 10 values used | as `HandshakeType` in [RFC8446], Section 4, and the message type in D-Bus [DBUS]; new kinds come only with a major version |
+| `kind`, `packet_kind` | uint8 | 28 and 10 values used | as `HandshakeType` in [RFC8446], Section 4, and the message type in D-Bus [DBUS]; new kinds come only with a major version |
 | `length` | uint32 | up to 2^32 - 1 | 3 bytes (16 777 215) is less than the device keys alone of a full group state of 65 535 members in suite 0x0002 (Section 3.1) |
 | `cipher_suite` | uint16 | Section 16.3 | [RFC9420], Section 17.1 |
 | `application_protocol` | uint16 | any; Section 16.4 | one byte as the IP Protocol field ([RFC791], Section 3.1) gives 256 values for every project on the bus; CoAP content formats also use two bytes with a range for experiments ([RFC7252], Section 12.3) |
@@ -2809,9 +2866,9 @@ Lists:
 
 `length` is at most 2^32 - 1, so a message other than a packet is at most 2^32 + 6 bytes. The
 largest FullGroupState, 65 535 group members whose permissions are each written as a bitmap, with
-display names of 255 bytes, is 729 142 010 bytes in suite 0x0004 (lines 65 535 × (2592 + 6 + 8192 +
+display names of 255 bytes, is 729 149 236 bytes in suite 0x0004 (lines 65 535 × (2592 + 6 + 8192 +
 48), less the 8192 bytes of the host's line, which has no permissions (Section 6.2); the bitmaps
-alone 536 854 528) and 562 479 335 bytes in suite 0x0001, well within the limit. A GroupCopy adds to
+alone 536 854 528) and 562 479 471 bytes in suite 0x0001, well within the limit. A GroupCopy adds to
 its FullGroupState at most the 65 535 owner key updates of the table above (Section 11.5) and stays
 within the limit too. Where every group member may send to every other, each set of permissions is
 at most two runs, 8 bytes (Section 5).
@@ -2841,24 +2898,22 @@ connection rather than wrap a sequence number ([RFC8446], Section 5.3):
 
 ### 13.3. Owner Key Updates: Memory and the Build Parameter
 
-A group member keeps only the Group of its epoch: the current owner key, the number of the epoch and
-the next owner key hash. It checks a list of owner key updates, in a group state update
-packet (Section 9.7) or a HostLine (Section 7.4), one link at a time: it holds
-one OwnerKeyUpdate and one
-Group, checks the hash of the link's new owner key against the Group it holds and the signature with
-that key, takes the Group the link reaches and drops the link. Each link is signed on its own, so the
-list can be read as a stream, without holding the whole message. In this version each link is at
-most 16 397 bytes; a
-tail of a later minor version (Section 3.3) makes it longer, and a device that reads such a link
-holds that link, not the list. A group member has no build parameter for the
-number of owner key updates.
+A group member keeps only the Group of its epoch: the confirming key, the number of the epoch and
+the next owner key hash; the owner key of the epoch is in the group state it holds. It checks a list
+of owner key updates, in a group state update packet (Section 9.7) or a HostLine (Section 7.4), one
+link at a time: it holds one OwnerKeyUpdate and one Group, checks the hash of the link's
+`confirming_key` against the Group it holds and the signature with that key, takes the Group the
+link reaches and drops the link. Each link is signed on its own, so the list can be read as a
+stream, without holding the whole message. In this version each link is at most 16 397 bytes; a tail
+of a later minor version (Section 3.3) makes it longer, and a device that reads such a link holds
+that link, not the list. A group member has no build parameter for the number of owner key updates.
 
 - **Group state update packet.** A group member takes the key and epoch it reaches while reading the
   list only once the tag of the packet verifies; until then it holds them as a candidate beside its
   current key.
 - **HostLine.** A group member holds the Group the list reaches as a candidate beside its current
-  one, and takes it once the owner signature of the group state verifies over it and the other
-  checks of the message pass (Section 7.4).
+  one, and takes it once the group state verifies over it and the other checks of the message pass
+  (Section 7.4).
 
 The host keeps only the owner key updates that were made on it (Section 11.4) and those that came in
 the group copy it took (Section 11.5), and of those only the latest. How many is a build parameter
@@ -2884,10 +2939,10 @@ of every epoch in which it has been the host, so that it can serve a group membe
 every epoch from 0 to `max_epoch` keeps 65 536 Groups: 6 488 064, 5 373 952, 172 097 536,
 173 146 112, 10 616 832 and 6 488 064 bytes in suites 0x0001 to 0x0006.
 
-The host also keeps the FullGroupState of the group state it hosts in nonvolatile memory
-(Section 6.4): the GroupState, every GroupStateLine and the DisplayNames (Section 13.4), at most the
-largest FullGroupState (Section 13.1): 562 479 335 bytes in suite 0x0001 and 729 142 010 bytes in
-suite 0x0004.
+The host also keeps the FullGroupState of the group state it hosts in nonvolatile memory (Section
+6.4): the GroupState, every GroupStateLine and the DisplayNames (Section 13.4), at most the largest
+FullGroupState (Section 13.1): 562 479 471 bytes in suite 0x0001 and 729 149 236 bytes in suite
+0x0004.
 
 Mbed TLS sizes its input buffer the same way, by a compile-time option with a default
 (`MBEDTLS_SSL_IN_CONTENT_LEN`, "Maximum length (in bytes) of incoming plaintext fragments", default
@@ -2903,7 +2958,8 @@ Section 2.1.3).
 
 | Message | Suite 0x0001 | Suite 0x0002 | Suite 0x0003 | Suite 0x0004 | Suite 0x0005 | Suite 0x0006 |
 | --- | --- | --- | --- | --- | --- | --- |
-| GroupState | 312 | 16 455 | 7402 | 7482 | 439 | 312 |
+| GroupState | 448 | 32 734 | 14 628 | 14 708 | 702 | 448 |
+| OwnerKeyConfirmation | 237 | 16 363 | 9854 | 9870 | 427 | 237 |
 | GroupStateLine | 103 + min(2p, 4r, ceil(N/8)), at most 8295 | 1350 + min(2p, 4r, ceil(N/8)), at most 9542 | 1990 + min(2p, 4r, ceil(N/8)), at most 10 182 | 2646 + min(2p, 4r, ceil(N/8)), at most 10 838 | 102 + min(2p, 4r, ceil(N/8)), at most 8294 | 103 + min(2p, 4r, ceil(N/8)), at most 8295 |
 | InclusionProof | 4 + 32 · d, at most 516 | the same | the same | 4 + 48 · d, at most 772 | 4 + 32 · d, at most 516 | the same |
 | OwnerKeyUpdate | 271 | 16 397 | 9888 | 9920 | 461 | 271 |
@@ -2913,10 +2969,10 @@ Section 2.1.3).
 | SessionAnnouncement | 174 | 3681 | 4570 | 6256 | 173 | 174 |
 | AddressedSessionAnnouncement | 303 | 4865 | 5754 | 7920 | 301 | 303 |
 | CopiedKeyEvidence | 620 to 878 | 8847 to 11 215 | 16 353 to 18 721 | 20 397 to 23 725 | 743 to 999 | 620 to 878 |
-| HostLine with the receiver's line | 541 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 19 178 + 16 397 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 11 405 + 9888 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 12 797 + 9920 per owner key update + min(2p, 4r, ceil(N/8)) + 96 · d | 666 + 461 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 541 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d |
+| HostLine with the receiver's line | 677 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 35 457 + 16 397 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 18 631 + 9888 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 20 023 + 9920 per owner key update + min(2p, 4r, ceil(N/8)) + 96 · d | 929 + 461 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 677 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d |
 | KeyNotInGroup | 71 | the same | the same | 103 | 71 | the same |
-| AnnouncementWithState with a SessionAnnouncement | 600 + min(2p, 4r, ceil(N/8)) + 32 · d | 21 497 + min(2p, 4r, ceil(N/8)) + 32 · d | 13 973 + min(2p, 4r, ceil(N/8)) + 32 · d | 16 395 + min(2p, 4r, ceil(N/8)) + 48 · d | 725 + min(2p, 4r, ceil(N/8)) + 32 · d | 600 + min(2p, 4r, ceil(N/8)) + 32 · d |
-| HostLine with two neighbors | 506 + 271 per owner key update + 96 · d | 17 896 + 16 397 per owner key update + 96 · d | 9483 + 9888 per owner key update + 96 · d | 10 251 + 9920 per owner key update + 144 · d | 632 + 461 per owner key update + 96 · d | 506 + 271 per owner key update + 96 · d |
+| AnnouncementWithState with a SessionAnnouncement | 736 + min(2p, 4r, ceil(N/8)) + 32 · d | 37 776 + min(2p, 4r, ceil(N/8)) + 32 · d | 21 199 + min(2p, 4r, ceil(N/8)) + 32 · d | 23 621 + min(2p, 4r, ceil(N/8)) + 48 · d | 988 + min(2p, 4r, ceil(N/8)) + 32 · d | 736 + min(2p, 4r, ceil(N/8)) + 32 · d |
+| HostLine with two neighbors | 642 + 271 per owner key update + 96 · d | 34 175 + 16 397 per owner key update + 96 · d | 16 709 + 9888 per owner key update + 96 · d | 17 477 + 9920 per owner key update + 144 · d | 895 + 461 per owner key update + 96 · d | 642 + 271 per owner key update + 96 · d |
 | BootstrappingCode | 172 | 155 | 2699 | 2731 | 235 | 172 |
 | BootstrappingCodeNamedDevice | 204 | 187 | 2731 | 2779 | 267 | 204 |
 | BootstrappingCodeFromDevice | 71 | the same | the same | 87 | 71 | the same |
@@ -2966,17 +3022,18 @@ The values each place assigns are kept in the registries of Section 16.
   bytes begin with the version and the kind (Section 3.4); a message signed in one group or as one
   kind is not valid in another.
 - **ECDSA malleability.** Equality of signed messages is judged by their `to_be_signed` bytes, never
-  on bytes that include a signature (Section 3.4).
+  on bytes that include the signature of the message itself (Section 3.4).
 - **Values in the clear.** The key pointer is the same for every packet of one direction, so a
-  network observer can link the packets of a pipe; the sequence number shows how many
-  packets were sealed. Session announcements, bootstrapping codes carried outside the bus and copied key
-  evidence are in the clear; a session announcement shows the epoch, that is, how many times the
-  owner key has changed, but not the cipher suite or the owner key (Section 7.1). The line that comes
-  with an announcement is in the clear too: it shows the sender's key, its line index, the line
-  indexes it may send to, the hash of its display name and the number of the group state (Section
-  7.5); the salt keeps the name itself hidden (Section 6.3). The bus does not hide who exchanges data with whom ([GOALS], What the
-  bus does not protect against). The payload, the display names and every field of a packet's
-  content are sealed; the packet header is in the clear (Section 9.1).
+  network observer can link the packets of a pipe; the sequence number shows how many packets were
+  sealed. Session announcements, bootstrapping codes carried outside the bus and copied key evidence
+  are in the clear; a session announcement shows the epoch, that is, how many times the owner key
+  has changed, but neither the cipher suite nor a key of the group owner (Section 7.1). The line
+  that comes with an announcement is in the clear too: it shows the sender's key, its line index,
+  the line indexes it may send to, the hash of its display name and the number of the group state
+  (Section 7.5); the salt keeps the name itself hidden (Section 6.3). The bus does not hide who
+  exchanges data with whom ([GOALS], What the bus does not protect against). The payload, the
+  display names and every field of a packet's content are sealed; the packet header is in the clear
+  (Section 9.1).
 - **Replay.** An attacker may record any message, a packet included, and deliver it again, as RFC 3552
   describes: it "records a sequence of messages off of the wire and plays them back" ([RFC3552],
   Section 3.3.1). A device takes a packet at most once, by the numbers in its content or, for the
@@ -3124,7 +3181,7 @@ The values each place assigns are kept in the registries of Section 16.
   issued and of a short code announcement covers (Section 3.4). An attacker therefore cannot make two devices agree on an older version
   or another suite; exchange between different major versions or suites is outside the bus ([GOALS],
   Outside the Bus).
-- **Large messages.** A full group state can be 729 142 010 bytes, and the owner key updates of a
+- **Large messages.** A full group state can be 729 149 236 bytes, and the owner key updates of a
   HostLine or a group state update packet up to 1 074 577 395 bytes (Section 13.1). A device learns
   the length of a message from its header before it reads the rest and checks it against the length
   the transport delivered (Section 3.5). A group member reads the owner key updates of a HostLine or
@@ -3136,9 +3193,9 @@ The values each place assigns are kept in the registries of Section 16.
   answers an unknown key with at most one KeyNotInGroup and one HostLine in each of its sessions and
   keeps only the key references it has answered, in volatile memory (Section 7.6). An announcement
   of a group member without a line in the host's group state draws at most one HostLine for each
-  session of that group member that the host takes (Section 7.4): at most 9757 bytes in suite 0x0001
-  and 28 394 bytes in suite 0x0002 for an announcement of the current epoch, whose
-  SessionAnnouncement is 174 and 3681 bytes, and up to the 78 862 and 4 209 629 bytes of Section 7.4
+  session of that group member that the host takes (Section 7.4): at most 9893 bytes in suite 0x0001
+  and 44 673 bytes in suite 0x0002 for an announcement of the current epoch, whose
+  SessionAnnouncement is 174 and 3681 bytes, and up to the 78 998 and 4 225 908 bytes of Section 7.4
   for one of an earlier epoch. Only the device key signs such an announcement, so an attacker can
   draw a HostLine only by delivering one that the group member made. The host holds at most a build
   parameter's number of admission requests, answering no new device while it holds that many
@@ -3151,31 +3208,39 @@ The values each place assigns are kept in the registries of Section 16.
   Section 5).
 - **Owner key pre-rotation.** The owner key of an epoch approves only the group states of that
   epoch; the move to the next epoch and the group closure are signed by the next owner key, which
-  the Group names by its hash before it is used (Sections 6.5 and 6.6). A party that obtains the
-  current owner key approves group states of the current epoch until the owner key update, after
-  which group members that have taken the update take nothing approved in that epoch; it can neither
-  move the group to a key of its own nor close it, nor make another device the host for a device
-  that holds a group state of that epoch (Section 7.4). A host that holds no group state of the
-  current epoch yet takes the first one like any other device, so that party can end its role, and
-  stop it as removed with a group state that does not name it (Section 11.6); the next owner key
-  update, on the device that the group owner then makes the host, moves the group out of the reach
-  of that key. The group owner destroys that key after the update (Section 6.5), but a copy
-  of it obtained before still approves group states of that epoch and, for a device of an earlier
-  epoch, signs the owner key update that leads into that epoch and the group closure of the epoch
-  before it: whoever holds it can lead a group member still in that epoch or in an earlier one into
-  a branch of the group of its own, naming any key as host there if that member holds no group state
-  of the epoch, or close the group for a group member in an earlier one, without capturing the host.
-  A party that obtains the owner key of the current epoch can do the same to a group member still in
-  an earlier one. Such a group member does not return by itself; it returns only by bootstrapping
-  with a new device key ([GOALS], Assumptions). It takes no group copy of the group, whose Groups
-  are not those of the branch (Section 11.5), so the group owner is asked on it for no signature of
-  the next owner key; such a signature covers the Group it is made for (Section 3.4) and is taken in
-  no other. A party that obtains the next owner key controls the group from the next epoch on, as a
-  stolen owner key does without pre-rotation ([GOALS], Assumptions). A closure signed in advance
-  reveals the next owner key of its epoch to whoever holds it, before the update does; the hash
-  hides the next owner key from everyone else. A device that stays in an epoch the group has left
-  takes the closure signed in advance for that epoch, if someone delivers it, and stops; the group
-  owner can keep such closures from being delivered only by keeping them to itself.
+  the Group names by its hash before it is used (Sections 6.5 and 6.6) and which then confirms the
+  owner key of the epoch it begins (Section 6.10). A party that obtains the owner key of an epoch
+  approves group states of that epoch, for the group members in it and for those that reach it from
+  an earlier one, until they take the next owner key update; it can neither move the group to a key
+  of its own nor close it, nor make another device the host for a device that holds a group state of
+  that epoch (Section 7.4). A device that has followed that party goes on with the group once it
+  takes the next owner key update, unless that party has removed it with a group state that does not
+  name it (Section 7.6).
+
+  A party that obtains the confirming key of an epoch, which has already made its owner key update,
+  can confirm an owner key of its own in that epoch for a device that has no owner key of it yet
+  (Section 6.1). That device then refuses the group states of the group owner until the next owner
+  key update. A host that has just begun the epoch is such a device too: that party can end its
+  role, and stop it as removed with a group state that does not name it (Section 11.6). The next
+  owner key update, on the device that the group owner then makes the host, moves the group out of
+  the reach of both keys. To a group member still in the epoch before or in an earlier one that
+  party can do more: it signs another owner key update from the epoch before and so leads the group
+  member into a branch of the group of its own, with any key as host there, or closes the group for
+  it, without capturing the host. The confirming key of epoch 0 has made no owner key update and
+  gives none of this. The group owner destroys the keys they need no more (Section 6.5), but a copy
+  obtained before still serves whoever holds it.
+
+  A group member that has been removed in this way, or led into a branch, does not return by itself;
+  it returns only by bootstrapping with a new device key ([GOALS], Assumptions). In a branch it
+  takes no group copy of the group, whose Groups are not those of the branch (Section 11.5), so the
+  group owner is asked on it for no signature of the next owner key; such a signature covers the
+  Group it is made for (Section 3.4) and is taken in no other. A party that obtains the next owner
+  key controls the group from the next epoch on, as a stolen owner key does without pre-rotation
+  ([GOALS], Assumptions). A closure signed in advance reveals the next owner key of its epoch to
+  whoever holds it, before the update does; the hash hides the next owner key from everyone else. A
+  device that stays in an epoch the group has left takes the closure signed in advance for that
+  epoch, if someone delivers it, and stops; the group owner can keep such closures from being
+  delivered only by keeping them to itself.
 - **Non-extractable device keys.** An implementation SHOULD keep the device key in storage from
   which it cannot be extracted, such as a secure element or a TPM. The bus detects a copied device
   key only when the device can reach at least one group member ([GOALS], goal 8); a copied key together with
@@ -3192,13 +3257,13 @@ The values each place assigns are kept in the registries of Section 16.
   update the host holds waits in its epoch until someone delivers the missing updates (Section 9.8).
   While it waits, it is as exposed as a device that has been switched off in that epoch: it follows
   the group state and the suspensions it holds, takes a group closure signed in advance for its
-  epoch, and can be led away by a party that has obtained the owner key of its epoch or of a later
-  one (Owner key pre-rotation, above). If its group state names a host that is lost, it is not told
-  that it waits: it takes an update unavailable packet only from the host of the group state it
-  holds (Section 9.8), and it cannot check a HostLine without the owner key updates from its own
-  epoch (Section 7.4). Its application notices this only by its own timeout ([GOALS], Outside the
-  Bus), and without the missing updates the device returns to the group only by bootstrapping again
-  with a new device key (Section 13.3).
+  epoch, and is exposed to a party that has obtained the owner key or the confirming key of its
+  epoch or of a later one (Owner key pre-rotation, above). If its group state names a host that is
+  lost, it is not told that it waits: it takes an update unavailable packet only from the host of
+  the group state it holds (Section 9.8), and it cannot check a HostLine without the owner key
+  updates from its own epoch (Section 7.4). Its application notices this only by its own timeout
+  ([GOALS], Outside the Bus), and without the missing updates the device returns to the group only
+  by bootstrapping again with a new device key (Section 13.3).
 - **A group member ahead of its group state.** A group member that has missed the group state that
   names a new host, and has since taken owner key updates on their own past the epoch of that group
   state, keeps only the Group of its own epoch and cannot check that group state any more (Section
@@ -3439,6 +3504,8 @@ is not carried and changes no byte (Section 3.2).
 - [RFC791] Postel, J., "Internet Protocol", STD 5, RFC 791, DOI 10.17487/RFC0791, September 1981.
 - [RFC3552] Rescorla, E. and B. Korver, "Guidelines for Writing RFC Text on Security
   Considerations", BCP 72, RFC 3552, DOI 10.17487/RFC3552, July 2003.
+- [RFC4033] Arends, R., Austein, R., Larson, M., Massey, D., and S. Rose, "DNS Security Introduction
+  and Requirements", RFC 4033, DOI 10.17487/RFC4033, March 2005.
 - [RFC4034] Arends, R., Austein, R., Larson, M., Massey, D., and S. Rose, "Resource Records for the
   DNS Security Extensions", RFC 4034, DOI 10.17487/RFC4034, March 2005.
 - [RFC4211] Schaad, J., "Internet X.509 Public Key Infrastructure Certificate Request Message Format
@@ -3474,7 +3541,7 @@ is not carried and changes no byte (Section 3.2).
 | Value | Kind | Signed by | Travels | Section |
 | --- | --- | --- | --- | --- |
 | 0x00 | reserved | | | |
-| 0x01 | group_state | group owner | inside other messages, packets included | 6.1 |
+| 0x01 | group_state | group owner, owner key | inside other messages, packets included | 6.1 |
 | 0x02 | full_group_state | (its GroupState) | inside a GroupCopy | 6.4 |
 | 0x03 | display_names | (hashes in GroupState and lines) | inside a FullGroupState | 6.3 |
 | 0x04 | group_closure | group owner, next owner key | on its own, from anyone | 6.6 |
@@ -3504,7 +3571,8 @@ is not carried and changes no byte (Section 3.2).
 | 0x1F | short_code_device_confirmation | new device | on its own | 8.6 |
 | 0x20 | group_copy | (its GroupState, its owner key updates and its next owner key proof) | outside the bus | 11.5 |
 | 0x21 | next_owner_key_proof | group owner, next owner key | inside a GroupCopy | 6.9 |
-| 0x22-0xFF | unassigned | | | |
+| 0x22 | owner_key_confirmation | group owner, confirming key | inside a GroupState | 6.10 |
+| 0x23-0xFF | unassigned | | | |
 
 ### A.2. Packet Kinds
 
@@ -3599,7 +3667,8 @@ named in the table.
 
 | Model label | Format | Difference |
 | --- | --- | --- |
-| `'state'` (`ApproveRoot`) | GroupState (0x01) | the format adds `max_session_lifetime`, `application_data_hash`, `line_count` and `key_root`; the model holds the hash of the name of the group as a leaf of the tree of another form than a line (`<'gname', e, h(gn)>`), the format as `group_name_hash` |
+| `'state'` (`ApproveRoot`; lemma `group_state_is_signed_by_a_confirmed_owner_key`) | GroupState (0x01) | signed with the owner key of the epoch, as in the model; the format adds the owner key confirmation, `max_session_lifetime`, `application_data_hash`, `line_count` and `key_root`; the model holds the hash of the name of the group as a leaf of the tree of another form than a line (`<'gname', e, h(gn)>`), the format as `group_name_hash` |
+| `'ownerkey'` (`ConfirmOwnerKey`, `TakeOwnerKey`; restriction `OneOwnerKeyInAnEpoch`; lemmas `device_holds_one_owner_key_in_an_epoch`, `owner_key_of_an_epoch_is_the_same_for_all_group_members` and `confirming_key_does_not_mislead_a_holder_of_the_owner_key`; run `owner_key_update_cures_a_stolen_confirming_key`) | OwnerKeyConfirmation (0x22) inside a GroupState (Sections 6.1 and 6.10) | signed once in each epoch with the key that began it, over the group and the owner key; in the model a device takes the confirmation from anybody, apart from a group state, where in the format every group state carries it; state model properties `group_state_is_taken_only_under_a_confirmed_owner_key` and `device_takes_one_owner_key_in_an_epoch` |
 | tree leaf `<e, H, D, h(dn)>` (`Approve`) | GroupStateLine, ProvenLine | number and host are in the signed GroupState, not in the leaf; the line adds the permissions; as in the format, the leaf holds the hash of the display name (`display_name_hash`), and a tree holds one line of a key |
 | `'closure'` (`ApproveClosure`, `LearnClosure`) | GroupClosure (0x04) | the number is implied by the kind; the signature covers the group, the number and the next owner key, which the closure carries (`closing_key`) and with which it is made, where in the model the group holds the hash of that key; as in the model, a device takes it only in its epoch, after it has passed the epochs it missed by owner key updates it takes from anybody (`PassEpoch`; lemmas `group_closure_is_signed_with_the_next_owner_key`, `group_closure_is_taken_only_in_its_own_group`, `group_member_takes_the_group_closure` and `member_behind_passes_an_epoch_and_takes_the_closure`); the host that took the group closure only brings group members that fell behind and tells one it cannot bring that it cannot (`host_of_a_closed_group_still_answers_a_member_behind`; state model `closing` and `closed_from`, properties `only_the_host_goes_on_after_group_closure` and `host_after_group_closure_only_brings_members_that_fell_behind`); state model property `group_is_closed_only_by_the_group_owner_or_a_stolen_next_key`; in the symbolic model the host takes no step at all in the group it closed, not even a session announcement, which Section 6.6 allows so that a group member that fell behind finds it: there a group member of an earlier epoch announces and the host answers, and a group member of the epoch of the closure takes the owner key updates and the closure from anybody (`PassEpoch`, `LearnClosure`) |
 | `'update'` (`ApproveUpdate`) | OwnerKeyUpdate (0x05) | as in the format, it names the group it leaves with its epoch and no new epoch, which a device counts from the epoch it leaves (`next_epoch`); signed with the next owner key that the update reveals; as in the model, it names the hash of the owner key after it; state model property `epoch_begins_only_by_the_group_owner_or_a_stolen_next_key`; a group member that takes an update on its own passes into the next epoch with the group state it holds (Section 6.5; state model `pass_epoch`, property `no_transfer_until_the_group_state_is_of_the_current_epoch`, run `host_and_group_member_pass_to_the_next_epoch`) |
@@ -3655,7 +3724,7 @@ The state model of the bus ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) ta
 | `create_group` | New device: `cpb_core_create_group`, `cpb_core_take_group_copy` | the device then holds the Group and is a host without a group state; a group copy brings also the full group state and the owner key updates, and the owner key update on the device is in this step or in `host_update` |
 | `continue_group` | Bootstrapped, Group member without a group state certificate, Group member: `cpb_core_take_group_copy`, `cpb_core_update_owner_key` | a bootstrapped device or a group member on which the group owner updates the owner key is then a host without a group state and has no session until the group owner approves a group state on it |
 | `host_update` | Host without a group state, Host without a group state certificate, Host: `cpb_core_update_owner_key` | the host stays the host in the epoch the group owner begins on it |
-| `confirm_key` | none | a step of the group owner on the host, which confirms the owner key of the epoch with the key that confirms it; this version of the format has no message for it |
+| `confirm_key` | Host without a group state, Host without a group state certificate, Host: `cpb_core_approve_draft` | in the first approval of an epoch; the model confirms the owner key in a step of its own before `take_state` |
 | `bootstrap` | New device: `bootstrap`; Host without a group state certificate, Host: `bootstrap_device_announcement` | the whole bootstrapping in one step: the host sends the bootstrap packet and the new device takes it; the announcements and short code messages before it are not in the model |
 | `take_state` | Bootstrapped, Group member without a group state certificate: `host_line`; Bootstrapped, Group member without a group state certificate, Group member: `group_state_update`; Group member without a group state certificate, Group member: `group_closure`; Host without a group state certificate, Host: `group_closure`, `host_line`; Group member: `host_line`; Host without a group state, Host without a group state certificate, Host: `cpb_core_approve_draft` | covers taking a later group state, a removal and the group closure; for the host, the group state that the group owner approves on it, and the group state that names another host, with which it is the host no more |
 | `pass_epoch` | Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host: `owner_key_update`; Bootstrapped, Group member without a group state certificate, Group member: `cpb_core_take_group_copy` | a host that takes an owner key update from the network is the host no more |
@@ -3753,6 +3822,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | `packet` | carried | the packet kinds of Appendix A.2 |
 | `group_copy` | carried | outside the bus, taken with `cpb_core_take_group_copy` (Section 11.5) |
 | `next_owner_key_proof` | carried | inside a GroupCopy (Sections 6.9 and 11.5) |
+| `owner_key_confirmation` | carried | inside a GroupState (Sections 6.1 and 6.10) |
 | `startup` | event | the device starts, after power-up or a restart (Section 7.1) |
 | `session_lifetime_end` | event | the session lifetime ends (Section 7.1) |
 | `packet_key_limit` | event | a key of the session would seal a packet beyond its limit (Section 9.2) |
@@ -3883,8 +3953,8 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public next owner key given with it; if every check passes, it takes the owner key updates that lead from its Group as the row of `owner_key_update` says, and keeps in nonvolatile memory the full group state of the copy, its next owner key proof and its owner key updates; otherwise it refuses it. A device that holds something approved and not yet taken refuses it (Section 11.5) | Group member without a group state certificate, the same | 6.5, 6.9, 7.1, 11.5, 11.6 |
 | Host without a group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash` | changes its draft of the group state it is to host; one that holds the full group state of a group copy refuses it until it has updated the owner key (Section 11.6); it refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 11.2, 11.3, 11.6 |
 | Host without a group state certificate, Host | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash` | begins a draft from the group state it hosts, or changes the draft it has begun; it adds only a device whose admission request it holds, and refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 8.5, 11.3 |
-| Host without a group state | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved, gives the application the group copy and, once it is saved, takes the group state as its host: it begins a session, issues the first group state certificate at once (Section 6.7), reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and sends each other group member a HostLine (Section 7.4); a draft that has no line of it it refuses; without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.7, 7.1, 7.4, 11.2, 11.3, 11.5, 11.6 |
-| Host without a group state certificate, Host | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved and gives the application the group copy; once the copy is saved, it takes the group state, ends its transfers, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, issues the first group state certificate of it at once (Section 6.7) and deletes the admission requests of the devices it names, and then sends each HostLine it owes to a group member that can now check it (Section 7.4); without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.1, 6.7, 7.4, 8.5, 11.3, 11.5 |
+| Host without a group state | `cpb_core_approve_draft` | asks for the signature of the owner key confirmation and for the owner signature, stores the group state as approved, gives the application the group copy and, once it is saved, takes the group state as its host: it begins a session, issues the first group state certificate at once (Section 6.7), reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and sends each other group member a HostLine (Section 7.4); a draft that has no line of it it refuses, and an owner key that Section 11.3 excludes too; without both signatures or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.7, 6.10, 7.1, 7.4, 11.2, 11.3, 11.5, 11.6 |
+| Host without a group state certificate, Host | `cpb_core_approve_draft` | asks, in the first approval of an epoch, for the signature of the owner key confirmation, asks for the owner signature, stores the group state as approved and gives the application the group copy; once the copy is saved, it takes the group state, ends its transfers, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, issues the first group state certificate of it at once (Section 6.7) and deletes the admission requests of the devices it names, and then sends each HostLine it owes to a group member that can now check it (Section 7.4); an owner key that Section 11.3 excludes it refuses; without the signatures or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.1, 6.7, 6.10, 7.4, 8.5, 11.3, 11.5 |
 | Host without a group state | `cpb_core_update_owner_key` | with the full group state of a group copy, asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, holds the Group of the next epoch, keeps the update and reports `CPB_EVENT_EPOCH_CHANGED`; without a full group state it refuses it, since it has none to put into a group copy. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 11.2, 11.4, 11.6 |
 | Host without a group state certificate, Host | `cpb_core_update_owner_key` | asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, takes the update, keeps it among the owner key updates it holds, dropping the earliest beyond the number its build allows (Section 13.3), holds the Group of the next epoch, ends its session and begins a new one in that epoch (Section 7.1), closes the open bootstrapping codes that it has issued (Section 8.1), reports `CPB_EVENT_EPOCH_CHANGED` and, for each code it closed, `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, and sends the update to all devices. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 7.1, 8.1, 11.3, 11.4, 13.3 |
 | Host without a group state, Host without a group state certificate, Host | `cpb_core_sign_group_closure` | asks for the signature of the group closure of the current epoch with the next owner key, gives the application the finished message, and neither keeps it nor takes it. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.6, 11.1 |

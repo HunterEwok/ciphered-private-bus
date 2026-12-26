@@ -153,7 +153,7 @@ query device_key: verification_key, host_key: verification_key, number: bitstrin
 
 (* A run whose query is a property with one theft left out shows that this exception is needed. *)
 (* run a_stolen_owner_key_names_another_host_to_a_new_device
-   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update" *)
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
 query device_key: verification_key, host_key: verification_key, number: bitstring,
     confirming_key: verification_key, epoch: nat, next_hash: bitstring,
     owner_key: verification_key, state_number: bitstring, host_index: line_index,
@@ -169,7 +169,7 @@ query device_key: verification_key, host_key: verification_key, number: bitstrin
     || event(ConfirmingKeyStolen(confirming_key)).
 
 (* run a_stolen_confirming_key_names_another_host_to_a_new_device
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device_key: verification_key, host_key: verification_key, number: bitstring,
     confirming_key: verification_key, epoch: nat, next_hash: bitstring,
     owner_key: verification_key, state_number: bitstring, host_index: line_index,

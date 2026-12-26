@@ -1156,7 +1156,8 @@ note = "outside the models, which take every key and random value as new; the ru
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "**Residual risk.** A compromised host can suspend group members until"
-status = "text"
+status = "proven"
+properties = ["group_state_is_approved_by_the_group_owner", "device_holds_only_group_states_the_group_owner_approved"]
 runs = ["compromised_host_signs_any_certificate"]
 
 [[sentence]]
@@ -1166,36 +1167,30 @@ status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "Without the group owner's signature, a compromised host does not"
-status = "proven"
-properties = ["group_state_is_approved_by_the_group_owner", "device_holds_only_group_states_the_group_owner_approved"]
-
-[[sentence]]
-section = "Attacker and Assumptions"
 phrase = "A copy of the full group state may lag behind the last change"
 status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A stolen owner key of the current epoch gives the attacker control of"
+phrase = "A stolen owner key of an epoch approves the group states of that epoch"
 status = "text"
-runs = ["stolen_owner_key_approves_a_group_state", "stolen_owner_key_gives_a_display_name", "stolen_owner_key_gives_two_names_to_the_group", "stolen_next_owner_key_closes_the_group", "stolen_next_owner_key_makes_a_false_group_copy", "stolen_owner_key_removes_a_group_member", "stolen_next_owner_key_leads_a_member_away", "member_led_away_follows_further_keys_of_the_attacker", "stolen_next_owner_key_changes_the_cipher_suite", "stolen_owner_key_names_a_host_to_a_new_device", "thief_of_the_owner_key_approves_a_group_state"]
+runs = ["stolen_owner_key_approves_a_group_state", "stolen_owner_key_gives_a_display_name", "stolen_owner_key_gives_two_names_to_the_group", "stolen_owner_key_removes_a_group_member", "stolen_owner_key_names_a_host_to_a_new_device", "thief_of_the_owner_key_approves_a_group_state", "stolen_owner_key_of_a_past_epoch_approves_a_group_state"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A stolen owner key of an epoch the group has left gives the attacker"
+phrase = "A stolen next owner key controls the entire group"
 status = "text"
-runs = ["stolen_owner_key_of_a_past_epoch_approves_a_group_state"]
+runs = ["stolen_next_owner_key_closes_the_group", "stolen_next_owner_key_makes_a_false_group_copy", "stolen_next_owner_key_leads_a_member_away", "member_led_away_follows_further_keys_of_the_attacker", "stolen_next_owner_key_changes_the_cipher_suite"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A stolen next owner key that has made its owner key update, including"
+phrase = "A stolen next owner key that has already made its owner key update"
 status = "text"
 runs = ["used_next_owner_key_closes_the_group_for_a_member_behind", "used_next_owner_key_of_a_past_epoch_leads_a_member_away", "used_next_owner_key_leads_a_member_behind_away", "used_next_owner_key_stolen_closes_the_group_for_a_late_member", "thief_of_the_confirming_key_gives_a_device_its_own_owner_key"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "A group member led away in this way does not return by itself; it"
+phrase = "A group member led away or removed in this way does not return by itself"
 status = "text"
 
 [[sentence]]
@@ -1211,13 +1206,13 @@ note = "outside the models, which take every key and random value as new; the ru
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "From a device with a random number generator of its own, such a copy"
+phrase = "If the device has a random number generator of its own, such a copy"
 status = "text"
 note = "outside the models, which take every key and random value as new; the rule of the random seed is docs/spec/format.md, Section 15"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "An attacker that holds a copied device key and the whole network"
+phrase = "An attacker with a copied device key and the whole network"
 status = "text"
 
 # ---------- Group Life Cycle
@@ -1378,7 +1373,7 @@ event = true
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "At each update the group owner at once creates the next owner key"
+phrase = "At each update the group owner at once creates a new next owner key"
 status = "outside"
 note = "a step of the group owner; in the keys model every update names the hash of the key after it"
 

@@ -116,7 +116,7 @@ event BecameHost(verification_key, updates_passed, group, group, group, verifica
    attacker breaks the property with that key alone. *)
 
 (* property owner_key_is_confirmed_by_the_next_owner_key
-   System Components: "It trusts only the owner key it received when it entered the group and the owner keys that next owner keys confirmed after it" *)
+   System Components: "It trusts only the owner key it received when it entered the group and the owner keys confirmed after it by next owner keys" *)
 query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
     next_hash: bitstring, owner_key: verification_key, stolen_hash: bitstring;
   event(TookOwnerKey(device, stay, group_of(confirming_key, epoch, next_hash), owner_key))
@@ -125,7 +125,7 @@ query device: verification_key, stay: epoch_stay, confirming_key: verification_k
     || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
 (* run a_stolen_confirming_key_confirms_another_owner_key
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
     next_hash: bitstring, owner_key: verification_key;
   event(TookOwnerKey(device, stay, group_of(confirming_key, epoch, next_hash), owner_key))
@@ -145,7 +145,7 @@ query device: verification_key, stay: epoch_stay, confirming_key: verification_k
     || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
 (* run a_stolen_owner_key_approves_a_group_state_of_its_epoch
-   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update" *)
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
 query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
     next_hash: bitstring, owner_key: verification_key, state: bitstring,
     host_key: verification_key, lines: line_list, keys: key_reference_list, stolen_hash: bitstring;
@@ -155,7 +155,7 @@ query device: verification_key, stay: epoch_stay, confirming_key: verification_k
     || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
 (* run a_stolen_confirming_key_leads_to_a_group_state_of_the_attacker
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
     next_hash: bitstring, owner_key: verification_key, state: bitstring,
     host_key: verification_key, lines: line_list, keys: key_reference_list;
@@ -192,7 +192,7 @@ query device: verification_key, stay: epoch_stay, held: group, held_key: verific
     || event(OwnerKeyStolen(held_key)).
 
 (* run a_stolen_owner_key_harms_a_device_that_holds_it
-   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update" *)
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
 query device: verification_key, stay: epoch_stay, held: group, held_key: verification_key,
     used_key: verification_key, state: bitstring, host_key: verification_key, lines: line_list,
     keys: key_reference_list;
@@ -222,7 +222,7 @@ query device: verification_key, stay: epoch_stay, confirming_key: verification_k
     || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
 (* run a_stolen_confirming_key_names_another_host
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device: verification_key, stay: epoch_stay, confirming_key: verification_key, epoch: nat,
     next_hash: bitstring, owner_key: verification_key, number: bitstring, host_index: line_index,
     root: bitstring, key_root: bitstring, host_key: verification_key,
@@ -279,7 +279,7 @@ query device: verification_key, confirming_key: verification_key, epoch: nat, ne
 (* A certificate names the number of its group state and the line index of the host, so with a stolen
    key the attacker has a device take it for another group state of the same number. *)
 (* run a_stolen_confirming_key_moves_a_certificate_to_another_state
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
     owner_key: verification_key, state: bitstring, host_key: verification_key,
     certificate: bitstring;
@@ -336,7 +336,7 @@ query device: verification_key, confirming_key: verification_key, epoch: nat, ne
     || event(ConfirmingKeyStolen(confirming_key, stolen_hash)).
 
 (* run a_stolen_confirming_key_removes_a_device
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device: verification_key, confirming_key: verification_key, epoch: nat, next_hash: bitstring,
     owner_key: verification_key, state: bitstring, lines: line_list, keys: key_reference_list;
   event(RemovedFromGroup(device, group_of(confirming_key, epoch, next_hash), owner_key, state))
@@ -369,7 +369,7 @@ query device: verification_key, latest: group, next_owner_key: verification_key,
     || event(ConfirmingKeyStolen(next_owner_key, stolen_hash)).
 
 (* run a_stolen_owner_key_names_a_new_host
-   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update" *)
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
 query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
     next_hash: bitstring, owner_key: verification_key, number: bitstring, host_index: line_index,
     root: bitstring, key_root: bitstring, own_permissions: index_list, own_name_hash: bitstring,
@@ -414,7 +414,7 @@ query device: verification_key, latest: group, next_owner_key: verification_key,
     || event(ConfirmingKeyStolen(later_owner_key, stolen_hash)).
 
 (* run a_stolen_owner_key_names_a_new_host_after_two_updates
-   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update" *)
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
 query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
     next_hash: bitstring, later_owner_key: verification_key, later_epoch: nat,
     later_next_hash: bitstring, owner_key: verification_key, number: bitstring,
@@ -437,7 +437,7 @@ query device: verification_key, latest: group, next_owner_key: verification_key,
     || event(ConfirmingKeyStolen(later_owner_key, stolen_hash)).
 
 (* run a_stolen_first_next_owner_key_misleads_a_new_host
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
     next_hash: bitstring, later_owner_key: verification_key, later_epoch: nat,
     later_next_hash: bitstring, owner_key: verification_key, number: bitstring,
@@ -460,7 +460,7 @@ query device: verification_key, latest: group, next_owner_key: verification_key,
     || event(ConfirmingKeyStolen(later_owner_key, stolen_hash)).
 
 (* run a_stolen_second_next_owner_key_misleads_a_new_host
-   Residual risk: "a stolen next owner key gives the attacker control of the entire group" *)
+   Residual risk: "A stolen next owner key controls the entire group" *)
 query device: verification_key, latest: group, next_owner_key: verification_key, epoch: nat,
     next_hash: bitstring, later_owner_key: verification_key, later_epoch: nat,
     later_next_hash: bitstring, owner_key: verification_key, number: bitstring,
@@ -563,7 +563,7 @@ query stolen_host: verification_key, device: verification_key, latest: group, be
 
 (* ---------------------------------------------------------------------------------------------- *)
 (* The group owner (format, Sections 11.1 to 11.4). It confirms the owner key of each epoch, one for
-   an epoch ("does not confirm two owner keys with the same next owner key or one owner key in two
+   an epoch ("does not confirm two owner keys with the same key or one owner key in two
    epochs", [GOALS], Assumptions, 1), approves any group state shown to it on the host ([GOALS],
    Assumptions, 9), makes the owner key update of any epoch, the group closure of any epoch, in
    advance or not, and the next owner key proof of each Group. Each group state gets a new number,

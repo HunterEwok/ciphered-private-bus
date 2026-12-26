@@ -947,6 +947,7 @@ ONE_MEBIBYTE = 1_048_576  # 2^20
 
 SIZE_ROWS: dict[str, Row] = {
     "GroupState": Row("GroupState"),
+    "OwnerKeyConfirmation": Row("OwnerKeyConfirmation"),
     "GroupStateLine": Row(
         "GroupStateLine",
         line_samples((1, 2, 8, 9, 64, 65, 1000, 16_400, LARGEST_GROUP)),

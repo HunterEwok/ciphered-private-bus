@@ -1828,7 +1828,7 @@ safety [device_never_returns_to_an_earlier_group_state] known(D) = max_known(D)
 # A device takes a group state, one that removes it included, only under an owner key confirmed for the epoch of that
 # state: by the group owner, or by a thief of the key that confirms it.
 # System Components, group member: "It trusts only the owner key it received when it entered the group and the owner
-#   keys that next owner keys confirmed after it, each next owner key named in advance by the epoch before it."
+#   keys confirmed after it by next owner keys, each named in advance by the epoch it ends."
 safety [group_state_is_taken_only_under_a_confirmed_owner_key] took_key(D, W, Y) -> confirmed(W, Y)
 # A device takes one owner key in an epoch, also where two are confirmed, one of them by a thief: the one under which it
 # took its first group state of the epoch, or was shown one when it was bootstrapped, or the one the group owner
@@ -1846,7 +1846,7 @@ safety [group_state_is_of_the_group_owner_or_a_thief_of_its_epoch] known(D) != z
 safety [group_owner_approves_only_with_the_owner_key_of_the_epoch] own_issued(E) -> s_key(E) = ekey(g_epoch(E))
 # The group owner confirms the owner key of an epoch on one device, also where it made the owner key update on two.
 # Attacker and Assumptions: "The group owner does not approve two group states with the same number or two owner key
-#   updates with the same next owner key, does not confirm two owner keys with the same next owner key or one owner key
+#   updates with the same next owner key, does not confirm two owner keys with the same key or one owner key
 #   in two epochs, and does not forget the last group state number."
 safety [owner_key_of_an_epoch_is_confirmed_on_one_device] key_on(D1, W) & key_on(D2, W) -> D1 = D2
 # goal 2: "Only a group state that the group owner approves makes the new device a group member."

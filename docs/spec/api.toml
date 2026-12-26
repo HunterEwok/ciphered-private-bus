@@ -380,6 +380,7 @@ values = [
   { name = "CPB_CHECK_ABSENCE_PROOF", value = 33, description = "A proof of absence in a HostLine or a group state update packet does not verify (format 6.8, 7.4, 9.7)." },
   { name = "CPB_CHECK_NEXT_OWNER_KEY", value = 34, description = "The next owner key that an owner key update or a group closure reveals, or that the application gives, does not have the next owner key hash of the Group (format 6.5, 6.6, 6.9, 11.1)." },
   { name = "CPB_CHECK_OTHER_HOST_IN_EPOCH", value = 35, description = "A group state names another host than the group state of the same epoch that the device holds (format 6.1, 7.4, 9.7)." },
+    { name = "CPB_CHECK_OWNER_KEY", value = 36, description = "The owner key of a group state, or the one that the application gives with an approval, is not the owner key that the device holds for the epoch; or, in the first approval of an epoch, it is a key that the group owner already uses for something else (format 6.1, 7.4, 9.7, 11.3)." },
   { name = "CPB_CHECK_CAPACITY", value = 30, description = "A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no room for the session or the boot count of one more device, after which the core may begin a new session (format 7.5)." },
 ]
 
@@ -431,7 +432,8 @@ values = [
   { name = "CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE", value = 30, format_value = "announcement_with_state", description = "AnnouncementWithState (format 7.6)." },
   { name = "CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION", value = 31, format_value = "short_code_device_confirmation", description = "ShortCodeDeviceConfirmation, suite 0x0005 only (format 8.6)." },
   { name = "CPB_MESSAGE_GROUP_COPY", value = 32, format_value = "group_copy", description = "GroupCopy (format 11.5)." },
-  { name = "CPB_MESSAGE_NEXT_OWNER_KEY_PROOF", value = 33, format_value = "next_owner_key_proof", description = "NextOwnerKeyProof (format 6.9)." },
+    { name = "CPB_MESSAGE_NEXT_OWNER_KEY_PROOF", value = 33, format_value = "next_owner_key_proof", description = "NextOwnerKeyProof (format 6.9)." },
+  { name = "CPB_MESSAGE_OWNER_KEY_CONFIRMATION", value = 34, format_value = "owner_key_confirmation", description = "OwnerKeyConfirmation (format 6.10)." },
 ]
 
 [[enum]]
@@ -493,7 +495,7 @@ values = [
 [[enum]]
 name = "cpb_key_location"
 group = "common"
-description = "Where the private device key of a core is (format 15, Non-extractable device keys). The core never holds a private owner key."
+description = "Where the private device key of a core is (format 15, Non-extractable device keys). The core never holds a private key of the group owner."
 values = [
   { name = "CPB_KEY_IN_LIBRARY", value = 0, description = "The core holds the private key and signs itself; the key is a secret record." },
   { name = "CPB_KEY_EXTERNAL", value = 1, description = "A key store of the platform holds the key (secure element, TPM, security key); the library asks the application for each signature with a signature request and never sees the private key." },
@@ -506,7 +508,8 @@ description = "Which key a signature request is for."
 values = [
   { name = "CPB_SIGNING_KEY_DEVICE", value = 0, description = "The device key of the core." },
   { name = "CPB_SIGNING_KEY_OWNER", value = 1, description = "The owner key of the current epoch: it approves group states of that epoch only." },
-  { name = "CPB_SIGNING_KEY_NEXT_OWNER", value = 2, description = "The next owner key of the Group in the content to sign, kept apart. It signs at most three things: the proof that it is the next owner key, once, when it is made; the group closure of its epoch; and the owner key update that reveals it (format 6.5, 6.6, 6.9)." },
+  { name = "CPB_SIGNING_KEY_NEXT_OWNER", value = 2, description = "The next owner key of the Group in the content to sign, kept apart. It signs at most three things: the proof that it is the next owner key, once, when it is made; the group closure of its epoch; and the owner key update that reveals it (format 6.5, 6.6, 6.9). From that update on it is the confirming key of the new epoch." },
+  { name = "CPB_SIGNING_KEY_CONFIRMING", value = 3, description = "The confirming key of the current epoch: the next owner key that began the epoch, or in epoch 0 the key made for this alone. It signs one thing, once: the owner key confirmation (format 6.10, 11.3)." },
 ]
 
 [[enum]]
@@ -563,8 +566,8 @@ description = "A record the core keeps in nonvolatile memory. The application st
 values = [
   { name = "CPB_RECORD_DEVICE_KEY", value = 1, description = "The private and public key of the device (assumption 3)." },
   { name = "CPB_RECORD_BOOT_COUNT_AND_SEED", value = 2, description = "The boot count and the random seed, the state of the generator from which each startup seeds its own (assumptions 4, 5 and 10, format 7.3 and 15). Secret. Written with the next boot count before the session is announced, and with the same boot count when the core needs a random value earlier in a startup." },
-  { name = "CPB_RECORD_GROUP", value = 3, description = "The cipher suite and the Group (owner key and epoch) the device holds (format 13.3)." },
-  { name = "CPB_RECORD_GROUP_STATE", value = 4, description = "The signed group state last accepted (assumptions 5 and 6)." },
+  { name = "CPB_RECORD_GROUP", value = 3, description = "The cipher suite and the Group (confirming key, epoch and next owner key hash) the device holds (format 13.3)." },
+  { name = "CPB_RECORD_GROUP_STATE", value = 4, description = "The signed group state last accepted, with the owner key of its epoch (assumptions 5 and 6, format 6.1)." },
   { name = "CPB_RECORD_OWN_LINE", value = 5, description = "The device's own line of that group state, with its display name and salt." },
   { name = "CPB_RECORD_HOST_LINE", value = 6, description = "The line of the host of that group state." },
   { name = "CPB_RECORD_CERTIFICATE_NUMBER", value = 7, description = "The host number and the hash of the last group state certificate accepted (assumption 5, format 6.7)." },
@@ -967,13 +970,13 @@ fields = [
 [[struct]]
 name = "cpb_signature_request"
 group = "core"
-description = "A signature the core needs from a key it does not hold: an owner key, or the device key held outside the library (CPB_KEY_EXTERNAL). The application answers it with cpb_core_supply_signature or cpb_core_cancel_signature_request, at any later time; the core goes on with everything else meanwhile."
+description = "A signature the core needs from a key it does not hold: a key of the group owner, or the device key held outside the library (CPB_KEY_EXTERNAL). The application answers it with cpb_core_supply_signature or cpb_core_cancel_signature_request, at any later time; the core goes on with everything else meanwhile."
 fields = [
   { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_signature_request), set by the caller." },
   { name = "request_id", type = "uint32_t", description = "The number to give the signature back with." },
-  { name = "cipher_suite", type = "cpb_cipher_suite", description = "The suite of the signing key: its device signature algorithm for the device key, its owner signature algorithm for an owner key (format 4.9)." },
+  { name = "cipher_suite", type = "cpb_cipher_suite", description = "The suite of the signing key: its device signature algorithm for the device key, its owner signature algorithm for a key of the group owner (format 4.9)." },
   { name = "signing_key", type = "cpb_signing_key", description = "Which key signs." },
-  { name = "public_key", type = "cpb_bytes", description = "The public key that signs, so that the application finds the private key; for the next owner key, the one the application gave with the call that needs the signature." },
+  { name = "public_key", type = "cpb_bytes", description = "The public key that signs, so that the application finds the private key; for the owner key and the next owner key, the one the application gave with the call that needs the signature." },
   { name = "message_kind", type = "cpb_message_kind", description = "The message the signature is for, so that the application can say in its own words what is signed." },
   { name = "purpose", type = "const char *", description = "The same in short static English text, such as \"announce a new session of this device\"." },
   { name = "signed_content", type = "cpb_bytes", description = "The SignatureContent to sign, or for a new device announcement the content of format 8.2." },
@@ -1046,7 +1049,7 @@ name = "cpb_make_owner_key_pair"
 group = "common"
 thread_safe = true
 returns = "cpb_status"
-description = "Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key as bytes. The library keeps neither key and wipes its working memory before it returns. The private key is in the form of the library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY."
+description = "Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key as bytes: an owner key, a next owner key or the confirming key of epoch 0. The library keeps neither key and wipes its working memory before it returns. The private key is in the form of the library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY."
 parameters = [
   { name = "cipher_suite", type = "cpb_cipher_suite", description = "The cipher suite of the group." },
   { name = "random_bytes", type = "const uint8_t *", description = "Bytes from a random source suited for keys, used once." },
@@ -1064,7 +1067,7 @@ name = "cpb_sign_with_owner_key"
 group = "common"
 thread_safe = true
 returns = "cpb_status"
-description = "Signs the content of a signature request with a private owner key that the application gives as bytes. The key is in the memory of the library only during the call, and the library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY."
+description = "Signs the content of a signature request with a private key of the group owner that the application gives as bytes. The key is in the memory of the library only during the call, and the library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY."
 parameters = [
   { name = "cipher_suite", type = "cpb_cipher_suite", description = "The cipher_suite of the request." },
   { name = "private_key", type = "const uint8_t *", description = "The private key, as cpb_make_owner_key_pair gave it." },
@@ -1310,11 +1313,11 @@ parameters = [
 name = "cpb_core_supply_signature"
 group = "core"
 returns = "cpb_status"
-description = "Gives the signature for a request; what waits for it then goes on. The core verifies the signature of an owner key before it stores or sends anything made with it: one that does not verify gives CPB_STATUS_INVALID_ARGUMENT, changes nothing, and the request stays open (format 11.1)."
+description = "Gives the signature for a request; what waits for it then goes on. The core verifies each signature of the group owner before it stores or sends anything made with it: one that does not verify gives CPB_STATUS_INVALID_ARGUMENT, changes nothing, and the request stays open (format 11.1)."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "request_id", type = "uint32_t", description = "The request_id." },
-  { name = "signature", type = "const uint8_t *", description = "The signature: Nsd bytes with the device key, Nso bytes with an owner key." },
+  { name = "signature", type = "const uint8_t *", description = "The signature: Nsd bytes with the device key, Nso bytes with a key of the group owner." },
   { name = "length", type = "size_t", description = "Its length." },
 ]
 
@@ -1595,8 +1598,8 @@ description = "Creates a group on a new device, which will be its first host (fo
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "cipher_suite", type = "cpb_cipher_suite", description = "The cipher suite of the group, that of the device key." },
-  { name = "owner_key", type = "const uint8_t *", description = "The public owner key of epoch 0, Nko bytes." },
-  { name = "owner_key_length", type = "size_t", description = "Its length." },
+  { name = "confirming_key", type = "const uint8_t *", description = "The public confirming key of epoch 0, Nko bytes: a key made for this alone, which confirms the owner key in the first approval (format 6.10)." },
+  { name = "confirming_key_length", type = "size_t", description = "Its length." },
   { name = "next_owner_key", type = "const uint8_t *", description = "The public next owner key, Nko bytes." },
   { name = "next_owner_key_length", type = "size_t", description = "Its length." },
 ]
@@ -1732,21 +1735,23 @@ parameters = [
 name = "cpb_core_approve_draft"
 group = "core"
 returns = "cpb_status"
-description = "The group owner approves the draft (format 11.3). The core gives the group state its number (format 6.1) and asks the owner key of the epoch for the signature; then it asks to store CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the group copy, CPB_RECORD_GROUP_COPY; and once the copy is confirmed it takes the group state as its host, with the first group state certificate at once. It sends nothing of the group state before that. CPB_STATUS_WRONG_STATE without a draft that holds a line of this device, a session lifetime and the display name of the group."
+description = "The group owner approves the draft (format 11.3). The core gives the group state its number (format 6.1). In the first approval of an epoch it asks the confirming key for the signature of the owner key confirmation (format 6.10); it then asks the owner key for the signature of the group state. Then it asks to store CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the group copy, CPB_RECORD_GROUP_COPY; and once the copy is confirmed it takes the group state as its host, with the first group state certificate at once. It sends nothing of the group state before that. CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_OWNER_KEY in the log record, for an owner key that format 11.3 excludes. CPB_STATUS_WRONG_STATE without a draft that holds a line of this device, a session lifetime and the display name of the group."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "owner_key", type = "const uint8_t *", description = "The public owner key of the epoch, Nko bytes: a new one in the first approval of an epoch, the same in each later one." },
+  { name = "owner_key_length", type = "size_t", description = "Its length." },
 ]
 
 [[function]]
 name = "cpb_core_update_owner_key"
 group = "core"
 returns = "cpb_status"
-description = "The group owner moves the group to the next owner key (goal 10, format 6.5, 11.4). The core asks for two signatures: of the next owner key, for the owner key update that reveals it, and of the new next owner key, for its next owner key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A next owner key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken."
+description = "The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the next owner key, for the owner key update that reveals it, and of the new next owner key, for its next owner key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A next owner key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
-  { name = "next_owner_key", type = "const uint8_t *", description = "The public next owner key of the current epoch, Nko bytes: the update reveals it, and it becomes the owner key." },
+  { name = "next_owner_key", type = "const uint8_t *", description = "The public next owner key of the current epoch, Nko bytes: the update reveals it, and it becomes the confirming key of the next epoch." },
   { name = "next_owner_key_length", type = "size_t", description = "Its length." },
   { name = "new_next_owner_key", type = "const uint8_t *", description = "The public key of the new next owner key, Nko bytes." },
   { name = "new_next_owner_key_length", type = "size_t", description = "Its length." },

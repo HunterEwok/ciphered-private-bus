@@ -2092,7 +2092,7 @@ unsat trace {
 }
 # device_takes_no_group_state_under_a_key_not_confirmed
 #   System Components, group member: "It trusts only the owner key it received when it entered the group and the owner
-#   keys that next owner keys confirmed after it, each next owner key named in advance by the epoch before it."
+#   keys confirmed after it by next owner keys, each named in advance by the epoch it ends."
 #   a key is stolen that no confirmation names for the epoch, the adversary approves a group state with it, and a
 #   device takes it
 #   guard: take_state__g15

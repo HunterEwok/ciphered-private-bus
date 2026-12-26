@@ -630,6 +630,13 @@ typedef enum cpb_check {
      */
     CPB_CHECK_OTHER_HOST_IN_EPOCH = 35,
     /**
+     * The owner key of a group state, or the one that the application gives with an approval, is
+     * not the owner key that the device holds for the epoch; or, in the first approval of an epoch,
+     * it is a key that the group owner already uses for something else (format 6.1, 7.4, 9.7,
+     * 11.3).
+     */
+    CPB_CHECK_OWNER_KEY = 36,
+    /**
      * A table of the core is full (outside the bus: goals, Outside the Bus). For a session
      * announcement: no room for the session or the boot count of one more device, after which the
      * core may begin a new session (format 7.5).
@@ -791,6 +798,10 @@ typedef enum cpb_message_kind {
      * NextOwnerKeyProof (format 6.9).
      */
     CPB_MESSAGE_NEXT_OWNER_KEY_PROOF = 33,
+    /**
+     * OwnerKeyConfirmation (format 6.10).
+     */
+    CPB_MESSAGE_OWNER_KEY_CONFIRMATION = 34,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_MESSAGE_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_message_kind;
@@ -947,7 +958,7 @@ typedef enum cpb_stop_reason {
 
 /**
  * Where the private device key of a core is (format 15, Non-extractable device keys). The core
- * never holds a private owner key.
+ * never holds a private key of the group owner.
  */
 typedef enum cpb_key_location {
     /**
@@ -979,9 +990,16 @@ typedef enum cpb_signing_key {
     /**
      * The next owner key of the Group in the content to sign, kept apart. It signs at most three
      * things: the proof that it is the next owner key, once, when it is made; the group closure of
-     * its epoch; and the owner key update that reveals it (format 6.5, 6.6, 6.9).
+     * its epoch; and the owner key update that reveals it (format 6.5, 6.6, 6.9). From that update
+     * on it is the confirming key of the new epoch.
      */
     CPB_SIGNING_KEY_NEXT_OWNER = 2,
+    /**
+     * The confirming key of the current epoch: the next owner key that began the epoch, or in epoch
+     * 0 the key made for this alone. It signs one thing, once: the owner key confirmation (format
+     * 6.10, 11.3).
+     */
+    CPB_SIGNING_KEY_CONFIRMING = 3,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_SIGNING_KEY_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_signing_key;
@@ -1117,11 +1135,13 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_BOOT_COUNT_AND_SEED = 2,
     /**
-     * The cipher suite and the Group (owner key and epoch) the device holds (format 13.3).
+     * The cipher suite and the Group (confirming key, epoch and next owner key hash) the device
+     * holds (format 13.3).
      */
     CPB_RECORD_GROUP = 3,
     /**
-     * The signed group state last accepted (assumptions 5 and 6).
+     * The signed group state last accepted, with the owner key of its epoch (assumptions 5 and 6,
+     * format 6.1).
      */
     CPB_RECORD_GROUP_STATE = 4,
     /**
@@ -2167,10 +2187,10 @@ typedef struct cpb_admission_request {
 } cpb_admission_request;
 
 /**
- * A signature the core needs from a key it does not hold: an owner key, or the device key held
- * outside the library (CPB_KEY_EXTERNAL). The application answers it with cpb_core_supply_signature
- * or cpb_core_cancel_signature_request, at any later time; the core goes on with everything else
- * meanwhile.
+ * A signature the core needs from a key it does not hold: a key of the group owner, or the device
+ * key held outside the library (CPB_KEY_EXTERNAL). The application answers it with
+ * cpb_core_supply_signature or cpb_core_cancel_signature_request, at any later time; the core goes
+ * on with everything else meanwhile.
  */
 typedef struct cpb_signature_request {
     /**
@@ -2183,7 +2203,7 @@ typedef struct cpb_signature_request {
     uint32_t request_id;
     /**
      * The suite of the signing key: its device signature algorithm for the device key, its owner
-     * signature algorithm for an owner key (format 4.9).
+     * signature algorithm for a key of the group owner (format 4.9).
      */
     cpb_cipher_suite cipher_suite;
     /**
@@ -2191,8 +2211,8 @@ typedef struct cpb_signature_request {
      */
     cpb_signing_key signing_key;
     /**
-     * The public key that signs, so that the application finds the private key; for the next owner
-     * key, the one the application gave with the call that needs the signature.
+     * The public key that signs, so that the application finds the private key; for the owner key
+     * and the next owner key, the one the application gave with the call that needs the signature.
      */
     cpb_bytes public_key;
     /**
@@ -2276,12 +2296,12 @@ cpb_status cpb_describe_log_record(
 
 /**
  * Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key
- * as bytes. The library keeps neither key and wipes its working memory before it returns. The
- * private key is in the form of the library and begins with the version of that form, as a record
- * does; cpb_sign_with_owner_key takes it. A buffer that is too small gives
- * CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than
- * CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. Thread-safe: may be called from any thread
- * at any time.
+ * as bytes: an owner key, a next owner key or the confirming key of epoch 0. The library keeps
+ * neither key and wipes its working memory before it returns. The private key is in the form of the
+ * library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes
+ * it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer
+ * random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. Thread-safe: may be
+ * called from any thread at any time.
  *
  * @param cipher_suite The cipher suite of the group.
  * @param random_bytes Bytes from a random source suited for keys, used once.
@@ -2306,11 +2326,11 @@ cpb_status cpb_make_owner_key_pair(
     size_t *public_key_length);
 
 /**
- * Signs the content of a signature request with a private owner key that the application gives as
- * bytes. The key is in the memory of the library only during the call, and the library wipes its
- * working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite
- * or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. Thread-
- * safe: may be called from any thread at any time.
+ * Signs the content of a signature request with a private key of the group owner that the
+ * application gives as bytes. The key is in the memory of the library only during the call, and the
+ * library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of
+ * another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give
+ * CPB_STATUS_NEEDS_ENTROPY. Thread-safe: may be called from any thread at any time.
  *
  * @param cipher_suite The cipher_suite of the request.
  * @param private_key The private key, as cpb_make_owner_key_pair gave it.
@@ -2609,14 +2629,15 @@ cpb_status cpb_core_last_error(const cpb_core *core, cpb_log_record *record);
 cpb_status cpb_core_poll_signature_request(cpb_core *core, cpb_signature_request *request);
 
 /**
- * Gives the signature for a request; what waits for it then goes on. The core verifies the
- * signature of an owner key before it stores or sends anything made with it: one that does not
+ * Gives the signature for a request; what waits for it then goes on. The core verifies each
+ * signature of the group owner before it stores or sends anything made with it: one that does not
  * verify gives CPB_STATUS_INVALID_ARGUMENT, changes nothing, and the request stays open (format
  * 11.1). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param request_id The request_id.
- * @param signature The signature: Nsd bytes with the device key, Nso bytes with an owner key.
+ * @param signature The signature: Nsd bytes with the device key, Nso bytes with a key of the group
+ *     owner.
  * @param length Its length.
  */
 cpb_status cpb_core_supply_signature(
@@ -3009,16 +3030,17 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint
  *
  * @param core The core.
  * @param cipher_suite The cipher suite of the group, that of the device key.
- * @param owner_key The public owner key of epoch 0, Nko bytes.
- * @param owner_key_length Its length.
+ * @param confirming_key The public confirming key of epoch 0, Nko bytes: a key made for this alone,
+ *     which confirms the owner key in the first approval (format 6.10).
+ * @param confirming_key_length Its length.
  * @param next_owner_key The public next owner key, Nko bytes.
  * @param next_owner_key_length Its length.
  */
 cpb_status cpb_core_create_group(
     cpb_core *core,
     cpb_cipher_suite cipher_suite,
-    const uint8_t *owner_key,
-    size_t owner_key_length,
+    const uint8_t *confirming_key,
+    size_t confirming_key_length,
     const uint8_t *next_owner_key,
     size_t next_owner_key_length);
 
@@ -3205,37 +3227,47 @@ cpb_status cpb_core_draft_set_application_data_hash(
 
 /**
  * The group owner approves the draft (format 11.3). The core gives the group state its number
- * (format 6.1) and asks the owner key of the epoch for the signature; then it asks to store
- * CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the group copy, CPB_RECORD_GROUP_COPY;
- * and once the copy is confirmed it takes the group state as its host, with the first group state
- * certificate at once. It sends nothing of the group state before that. CPB_STATUS_WRONG_STATE
- * without a draft that holds a line of this device, a session lifetime and the display name of the
- * group. Not thread-safe: call it for one object from one thread at a time.
- *
- * @param core The core.
- * @param now The monotonic time in milliseconds.
- */
-cpb_status cpb_core_approve_draft(cpb_core *core, uint64_t now);
-
-/**
- * The group owner moves the group to the next owner key (goal 10, format 6.5, 11.4). The core asks
- * for two signatures: of the next owner key, for the owner key update that reveals it, and of the
- * new next owner key, for its next owner key proof. Then it asks to store
- * CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update
- * once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices
- * and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group
- * member or a bootstrapped device that took a group copy then ends its session, sends nothing and
- * becomes a host without a group state (format 11.6); without such a copy it gives
- * CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A next
- * owner key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT.
- * CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and
- * while something the group owner approved is not yet taken. Not thread-safe: call it for one
+ * (format 6.1). In the first approval of an epoch it asks the confirming key for the signature of
+ * the owner key confirmation (format 6.10); it then asks the owner key for the signature of the
+ * group state. Then it asks to store CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the
+ * group copy, CPB_RECORD_GROUP_COPY; and once the copy is confirmed it takes the group state as its
+ * host, with the first group state certificate at once. It sends nothing of the group state before
+ * that. CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_OWNER_KEY in the log record, for an owner key
+ * that format 11.3 excludes. CPB_STATUS_WRONG_STATE without a draft that holds a line of this
+ * device, a session lifetime and the display name of the group. Not thread-safe: call it for one
  * object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
+ * @param owner_key The public owner key of the epoch, Nko bytes: a new one in the first approval of
+ *     an epoch, the same in each later one.
+ * @param owner_key_length Its length.
+ */
+cpb_status cpb_core_approve_draft(
+    cpb_core *core,
+    uint64_t now,
+    const uint8_t *owner_key,
+    size_t owner_key_length);
+
+/**
+ * The group owner moves the group to the next epoch, in which the first approval confirms a new
+ * owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the next owner
+ * key, for the owner key update that reveals it, and of the new next owner key, for its next owner
+ * key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as
+ * cpb_core_approve_draft does, takes the update once the copy is confirmed
+ * (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping
+ * codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device
+ * that took a group copy then ends its session, sends nothing and becomes a host without a group
+ * state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither
+ * the group members nor the permissions. A next owner key that is not the one the Group names gives
+ * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before
+ * its first group state, and while something the group owner approved is not yet taken. Not thread-
+ * safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
  * @param next_owner_key The public next owner key of the current epoch, Nko bytes: the update
- *     reveals it, and it becomes the owner key.
+ *     reveals it, and it becomes the confirming key of the next epoch.
  * @param next_owner_key_length Its length.
  * @param new_next_owner_key The public key of the new next owner key, Nko bytes.
  * @param new_next_owner_key_length Its length.

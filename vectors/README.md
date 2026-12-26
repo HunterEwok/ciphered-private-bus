@@ -61,19 +61,20 @@ Section 9.10; in suite 0x0005 a packet of weight P, the weight of the longest pa
 (Section 9.2), is read, and a heavier one is malformed before any key is looked up.
 
 Every signature in an accepted vector verifies under one of the keys in `signing_keys`, the
-signatures of the structures and messages inside it included, and an accepted signed structure
-names its `signer` and the `signature_content` its signature covers. `group` is the Group of the
-group in which every vector is read: a signed structure that carries a Group signs over the same
-Group again, and one that carries none signs over this one (Section 3.4). A new device announcement signs
-the NewDeviceContentUnnamed of Section 8.2 in its well-formed case, for a code the new device issued,
+signatures of the structures and messages inside it included, and an accepted signed structure names
+its `signer` and the `signature_content` its signature covers. `group` is the Group of the group in
+which every vector is read: a signed structure that carries a Group signs over the same Group again,
+and one that carries none signs over this one (Section 3.4). A new device announcement signs the
+NewDeviceContentUnnamed of Section 8.2 in its well-formed case, for a code the new device issued,
 and the NewDeviceContentNamed of the Group the code names in its cases for a code the host issued.
 Where a structure carries owner key updates beside a `group_state`, as a HostLine and a
-GroupStateUpdatePacketContent do, that group state and the `group_state_certificate` beside it are of
-the Group of epoch w + 1 that the last update reaches, and the new owner key signed the group state
-(Sections 6.5, 7.4 and 9.7). In that Group the next owner key is `owner_after_next`, whose hash each
-owner key update holds. The next owner key proof of a GroupCopy is of the Group its last update
-reaches; its group state is of that Group too, or, in the case that says so, of the Group its update
-begins at (Section 11.5). The other byte strings, such as hashes, do not match what they name.
+GroupStateUpdatePacketContent do, that group state and the `group_state_certificate` beside it are
+of the Group of epoch w + 1 that the last update reaches: the next owner key that the update reveals
+confirmed the owner key of that epoch, which signed the group state (Sections 6.5, 6.10, 7.4 and
+9.7). In that Group the next owner key is `owner_after_next`, whose hash each owner key update
+holds. The next owner key proof of a GroupCopy is of the Group its last update reaches; its group
+state is of that Group too, or, in the case that says so, of the Group its update begins at (Section
+11.5). The other byte strings, such as hashes, do not match what they name.
 
 `KeyContext` (Section 10.2) names, after `sender_boot_count` and after `receiver_boot_count`, the
 encapsulation that carried each side's secret, by its `EncapsulationRef`: the `RefHash` of the

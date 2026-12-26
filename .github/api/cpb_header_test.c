@@ -292,7 +292,9 @@ int cpb_header_test(void)
         cpb_core *, const uint8_t *, size_t) =
         cpb_core_draft_set_application_data_hash;
     (void)cpb_core_draft_set_application_data_hash_pointer;
-    cpb_status (*cpb_core_approve_draft_pointer)(cpb_core *, uint64_t) = cpb_core_approve_draft;
+    cpb_status (*cpb_core_approve_draft_pointer)(
+        cpb_core *, uint64_t, const uint8_t *, size_t) =
+        cpb_core_approve_draft;
     (void)cpb_core_approve_draft_pointer;
     cpb_status (*cpb_core_update_owner_key_pointer)(
         cpb_core *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t) =

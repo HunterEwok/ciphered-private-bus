@@ -112,7 +112,9 @@ The rest of this file records the conventions the maintainer follows.
   until it is stopped, on all processors. An input at which a fuzzer failed becomes a test in the change that
   corrects the fault.
 - **Checks of memory.** `tools/run_memory_checks.py` runs every test of the conformance suite with AddressSanitizer or
-  Valgrind and says of each report whether it names the library or the tests.
+  Valgrind and says of each report whether it names the library or the tests. With Valgrind and a library built with
+  optimization, give it `--suppressions crates/cpb-ffi/valgrind.supp`: that file names the places where such a build
+  compares the unwritten content of an empty optional value before it tests whether the value is there.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests. A pull request has to pass
   the checks `ci-ok` and `hygiene`, and code scanning. `ci-ok` is the last job of `.github/workflows/ci.yml`, which
   calls the other workflows; it is green when every one of them passed. A new workflow for pull requests is called

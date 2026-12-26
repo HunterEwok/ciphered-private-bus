@@ -65,6 +65,12 @@ impl Peer {
         self.line_index == NO_LINE
     }
 
+    /// Whether the pipe with it has its keys and a group state held names it: what a host sends to the
+    /// sessions of group members goes to no device it bootstrapped before that (format 9.4).
+    pub(super) const fn is_named_with_keys(&self) -> bool {
+        self.pipe.keys.is_some() && !self.is_bootstrapped()
+    }
+
     /// Host: owes the device its latest group state certificate; one that nothing shows yet to hold a group
     /// state that names it gets the group state with it (format 9.6, 9.9). Once that packet went, either it
     /// was lost or what the device sent after it: it gets both, of which it takes the one it needs.

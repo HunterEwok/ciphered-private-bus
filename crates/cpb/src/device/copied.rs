@@ -774,7 +774,8 @@ impl Core<'_> {
         let state = if let Some(line) = self.hosted_line_of(device.as_bytes()) {
             self.revoke_copied_line(line)?;
             for entry in self.peer_table.iter_mut() {
-                if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.pipe.keys.is_some()) {
+                // A device it bootstrapped exchanges packets with no group member before a group state names it.
+                if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.is_named_with_keys()) {
                     peer.evidence_from = Some(peer.evidence_from.map_or(slot, |from| from.min(slot)));
                 }
             }
@@ -801,10 +802,13 @@ impl Core<'_> {
             let peer = self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref());
             let (start, receiver) =
                 peer.and_then(|peer| Some((peer.evidence_from?, peer.device))).ok_or_else(|| internal(here!()))?;
-            // The receiver's line is the one of its key in the group state hosted, which names every
-            // device whose session the host holds.
-            let receiver_line = self.hosted_line_of(receiver.as_bytes()).ok_or_else(|| internal(here!()))?;
-            let next = self.next_evidence_for(start, receiver_line, held.host, issued.record_length, suite)?;
+            // The receiver's line is the one of its key in the group state hosted. A device the host
+            // bootstrapped, which that group state does not name, is owed no evidence: it exchanges packets
+            // with no group member (format 9.4, 9.14).
+            let next = match self.hosted_line_of(receiver.as_bytes()) {
+                Some(line) => self.next_evidence_for(start, line, held.host, issued.record_length, suite)?,
+                None => None,
+            };
             let peer = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut());
             let peer = peer.ok_or_else(|| internal(here!()))?;
             let Some((slot, length)) = next else {

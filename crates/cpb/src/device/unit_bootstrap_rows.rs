@@ -22,6 +22,7 @@ use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::seal_into;
 use super::unit_bootstrap_support::*;
+use super::unit_copied::evidence_of;
 use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, signed_with};
 use super::unit_session_support::{START, poll_message};
@@ -295,6 +296,39 @@ fn a_bootstrapped_device_holds_the_session_of_its_host_as_a_group_member_does() 
     assert_eq!(deliver(&mut nodes, NEW, HOST, &copied), Ok(()));
     assert!(store_on(&mut nodes[NEW], &mut disks[NEW]).contains(&RecordKind::CopiedKeyEvidence));
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+}
+
+/// A host, a device it bootstrapped and a group member.
+const THREE: usize = 3;
+
+#[test]
+fn a_host_that_keeps_evidence_owes_none_to_a_device_it_bootstrapped() {
+    let mut memories = memories(&bootstrap_config(), THREE);
+    let (mut nodes, group) = host_new_and_member(&mut memories);
+    bootstrap(&mut nodes, NEW);
+    let new = nodes[NEW].device();
+    let slot = nodes[HOST].core.peer_slot(new.as_bytes()).unwrap();
+    let pipe_of_new = |nodes: &[Node<'_>]| nodes[HOST].core.peer_table[slot].peer.as_ref().unwrap().pipe.keys.is_some();
+    assert!(pipe_of_new(&nodes));
+    // Two sessions of the group member under one boot count are evidence about its key.
+    nodes[OTHER].core.start_session(START).unwrap();
+    store_all(&mut nodes[OTHER]);
+    let announced = poll_message(&mut nodes[OTHER].core).unwrap();
+    let mut session = session_in(&announced.bytes);
+    let mut other_key = session.session_key.to_vec();
+    *other_key.last_mut().unwrap() ^= FLIPPED_BIT;
+    session.session_key = &other_key;
+    let copied = signed_with(&device_private(&nodes[OTHER].core), &group, &session);
+    let evidence = evidence_of(&group, &nodes[OTHER].public, &announced.bytes, &copied);
+    assert_eq!(deliver(&mut nodes, HOST, OTHER, &evidence), Ok(()));
+    // The host keeps it, revokes the line and certifies again. The new device has no line in the group
+    // state and exchanges packets with no group member: nothing fails as the host sends, and it goes on.
+    settle_all(&mut nodes);
+    let member = nodes[OTHER].device();
+    let line = nodes[HOST].core.hosted_line_of(member.as_bytes()).unwrap();
+    assert_eq!(nodes[HOST].core.hosted_marks_of(line), (false, true));
+    assert_eq!((nodes[HOST].core.state().role, pipe_of_new(&nodes)), (Role::Host, true));
+    assert!(nodes[HOST].core.peer_table[slot].peer.as_ref().unwrap().evidence_from.is_none());
 }
 
 #[test]

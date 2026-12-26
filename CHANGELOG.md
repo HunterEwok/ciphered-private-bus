@@ -255,6 +255,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host that took copied key evidence while it held a pipe with a device it had bootstrapped, which
+  its group state did not name yet, returned `CPB_STATUS_INTERNAL` from every
+  `cpb_core_poll_transmit` as long as that pipe lasted. It owes such a device no evidence now.
 - `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` and `cpb_core_approve_draft` began a
   change while another change of the group held was being written, for example while a group copy
   taken waited for room to report its epoch. The change was then made from a Group that the device

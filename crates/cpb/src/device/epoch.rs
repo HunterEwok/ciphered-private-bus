@@ -281,6 +281,15 @@ impl Core<'_> {
         })
     }
 
+    /// The epoch that the last `CPB_EVENT_EPOCH_CHANGED` reported while a group copy leads a group member
+    /// through several, which the snapshot of the state shows from that event on (`api.md` 5.3); `None`
+    /// if the device moves through no epoch now.
+    pub(super) fn epoch_reported(&self) -> Option<u16> {
+        let pending = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy)?;
+        // A bootstrapped device moves through all of them at once.
+        (!self.is_bootstrapped()).then_some(pending.reported)
+    }
+
     /// Reports each epoch a group copy leads through before the last one, as the table of events has room:
     /// a group member takes every owner key update of the copy as one that came alone (C.3, group member,
     /// `cpb_core_take_group_copy`). Whether all are reported.

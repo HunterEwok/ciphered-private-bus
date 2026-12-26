@@ -2637,7 +2637,10 @@ impl<'m> Core<'m> {
             role,
             stop_reason,
             cipher_suite: group.map(|group| group.suite).or(without_state.map(|without| without.suite)),
-            epoch: group.map(|group| group.epoch).or(without_state.map(|without| without.epoch)).unwrap_or(0),
+            epoch: group
+                .map(|group| self.epoch_reported().unwrap_or(group.epoch))
+                .or(without_state.map(|without| without.epoch))
+                .unwrap_or(0),
             group_state_number: group.map_or(0, |group| group.group_state_number),
             host_number: match self.hosted.and_then(|hosted| hosted.issued) {
                 Some(issued) => issued.host_number,

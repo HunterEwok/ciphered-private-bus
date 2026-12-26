@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- While a group copy moved a group member through several epochs and the table of events had no
+  room for all of them at once, `cpb_core_get_state` still gave the epoch before the first of them
+  with the `state_version` of a `CPB_EVENT_EPOCH_CHANGED` already reported. The snapshot now gives
+  the epoch of the last such event.
 - A host owed a group member a `HostLine` again when the announcement of its session came once
   more without its line in the group state of the host, after the group member had shown that
   line in the same session. It owes none any more once the line was shown (format 7.4).

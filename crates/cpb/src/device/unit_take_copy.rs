@@ -471,6 +471,53 @@ fn a_copy_whose_updates_lead_on_moves_a_member_and_is_kept() {
 }
 
 #[test]
+fn the_state_shows_the_epoch_of_each_event_while_a_copy_moves_a_member_through_several() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
+    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, u16::try_from(FIRST).unwrap());
+    host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
+    let host = &mut nodes[HOST];
+    update(host, &keys, 0);
+    storages[HOST].store_all(host);
+    approve_state(host, &mut storages[HOST], &keys);
+    update(host, &keys, 1);
+    storages[HOST].store_all(host);
+    let copy = copy_of(&storages[HOST]);
+    // The table of events of a group member two epochs behind is full, so it reports the epochs one at a
+    // time, as the application takes its events.
+    let (late, late_storage) = (&mut nodes[FIRST], &mut storages[FIRST]);
+    late.event_kinds();
+    fill_events(&mut late.core);
+    give_copy(&mut late.core, &copy, keys.next(2), copy.len()).unwrap();
+    let mut shown = Vec::new();
+    let mut reported = Vec::new();
+    let mut rounds = Rounds::default();
+    loop {
+        rounds.begin();
+        let written = core::iter::from_fn(|| late_storage.store_next(&mut late.core)).count();
+        let taken = shown.len();
+        while let Some((event, state_version)) = late.core.poll_event().unwrap() {
+            let state = late.core.state();
+            shown.push((state.state_version, state.epoch));
+            if let Event::EpochChanged { epoch, .. } = event {
+                reported.push((state_version, epoch));
+            }
+        }
+        if written == 0 && shown.len() == taken {
+            break;
+        }
+    }
+    assert_eq!(reported.iter().map(|(_, epoch)| *epoch).collect::<Vec<_>>(), [NEXT_EPOCH, THIRD_EPOCH]);
+    // The state of a version is the one after the event of that version (`api.md` 5.3).
+    for (state_version, epoch) in reported {
+        let epochs = shown.iter().filter(|(version, _)| *version == state_version).map(|(_, epoch)| *epoch);
+        assert!(epochs.clone().all(|shown| shown == epoch), "{epoch}: {:?}", epochs.collect::<Vec<_>>());
+    }
+}
+
+#[test]
 fn the_group_owner_begins_no_change_from_a_group_that_a_copy_taken_is_about_to_replace() {
     let keys = OwnerKeys::new();
     let config = managing_config();

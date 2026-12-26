@@ -198,6 +198,39 @@ impl Default for StorePolicy {
     }
 }
 
+/// What goes wrong with one store request, a write or a deletion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StoreFault {
+    /// It fails and is confirmed with `CPB_STATUS_STORAGE_FAILED`.
+    Fails,
+    /// The power of the device fails before it is carried out; the device starts again from its records.
+    PowerLostBefore,
+    /// The power of the device fails once it is carried out and before the core learns of it; the device starts
+    /// again from its records.
+    PowerLostAfter,
+}
+
+/// A fault of one store request of a run, and what it met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlannedFault {
+    /// The number of the request among all that the devices of the run make and the application answers, from 0
+    /// where the count was last set (`World::stores_answered`).
+    pub request: u64,
+    /// What goes wrong with it.
+    pub fault: StoreFault,
+}
+
+/// A store request that a planned fault met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetFault {
+    /// The device that made it.
+    pub device: usize,
+    /// The record it names.
+    pub name: RecordName,
+    /// Whether it is a deletion.
+    pub is_deletion: bool,
+}
+
 /// What the network does to the messages a run delivers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Faults {
@@ -393,6 +426,14 @@ pub struct World {
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
+    /// The one store request that is to go wrong, until it is made.
+    pub planned_fault: Option<PlannedFault>,
+    /// The request that the last planned fault met.
+    pub met_fault: Option<MetFault>,
+    /// How many store requests the application answered; a test may set it back to 0.
+    pub stores_answered: u64,
+    /// How often a planned fault took the power of a device: what its core asked for before is gone.
+    power_cuts: u64,
     /// Whether a check of the run failed (`note_a_failure`).
     has_failed: Cell<bool>,
     /// Whether the run was put to the ending of its observer.
@@ -454,6 +495,10 @@ impl World {
             quiet_deliveries: 0,
             captured_devices: None,
             random: Random::new(seed),
+            planned_fault: None,
+            met_fault: None,
+            stores_answered: 0,
+            power_cuts: 0,
             has_failed: Cell::new(false),
             has_ended: false,
             owner_key_random: Random::new(!seed),
@@ -491,6 +536,7 @@ impl World {
     pub fn calm(&mut self) -> Result<(), String> {
         self.faults = Faults::default();
         self.store_policy = StorePolicy::default();
+        self.planned_fault = None;
         self.isolated.clear();
         self.left_unconfirmed.clear();
         self.kept_at_deletion.clear();
@@ -826,10 +872,23 @@ impl World {
                 self.failures_without_quiet = 0;
                 return Ok(());
             }
-            for store in &stores {
-                self.answer_store(participant, store)?;
+            if !self.answer_in_order(participant, &stores)? {
+                return Ok(());
             }
         }
+    }
+
+    /// Answers store requests of a device one after another; false if a planned fault took its power, after which
+    /// it started again and settled: the core that made the rest is gone.
+    fn answer_in_order(&mut self, participant: Participant, stores: &[StoreRequest]) -> Result<bool, String> {
+        let cuts = self.power_cuts;
+        for store in stores {
+            self.answer_store(participant, store)?;
+            if self.power_cuts != cuts {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Those of the store requests a device just made that the application answers at once; the others wait.
@@ -1138,6 +1197,12 @@ impl World {
                 ));
             }
         }
+        let fault = self.fault_of(participant, store);
+        if let (Some(StoreFault::PowerLostBefore | StoreFault::PowerLostAfter), Participant::Device(position)) =
+            (fault, participant)
+        {
+            return self.cut_the_power(position, store, fault == Some(StoreFault::PowerLostAfter));
+        }
         let policy = self.store_policy;
         let is_kept = matches!(store.operation, Operation::Delete)
             && self
@@ -1147,7 +1212,9 @@ impl World {
         if is_kept {
             self.kept_deletions = self.kept_deletions.saturating_add(1);
         }
-        let written = !is_kept && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
+        let written = !is_kept
+            && fault != Some(StoreFault::Fails)
+            && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
         if !written {
             self.failures_without_quiet = self.failures_without_quiet.saturating_add(1);
             if self.failures_without_quiet > MOST_FAILURES_WITHOUT_QUIET {
@@ -1182,6 +1249,49 @@ impl World {
         Err(self.broken(participant, Violation { function: call.function, detail }))
     }
 
+    /// The planned fault, if it is that of this store request, which is counted.
+    fn fault_of(&mut self, participant: Participant, store: &StoreRequest) -> Option<StoreFault> {
+        let Participant::Device(device) = participant else { return None };
+        let number = self.stores_answered;
+        self.stores_answered = number.saturating_add(1);
+        let planned = self.planned_fault.take_if(|planned| planned.request == number)?;
+        let is_deletion = matches!(store.operation, Operation::Delete);
+        self.met_fault = Some(MetFault { device, name: store.name, is_deletion });
+        Some(planned.fault)
+    }
+
+    /// The power of a device fails at one of its store requests, carried out or not; every other one is lost. It
+    /// starts again from the records it holds: a host without a group state begins no session and is told the time,
+    /// and a device whose records say that it stopped refuses one (api.md 3.1, 8.3).
+    fn cut_the_power(&mut self, position: usize, store: &StoreRequest, is_carried_out: bool) -> Result<(), String> {
+        self.lose_power_choosing(position, |pending| {
+            let is_the_one = pending.store_id == store.store_id;
+            if is_the_one && is_carried_out { AfterPowerLoss::New } else { AfterPowerLoss::Old }
+        })?;
+        self.power_cuts = self.power_cuts.saturating_add(1);
+        let mut call = self.prepare_device(position, Start::default())?;
+        if call.is_ok() {
+            let role = self.device(position)?.state()?.role;
+            call = if role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
+                let now = self.now;
+                let told = self.device(position)?.handle_timeout(now)?;
+                self.called(Participant::Device(position), told);
+                self.settle(Participant::Device(position))?;
+                told
+            } else {
+                self.start_session(position)?
+            };
+        }
+        if call.is_ok() || call.status == cpb_status::CPB_STATUS_STOPPED {
+            return Ok(());
+        }
+        Err(format!(
+            "device {position} did not start from the records it holds (api.md 3.1, 5.2) after its power failed at a \
+             store request for the record {:?}, carried out {is_carried_out}: {} returned {:?}",
+            store.name, call.function, call.status
+        ))
+    }
+
     /// Writes the records a device asks to store, until it asks for none, and polls nothing else of it:
     /// its messages and events stay in the core, also while it is in `unpolled`.
     ///
@@ -1195,8 +1305,8 @@ impl World {
                 self.failures_without_quiet = 0;
                 return Ok(());
             }
-            for store in &stores {
-                self.answer_store(Participant::Device(position), store)?;
+            if !self.answer_in_order(Participant::Device(position), &stores)? {
+                return Ok(());
             }
         }
     }
@@ -1220,8 +1330,8 @@ impl World {
                 operation: pending.operation.clone(),
             })
             .collect();
-        for store in &unconfirmed {
-            self.answer_store(participant, store)?;
+        if !self.answer_in_order(participant, &unconfirmed)? {
+            return Ok(());
         }
         let policy = self.store_policy;
         self.store_policy = StorePolicy { hold: false, wait_one_in: 0, ..policy };
@@ -1251,10 +1361,7 @@ impl World {
                 operation: pending.operation.clone(),
             })
             .collect();
-        for store in &chosen {
-            self.answer_store(participant, store)?;
-        }
-        self.settle(participant)
+        if self.answer_in_order(participant, &chosen)? { self.settle(participant) } else { Ok(()) }
     }
 
     /// The events a participant gave, in order.
@@ -1505,8 +1612,8 @@ impl World {
             if stores.is_empty() {
                 return Ok(delivery);
             }
-            for store in stores {
-                self.answer_store(Participant::Device(position), &store)?;
+            if !self.answer_in_order(Participant::Device(position), &stores)? {
+                return Ok(delivery);
             }
         }
     }
@@ -1845,7 +1952,10 @@ impl ShownPeer {
 mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, ShownPeer, World, is_evidence};
+    use super::{
+        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, ShownPeer, StoreFault, World,
+        is_evidence,
+    };
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
@@ -1894,6 +2004,22 @@ mod tests {
             let said = ended.err().and_then(|said| said.downcast::<String>().ok()).map(|said| *said);
             assert_eq!(said, (!has_failed).then(|| ENDED.to_owned()));
         }
+    }
+
+    #[test]
+    fn a_planned_fault_meets_one_request_of_a_device() -> Result<(), String> {
+        const MET: u64 = 1;
+        const REQUESTS: u64 = 3;
+        let (mut world, position) = world_with_a_device()?;
+        world.planned_fault = Some(PlannedFault { request: MET, fault: StoreFault::PowerLostAfter });
+        for number in 0..REQUESTS {
+            let expected = (number == MET).then_some(StoreFault::PowerLostAfter);
+            assert_eq!(world.fault_of(Participant::Attacker, &NEVER_MADE), None);
+            assert_eq!(world.fault_of(Participant::Device(position), &NEVER_MADE), expected);
+        }
+        assert_eq!(world.stores_answered, REQUESTS);
+        assert_eq!(world.met_fault.map(|met| (met.device, met.name)), Some((position, NEVER_MADE.name)));
+        Ok(())
     }
 
     #[test]

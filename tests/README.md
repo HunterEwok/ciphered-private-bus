@@ -357,7 +357,13 @@ answer: every device has to start again from the records it holds. Requests for 
 the order in which the core made them, those for different records in any order. One of its two fuzzers also
 bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
-many of its schedules a host started from both records. `fuzz_lives.rs` plays the lives of a group among the
+many of its schedules a host started from both records. `fuzz_storage_faults.rs` lets one store request go
+wrong in each of its runs: a group goes through one act, such as an admission or a new host, and that write
+or deletion fails, or the device loses its power right before or right after it; the act has to come about
+once it is done again. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
+each way. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
+removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
+the seed of the run says its suite. `fuzz_lives.rs` plays the lives of a group among the
 devices of an attacker: the host is a core device or a captured one and two more captured devices are group
 members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
 takes the revocations back, a captured device passes on in its own session what the host signed, and the
@@ -387,6 +393,7 @@ each in every part:
 | `fuzz_bootstrapping_codes` | 20 inputs | 120 inputs |
 | `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
 | `fuzz_schedules_of_a_group`, `fuzz_lives_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
+| `fuzz_one_store_request_goes_wrong` | ten acts of 25 inputs | 1500 inputs |
 
 These variables before the command change the run:
 

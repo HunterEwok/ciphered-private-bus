@@ -25,6 +25,7 @@ pub mod at_rest;
 pub mod captured;
 pub mod catalog;
 pub mod core_commands;
+pub mod course;
 pub mod deliveries;
 pub mod full_load;
 pub mod fuzz;

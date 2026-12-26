@@ -922,6 +922,37 @@ fn a_transfer_taken_whole_is_remembered_while_its_sender_is_revoked() {
 }
 
 #[test]
+fn a_transfer_not_taken_whole_is_not_taken_again_once_the_revocation_of_its_sender_is_lifted() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = ready(&mut memories);
+    let setup = setup_packet(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER, TEST_GROUP_STATE_NUMBER);
+    let data = data_packet(&mut nodes, (FIRST, SECOND, MIN_PACKET_NUMBER), FIRST_PACKET, false);
+    for packet in [&setup, &data] {
+        give_to(&mut nodes, SECOND, FIRST, packet).unwrap();
+    }
+    assert_eq!(events_of(&mut nodes, SECOND).1, [PAYLOAD]);
+    let mut revoking = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    revoking.revoked = vec![FIRST_LINE];
+    certify(&mut nodes, &group, &revoking, SECOND);
+    let (mut events, _) = events_of(&mut nodes, SECOND);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER + 2), SECOND);
+    events.append(&mut events_of(&mut nodes, SECOND).0);
+    let ended = |event: &&Event| matches!(event, Event::TransferEnded { reason: EndReason::PeerKeyRevoked, .. });
+    assert_eq!(events.iter().filter(ended).count(), 1);
+    assert_eq!(held_transfers(&nodes[SECOND].core), NONE_HELD);
+    // The revocation is lifted in the same session and group state, under the same keys of the pipe:
+    // the same packets, given again, open no transfer and bring no payload a second time.
+    for packet in [&setup, &data] {
+        assert_eq!(give_to(&mut nodes, SECOND, FIRST, packet), Err(Status::Discarded));
+        assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
+    }
+    let (events, payloads) = events_of(&mut nodes, SECOND);
+    assert!(events.is_empty() && payloads.is_empty(), "{events:?}");
+    // A transfer of a later number is taken as before.
+    give_setup(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER + 1).unwrap();
+}
+
+#[test]
 fn a_member_suspended_in_an_earlier_session_sends_to_the_host_until_a_certificate_comes() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, group) = ready(&mut memories);

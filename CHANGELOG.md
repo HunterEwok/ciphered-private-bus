@@ -255,6 +255,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A transfer that was being taken when a group state certificate revoked the key of its sender ended
+  and left nothing behind. Once a later certificate lifted the revocation in the same session, its
+  setup packet and its data packets, given again, were taken a second time. The threshold of the
+  sender now rises to the number of such a transfer, and they are discarded with
+  `CPB_CHECK_THRESHOLD` (format 9.5).
 - A device discarded an addressed session announcement signed with its own device key and addressed to
   another device or session, with `CPB_CHECK_ADDRESSEE`, before it looked at the key: a copy of its key
   that answered other devices was not found. Such an announcement is now taken as the announcement of

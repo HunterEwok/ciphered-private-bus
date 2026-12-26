@@ -967,7 +967,9 @@ impl Core<'_> {
     /// Ends every transfer with `device`, or every transfer, for `reason`: its queued packets are
     /// dropped and `CPB_EVENT_TRANSFER_ENDED` waits for room (goal 3). A transfer sent or taken whole is
     /// forgotten without an event when its transfer number can come again (a new session or
-    /// group state), and kept otherwise.
+    /// group state), and kept otherwise. A transfer that was being taken and whose number cannot come
+    /// again leaves that number at or below the threshold of its sender: its packets, which the keys of
+    /// the pipe still open, are not taken a second time once its place is free (format 9.5; goal 4).
     pub(super) fn end_transfers(&mut self, device: Option<KeyReference>, reason: EndReason) {
         let numbers_restart = reason.numbers_restart();
         for slot in 0..self.transfer_table.len() {
@@ -979,10 +981,26 @@ impl Core<'_> {
             }
             if !transfer.is_whole() {
                 transfer.ending = Some(reason);
+                let id = transfer.id;
                 self.drop_queued(slot);
+                if !numbers_restart && id.direction == Direction::Incoming {
+                    self.raise_threshold(&id);
+                }
             } else if numbers_restart {
                 self.free_transfer(slot);
             }
+        }
+    }
+
+    /// Raises the threshold of the sender of the incoming transfer `id` to its transfer number, if the
+    /// core holds a session of that sender; it is never lowered here.
+    fn raise_threshold(&mut self, id: &TransferId) {
+        if let Some(peer) = self
+            .peer_slot(id.device.as_bytes())
+            .and_then(|peer| self.peer_table.get_mut(peer))
+            .and_then(|entry| entry.peer.as_mut())
+        {
+            peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(id.transfer_number);
         }
     }
 
@@ -1102,13 +1120,8 @@ impl Core<'_> {
     fn make_place(&mut self, slot: usize) {
         let Some(transfer) = self.transfer_table.get(slot).and_then(|entry| entry.transfer.as_ref()) else { return };
         let id = transfer.id;
-        if id.direction == Direction::Incoming
-            && let Some(peer) = self
-                .peer_slot(id.device.as_bytes())
-                .and_then(|peer| self.peer_table.get_mut(peer))
-                .and_then(|entry| entry.peer.as_mut())
-        {
-            peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(id.transfer_number);
+        if id.direction == Direction::Incoming {
+            self.raise_threshold(&id);
         }
         self.free_transfer(slot);
     }

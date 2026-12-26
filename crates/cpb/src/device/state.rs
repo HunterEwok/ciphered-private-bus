@@ -466,7 +466,8 @@ impl Core<'_> {
         let mut host_path: LinePath = [0; LONGEST_PATH];
         let mut own_path: LinePath = [0; LONGEST_PATH];
         let host_line = proven_line_at(crypto, &full, held.host, &mut host_path)?;
-        // The host holds a session of no device that the group state hosted does not name.
+        // An update is owed only to a device the group state hosted names: a device the host bootstrapped
+        // has no line in it and is owed none before a group state names it.
         let own_index = index.find(device.as_bytes()).map_err(|_| internal(here!()))?;
         let own_line = named_line_at(crypto, &full, own_index, &mut own_path)?;
         let content = GroupStateUpdatePacketContent {

@@ -224,7 +224,7 @@ impl Storage {
         let mut core = memory.core(config);
         core.add_entropy(&entropy(RESTART_ENTROPY_BYTE)).unwrap();
         self.load_into(&mut core);
-        core.handle_timeout(START).unwrap();
+        core.handle_timeout(START)?;
         if core.state().role != Role::HostWithoutGroupState {
             core.start_session(START)?;
         }

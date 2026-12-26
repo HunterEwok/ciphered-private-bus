@@ -1406,3 +1406,95 @@ fn a_host_whose_updates_were_made_again_on_another_device_follows_it_past_them()
         assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true), "{node}");
     }
 }
+
+/// The devices of [`devices_with_copy`] after `copied` owner key updates, with the first group member as
+/// the host of the next epoch: it took the copy, the next update was made on it, and a group state
+/// approved, of which nothing has reached the others yet. If `begun`, the group owner had approved the
+/// same update on the host before, and the group copy with it was not saved.
+fn devices_with_host_about_to_be_lost<'m>(
+    memories: &'m mut [Memory],
+    keys: &OwnerKeys,
+    copied: usize,
+    begun: bool,
+) -> (Vec<Node<'m>>, Vec<Storage>) {
+    let config = managing_config();
+    let (mut nodes, mut storages, _) = devices_with_copy(memories, config, keys, [copied, 0]);
+    let copy = copy_of(&storages[HOST]);
+    if begun {
+        update(&mut nodes[HOST], keys, copied);
+        let approved = storages[HOST].store_next(&mut nodes[HOST].core).map(|(kind, ..)| kind);
+        let failed = Storage::fail_next(&mut nodes[HOST].core);
+        assert_eq!((approved, failed), (Some(RecordKind::ApprovedChange), Some(RecordKind::GroupCopy)));
+    }
+    let (new_host, storage) = (&mut nodes[FIRST], &mut storages[FIRST]);
+    give_copy(&mut new_host.core, &copy, keys.next(copied), copy.len()).unwrap();
+    storage.store_all(new_host);
+    update(new_host, keys, copied);
+    storage.store_all(new_host);
+    approve_state(new_host, storage, keys);
+    (nodes, storages)
+}
+
+/// Passes the messages of `nodes` and writes their records until nothing is left. Of the records of the
+/// last device, the one after `failed` others fails, and nothing more is passed once that device has no
+/// other record to write: the kind of that record, or `None` if the device has no more than `failed` records.
+fn settle_with_failed_record_of_last(
+    nodes: &mut [Node<'_>],
+    storages: &mut [Storage],
+    failed: usize,
+) -> Option<RecordKind> {
+    let (storage, others) = storages.split_last_mut().unwrap();
+    let (mut written, mut rounds) = (0_usize, Rounds::default());
+    loop {
+        settle_stored(nodes, others);
+        let before = written;
+        let mut failed_kind = None;
+        let device = nodes.last_mut().unwrap();
+        while let Some(polled) = poll_record(&mut device.core) {
+            rounds.begin();
+            if written == failed {
+                failed_kind = Some(polled.kind);
+                device.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+            } else {
+                storage.confirm(&mut device.core, polled);
+            }
+            device.take_events();
+            written = written.checked_add(1).unwrap();
+        }
+        if failed_kind.is_some() || written == before {
+            return failed_kind;
+        }
+    }
+}
+
+#[test]
+fn a_former_host_starts_from_the_records_it_left_whichever_one_of_them_failed() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    // The owner key updates before the copy, and whether the update the new host makes was begun on the
+    // host too.
+    for (copied, begun) in [(0, false), (0, true), (1, false), (1, true)] {
+        let (mut failed, mut rounds) = (0_usize, Rounds::default());
+        loop {
+            rounds.begin();
+            let mut memories = memories(&config, DEVICES);
+            let mut memory = Memory::new(&config, 0);
+            let (mut nodes, mut storages) = devices_with_host_about_to_be_lost(&mut memories, &keys, copied, begun);
+            let Some(kind) = settle_with_failed_record_of_last(&mut nodes, &mut storages, failed) else { break };
+            let case = format!("{copied} updates, begun {begun}, record {failed} ({kind:?}) failed");
+            // The power is lost here.
+            let started = storages[HOST].try_start(&mut memory, config);
+            assert!(started.is_ok(), "{case}: {:?} with {:?}", started.err(), storages[HOST].kept());
+            nodes[HOST] = started.unwrap();
+            // It goes on as a group member of the new host, with none of the records of a host.
+            settle_stored(&mut nodes, &mut storages);
+            let state = nodes[HOST].core.state();
+            let reached = epoch_after(copied.checked_add(1).unwrap());
+            assert_eq!((state.role, state.epoch, state.ready), (Role::Member, reached, true), "{case}");
+            let left: Vec<_> = storages[HOST].kept().into_iter().filter(|(kind, _)| OF_A_HOST.contains(kind)).collect();
+            assert_eq!(left, [], "{case}");
+            failed = failed.checked_add(1).unwrap();
+        }
+        assert!(failed > OF_A_HOST.len(), "{failed} records");
+    }
+}

@@ -255,6 +255,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A former host did not start again from its own records: `cpb_core_start_session` returned
+  `CPB_STATUS_INVALID_RECORD` with `CPB_CHECK_RECOVERY_KEY`. It happened when the group owner had
+  approved an owner key update on the host, another device made the same update and became the host,
+  the former host took its group state, and the power was lost after a write or a deletion among the
+  records of the host it was had failed. The start took the device for a host without a group state
+  when the group state it held was under the second record index. It now starts as the group member
+  it is and deletes what is left.
 - A packet longer than the area for messages received with more text than its key opens made
   `cpb_core_receive` return `CPB_STATUS_INTERNAL`, and the same part given again returned it too.
   The packet is now discarded as its last part comes, with `CPB_CHECK_MALFORMED`. After any part

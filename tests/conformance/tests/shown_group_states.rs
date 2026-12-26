@@ -31,8 +31,8 @@ use cpb_simulator::commands::{ShownGroupState, ShownLine};
 use cpb_simulator::interface::SignatureRequest;
 use cpb_simulator::owner::OwnerAnswer;
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_group_state_source, cpb_record_kind, cpb_status};
+use cpb_simulator::{Participant, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_group_state_source, cpb_record_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5348_4f57_4c49_4e45;
@@ -639,6 +639,68 @@ fn no_draft_is_shown_while_its_approval_goes_on() -> Result<(), Failure> {
         let place = format!("{signatures} signatures given, the group state taken");
         failed.extend(shows(&mut world, TEST, (host, HOSTED), &draft, &place)?);
         failed.extend(shows_none_of(&mut world, TEST, host, &[DRAFT, COPY], &place)?);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The power of `device` fails, and it starts again and shows `shown` as the group state `source` names once it
+/// took the group from its records: with `cpb_core_start_session`, before which it shows none, or, on a host
+/// without a group state, which starts no session, with `cpb_core_handle_timeout`. What such a host shows
+/// before that call the text leaves open.
+fn shows_after_a_start(
+    world: &mut World,
+    test: &str,
+    (device, source): (usize, cpb_group_state_source),
+    shown: &Shown,
+    place: &str,
+) -> Result<Vec<String>, Failure> {
+    let mut failed = Vec::new();
+    let without_session = state_of(world, device)?.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE;
+    world.lose_power(device)?;
+    let loaded = world.prepare_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", loaded)?;
+    let taken = if without_session {
+        world.tell_time(device, world.now)?
+    } else {
+        let place = format!("{place}, its records loaded and no session started");
+        failed.extend(shows_none_of(world, test, device, &[HOSTED, COPY, DRAFT], &place)?);
+        world.start_session(device)?
+    };
+    step_ok(world, test, "api.md 3.1, 5.3, 8.3", taken)?;
+    settle_network(world, test)?;
+    let place = format!("{place}, started again, with a session {}", !without_session);
+    failed.extend(shows(world, test, (device, source), shown, &place)?);
+    Ok(failed)
+}
+
+/// After a start a device shows no group state until it has taken the group from its records, then the one it
+/// held before: a host, also after the group closure, the one it hosts, and a bootstrapped device or a group
+/// member that took a group copy the one of the copy, each with its first `cpb_core_start_session`; a new
+/// device that took a group copy, which starts no session, with the next `cpb_core_handle_timeout`.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_device_shows_its_group_state_once_it_took_the_group_from_its_records() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/shown_group_states.rs::a_device_shows_its_group_state_once_it_took_the_group_from_its_records";
+    /// No owner key update around the group state of the copy.
+    const NO_UPDATES: (usize, usize) = (0, 0);
+    let mut failed = Vec::new();
+    for is_closed in [false, true] {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, life_cycle_suite(), MEMBERS)?;
+        let host = group.host.device;
+        let state = state_of(&mut world, host)?;
+        let shown = Shown::of_group(&group, &state, GROUP_NAME)?;
+        if is_closed {
+            close_group(&mut world, TEST, &group)?;
+        }
+        let place = format!("the host, the group closed {is_closed}");
+        failed.extend(shows_after_a_start(&mut world, TEST, (host, HOSTED), &shown, &place)?);
+    }
+    for state in TAKERS {
+        let mut world = World::new(SEED);
+        let taken = takes_a_copy(&mut world, TEST, state, NO_UPDATES)?;
+        let of_the_copy = (taken.subject.device, COPY);
+        failed.extend(shows_after_a_start(&mut world, TEST, of_the_copy, &taken.shown, &taken.place)?);
     }
     fail_if_any(TEST, SEED, &failed)
 }

@@ -255,6 +255,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A bootstrapped device refused a group copy whose group state was later than the one it was shown and
+  did not name it, with `CPB_CHECK_LINE_NOT_HELD`. No group state it held named it, so nothing removed
+  it: it now takes the copy.
 - A host started again with the record of an admission request that had ended and the record of a later
   one refused both with `CPB_STATUS_INVALID_RECORD` and went no further. That happened when the deletion of
   the first record failed, or the power failed before it, and the next device was bootstrapped meanwhile:

@@ -20,17 +20,19 @@ use cpb_conformance::group::{
     state_of, step, step_ok,
 };
 use cpb_conformance::manage::{
-    Change, FormerHost, approve, approve_draft, approve_on_new_host, give_group_copy, last_group_copy,
+    Change, FormerHost, approve, approve_draft, approve_on_new_host, close_group, give_group_copy, last_group_copy,
     update_owner_key_on,
 };
-use cpb_conformance::observe::{require_suites, required, suite_lengths, supported_suites};
+use cpb_conformance::observe::{asks_to_store, names_kind, require_suites, required, suite_lengths, supported_suites};
 use cpb_conformance::runs::member_at;
-use cpb_conformance::states::{DeviceState, Subject, reach, snapshot};
+use cpb_conformance::states::{DeviceState, Subject, expect_state, reach, snapshot};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::commands::{ShownGroupState, ShownLine};
+use cpb_simulator::interface::SignatureRequest;
+use cpb_simulator::owner::OwnerAnswer;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_group_state_source, cpb_status};
+use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_group_state_source, cpb_record_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5348_4f57_4c49_4e45;
@@ -50,6 +52,14 @@ const MEMBERS: usize = 2;
 const HOSTED: cpb_group_state_source = cpb_group_state_source::CPB_GROUP_STATE_SOURCE_HOSTED;
 const COPY: cpb_group_state_source = cpb_group_state_source::CPB_GROUP_STATE_SOURCE_COPY;
 const DRAFT: cpb_group_state_source = cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT;
+
+const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
+const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
+
+/// The signatures an approval asks for one after another: in the first of an epoch those of the owner key
+/// confirmation and of the group state, later that of the group state (api.md 8.3).
+const SIGNATURES_OF_THE_FIRST_APPROVAL: usize = 2;
+const SIGNATURES_OF_A_LATER_APPROVAL: usize = 1;
 
 /// The states in which a device takes a group copy (format C.3).
 const TAKERS: [DeviceState; 4] =
@@ -503,6 +513,132 @@ fn a_device_shows_no_group_state_it_does_not_hold() -> Result<(), Failure> {
         update_owner_key(&mut world, TEST, &subject.group)?;
         let place = format!("{}, its copy dropped", state.name());
         failed.extend(shows_none_of(&mut world, TEST, subject.device, &[HOSTED, COPY, DRAFT], &place)?);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A host that took the group closure still holds the group state it hosted and shows it with all its lines,
+/// also after a restart, and with the epoch that group state is of when an owner key update came between it and
+/// the closure. It shows neither a copy nor a draft.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_shows_its_group_state_after_the_group_closure() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/shown_group_states.rs::a_host_shows_its_group_state_after_the_group_closure";
+    let mut failed = Vec::new();
+    for is_updated in [false, true] {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, life_cycle_suite(), MEMBERS)?;
+        let host = group.host.device;
+        let state = state_of(&mut world, host)?;
+        let shown = Shown::of_group(&group, &state, GROUP_NAME)?;
+        if is_updated {
+            update_owner_key(&mut world, TEST, &group)?;
+        }
+        close_group(&mut world, TEST, &group)?;
+        expect_state(&mut world, TEST, host, DeviceState::HostAfterClosure)?;
+        let place = format!("the group closed, an owner key update before it {is_updated}");
+        failed.extend(shows(&mut world, TEST, (host, HOSTED), &shown, &place)?);
+        failed.extend(shows_none_of(&mut world, TEST, host, &[COPY, DRAFT], &place)?);
+        restart(&mut world, TEST, host)?;
+        let place = format!("{place}, after a restart");
+        failed.extend(shows(&mut world, TEST, (host, HOSTED), &shown, &place)?);
+        failed.extend(shows_none_of(&mut world, TEST, host, &[COPY, DRAFT], &place)?);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Approves the draft of the host of `group` and gives the first `given` signatures it asks for. Gives the
+/// request for the next one, which the group owner does not answer.
+fn approved_up_to_a_signature(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    given: usize,
+) -> Result<SignatureRequest, Failure> {
+    let host = group.host.device;
+    world.owners.get_mut(group.owner).ok_or("the group has no owner")?.answer = OwnerAnswer::Hold;
+    let approved = approve_draft(world, group, host)?;
+    step_ok(world, test, "api.md 8.3", approved)?;
+    for _ in 0..given {
+        let (asker, request) = world.held_signatures.pop().ok_or("the host asked for no signature")?;
+        world.sign_held(asker, &request)?;
+    }
+    world.owners.get_mut(group.owner).ok_or("the group has no owner")?.answer = OwnerAnswer::Sign;
+    let (_, request) = world.held_signatures.pop().ok_or("the host asked for no further signature")?;
+    Ok(request)
+}
+
+/// The host holds the approved group state and waits for the write of `kind`.
+fn waits_for_the_write(world: &World, test: &str, host: usize, kind: cpb_record_kind) -> Result<(), Failure> {
+    let asks = asks_to_store(world, host, kind);
+    step(
+        world,
+        test,
+        "api.md 8.3; format 11.3",
+        "an approval asks to store the approved change once it is signed, and the group copy once that is confirmed",
+        &format!("asks to write {kind:?}: {asks}"),
+        asks,
+    )
+}
+
+/// From `cpb_core_approve_draft` until the host takes the approved group state no draft is open, and the host
+/// shows the group state it held before: while it waits for each signature, for the write of the approved change
+/// and for that of the group copy. A signature request cancelled undoes the approval, and the draft is shown as it
+/// was. Taken, the approved group state is the one the host shows. So it is in the first approval of an epoch,
+/// which asks for the owner key confirmation too, and in a later one.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn no_draft_is_shown_while_its_approval_goes_on() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/shown_group_states.rs::no_draft_is_shown_while_its_approval_goes_on";
+    let mut failed = Vec::new();
+    for signatures in [SIGNATURES_OF_A_LATER_APPROVAL, SIGNATURES_OF_THE_FIRST_APPROVAL] {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, life_cycle_suite(), MEMBERS)?;
+        let host = group.host.device;
+        let state = state_of(&mut world, host)?;
+        let hosted = Shown::of_group(&group, &state, GROUP_NAME)?;
+        if signatures == SIGNATURES_OF_THE_FIRST_APPROVAL {
+            update_owner_key(&mut world, TEST, &group)?;
+        }
+        let epoch = state_of(&mut world, host)?.epoch;
+        let begun = world.draft_begin(host)?;
+        step_ok(&world, TEST, "api.md 8.3", begun)?;
+        let named = world.draft_set_group_name(host, NEW_GROUP_NAME)?;
+        step_ok(&world, TEST, "api.md 8.3", named)?;
+        let mut draft = hosted.as_draft_on(&group.host.reference, epoch);
+        draft.whole.group_name = NEW_GROUP_NAME.to_vec();
+
+        for given in 0..signatures {
+            let request = approved_up_to_a_signature(&mut world, TEST, &group, given)?;
+            let place = format!("{given} of {signatures} signatures given");
+            failed.extend(shows_none_of(&mut world, TEST, host, &[DRAFT, COPY], &place)?);
+            failed.extend(shows(&mut world, TEST, (host, HOSTED), &hosted, &place)?);
+            world.cancel_signature(Participant::Device(host), request.request_id)?;
+            let place = format!("{place}, the next one cancelled");
+            failed.extend(shows(&mut world, TEST, (host, DRAFT), &draft, &place)?);
+            failed.extend(shows(&mut world, TEST, (host, HOSTED), &hosted, &place)?);
+        }
+
+        let last = approved_up_to_a_signature(&mut world, TEST, &group, signatures.saturating_sub(1))?;
+        world.store_policy.hold = true;
+        world.sign_held(Participant::Device(host), &last)?;
+        for kind in [APPROVED_CHANGE, GROUP_COPY] {
+            waits_for_the_write(&world, TEST, host, kind)?;
+            let place = format!("{signatures} signatures given, waits for the write of {kind:?}");
+            failed.extend(shows_none_of(&mut world, TEST, host, &[DRAFT, COPY], &place)?);
+            failed.extend(shows(&mut world, TEST, (host, HOSTED), &hosted, &place)?);
+            if kind == APPROVED_CHANGE {
+                world.answer_picked_stores(host, |pending| names_kind(pending, APPROVED_CHANGE))?;
+            }
+        }
+        world.store_policy.hold = false;
+        world.answer_held_stores(host)?;
+        settle_network(&mut world, TEST)?;
+        draft.whole.number = state_of(&mut world, host)?.group_state_number;
+        let place = format!("{signatures} signatures given, the group state taken");
+        failed.extend(shows(&mut world, TEST, (host, HOSTED), &draft, &place)?);
+        failed.extend(shows_none_of(&mut world, TEST, host, &[DRAFT, COPY], &place)?);
     }
     fail_if_any(TEST, SEED, &failed)
 }

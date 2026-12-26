@@ -29,7 +29,7 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join, poll_message};
 use super::unit_state::{
     EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, number_and_ready, numbered,
-    state_config,
+    sealed_between, state_config, update_with,
 };
 use super::unit_support::*;
 use crate::codec::{
@@ -346,6 +346,27 @@ fn a_member_without_a_group_state_of_its_epoch_takes_no_certificate_and_no_trans
     let packet = sealed_by(&mut nodes[HOST].core, &first, &setup);
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::GroupStateNumber);
+}
+
+#[test]
+fn a_member_takes_no_group_state_of_another_host_from_the_host_of_the_group_state_it_holds() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, _, _) = members_between(&mut memories, |earlier, _| earlier.in_next_epoch(LATER));
+    settle(&mut nodes);
+    // The records of the group state the host sent are not written: the member holds the one before,
+    // whose host that device is, and has a pipe with it in the new epoch.
+    confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
+    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
+    // A group state of the new epoch whose host is the second member, with that host's line and its
+    // certificate, in a packet of the device that was the host before.
+    let other = group_of(&nodes, SECOND_LINE).in_next_epoch(LATER);
+    let other_private = device_private(&nodes[SECOND].core);
+    let update = update_with(&other_private, &other, FIRST, |_| {});
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Host);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none(), "a refused offer writes nothing");
+    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
 }
 
 /// Starts the core of `node` from the records of `group` with `record` in place of its Group.

@@ -255,6 +255,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A group member that had moved into an epoch by the owner key update alone took, from the host of the
+  group state it still held, a group state update packet with the group state, the line and the
+  certificate of another host of that epoch, and was ready without a session of that host. It now
+  discards a group state update packet whose host line is not that of its sender, with `CPB_CHECK_HOST`
+  (format 9.6, 9.7).
 - A bootstrapped device refused a group copy whose group state was later than the one it was shown and
   did not name it, with `CPB_CHECK_LINE_NOT_HELD`. No group state it held named it, so nothing removed
   it: it now takes the copy.

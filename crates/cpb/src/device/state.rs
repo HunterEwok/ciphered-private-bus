@@ -273,6 +273,11 @@ impl Core<'_> {
         if content.group_state_number != held.group_state_number && !self.is_bootstrapped() {
             return Err(discard(Rule::GroupStateNumber, SECTION_UPDATE, here!()));
         }
+        // Only the host of a group state sends it in this packet, with its own certificate (format 9.6,
+        // 9.7): the host of the group state held speaks for no other host.
+        if self.reference(label::KEY_REFERENCE, content.host_line.line.member_key)? != device {
+            return Err(discard(Rule::Host, SECTION_UPDATE, here!()));
+        }
         // One change of the group held is written at a time.
         if self.changes_group() {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));

@@ -20,7 +20,7 @@ use super::unit_group_support::{FIRST_DATA_HASH_BYTE, GROUP_NAME, TEST_EPOCH, Te
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::START;
-use super::unit_state::{EARLIER, LATER};
+use super::unit_state::{EARLIER, LATER, anyone};
 use super::unit_support::*;
 use super::unit_take_copy::{copy_of, give_copy};
 use crate::codec::label;
@@ -34,6 +34,10 @@ const FIRST_EPOCH: u16 = 0;
 const NO_NUMBER: u32 = 0;
 /// The number of the first group state of a group.
 const FIRST_NUMBER: u32 = 1;
+/// The number of the second group state of an epoch.
+const SECOND_NUMBER: u32 = 2;
+/// The epoch after the first.
+const SECOND_EPOCH: u16 = 1;
 /// A line index that no group state of these tests has.
 const NO_SUCH_LINE: u16 = u16::MAX;
 /// The line that a new host adds for itself to the draft of a group of [`DEVICES`] devices.
@@ -206,6 +210,60 @@ fn a_draft_of_the_host_shows_its_changes_and_leaves_the_group_state_it_holds() {
     approve_drafted(host, &mut storages[HOST], &keys);
     assert_holds_none(&host.core, GroupStateSource::Draft);
     assert_eq!(shown(&host.core, GroupStateSource::Hosted), Ok(Shown { number: LATER, ..changed }));
+}
+
+#[test]
+fn the_host_shows_the_group_state_it_holds_until_it_has_taken_another() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, 0);
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    draft_first(&mut node.core);
+    approve_drafted(&mut node, &mut storage, &keys);
+    let first = shown(&node.core, GroupStateSource::Hosted).unwrap();
+    assert_eq!((first.epoch, first.number), (FIRST_EPOCH, FIRST_NUMBER));
+    // From the approval of a draft until the approved group state is taken there is no draft, and the host
+    // shows the group state it holds: while the group owner signs, and while the records are written.
+    node.core.draft_begin().unwrap();
+    node.core.draft_set_application_data_hash(&new_hash()).unwrap();
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
+    assert_holds_none(&node.core, GroupStateSource::Draft);
+    assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(first.clone()));
+    keys.answer(&mut node.core);
+    assert_holds_none(&node.core, GroupStateSource::Draft);
+    assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(first.clone()));
+    storage.store_all(&mut node);
+    let second = Shown { number: SECOND_NUMBER, data_hash: new_hash(), ..first };
+    assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(second.clone()));
+    // After an owner key update the host holds that group state until the next approval: it is shown with
+    // its own epoch, while the device is in the next one, which a draft shows.
+    update(&mut node, &keys, 0);
+    storage.store_all(&mut node);
+    assert_eq!(node.core.state().epoch, SECOND_EPOCH);
+    assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(second.clone()));
+    node.core.draft_begin().unwrap();
+    assert_eq!(
+        shown(&node.core, GroupStateSource::Draft),
+        Ok(Shown { epoch: SECOND_EPOCH, number: NO_NUMBER, ..second })
+    );
+    approve_drafted(&mut node, &mut storage, &keys);
+    assert_eq!(shown(&node.core, GroupStateSource::Hosted).unwrap().epoch, SECOND_EPOCH);
+}
+
+#[test]
+fn a_host_that_took_the_group_closure_shows_the_group_state_it_holds() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = started_devices(&mut memories, config);
+    let host = &mut nodes[HOST];
+    give(&mut host.core, &anyone(), &group.group_closure()).unwrap();
+    storages[HOST].store_all(host);
+    assert_eq!(host.core.state().role, Role::HostAfterClosure);
+    assert_eq!(shown(&host.core, GroupStateSource::Hosted), Ok(begun_with(&group)));
+    assert_holds_none(&host.core, GroupStateSource::Copy);
+    assert_holds_none(&host.core, GroupStateSource::Draft);
 }
 
 #[test]

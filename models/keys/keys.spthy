@@ -2766,6 +2766,16 @@ prio:
 prio:
   regex "!Bound\("
 
+// For a run or a form that names the step at which a device takes each owner key: first those steps, and the
+// announcement that each named answer answers. More than one rule gives such a step, and a named step that has no
+// rule yet is tried in the place of every other step of its kind.
+tactic: named_steps_first
+presort: S
+prio:
+  regex "TookOwnerKey\("
+prio:
+  regex "AnsweredAnnouncementTo\("
+
 // For the secrecy of an encapsulated secret: first who knows the secret and the session key pair, then
 // who signed the announcement; how a device came into its group is asked last.
 tactic: secrets
@@ -3161,14 +3171,16 @@ lemma host_reports_that_it_cannot_bring_a_member_to_the_epoch: exists-trace
 // group state. The packet stopped nothing. Every honest step of the run is named.
 // run (goal 10): a group member told that it is too far behind goes on once anybody brings the records.
 //   "the group member reports this to the application and waits for the missing records"
-lemma member_told_so_waits_and_goes_on_by_the_missing_records: exists-trace
-  "Ex O1 w1 O2 w2 s e e2 H ekH B ekB ssB ssH c K1 K2 #f1 #f2 #o1 #o2 #r1 #u #a #a2 #b #b2 #b3 #b4 #m #i #j #r2 #p1 #p2 #p3 #m2 #l2 #ck1 #ck2 #tk1 #tk2 #tk3.
+lemma member_told_so_waits_and_goes_on_by_the_missing_records [heuristic={named_steps_first}]: exists-trace
+  "Ex O1 w1 O2 w2 s e e2 H ekH B ekB ssB ssH c K1 K2 #f1 #f2 #o1 #o2 #r1 #u #a #a2 #b #b2 #b3 #b4 #m #i #j #r2 #p1 #p2 #p3 #m2 #l2 #ck1 #ck2 #tk1 #tk2 #tk3 #sb #sh.
       Founded(B, <O1, w1>) @ f1 & Founded(H, <O1, w1>) @ f2 & not (B = H)
     & NextOwner(O1) @ o1 & NextOwner(O2) @ o2 & ApprovedRoot(<O1, w1>, e, H) @ r1
     & ApprovedUpdate(<O1, w1>, <O2, w2>, s) @ u
     & Learned(B, <O1, w1>, e, H, H) @ a & Learned(H, <O1, w1>, e, H, B) @ a2
+    & Start(B, ekB) @ sb & Start(H, ekH) @ sh & #sb < #m2 & #m < #sh
     & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB) @ b
     & Answered(H, ekH, B, ekB, ssH) @ b2
+    & AnsweredAnnouncementTo(B, ssB, 'any') @ b & AnsweredAnnouncementTo(H, ssH, <H, ekH, aenc(ssB, ekH)>) @ b2
     & Accepted(B, ekB, H, ekH, ssH) @ b3 & Accepted(H, ekH, B, ekB, ssB) @ b4
     & Moved(H, <O1, w1>, <O2, w2>, s) @ m & #m < #i
     & StatePacketSent(H, ekH, B, ekB, <O1, w1>, e, <'unavailable'>) @ i
@@ -3178,7 +3190,7 @@ lemma member_told_so_waits_and_goes_on_by_the_missing_records: exists-trace
     & ApprovedRoot(<O2, w2>, e2, H) @ r2 & Approved(<O2, w2>, e2, H, H) @ p3 & Learned(B, <O2, w2>, e2, H, H) @ l2
     & ConfirmedOwnerKey(<O1, w1>, K1) @ ck1 & ConfirmedOwnerKey(<O2, w2>, K2) @ ck2
     & TookOwnerKey(B, <O1, w1>, K1) @ tk1 & TookOwnerKey(H, <O1, w1>, K1) @ tk2
-    & TookOwnerKey(B, <O2, w2>, K2) @ tk3
+    & TookOwnerKey(B, <O2, w2>, K2) @ tk3 & #m2 < #l2
     & (All D G #x. Founded(D, G) @ x ==> #x = #f1 | #x = #f2)
     & (All O #x. NextOwner(O) @ x ==> #x = #o1 | #x = #o2)
     & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r1 | #x = #r2)
@@ -3197,6 +3209,7 @@ lemma member_told_so_waits_and_goes_on_by_the_missing_records: exists-trace
     & not (Ex O #x. RevealNextOwner(O) @ x)
     & not (Ex G0 K0 #x. RevealOwnerKey(G0, K0) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. BootstrapTaken(v0, v1, v2, v3, v4, v5) @ x)
     & (All v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x ==> #x = #i)
     & not (Ex O3 k1 h1 m1 #x. Sent(O3, k1, h1, m1) @ x)
     & not (Ex t2 #x. AdvTree(t2) @ x)
@@ -4379,26 +4392,27 @@ lemma accepted_packet_is_made_by_its_sender [heuristic={packets}]:
 // into a group binds the device to that group and to no other (`OneGroup`). The proof of the lemma after this
 // one asks for the group of a device at every announcement that the device signs; this lemma answers once.
 // The variant WITHOUT_ONE_GROUP_OF_A_DEVICE, in which a device that holds a group takes another, states it for
-// one run: a device founds two groups and learns a group state of each; every other honest step is named. This
+// one run: a device founds two groups, each begun by its own next owner key, is the host of both and learns its
+// own line of a group state of each; every other honest step is named, and no device is bootstrapped. This
 // form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 // helper of accepted_packet_is_made_by_its_sender: a device learns the group states of one group only, until
 //   an owner key update.
 #ifdef WITHOUT_ONE_GROUP_OF_A_DEVICE
-lemma device_learns_states_of_one_group:
-  "All D G1 G2 e1 H1 X1 e2 H2 X2 #i #j #f1 #f2 #r1 #r2 #p1 #p2 Oa Ob #oa #ob K1 K2 #c1 #c2 #t1 #t2.
-      Learned(D, G1, e1, H1, X1) @ i & Learned(D, G2, e2, H2, X2) @ j
-    & Founded(D, G1) @ f1 & Founded(D, G2) @ f2
-    & ApprovedRoot(G1, e1, H1) @ r1 & ApprovedRoot(G2, e2, H2) @ r2
-    & Approved(G1, e1, H1, X1) @ p1 & Approved(G2, e2, H2, X2) @ p2
-    & NextOwner(Oa) @ oa & NextOwner(Ob) @ ob & (All v0 #x. NextOwner(v0) @ x ==> #x = #oa | #x = #ob)
-    & ConfirmedOwnerKey(G1, K1) @ c1 & ConfirmedOwnerKey(G2, K2) @ c2
-    & TookOwnerKey(D, G1, K1) @ t1 & TookOwnerKey(D, G2, K2) @ t2
+lemma device_learns_states_of_one_group [heuristic={named_steps_first}]:
+  "All D Oa wa Ob wb e1 e2 K1 K2 #i #j #f1 #f2 #r1 #r2 #oa #ob #c1 #c2 #t1 #t2.
+      Learned(D, <Oa, wa>, e1, D, D) @ i & Learned(D, <Ob, wb>, e2, D, D) @ j
+    & Founded(D, <Oa, wa>) @ f1 & Founded(D, <Ob, wb>) @ f2
+    & ApprovedRoot(<Oa, wa>, e1, D) @ r1 & ApprovedRoot(<Ob, wb>, e2, D) @ r2
+    & NextOwner(Oa) @ oa & NextOwner(Ob) @ ob & not (Oa = Ob)
+    & (All v0 #x. NextOwner(v0) @ x ==> #x = #oa | #x = #ob)
+    & ConfirmedOwnerKey(<Oa, wa>, K1) @ c1 & ConfirmedOwnerKey(<Ob, wb>, K2) @ c2
+    & TookOwnerKey(D, <Oa, wa>, K1) @ t1 & TookOwnerKey(D, <Ob, wb>, K2) @ t2
     & (All v0 v1 #x. ConfirmedOwnerKey(v0, v1) @ x ==> #x = #c1 | #x = #c2)
     & (All v0 v1 v2 #x. TookOwnerKey(v0, v1, v2) @ x ==> #x = #t1 | #x = #t2)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #i | #x = #j)
     & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
     & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1 | #x = #r2)
-    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #p2 | #x = #r1 | #x = #r2)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #r1 | #x = #r2)
     & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
     & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
     & not (Ex v0 #x. AdvTree(v0) @ x)
@@ -4408,12 +4422,13 @@ lemma device_learns_states_of_one_group:
     & not (Ex G0 K0 #x. RevealOwnerKey(G0, K0) @ x)
     & not (Ex v0 v1 #x. Start(v0, v1) @ x)
     & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. BootstrapTaken(v0, v1, v2, v3, v4, v5) @ x)
     & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
     & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
     & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
     & not (Ex v0 v1 #x. Raised(v0, v1) @ x)
     ==>
-      G1 = G2 | (Ex Ga Gb s #m. Moved(D, Ga, Gb, s) @ m)"
+      <Oa, wa> = <Ob, wb> | (Ex Ga Gb s #m. Moved(D, Ga, Gb, s) @ m)"
 #else
 lemma device_learns_states_of_one_group [reuse, heuristic={group_first}]:
   "All D G1 G2 e1 H1 X1 e2 H2 X2 #i #j.

@@ -2411,7 +2411,10 @@ cpb_status cpb_make_owner_key_pair(
  * memory before it returns; the form of the keys and a buffer that is too small are as for
  * cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher
  * suite sets, or one that is outside the range of its private keys: the application takes another
- * seed. Thread-safe: may be called from any thread at any time.
+ * seed. The seed comes from a random source suited for keys and is kept as a private key is (FIPS
+ * 204, 3.6.3); FIPS 204 and FIPS 205 leave making a key pair from a given seed to testing, so a
+ * build that needs validation against them leaves this function out, with its part of the library
+ * (CPB_BUILD_FEATURE_KEY_IN_LIBRARY). Thread-safe: may be called from any thread at any time.
  *
  * @param cipher_suite The cipher suite of the group.
  * @param seed The seed: bytes from a random source suited for keys, as secret as the private key.

@@ -818,8 +818,9 @@ wipes its own copy.
 
 A group owner may keep a short seed in place of the private key, for example on paper.
 `cpb_make_owner_key_pair_from_seed` makes the key pair from it: the same seed gives the same key
-pair in every version and every build of the library. The seed is as secret as the private key. Its
-length depends on the cipher suite and is `owner_key_seed` of `cpb_get_suite_lengths`:
+pair in every version and every build of the library. The seed comes from a random source suited for
+keys and is kept as a private key is ([FIPS204], Section 3.6.3). Its length depends on the cipher
+suite and is `owner_key_seed` of `cpb_get_suite_lengths`:
 
 | Suites | Owner signature | Seed | Bytes |
 | --- | --- | --- | --- |
@@ -831,6 +832,10 @@ length depends on the cipher suite and is `owner_key_seed` of `cpb_get_suite_len
 
 An integer d has its most significant byte first. One outside its range gives
 `CPB_STATUS_INVALID_ARGUMENT`, and the application takes another seed.
+
+FIPS 204 and FIPS 205 leave making a key pair from a given seed to testing ([FIPS204], Section 6;
+[FIPS205], Section 9). A build that needs validation against them leaves this function out, with its
+part of the library (`CPB_BUILD_FEATURE_KEY_IN_LIBRARY`, Section 2.7).
 
 A cancelled request undoes the call that made it: a draft stays as it was before its approval, and
 the group and its owner key do not change.
@@ -1200,7 +1205,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_status_text` | Common definitions | any | A short polite message for a status, as static English text, for people. |
 | `cpb_describe_log_record` | Common definitions | any | Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code. |
 | `cpb_make_owner_key_pair` | Common definitions | any | Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key as bytes: an owner key, a recovery key or the confirming key of epoch 0. The library keeps neither key and wipes its working memory before it returns. The private key is in the form of the library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |
-| `cpb_make_owner_key_pair_from_seed` | Common definitions | any | Makes the owner key pair that a seed determines (api.md 8.1), for a group owner who keeps the seed in place of the private key. The same seed gives the same key pair in every version and every build of the library. The library keeps neither the seed nor a key and wipes its working memory before it returns; the form of the keys and a buffer that is too small are as for cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher suite sets, or one that is outside the range of its private keys: the application takes another seed. |
+| `cpb_make_owner_key_pair_from_seed` | Common definitions | any | Makes the owner key pair that a seed determines (api.md 8.1), for a group owner who keeps the seed in place of the private key. The same seed gives the same key pair in every version and every build of the library. The library keeps neither the seed nor a key and wipes its working memory before it returns; the form of the keys and a buffer that is too small are as for cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher suite sets, or one that is outside the range of its private keys: the application takes another seed. The seed comes from a random source suited for keys and is kept as a private key is (FIPS 204, 3.6.3); FIPS 204 and FIPS 205 leave making a key pair from a given seed to testing, so a build that needs validation against them leaves this function out, with its part of the library (CPB_BUILD_FEATURE_KEY_IN_LIBRARY). |
 | `cpb_sign_with_owner_key` | Common definitions | any | Signs the content of a signature request with a private key of the group owner that the application gives as bytes. The key is in the memory of the library only during the call, and the library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |
 | `cpb_core_memory_size` | The CPB logical device | one | Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. |
 | `cpb_core_init` | The CPB logical device | one | Makes a core in the given memory. The core holds nothing of a group yet; the application loads its records and starts a session. |

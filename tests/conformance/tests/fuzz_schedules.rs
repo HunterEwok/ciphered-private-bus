@@ -34,7 +34,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::group::{Group, group_with_members};
@@ -287,6 +287,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     let all_steps = u64::try_from(schedules.len()).unwrap_or(u64::MAX).saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
     let mut packets_owed = 0_usize;
+    let mut packets_not_owed: BTreeMap<&'static str, usize> = BTreeMap::new();
     for (played, seed) in (0_u64..).zip(schedules) {
         let suite = suite_of(seed, &suites).ok_or("no cipher suite has the schedule")?;
         let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
@@ -338,10 +339,11 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         };
         let observed = format!(
             "{schedule}: {} steps, each within a limit of {} seconds; packets of transfers that a device had to \
-             take: {}; calls that returned another status: {found:?}",
+             take: {}, others by the first condition that did not show: {:?}; calls that returned another status: {found:?}",
             steps.len(),
             watchdog.limit().as_secs(),
-            world.observer.as_ref().map_or(0, |observer| observer.packets_owed())
+            world.observer.as_ref().map_or(0, |observer| observer.packets_owed()),
+            world.observer.as_ref().map(|observer| observer.packets_not_owed()).unwrap_or_default()
         );
         if !found.is_empty() {
             failed.push(observed.clone());
@@ -355,13 +357,20 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         }
         packets_owed =
             packets_owed.saturating_add(world.observer.as_ref().map_or(0, |observer| observer.packets_owed()));
+        for (reason, packets) in world.observer.iter().flat_map(|observer| observer.packets_not_owed()) {
+            let of_all = packets_not_owed.entry(reason).or_default();
+            *of_all = of_all.saturating_add(packets);
+        }
         failed.extend(record_early_host_lines(&world, TEST, (suite, mark), &schedule)?);
         if asked.is_some() && failed.len() > failed_before {
             failed.push(tell_the_run(&mut world, TEST, &devices(&group), &steps)?);
         }
     }
     if packets_owed == 0 && asked.is_none() {
-        failed.push("no device was given a packet of a transfer that it has to take".to_owned());
+        failed.push(format!(
+            "no device was given a packet of a transfer that it has to take; the packets given, by the first \
+             condition that did not show: {packets_not_owed:?}"
+        ));
     }
     fail_if_any(TEST, run_seed, &failed)
 }

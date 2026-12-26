@@ -291,7 +291,15 @@ keep to them. So the oracle also holds a device to the packets it has to take
 the first time, has to be accepted where the interface shows that every condition of
 `docs/spec/format.md`, Sections 9.5 and 9.13, holds, whatever the network delivered before it or lost.
 Where a condition does not show, such as whether a group member holds the line of another, the packet is
-not judged. The fuzzer of schedules says how many packets it judged, and fails if there were none.
+not judged. The fuzzer of schedules says how many packets it judged and which condition kept the others
+out, and fails if there were none; `tests/conformance/tests/owed_packets.rs` checks that in a group that
+nothing disturbs every packet is judged.
+
+A third part (`tests/conformance/src/deliveries.rs`) looks at the message each event came from, which no
+snapshot tells: a device takes the bytes of a setup or data packet at most once, whatever began or ended
+in between (`docs/spec/format.md`, Section 9.5); a group member becomes ready only by a message of the
+host that it then shows (Section 9.6); and a device that is given an announcement of a copy of itself
+stops (Sections 7.2 and 7.3).
 
 The interface does not show the memory of a device that no event, record or snapshot reports: the
 owner key update records it keeps, the rank of a packet under the receiver's limit, the sessions of

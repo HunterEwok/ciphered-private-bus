@@ -178,7 +178,6 @@ impl World {
                 receiver: key_reference,
                 transfer_number,
                 packet_number: SETUP_PACKET_NUMBER,
-                is_changed: false,
             };
             self.note_transfer_packet(mark, packet);
         }
@@ -219,13 +218,7 @@ impl World {
             }
         })?;
         if call.is_ok() {
-            let packet = TransferPacket {
-                sender: position,
-                receiver: key_reference,
-                transfer_number,
-                packet_number,
-                is_changed: false,
-            };
+            let packet = TransferPacket { sender: position, receiver: key_reference, transfer_number, packet_number };
             self.note_transfer_packet(mark, packet);
         }
         Ok(call)

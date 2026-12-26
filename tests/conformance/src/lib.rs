@@ -24,6 +24,7 @@ pub mod announcements;
 pub mod captured;
 pub mod catalog;
 pub mod core_commands;
+pub mod deliveries;
 pub mod fuzz;
 pub mod group;
 pub mod json;

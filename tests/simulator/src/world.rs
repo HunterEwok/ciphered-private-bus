@@ -288,6 +288,11 @@ pub trait Observer: std::fmt::Debug {
         0
     }
 
+    /// How many of the other packets given to a device each condition kept from being owed, by a name of it.
+    fn packets_not_owed(&self) -> BTreeMap<&'static str, usize> {
+        BTreeMap::new()
+    }
+
     /// Looks at the world after a step; an error ends the run.
     ///
     /// # Errors
@@ -307,8 +312,6 @@ pub struct TransferPacket {
     pub transfer_number: u32,
     /// The number of the data packet, or `SETUP_PACKET_NUMBER`.
     pub packet_number: u32,
-    /// Whether someone was given it with other bytes than the sender put in flight.
-    pub is_changed: bool,
 }
 
 /// The number of the setup packet of a transfer (format 9.5).
@@ -359,6 +362,8 @@ pub struct World {
     pub seen: Vec<Envelope>,
     /// The packets that `open_transfer` and `send_data` put in flight, by the number of the message.
     pub transfer_packets: BTreeMap<u64, TransferPacket>,
+    /// The messages, by number, that someone was given with other bytes than those put in flight.
+    pub changed: BTreeSet<u64>,
     /// Participants the network does not reach: a message for them is not delivered to them,
     /// though the attacker may still give it to them with `deliver_to` or `inject`.
     pub isolated: Vec<Participant>,
@@ -371,6 +376,8 @@ pub struct World {
     /// Participants whose outputs the application does not poll until the test lets it: their
     /// queues fill (api.md 6.1). `settle` leaves them as they are.
     pub unpolled: Vec<Participant>,
+    /// How many messages `inject_quietly` gave, none of which the history shows.
+    pub quiet_deliveries: u64,
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
@@ -414,6 +421,8 @@ impl World {
             heard: BTreeSet::new(),
             unpolled: Vec::new(),
             transfer_packets: BTreeMap::new(),
+            changed: BTreeSet::new(),
+            quiet_deliveries: 0,
             captured_devices: None,
             random: Random::new(seed),
             owner_key_random: Random::new(!seed),
@@ -1321,13 +1330,12 @@ impl World {
         Ok(call)
     }
 
-    /// Notes that a packet of a transfer is given with other bytes than its sender put in flight.
+    /// Notes a message that is given with other bytes than those put in flight.
     fn note_a_change(&mut self, given: &Envelope) {
-        let Some(packet) = self.transfer_packets.get_mut(&given.id) else {
-            return;
-        };
         let sent = self.seen.iter().rev().find(|envelope| envelope.id == given.id);
-        packet.is_changed |= sent.is_none_or(|sent| sent.bytes != given.bytes);
+        if sent.is_some_and(|sent| sent.bytes != given.bytes) {
+            self.changed.insert(given.id);
+        }
     }
 
     /// Keeps the packet that a command of a transfer put in flight since `mark`: the one message for the
@@ -1389,6 +1397,7 @@ impl World {
         bytes: &[u8],
     ) -> Result<QuietDelivery, String> {
         let now = self.now;
+        self.quiet_deliveries = self.quiet_deliveries.saturating_add(1);
         let call = self.device(position)?.receive(now, from_address, bytes, WHOLE)?;
         let mut delivery =
             QuietDelivery { call, checks: Vec::new(), more: false, transmits: Vec::new(), changed: false };

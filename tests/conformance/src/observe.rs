@@ -597,3 +597,55 @@ pub fn announced_session(bytes: &[u8], lengths: &cpb_sys::cpb_suite_lengths) -> 
         boot_count: u32::from_be_bytes(announcement.get(boot_start..boot_end)?.try_into().ok()?),
     })
 }
+
+/// The session that an announcement of either kind names, alone or inside a message that ends with one (format
+/// 7.1, 7.2, 7.5, 7.6): both kinds begin with the same fields. The interface does not give the length of a
+/// session public key: it is that of `announced_session` in any session announcement of the suite. None for
+/// other messages.
+#[must_use]
+pub fn session_named(
+    bytes: &[u8],
+    lengths: &cpb_sys::cpb_suite_lengths,
+    session_key_length: usize,
+) -> Option<AnnouncedSession> {
+    let announcement = announcement_of(bytes)?;
+    let device_start = MESSAGE_HEADER_LENGTH.checked_add(EPOCH_LENGTH)?;
+    let key_start = device_start.checked_add(usize::try_from(lengths.hash).ok()?)?;
+    let boot_start = key_start.checked_add(session_key_length)?;
+    let boot_end = boot_start.checked_add(BOOT_COUNT_LENGTH)?;
+    Some(AnnouncedSession {
+        device: announcement.get(device_start..key_start)?.to_vec(),
+        session_key: announcement.get(key_start..boot_start)?.to_vec(),
+        boot_count: u32::from_be_bytes(announcement.get(boot_start..boot_end)?.try_into().ok()?),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_sys::{cpb_message_kind, cpb_suite_lengths};
+
+    use super::{MESSAGE_HEADER_LENGTH, session_named};
+
+    /// Both kinds of announcement begin with the epoch, the device, the session public key and the boot count,
+    /// whatever follows (format 7.1, 7.2).
+    #[test]
+    fn the_session_of_either_announcement_is_read() {
+        const BODY: &[u8] = b"\0\0device" /* epoch, key reference */;
+        const KEY: &[u8] = b"public";
+        const BOOT_COUNT: u32 = 7;
+        let lengths = cpb_suite_lengths { hash: 6, device_signature: 2, ..cpb_suite_lengths::default() };
+        for (kind, rest) in [
+            (cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT, &b"si"[..]),
+            (cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT, &b"addressee, encapsulation, si"[..]),
+        ] {
+            let body = [BODY, KEY, &BOOT_COUNT.to_be_bytes(), rest].concat();
+            let length = u32::try_from(body.len()).unwrap_or_default().to_be_bytes();
+            let kind = kind.0.to_le_bytes();
+            let bytes = [&[0, 0][..], kind.get(..1).unwrap_or_default(), &length, &body].concat();
+            assert_eq!(bytes.len(), MESSAGE_HEADER_LENGTH + body.len());
+            let session = session_named(&bytes, &lengths, KEY.len());
+            let read = session.map(|session| (session.device, session.session_key, session.boot_count));
+            assert_eq!(read, Some((b"device".to_vec(), KEY.to_vec(), BOOT_COUNT)));
+        }
+    }
+}

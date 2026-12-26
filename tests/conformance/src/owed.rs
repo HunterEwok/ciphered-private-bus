@@ -118,9 +118,11 @@ struct Transfers {
     is_changed: bool,
 }
 
-/// A packet that a device had to take and did not.
+/// What a device did otherwise than the text says with a message it was given.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NotTaken {
+pub struct Finding {
+    /// The section.
+    pub section: &'static str,
     /// What the text expects.
     pub expected: &'static str,
     /// What the device did.
@@ -141,6 +143,8 @@ pub struct Owed {
     pipes: BTreeSet<(Session, Session)>,
     transfers: BTreeMap<usize, Transfers>,
     count: usize,
+    /// How many of the other packets given to an honest device each condition kept from being owed.
+    reasons: BTreeMap<&'static str, usize>,
 }
 
 impl Owed {
@@ -148,6 +152,19 @@ impl Owed {
     #[must_use]
     pub fn count(&self) -> usize {
         self.count
+    }
+
+    /// The first condition that did not show, for each packet given that no device had to take: how many packets
+    /// each condition kept from being owed.
+    #[must_use]
+    pub fn not_owed(&self) -> &BTreeMap<&'static str, usize> {
+        &self.reasons
+    }
+
+    /// What each device showed before this step, and what it shows after it.
+    #[must_use]
+    pub fn snapshots(&self) -> (&BTreeMap<usize, Shown>, &BTreeMap<usize, Shown>) {
+        (&self.before, &self.now)
     }
 
     /// The snapshots of the step before stay, and those of this one follow.
@@ -167,7 +184,7 @@ impl Owed {
         world: &World,
         entries: &[Entry],
         is_honest: impl Fn(usize) -> bool,
-    ) -> Option<NotTaken> {
+    ) -> Option<Finding> {
         let mut first = None;
         let mut busy = BTreeSet::new();
         for (place, entry) in entries.iter().enumerate() {
@@ -200,22 +217,24 @@ impl Owed {
         entry: &Entry,
         after: &[Entry],
         is_alone: bool,
-    ) -> Option<NotTaken> {
+    ) -> Option<Finding> {
         let original = self.copies.get(&message).copied().unwrap_or(message);
         let sent = self.sent.get(&original)?.clone();
         let is_first = self.given.insert((device, original));
-        let is_unchanged = world.transfer_packets.get(&original).is_some_and(|packet| !packet.is_changed);
-        if !is_first || !is_unchanged || !is_alone || !self.has_to_take(device, &sent, entry.time) {
+        let is_unchanged = !world.changed.contains(&message) && !world.changed.contains(&original);
+        let reason = if is_first && is_unchanged && is_alone {
+            self.why_not_owed(device, &sent, entry.time)
+        } else {
+            Some("given again, changed or beside another step")
+        };
+        if let Some(reason) = reason {
+            let packets = self.reasons.entry(reason).or_default();
+            *packets = packets.saturating_add(1);
             return None;
         }
         self.count = self.count.saturating_add(1);
         let participant = entry.participant;
-        let of_the_delivery = |later: &&Entry| {
-            later.participant != participant
-                || !matches!(later.happening, Happening::Delivered { .. } | Happening::Call(_) | Happening::PowerLost)
-        };
-        let followed: Vec<&Entry> =
-            after.iter().take_while(of_the_delivery).filter(|later| later.participant == participant).collect();
+        let followed = what_followed(after, participant);
         if followed.iter().any(|later| takes(&later.happening, &sent)) {
             return None;
         }
@@ -248,26 +267,31 @@ impl Owed {
             "device {device} did not take {what} of transfer {transfer_number} of device {sender}, message \
              {original}: {status}, checks {checks:?}"
         );
-        Some(NotTaken { expected, observed })
+        Some(Finding { section: "format 9.5, 9.13, C.3", expected, observed })
     }
 
-    /// Whether the interface shows that `device`, as it was after the step before, has to take the packet.
-    fn has_to_take(&self, device: usize, sent: &Sent, time: u64) -> bool {
+    /// The first condition that the interface does not show of `device`, as it was after the step before: with
+    /// none, it has to take the packet.
+    fn why_not_owed(&self, device: usize, sent: &Sent, time: u64) -> Option<&'static str> {
         let (Some(before), Some(now)) = (self.before.get(&device), self.now.get(&device)) else {
-            return false;
+            return Some("the receiver is in no group");
         };
+        let sender = before.peers.get(&sent.sender.0).filter(|peer| peer.boot_count == sent.sender.1);
         let is_same_session = before.reference == sent.receiver.0
             && before.boot_count == sent.receiver.1
-            && now.boot_count == before.boot_count
-            && before.deadline.is_none_or(|deadline| deadline > time);
-        let is_sender_held =
-            before.peers.get(&sent.sender.0).is_some_and(|peer| peer.boot_count == sent.sender.1 && !peer.is_held_back);
-        let is_open = before.is_ready
-            && !before.is_held_up
-            && before.group_state == sent.group_state
-            && self.pipes.contains(&pipe(sent.sender.clone(), sent.receiver.clone()));
-        if !is_same_session || !is_sender_held || !is_open {
-            return false;
+            && now.boot_count == before.boot_count;
+        let of_the_devices = [
+            (is_same_session, "another session of the receiver"),
+            (before.deadline.is_none_or(|deadline| deadline > time), "a deadline of the receiver has come"),
+            (sender.is_some(), "the receiver holds another session of the sender, or none"),
+            (sender.is_none_or(|peer| !peer.is_held_back), "the sender is held back"),
+            (before.is_ready, "the receiver has no certificate"),
+            (!before.is_held_up, "the receiver is suspended or waits for its application"),
+            (before.group_state == sent.group_state, "the two hold different group states"),
+            (self.pipes.contains(&pipe(sent.sender.clone(), sent.receiver.clone())), "no packet opened in the pipe"),
+        ];
+        if let Some((_, reason)) = of_the_devices.into_iter().find(|(is_shown, _)| !is_shown) {
+            return Some(reason);
         }
         let none = Transfers::default();
         let transfers = self.transfers.get(&device).unwrap_or(&none);
@@ -276,19 +300,25 @@ impl Owed {
         };
         let holds_the_line =
             sent.is_host_among_them || transfers.taken.iter().any(|((sender, _), taken)| of_the_sender(sender, taken));
-        if transfers.is_changed || !holds_the_line {
-            return false;
-        }
-        if sent.packet.packet_number == SETUP_PACKET_NUMBER {
-            return transfers.taken.len().saturating_add(transfers.opened) < before.places;
-        }
         let number = u64::from(sent.packet.packet_number);
         let key = (sent.sender.0.clone(), sent.packet.transfer_number);
-        transfers.taken.get(&key).is_some_and(|taken| {
+        let is_setup = sent.packet.packet_number == SETUP_PACKET_NUMBER;
+        let has_a_place = transfers.taken.len().saturating_add(transfers.opened) < before.places;
+        let is_within = |taken: &Taken| {
             taken.sender_boot_count == sent.sender.1
                 && number <= taken.limit
                 && number.saturating_add(before.window) > taken.highest
-        })
+        };
+        let of_the_transfer = [
+            (!transfers.is_changed, "the application of the receiver changed what it takes"),
+            (holds_the_line, "the receiver may lack the line of the sender"),
+            (!is_setup || has_a_place, "the receiver may have no place"),
+            (
+                is_setup || transfers.taken.get(&key).is_some_and(is_within),
+                "no setup packet taken before, or a number outside the limits",
+            ),
+        ];
+        of_the_transfer.into_iter().find(|(is_shown, _)| !is_shown).map(|(_, reason)| reason)
     }
 
     /// What an entry of the history changes in the transfers of a device.
@@ -397,6 +427,17 @@ impl Owed {
             self.sent.insert(*id, sent);
         }
     }
+}
+
+/// What `participant` did with a message, from the entries `after` that of its delivery: all until it is given
+/// the next one, called or without power.
+#[must_use]
+pub fn what_followed(after: &[Entry], participant: Participant) -> Vec<&Entry> {
+    let of_the_delivery = |later: &&Entry| {
+        later.participant != participant
+            || !matches!(later.happening, Happening::Delivered { .. } | Happening::Call(_) | Happening::PowerLost)
+    };
+    after.iter().take_while(of_the_delivery).filter(|later| later.participant == participant).collect()
 }
 
 /// Whether a happening is the event of the packet `sent`.
@@ -526,13 +567,8 @@ mod tests {
 
         /// `sender` sends the packet `packet_number` as message `id`.
         fn sends(&mut self, id: u64, (sender, receiver): (usize, usize), packet_number: u32) {
-            let packet = TransferPacket {
-                sender,
-                receiver: reference(receiver),
-                transfer_number: TRANSFER,
-                packet_number,
-                is_changed: false,
-            };
+            let packet =
+                TransferPacket { sender, receiver: reference(receiver), transfer_number: TRANSFER, packet_number };
             self.world.transfer_packets.insert(id, packet);
             self.world.seen.push(Envelope {
                 id,
@@ -588,6 +624,7 @@ mod tests {
             assert!(run.keeps(&[]), "{name}");
             assert!(run.keeps(&[delivered(HOST, 1)]), "{name}");
             assert_eq!(run.owed.count(), 0, "{name}");
+            assert_eq!(run.owed.not_owed().values().sum::<usize>(), 1, "{name}");
         }
     }
 
@@ -598,9 +635,7 @@ mod tests {
         assert!(run.keeps(&[delivered(HOST, 1)]));
         let mut run = Run::with_a_certificate();
         run.sends(1, (MEMBER, HOST), 0);
-        if let Some(packet) = run.world.transfer_packets.get_mut(&1) {
-            packet.is_changed = true;
-        }
+        run.world.changed.insert(1);
         assert!(run.keeps(&[delivered(HOST, 1)]));
         let mut run = Run::with_a_certificate();
         run.sends(1, (MEMBER, HOST), 0);

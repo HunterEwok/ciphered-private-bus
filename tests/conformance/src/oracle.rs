@@ -25,8 +25,9 @@ use cpb_sys::{
     cpb_transfer_direction,
 };
 
+use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
-use crate::owed::{NotTaken, Owed, PeerShown, Shown};
+use crate::owed::{Finding, Owed, PeerShown, Shown};
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
@@ -208,6 +209,9 @@ pub struct Oracle {
     announced: BTreeMap<(Vec<u8>, u32), Vec<u8>>,
     /// The packets that devices have to take.
     owed: Owed,
+    /// What devices do with a packet they took before, with the certificate of a device that is not their host
+    /// and with an announcement of a copy of themselves.
+    deliveries: Deliveries,
 }
 
 impl Oracle {
@@ -223,20 +227,21 @@ impl Oracle {
             sealed: BTreeMap::new(),
             announced: BTreeMap::new(),
             owed: Owed::default(),
+            deliveries: Deliveries::default(),
         }
     }
 
-    /// The result of a packet that a device had to take and did not.
-    fn a_packet_was_owed(&self, world: &World, not_taken: &NotTaken) -> Result<(), String> {
+    /// The result of a message that a device dealt with otherwise than the text says.
+    fn dealt_otherwise(&self, world: &World, finding: &Finding) -> Result<(), String> {
         let claim = Claim {
             test: &self.test,
             requirements: &[],
-            section: "format 9.5, 9.13, C.3",
-            expected: not_taken.expected,
+            section: finding.section,
+            expected: finding.expected,
             strength: Strength::Required,
         };
-        record(world, claim, &not_taken.observed, false).map_err(|failure| failure.0)?;
-        Err(format!("{}: a packet that a device has to take was not taken: {}", self.test, not_taken.observed))
+        record(world, claim, &finding.observed, false).map_err(|failure| failure.0)?;
+        Err(format!("{}: {}, {}: {}", self.test, finding.section, finding.expected, finding.observed))
     }
 
     fn view(&mut self, device: usize) -> &mut View {
@@ -1117,6 +1122,10 @@ impl Observer for Oracle {
         self.owed.count()
     }
 
+    fn packets_not_owed(&self) -> BTreeMap<&'static str, usize> {
+        self.owed.not_owed().clone()
+    }
+
     fn after_step(&mut self, world: &mut World) -> Result<(), String> {
         let position = self.position;
         // What happened comes first: a wipe ends the snapshots of a device, restored records make it
@@ -1125,9 +1134,11 @@ impl Observer for Oracle {
         broken.extend(self.snapshots(world)?);
         let entries = world.history.get(position..).unwrap_or_default();
         let honest: BTreeSet<usize> = (0..world.devices.len()).filter(|device| self.honest(*device)).collect();
-        let not_taken = self.owed.after_step(world, entries, |device| honest.contains(&device));
+        let is_honest = |device: usize| honest.contains(&device);
+        let not_taken = self.owed.after_step(world, entries, is_honest);
+        let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_honest).or(not_taken);
         let Some(first) = broken.into_iter().next() else {
-            return not_taken.map_or(Ok(()), |not_taken| self.a_packet_was_owed(world, &not_taken));
+            return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };
         let section = format!("models/bus/bus.pyv, safety [{}]", first.property);
         let claim = Claim {

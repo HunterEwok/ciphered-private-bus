@@ -615,7 +615,8 @@ impl Core<'_> {
             return refused(Rule::Epoch, here!());
         }
         let later = (state.group().epoch, state.group_state_number) > (held.state_epoch, held.group_state_number);
-        if later {
+        // A device that no group state it held named was not removed by a group state without its line.
+        if later && !self.is_bootstrapped() {
             let own = self.device_public_key().ok_or_else(|| internal(here!()))?;
             let names_own_key =
                 |line: Result<crate::codec::GroupStateLine<'_>, _>| line.is_ok_and(|line| line.member_key == own);

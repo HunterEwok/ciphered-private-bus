@@ -22,8 +22,8 @@ const ANY_PORT: &str = "127.0.0.1:0";
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The shortest line that is taken for a bootstrapping code.
 const SHORTEST_CODE: usize = 200;
-/// The directory of the next owner key.
-const NEXT_OWNER: &str = "next-owner";
+/// The directory of the recovery key.
+const RECOVERY: &str = "recovery";
 
 /// Where the program printed a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,14 +59,14 @@ impl Place {
         Program { child, input, lines, seen: Vec::new() }
     }
 
-    /// Makes a group whose host is the device in `host`. The next owner key is not there from then on, as
+    /// Makes a group whose host is the device in `host`. The recovery key is not there from then on, as
     /// if the group owner had put it into a safe.
     fn make_group(&self) {
         assert!(self.start(&INIT_HOST).end().status.success());
-        let next_owner = self.0.join(NEXT_OWNER);
-        assert!(next_owner.join("next-owner.private-key").exists());
-        assert!(!self.0.join("owner").join("next-owner.private-key").exists());
-        std::fs::remove_dir_all(next_owner).unwrap();
+        let recovery = self.0.join(RECOVERY);
+        assert!(recovery.join("recovery.private-key").exists());
+        assert!(!self.0.join("owner").join("recovery.private-key").exists());
+        std::fs::remove_dir_all(recovery).unwrap();
     }
 
     fn log(&self, device: &str) -> String {
@@ -75,7 +75,7 @@ impl Place {
 }
 
 const INIT_HOST: [&str; 9] =
-    ["init-host", "--data", "host", "--owner", "owner", "--next-owner", NEXT_OWNER, "--name", "Server"];
+    ["init-host", "--data", "host", "--owner", "owner", "--recovery", RECOVERY, "--name", "Server"];
 const ISSUE_CODE: [&str; 7] = ["issue-code", "--data", "host", "--owner", "owner", "--listen", ANY_PORT];
 
 fn send_lines(from: impl Read + Send + 'static, stream: Stream, to: Sender<(Stream, String)>) {
@@ -229,6 +229,12 @@ fn two_devices_exchange_messages_and_go_on_after_either_is_killed() {
     phone.hear("model \"TCP example\"");
     phone.hear("kind of device computer");
     phone.hear("operating system \"");
+    host.type_line("members");
+    host.hear("The group \"Example group\" has 2 devices:");
+    host.hear(", the host");
+    host.hear("\"Phone\", key ");
+    phone.type_line("members");
+    phone.hear_error("Only the host of the group knows all its devices.");
     phone.type_line("request Good evening");
     host.hear("Note 1 of \"Phone\": \"Good evening\"");
     phone.hear("\"Server\": the note is shown; it is number 1 there");

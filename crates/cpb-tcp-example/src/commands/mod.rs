@@ -25,14 +25,14 @@ pub(crate) fn run_command(command: Command, mut errors: Errors) -> bool {
             let printed = crate::screen::say(crate::arguments::HELP.trim_end());
             printed.map_err(|failure| errors.show(&failure)).is_ok()
         }
-        Command::InitHost { data, owner, next_owner, name, group } => {
-            let owner = OwnerPaths { owner: &owner, next_owner: Some(&next_owner) };
+        Command::InitHost { data, owner, recovery, name, group } => {
+            let owner = OwnerPaths { owner: &owner, recovery: Some(&recovery) };
             opened(&data, Some(owner), true, OwnProtocols::None)
                 .run(errors, |device| init_host::init_host(device, &name, &group))
         }
         Command::IssueCode { data, owner, listen } => {
             let addresses = Addresses { listen: Some(listen), peers: Vec::new() };
-            let owner = OwnerPaths { owner: &owner, next_owner: None };
+            let owner = OwnerPaths { owner: &owner, recovery: None };
             opened(&data, Some(owner), false, OwnProtocols::None)
                 .run(errors, |device| issue_code::issue_code(device, addresses))
         }
@@ -41,7 +41,7 @@ pub(crate) fn run_command(command: Command, mut errors: Errors) -> bool {
             opened(&data, None, true, OwnProtocols::None).run(errors, |device| join::join(device, &name, addresses))
         }
         Command::Run { data, owner, listen, peers } => {
-            let owner = owner.as_deref().map(|owner| OwnerPaths { owner, next_owner: None });
+            let owner = owner.as_deref().map(|owner| OwnerPaths { owner, recovery: None });
             opened(&data, owner, false, OwnProtocols::Served)
                 .run(errors, |device| run::run(device, Addresses { listen, peers }))
         }

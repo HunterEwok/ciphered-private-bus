@@ -14,7 +14,7 @@ use cpb::device::names::Role;
 use cpb::status::Status;
 
 use crate::device::{Device, MOST_DEVICES, News};
-use crate::failure::{Cause, Failure};
+use crate::failure::Failure;
 use crate::files::SecretBytes;
 use crate::screen::{hexadecimal, quoted, say};
 use crate::session::{Addresses, CLOSED_ON_HOST, Heard};
@@ -58,21 +58,13 @@ pub(super) fn issue_code(device: &mut Device, addresses: Addresses) -> Result<()
 
 /// Refuses to begin if the group takes no more devices: the group owner is not to look at a device that
 /// cannot be added.
-fn check_room(device: &mut Device) -> Result<(), Failure> {
-    /// The line of the group owner's first device, which every group state has.
-    const FIRST_LINE: u16 = 0;
-    const ONE_LINE: u16 = 1;
-    let phrase = format!("The group has {MOST_DEVICES} devices already, which is the most this program takes.");
-    // A draft takes a permission only for a line that it has. Nobody approves this draft, and the next
-    // one takes its place.
-    let last_line = u16::try_from(MOST_DEVICES).ok().and_then(|most| most.checked_sub(ONE_LINE)).unwrap_or(FIRST_LINE);
-    device.call("The state of the group could not be read.", |core, _| core.draft_begin())?;
-    let last = device.call(&phrase, |core, _| core.draft_set_permissions(FIRST_LINE, last_line, ONE_LINE, false));
-    match last {
-        Err(Failure { cause: Cause::LogicalDevice { status: Status::InvalidArgument, .. }, .. }) => Ok(()),
-        Err(failure) => Err(failure),
-        Ok(()) => Err(Failure::program(phrase, format!("the group state has the line {last_line}"))),
+fn check_room(device: &Device) -> Result<(), Failure> {
+    let lines = device.group_state()?.line_count;
+    if u32::from(lines) < MOST_DEVICES {
+        return Ok(());
     }
+    let phrase = format!("The group has {MOST_DEVICES} devices already, which is the most this program takes.");
+    Err(Failure::program(phrase, format!("the group state has {lines} lines")))
 }
 
 /// Asks about a device that came before this program was stopped and still waits for the decision, or
@@ -155,7 +147,8 @@ fn let_in(device: &mut Device, code_number: &[u8]) -> Result<(), Failure> {
 /// Puts the new device into the next group state, which the group owner approves with the answer of
 /// the person. Every device may send to every other. Gives the key of the new device.
 fn add(device: &mut Device, code_number: &[u8]) -> Result<KeyReference, Failure> {
-    let added = device.call("The new device could not be added.", |core, now| {
+    const PHRASE: &str = "The new device could not be added.";
+    let added = device.call(PHRASE, |core, _| {
         let request = core.admission_request(0)?;
         // The device that the person looked at, and no other.
         if request.code_number != code_number {
@@ -170,9 +163,9 @@ fn add(device: &mut Device, code_number: &[u8]) -> Result<KeyReference, Failure>
         }
         let lines = line.checked_add(1).ok_or(Status::Capacity)?;
         core.draft_set_permissions(line, 0, lines, true)?;
-        core.approve_draft(now)?;
         Ok(added)
     })?;
+    device.approve_draft(PHRASE)?;
     // The approval is stored, and the group state goes to every device that is in a session.
     device.work_and_hear()?;
     Ok(added)

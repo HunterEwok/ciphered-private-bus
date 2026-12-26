@@ -28,6 +28,7 @@ request TEXT    ask it to show a note; it answers with the number of notes it ha
 send TEXT       send it a text without an answer
 receipt         ask whether the last text arrived
 peers           list the devices that are connected
+members         list all devices of the group; only the host knows them
 use NUMBER      choose the device for the commands above, as numbered by peers
 quit            end the session";
 
@@ -127,6 +128,7 @@ impl Session {
             "help" => say(HELP)?,
             "quit" => return Ok(After::Quit),
             "peers" => self.list_peers(device)?,
+            "members" => list_members(device)?,
             "use" => self.choose(device, rest)?,
             "echo" => {
                 let to = self.receiver(device)?;
@@ -273,6 +275,17 @@ impl Session {
             }
         }
     }
+}
+
+/// Lists the devices of the group state that this device hosts.
+fn list_members(device: &Device) -> Result<(), Failure> {
+    let state = device.group_state()?;
+    say(format!("The group {} has {} devices:", quoted(state.group_name), state.line_count))?;
+    for line in device.group_lines()? {
+        let host = if line.is_host { ", the host" } else { "" };
+        say(format!("{}, key {}...{host}", quoted(line.display_name), short_reference(&line.device)))?;
+    }
+    Ok(())
 }
 
 fn needs_text(text: &str) -> Result<(), Failure> {

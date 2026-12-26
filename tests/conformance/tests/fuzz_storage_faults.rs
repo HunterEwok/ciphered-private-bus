@@ -3,8 +3,9 @@
 
 //! One store request goes wrong, wherever it comes: a group goes through one act (`cpb_conformance::course`),
 //! and the first write or deletion that a device asks for on the way fails, then in another run the second, and
-//! so on to the last; and at each of them the device loses its power, once before the request is carried out
-//! and once after, before the core learns of it (api.md 5.2). Each time the act comes about after it is done
+//! so on to the last; and at each of them the device loses its power: before the request is carried out,
+//! after, before the core learns of it, or before it while those that wait with it are carried out; or the request
+//! fails and the power is lost later, after one more request or when the device asks for none (api.md 5.2). Each time the act comes about after it is done
 //! again, and at rest every device holds the records of its state and takes its full load.
 //!
 //! `long_every_store_request_goes_wrong_once` takes every request of every act in one cipher suite. The fuzzer
@@ -24,7 +25,7 @@
 use std::collections::BTreeMap;
 
 use cpb_conformance::at_rest::rest;
-use cpb_conformance::course::{Act, Course};
+use cpb_conformance::course::{Act, Course, Scene};
 use cpb_conformance::full_load::check_full_load;
 use cpb_conformance::fuzz;
 use cpb_conformance::observe::supported_suites;
@@ -46,8 +47,16 @@ const MEMBERS_OF_A_LONG_LIFE: usize = 3;
 const INPUTS_OF_A_RUN: u64 = 25;
 /// How many inputs one cycle of the long life stands for.
 const INPUTS_OF_A_CYCLE: u64 = 100;
-/// The ways in which a store request goes wrong.
-const FAULTS: [StoreFault; 3] = [StoreFault::Fails, StoreFault::PowerLostBefore, StoreFault::PowerLostAfter];
+/// The ways in which a store request goes wrong. After one that failed the device goes on with those it does not
+/// need it for, so that its power may fail when some are done; `u64::MAX` is never reached before it asks for none.
+const FAULTS: [StoreFault; 6] = [
+    StoreFault::Fails,
+    StoreFault::PowerLostBefore,
+    StoreFault::PowerLostAfter,
+    StoreFault::PowerLostBeforeItAlone,
+    StoreFault::FailsAndPowerIsLost { after: 1 },
+    StoreFault::FailsAndPowerIsLost { after: u64::MAX },
+];
 
 /// What one act gave.
 #[derive(Clone, Copy, Debug)]
@@ -64,29 +73,28 @@ struct Played {
 fn play(
     test: &str,
     (suite, seed): (cpb_cipher_suite, u64),
-    act: Act,
+    scene: Scene,
     planned: Option<PlannedFault>,
 ) -> Result<Played, Failure> {
     let mut world = World::new(seed);
-    let mut course = Course::begin(&mut world, test, suite, MEMBERS, act)?;
-    course.prepare(&mut world, test, act)?;
+    let mut course = Course::begin(&mut world, test, suite, MEMBERS, scene)?;
     world.stores_answered = 0;
     world.planned_fault = planned;
-    let begun = course.perform(&mut world, test, act)?;
+    let begun = course.perform(&mut world, test, scene.act)?;
     let requests = world.stores_answered;
     world.end()?;
     Ok(Played { requests, met: world.met_fault, begun })
 }
 
-/// Plays `act` with the fault `planned`; gives what it found.
+/// Plays `scene` with the fault `planned`; gives what it found.
 fn found_with(
     test: &'static str,
     (suite, seed): (cpb_cipher_suite, u64),
-    act: Act,
+    scene: Scene,
     planned: PlannedFault,
 ) -> Result<Option<String>, Failure> {
-    let name = format!("suite 0x{:04X}, {act:?}, store request {}, {:?}", suite.0, planned.request, planned.fault);
-    let (is_well, observed) = match play(test, (suite, seed), act, Some(planned)) {
+    let name = format!("suite 0x{:04X}, {scene:?}, store request {}, {:?}", suite.0, planned.request, planned.fault);
+    let (is_well, observed) = match play(test, (suite, seed), scene, Some(planned)) {
         // A run without its fault would show nothing: up to the fault it is the run that counted the requests.
         Ok(Played { requests, met, begun }) => {
             (met.is_some(), format!("{name}: begun {begun} times, {requests} store requests, the fault met {met:?}"))
@@ -112,28 +120,28 @@ fn long_every_store_request_goes_wrong_once() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_storage_faults.rs::long_every_store_request_goes_wrong_once";
     let suite = life_cycle_suite();
     let mut failed = Vec::new();
-    for act in Act::STORING {
-        let requests = play(TEST, (suite, SEED), act, None)?.requests;
+    for scene in Scene::STORING {
+        let requests = play(TEST, (suite, SEED), scene, None)?.requests;
         for request in 0..requests {
             for fault in FAULTS {
-                failed.extend(found_with(TEST, (suite, SEED), act, PlannedFault { request, fault })?);
+                failed.extend(found_with(TEST, (suite, SEED), scene, PlannedFault { request, fault })?);
             }
         }
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// What the run with the seed `seed` is about: the acts one after another, each time around in the next suite of
+/// What the run with the seed `seed` is about: the scenes one after another, each time around in the next suite of
 /// `suites` and in the next way to go wrong.
-fn subject_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<(cpb_cipher_suite, Act, StoreFault)> {
+fn subject_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<(cpb_cipher_suite, Scene, StoreFault)> {
     let number = SEED ^ seed;
-    let acts = u64::try_from(Act::STORING.len()).unwrap_or(u64::MAX);
-    let suite = suites.get(fuzz::turn_of(0, number, acts, suites.len())).copied()?;
-    let act = Act::STORING.get(fuzz::turn_of(number, 0, acts, Act::STORING.len())).copied()?;
-    let in_every_suite = acts.saturating_mul(u64::try_from(suites.len()).unwrap_or(u64::MAX));
+    let scenes = u64::try_from(Scene::STORING.len()).unwrap_or(u64::MAX);
+    let suite = suites.get(fuzz::turn_of(0, number, scenes, suites.len())).copied()?;
+    let scene = Scene::STORING.get(fuzz::turn_of(number, 0, scenes, Scene::STORING.len())).copied()?;
+    let in_every_suite = scenes.saturating_mul(u64::try_from(suites.len()).unwrap_or(u64::MAX));
     let rounds = number.checked_div(in_every_suite).unwrap_or(0);
-    let fault = FAULTS.get(fuzz::turn_of(number.saturating_add(rounds), number, acts, FAULTS.len())).copied()?;
-    Some((suite, act, fault))
+    let fault = FAULTS.get(fuzz::turn_of(number.saturating_add(rounds), number, scenes, FAULTS.len())).copied()?;
+    Some((suite, scene, fault))
 }
 
 /// One store request, chosen by chance among those that the act takes, goes wrong.
@@ -148,18 +156,18 @@ fn fuzz_one_store_request_goes_wrong() -> Result<(), Failure> {
         Some(asked) => vec![asked],
         None => (0..runs).map(|run| run_seed ^ run).collect(),
     };
-    let mut requests_of: BTreeMap<(u32, Act), u64> = BTreeMap::new();
+    let mut requests_of: BTreeMap<(u32, Scene), u64> = BTreeMap::new();
     let mut failed = Vec::new();
     for (played, seed) in (1_u64..).zip(seeds) {
-        let (suite, act, fault) =
+        let (suite, scene, fault) =
             subject_of(seed, &suites).ok_or("the library supports no cipher suite (format 4.11)")?;
-        let requests = match requests_of.get(&(suite.0, act)) {
+        let requests = match requests_of.get(&(suite.0, scene)) {
             Some(requests) => *requests,
-            None => play(TEST, (suite, SEED), act, None)?.requests,
+            None => play(TEST, (suite, SEED), scene, None)?.requests,
         };
-        requests_of.insert((suite.0, act), requests);
+        requests_of.insert((suite.0, scene), requests);
         let request = Random::new(seed).below(requests.max(1));
-        let found = found_with(TEST, (suite, SEED), act, PlannedFault { request, fault })?;
+        let found = found_with(TEST, (suite, SEED), scene, PlannedFault { request, fault })?;
         failed.extend(found.map(|found| format!("{}={seed}: {found}", fuzz::SCHEDULE_SEED_VARIABLE)));
         fuzz::progress(TEST, played.saturating_mul(INPUTS_OF_A_RUN), runs.saturating_mul(INPUTS_OF_A_RUN));
     }
@@ -178,7 +186,7 @@ fn fuzz_one_group_lives_on() -> Result<(), Failure> {
     let suite = suites.get(turn).copied().ok_or("the library supports no cipher suite (format 4.11)")?;
     let cycles = fuzz::inputs().div_ceil(INPUTS_OF_A_CYCLE).max(1);
     let mut world = World::new(run_seed);
-    let mut course = Course::begin(&mut world, TEST, suite, MEMBERS_OF_A_LONG_LIFE, Act::Admission)?;
+    let mut course = Course::begin(&mut world, TEST, suite, MEMBERS_OF_A_LONG_LIFE, Scene::A_NEW_GROUP)?;
     for cycle in 1..=cycles {
         let lived = live_a_cycle(&mut world, TEST, &mut course);
         let claim = Claim {
@@ -220,20 +228,21 @@ fn live_a_cycle(world: &mut World, test: &str, course: &mut Course) -> Result<()
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{Act, FAULTS, SEED, subject_of};
+    use super::{FAULTS, SEED, Scene, subject_of};
     use cpb_conformance::SUITES;
 
     #[test]
-    fn the_runs_in_a_row_meet_every_act_in_every_suite_and_way() {
+    fn the_runs_in_a_row_meet_every_scene_in_every_suite_and_way() {
         let suites = SUITES.len();
-        let all = Act::STORING.len().saturating_mul(suites).saturating_mul(FAULTS.len());
+        let all = Scene::STORING.len().saturating_mul(suites).saturating_mul(FAULTS.len());
         let runs = u64::try_from(all).unwrap_or_default();
         let subjects = |runs: u64| -> BTreeSet<_> {
             let of = |run| subject_of(SEED ^ run, &SUITES);
-            (0..runs).filter_map(of).map(|(suite, act, fault)| (suite.0, act, fault)).collect()
+            (0..runs).filter_map(of).map(|(suite, scene, fault)| (suite.0, scene, fault)).collect()
         };
-        let acts: BTreeSet<_> = subjects(10).into_iter().map(|(_, act, _)| act).collect();
-        assert_eq!(acts.len(), Act::STORING.len());
+        let one_of_each = u64::try_from(Scene::STORING.len()).unwrap_or_default();
+        let scenes: BTreeSet<_> = subjects(one_of_each).into_iter().map(|(_, scene, _)| scene).collect();
+        assert_eq!(scenes.len(), Scene::STORING.len());
         assert_eq!(subjects(runs).len(), all);
         assert_eq!(subject_of(SEED, &[]), None);
     }

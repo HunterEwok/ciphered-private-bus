@@ -305,7 +305,8 @@ A run that ended well is not over: when its world is dropped, the network loses 
 everyone, every waiting store request is carried out and the time passes on, and then two things are
 checked of every device (`tests/conformance/src/at_rest.rs`, `full_load.rs`). Its nonvolatile memory holds
 the records of the state it is in, as `docs/spec/format.md`, Appendix C.1, and `docs/spec/api.md`, Appendix
-A.3, list them, and no other. And it still has the room its limits state: it is filled with transfers, the
+A.3, list them, and no other; a stopped device may also hold what it held when it stopped, but for what it had
+to delete before. And it still has the room its limits state: it is filled with transfers, the
 host with bootstrapping codes, both twice, and after new sessions of all the host and each ready group
 member hold the session of each other. No test asks for this ending and none can leave it out; a test that
 fails or whose library broke a rule of the interface has none, and of a test that builds many groups the
@@ -358,9 +359,11 @@ the order in which the core made them, those for different records in any order.
 bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
 many of its schedules a host started from both records. `fuzz_storage_faults.rs` lets one store request go
-wrong in each of its runs: a group goes through one act, such as an admission or a new host, and that write
-or deletion fails, or the device loses its power right before or right after it; the act has to come about
-once it is done again. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
+wrong in each of its runs: a group goes through one act, such as an admission or a new host, some of them also
+after an owner key update or another new host, and that write or deletion fails, or the device loses its power
+right before it, right after it, or before it while the requests that wait with it are carried out; or the
+request fails and the power is lost later, after the next request or once the device asks for none. The act has
+to come about once it is done again. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
 each way. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
 removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
 the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
@@ -375,7 +378,8 @@ least one of four that are several steps in a row: a device hears what a copy of
 again after a revocation was taken back, a former host passes on what a new one that nobody hears yet signed,
 and a transfer to the host overtakes the line packet of its sender. A life takes one of the four more often
 than any other step, after a move of the host to a device of the kind it needs; four lives in a row have the
-four. The last result line of a run, and each life that fails, says how often each situation came about. Every run of the schedules of `fuzz_schedules.rs`
+four. The last result line of a run, and each life that fails, says how often each situation came about, and a run of
+sixteen lives that all ended well fails if one of the four never came to its last step. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
 be what a participant made, and a refusal has to name its check and to change nothing. The messages of
@@ -396,7 +400,7 @@ each in every part:
 | `fuzz_bootstrapping_codes` | 20 inputs | 120 inputs |
 | `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
 | `fuzz_schedules_of_a_group`, `fuzz_lives_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
-| `fuzz_one_store_request_goes_wrong` | ten acts of 25 inputs | 1500 inputs |
+| `fuzz_one_store_request_goes_wrong` | fifteen acts of 25 inputs | 2250 inputs |
 
 These variables before the command change the run:
 

@@ -24,6 +24,14 @@ const HURRIED_ONE_IN: u64 = 8;
 /// packets of a transfer of `send_a_transfer`.
 const PACKETS_GIVEN_AGAIN: usize = 3;
 
+/// The last steps of the stories, as `Life::met` counts them.
+pub(super) const ADDRESSED_HEARD: &str = "announcements of a copy to another device heard";
+pub(super) const PLAIN_HEARD: &str = "announcements of a copy to all devices heard";
+pub(super) const PACKETS_AGAIN: &str = "packets given again after a revocation was taken back";
+pub(super) const PASSED_ON_UNHEARD: &str =
+    "group states passed on by the former host to a member that has not heard the new one";
+pub(super) const OVERTOOK: &str = "transfers to the host that overtook the packets before them";
+
 impl Life {
     /// The network brings what it holds, or at times only some of it.
     fn pass_time(&self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
@@ -64,11 +72,7 @@ impl Life {
         let Some(given) = one_of(random, &announced) else { return Ok(()) };
         world.observe()?;
         world.inject(Participant::Device(member.device), &given.from_address, given.bytes)?;
-        self.meet(if is_addressed {
-            "announcements of a copy to another device heard"
-        } else {
-            "announcements of a copy to all devices heard"
-        });
+        self.meet(if is_addressed { ADDRESSED_HEARD } else { PLAIN_HEARD });
         Ok(())
     }
 
@@ -98,7 +102,7 @@ impl Life {
                 world.inject(Participant::Device(device), &packet.from_address, packet.bytes)?;
             }
         }
-        self.meet("packets given again after a revocation was taken back");
+        self.meet(PACKETS_AGAIN);
         Ok(())
     }
 
@@ -140,8 +144,14 @@ impl Life {
     pub(super) fn new_host_not_heard(&mut self, world: &mut World, random: &mut Random) -> Result<(), Failure> {
         const CERTIFICATES: &str = "send_certificates";
         let Some(former) = self.certifying_host(world)? else { return Ok(()) };
+        // A captured device that missed the last epoch learns of it in its next session.
+        self.reach_all(world);
+        for holder in self.captured_members() {
+            self.captured.command(world, &holder, "start_session", [])?;
+        }
         self.pass_time(world, random)?;
         let Some(new_host) = one_of(random, &self.captured_in_the_epoch_of_the_owner(world)?) else {
+            self.meet("stories without a second captured device in the epoch");
             return Ok(());
         };
         move_host_to_captured_in_flight(world, &mut self.group, &new_host, FormerHost::Stays)?;
@@ -153,11 +163,14 @@ impl Life {
         self.cut(world);
         self.update_alone(world)?;
         self.pass_time(world, random)?;
+        if self.captured_in_the_epoch_of_the_owner(world)?.contains(&former) {
+            self.meet("former hosts in the epoch of a new one that was not heard");
+        }
         for (_, member) in self.captured_pairs(world, |holder| *holder == former)? {
             let is_named = self.group.members.iter().any(|named| named.reference == member.reference);
-            if is_named && !self.is_copied(&member) && !is_a_ready_member(world, member.device)? {
+            if is_named && !self.is_copied(&member) && self.lacks_the_state_of_its_epoch(world, member.device)? {
                 self.pass_on_state(world, &new_host, &former, &member)?;
-                self.meet("group states passed on by the former host to a member that has not heard the new one");
+                self.meet(PASSED_ON_UNHEARD);
             }
         }
         self.pass_time(world, random)?;
@@ -166,6 +179,17 @@ impl Life {
             self.reach_all(world);
         }
         Ok(())
+    }
+
+    /// Whether a group member took the owner key update of the epoch of the group owner alone: it holds a group
+    /// state of the epoch before and is not ready (format 6.5).
+    fn lacks_the_state_of_its_epoch(&self, world: &mut World, device: usize) -> Result<bool, Failure> {
+        if !lives(world, device) {
+            return Ok(false);
+        }
+        let state = super::state_of(world, device)?;
+        let is_of_the_epoch = state.epoch == manage::epoch_of_owner(world, &self.group)?;
+        Ok(state.role == cpb_role::CPB_ROLE_MEMBER && is_of_the_epoch && !state.ready)
     }
 
     /// The captured group members in the epoch of the group owner: a device made the host is given the next owner
@@ -207,7 +231,7 @@ impl Life {
             world.observe()?;
             self.rest(world)?;
             if !behind.is_empty() {
-                self.meet("transfers to the host that overtook the packets before them");
+                self.meet(OVERTOOK);
             }
         }
         for envelope in behind {

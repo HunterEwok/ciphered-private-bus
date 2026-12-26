@@ -208,6 +208,35 @@ pub enum StoreFault {
     /// The power of the device fails once it is carried out and before the core learns of it; the device starts
     /// again from its records.
     PowerLostAfter,
+    /// The power of the device fails once every other request that waits with it is carried out, and it is not:
+    /// the application may take them in any order. The device starts again from its records.
+    PowerLostBeforeItAlone,
+    /// It fails, and the power of the device fails once that many of the requests it makes after it are carried
+    /// out and confirmed, or once it makes none; the device starts again from its records.
+    FailsAndPowerIsLost {
+        /// How many requests it still makes.
+        after: u64,
+    },
+}
+
+impl StoreFault {
+    /// What the power leaves of a request that waits when it fails, of the one the fault meets and of another;
+    /// none if the power does not fail at the request.
+    const fn left_by_the_power(self) -> Option<(AfterPowerLoss, AfterPowerLoss)> {
+        match self {
+            Self::PowerLostBefore => Some((AfterPowerLoss::Old, AfterPowerLoss::Old)),
+            Self::PowerLostAfter => Some((AfterPowerLoss::New, AfterPowerLoss::Old)),
+            Self::PowerLostBeforeItAlone => Some((AfterPowerLoss::Old, AfterPowerLoss::New)),
+            Self::Fails | Self::FailsAndPowerIsLost { .. } => None,
+        }
+    }
+}
+
+/// The power of a device fails after more of its requests, because one failed before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PowerCutDue {
+    device: usize,
+    after: u64,
 }
 
 /// A fault of one store request of a run, and what it met.
@@ -430,6 +459,8 @@ pub struct World {
     pub planned_fault: Option<PlannedFault>,
     /// The request that the last planned fault met.
     pub met_fault: Option<MetFault>,
+    /// What a planned fault still brings.
+    power_cut_due: Option<PowerCutDue>,
     /// How many store requests the application answered; a test may set it back to 0.
     pub stores_answered: u64,
     /// How often a planned fault took the power of a device: what its core asked for before is gone.
@@ -497,6 +528,7 @@ impl World {
             random: Random::new(seed),
             planned_fault: None,
             met_fault: None,
+            power_cut_due: None,
             stores_answered: 0,
             power_cuts: 0,
             has_failed: Cell::new(false),
@@ -537,6 +569,7 @@ impl World {
         self.faults = Faults::default();
         self.store_policy = StorePolicy::default();
         self.planned_fault = None;
+        self.power_cut_due = None;
         self.isolated.clear();
         self.left_unconfirmed.clear();
         self.kept_at_deletion.clear();
@@ -870,7 +903,7 @@ impl World {
             let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
                 self.failures_without_quiet = 0;
-                return Ok(());
+                return self.cut_the_power_if_due(position, true);
             }
             if !self.answer_in_order(participant, &stores)? {
                 return Ok(());
@@ -1198,11 +1231,12 @@ impl World {
             }
         }
         let fault = self.fault_of(participant, store);
-        if let (Some(StoreFault::PowerLostBefore | StoreFault::PowerLostAfter), Participant::Device(position)) =
-            (fault, participant)
+        if let (Some((of_it, of_others)), Participant::Device(position)) =
+            (fault.and_then(StoreFault::left_by_the_power), participant)
         {
-            return self.cut_the_power(position, store, fault == Some(StoreFault::PowerLostAfter));
+            return self.cut_the_power(position, |pending| if pending == store.store_id { of_it } else { of_others });
         }
+        let has_failed = matches!(fault, Some(StoreFault::Fails | StoreFault::FailsAndPowerIsLost { .. }));
         let policy = self.store_policy;
         let is_kept = matches!(store.operation, Operation::Delete)
             && self
@@ -1212,9 +1246,8 @@ impl World {
         if is_kept {
             self.kept_deletions = self.kept_deletions.saturating_add(1);
         }
-        let written = !is_kept
-            && fault != Some(StoreFault::Fails)
-            && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
+        let written =
+            !is_kept && !has_failed && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
         if !written {
             self.failures_without_quiet = self.failures_without_quiet.saturating_add(1);
             if self.failures_without_quiet > MOST_FAILURES_WITHOUT_QUIET {
@@ -1240,6 +1273,9 @@ impl World {
         };
         self.log(participant, Happening::Stored { store_id: store.store_id, written });
         if self.called(participant, call).is_ok() {
+            if let (Participant::Device(position), None) = (participant, fault) {
+                self.cut_the_power_if_due(position, false)?;
+            }
             return Ok(());
         }
         let detail = format!(
@@ -1257,17 +1293,29 @@ impl World {
         let planned = self.planned_fault.take_if(|planned| planned.request == number)?;
         let is_deletion = matches!(store.operation, Operation::Delete);
         self.met_fault = Some(MetFault { device, name: store.name, is_deletion });
+        if let StoreFault::FailsAndPowerIsLost { after } = planned.fault {
+            self.power_cut_due = Some(PowerCutDue { device, after });
+        }
         Some(planned.fault)
     }
 
-    /// The power of a device fails at one of its store requests, carried out or not; every other one is lost. It
+    /// Counts a request that `position` made after one that failed, or that it makes none now, `is_quiet`, and
+    /// cuts its power if that is due.
+    fn cut_the_power_if_due(&mut self, position: usize, is_quiet: bool) -> Result<(), String> {
+        let Some(due) = self.power_cut_due.as_mut().filter(|due| due.device == position) else { return Ok(()) };
+        due.after = due.after.saturating_sub(1);
+        if due.after > 0 && !is_quiet {
+            return Ok(());
+        }
+        self.power_cut_due = None;
+        self.cut_the_power(position, |_| AfterPowerLoss::Old)
+    }
+
+    /// The power of a device fails; `left` says what is left of each store request that waits, by its number. It
     /// starts again from the records it holds: a host without a group state begins no session and is told the time,
     /// and a device whose records say that it stopped refuses one (api.md 3.1, 8.3).
-    fn cut_the_power(&mut self, position: usize, store: &StoreRequest, is_carried_out: bool) -> Result<(), String> {
-        self.lose_power_choosing(position, |pending| {
-            let is_the_one = pending.store_id == store.store_id;
-            if is_the_one && is_carried_out { AfterPowerLoss::New } else { AfterPowerLoss::Old }
-        })?;
+    fn cut_the_power(&mut self, position: usize, left: impl Fn(u32) -> AfterPowerLoss) -> Result<(), String> {
+        self.lose_power_choosing(position, |pending| left(pending.store_id))?;
         self.power_cuts = self.power_cuts.saturating_add(1);
         let mut call = self.prepare_device(position, Start::default())?;
         if call.is_ok() {
@@ -1286,9 +1334,9 @@ impl World {
             return Ok(());
         }
         Err(format!(
-            "device {position} did not start from the records it holds (api.md 3.1, 5.2) after its power failed at a \
-             store request for the record {:?}, carried out {is_carried_out}: {} returned {:?}",
-            store.name, call.function, call.status
+            "device {position} did not start from the records it holds (api.md 3.1, 5.2) after its power failed: {} \
+             returned {:?}; the store request that went wrong: {:?}",
+            call.function, call.status, self.met_fault
         ))
     }
 
@@ -2019,6 +2067,20 @@ mod tests {
         }
         assert_eq!(world.stores_answered, REQUESTS);
         assert_eq!(world.met_fault.map(|met| (met.device, met.name)), Some((position, NEVER_MADE.name)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_power_a_failed_request_costs_later_is_due_once_and_of_its_device_alone() -> Result<(), String> {
+        const AFTER: u64 = 2;
+        let (mut world, position) = world_with_a_device()?;
+        world.planned_fault =
+            Some(PlannedFault { request: 0, fault: StoreFault::FailsAndPowerIsLost { after: AFTER } });
+        assert!(world.fault_of(Participant::Device(position), &NEVER_MADE).is_some());
+        world.cut_the_power_if_due(position.saturating_add(1), true)?;
+        world.cut_the_power_if_due(position, false)?;
+        assert_eq!(world.power_cut_due.map(|due| (due.device, due.after)), Some((position, AFTER.saturating_sub(1))));
+        assert_eq!(world.power_cuts, 0);
         Ok(())
     }
 

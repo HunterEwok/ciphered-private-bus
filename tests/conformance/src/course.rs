@@ -55,21 +55,45 @@ pub enum Act {
     Closure,
 }
 
-impl Act {
-    /// Those in which a core asks to store something.
-    pub const STORING: [Self; 10] = [
-        Self::Founding,
-        Self::Admission,
-        Self::NextGroupState,
-        Self::Suspension,
-        Self::EndOfSuspension,
-        Self::NewSessions,
-        Self::Removal,
-        Self::OwnerKeyUpdate,
-        Self::NewHost,
-        Self::Closure,
+/// An act of a new group and the acts it went through before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Scene {
+    /// The acts before, each of which has to come about.
+    pub before: &'static [Act],
+    /// The act the scene is about.
+    pub act: Act,
+}
+
+impl Scene {
+    /// Those in whose act a core asks to store something: each such act in a group just made, and those that
+    /// leave records of an epoch or of a host behind also in a group that has some.
+    pub const STORING: [Self; 15] = [
+        Self::of(&[], Act::Founding),
+        Self::of(&[], Act::Admission),
+        Self::of(&[], Act::NextGroupState),
+        Self::of(&[], Act::Suspension),
+        Self::of(&[Act::Suspension], Act::EndOfSuspension),
+        Self::of(&[], Act::NewSessions),
+        Self::of(&[], Act::Removal),
+        Self::of(&[], Act::OwnerKeyUpdate),
+        Self::of(&[], Act::NewHost),
+        Self::of(&[], Act::Closure),
+        Self::of(&[Act::OwnerKeyUpdate], Act::OwnerKeyUpdate),
+        Self::of(&[Act::OwnerKeyUpdate], Act::NewHost),
+        Self::of(&[Act::NewHost], Act::NewHost),
+        Self::of(&[Act::NewHost], Act::Admission),
+        Self::of(&[Act::OwnerKeyUpdate, Act::NewHost], Act::Closure),
     ];
 
+    /// A group just made, with a new device to admit.
+    pub const A_NEW_GROUP: Self = Self::of(&[], Act::Admission);
+
+    const fn of(before: &'static [Act], act: Act) -> Self {
+        Self { before, act }
+    }
+}
+
+impl Act {
     /// One cycle of the life of a group, which ends with as many group members as it began with. Devices hear of
     /// each other in new sessions, so that a transfer between two of them follows those (format 7.5).
     pub const CYCLE: [Self; 12] = [
@@ -114,7 +138,7 @@ pub struct Course {
 
 impl Course {
     /// A group of `suite` with a host and `members` group members, or for `Act::Founding` a new device on
-    /// which it is to be created; ready for `act`.
+    /// which it is to be created; it went through what was before the act of `scene` and is prepared for it.
     ///
     /// # Errors
     ///
@@ -124,9 +148,9 @@ impl Course {
         test: &str,
         suite: cpb_cipher_suite,
         members: usize,
-        act: Act,
+        scene: Scene,
     ) -> Result<Self, Failure> {
-        let group = if act == Act::Founding {
+        let group = if scene.act == Act::Founding {
             let owner = world.add_owner("group owner", suite);
             let device = new_device(world, test, "host", suite)?;
             let host = member_of(world, device, HOST_NAME)?;
@@ -135,10 +159,11 @@ impl Course {
             group_with_members(world, test, suite, members)?
         };
         let mut course = Self { group, newcomers: Vec::new(), chosen: None, names: 0, devices_made: 0 };
-        if act == Act::EndOfSuspension {
-            course.prepare(world, test, Act::Suspension)?;
-            course.perform(world, test, Act::Suspension)?;
+        for act in scene.before {
+            course.prepare(world, test, *act)?;
+            course.perform(world, test, *act)?;
         }
+        course.prepare(world, test, scene.act)?;
         Ok(course)
     }
 

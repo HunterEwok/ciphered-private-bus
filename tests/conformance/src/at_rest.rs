@@ -64,6 +64,13 @@ const OF_THE_HOST: [cpb_record_kind; 8] = [
     cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
 ];
 
+/// Of `OF_THE_HOST`, what no group copy leaves with a device (format 11.5).
+const OF_THE_HOST_ALONE: [cpb_record_kind; 3] = [
+    cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+    cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
+    cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
+];
+
 /// Whether a device in some state holds a record of some kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
@@ -135,9 +142,13 @@ impl Past {
     /// Whether a record that the state of the device has no use for may still be there.
     fn is_excused(&self, name: RecordName) -> bool {
         let is_of_the_host = |kind: &cpb_record_kind| kind.0 == name.kind;
-        let was_the_host = self.asked_for.iter().any(|asked| asked.kind == cpb_record_kind::CPB_RECORD_HOSTED_GROUP.0);
-        let has_to_go = was_the_host && OF_THE_HOST.iter().any(is_of_the_host);
+        let has_to_go = self.was_the_host() && OF_THE_HOST.iter().any(is_of_the_host);
         self.not_deleted.contains(&name) || (self.left_by_a_startup.contains(&name) && !has_to_go)
+    }
+
+    /// Whether the device was the host at some time.
+    fn was_the_host(&self) -> bool {
+        self.asked_for.iter().any(|asked| asked.kind == cpb_record_kind::CPB_RECORD_HOSTED_GROUP.0)
     }
 
     /// Whether a record of `kind` may still be there although its deletion was due.
@@ -225,9 +236,8 @@ impl Past {
             {
                 self.copy = GroupCopy::Unclear;
             }
-            (cpb_event_kind::CPB_EVENT_HOST_LOST | cpb_event_kind::CPB_EVENT_STOPPED, _) => {
-                self.copy = GroupCopy::None;
-            }
+            // A device that stops keeps what it holds of a copy.
+            (cpb_event_kind::CPB_EVENT_HOST_LOST, _) => self.copy = GroupCopy::None,
             _ => {}
         }
     }
@@ -239,9 +249,11 @@ struct Standing {
     role: cpb_role,
     stop_reason: cpb_stop_reason,
     has_a_certificate: bool,
-    holds_its_key: bool,
+    /// Of the record of its device key.
+    device_key: Place,
     copy: GroupCopy,
     copy_not_saved: bool,
+    was_the_host: bool,
 }
 
 impl Standing {
@@ -266,11 +278,44 @@ impl Standing {
         }
     }
 
-    /// Whether what a stopped device held as host has to be gone: the device that the group owner removed
-    /// deletes it before it stops (format 11.6), and one that took the group closure was no host.
-    fn stopped_as_no_host(self) -> bool {
-        self.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
-            || self.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED
+    /// Whether what a stopped device held as host has to be gone: a former host deletes it, the one that the
+    /// group owner removed before it stops (format 11.6), and a device that took the group closure from another
+    /// was the host no more.
+    fn stopped_as_a_former_host(self) -> bool {
+        let is_no_host = self.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+            || self.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED;
+        self.was_the_host && is_no_host
+    }
+
+    /// Of a stopped device: the record of why it stopped is there, and what it had to delete before is not. Of
+    /// anything else it held when it stopped, the text asks no deletion.
+    fn place_when_stopped(self, kind: cpb_record_kind) -> (Place, &'static str) {
+        let is_due = |reason: cpb_stop_reason| if self.stop_reason == reason { Place::Due } else { Place::Open };
+        match kind {
+            cpb_record_kind::CPB_RECORD_DEVICE_KEY => (self.device_key, "goals, assumption 3"),
+            cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED => (Place::Due, "format 7.3, 15"),
+            cpb_record_kind::CPB_RECORD_REMOVED => {
+                (is_due(cpb_stop_reason::CPB_STOP_REMOVED), "format 7.6; api.md 7.4")
+            }
+            cpb_record_kind::CPB_RECORD_GROUP_CLOSURE => (is_due(cpb_stop_reason::CPB_STOP_GROUP_CLOSED), "format 6.6"),
+            cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE => {
+                (is_due(cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED), "format 7.3")
+            }
+            cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION | cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES
+                if self.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+                    || self.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED =>
+            {
+                // It was in a group, and so was bootstrapped, created the group or took a group copy.
+                (Place::Leftover, "format 8.6; api.md A.3")
+            }
+            _ if self.stopped_as_a_former_host()
+                && OF_THE_HOST.contains(&kind)
+                && (self.copy == GroupCopy::None || OF_THE_HOST_ALONE.contains(&kind)) =>
+            {
+                (Place::Leftover, "format 11.6")
+            }
+            _ => (Place::Open, "api.md A.3"),
+        }
     }
 
     /// Of a record that a host holds, `hosting` for the host itself.
@@ -280,7 +325,6 @@ impl Standing {
             cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE => Place::Open,
             cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE => before,
             cpb_role::CPB_ROLE_MEMBER | cpb_role::CPB_ROLE_NEW_DEVICE => of_the_copy,
-            cpb_role::CPB_ROLE_STOPPED if !self.stopped_as_no_host() => Place::Open,
             _ => Place::Leftover,
         }
     }
@@ -294,46 +338,39 @@ impl Standing {
         const MEMBER: cpb_role = cpb_role::CPB_ROLE_MEMBER;
         const HOST: cpb_role = cpb_role::CPB_ROLE_HOST;
         const CLOSED: cpb_role = cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE;
-        const STOPPED: cpb_role = cpb_role::CPB_ROLE_STOPPED;
+        if self.role == cpb_role::CPB_ROLE_STOPPED {
+            return self.place_when_stopped(kind);
+        }
         let one_if = |is_due: bool| if is_due { Place::Due } else { Place::Leftover };
         let in_a_group = if self.role == OUTSIDE { Place::Leftover } else { Place::Open };
         let copied = self.of_the_copy();
         let maybe_copied = if copied == Place::Due { Place::Open } else { copied };
         match kind {
-            cpb_record_kind::CPB_RECORD_DEVICE_KEY => {
-                (if self.holds_its_key { Place::Due } else { Place::Open }, "goals, assumption 3")
-            }
+            cpb_record_kind::CPB_RECORD_DEVICE_KEY => (self.device_key, "goals, assumption 3"),
             cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED => (Place::Due, "format 7.3, 15"),
             cpb_record_kind::CPB_RECORD_GROUP => {
-                (self.in_roles(&[BEFORE, BOOTSTRAPPED, MEMBER, HOST, CLOSED], &[STOPPED]), "format 11.2, 13.3")
+                (self.in_roles(&[BEFORE, BOOTSTRAPPED, MEMBER, HOST, CLOSED], &[]), "format 11.2, 13.3")
             }
             cpb_record_kind::CPB_RECORD_GROUP_STATE => {
                 // What the host holds of it is in its full group state (format 6.4).
-                (self.in_roles(&[MEMBER], &[BOOTSTRAPPED, HOST, CLOSED, STOPPED]), "format 6.1, 11.6")
+                (self.in_roles(&[MEMBER], &[BOOTSTRAPPED, HOST, CLOSED]), "format 6.1, 11.6")
             }
-            cpb_record_kind::CPB_RECORD_OWN_LINE => {
-                (self.in_roles(&[MEMBER], &[HOST, CLOSED, STOPPED]), "format 7.5, 11.6")
-            }
+            cpb_record_kind::CPB_RECORD_OWN_LINE => (self.in_roles(&[MEMBER], &[HOST, CLOSED]), "format 7.5, 11.6"),
             cpb_record_kind::CPB_RECORD_HOST_LINE => {
-                (self.in_roles(&[MEMBER], &[BOOTSTRAPPED, HOST, CLOSED, STOPPED]), "format 7.5, 11.6")
+                (self.in_roles(&[MEMBER], &[BOOTSTRAPPED, HOST, CLOSED]), "format 7.5, 11.6")
             }
             cpb_record_kind::CPB_RECORD_CERTIFICATE_NUMBER => {
                 let due: &[cpb_role] = if self.has_a_certificate { &[MEMBER] } else { &[] };
-                (self.in_roles(due, &[BEFORE, BOOTSTRAPPED, MEMBER, HOST, CLOSED, STOPPED]), "format 6.7")
+                (self.in_roles(due, &[BEFORE, BOOTSTRAPPED, MEMBER, HOST, CLOSED]), "format 6.7")
             }
             cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE => {
                 (if self.role == MEMBER { Place::Leftover } else { in_a_group }, "goals, goal 2; format C.1")
             }
-            cpb_record_kind::CPB_RECORD_REMOVED => {
-                (one_if(self.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED), "format 7.6; api.md 7.4")
-            }
+            cpb_record_kind::CPB_RECORD_REMOVED => (Place::Leftover, "format 7.6; api.md 7.4"),
             cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION | cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES => {
-                (self.in_roles(&[], &[OUTSIDE, STOPPED]), "format 8.6")
+                (self.in_roles(&[], &[OUTSIDE]), "format 8.6")
             }
-            cpb_record_kind::CPB_RECORD_GROUP_CLOSURE => {
-                let is_closed = self.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED || self.role == CLOSED;
-                (one_if(is_closed), "format 6.6")
-            }
+            cpb_record_kind::CPB_RECORD_GROUP_CLOSURE => (one_if(self.role == CLOSED), "format 6.6"),
             cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE => {
                 (self.of_a_host(Place::Due, copied, copied), "format 6.4, 11.5, 11.6")
             }
@@ -357,11 +394,6 @@ impl Standing {
                 let is_unsaved = self.copy_not_saved || self.copy == GroupCopy::Unclear;
                 let waits = if is_unsaved { Place::Open } else { Place::Leftover };
                 (self.of_a_host(waits, waits, waits), "format 11.3, 11.4")
-            }
-            cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE
-                if self.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED =>
-            {
-                (Place::Due, "format 7.3")
             }
             cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE | cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE => {
                 (in_a_group, "format 7.3")
@@ -422,9 +454,10 @@ impl Holding {
             role: state.role,
             stop_reason: state.stop_reason,
             has_a_certificate: state.host_number > 0,
-            holds_its_key,
+            device_key: if holds_its_key { Place::Due } else { Place::Open },
             copy: past.copy,
             copy_not_saved: past.has(Mark::CopyNotSaved),
+            was_the_host: past.was_the_host(),
         };
         Ok(Some(Self { state, standing, past, held, found: Vec::new() }))
     }
@@ -683,9 +716,10 @@ mod tests {
             role,
             stop_reason: cpb_stop_reason::CPB_STOP_NONE,
             has_a_certificate: true,
-            holds_its_key: true,
+            device_key: Place::Due,
             copy,
             copy_not_saved: false,
+            was_the_host: false,
         }
     }
 
@@ -764,6 +798,26 @@ mod tests {
         for (stop_reason, kind) in reasons {
             let stopped = Standing { stop_reason, ..standing(cpb_role::CPB_ROLE_STOPPED, GroupCopy::None) };
             assert_eq!(stopped.place_of(kind).0, Place::Due, "{kind:?}");
+        }
+    }
+
+    /// A stopped device may hold what it held, but not what a former host had to delete before.
+    #[test]
+    fn a_stopped_device_deletes_only_what_it_held_as_host() {
+        let place = |stop_reason, was_the_host, copy, kind| {
+            let stopped = standing(cpb_role::CPB_ROLE_STOPPED, copy);
+            Standing { stop_reason, was_the_host, ..stopped }.place_of(kind).0
+        };
+        for kind in super::OF_THE_HOST {
+            for reason in [cpb_stop_reason::CPB_STOP_REMOVED, cpb_stop_reason::CPB_STOP_GROUP_CLOSED] {
+                assert_eq!(place(reason, false, GroupCopy::Held, kind), Place::Open, "{kind:?}");
+                assert_eq!(place(reason, true, GroupCopy::None, kind), Place::Leftover, "{kind:?}");
+                let is_of_a_copy = !super::OF_THE_HOST_ALONE.contains(&kind);
+                let with_a_copy = if is_of_a_copy { Place::Open } else { Place::Leftover };
+                assert_eq!(place(reason, true, GroupCopy::Held, kind), with_a_copy, "{kind:?}");
+            }
+            let copied = cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED;
+            assert_eq!(place(copied, true, GroupCopy::None, kind), Place::Open, "{kind:?}");
         }
     }
 

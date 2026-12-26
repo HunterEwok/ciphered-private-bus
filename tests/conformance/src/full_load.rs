@@ -23,6 +23,7 @@ use cpb_sys::{
 
 use crate::at_rest::{said, state_if_any};
 use crate::group::{CODE_VALID_SECONDS, settle_network};
+use crate::observe::milliseconds;
 use crate::{Claim, Failure, Strength, check};
 
 /// The runs of one test that end with a full load: one for each cipher suite and a few more. A fuzzer ends
@@ -381,8 +382,10 @@ fn load_with_codes(world: &mut World, test: &str, host: usize) -> Result<usize, 
     let limits = world.devices.get(host).ok_or("no such device")?.config.limits;
     let limit = usize::try_from(limits.max_bootstrapping_codes).unwrap_or(usize::MAX);
     let places = limit.saturating_sub(codes_open(world, host)).min(MOST_CODES);
-    if places == 0 {
-        return Ok(places);
+    // At the last time a clock can tell every code is open until then, and so closes at once.
+    let has_time = world.now.checked_add(milliseconds(CODE_VALID_SECONDS)).is_some();
+    if places == 0 || !has_time {
+        return Ok(0);
     }
     let mut found = Vec::new();
     for round in 1..=ROUNDS {

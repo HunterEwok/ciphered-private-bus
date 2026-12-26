@@ -58,6 +58,8 @@ const CLOSED_ONE_IN: u64 = 4;
 /// A run of at least this many lives in which no device had to take a packet fails: it would show nothing about
 /// lost packets.
 const LIVES_THAT_OWE_A_PACKET: usize = 12;
+/// In as many lives that all ended well each story came to its last step at least once.
+const LIVES_THAT_END_THEIR_STORIES: usize = 16;
 
 /// How a life went: how often each situation came about, how many packets devices had to take, and which
 /// condition kept the others from being owed.
@@ -190,6 +192,32 @@ fn play(
     Ok((failed, account))
 }
 
+/// A story that never comes to its last step tries nothing: in a run of many lives, none of which ended before its
+/// time, each came to it. Gives what is missing.
+fn stories_without_an_end(
+    run_seed: u64,
+    lives: usize,
+    failed: &[String],
+    account: &Account,
+) -> Result<Option<String>, Failure> {
+    if lives < LIVES_THAT_END_THEIR_STORIES || !failed.is_empty() {
+        return Ok(None);
+    }
+    let has_no_end = |story: &Move| !story.last_situations().iter().any(|last| account.met.contains_key(last));
+    let endless: Vec<Move> = Move::STORIES.into_iter().filter(has_no_end).collect();
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: SECTION,
+        expected: "in a run of many lives each story comes to its last step at least once",
+        strength: Strength::Required,
+    };
+    let observed =
+        format!("{lives} lives of seed {run_seed}: stories without their last step: {endless:?}; {account:?}");
+    record(&World::new(run_seed), claim, &observed, endless.is_empty())?;
+    Ok((!endless.is_empty()).then_some(observed))
+}
+
 /// Random lives of a group whose attacker holds devices of it: whatever the order, the core devices do what the
 /// text says, and afterwards the group works or is closed.
 #[test]
@@ -227,6 +255,7 @@ fn fuzz_lives_of_a_group() -> Result<(), Failure> {
     if !is_owed {
         failed.push(observed);
     }
+    failed.extend(stories_without_an_end(run_seed, seeds.len(), &failed, &account)?);
     fail_if_any(TEST, run_seed, &failed)
 }
 

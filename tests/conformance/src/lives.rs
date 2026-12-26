@@ -153,6 +153,18 @@ impl Move {
     pub const STORIES: [Self; 4] =
         [Self::HeardOfACopy, Self::RevocationTakenBack, Self::NewHostNotHeard, Self::OvertakenPackets];
 
+    /// The situations (`Life::met`) with which a story comes to its last step; empty for a move that is none.
+    #[must_use]
+    pub const fn last_situations(self) -> &'static [&'static str] {
+        match self {
+            Self::HeardOfACopy => &[stories::ADDRESSED_HEARD, stories::PLAIN_HEARD],
+            Self::RevocationTakenBack => &[stories::PACKETS_AGAIN],
+            Self::NewHostNotHeard => &[stories::PASSED_ON_UNHEARD],
+            Self::OvertakenPackets => &[stories::OVERTOOK],
+            _ => &[],
+        }
+    }
+
     /// Whether the move needs a captured host (true) or a core one (false); none if it needs neither.
     #[must_use]
     pub fn needs_a_captured_host(self) -> Option<bool> {
@@ -326,12 +338,11 @@ impl Life {
         self.holders.iter().filter(is_member).cloned().collect()
     }
 
-    /// The captured host, once it has issued a certificate of its group state.
+    /// The captured host, once it holds a group state as host: it issued a certificate of it with it.
     fn certifying_host(&self, world: &mut World) -> Result<Option<CapturedDevice>, Failure> {
         let Some(host) = self.group.captured_host.clone() else { return Ok(None) };
         let state = self.captured.command(world, &host, "state", [])?;
-        let holds = |name: &str| state.get(name) == Some(&Value::Bool(true));
-        Ok((holds("host") && holds("certificate")).then_some(host))
+        Ok((state.get("host") == Some(&Value::Bool(true))).then_some(host))
     }
 
     /// The devices the group state names besides the host.
@@ -1184,6 +1195,7 @@ mod tests {
         }
         let expected = [
             "devices cut off",
+            "former hosts in the epoch of a new one that was not heard",
             "groups closed",
             "moves from a captured host to a captured one",
             "owner key updates given alone",
@@ -1192,6 +1204,7 @@ mod tests {
             "revocations taken back",
             "stories begun",
             "stories without a host of their kind",
+            "stories without a second captured device in the epoch",
         ];
         assert_eq!(met.into_iter().collect::<Vec<_>>(), expected);
         Ok(())

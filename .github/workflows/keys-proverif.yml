@@ -16,9 +16,14 @@ on:
 permissions:
   contents: read
 
+# The source of ProVerif 2.05 is taken from its own site and, when that site does not answer within
+# PROVERIF_FETCH_SECONDS, from the cache of the opam repository, which names an archive by its SHA-256.
+# Whichever address answers, the archive must have the SHA-256 written here.
 env:
   PROVERIF_URL: https://bblanche.gitlabpages.inria.fr/proverif/proverif2.05.tar.gz
+  PROVERIF_SECOND_URL: https://opam.ocaml.org/cache/sha256/48/4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
   PROVERIF_SHA256: 4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
+  PROVERIF_FETCH_SECONDS: "120"
   CHECKS_AT_ONCE: "4"
 
 jobs:
@@ -35,7 +40,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes ocaml-nox
           mkdir -p "$RUNNER_TEMP/proverif"
-          curl -fsSL -o "$RUNNER_TEMP/proverif2.05.tar.gz" "$PROVERIF_URL"
+          curl -fsSL --max-time "$PROVERIF_FETCH_SECONDS" -o "$RUNNER_TEMP/proverif2.05.tar.gz" "$PROVERIF_URL" ||
+            curl -fsSL --max-time "$PROVERIF_FETCH_SECONDS" -o "$RUNNER_TEMP/proverif2.05.tar.gz" "$PROVERIF_SECOND_URL"
           echo "$PROVERIF_SHA256  $RUNNER_TEMP/proverif2.05.tar.gz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/proverif2.05.tar.gz" -C "$RUNNER_TEMP/proverif"
           (cd "$RUNNER_TEMP/proverif/proverif2.05" && ./build -nointeract)

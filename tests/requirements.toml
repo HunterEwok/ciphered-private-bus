@@ -1158,19 +1158,19 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_
 id = "T-012"
 state = "Bootstrapped"
 input = "`session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device"]
 
 [[transition]]
 id = "T-013"
 state = "Group member without a group state certificate, Group member"
 input = "`session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-014"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_device_treats_both_announcements_of_a_copy_under_its_boot_count_alike", "tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
+tests = ["tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-015"
@@ -1194,13 +1194,13 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-018"
 state = "Host"
 input = "`session_announcement`, `announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
 
 [[transition]]
 id = "T-019"
 state = "Host"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_device_treats_both_announcements_of_a_copy_under_its_boot_count_alike", "tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
+tests = ["tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
 
 [[transition]]
 id = "T-020"

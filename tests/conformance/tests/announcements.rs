@@ -27,7 +27,7 @@ use cpb_conformance::observe::{
 use cpb_conformance::states::{
     DeviceState, Subject, discard_claim, discards, message_kind, reach, sends_back, snapshot, stays_stopped,
 };
-use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, life_cycle_suite, record};
+use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
@@ -907,60 +907,63 @@ fn an_announcement_of_a_copy_addressed_to_another_device_stops_it() -> Result<()
 
 /// A device and its copy each begin a session under one boot count, with a session key pair of its own. The
 /// device is given the session announcement of the copy, and in another run the one the copy addressed to
-/// another device: it does the same with both (format 7.2, 7.3).
+/// another device. Either is, with the announcement of its own session, valid evidence that its key is copied:
+/// the device stops, also after a restart (format 7.2, 7.3; goal 8).
 ///
+/// Requirement: T-012
+/// Requirement: T-013
 /// Requirement: T-014
+/// Requirement: T-018
 /// Requirement: T-019
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_device_treats_both_announcements_of_a_copy_under_its_boot_count_alike() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/announcements.rs::a_device_treats_both_announcements_of_a_copy_under_its_boot_count_alike";
+fn either_announcement_of_a_copy_under_its_boot_count_stops_a_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     let mut failed = Vec::new();
     for suite in suites {
         let lengths = suite_lengths(suite).ok_or("the library gives no lengths of a suite it supports")?;
-        for (state, row) in GIVEN_AN_ADDRESSED_ONE {
-            let mut world = World::new(SEED);
-            let (to_all, seen_to_all) =
-                under_one_boot_count(&mut world, TEST, (state, suite), &lengths, |copy| copy.to_all)?;
-            let mut world = World::new(SEED);
-            let (addressed, seen) =
-                under_one_boot_count(&mut world, TEST, (state, suite), &lengths, |copy| copy.addressed)?;
-            let observed = format!("the one to all: {seen_to_all}; the one addressed to another device: {seen}");
-            let expected = format!(
-                "in the state {} a device does the same with an addressed session announcement under its own key, \
-                 addressed to another device, with its own boot count and another session public key, as with a session \
-                 announcement of that session: it discards both, or stops at both with CPB_STOP_OWN_KEY_COPIED",
-                state.name()
-            );
-            let requirements = [row];
-            let claim = required(TEST, &requirements, "format 7.2, 7.3, C.3", &expected);
-            let held = addressed == to_all && addressed != Made::Another;
-            if record(&world, claim, &observed, held)? == Outcome::Failed {
-                failed.push(format!("{row} {suite:?} {}: {observed}", state.name()));
+        for (state, addressed_row) in GIVEN_AN_ADDRESSED_ONE {
+            for is_addressed in [false, true] {
+                let (row, kind) = if is_addressed {
+                    (addressed_row, "an addressed session announcement to another device")
+                } else {
+                    (announcement_row(state), "a session announcement")
+                };
+                let mut world = World::new(SEED);
+                let (device, made, seen) = under_one_boot_count(&mut world, TEST, (state, suite), &lengths, |copy| {
+                    if is_addressed { copy.addressed } else { copy.to_all }
+                })?;
+                let expected = format!(
+                    "in the state {} {kind}, signed with the device's own key, with its own boot count and another \
+                     session public key, is with its own announcement evidence that its key is copied: the device stops \
+                     with CPB_STOP_OWN_KEY_COPIED",
+                    state.name()
+                );
+                let requirements = [row];
+                let claim = required(TEST, &requirements, "format 7.2, 7.3; goals, goal 8", &expected);
+                if record(&world, claim, &seen, made == Made::Stopped)? == Outcome::Failed {
+                    failed.push(format!("{row} {suite:?} {}, {kind}: {seen}", state.name()));
+                } else {
+                    stays_stopped(&mut world, TEST, device, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED)?;
+                }
             }
-            let expected = format!(
-                "in the state {} the device discards it: its boot count is not above that of the device (does a device \
-                 stop that sees a session of its own key under its own boot count that it did not begin?)",
-                state.name()
-            );
-            let claim = Claim { expected: &expected, strength: Strength::Unsettled, ..claim };
-            let _ = record(&world, claim, &observed, addressed == Made::Nothing)?;
         }
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
 /// A device in `state` begins a session under the boot count its copy announced, and is given the message of
-/// the copy that `given` picks; gives what it made of the device, and what was observed.
+/// the copy that `given` picks; gives the device, what the message made of it, and what was observed.
 fn under_one_boot_count(
     world: &mut World,
     test: &str,
     (state, suite): (DeviceState, cpb_cipher_suite),
     lengths: &cpb_suite_lengths,
     given: impl Fn(OfACopy) -> Envelope,
-) -> Result<(Made, String), Failure> {
+) -> Result<(usize, Made, String), Failure> {
     let device = reach(world, test, state, suite)?.device;
     let copy = announcements_of_a_copy(world, test, device, lengths)?;
     let mark = world.mark();
@@ -987,5 +990,5 @@ fn under_one_boot_count(
         own.boot_count == copy.session.boot_count && own.session_key != copy.session.session_key,
     )?;
     let (made, _, observed) = given_its_own_key(world, test, device, given(copy), lengths)?;
-    Ok((made, observed))
+    Ok((device, made, observed))
 }

@@ -25,13 +25,16 @@ use super::session::SIGNING_KEY_RECOVERY;
 use super::transmit::Destination;
 use super::unit_behind::sent_by;
 use super::unit_bootstrap_support::kind_of;
-use super::unit_group_support::TEST_EPOCH;
+use super::unit_group_support::{Bytes, TEST_EPOCH};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, Sent, poll_message};
 use super::unit_state::{EARLIER, LATER};
 use super::unit_support::*;
-use crate::codec::{Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, MessageKind, OwnerKeyUpdate, Reader};
+use crate::codec::{
+    Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate,
+    Reader,
+};
 use crate::status::Status;
 
 /// The first epoch of the tests as the index of a record.
@@ -396,6 +399,71 @@ fn an_owner_key_update_not_sent_yet_goes_to_no_device_after_the_group_closure() 
     // fell behind, and sends none to all devices (format 6.6).
     let sent: Vec<Sent> = core::iter::from_fn(|| poll_message(&mut host.core)).collect();
     assert!(sent.iter().all(|sent| kind_of(&sent.bytes) != MessageKind::OwnerKeyUpdate), "{sent:?}");
+}
+
+/// The one message node `from` sends now, which is of `kind`.
+fn the_one_sent(nodes: &mut [Node<'_>], from: usize, kind: MessageKind) -> Vec<u8> {
+    let sent = poll_message(&mut nodes[from].core).unwrap();
+    assert_eq!(kind_of(&sent.bytes), kind);
+    assert!(poll_message(&mut nodes[from].core).is_none());
+    sent.bytes
+}
+
+#[test]
+fn a_host_whose_group_state_is_of_an_earlier_epoch_tells_a_removed_device_once_it_has_a_later_one() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    // The group owner removes a group member, which hears of nothing but the owner key update that follows.
+    let removed = nodes[FIRST].device();
+    let host = &mut nodes[HOST];
+    host.core.draft_begin().unwrap();
+    host.core.draft_remove_member(removed.as_bytes()).unwrap();
+    approve_drafted(host, &mut storages[HOST], &keys);
+    assert!(core::iter::from_fn(|| poll_message(&mut host.core)).count() > 0);
+    update(host, &keys, 0);
+    storages[HOST].store_all(host);
+    let sent: Vec<Sent> = core::iter::from_fn(|| poll_message(&mut host.core)).collect();
+    let update = sent.iter().find(|sent| kind_of(&sent.bytes) == MessageKind::OwnerKeyUpdate).unwrap();
+    give_to(&mut nodes, FIRST, HOST, &update.bytes).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    assert_eq!(nodes[FIRST].core.state().epoch, NEXT_EPOCH);
+
+    // The group state of the host is of the epoch before, and the device could not check it over the Group
+    // it holds: the host does not ask the device for its group state yet (format 7.4, 7.6).
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    assert_eq!(give_to(&mut nodes, HOST, FIRST, &announcement), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
+    assert!(poll_message(&mut nodes[HOST].core).is_none());
+    // Nor does it answer that group state, which the device shows to anyone who tells it that its key is in
+    // no group.
+    let (device, session) = (nodes[FIRST].device(), nodes[FIRST].core.session.unwrap().reference);
+    let notice = KeyNotInGroup {
+        minor_version: OWN_MINOR_VERSION,
+        device: device.as_bytes(),
+        session: session.as_bytes(),
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    notice.write(first_suite(), &mut bytes).unwrap();
+    give_to(&mut nodes, FIRST, SECOND, &bytes.0).unwrap();
+    let with_state = the_one_sent(&mut nodes, FIRST, MessageKind::AnnouncementWithState);
+    assert_eq!(give_to(&mut nodes, HOST, FIRST, &with_state), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
+    assert!(poll_message(&mut nodes[HOST].core).is_none());
+
+    // The group owner approves a group state in the epoch of the device: the host answers both, in the
+    // session it has, and the device learns that it is removed.
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    core::iter::from_fn(|| poll_message(&mut nodes[HOST].core)).for_each(drop);
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    the_one_sent(&mut nodes, HOST, MessageKind::KeyNotInGroup);
+    give_to(&mut nodes, HOST, FIRST, &with_state).unwrap();
+    let host_line = the_one_sent(&mut nodes, HOST, MessageKind::HostLine);
+    give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
+    let written = storages[FIRST].store_all(&mut nodes[FIRST]);
+    assert!(written.iter().any(|(kind, _, deleted)| *kind == RecordKind::Removed && !*deleted), "{written:?}");
 }
 
 /// The Groups of earlier epochs the host of the next test keeps: one, beside that of its own epoch.

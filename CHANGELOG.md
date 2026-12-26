@@ -255,6 +255,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host that had made an owner key update and held the group state of the epoch before answered
+  a device of the epoch reached, which that group state does not name, with a `HostLine` of the
+  epoch before. The device could not check it over its Group, and the host answered that device
+  no more in its session. The host now discards the session announcement and the
+  `AnnouncementWithState` of such a device with `CPB_CHECK_EPOCH` until the group owner has
+  approved a group state in that epoch, and answers them then.
 - The owner key updates of a group copy that a device refused, or that never came whole, stayed in
   its memory, and the next copy it took kept them beside its own: the device later asked to delete
   records of owner key updates that it had never written. A copy now begins with none.

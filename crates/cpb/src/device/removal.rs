@@ -118,7 +118,9 @@ impl Core<'_> {
         if self.hosted.is_none() {
             return Err(discard(Rule::LineNotHeld, here!()));
         }
-        if self.served_groups().group(announcement.epoch())?.is_none() {
+        if self.served_groups().group(announcement.epoch())?.is_none()
+            || !self.can_show_absence_in(announcement.epoch())
+        {
             return Err(discard(Rule::Epoch, here!()));
         }
         if self.is_before_session_taken(device, announcement.boot_count()) {
@@ -130,6 +132,14 @@ impl Core<'_> {
         self.mark_answered(device, Step::NotInGroup);
         self.step(SECTION_REMOVAL_NOTICE, here!());
         Ok(())
+    }
+
+    /// Whether the host can show a device whose session is of `epoch` that its group state does not name it:
+    /// that group state is of that epoch or a later one. A host that made an owner key update holds the group
+    /// state of the epoch before until the group owner approves the next one, and a device of the epoch
+    /// reached could not check that one over its Group (format 7.4).
+    fn can_show_absence_in(&self, epoch: u16) -> bool {
+        self.group.is_some_and(|held| epoch <= held.state_epoch)
     }
 
     /// Whether the host owes `device` an answer of `step`: not answered in this session as far as
@@ -235,7 +245,7 @@ impl Core<'_> {
         let served = self.served_groups();
         let group = served.group(state_epoch)?.filter(|group| *group == message.group_state.group());
         let session_epoch = message.announcement.epoch;
-        if group.is_none() || !self.can_bring_from(session_epoch) {
+        if group.is_none() || !self.can_bring_from(session_epoch) || !self.can_show_absence_in(session_epoch) {
             return Err(discard(Rule::Epoch, here!()));
         }
         if (state_epoch, message.group_state.group_state_number) > (held.state_epoch, held.group_state_number) {

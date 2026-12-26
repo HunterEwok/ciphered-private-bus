@@ -2,8 +2,9 @@
 <!-- SPDX-FileCopyrightText: 2026 HunterEwok -->
 # The keys and messages of the bus in ProVerif
 
-ProVerif 2.05 proves all 34 properties of this model for any number of devices, groups and sessions.
-Each of its 22 runs reaches the events of a property, and each of its 53 breakages gives an attack on
+ProVerif 2.05 proves all 37 properties of this model for any number of devices, groups and sessions.
+Each of its 40 runs reaches the events of a property or shows that an exception of a property is
+needed, and each of its 72 breakages gives an attack on
 the property it breaks; one property has no breakage (see [Limits of the checks](#limits-of-the-checks)).
 A property stated in several parts counts once for each of them.
 
@@ -20,12 +21,32 @@ says who can have made or read a message, not which of two messages is newer.
 
 | Part | Subject |
 | --- | --- |
-| `sessions.pv` | Session announcements, the keys of a pipe and the packets sent with them: origin, permission in the approved group state, secrecy of the payload, and what a compromised device, a compromised host and a stolen owner key do not expose, also after an owner key update has ended the session |
+| `sessions.pv` | Session announcements, the keys of a pipe and the packets sent with them: origin, permission in the approved group state, secrecy of the payload, and what a compromised device, a compromised host and the stolen keys of a group owner do not expose, also after an owner key update has ended the session |
 | `evidence.pv` | Evidence of a copied device key, and the announcement by which a device learns that another uses its key |
-| `owner.pv` | What the group owner and the host sign: group states and the host that their line index names, owner key updates, group closure, group state certificates and their host numbers, removal, and the change of the host from a group copy |
-| `bootstrap.pv` | Bootstrapping with a bootstrapping code of each of the three kinds, any number of times with one code: whose key gets an admission request, which group state and which host the new device takes, and that the host bootstraps no device whose key it keeps as copied |
+| `owner.pv` | What the group owner and the host sign: the confirmation of the owner key of each epoch, group states and the host that their line index names, owner key updates, group closure, group state certificates and their host numbers, removal, and the change of the host from a group copy, after one owner key update or two |
+| `bootstrap.pv` | Bootstrapping with a bootstrapping code of each of the three kinds, any number of times with one code: whose key gets an admission request, which group state, which owner key and which host the new device takes, and that the host bootstraps no device whose key it keeps as copied |
 | `short_code_spake2plus.pv` | Bootstrapping with a short bootstrapping code checked with SPAKE2+ [4]: the same questions, and that an attempt tests one guess |
 | `short_code_sespake.pv` | Bootstrapping with a short bootstrapping code checked with SESPAKE [5], as with SPAKE2+ |
+
+## The keys of the group owner
+
+Each epoch has two keys of the group owner ([goals](../../docs/spec/goals.md), goal 10). The model
+calls the key that began the epoch its confirming key: it is the next owner key of the epoch before,
+or, in the first epoch, a key made for this alone. A Group names the confirming key, the epoch number
+and the hash of the next owner key. The confirming key signs one confirmation, which names the cipher
+suite, the Group and the owner key of the epoch; the owner key approves the group states of the epoch.
+
+A device takes a confirmation from anyone, so no property depends on which message carries it. In one
+epoch it takes one owner key and checks every group state with it. What a stolen key gives the
+attacker:
+
+- The owner key of an epoch: the group states of that epoch, and nothing in another epoch.
+- The confirming key of an epoch: the devices still in the epoch before, which it can lead into a
+  branch of the group or for which it can close the group, and the devices in the epoch that do not yet
+  hold its owner key. A device that holds the owner key that the group owner confirmed is not harmed.
+
+A device that took an owner key confirmed by the attacker does not accept the group states of the group
+owner in that epoch.
 
 Three sentences of the goals are proved by a query that another property asks as well:
 `owner_key_approves_only_its_own_epoch` asks that of `group_state_is_approved_by_the_group_owner`,
@@ -59,7 +80,8 @@ for the whole bus rests on the following argument, which ProVerif does not check
 
 - **Property**: ProVerif must answer "true". The answer covers any number of sessions.
 - **Run**: ProVerif must find a trace in which the events of a property happen, so that no property
-  holds only because nothing happens.
+  holds only because nothing happens. The query of some runs is a property with one theft left out of
+  its exceptions: the trace is an attack with that theft, so the exception is needed.
 - **Breakage**: the model with one check removed or one key exposed. ProVerif must find an attack on
   the property, so that the property depends on that check.
 
@@ -85,9 +107,10 @@ to build its rules: an answer "true" still proves the same statement about the s
 About the parties, each with its place in the assumptions of the
 [goals](../../docs/spec/goals.md#attacker-and-assumptions):
 
-- Owner keys are secret except where an event of the model says that one is stolen (1).
-- The group owner does not make two owner key updates with one next owner key, nor approve two group
-  states with one number (1).
+- The keys of the group owner are secret except where an event of the model says that one is stolen (1).
+- The group owner does not make two owner key updates or confirm two owner keys with one next owner
+  key, nor confirm one owner key in two epochs, nor approve two group states with one number (1).
+- A device keeps the owner key it took in an epoch to the end of the epoch (4).
 - The host keeps its last host number in nonvolatile memory, so each group state certificate that it
   issues gets a host number of its own (5).
 - The algorithms of the cipher suite are ideal (2); see below.
@@ -111,9 +134,11 @@ Where the model gives the attacker more than the bus does:
 - A device sets up a pipe with any device of its group state, not only with those it is linked to by
   a permission or through the host.
 - The attacker obtains every signature that the other parts model, on content of its choice.
-- The group owner signs with an owner key, on content of the attacker's choice, the four kinds of
-  message that the format gives that key: group states, owner key updates, group closure and the proof
-  of the next owner key.
+- The group owner signs with an owner key any group state of its epoch that the attacker chooses. In the
+  parts other than `owner.pv`, the group owner also signs with a next owner key, on content of the
+  attacker's choice, owner key updates, group closure and the proof of the next owner key.
+- A device takes the owner key of an epoch and its confirmation from the network, also in
+  bootstrapping. In `sessions.pv` it may take another confirmed key with each group state.
 
 A finished exchange with the true short bootstrapping code leaves no secret on the host (format,
 Section 8.6). The new device's record of the short code is not captured, since it allows an offline
@@ -123,7 +148,7 @@ search of the code (format, Section 15).
 
 | Primitive | Model | Not captured |
 | --- | --- | --- |
-| Signature | Signature with appendix that reveals its content and public key [1] | A second valid signature on the same content, and other subtle behavior of real schemes [6] |
+| Signature | Signature with appendix that reveals its content and public key [1] | A second valid signature on the same content, a second key under which a signature is valid, and other subtle behavior of real schemes [6] |
 | KEM | Ideal KEM with explicit randomness | Implicit rejection and binding properties [7] |
 | AEAD | Ideal, with nonce and associated data | Nonce reuse, and limits on the use of one key |
 | Hash, HKDF, HMAC | Functions without an inverse and without collisions | Attacks on the functions themselves |
@@ -137,6 +162,10 @@ needed. Without that check ProVerif does not finish building its rules: each own
 state that a derivation goes through stays in the rule as a begin fact with the attacker facts of its
 variables, and the rules grow with the number of such group states. The property itself is proved,
 and the run `a_group_member_accepts_a_transfer` shows that a group member accepts a transfer.
+
+In bootstrapping, a new device takes the owner key of its host even when the attacker confirms another
+key with a stolen confirming key, because the group state from the host does not verify with that other
+key. This rests on the model of the signature: a signature is valid under one key only.
 
 ## Outside this model
 
@@ -161,10 +190,10 @@ and the run `a_group_member_accepts_a_transfer` shows that a group member accept
 
 ## Run the checks
 
-The times of the checks add up to about 580 seconds. The longest check takes about 40 seconds, and the
-largest needs about 380 MiB of memory. By default the script runs as many checks at once as the
+The times of the checks add up to about 1720 seconds. The longest check takes about 140 seconds, and
+the largest needs about 710 MiB of memory. By default the script runs as many checks at once as the
 processors and the free memory allow, leaving 10 processors and 8 GiB free; `CHECKS_AT_ONCE` sets the
-number. With 32 checks at once on 32 processors, all checks end within about 40 seconds.
+number. With 32 checks at once on 32 processors, all checks end within about 140 seconds.
 
 | Program | Version | Source |
 | --- | --- | --- |

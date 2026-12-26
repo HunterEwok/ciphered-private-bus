@@ -428,6 +428,12 @@ pub fn named_key(bytes: &[u8], hash: usize) -> Option<&[u8]> {
     bytes.get(MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH.checked_add(hash)?)
 }
 
+/// The key reference and the session reference a `KeyNotInGroup` names: all that follows its header (format 7.6).
+#[must_use]
+pub fn named_session(bytes: &[u8]) -> Option<&[u8]> {
+    bytes.get(MESSAGE_HEADER_LENGTH..)
+}
+
 /// What a device was given and what it is, to judge what it sent with a discard.
 #[derive(Clone, Copy, Debug)]
 pub struct Given<'a> {
@@ -443,7 +449,7 @@ pub struct Given<'a> {
     pub lines: &'a [&'a [u8]],
     /// The epoch and the number of the group state it holds: an owner key update alone moves neither.
     pub held: (u16, u32),
-    /// The keys it has answered with a `KeyNotInGroup` in this session.
+    /// The keys, each with a session of it, that it has answered with a `KeyNotInGroup` in this session.
     pub answered: &'a BTreeSet<Vec<u8>>,
     /// The checks its log records named.
     pub checks: &'a [cpb_check],
@@ -502,8 +508,8 @@ fn sends_back_the_later(answer: &Transmit, given: &Given<'_>) -> bool {
     to_the_device && is_later && older.device != given.own && !is_for_another(older, given.own)
 }
 
-/// A session announcement of a key outside the group is answered once in a session with a
-/// `KeyNotInGroup` that names the key. The host has nothing to check that announcement with, so a
+/// Each session of a key outside the group is answered once in a session of the host, its announcement with a
+/// `KeyNotInGroup` that names both. The host has nothing to check that announcement with, so a
 /// changed one is answered too (format 7.6, step 1).
 fn names_a_key_outside(answer: &[u8], given: &Given<'_>) -> bool {
     let Some(named) = named_key(answer, given.own.len()) else {
@@ -517,7 +523,7 @@ fn names_a_key_outside(answer: &[u8], given: &Given<'_>) -> bool {
     let addressed = message_kind(announcement) == Some(cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT);
     announced == Some(named)
         && !given.lines.contains(&named)
-        && !given.answered.contains(named)
+        && named_session(answer).is_some_and(|session| !given.answered.contains(session))
         && (!addressed || contains(announcement.get(device_start..).unwrap_or_default(), given.own))
 }
 
@@ -1011,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_names_a_key_outside_its_group_once() {
+    fn a_host_names_each_session_of_a_key_outside_its_group_once() {
         let known = genuine(&[]);
         let outside = with_line(1, &announced(STRANGER, 1, None));
         let named = |device: &[u8]| {
@@ -1022,8 +1028,12 @@ mod tests {
         assert!(!lawful(DeviceState::Host, &announced(OTHER, 1, None), &named(OTHER), &known));
         assert!(!lawful(DeviceState::HostAfterClosure, &outside, &named(STRANGER), &known));
         assert!(!lawful(DeviceState::Member, &outside, &named(STRANGER), &known));
-        let answered = BTreeSet::from([STRANGER.to_vec()]);
-        assert!(!lawful_after(DeviceState::Host, &outside, &named(STRANGER), &known, &answered, &[]));
+        let after = |session: &[u8]| {
+            let answered = BTreeSet::from([[STRANGER, session].concat()]);
+            lawful_after(DeviceState::Host, &outside, &named(STRANGER), &known, &answered, &[])
+        };
+        assert!(!after(b"session"));
+        assert!(after(b"another"));
     }
 
     #[test]

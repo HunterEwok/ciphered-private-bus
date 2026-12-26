@@ -360,7 +360,7 @@ fn a_former_host_ends_the_deletion_of_its_records_after_a_power_loss() -> Result
             settle_network(&mut world, TEST)?;
             let sent = sent_kinds(&world, former, mark);
             if !is_deleting && state_of(&mut world, former)?.role != cpb_role::CPB_ROLE_STOPPED {
-                tell_of_the_removal_again(&mut world, TEST, new_host.device, former)?;
+                tell_of_the_removal_again(&mut world, TEST, former)?;
             }
             let after = state_of(&mut world, former)?;
             let still_kept = records_of_a_host(&world, former);

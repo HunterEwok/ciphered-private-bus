@@ -8,49 +8,49 @@
 
 [bus]
 checks = "sh check_bus.sh"
-code_sha256 = "f63f84b04e27fe5d367bc7209d0c0d865575f7c68ce9781b58f70c8431c6ff5f"
+code_sha256 = "6bf27ba1bc8f8b85d05dcd1077854eb07c883c0152b017dcc591d855dc9d91d1"
 tools = [
   "mypyvy, commit cd80557",
   "Z3 5.5.0",
   "CVC4 1.8",
 ]
 proved = [
-  "10123 obligations, 47 steps",
-  "1104 checks",
+  "11368 obligations, 50 steps",
+  "1155 checks",
   "both solvers agree",
 ]
 
 [bus-ivy]
 checks = "python3 check_bus_ivy.py"
-code_sha256 = "09179ad23419acf43277f1cd546b112703900797ba2ae0a9ed84b793e4961523"
+code_sha256 = "61617312123285eae032245e12bf9aecbfcc51d693c2a6d0a43741543483eba7"
 tools = [
   "Ivy 1.8.26",
   "Z3 5.5.0",
 ]
 proved = [
-  "140 conditions, 57 steps, 18 assertions",
-  "8138 checks",
+  "164 conditions, 61 steps, 19 assertions",
+  "10187 checks",
 ]
 
 [keys]
 checks = "sh check_keys.sh"
-code_sha256 = "ac8b07daae64d0f2694c98e80756b9ee942f097dc79b16abf576f60d047b93d5"
+code_sha256 = "2a1b7b8511de364bbfa6640873ce761cc30c648c97aafe2e629d71897887e95d"
 tools = [
   "Tamarin prover 1.12.0",
   "Maude, program with the SHA-256 9dd4044e693944aae97ad72086bc70275fa34bf635f9b377a5b2100bf3ed8655",
 ]
 proved = [
-  "120 lemmas, 90 breakages, 10 variants that keep a lemma",
+  "132 lemmas, 96 breakages, 11 variants that keep a lemma",
 ]
 
 [keys-proverif]
 checks = "bash check_keys_proverif.sh"
-code_sha256 = "ddd370b04b61c45d7c8bbf05c7affea9ef9a3f266b78ccf9e6314a6de0cf3f6f"
+code_sha256 = "a2c41ca1669e9c02b0397daef0ffb3c2982e3f5977913e2b5753047c86a2aef0"
 tools = [
   "ProVerif 2.05",
 ]
 proved = [
-  "34 properties",
-  "22 runs",
-  "53 breakages",
+  "37 properties",
+  "40 runs",
+  "72 breakages",
 ]

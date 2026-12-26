@@ -101,8 +101,10 @@ wire_enum! {
         ShortCodeDeviceConfirmation = 0x1F,
         /// `group_copy` (format 11.5).
         GroupCopy = 0x20,
-        /// `next_owner_key_proof` (format 6.9).
-        NextOwnerKeyProof = 0x21,
+        /// `recovery_key_proof` (format 6.9).
+        RecoveryKeyProof = 0x21,
+        /// `owner_key_confirmation` (format 6.10).
+        OwnerKeyConfirmation = 0x22,
     }
 }
 

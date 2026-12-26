@@ -12,7 +12,7 @@ use cpb::codec::MAX_DISPLAY_NAME_LENGTH;
 pub(crate) const HELP: &str = "\
 cpb-tcp-example: devices of one group exchange messages over TCP
 
-  init-host --data DIRECTORY --owner DIRECTORY --next-owner DIRECTORY --name NAME [--group NAME]
+  init-host --data DIRECTORY --owner DIRECTORY --recovery DIRECTORY --name NAME [--group NAME]
       makes a group whose host is this device; if it was stopped in the middle, the same command goes on
   issue-code --data DIRECTORY --owner DIRECTORY --listen ADDRESS
       prints a code for one new device, waits for it and asks whether to add it
@@ -23,8 +23,9 @@ cpb-tcp-example: devices of one group exchange messages over TCP
       issue-code was stopped in the middle of adding a device
 
   DIRECTORY of --data        the state of this device; one for each device
-  DIRECTORY of --owner       the key of the group owner; keep it apart from the devices
-  DIRECTORY of --next-owner  the key that takes its place one day; keep it apart from both
+  DIRECTORY of --owner       the owner key and the group copy; keep it apart from the devices
+  DIRECTORY of --recovery    the recovery key, for an owner key that is lost or stolen; keep it apart
+                             from both
   ADDRESS                    a name or an IP address, a colon and a port: 192.0.2.1:47700
   --error-details            show the cause under every error; a debug build does so always
 
@@ -37,7 +38,7 @@ pub(crate) enum Command {
     /// Print the help.
     Help,
     /// Make a group on this device.
-    InitHost { data: PathBuf, owner: PathBuf, next_owner: PathBuf, name: String, group: String },
+    InitHost { data: PathBuf, owner: PathBuf, recovery: PathBuf, name: String, group: String },
     /// Add one device to the group.
     IssueCode { data: PathBuf, owner: PathBuf, listen: String },
     /// Join a group.
@@ -54,7 +55,7 @@ const DEFAULT_GROUP_NAME: &str = "Example group";
 struct Options {
     data: Option<String>,
     owner: Option<String>,
-    next_owner: Option<String>,
+    recovery: Option<String>,
     name: Option<String>,
     group: Option<String>,
     listen: Option<String>,
@@ -66,7 +67,7 @@ impl Options {
         let place = match option {
             "--data" => &mut self.data,
             "--owner" => &mut self.owner,
-            "--next-owner" => &mut self.next_owner,
+            "--recovery" => &mut self.recovery,
             "--name" => &mut self.name,
             "--group" => &mut self.group,
             "--listen" => &mut self.listen,
@@ -87,7 +88,7 @@ impl Options {
         let single = [
             ("--data", self.data),
             ("--owner", self.owner),
-            ("--next-owner", self.next_owner),
+            ("--recovery", self.recovery),
             ("--name", self.name),
             ("--group", self.group),
             ("--listen", self.listen),
@@ -160,7 +161,7 @@ fn read_command(command: Option<OsString>, words: Vec<(OsString, Option<OsString
         "init-host" => Command::InitHost {
             data: data()?,
             owner: needed(options.owner.take(), "--owner")?.into(),
-            next_owner: needed(options.next_owner.take(), "--next-owner")?.into(),
+            recovery: needed(options.recovery.take(), "--recovery")?.into(),
             name: display_name(needed(options.name.take(), "--name")?, "--name")?,
             group: display_name(options.group.take().unwrap_or_else(|| DEFAULT_GROUP_NAME.to_owned()), "--group")?,
         },

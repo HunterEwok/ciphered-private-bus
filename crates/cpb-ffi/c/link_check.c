@@ -43,6 +43,7 @@
 #define SUITE_0X0001_OWNER_SIGNATURE 64u
 #define SUITE_0X0001_HASH 32u
 #define SUITE_0X0001_SHORT_CODE_DIGITS 8u
+#define SUITE_0X0001_OWNER_KEY_SEED 32u
 
 /* The limits of the cores of this check: short parts, so that a record comes in parts. */
 #define CHECK_MESSAGE_PART 16u
@@ -177,6 +178,7 @@ static const generic_function every_function[] = {
     (generic_function)&cpb_status_text,
     (generic_function)&cpb_describe_log_record,
     (generic_function)&cpb_make_owner_key_pair,
+    (generic_function)&cpb_make_owner_key_pair_from_seed,
     (generic_function)&cpb_sign_with_owner_key,
     (generic_function)&cpb_core_memory_size,
     (generic_function)&cpb_core_init,
@@ -229,6 +231,8 @@ static const generic_function every_function[] = {
     (generic_function)&cpb_core_draft_begin,
     (generic_function)&cpb_core_draft_add_member,
     (generic_function)&cpb_core_draft_remove_member,
+    (generic_function)&cpb_core_get_group_state,
+    (generic_function)&cpb_core_get_group_state_line,
     (generic_function)&cpb_core_draft_find_member,
     (generic_function)&cpb_core_draft_set_permissions,
     (generic_function)&cpb_core_draft_set_session_lifetime,
@@ -281,12 +285,14 @@ static part_answers host_answers(void)
     count_answer(&answers, cpb_core_draft_begin(NULL));
     count_answer(&answers, cpb_core_draft_add_member(NULL, NULL, 0, NULL, 0, NULL));
     count_answer(&answers, cpb_core_draft_remove_member(NULL, NULL));
+    count_answer(&answers, cpb_core_get_group_state(NULL, CPB_GROUP_STATE_SOURCE_HOSTED, NULL));
+    count_answer(&answers, cpb_core_get_group_state_line(NULL, CPB_GROUP_STATE_SOURCE_HOSTED, 0, NULL));
     count_answer(&answers, cpb_core_draft_find_member(NULL, NULL, NULL));
     count_answer(&answers, cpb_core_draft_set_permissions(NULL, 0, 0, 0, false));
     count_answer(&answers, cpb_core_draft_set_session_lifetime(NULL, 0));
     count_answer(&answers, cpb_core_draft_set_group_name(NULL, NULL, 0));
     count_answer(&answers, cpb_core_draft_set_application_data_hash(NULL, NULL, 0));
-    count_answer(&answers, cpb_core_approve_draft(NULL, 0));
+    count_answer(&answers, cpb_core_approve_draft(NULL, 0, NULL, 0));
     count_answer(&answers, cpb_core_update_owner_key(NULL, 0, NULL, 0, NULL, 0));
     count_answer(&answers, cpb_core_sign_group_closure(NULL, NULL, 0));
     return answers;
@@ -299,6 +305,8 @@ static part_answers key_in_library_answers(void)
     count_answer(&answers, cpb_core_generate_device_key(NULL, CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256));
     count_answer(&answers, cpb_make_owner_key_pair(CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256, NULL, 0,
                                                    NULL, 0, NULL, NULL, 0, NULL));
+    count_answer(&answers, cpb_make_owner_key_pair_from_seed(CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256, NULL, 0,
+                                                             NULL, 0, NULL, NULL, 0, NULL));
     count_answer(&answers, cpb_sign_with_owner_key(CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256, NULL, 0,
                                                    NULL, 0, NULL, 0, NULL, 0, NULL));
     return answers;
@@ -546,7 +554,8 @@ static void check_life_with_external_key(void)
                lengths.device_signature == SUITE_0X0001_DEVICE_SIGNATURE &&
                lengths.owner_public_key == SUITE_0X0001_OWNER_PUBLIC_KEY &&
                lengths.owner_signature == SUITE_0X0001_OWNER_SIGNATURE && lengths.hash == SUITE_0X0001_HASH &&
-               lengths.short_code_digits == SUITE_0X0001_SHORT_CODE_DIGITS,
+               lengths.short_code_digits == SUITE_0X0001_SHORT_CODE_DIGITS &&
+               lengths.owner_key_seed == SUITE_0X0001_OWNER_KEY_SEED,
            "suite 0x0001 has every length of format 4.3");
     expect(cpb_core_memory_size(&config, &size) == CPB_STATUS_OK && size > 0u,
            "cpb_core_memory_size gives a size for a configuration");

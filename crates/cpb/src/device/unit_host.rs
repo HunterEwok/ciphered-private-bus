@@ -35,9 +35,9 @@ use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// The largest `FullGroupState` in suite 0x0001 (format 13.3).
-const LARGEST_FULL_GROUP_STATE_0X0001: usize = 562_479_335;
+const LARGEST_FULL_GROUP_STATE_0X0001: usize = 562_479_471;
 /// The largest `FullGroupState` in suite 0x0004 (format 13.3).
-const LARGEST_FULL_GROUP_STATE_0X0004: usize = 729_142_010;
+const LARGEST_FULL_GROUP_STATE_0X0004: usize = 729_149_236;
 /// The place of suite 0x0001 among the registered suites.
 const SUITE_0X0001: usize = 0;
 /// The place of suite 0x0004 among the registered suites.
@@ -206,7 +206,7 @@ fn a_full_group_state_whose_group_state_does_not_verify_or_is_of_another_group_i
                 (RecordKind::FullGroupState, full),
             ]
         },
-        Rule::NextOwnerKey,
+        Rule::RecoveryKey,
     );
 }
 
@@ -458,8 +458,8 @@ fn a_device_is_the_host_only_with_the_record_that_it_is_the_host_in_the_epoch_it
         let mut member = hosted_group(&public);
         member.host = MEMBER_INDEX;
         member.lines.iter_mut().for_each(|line| line.permissions.clear());
-        let member = member.naming_next_owner();
-        let hosting = hosted_group(&public).naming_next_owner().in_next_epoch(TEST_GROUP_STATE_NUMBER);
+        let member = member.naming_recovery_key();
+        let hosting = hosted_group(&public).naming_recovery_key().in_next_epoch(TEST_GROUP_STATE_NUMBER);
         let mut records = member.member_records(HOST_INDEX);
         records.retain(|(kind, _)| *kind != RecordKind::Group);
         records

@@ -221,8 +221,8 @@ impl Config {
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             hosted_keys: largest_hosted(host::hosted_keys_length),
             approved: largest_hosted(approved::approved_length),
-            next_owner_key_proof: largest_hosted(approved::next_owner_key_proof_record_length),
-            next_owner_key: largest_hosted(super::manage::next_owner_key_length),
+            recovery_key_proof: largest_hosted(approved::recovery_key_proof_record_length),
+            given_key: largest_hosted(super::manage::given_key_length),
             owner_closure: largest_hosted(super::manage::owner_closure_length),
             draft: largest_hosted(super::drafts::draft_length),
             owner_scratch: largest_hosted(super::manage::owner_scratch_length),
@@ -294,7 +294,7 @@ fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
         .max(host::issued_certificate_record_length(suite, hosted))
         .max(copied::reference_record_length(suite))
         .max(kept::longest_update_record(suite, hosted))
-        .max(approved::next_owner_key_proof_record_length(suite, hosted))
+        .max(approved::recovery_key_proof_record_length(suite, hosted))
 }
 
 /// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this
@@ -355,13 +355,13 @@ pub struct ByteAreas {
     pub hosted_groups: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,
-    /// Host: what the group owner approved, or the full group state and the next owner key proof of a group
+    /// Host: what the group owner approved, or the full group state and the recovery key proof of a group
     /// copy being taken, the longest `approved::approved_length`.
     pub approved: usize,
-    /// Host: the record of the next owner key proof of the Group it holds.
-    pub next_owner_key_proof: usize,
-    /// Host: the public next owner key whose signature it asks for.
-    pub next_owner_key: usize,
+    /// Host: the record of the recovery key proof of the Group it holds.
+    pub recovery_key_proof: usize,
+    /// Host: the public key of the group owner given with a call, whose signature it asks for.
+    pub given_key: usize,
     /// Host: a group closure made for the application, until it is lent.
     pub owner_closure: usize,
     /// Host: the draft of the next group state.
@@ -461,8 +461,8 @@ impl ByteAreas {
             self.hosted_groups,
             self.hosted_keys,
             self.approved,
-            self.next_owner_key_proof,
-            self.next_owner_key,
+            self.recovery_key_proof,
+            self.given_key,
             self.owner_closure,
             self.draft,
             self.owner_scratch,

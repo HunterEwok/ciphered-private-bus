@@ -71,7 +71,7 @@ fn kept_records(state: DeviceState) -> &'static [&'static [cpb_record_kind]] {
         HostWithoutGroupState => &[
             &[cpb_record_kind::CPB_RECORD_DEVICE_KEY],
             &[cpb_record_kind::CPB_RECORD_GROUP],
-            &[cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF],
+            &[cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF],
         ],
         HostWithoutCertificate => &[&[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE]],
         Host => {

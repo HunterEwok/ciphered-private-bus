@@ -33,7 +33,7 @@ const BEFORE_THE_GROUPS: [RecordKind; 7] = [
     RecordKind::OldestKeptEpoch,
     RecordKind::GroupStateCertificate,
     RecordKind::FullGroupState,
-    RecordKind::NextOwnerKeyProof,
+    RecordKind::RecoveryKeyProof,
     RecordKind::ApprovedChange,
     RecordKind::AdmissionRequest,
 ];
@@ -76,7 +76,7 @@ fn delete(node: &mut Node<'_>, stored: &mut Stored, polled: &Polled) {
 
 #[test]
 fn a_removed_host_deletes_the_groups_it_hosted_after_all_its_other_records() {
-    for last in [RecordKind::NextOwnerKeyProof, RecordKind::AdmissionRequest] {
+    for last in [RecordKind::RecoveryKeyProof, RecordKind::AdmissionRequest] {
         let mut stored = whole_records();
         let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
         let mut node = given_back(&mut memory, &stored);
@@ -133,7 +133,7 @@ fn a_removed_device_with_admission_requests_alone_deletes_them_before_it_stops()
 
 #[test]
 fn a_removed_device_without_a_group_it_hosted_stops_at_once() {
-    let stored = removed_with(RecordKind::NextOwnerKeyProof);
+    let stored = removed_with(RecordKind::RecoveryKeyProof);
     let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
     let mut node = given_back(&mut memory, &stored);
     assert_eq!(node.core.start_session(START), Err(Status::Stopped));

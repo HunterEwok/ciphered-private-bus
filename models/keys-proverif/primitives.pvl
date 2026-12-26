@@ -75,8 +75,11 @@ fun next_owner_key_hash(verification_key): bitstring.
 fun binder(code_secret, bitstring): bitstring.
 
 (* ---------------------------------------------------------------------------------------------- *)
-(* The group in one epoch (format, Section 5) and the signed content (format, Section 3.4). A group
-   uses one cipher suite (format, Section 4.1), so the cipher suite is one constant. Every signed
+(* The group in one epoch (format, Section 5) and the signed content (format, Section 3.4). A Group
+   names the key that began the epoch, the epoch number and the hash of the recovery key; it does
+   not name the owner key of the epoch, which the key that began the epoch confirms by a signature
+   ([GOALS], goal 10). In this model that key is the confirming key of the epoch: the recovery key of
+   the epoch before, or, in the first epoch, a key made for this alone. A group uses one cipher suite (format, Section 4.1), so the cipher suite is one constant. Every signed
    content begins with the kind of its message, so that a signature of one kind is never taken for a
    signature of another. *)
 
@@ -101,8 +104,17 @@ const kind_short_code_host_announcement: message_kind.
 const kind_short_code_device_announcement: message_kind.
 const kind_short_code_device_confirmation: message_kind.
 const kind_next_owner_key_proof: message_kind.
+const kind_owner_key_confirmation: message_kind.
 
 fun signature_content(cipher_suite, group, message_kind, bitstring): bitstring [data].
+
+(* The confirmation of the owner key of an epoch ([GOALS], goal 10): a signature of the confirming key
+   that names the cipher suite, the Group and the owner key. A device takes it from anyone. *)
+fun owner_key_confirmation_content(verification_key): bitstring [data].
+letfun owner_key_is_confirmed(held: group, owner_key: verification_key, confirmation: bitstring) =
+  let group_of(confirming_key, epoch, next_hash) = held in
+  verify(confirming_key, signature_content(group_cipher_suite, held, kind_owner_key_confirmation,
+    owner_key_confirmation_content(owner_key)), confirmation).
 
 (* What a new device signs before it may know the group (format, Section 8.2): NewDeviceContentNamed
    for a code issued by the host, NewDeviceContentUnnamed for a code issued by the new device and for

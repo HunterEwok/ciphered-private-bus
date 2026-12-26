@@ -99,6 +99,8 @@ pub struct SuiteLengths {
     pub hash: u32,
     /// Decimal digits of a short bootstrapping code; 0 where the suite defines none.
     pub short_code_digits: u32,
+    /// Bytes of the seed of an owner key pair.
+    pub owner_key_seed: u32,
 }
 
 /// The size of [`SuiteLengths`] in the first minor version: the least `struct_size` taken.
@@ -201,6 +203,7 @@ fn suite_lengths(suite: CipherSuite, struct_size: usize) -> Result<SuiteLengths,
         owner_signature: field(lengths.owner_signature)?,
         hash: field(lengths.hash)?,
         short_code_digits: field(lengths.short_code_digits.unwrap_or(0))?,
+        owner_key_seed: field(cpb::owner_key::owner_key_seed_length(u32::from(suite.value()))?)?,
     })
 }
 

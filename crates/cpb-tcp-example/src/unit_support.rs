@@ -50,14 +50,14 @@ impl HostPlace {
         self.directory.path().join("owner")
     }
 
-    fn next_owner(&self) -> PathBuf {
-        self.directory.path().join("next-owner")
+    pub(crate) fn recovery(&self) -> PathBuf {
+        self.directory.path().join("recovery")
     }
 
     /// The device of the host with both directories of the group owner, as `init-host` opens it.
     pub(crate) fn open(&self) -> Device {
-        let (owner, next_owner) = (self.owner(), self.next_owner());
-        let paths = OwnerPaths { owner: &owner, next_owner: Some(&next_owner) };
+        let (owner, recovery) = (self.owner(), self.recovery());
+        let paths = OwnerPaths { owner: &owner, recovery: Some(&recovery) };
         let errors = Errors::new(Details::Shown);
         let opened = open_device(&self.data(), Some(paths), true, OwnProtocols::None, errors);
         opened.map_err(|(failure, _)| failure).unwrap()

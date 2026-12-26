@@ -35,10 +35,12 @@ const TWO_EPOCHS: u16 = 2;
 const SEED: u64 = 0x004f_574e_4552_4b45;
 /// The transport address the owner messages come from: anyone may deliver them.
 const OWNER_ADDRESS: &[u8] = b"owner";
-/// Which owner key an update reveals or a closure names (`tools/cpb_device/owner.py`): the owner
-/// key of the Group itself.
+/// Which key an update reveals or a closure names (`tools/cpb_device/owner.py`): the owner key of the
+/// epoch.
 const CURRENT_KEY: &str = "current";
-/// A new owner key that the Group does not name by its hash.
+/// The confirming key in the Group itself.
+const CONFIRMING_KEY: &str = "confirming";
+/// A new key that the Group does not name by its hash.
 const FRESH_KEY: &str = "fresh";
 /// The field of an owner key update made by the key store that names the key it reveals.
 const REVEALED: &str = "revealed";
@@ -77,7 +79,7 @@ fn other_suite(suite: cpb_cipher_suite) -> Result<cpb_cipher_suite, Failure> {
     Ok(others().find(|other| supports(*other).0).or_else(|| others().next()).ok_or("the text names one suite only")?)
 }
 
-/// A cipher suite other than `suite` for the next owner key alone: one whose owner keys have the
+/// A cipher suite other than `suite` for the recovery key alone: one whose owner keys have the
 /// length of those of `suite`, where the text has one, so that the update reads to its end
 /// (format 4.2, 6.5).
 const fn suite_named_by_the_next_key(suite: cpb_cipher_suite) -> cpb_cipher_suite {
@@ -104,9 +106,9 @@ const fn suite_named_by_the_next_key(suite: cpb_cipher_suite) -> cpb_cipher_suit
 /// Requirement: R-016
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(), Failure> {
+fn host_takes_only_updates_and_closures_the_recovery_key_signs() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs";
+        "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
@@ -130,7 +132,7 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
             &world,
             TEST,
             "format 6.5; api.md A.2",
-            "the host takes the owner key update the next owner key signs: CPB_EVENT_EPOCH_CHANGED, naming the epoch \
+            "the host takes the owner key update the recovery key signs: CPB_EVENT_EPOCH_CHANGED, naming the epoch \
              after the one it held",
             &observed,
             moved,
@@ -170,17 +172,17 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// An owner key update names another cipher suite only inside its `new_owner_key`, and all else holds:
+/// An owner key update names another cipher suite only inside its `confirming_key`, and all else holds:
 /// the Group of the epoch before names that very key by its hash, and the key signs the update. The
 /// host discards it and stays in its epoch (format 6.5:
-/// `new_owner_key.cipher_suite` MUST equal `cipher_suite`).
+/// `confirming_key.cipher_suite` MUST equal `cipher_suite`).
 ///
 /// Requirement: F-012
 /// Requirement: R-016
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn host_discards_an_update_whose_next_owner_key_names_another_suite() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite";
+fn host_discards_an_update_whose_recovery_key_names_another_suite() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
@@ -193,18 +195,18 @@ fn host_discards_an_update_whose_next_owner_key_names_another_suite() -> Result<
             &world,
             TEST,
             "format 6.5; api.md A.2",
-            "the host takes an owner key update, whose next_owner_key_hash it cannot open: CPB_EVENT_EPOCH_CHANGED",
+            "the host takes an owner key update, whose recovery_key_hash it cannot open: CPB_EVENT_EPOCH_CHANGED",
             &observed,
             moved,
         )?;
         let update = key_update(&captured, &owner, [])?;
-        let expected = "a host discards an owner key update whose new_owner_key names a cipher suite other than \
+        let expected = "a host discards an owner key update whose confirming_key names a cipher suite other than \
                         that of the update, though its Group names that key by its hash and the key signs it: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 6.5", expected);
         let named = cpb_check::CPB_CHECK_CIPHER_SUITE;
         if !discards_naming(&mut world, claim, group.host.device, OWNER_ADDRESS, update, named)? {
-            failed.push(format!("{suite:?}: an update whose next owner key names another suite was taken"));
+            failed.push(format!("{suite:?}: an update whose recovery key names another suite was taken"));
         }
     }
     fail_if_any(TEST, SEED, &failed)
@@ -215,7 +217,7 @@ const ANOTHER_CIPHER_SUITE: &str = "another cipher suite";
 
 /// The case of `refused_updates` whose discard must name `CPB_CHECK_SIGNATURE`: every field is that of
 /// the honest update but the signature, which covers the Group of another epoch with the same owner
-/// key and next owner key hash.
+/// key and recovery key hash.
 const SIGNED_FOR_ANOTHER_EPOCH: &str = "the Group of the host, signed for the same owner keys in another epoch";
 
 /// As `SIGNED_FOR_ANOTHER_EPOCH`, with the other Group in the signature content alone (format 3.4).
@@ -241,8 +243,8 @@ fn refused_updates(
             vec![("signed_changes", json::object([("owner_signature", flip())]))],
         ),
         (
-            "a next owner key hash changed after the signature",
-            vec![("signed_changes", json::object([("next_owner_key_hash", flip())]))],
+            "a recovery key hash changed after the signature",
+            vec![("signed_changes", json::object([("recovery_key_hash", flip())]))],
         ),
         ("a Group of another epoch, signed as it is", vec![("changes", of_epoch(ANOTHER_EPOCH))]),
         (
@@ -250,11 +252,18 @@ fn refused_updates(
             vec![("changes", of_epoch(ANOTHER_EPOCH)), ("signed_changes", of_epoch(held_epoch))],
         ),
         (OTHER_EPOCH_IN_CONTEXT, vec![("context", json::object([("epoch", Value::Number(ANOTHER_EPOCH))]))]),
-        ("the owner key of the Group in place of the next one", vec![(REVEALED, Value::Text(CURRENT_KEY.to_owned()))]),
-        ("an owner key the Group does not name", vec![(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
+        (
+            "the owner key of the epoch in place of the recovery key",
+            vec![(REVEALED, Value::Text(CURRENT_KEY.to_owned()))],
+        ),
+        (
+            "the confirming key of the Group in place of the recovery key",
+            vec![(REVEALED, Value::Text(CONFIRMING_KEY.to_owned()))],
+        ),
+        ("a key the Group does not name", vec![(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
         (ANOTHER_CIPHER_SUITE, vec![("foreign_suite", Value::Number(i128::from(other_suite(suite)?.0)))]),
     ];
-    let expected = "a host discards an owner key update that is not signed with the next owner key over all of \
+    let expected = "a host discards an owner key update that is not signed with the recovery key over all of \
                     it, names another Group, or reveals a key its Group does not name: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 6.5", expected);
@@ -281,7 +290,7 @@ fn refused_updates(
             failed
                 .push(format!("{suite:?}: an owner key update with {what} was taken or discarded under another check"));
         }
-        if reveals_another_key && !names_next_owner_key(world, test, group, "format 6.5", what, mark)? {
+        if reveals_another_key && !names_recovery_key(world, test, group, "format 6.5", what, mark)? {
             failed.push(format!("{suite:?}: an owner key update with {what} was discarded under another check"));
         }
     }
@@ -330,7 +339,7 @@ fn refused_closures(
     let epoch = i128::from(state_of(world, group.host.device)?.epoch);
     let signed_epoch = json::object([("group", json::object([("epoch", Value::Number(epoch.saturating_add(1)))]))]);
     let held_epoch = json::object([("group", json::object([("epoch", Value::Number(epoch))]))]);
-    let cases: [(&str, Vec<(&str, Value)>); 5] = [
+    let cases: [(&str, Vec<(&str, Value)>); 6] = [
         (
             "an owner signature that does not verify",
             vec![("signed_changes", json::object([("owner_signature", flip())]))],
@@ -341,14 +350,15 @@ fn refused_closures(
             vec![("of_previous_epoch", Value::Bool(true))],
         ),
         (
-            "the next owner key of its Group signing another epoch, the epoch of its Group put back after the \
+            "the recovery key of its Group signing another epoch, the epoch of its Group put back after the \
              signature",
             vec![("changes", signed_epoch), ("signed_changes", held_epoch)],
         ),
-        ("the owner key of the Group as the closing key", vec![(CLOSING, Value::Text(CURRENT_KEY.to_owned()))]),
+        ("the owner key of the epoch as the closing key", vec![(CLOSING, Value::Text(CURRENT_KEY.to_owned()))]),
+        ("the confirming key of the Group as the closing key", vec![(CLOSING, Value::Text(CONFIRMING_KEY.to_owned()))]),
         ("a closing key the Group does not name", vec![(CLOSING, Value::Text(FRESH_KEY.to_owned()))]),
     ];
-    let expected = "a host discards a group closure that is not signed with the next owner key of its Group over \
+    let expected = "a host discards a group closure that is not signed with the recovery key of its Group over \
                     all of it, the epoch of the Group included, or whose closing key its Group does not name: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 6.6, 3.4", expected);
@@ -359,7 +369,7 @@ fn refused_closures(
         if !discards(world, claim, group.host.device, OWNER_ADDRESS, message)? {
             failed.push(format!("{:?}: a group closure with {what} was taken", group.suite));
         }
-        if names_another_key && !names_next_owner_key(world, test, group, "format 6.6", what, mark)? {
+        if names_another_key && !names_recovery_key(world, test, group, "format 6.6", what, mark)? {
             failed.push(format!("{:?}: a group closure with {what} was discarded under another check", group.suite));
         }
     }
@@ -408,10 +418,10 @@ fn setup_opened(
     Ok(reported(world, host, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED))
 }
 
-/// Whether the host named `CPB_CHECK_NEXT_OWNER_KEY` for the message it discarded since `mark`, a
-/// signed owner message whose key is not the next owner key of its Group, though that key signs it;
+/// Whether the host named `CPB_CHECK_RECOVERY_KEY` for the message it discarded since `mark`, a
+/// signed owner message whose key is not the recovery key of its Group, though that key signs it;
 /// records the claim.
-fn names_next_owner_key(
+fn names_recovery_key(
     world: &World,
     test: &str,
     group: &Group,
@@ -421,13 +431,13 @@ fn names_next_owner_key(
 ) -> Result<bool, Failure> {
     let checks: Vec<cpb_check> =
         world.logs_since(Participant::Device(group.host.device), mark).iter().map(|log| log.check).collect();
-    let held = checks.contains(&cpb_check::CPB_CHECK_NEXT_OWNER_KEY);
+    let held = checks.contains(&cpb_check::CPB_CHECK_RECOVERY_KEY);
     let claim = required(
         test,
         &[],
         section,
-        "a host discards an owner message signed with a key whose hash is not the next owner key hash of its Group \
-         naming CPB_CHECK_NEXT_OWNER_KEY",
+        "a host discards an owner message signed with a key whose hash is not the recovery key hash of its Group \
+         naming CPB_CHECK_RECOVERY_KEY",
     );
     record(world, claim, &format!("{:?}, {what}: checks named {checks:?}", group.suite), held)?;
     Ok(held)

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Keys held outside the library (api.md 5.4): each signature request names the key that signs; the
-//! next owner key signs the owner key update; a request the application cancels gives a log record
+//! recovery key signs the owner key update; a request the application cancels gives a log record
 //! of `CPB_STATUS_SIGNATURE_CANCELLED`, and the message that waited for it is never sent.
 
 #![deny(
@@ -14,6 +14,7 @@
 
 use cpb_conformance::captured::{Captured, device_with_held_key, owner_held_group};
 use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, step_ok};
+use cpb_conformance::manage::approve_draft;
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::run_suite;
 use cpb_conformance::{Failure, check};
@@ -109,7 +110,7 @@ fn a_cancelled_signature_of_the_device_key_sends_nothing() -> Result<(), Failure
 /// The group owner approves a group state on the host: the core asks the owner key to sign. The
 /// application cancels the request: `cpb_core_cancel_signature_request` returns `CPB_STATUS_OK`, the
 /// core logs `CPB_STATUS_SIGNATURE_CANCELLED` and sends nothing. Then the group owner moves the group
-/// to the next owner key: the next owner key is asked to sign the owner key update.
+/// to the recovery key: the recovery key is asked to sign the owner key update.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Failure> {
@@ -127,7 +128,7 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
     step_ok(&world, TEST, "api.md 8.3, A.1", call)?;
     let call = world.draft_set_group_name(host, HELD_GROUP_NAME)?;
     step_ok(&world, TEST, "api.md 8.3, A.1", call)?;
-    let approved = world.approve_draft(host)?;
+    let approved = approve_draft(&mut world, &group, host)?;
     let held = held_of(&world, participant);
     let request = held.first().cloned().ok_or("the host asked for no signature")?;
     let (cancelled, logged, sent) = cancel(&mut world, participant, &request, mark)?;
@@ -153,7 +154,7 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
             && sent == 0,
     )?;
     world.held_signatures.clear();
-    let (next, after_next) = (captured.next_owner_key(&owner)?, captured.new_owner_key(&owner)?);
+    let (next, after_next) = (captured.recovery_key(&owner)?, captured.new_recovery_key(&owner)?);
     let updated = world.update_owner_key(host, &next, &after_next)?;
     let keys: Vec<cpb_signing_key> = held_of(&world, participant).iter().map(|request| request.signing_key).collect();
     check(
@@ -162,10 +163,10 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
             TEST,
             &[],
             "api.md 5.4, 8.4; format 6.5, 11.4",
-            "with the public next owner key and the public key of the one after it, cpb_core_update_owner_key returns \
-             CPB_STATUS_OK and the core asks CPB_SIGNING_KEY_NEXT_OWNER to sign the owner key update",
+            "with the public recovery key and the public key of the one after it, cpb_core_update_owner_key returns \
+             CPB_STATUS_OK and the core asks CPB_SIGNING_KEY_RECOVERY to sign the owner key update",
         ),
         &format!("update {:?}; keys asked {keys:?}", updated.status),
-        updated.status == cpb_status::CPB_STATUS_OK && keys.contains(&cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER),
+        updated.status == cpb_status::CPB_STATUS_OK && keys.contains(&cpb_signing_key::CPB_SIGNING_KEY_RECOVERY),
     )
 }

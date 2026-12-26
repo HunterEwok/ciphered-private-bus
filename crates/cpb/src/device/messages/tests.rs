@@ -15,7 +15,7 @@ const ADDRESSED_SIZES: [usize; 6] = [303, 4865, 5754, 7920, 301, 303];
 const WITH_LINE_BASE: [usize; 6] = [294, 5048, 6577, 8919, 292, 294];
 /// `AnnouncementWithState` with a `SessionAnnouncement`, without permissions and path hashes
 /// (format 13.4).
-const WITH_STATE_BASE: [usize; 6] = [600, 21_497, 13_973, 16_395, 725, 600];
+const WITH_STATE_BASE: [usize; 6] = [736, 37_776, 21_199, 23_621, 988, 736];
 /// `CopiedKeyEvidence` in each registered suite, shortest and longest (format 13.4).
 const EVIDENCE_SIZES: [(usize, usize); 6] =
     [(620, 878), (8847, 11_215), (16_353, 18_721), (20_397, 23_725), (743, 999), (620, 878)];

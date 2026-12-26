@@ -126,7 +126,7 @@ impl Registered {
                 const FIRST_KEY: u16 = 0;
                 const NEXT_KEY: u16 = 1;
                 let owner = world.add_owner("another group owner", group.suite);
-                let keys = (world.owner_key(owner, FIRST_KEY)?, world.owner_key(owner, NEXT_KEY)?);
+                let keys = (world.confirming_key(owner, FIRST_KEY)?, world.confirming_key(owner, NEXT_KEY)?);
                 let call = world.create_group(device, group.suite, &keys.0, &keys.1)?;
                 step_ok(world, test, "api.md 8.2, format 11.2", call)?;
             }

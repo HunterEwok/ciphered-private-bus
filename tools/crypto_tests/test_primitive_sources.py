@@ -254,6 +254,19 @@ class Signatures(unittest.TestCase):
             self.assertTrue(scheme.verify(public, message, signature))
             self.assertFalse(scheme.verify(public, message + b"!", signature))
 
+    def test_sm2_examples_on_curve_sm2(self) -> None:
+        """The signature of the standard comes out of its private key and its nonce, and verifies under the
+        public key of that private key, which Z holds too; the other source prints the public key itself."""
+        scheme = signatures.SM2_WITH_SM3
+        for case in source_cases("sm2_curve_example"):
+            private, public = scheme.owner_key_pair(raw(case["private_key"])) or (b"", b"")
+            message, signature = raw(case["message"]), raw(case["r"] + case["s"])
+            self.assertEqual(scheme.sign_with_nonce(private, message, int(case["nonce"], HEXADECIMAL)), signature)
+            self.assertTrue(scheme.verify(public, message, signature))
+        for case in source_cases("sm2_curve_key"):
+            pair = scheme.owner_key_pair(raw(case["private_key"]))
+            self.assertEqual(pair, (raw(case["private_key"]), raw(case["public_key"])))
+
     def test_sm2_on_curve_sm2_agrees_with_gmssl(self) -> None:
         """Every signature is made again by gmssl with the same nonce and checked by it (Sm2.sign)."""
         curves.CURVE_SM2.check()

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What carries a group to a device that becomes its host: the next owner key proof (format 6.9)
+//! What carries a group to a device that becomes its host: the recovery key proof (format 6.9)
 //! and the group copy (format 11.5). Neither is ever sent on the network.
 
 use super::common::Group;
@@ -17,25 +17,25 @@ use super::reader::Reader;
 use super::suite::CipherSuite;
 use super::writer::Sink;
 
-const PROOF: Place = Place::new("NextOwnerKeyProof", "header", "6.9");
-const PROOF_SIGNATURE: Place = Place::new("NextOwnerKeyProof", "owner_signature", "6.9");
+const PROOF: Place = Place::new("RecoveryKeyProof", "header", "6.9");
+const PROOF_SIGNATURE: Place = Place::new("RecoveryKeyProof", "owner_signature", "6.9");
 
-/// `NextOwnerKeyProof` (format 6.9): the next owner key signs, once, the Group that names it.
+/// `RecoveryKeyProof` (format 6.9): the recovery key signs, once, the Group that names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NextOwnerKeyProof<'a> {
+pub struct RecoveryKeyProof<'a> {
     /// `minor_version` of the message.
     pub(crate) minor_version: u8,
     /// `cipher_suite`.
     pub(crate) cipher_suite: CipherSuite,
-    /// `group`: the Group whose `next_owner_key_hash` names the signing key.
+    /// `group`: the Group whose `recovery_key_hash` names the signing key.
     pub(crate) group: Group<'a>,
     /// Fields of a later minor version.
     pub(crate) tail: &'a [u8],
-    /// `owner_signature`, made with the next owner key of `group`, Nso bytes.
+    /// `owner_signature`, made with the recovery key of `group`, Nso bytes.
     pub(crate) owner_signature: &'a [u8],
 }
 
-impl NextOwnerKeyProof<'_> {
+impl RecoveryKeyProof<'_> {
     fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let signature = SignatureField {
@@ -45,7 +45,7 @@ impl NextOwnerKeyProof<'_> {
         };
         write_message(
             sink,
-            MessageKind::NextOwnerKeyProof,
+            MessageKind::RecoveryKeyProof,
             self.minor_version,
             self.tail,
             Some(signature),
@@ -58,9 +58,9 @@ impl NextOwnerKeyProof<'_> {
     }
 }
 
-impl<'a> Element<'a> for NextOwnerKeyProof<'a> {
+impl<'a> Element<'a> for RecoveryKeyProof<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::NextOwnerKeyProof, PROOF, suite)?
+        let frame = read_frame(reader, MessageKind::RecoveryKeyProof, PROOF, suite)?
             .signed(suite.lengths().owner_signature, PROOF_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -82,7 +82,7 @@ const COPY: Place = Place::new("GroupCopy", "header", "11.5");
 const COPY_UPDATES: Place = Place::new("GroupCopy", "owner_key_updates", "11.5");
 
 /// `GroupCopy` (format 11.5): the full group state with the owner key updates the host keeps and
-/// the proof of the latest next owner key. It has no signature of its own.
+/// the proof of the latest recovery key. It has no signature of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupCopy<'a> {
     /// `minor_version` of the message.
@@ -93,8 +93,8 @@ pub struct GroupCopy<'a> {
     pub(crate) owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
     /// `full_group_state`.
     pub(crate) full_group_state: FullGroupState<'a>,
-    /// `next_owner_key_proof`, of the latest Group of the copy.
-    pub(crate) next_owner_key_proof: NextOwnerKeyProof<'a>,
+    /// `recovery_key_proof`, of the latest Group of the copy.
+    pub(crate) recovery_key_proof: RecoveryKeyProof<'a>,
     /// Fields of a later minor version.
     pub(crate) tail: &'a [u8],
 }
@@ -114,7 +114,7 @@ impl<'a> Element<'a> for GroupCopy<'a> {
                 COPY_UPDATES,
             )?,
             full_group_state: FullGroupState::read(&mut fields, suite)?,
-            next_owner_key_proof: NextOwnerKeyProof::read(&mut fields, suite)?,
+            recovery_key_proof: RecoveryKeyProof::read(&mut fields, suite)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
         })
     }
@@ -131,7 +131,7 @@ impl<'a> Element<'a> for GroupCopy<'a> {
                 COPY_UPDATES,
             )?;
             self.full_group_state.write(suite, sink)?;
-            self.next_owner_key_proof.write(suite, sink)
+            self.recovery_key_proof.write(suite, sink)
         })
     }
 }

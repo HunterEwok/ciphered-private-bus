@@ -22,7 +22,8 @@ use cpb::crypto::Signer;
 use cpb::crypto::suite_crypto;
 use cpb::status::Status;
 
-use crate::owner_key_api::{cpb_make_owner_key_pair, cpb_sign_with_owner_key};
+use crate::owner_key_api::{cpb_make_owner_key_pair, cpb_make_owner_key_pair_from_seed, cpb_sign_with_owner_key};
+use crate::{SuiteLengths, cpb_get_suite_lengths};
 
 /// `CPB_MIN_ENTROPY_LENGTH`.
 const ENTROPY_LENGTH: usize = cpb::device::random::MIN_ENTROPY_LENGTH;
@@ -34,6 +35,10 @@ const CONTENT: &[u8] = b"the content of a request";
 const ROOM: usize = 20_000;
 /// A length no call writes.
 const UNWRITTEN: usize = usize::MAX;
+/// The byte of a seed that is a private key in every suite, and that of another one.
+const SEED_BYTE: u8 = 0x21;
+#[cfg(feature = "key-in-library")]
+const OTHER_SEED_BYTE: u8 = 0x22;
 /// A cipher suite no text defines.
 #[cfg(feature = "key-in-library")]
 const UNKNOWN_SUITE: u32 = 0xFFFF;
@@ -57,14 +62,37 @@ struct Filled {
     second: Vec<u8>,
 }
 
+/// A function of the header that makes a key pair from bytes: random ones, or a seed.
+type Maker = unsafe extern "C" fn(u32, *const u8, usize, *mut u8, usize, *mut usize, *mut u8, usize, *mut usize) -> u32;
+
 /// Makes a key pair from `random` with buffers of the two capacities.
 fn make(suite: u32, random: &[u8], capacities: [usize; 2]) -> Filled {
+    make_with(cpb_make_owner_key_pair, suite, random, capacities)
+}
+
+/// Makes the key pair of `seed` with buffers of the two capacities.
+fn make_from_seed(suite: u32, seed: &[u8], capacities: [usize; 2]) -> Filled {
+    make_with(cpb_make_owner_key_pair_from_seed, suite, seed, capacities)
+}
+
+/// The seed of the first suite of this build whose bytes are all `byte`, of the length the library gives.
+fn seed_of(byte: u8) -> Vec<u8> {
+    let mut lengths =
+        SuiteLengths { struct_size: u32::try_from(size_of::<SuiteLengths>()).unwrap(), ..Default::default() };
+    // SAFETY: a structure of the test of the size it states.
+    let status = unsafe { cpb_get_suite_lengths(number(), &raw mut lengths) };
+    assert_eq!(status, Status::Ok.value());
+    vec![byte; usize::try_from(lengths.owner_key_seed).unwrap()]
+}
+
+/// Makes a key pair with `maker` from `random` with buffers of the two capacities.
+fn make_with(maker: Maker, suite: u32, random: &[u8], capacities: [usize; 2]) -> Filled {
     let (mut first, mut second) = (vec![0; capacities[0]], vec![0; capacities[1]]);
     let mut lengths = [UNWRITTEN; 2];
     let [first_length, second_length] = &mut lengths;
     // SAFETY: every pointer is of memory of the test, as long as the lengths beside it say.
     let status = unsafe {
-        cpb_make_owner_key_pair(
+        maker(
             suite,
             random.as_ptr(),
             random.len(),
@@ -108,6 +136,76 @@ fn a_build_without_keys_in_the_library_carries_neither_function() {
     assert_eq!((made.status, made.lengths), (Status::NotBuilt, [UNWRITTEN; 2]));
     let (status, length, _) = sign(number(), &RANDOM, &RANDOM, ROOM);
     assert_eq!((status, length), (Status::NotBuilt, UNWRITTEN));
+    let seeded = make_from_seed(number(), &seed_of(SEED_BYTE), [ROOM; 2]);
+    assert_eq!((seeded.status, seeded.lengths), (Status::NotBuilt, [UNWRITTEN; 2]));
+}
+
+#[cfg(feature = "key-in-library")]
+#[test]
+fn a_seed_gives_one_key_pair_that_signs_and_another_length_gives_none() {
+    let seed = seed_of(SEED_BYTE);
+    let made = make_from_seed(number(), &seed, [ROOM; 2]);
+    assert_eq!(made.status, Status::Ok);
+    let [private_length, public_length] = made.lengths;
+    // The lengths are those of a key pair made from random bytes.
+    assert_eq!(made.lengths, make(number(), &RANDOM, [ROOM; 2]).lengths);
+    assert!(made.first[private_length..].iter().chain(&made.second[public_length..]).all(|byte| *byte == 0));
+    let (status, length, signature) = sign(number(), &made.first[..private_length], &RANDOM, ROOM);
+    assert_eq!(status, Status::Ok);
+    let crypto = suite_crypto(suite()).unwrap();
+    crypto.verify(Signer::Owner, &made.second[..public_length], &[CONTENT], &signature[..length]).unwrap();
+    // The same seed gives the same key pair, another seed another one.
+    assert_eq!(make_from_seed(number(), &seed, [ROOM; 2]), made);
+    assert_ne!(make_from_seed(number(), &seed_of(OTHER_SEED_BYTE), [ROOM; 2]).second, made.second);
+    // A seed of another length is refused, and nothing of a key is left.
+    let longer = [&seed[..], &[SEED_BYTE]].concat();
+    for other in [&longer[..], &seed[1..], &[]] {
+        let refused = make_from_seed(number(), other, [ROOM; 2]);
+        assert_eq!((refused.status, refused.lengths), (Status::InvalidArgument, made.lengths));
+        assert!(refused.first.iter().chain(&refused.second).all(|byte| *byte == 0));
+    }
+    for capacities in [[private_length - 1, public_length], [private_length, public_length - 1], [0; 2]] {
+        let small = make_from_seed(number(), &seed, capacities);
+        assert_eq!((small.status, small.lengths), (Status::BufferTooSmall, made.lengths));
+        assert!(small.first.iter().chain(&small.second).all(|byte| *byte == 0));
+    }
+    let unknown = make_from_seed(UNKNOWN_SUITE, &seed, [ROOM; 2]);
+    assert_eq!((unknown.status, unknown.lengths), (Status::UnsupportedCipherSuite, [UNWRITTEN; 2]));
+}
+
+#[cfg(feature = "key-in-library")]
+#[test]
+fn a_seed_and_its_buffers_given_as_null_pointers_are_refused() {
+    let invalid = Status::InvalidArgument.value();
+    let seed = seed_of(SEED_BYTE);
+    let mut bytes = vec![0; ROOM];
+    let mut other = vec![0; ROOM];
+    let (bytes, other) = (bytes.as_mut_ptr(), other.as_mut_ptr());
+    let (mut length, mut other_length) = (UNWRITTEN, UNWRITTEN);
+    let (length, other_length) = (&raw mut length, &raw mut other_length);
+    let make = |given, private, private_length, public, public_length| {
+        // SAFETY: every pointer is null or of memory of the test, as long as its length says.
+        unsafe {
+            cpb_make_owner_key_pair_from_seed(
+                number(),
+                given,
+                seed.len(),
+                private,
+                ROOM,
+                private_length,
+                public,
+                ROOM,
+                public_length,
+            )
+        }
+    };
+    assert_eq!(make(null(), bytes, length, other, other_length), invalid);
+    assert_eq!(make(seed.as_ptr(), null_mut(), length, other, other_length), invalid);
+    assert_eq!(make(seed.as_ptr(), bytes, null_mut(), other, other_length), invalid);
+    assert_eq!(make(seed.as_ptr(), bytes, length, null_mut(), other_length), invalid);
+    assert_eq!(make(seed.as_ptr(), bytes, length, other, null_mut()), invalid);
+    // SAFETY: the memory of the test, which no call wrote.
+    assert_eq!(unsafe { (length.read(), other_length.read()) }, (UNWRITTEN, UNWRITTEN));
 }
 
 #[cfg(feature = "key-in-library")]

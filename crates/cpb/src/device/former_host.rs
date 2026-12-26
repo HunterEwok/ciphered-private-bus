@@ -234,7 +234,7 @@ impl Core<'_> {
         }
         self.group_records = super::GroupRecordLengths::default();
         self.former_host = FormerHost::former(given.issued_certificate.is_some(), given.full_group_state.is_some());
-        self.management.leftovers.add(Leftover::Proof, given.next_owner_key_proof.is_some());
+        self.management.leftovers.add(Leftover::Proof, given.recovery_key_proof.is_some());
         self.management.leftovers.add(Leftover::Approved, given.approved_change.is_some());
         self.areas.erase_hosted();
         self.areas.erase_management();

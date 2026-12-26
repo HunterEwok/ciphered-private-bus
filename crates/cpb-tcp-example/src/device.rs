@@ -16,10 +16,13 @@ use cpb::device::bootstrap_codes::CodeCloseReason;
 use cpb::device::config::{Config, Limits as DeviceLimits};
 use cpb::device::events::Event;
 use cpb::device::log::{KeyReference, LogRecord};
-use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, StopReason, StoreOperation};
+use cpb::device::names::{
+    DiagnosticsMode, GroupStateSource, KeyLocation, LogLevel, RecordKind, StopReason, StoreOperation,
+};
 use cpb::device::random::MIN_ENTROPY_LENGTH;
 use cpb::device::transfers::{Direction, TransferId};
 use cpb::device::transmit::{Destination, TransportAddress};
+use cpb::device::whole_state::{WholeGroupState, WholeStateLine};
 use cpb::device::{Core, StorePart, Tables as DeviceTables};
 use cpb::status::Status;
 use cpb_application_protocols::{
@@ -32,7 +35,7 @@ use crate::failure::{Cause, Failure};
 use crate::files::{Earlier, SecretBytes};
 use crate::frame::LONGEST_MESSAGE;
 use crate::links::{LinkId, Links};
-use crate::owner::{Owner, OwnerPublicKeys};
+use crate::owner::{OTHER_GROUP_PHRASE, Owner, OwnerPublicKeys};
 use crate::random::random_bytes;
 use crate::screen::say;
 use crate::storage::{RecordName, Storage};
@@ -278,8 +281,20 @@ fn state_kind(protocols: &mut ApplicationProtocols<'static>, system: OperatingSy
 const START_PHRASE: &str = "The device could not start.";
 /// The code that goes with a write of the program that failed without a code of the system.
 const UNKNOWN_ERROR_CODE: i32 = -1;
+/// What the person reads if something needs the group owner in a command that was started without it.
+const NO_OWNER_PHRASE: &str = "This needs the keys of the group owner. Please add --owner and their directory.";
 /// The cause if something needs the group owner in a command that was started without it.
 const NO_OWNER_CAUSE: &str = "the directory of the group owner is not given";
+
+/// Why this device shows no group state.
+fn no_group_state(status: Status) -> Failure {
+    let phrase = match status {
+        Status::WrongState => "Only the host of the group knows all its devices.",
+        _ => "The state of the group could not be read.",
+    };
+    let record = "read the group state that this device hosts".to_owned();
+    Failure { phrase: phrase.to_owned(), cause: Cause::LogicalDevice { status, record } }
+}
 
 /// The description of a log record with its cause, whatever the diagnostics mode of the device is.
 fn describe(record: &LogRecord) -> String {
@@ -366,8 +381,35 @@ impl Device {
 
     /// Makes the keys of the group owner in the directory of the owner.
     pub(crate) fn make_owner_keys(&self, cipher_suite: u32) -> Result<OwnerPublicKeys, Failure> {
-        let owner = self.owner.as_ref().ok_or_else(|| Failure::program(START_PHRASE, NO_OWNER_CAUSE))?;
-        owner.make_keys(cipher_suite)
+        self.group_owner()?.make_keys(cipher_suite)
+    }
+
+    fn group_owner(&self) -> Result<&Owner, Failure> {
+        self.owner.as_ref().ok_or_else(|| Failure::program(NO_OWNER_PHRASE, NO_OWNER_CAUSE))
+    }
+
+    /// Lets the group owner approve the draft with the owner key; the signatures follow in [`Self::work`].
+    /// A refusal has `phrase`.
+    pub(crate) fn approve_draft(&mut self, phrase: &str) -> Result<(), Failure> {
+        let owner_key = self.group_owner()?.owner_key()?;
+        self.call(phrase, |core, now| core.approve_draft(now, &owner_key)).map_err(|failure| match failure.cause {
+            // The one argument is the key (`api.md` 8.3).
+            Cause::LogicalDevice { status: Status::InvalidArgument, .. } => {
+                Failure { phrase: OTHER_GROUP_PHRASE.to_owned(), ..failure }
+            }
+            _ => failure,
+        })
+    }
+
+    /// The group state that this device hosts. The logical device leaves no log record if it has none.
+    pub(crate) fn group_state(&self) -> Result<WholeGroupState<'_>, Failure> {
+        self.core.whole_group_state(GroupStateSource::Hosted).map_err(no_group_state)
+    }
+
+    /// Every device of that group state, in the order of its lines.
+    pub(crate) fn group_lines(&self) -> Result<Vec<WholeStateLine<'_>>, Failure> {
+        let line = |index| self.core.whole_group_state_line(GroupStateSource::Hosted, index);
+        (0..self.group_state()?.line_count).map(line).collect::<Result<_, _>>().map_err(no_group_state)
     }
 
     /// The time for the logical device: milliseconds since the program started, which never go back.
@@ -702,8 +744,7 @@ impl Device {
             let owner = self.owner.as_ref();
             let signed = self.core.poll_signature_request().map(|request| {
                 request.map(|request| {
-                    let phrase = "This needs the keys of the group owner. Please add --owner and their directory.";
-                    let owner = owner.ok_or_else(|| Failure::program(phrase, NO_OWNER_CAUSE));
+                    let owner = owner.ok_or_else(|| Failure::program(NO_OWNER_PHRASE, NO_OWNER_CAUSE));
                     (request.request_id, owner.and_then(|owner| owner.sign(&request)))
                 })
             });

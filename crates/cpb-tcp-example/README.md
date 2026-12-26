@@ -20,10 +20,10 @@ for both devices.
 1. On the first computer, make a group. The device becomes its host.
 
    ```sh
-   cpb-tcp-example init-host --data server --owner owner --next-owner next-owner --name Server
+   cpb-tcp-example init-host --data server --owner owner --recovery recovery --name Server
    ```
 
-   Then put the directory `next-owner` into a safe place away from this computer: no other command
+   Then put the directory `recovery` into a safe place away from this computer: no other command
    reads it. If the program is stopped before it has made the group, the same command goes on.
 
 2. On the first computer, ask for a code for one new device. The program waits for the device.
@@ -56,6 +56,7 @@ While `run` is running, the person types commands:
 | `send TEXT` | Sends it a text without an answer | one of the program, a transfer |
 | `receipt` | Asks whether the last text arrived | Transfer Receipt |
 | `peers`, `use NUMBER` | Lists the connected devices, chooses one | |
+| `members` | Lists all devices of the group, on the host only: another device knows only itself and the devices it has met | |
 | `quit` | Ends the session | |
 
 Either `run` can be stopped at any time, also with Ctrl-C or by a loss of power, and started
@@ -72,12 +73,17 @@ What is typed before `issue-code` has shown the new device does not count as an 
 - The directory of `--data` holds the state of one device: a file for each record of the core, and
   the log `log.txt`, whose earlier part is `log.old`. The records hold the private key of the device
   in the clear.
-- The directory of `--owner` holds the key of the group owner and the group copy, from which the
-  group owner can make another device the host. Whoever has it decides who is in the group, so it
-  belongs on a medium of its own, not beside the state of a device.
-- The directory of `--next-owner` holds the key that takes the place of the owner key one day. It is
-  the remedy for an owner key that was stolen, so it must not lie where the owner key can be stolen
-  from.
+- The directory of `--owner` holds the owner key, which approves every state of the group, and the
+  group copy, from which the group owner can make another device the host with the recovery key.
+  Whoever has the owner key decides who is in the group, so the directory belongs on a medium of its
+  own, not beside the state of a device. Until the group is made it also holds the confirming key,
+  whose only use is to sign that the owner key belongs to this group. The program erases it once the
+  first group copy is saved.
+- The directory of `--recovery` holds the recovery key. It approves no state of the group. With it
+  the group owner replaces an owner key that was lost or stolen by a new one, makes another device
+  the host, or closes the group. Whoever has it controls the whole group, so it must not lie where the
+  owner key can be stolen from. This program makes it for that day and has no command that uses it
+  later.
 
 The program makes these directories for the user who runs it alone, and refuses one that is open to
 others, a file in it that is open to others, and a symbolic link in the place of a file. It does

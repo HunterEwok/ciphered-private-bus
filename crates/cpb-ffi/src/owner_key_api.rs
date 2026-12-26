@@ -4,7 +4,10 @@
 //! The functions of the header for owner keys kept as bytes (`api.md` 8.1). They are of the part
 //! `CPB_BUILD_FEATURE_KEY_IN_LIBRARY` (`api.md` 2.7).
 
-use cpb::owner_key::{make_owner_key_pair, owner_key_pair_lengths, owner_signature_length, sign_with_owner_key};
+use cpb::owner_key::{
+    make_owner_key_pair, make_owner_key_pair_from_seed, owner_key_pair_lengths, owner_signature_length,
+    sign_with_owner_key,
+};
 use cpb::status::Status;
 
 use crate::core_api::given_bytes;
@@ -86,11 +89,43 @@ pub unsafe extern "C" fn cpb_make_owner_key_pair(
     let private = Output { bytes: private_key, capacity: private_key_capacity, length: private_key_length };
     let public = Output { bytes: public_key, capacity: public_key_capacity, length: public_key_length };
     // SAFETY: the caller keeps the contract of `# Safety`.
-    unsafe { make(cipher_suite, random_bytes, random_length, private, public) }
+    unsafe { make(cipher_suite, (random_bytes, random_length), private, public, make_owner_key_pair) }
         .map_or_else(Status::value, |()| Status::Ok.value())
 }
 
-/// The work of [`cpb_make_owner_key_pair`].
+/// `cpb_make_owner_key_pair_from_seed`. Thread-safe.
+///
+/// # Safety
+///
+/// `seed` is null or points to `seed_length` bytes; `private_key` and `public_key` are null or point
+/// to as many writable bytes as their capacities say; the two lengths are null or point to a `size_t`
+/// each. None of these overlap, and nothing else uses them during the call.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it reads and writes caller memory")]
+#[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_make_owner_key_pair_from_seed(
+    cipher_suite: u32,
+    seed: *const u8,
+    seed_length: usize,
+    private_key: *mut u8,
+    private_key_capacity: usize,
+    private_key_length: *mut usize,
+    public_key: *mut u8,
+    public_key_capacity: usize,
+    public_key_length: *mut usize,
+) -> u32 {
+    let private = Output { bytes: private_key, capacity: private_key_capacity, length: private_key_length };
+    let public = Output { bytes: public_key, capacity: public_key_capacity, length: public_key_length };
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe { make(cipher_suite, (seed, seed_length), private, public, make_owner_key_pair_from_seed) }
+        .map_or_else(Status::value, |()| Status::Ok.value())
+}
+
+/// What makes a key pair of a cipher suite from the bytes given, into the buffers of the two keys.
+type Maker = fn(u32, &[u8], &mut [u8], &mut [u8]) -> Result<(), Status>;
+
+/// The work of [`cpb_make_owner_key_pair`] and [`cpb_make_owner_key_pair_from_seed`]: `maker` makes the
+/// key pair from the bytes `given`, random ones or a seed.
 ///
 /// # Safety
 ///
@@ -98,17 +133,17 @@ pub unsafe extern "C" fn cpb_make_owner_key_pair(
 #[allow(unsafe_code, reason = "reads and writes the memory the caller passes")]
 unsafe fn make(
     cipher_suite: u32,
-    random_bytes: *const u8,
-    random_length: usize,
+    (given, given_length): (*const u8, usize),
     private: Output,
     public: Output,
+    maker: Maker,
 ) -> Result<(), Status> {
     check_built()?;
     if !private.is_valid() || !public.is_valid() {
         return Err(Status::InvalidArgument);
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
-    let random = unsafe { given_bytes(random_bytes, random_length) }?;
+    let given = unsafe { given_bytes(given, given_length) }?;
     let lengths = owner_key_pair_lengths(cipher_suite)?;
     // SAFETY: both are valid, and the caller keeps the contract of `# Safety`.
     unsafe {
@@ -121,7 +156,7 @@ unsafe fn make(
     // SAFETY: both are valid, and the caller keeps the contract of `# Safety`.
     let buffers = unsafe { (private.first(lengths.private_key), public.first(lengths.public_key)) };
     let (Some(private_key), Some(public_key)) = buffers else { return Err(Status::Internal) };
-    make_owner_key_pair(cipher_suite, random, private_key, public_key)
+    maker(cipher_suite, given, private_key, public_key)
 }
 
 /// `cpb_sign_with_owner_key`. Thread-safe.

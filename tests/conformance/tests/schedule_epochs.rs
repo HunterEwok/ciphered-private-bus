@@ -28,7 +28,7 @@ use cpb_conformance::group::{
     step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{close_group, next_owner_keys, owner_moved};
+use cpb_conformance::manage::{close_group, owner_moved, recovery_keys};
 use cpb_conformance::observe::{deliver_holding, holds_record, required, sent_by_device};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
@@ -103,7 +103,7 @@ fn is_packet(envelope: &Envelope) -> bool {
 /// setup packet of its host, still in the epoch the member left (impossible run
 /// `no_transfer_is_accepted_before_a_state_of_the_new_epoch`), and takes no group state certificate of
 /// that host (impossible run `no_certificate_of_the_left_epoch_is_taken`). The group owner then makes
-/// the same update on the host, with the same new next owner key, and approves the first group state of
+/// the same update on the host, with the same new recovery key, and approves the first group state of
 /// the new epoch; the member takes that group state from the host and then its group state certificate,
 /// and a transfer goes through (run `member_passes_into_the_next_epoch_before_the_host`).
 #[test]
@@ -122,7 +122,7 @@ fn member_passes_before_its_host(test: &str, suite: cpb_cipher_suite, failed: &m
     let captured = Captured::attach(&mut world)?;
     let (group, owner, member) = owner_held_group_with_a_member(&mut world, test, &captured, suite)?;
     let host = group.host.device;
-    let (next, after) = next_owner_keys(&mut world, &group)?;
+    let (next, after) = recovery_keys(&mut world, &group)?;
     let update = captured.owner_message(&owner, "owner_key_update", [("after", json::hex(&after))])?;
     let before = state_of(&mut world, member.device)?;
     let mark = world.mark();

@@ -13,21 +13,21 @@ fn every_command_reads_its_options() {
     assert_eq!(read("help"), Ok(Command::Help));
     let (data, owner) = (PathBuf::from("d"), PathBuf::from("o"));
     assert_eq!(
-        read("init-host --name Lamp --data d --owner o --next-owner n"),
+        read("init-host --name Lamp --data d --owner o --recovery n"),
         Ok(Command::InitHost {
             data: data.clone(),
             owner: owner.clone(),
-            next_owner: "n".into(),
+            recovery: "n".into(),
             name: "Lamp".to_owned(),
             group: DEFAULT_GROUP_NAME.to_owned()
         })
     );
     assert_eq!(
-        read("init-host --name Lamp --data d --owner o --next-owner n --group Home"),
+        read("init-host --name Lamp --data d --owner o --recovery n --group Home"),
         Ok(Command::InitHost {
             data: data.clone(),
             owner: owner.clone(),
-            next_owner: "n".into(),
+            recovery: "n".into(),
             name: "Lamp".to_owned(),
             group: "Home".to_owned()
         })
@@ -84,8 +84,8 @@ fn a_name_that_the_bus_cannot_carry_is_refused_before_anything_is_made() {
     let long = "n".repeat(MAX_DISPLAY_NAME_LENGTH + 1);
     for line in [
         format!("join --data d --peer a:1 --name {long}"),
-        format!("init-host --data d --owner o --next-owner n --name {long}"),
-        format!("init-host --data d --owner o --next-owner n --name Lamp --group {long}"),
+        format!("init-host --data d --owner o --recovery n --name {long}"),
+        format!("init-host --data d --owner o --recovery n --name Lamp --group {long}"),
     ] {
         assert!(read(&line).unwrap_err().contains("must have 1 to 255 bytes"));
     }
@@ -95,7 +95,7 @@ fn a_name_that_the_bus_cannot_carry_is_refused_before_anything_is_made() {
 
 #[test]
 fn the_help_names_every_option() {
-    for option in ["--data", "--owner", "--next-owner", "--name", "--group", "--listen", "--peer", ERROR_DETAILS] {
+    for option in ["--data", "--owner", "--recovery", "--name", "--group", "--listen", "--peer", ERROR_DETAILS] {
         assert!(HELP.contains(option), "{option}");
     }
     let run = HELP.split("  run ").nth(1).unwrap();

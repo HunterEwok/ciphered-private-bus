@@ -299,3 +299,8 @@ growth_limit_percent = 1
 # operations = ["packet of 16 bytes, suite 0x0001", "packet of 1024 bytes, suite 0x0001"]
 # percent = 5
 # reason = "what the instructions are for"
+
+[[speed.accepted_growth]]
+operations = ["new group state, suite 0x0001"]
+percent = 30
+reason = "every group state carries the confirmation of the owner key of its epoch, a second signature of the group owner that each device verifies"

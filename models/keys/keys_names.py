@@ -10,7 +10,7 @@ The last lines of the comment above the first form of a lemma say what it is, in
     // run (goal 2): the new device takes the group and the host keeps its admission request.
     //   "A new device goes through bootstrapping for the group with a bootstrapping code."
     // exception (Residual risk): with the owner key stolen, a device is removed without the group owner.
-    //   "A stolen owner key of the current epoch gives the attacker control of the group states"
+    //   "A stolen owner key of an epoch approves the group states of that epoch"
     // helper of accepted_packet_is_made_by_its_sender: both devices of a pipe hold one secret.
 
 A property and a helper hold in all runs; a run and an exception are a run to be built (`exists-trace`). The

@@ -17,8 +17,8 @@ from cpb_format import codec
 from cpb_format.errors import FormatError
 from cpb_format.rules import CHECK_MALFORMED
 
-from cpb_device.device import Device, order_of
-from cpb_device.wire import NEXT_OWNER_KEY
+from cpb_device.device import Device, group_of, order_of
+from cpb_device.wire import RECOVERY_KEY
 
 # A copy that its reader cannot read is discarded before the first check (Section 3.5).
 MALFORMED = "malformed"
@@ -26,13 +26,13 @@ MALFORMED = "malformed"
 CIPHER_SUITE = "1: cipher suite"
 OWNER_KEY_UPDATES = "2: owner key updates"
 FULL_GROUP_STATE = "3: full group state"
-NEXT_OWNER_KEY_PROOF = "4: next owner key proof"
+RECOVERY_KEY_PROOF = "4: recovery key proof"
 GROUP_OF_THE_DEVICE = "5: Group of the device"
 LINE_OF_THE_DEVICE = "6: line of the device"
 
 
-def failed_check(device: Device, data: bytes, next_owner_key: bytes) -> str | None:
-    """The first check that the group copy `data`, given with the public `next_owner_key`, fails on
+def failed_check(device: Device, data: bytes, recovery_key: bytes) -> str | None:
+    """The first check that the group copy `data`, given with the public `recovery_key`, fails on
     `device`, or None. The device takes nothing of the copy."""
     try:
         copied = device.wire.read("GroupCopy", data)
@@ -41,13 +41,14 @@ def failed_check(device: Device, data: bytes, next_owner_key: bytes) -> str | No
     full = copied["full_group_state"]
     if copied["cipher_suite"] != device.wire.suite_name:
         return CIPHER_SUITE
-    groups = groups_of(device, copied["owner_key_updates"], full["group_state"]["group"])
+    groups = groups_of(device, copied["owner_key_updates"], group_of(full["group_state"]))
     if groups is None:
         return OWNER_KEY_UPDATES
-    if not device.full_group_state_holds(full, full["group_state"]["group"]):
+    # The owner key of the copy may differ from that of the group state the device holds.
+    if not device.full_group_state_holds(full, group_of(full["group_state"]), of_a_copy=True):
         return FULL_GROUP_STATE
-    if not proves(device, copied["next_owner_key_proof"], groups[-1], next_owner_key):
-        return NEXT_OWNER_KEY_PROOF
+    if not proves(device, copied["recovery_key_proof"], groups[-1], recovery_key):
+        return RECOVERY_KEY_PROOF
     if device.group is not None and device.group not in groups:
         return GROUP_OF_THE_DEVICE
     if was_removed(device, full):
@@ -119,16 +120,16 @@ def groups_of(
     return groups if group_of_state in groups else None
 
 
-def proves(device: Device, proof: dict[str, Any], latest: dict[str, Any], next_owner_key: bytes) -> bool:
-    """Whether `proof` is the next owner key proof of the Group `latest` (Section 6.9)."""
+def proves(device: Device, proof: dict[str, Any], latest: dict[str, Any], recovery_key: bytes) -> bool:
+    """Whether `proof` is the recovery key proof of the Group `latest` (Section 6.9)."""
     wire = device.wire
-    named = wire.write("NextOwnerKey", {"cipher_suite": wire.suite_name, "owner_key": next_owner_key})
-    data = wire.write("NextOwnerKeyProof", proof)
+    named = wire.write("RecoveryKey", {"cipher_suite": wire.suite_name, "public_key": recovery_key})
+    data = wire.write("RecoveryKeyProof", proof)
     return (
         proof["cipher_suite"] == wire.suite_name
         and proof["group"] == latest
-        and wire.ref(NEXT_OWNER_KEY, named) == latest["next_owner_key_hash"]
-        and wire.verifies("NextOwnerKeyProof", data, next_owner_key, latest, by_owner=True)
+        and wire.ref(RECOVERY_KEY, named) == latest["recovery_key_hash"]
+        and wire.verifies("RecoveryKeyProof", data, recovery_key, latest, by_owner=True)
     )
 
 

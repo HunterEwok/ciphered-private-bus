@@ -17,14 +17,15 @@ const SM: CipherSuite = CipherSuite::Sm2Sm4GcmSm3;
 const ML_DSA_87: CipherSuite = CipherSuite::MlDsa87MlKem1024Aes256GcmSha384;
 /// The bytes of the `length` field in the message header (format 3.1).
 const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
-/// The bytes of the `cipher_suite` field of a message that starts with it (format 7.1).
-const FIRST_SUITE_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + 2;
+/// The bytes of the `cipher_suite` field of a group state: the first field of its owner key confirmation,
+/// which is the first field of the group state (format 6.1, 6.10).
+const FIRST_SUITE_FIELD: core::ops::Range<usize> = 2 * MESSAGE_HEADER_LENGTH..2 * MESSAGE_HEADER_LENGTH + 2;
 /// A value of `cipher_suite` that no suite has.
 const UNREGISTERED_SUITE: u16 = 0x0007;
 /// Message kinds that format 3.1 reserves, and two that it does not assign: the first past the
 /// last assigned one and the largest.
 const RESERVED_MESSAGE_KINDS: [u8; 7] = [0x00, 0x06, 0x11, 0x13, 0x14, 0x15, 0x16];
-const UNASSIGNED_MESSAGE_KINDS: [u8; 2] = [0x22, 0xFF];
+const UNASSIGNED_MESSAGE_KINDS: [u8; 2] = [0x23, 0xFF];
 /// The packet kind that format 9.4 reserves, and two that it does not assign.
 const RESERVED_PACKET_KIND: u8 = 0x00;
 const UNASSIGNED_PACKET_KINDS: [u8; 2] = [0x0B, 0xFF];
@@ -1181,9 +1182,9 @@ fn a_packet_is_not_written_with_sealed_bytes_no_longer_than_the_tag() {
 const PACKET_HEADER_BLOCKS: usize = 2;
 
 /// P of format 9.2, written here apart from the constant of the code, so that a change of that
-/// constant fails this test: "P = 1 889 923", the blocks of associated data and plaintext of the
+/// constant fails this test: "P = 1 889 940", the blocks of associated data and plaintext of the
 /// longest packet of suite 0x0005.
-const LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT: u64 = 1_889_923;
+const LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT: u64 = 1_889_940;
 
 /// Suite 0x0005: a packet of exactly P blocks of associated data and plaintext is read and
 /// written; one of P + 1 blocks is refused as malformed before its key is looked for, and is not

@@ -33,6 +33,8 @@ The texts of the models use the terms of the specification, and so do the names 
 the variants of `keys.spthy`. The other names inside `bus.pyv` and `keys.spthy`, and the comments in
 those two files, keep shorter or older words, so that the proved files stay as they were checked:
 
+The recovery key is named `next_owner_key` in the code of all the models.
+
 | Term | `bus.pyv` | `keys.spthy` |
 |---|---|---|
 | group state certificate | `cstate` (sort), `l`, `the_l`, `has_l`, `take_cstate`; "certified group state" in comments | `cstate`, `CStateSigned`, `CStateTaken`; "certified group state" in comments |
@@ -74,16 +76,19 @@ The bus model:
 - **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy tail
   [14]: under one random seed it answers in a second, under another it gives no answer in minutes. A
   question about a proof is therefore put again with a new seed and a longer limit, the remedy shown
-  for randomized algorithms of this kind in [13]. The limits are twenty seconds for two pairs of
-  seeds, then two minutes for the same pairs, then four minutes for a new seed and twice the time
-  for each new seed after it; they are not taken from the sequence of [13], because some questions
-  are answered surely but slowly, and many short tries would only cut them off. A question about a
-  run, or about a variant of the model, is put to Z3 and to CVC4 beside it, at once for a run that
-  is looked for and otherwise if Z3 has not answered in twenty seconds, and the first answer gives a
-  first result, a portfolio of two solvers [15]; the other solver is then asked the same question
-  from nothing, by several differing attempts at once where one gives no answer. Without CVC4 it is
-  put to Z3 alone. The proof of the model itself is not shared so: each solver proves every
-  obligation.
+  for randomized algorithms of this kind in [13]. A property of the model itself is asked under
+  several seeds beside each other: two at first, two more every ten seconds, up to eight at once for
+  forty seconds each, and the next eight for twice the time; the first answer of any seed is taken,
+  since a proof under any seed is a proof. For a variant of the model the limits are twenty seconds
+  for two pairs of seeds, then two minutes for the same pairs, then four minutes for a new seed and
+  twice the time for each new seed after it. Neither row is taken from the sequence of [13], because
+  some questions are answered surely but slowly, and many short tries would only cut them off. A
+  question about a run, or about a variant of the model, is put to Z3 and to CVC4 beside it, at once
+  for a run that is looked for and otherwise if Z3 has not answered in twenty seconds, and the first
+  answer gives a first result, a portfolio of two solvers [15]; the other solver is then asked the
+  same question from nothing, by several differing attempts at once where one gives no answer.
+  Without CVC4 it is put to Z3 alone. The proof of the model itself is not shared so: each solver
+  proves every obligation.
 
 The keys model:
 

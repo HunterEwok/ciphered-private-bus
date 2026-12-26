@@ -35,9 +35,10 @@ const LAST_COPIES: usize = 3;
 const FEW_RECORDS: u32 = 2;
 /// The runs a test plays for each input `CPB_FUZZ_INPUTS` asks for: one run in this many inputs.
 const INPUTS_PER_RUN: u64 = 4;
-/// The most signatures of the group owner in what a run does under one watch: the next owner key proof, the first
-/// group state and that of the members, before its steps. Each may take the time limit of a call.
-const OWNER_SIGNATURES_OF_A_PART: u32 = 3;
+/// The most signatures of the group owner in what a run does under one watch: the recovery key proof, the owner
+/// key confirmation, the first group state and that of the members, before its steps. Each may take the time limit
+/// of a call.
+const OWNER_SIGNATURES_OF_A_PART: u32 = 4;
 
 type Outcome = cpb_exchange_outcome;
 

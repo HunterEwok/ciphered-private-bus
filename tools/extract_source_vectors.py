@@ -3,7 +3,8 @@
 # Copyright (C) 2026 HunterEwok
 
 """Writes vectors/sources/: the test vectors that the documents defining the primitives of the cipher
-suites print in their text, copied from that text by a program, never by hand.
+suites print in their text, and a few from the published tests of OpenSSL and of the NIST ACVP server
+where a document prints none, copied from that text by a program, never by hand.
 
 Each document is fetched from its address and must have the SHA-256 written here, so that the
 vectors come from the edition the message format names. Each file says where every case stands in
@@ -18,6 +19,7 @@ its document.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import re
@@ -28,6 +30,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from fetch_vector_sources import FILES_BY_NAME
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_DIRECTORY = ROOT / "vectors" / "sources"
@@ -116,6 +120,11 @@ RECORD_LABELS = {
 PARAMSET_B_PUBLIC_KEY = r"06092a8503070102010102.*?0343000440([0-9a-f]{128})"
 
 # Lines of a page break of an RFC in plain text: the footer, the form feed and the header.
+# A PrivateKeyInfo of a key on curveSM2 in DER: the ECPrivateKey in it has the private key and, as an
+# uncompressed point, the public key ([RFC5915], Section 3; [RFC5958], Section 2).
+SM2_PRIVATE_KEY_INFO = r"30.*06082a811ccf5501822d.*0201010420([0-9a-f]{64})a144034200(04[0-9a-f]{128})"
+# How many cases of a key generation file of the ACVP server are kept.
+ACVP_CASES = 3
 PAGE_BREAK = re.compile(r"\n[^\n]*\[Page \d+\]\n\x0c?\n?(?:RFC \d+|Internet-Draft)[^\n]*\n", re.MULTILINE)
 
 
@@ -925,6 +934,57 @@ def rfc8133(text: str) -> list[dict[str, Any]]:
     return [case]
 
 
+def openssl_sm2_example(text: str) -> list[dict[str, Any]]:
+    """The signature example on curveSM2 of GM/T 0003.5-2012, Annex A, from the test of OpenSSL that
+    checks it: the standard itself is published only as a picture of its pages."""
+    call = re.search(r"/\* the default ID specified in GM/T 0009-2012 \(Sec\. 10\)\.\*/(.*?), 0\)\)\)", text, re.DOTALL)
+    if call is None:
+        raise SourceError("no signature example on curveSM2")
+    values = re.findall(r'"([^"]*)"', call.group(1))
+    names = ("private_key", "message", "nonce", "r", "s")
+    if len(values) != len(names):
+        raise SourceError(f"the signature example has {len(values)} values, not {len(names)}")
+    example = dict(zip(names, values, strict=True))
+    message = example.pop("message").encode().hex()
+    return [{"section": "GM/T 0003.5-2012, Annex A", "message": message} | {k: v.lower() for k, v in example.items()}]
+
+
+def openssl_sm2_key(text: str) -> list[dict[str, Any]]:
+    """The private key on curveSM2, with its public key, that OpenSSL verifies its examples with."""
+    # A block in the textual encoding of [RFC7468], whatever its label.
+    armour = r"^PrivateKey=(\S+)\n-----[^\n]+-----\n([A-Za-z0-9+/=\n]+)-----"
+    block = re.search(armour, text, re.MULTILINE)
+    if block is None:
+        raise SourceError("no private key")
+    key = base64.b64decode(block.group(2)).hex()
+    fields = re.fullmatch(SM2_PRIVATE_KEY_INFO, key)
+    if fields is None:
+        raise SourceError(f"{block.group(1)} is no private key with its public key on curveSM2")
+    return [{"section": block.group(1), "private_key": fields.group(1), "public_key": fields.group(2)}]
+
+
+def acvp_key_generation(parameter_set: str, seed_fields: tuple[str, ...]) -> Callable[[str], list[dict[str, Any]]]:
+    """The first cases of a key generation file of the ACVP server for one parameter set; the seed is
+    the named fields one after the other."""
+
+    def extract(text: str) -> list[dict[str, Any]]:
+        groups = [group for group in json.loads(text)["testGroups"] if group["parameterSet"] == parameter_set]
+        cases = [case for group in groups for case in group["tests"]][:ACVP_CASES]
+        if len(cases) != ACVP_CASES:
+            raise SourceError(f"{parameter_set}: {len(cases)} cases, not {ACVP_CASES}")
+        return [
+            {
+                "section": f"tcId {case['tcId']}",
+                "parameter_set": parameter_set,
+                "seed": "".join(case[field] for field in seed_fields).lower(),
+                "public_key": case["pk"].lower(),
+            }
+            for case in cases
+        ]
+
+    return extract
+
+
 @dataclass(frozen=True)
 class Source:
     name: str
@@ -934,6 +994,7 @@ class Source:
     extract: Callable[[str], list[dict[str, Any]]]
 
 
+OPENSSL_ADDRESS = "https://raw.githubusercontent.com/openssl/openssl/openssl-3.4.0"
 SOURCES = (
     Source(
         "rfc5869",
@@ -1068,6 +1129,34 @@ SOURCES = (
         "https://www.rfc-editor.org/rfc/rfc8133.txt",
         "a402ca3afe1c311a8a89a8318c021a458a506308970863a7365f9c47fc09bfde",
         rfc8133,
+    ),
+    Source(
+        "sm2_curve_example",
+        "OpenSSL 3.4.0, test/sm2_internal_test.c (the signature example of GM/T 0003.5-2012, Annex A)",
+        f"{OPENSSL_ADDRESS}/test/sm2_internal_test.c",
+        "0ae5dca5b3784e904fd2f5b138ea1e6b1092d654cb0c9817699e85191663adaa",
+        openssl_sm2_example,
+    ),
+    Source(
+        "sm2_curve_key",
+        "OpenSSL 3.4.0, test/recipes/30-test_evp_data/evppkey_sm2.txt",
+        f"{OPENSSL_ADDRESS}/test/recipes/30-test_evp_data/evppkey_sm2.txt",
+        "0f89faa0b5d087c28b65ae937dfc2517d6dad59263b003876b1ac016c54a5457",
+        openssl_sm2_key,
+    ),
+    Source(
+        "acvp_mldsa87_key_generation",
+        "NIST ACVP server, ML-DSA-keyGen-FIPS204",
+        FILES_BY_NAME["ML-DSA-keyGen-FIPS204"].url,
+        FILES_BY_NAME["ML-DSA-keyGen-FIPS204"].sha256,
+        acvp_key_generation("ML-DSA-87", ("seed",)),
+    ),
+    Source(
+        "acvp_slhdsa_key_generation",
+        "NIST ACVP server, SLH-DSA-keyGen-FIPS205",
+        FILES_BY_NAME["SLH-DSA-keyGen-FIPS205"].url,
+        FILES_BY_NAME["SLH-DSA-keyGen-FIPS205"].sha256,
+        acvp_key_generation("SLH-DSA-SHA2-192s", ("skSeed", "skPrf", "pkSeed")),
     ),
 )
 

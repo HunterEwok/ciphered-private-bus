@@ -3,7 +3,7 @@
 
 # The checks of the keys model in ProVerif (models/keys-proverif/README.md): every property, run and
 # breakage, with ProVerif 2.05 built from its pinned source. ci.yml calls it when a file of its part in
-# .github/changes.toml changes. A runner has 4 processors and 16 GiB of memory, and the largest check needs about 380 MiB, so
+# .github/changes.toml changes. A runner has 4 processors and 16 GiB of memory, and the largest check needs about 710 MiB, so
 # four checks run at once. The job keeps the longest time GitHub allows, so that the workflow adds no
 # limit of its own to the checks. The runner is Ubuntu 24.04, because ProVerif 2.05 is built with the
 # OCaml 4.14 of its package ocaml-nox.
@@ -16,9 +16,14 @@ on:
 permissions:
   contents: read
 
+# The source of ProVerif 2.05 is taken from its own site and, when that site does not answer within
+# PROVERIF_FETCH_SECONDS, from the cache of the opam repository, which names an archive by its SHA-256.
+# Whichever address answers, the archive must have the SHA-256 written here.
 env:
   PROVERIF_URL: https://bblanche.gitlabpages.inria.fr/proverif/proverif2.05.tar.gz
+  PROVERIF_SECOND_URL: https://opam.ocaml.org/cache/sha256/48/4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
   PROVERIF_SHA256: 4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
+  PROVERIF_FETCH_SECONDS: "120"
   CHECKS_AT_ONCE: "4"
 
 jobs:
@@ -35,7 +40,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes ocaml-nox
           mkdir -p "$RUNNER_TEMP/proverif"
-          curl -fsSL -o "$RUNNER_TEMP/proverif2.05.tar.gz" "$PROVERIF_URL"
+          curl -fsSL --max-time "$PROVERIF_FETCH_SECONDS" -o "$RUNNER_TEMP/proverif2.05.tar.gz" "$PROVERIF_URL" ||
+            curl -fsSL --max-time "$PROVERIF_FETCH_SECONDS" -o "$RUNNER_TEMP/proverif2.05.tar.gz" "$PROVERIF_SECOND_URL"
           echo "$PROVERIF_SHA256  $RUNNER_TEMP/proverif2.05.tar.gz" | sha256sum -c
           tar -xzf "$RUNNER_TEMP/proverif2.05.tar.gz" -C "$RUNNER_TEMP/proverif"
           (cd "$RUNNER_TEMP/proverif/proverif2.05" && ./build -nointeract)

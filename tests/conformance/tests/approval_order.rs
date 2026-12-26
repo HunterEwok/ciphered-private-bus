@@ -17,7 +17,7 @@ use cpb_conformance::core_commands::{Arguments, Command, Refusal, refuses};
 use cpb_conformance::group::{
     Group, created_group, draft_first_state, event_kinds, group_with_members, settle_network, state_of, step_ok,
 };
-use cpb_conformance::manage::{next_owner_keys, owner_moved};
+use cpb_conformance::manage::{approve_draft, owner_moved, recovery_keys};
 use cpb_conformance::observe::{asked_to_write, reported_kind, required};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::Call;
@@ -126,9 +126,9 @@ impl Scene {
         let owner = world.owners.get_mut(group.owner).ok_or("the group has no owner")?;
         owner.answer = if hold { OwnerAnswer::Hold } else { OwnerAnswer::Sign };
         world.store_policy.hold = hold;
-        let (next, after_next) = next_owner_keys(world, group)?;
+        let (next, after_next) = recovery_keys(world, group)?;
         Ok(match approved {
-            Approved::FirstGroupState | Approved::NextGroupState => world.approve_draft(*device)?,
+            Approved::FirstGroupState | Approved::NextGroupState => approve_draft(world, group, *device)?,
             Approved::OwnerKeyUpdate => world.update_owner_key(*device, &next, &after_next)?,
         })
     }
@@ -226,8 +226,8 @@ fn nothing_else_begins_until_the_approved_change_is_taken() -> Result<(), Failur
     let mut failed = Vec::new();
     for approved in Approved::ALL {
         let mut scene = Scene::new(TEST, approved)?;
-        let (next_owner_key, new_next_owner_key) = next_owner_keys(&mut scene.world, &scene.group)?;
-        let given = Arguments { next_owner_key, new_next_owner_key, ..Arguments::of_no_device(scene.group.suite) };
+        let (recovery_key, new_recovery_key) = recovery_keys(&mut scene.world, &scene.group)?;
+        let given = Arguments { recovery_key, new_recovery_key, ..Arguments::of_no_device(scene.group.suite) };
         let mark = scene.world.mark();
         let call = scene.approve(TEST, true)?;
         step_ok(&scene.world, TEST, "api.md 8.3, 8.4", call)?;
@@ -290,7 +290,7 @@ fn left_nothing(scene: &mut Scene, test: &str, mark: usize) -> Result<(bool, Str
     let copy_asked = asked_to_write(&scene.world, scene.device, GROUP_COPY).is_some();
     let as_before = scene.nothing_taken(mark)? && state_of(&mut scene.world, scene.device)?.role == scene.role_before;
     let draft_lost = scene.approved == Approved::OwnerKeyUpdate
-        || scene.world.approve_draft(scene.device)?.status == cpb_status::CPB_STATUS_WRONG_STATE;
+        || approve_draft(&mut scene.world, &scene.group, scene.device)?.status == cpb_status::CPB_STATUS_WRONG_STATE;
     scene.world.left_unconfirmed.clear();
     let again = scene.approve(test, false)?;
     settle_network(&mut scene.world, test)?;
@@ -356,7 +356,7 @@ fn an_approval_goes_on_from_what_was_stored_when_the_power_failed() -> Result<()
             left_nothing(&mut scene, TEST, mark)?
         };
         if approved == Approved::OwnerKeyUpdate {
-            let (_, after_next) = next_owner_keys(&mut scene.world, &scene.group)?;
+            let (_, after_next) = recovery_keys(&mut scene.world, &scene.group)?;
             owner_moved(&mut scene.world, &scene.group, &after_next)?;
         }
         let mark = scene.world.mark();

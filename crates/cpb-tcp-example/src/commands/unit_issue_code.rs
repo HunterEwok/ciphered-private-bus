@@ -23,7 +23,7 @@ fn a_group_with_room_takes_one_more_device() {
     let place = HostPlace::new("code-room");
     let mut device = place.open();
     init_host(&mut device, "Server", "Home").unwrap();
-    check_room(&mut device).unwrap();
+    check_room(&device).unwrap();
 }
 
 #[test]

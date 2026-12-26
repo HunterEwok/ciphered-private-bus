@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 use super::Core;
 use super::config::{Config, Limits};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StoreOperation};
-use super::session::{SIGNING_KEY_NEXT_OWNER, SIGNING_KEY_OWNER};
+use super::session::{SIGNING_KEY_CONFIRMING, SIGNING_KEY_OWNER, SIGNING_KEY_RECOVERY};
 use super::transmit::TransportAddress;
-use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
+use super::unit_group_support::{TEST_EPOCH, TestGroup, confirming_key_pair, owner_key_pair};
 use super::unit_pipes_support::{HOST, Node, collect, discarded_by, give, group_of, reaches};
 use super::unit_session_support::{SESSION_LOAD_PART, START};
 use super::unit_state::{EARLIER, numbered, state_limits};
@@ -57,30 +57,51 @@ pub(super) fn managing_limits() -> Limits {
     Limits { kept_owner_key_updates: KEPT_UPDATES, max_hosted_epochs: KEPT_EPOCHS, ..state_limits() }
 }
 
-/// The key pairs of a group owner, one for each epoch, that of the first epoch first.
-pub(super) struct OwnerKeys(Vec<(Vec<u8>, Vec<u8>)>);
+/// The key pairs of a group owner, for each epoch, those of the first epoch first.
+pub(super) struct OwnerKeys {
+    /// The confirming key of each epoch: the recovery key that the epoch before it names.
+    confirming: Vec<(Vec<u8>, Vec<u8>)>,
+    /// The owner key of each epoch, which signs its group states.
+    owner: Vec<(Vec<u8>, Vec<u8>)>,
+}
 
 impl OwnerKeys {
-    /// The owner keys the groups of the tests use, from [`TEST_EPOCH`] on. A group created on a device uses
-    /// the same from epoch 0 on.
+    /// The keys of the group owner that the groups of the tests use, from [`TEST_EPOCH`] on. A group created
+    /// on a device uses the same from epoch 0 on.
     pub(super) fn new() -> Self {
         let crypto = suite_crypto(first_suite()).unwrap();
-        Self((0..OWNER_KEY_COUNT).map(|after| owner_key_pair(crypto, TEST_EPOCH.checked_add(after).unwrap())).collect())
+        let epochs = || (0..OWNER_KEY_COUNT).map(|after| TEST_EPOCH.checked_add(after).unwrap());
+        Self {
+            confirming: epochs().map(|epoch| confirming_key_pair(crypto, epoch)).collect(),
+            owner: epochs().map(|epoch| owner_key_pair(crypto, epoch)).collect(),
+        }
     }
 
-    /// The public key of the epoch `after` epochs after the first.
+    /// The public confirming key of the epoch `after` epochs after the first.
     pub(super) fn public(&self, after: usize) -> &[u8] {
-        &self.0[after].1
+        &self.confirming[after].1
     }
 
-    /// The public key the epoch `after` epochs after the first names as the next one.
+    /// The public key the epoch `after` epochs after the first names as its recovery key.
     pub(super) fn next(&self, after: usize) -> &[u8] {
         self.public(after.checked_add(1).unwrap())
     }
 
+    /// The public owner key of the epoch `after` epochs after the first.
+    pub(super) fn owner(&self, after: usize) -> &[u8] {
+        &self.owner[after].1
+    }
+
+    /// The public owner key of the epoch of the Group that `core` holds.
+    pub(super) fn owner_of(&self, core: &Core<'_>) -> Vec<u8> {
+        let group = core.managed_group().unwrap();
+        let after = self.confirming.iter().position(|(_, key)| key == group.confirming_key).unwrap();
+        self.owner(after).to_vec()
+    }
+
     /// The signature of `content` with the private key of `public`.
     pub(super) fn sign(&self, public: &[u8], content: &[u8]) -> Vec<u8> {
-        let (private, _) = self.0.iter().find(|(_, key)| key == public).unwrap();
+        let (private, _) = self.confirming.iter().chain(&self.owner).find(|(_, key)| key == public).unwrap();
         sign_with(private, content)
     }
 
@@ -255,8 +276,8 @@ pub(super) fn draft_first(core: &mut Core<'_>) {
 /// and gives its two signatures.
 pub(super) fn update(node: &mut Node<'_>, keys: &OwnerKeys, after: usize) {
     node.core.update_owner_key(START, keys.next(after), keys.next(after.checked_add(1).unwrap())).unwrap();
-    let signed = [MessageKind::OwnerKeyUpdate, MessageKind::NextOwnerKeyProof];
-    assert_eq!(keys.answer(&mut node.core), signed.map(|kind| (kind, SIGNING_KEY_NEXT_OWNER)));
+    let signed = [MessageKind::OwnerKeyUpdate, MessageKind::RecoveryKeyProof];
+    assert_eq!(keys.answer(&mut node.core), signed.map(|kind| (kind, SIGNING_KEY_RECOVERY)));
 }
 
 /// Approves a draft of `node` that changes nothing, and writes every record of it.
@@ -265,27 +286,44 @@ pub(super) fn approve_state(node: &mut Node<'_>, storage: &mut Storage, keys: &O
     approve_drafted(node, storage, keys);
 }
 
-/// Approves the draft of `node`, and writes every record of it.
+/// Approves the draft of `node` with the owner key of its epoch, and writes every record of it.
 pub(super) fn approve_drafted(node: &mut Node<'_>, storage: &mut Storage, keys: &OwnerKeys) {
-    node.core.approve_draft(START).unwrap();
-    assert_eq!(keys.answer(&mut node.core), [(MessageKind::GroupState, SIGNING_KEY_OWNER)]);
+    approve_signed(node, keys);
     storage.store_all(node);
 }
 
-/// Two group members and the host of a group whose Group names the next owner key, with their storages; no
+/// Approves the draft of `node` with the owner key of its epoch and gives the signatures: that of the owner
+/// key confirmation first, in the first approval of an epoch.
+pub(super) fn approve_signed(node: &mut Node<'_>, keys: &OwnerKeys) {
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
+    let signed = keys.answer(&mut node.core);
+    let (state, confirmation) = signed.split_last().unwrap();
+    assert_eq!(*state, (MessageKind::GroupState, SIGNING_KEY_OWNER));
+    assert!(confirmation.iter().eq(confirmation.first().filter(|first| **first == CONFIRMATION_SIGNED)));
+}
+
+/// The public owner key of the first epoch of the tests, for a call that is refused whatever the key.
+pub(super) fn any_owner_key() -> Vec<u8> {
+    owner_key_pair(suite_crypto(first_suite()).unwrap(), TEST_EPOCH).1
+}
+
+/// What the confirming key signs in the first approval of an epoch.
+pub(super) const CONFIRMATION_SIGNED: (MessageKind, u32) = (MessageKind::OwnerKeyConfirmation, SIGNING_KEY_CONFIRMING);
+
+/// Two group members and the host of a group whose Group names the recovery key, with their storages; no
 /// session is begun.
 pub(super) fn managed_group(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, Vec<Storage>, TestGroup) {
     let devices = memories.iter_mut().enumerate();
     let (nodes, storages): (Vec<_>, Vec<_>) =
         devices.map(|(position, memory)| new_device(memory, config, position)).unzip();
-    let group = numbered(group_of(&nodes, u16::try_from(HOST).unwrap()), EARLIER).naming_next_owner();
+    let group = numbered(group_of(&nodes, u16::try_from(HOST).unwrap()), EARLIER).naming_recovery_key();
     (nodes, storages, group)
 }
 
-/// Gives the host of `group` its records and the next owner key proof, and begins its session.
+/// Gives the host of `group` its records and the recovery key proof, and begins its session.
 pub(super) fn host_starts(node: &mut Node<'_>, storage: &mut Storage, group: &TestGroup) {
     let mut records = group.host_records();
-    records.push((RecordKind::NextOwnerKeyProof, group.next_owner_key_proof_record()));
+    records.push((RecordKind::RecoveryKeyProof, group.recovery_key_proof_record()));
     begins_with(node, storage, records);
 }
 

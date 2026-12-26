@@ -6,10 +6,11 @@
    and the packets of a transfer (format, Sections 9.1 and 9.5).
 
    A device holds the Group of its epoch and a group state that the group owner approved in that
-   epoch; how it got them is the subject of the other parts (bootstrapping, owner key update). The
+   epoch; how it got the Group is the subject of the other parts (bootstrapping, owner key update). It takes
+   the owner key of the epoch with its confirmation from the network ([GOALS], goal 10). The
    attacker controls the network, may capture any device but the two of an honest pair, may capture
-   the state of a session, may steal the owner key of any epoch, and is given every signature of the
-   kinds that the other parts model, made with the same keys.
+   the state of a session, may steal the owner key and the confirming key of any epoch, and is given
+   every signature of the kinds that the other parts model, made with the same keys.
 
    The names made here carry no arguments ("[]") but the copy of the process, which ProVerif always
    adds: by default they would hold every message received before, and the terms grow too large. What
@@ -22,16 +23,18 @@
 
 type group_seed.
 
-(* The owner key of each epoch of a group: one chain of keys, as the group owner makes it (format,
-   Section 6.5); the next owner key of an epoch is the owner key of the epoch after it. *)
+(* The keys of a group owner for each epoch, as in owner.pv: the confirming key, which is the recovery
+   key of the epoch before and confirms the owner key of the epoch, and the owner key, which
+   approves its group states. *)
+fun confirming_signing_key(group_seed, nat): signing_key [private].
 fun owner_signing_key(group_seed, nat): signing_key [private].
 
-letfun owner_key_of_epoch(seed: group_seed, epoch: nat) =
-  verification_key_of(owner_signing_key(seed, epoch)).
+letfun confirming_key_of_epoch(seed: group_seed, epoch: nat) =
+  verification_key_of(confirming_signing_key(seed, epoch)).
 
 letfun group_in_epoch(seed: group_seed, epoch: nat) =
-  group_of(owner_key_of_epoch(seed, epoch), epoch,
-    next_owner_key_hash(owner_key_of_epoch(seed, next_epoch(epoch)))).
+  group_of(confirming_key_of_epoch(seed, epoch), epoch,
+    next_owner_key_hash(confirming_key_of_epoch(seed, next_epoch(epoch)))).
 
 fun group_state_content(bitstring, line_index, bitstring): bitstring [data].
 fun owner_key_update_content(verification_key, bitstring): bitstring [data].
@@ -61,7 +64,9 @@ fun honest_pair_payload(bitstring): bitstring [private].
 (* Events. *)
 
 event OwnerApprovedGroupState(group, bitstring, line_list).
+(* The owner key and the confirming key of the epoch of a Group. *)
 event OwnerKeyStolen(group).
+event ConfirmingKeyStolen(group).
 event DeviceKeyMade(verification_key).
 event DeviceCaptured(verification_key).
 event SessionStateCaptured(verification_key, bitstring).
@@ -109,7 +114,7 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
       && line_in_list(group_state_line(sender_index, sender, sender_permissions,
         sender_name_hash), lines)
       && (sender_index = host || index_in_list(receiver_index, sender_permissions)))
-    || event(OwnerKeyStolen(held_group)).
+    || event(OwnerKeyStolen(held_group)) || event(ConfirmingKeyStolen(held_group)).
 
 (* The sender of an accepted transfer has a line in a group state that the group owner approved.
    The host is a device the attacker may capture, so a captured host cannot admit a device outside
@@ -126,10 +131,31 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
   event(TransferPacketAccepted(receiver, receiver_index, receiver_session, sender, sender_session,
       payload, held_group, state, sender_line)) ==>
     (event(OwnerApprovedGroupState(held_group, state, lines)) && line_in_list(sender_line, lines))
-    || event(OwnerKeyStolen(held_group)).
+    || event(OwnerKeyStolen(held_group)) || event(ConfirmingKeyStolen(held_group)).
 
-(* The honest pair is never captured; every other device, the host among them, and every owner
-   key may be. *)
+(* Each exception of the two properties above is needed: with one of the two keys stolen, a group
+   member accepts a transfer under a group state that the group owner did not approve. The runs ask for
+   less than either property, so a trace of one breaks both. *)
+(* run a_stolen_owner_key_admits_the_sender_of_a_transfer
+   Residual risk: "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the group" *)
+query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
+    sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
+    state: bitstring, sender_line: bitstring, lines: line_list;
+  event(TransferPacketAccepted(receiver, receiver_index, receiver_session, sender, sender_session,
+      payload, held_group, state, sender_line)) ==>
+    event(OwnerApprovedGroupState(held_group, state, lines)) || event(ConfirmingKeyStolen(held_group)).
+
+(* run a_stolen_confirming_key_admits_the_sender_of_a_transfer
+   Residual risk: "A stolen recovery key controls the entire group" *)
+query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
+    sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
+    state: bitstring, sender_line: bitstring, lines: line_list;
+  event(TransferPacketAccepted(receiver, receiver_index, receiver_session, sender, sender_session,
+      payload, held_group, state, sender_line)) ==>
+    event(OwnerApprovedGroupState(held_group, state, lines)) || event(OwnerKeyStolen(held_group)).
+
+(* The honest pair is never captured; every other device, the host among them, and every key of the
+   group owner may be. *)
 (* property payload_is_read_only_by_sender_and_receiver
    goal 7: "Only the sender and receiver of a packet can read its payload" *)
 query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) phase 0.
@@ -174,8 +200,8 @@ query device: verification_key, session: bitstring; event(SessionBegan(device, s
 (* run a_session_ends_at_an_owner_key_update
    goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
 query device: verification_key, session: bitstring, held_group: group,
-    new_owner_key: verification_key;
-  event(SessionEndedByOwnerKeyUpdate(device, session, held_group, new_owner_key)).
+    next_owner_key: verification_key;
+  event(SessionEndedByOwnerKeyUpdate(device, session, held_group, next_owner_key)).
 
 (* run two_group_members_set_up_a_pipe
    goal 7: "Only the sender and receiver of a packet can read its payload" *)
@@ -198,29 +224,38 @@ query receiver: verification_key, receiver_session: bitstring, sender: verificat
     payload)).
 
 (* ---------------------------------------------------------------------------------------------- *)
-(* The group owner approves any group state shown to it on the host ([GOALS], Assumptions, 9: the
-   device it approves on is not captured at that moment, and the group owner chooses the lines).
-   The attacker may steal the owner key of any epoch ([GOALS], Assumptions, 1, and Residual risk),
-   and obtains the signatures of the owner keys on the other kinds (owner key update, group closure,
-   next owner key proof), over any Group. *)
+(* The group owner confirms the owner key of each epoch and approves any group state shown to it on
+   the host ([GOALS], Assumptions, 9: the device it approves on is not captured at that moment, and the
+   group owner chooses the lines). The attacker may steal the owner key and the confirming key of any
+   epoch ([GOALS], Assumptions, 1, and Residual risk), and obtains the signatures of the confirming
+   keys on the other kinds (owner key update, group closure, recovery key proof), over any Group. *)
 
 let GroupOwner(seed: group_seed) =
-  ( ! in(network, (epoch: nat, number: bitstring, host: line_index, lines: line_list));
+  ( ! in(network, epoch: nat);
+      let owner_key = verification_key_of(owner_signing_key(seed, epoch)) in
+      out(network, (owner_key, sign(confirming_signing_key(seed, epoch), signature_content(
+        group_cipher_suite, group_in_epoch(seed, epoch), kind_owner_key_confirmation,
+        owner_key_confirmation_content(owner_key))))) )
+  | ( ! in(network, (epoch: nat, number: bitstring, host: line_index, lines: line_list));
       let held_group = group_in_epoch(seed, epoch) in
       let state = group_state_content(number, host, lines_root(lines)) in
       event OwnerApprovedGroupState(held_group, state, lines);
       out(network, sign(owner_signing_key(seed, epoch),
         signature_content(group_cipher_suite, held_group, kind_group_state, state))) )
   |
-    (* not in the breakages of ended_session_payload_stays_secret: the group owner signs the group
-       state and the owner key update of the attack, so no owner key is stolen *)
-    ( ! in(network, epoch: nat);
-      event OwnerKeyStolen(group_in_epoch(seed, epoch));
-      out(network, owner_signing_key(seed, epoch)) )
+    (* not in the breakages of ended_session_payload_stays_secret: the group owner signs the
+       confirmation, the group state and the owner key update of the attack, so no key of the group
+       owner is stolen *)
+    ( ( ! in(network, epoch: nat);
+        event OwnerKeyStolen(group_in_epoch(seed, epoch));
+        out(network, owner_signing_key(seed, epoch)) )
+    | ( ! in(network, epoch: nat);
+        event ConfirmingKeyStolen(group_in_epoch(seed, epoch));
+        out(network, confirming_signing_key(seed, epoch)) ) )
   | ( ! in(network, (epoch: nat, any_group: group, kind: message_kind, content: bitstring));
       if kind = kind_owner_key_update || kind = kind_group_closure
         || kind = kind_next_owner_key_proof then
-      out(network, sign(owner_signing_key(seed, epoch),
+      out(network, sign(confirming_signing_key(seed, epoch),
         signature_content(group_cipher_suite, any_group, kind, content))) ).
 
 (* The signatures of a device key on the kinds that the other parts model. *)
@@ -385,18 +420,23 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
   ).
 
 (* ---------------------------------------------------------------------------------------------- *)
-(* A device of a group: it takes a group state that names it, begins sessions in it and answers the
-   announcements of the devices it exchanges packets with. *)
+(* A device of a group: it takes the confirmed owner key of the epoch and a group state that names it,
+   begins sessions in it and answers the announcements of the devices it exchanges packets with. That
+   it holds one owner key in an epoch is the subject of owner.pv; here it may take a key with each group
+   state, which gives the attacker more. *)
 
 let Device(seed: group_seed, device_signing_key: signing_key, partner: verification_key,
     capturable: bool) =
   let device_key = verification_key_of(device_signing_key) in
-  ! in(network, (epoch: nat, state: bitstring, owner_signature: bitstring, lines: line_list,
-      own_line: bitstring));
+  ! in(network, (epoch: nat, owner_key: verification_key, confirmation: bitstring,
+      state: bitstring, owner_signature: bitstring, lines: line_list, own_line: bitstring));
     let held_group = group_in_epoch(seed, epoch) in
+    (* breakage of transfer_sender_has_a_line_in_the_group_state: the confirmation of the owner key is
+       not checked *)
+    if owner_key_is_confirmed(held_group, owner_key, confirmation) then
     (* format, Sections 6.1 and 7.4 *)
-    if verify(owner_key_of_epoch(seed, epoch), signature_content(group_cipher_suite, held_group,
-      kind_group_state, state), owner_signature) then
+    if verify(owner_key, signature_content(group_cipher_suite, held_group, kind_group_state, state),
+      owner_signature) then
     let group_state_content(number, host, root) = state in
     (* format, Section 6.2 *)
     if root = lines_root(lines) && line_in_list(own_line, lines) then
@@ -433,15 +473,15 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
         ( phase 1;
           if capturable = false then
           in(network, (update: bitstring, update_signature: bitstring));
-          let group_of(owner_key, held_epoch, next_hash) = held_group in
-          let owner_key_update_content(new_owner_key, new_next_hash) = update in
+          let group_of(confirming_key, held_epoch, next_hash) = held_group in
+          let owner_key_update_content(next_owner_key, new_next_hash) = update in
           (* format, Section 6.5 *)
-          if next_owner_key_hash(new_owner_key) = next_hash then
+          if next_owner_key_hash(next_owner_key) = next_hash then
           (* format, Section 6.5 *)
-          if verify(new_owner_key, signature_content(group_cipher_suite, held_group,
+          if verify(next_owner_key, signature_content(group_cipher_suite, held_group,
             kind_owner_key_update, update), update_signature) then
           event SessionEndedByOwnerKeyUpdate(device_key, session_reference(own_session_key),
-            held_group, new_owner_key);
+            held_group, next_owner_key);
           (* The attack needs both devices of the pair, whose lines have different places in one list
              of lines. With no variables in its brackets, a session private key would be the same name
              for every group state, and ProVerif would derive it from a list in which the line of the

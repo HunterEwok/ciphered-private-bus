@@ -37,6 +37,7 @@ RUN_FILES = ("bus_traces.pyv.part", "bus_impossible.pyv.part")
 # heading of the part or the words its paragraph begins with
 SECTIONS = {
     "System Components, host": "System Components",
+    "System Components, group member": "System Components",
     "Attacker and Assumptions": "Attacker and Assumptions",
     "Outside the Bus": "Outside the Bus",
 }

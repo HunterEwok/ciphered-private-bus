@@ -59,8 +59,8 @@ pub(crate) mod label {
     pub(crate) const GROUP_STATE: Label = Label(b"CPB group state");
     /// `RefHash` of a group state certificate hash (format 10.4).
     pub(crate) const GROUP_STATE_CERTIFICATE: Label = Label(b"CPB group state certificate");
-    /// `RefHash` of a next owner key hash (format 10.4).
-    pub(crate) const NEXT_OWNER_KEY: Label = Label(b"CPB next owner key");
+    /// `RefHash` of a recovery key hash (format 10.4).
+    pub(crate) const RECOVERY_KEY: Label = Label(b"CPB recovery key");
     /// `RefHash` of the `encapsulation` field that carried one side's secret (format 10.2, 10.4).
     pub(crate) const ENCAPSULATION_REFERENCE: Label = Label(b"CPB encapsulation reference");
 
@@ -79,7 +79,7 @@ pub(crate) mod label {
         GROUP_NAME,
         GROUP_STATE,
         GROUP_STATE_CERTIFICATE,
-        NEXT_OWNER_KEY,
+        RECOVERY_KEY,
         ENCAPSULATION_REFERENCE,
     ];
 }
@@ -359,7 +359,7 @@ pub struct RefHashInput<'a> {
 }
 
 /// The value of a reference hash: bytes at hand, or a value written by a function, such as
-/// the to-be-signed bytes of a message or a `NextOwnerKey`.
+/// the to-be-signed bytes of a message or a `RecoveryKey`.
 #[derive(Clone, Copy)]
 pub(crate) enum RefHashValue<'a> {
     /// The bytes themselves.

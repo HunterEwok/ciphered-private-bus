@@ -77,6 +77,7 @@ pub mod taken_sessions;
 pub mod transfers;
 pub mod transmit;
 mod waiting;
+pub mod whole_state;
 pub mod window;
 
 // The tests of the core need a cipher suite and are built only with one (each file says so);
@@ -162,6 +163,8 @@ mod unit_no_suite;
 #[cfg(test)]
 mod unit_offer;
 #[cfg(test)]
+mod unit_owner_key;
+#[cfg(test)]
 mod unit_owner_update;
 #[cfg(test)]
 mod unit_owner_work;
@@ -223,6 +226,8 @@ mod unit_taken_sessions;
 mod unit_transfers;
 #[cfg(test)]
 mod unit_waiting;
+#[cfg(test)]
+mod unit_whole_state;
 #[cfg(test)]
 mod unit_window;
 
@@ -352,8 +357,8 @@ struct Areas<'m> {
     hosted_keys: &'m mut [u8],
     /// Host: what the group owner does on this device (see [`manage`]).
     approved: &'m mut [u8],
-    next_owner_key_proof: &'m mut [u8],
-    next_owner_key: &'m mut [u8],
+    recovery_key_proof: &'m mut [u8],
+    given_key: &'m mut [u8],
     owner_closure: &'m mut [u8],
     draft: &'m mut [u8],
     owner_scratch: &'m mut [u8],
@@ -471,8 +476,8 @@ impl<'m> Areas<'m> {
         let (kept_updates, rest) = rest.split_at_mut_checked(areas.kept_updates)?;
         let (hosted_groups, rest) = rest.split_at_mut_checked(areas.hosted_groups)?;
         let (hosted_keys, rest) = rest.split_at_mut_checked(areas.hosted_keys)?;
-        let ([approved, next_owner_key_proof, next_owner_key], rest) =
-            split_each(rest, [areas.approved, areas.next_owner_key_proof, areas.next_owner_key])?;
+        let ([approved, recovery_key_proof, given_key], rest) =
+            split_each(rest, [areas.approved, areas.recovery_key_proof, areas.given_key])?;
         let ([owner_closure, draft, owner_scratch, copy_updates], rest) =
             split_each(rest, [areas.owner_closure, areas.draft, areas.owner_scratch, areas.copy_updates])?;
         let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
@@ -516,8 +521,8 @@ impl<'m> Areas<'m> {
             hosted_groups,
             hosted_keys,
             approved,
-            next_owner_key_proof,
-            next_owner_key,
+            recovery_key_proof,
+            given_key,
             owner_closure,
             draft,
             owner_scratch,
@@ -606,8 +611,8 @@ impl<'m> Areas<'m> {
     /// Erases what the group owner does on this device, but for what was approved, whose record may be lent
     /// from its area.
     fn erase_management(&mut self) {
-        self.next_owner_key_proof.zeroize();
-        self.next_owner_key.zeroize();
+        self.recovery_key_proof.zeroize();
+        self.given_key.zeroize();
         self.owner_closure.zeroize();
         self.draft.zeroize();
         self.owner_scratch.zeroize();
@@ -687,7 +692,7 @@ impl<'m> Areas<'m> {
             }
             RecordKind::OwnerKeyUpdate | RecordKind::OldestKeptEpoch if self.kept_updates.is_empty() => &mut [],
             RecordKind::HostedGroup if self.hosted_groups.is_empty() => &mut [],
-            RecordKind::NextOwnerKeyProof if self.next_owner_key_proof.is_empty() => &mut [],
+            RecordKind::RecoveryKeyProof if self.recovery_key_proof.is_empty() => &mut [],
             RecordKind::ApprovedChange => self.approved,
             _ => self.record_in,
         }
@@ -707,7 +712,7 @@ impl<'m> Areas<'m> {
             (RecordKind::HostLine, true) => &mut *self.next_host_line,
             (RecordKind::CertificateNumber, false) => &mut *self.certificate_number,
             (RecordKind::GroupClosure, false) => &mut *self.group_closure,
-            (RecordKind::NextOwnerKeyProof, false) => &mut *self.next_owner_key_proof,
+            (RecordKind::RecoveryKeyProof, false) => &mut *self.recovery_key_proof,
             _ => return None,
         };
         area.get_mut(..length)?.copy_from_slice(self.record_in.get(..length)?);
@@ -728,7 +733,7 @@ struct GroupRecordLengths {
     group_closure: Option<usize>,
     full_group_state: Option<usize>,
     issued_certificate: Option<usize>,
-    next_owner_key_proof: Option<usize>,
+    recovery_key_proof: Option<usize>,
     approved_change: Option<usize>,
     next_group_state: Option<usize>,
     next_own_line: Option<usize>,
@@ -762,7 +767,7 @@ impl GroupRecordLengths {
             (RecordKind::GroupClosure, ONLY_INDEX) => Some(&mut self.group_closure),
             (RecordKind::FullGroupState, ONLY_INDEX) => Some(&mut self.full_group_state),
             (RecordKind::GroupStateCertificate, ONLY_INDEX) => Some(&mut self.issued_certificate),
-            (RecordKind::NextOwnerKeyProof, ONLY_INDEX) => Some(&mut self.next_owner_key_proof),
+            (RecordKind::RecoveryKeyProof, ONLY_INDEX) => Some(&mut self.recovery_key_proof),
             (RecordKind::ApprovedChange, ONLY_INDEX) => Some(&mut self.approved_change),
             _ => None,
         }
@@ -1495,7 +1500,7 @@ impl<'m> Core<'m> {
             | RecordKind::OwnLine
             | RecordKind::HostLine
             | RecordKind::CertificateNumber
-            | RecordKind::NextOwnerKeyProof
+            | RecordKind::RecoveryKeyProof
             | RecordKind::GroupClosure => {
                 // Read alone now; checked with the others when the first session starts.
                 let config = &self.config;
@@ -1505,7 +1510,7 @@ impl<'m> Core<'m> {
                     RecordKind::OwnLine => group::decode_own_line(bytes, config).map(|_| ()),
                     RecordKind::HostLine => group::decode_host_line(bytes, config).map(|_| ()),
                     RecordKind::GroupClosure => ending::decode_group_closure(bytes, config).map(|_| ()),
-                    RecordKind::NextOwnerKeyProof => approved::decode_next_owner_key_proof(bytes, config).map(|_| ()),
+                    RecordKind::RecoveryKeyProof => approved::decode_recovery_key_proof(bytes, config).map(|_| ()),
                     _ => group::decode_certificate_number(bytes, config).map(|_| ()),
                 };
                 read.map_err(|refusal| record_failure(refusal, here!()))?;
@@ -1697,7 +1702,7 @@ impl<'m> Core<'m> {
             return Err(group::refused_set(names::Rule::CipherSuite, here!()));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
-        group::check_one_group(crypto, &state.state.group, &group)
+        group::check_one_group(crypto, &state.state.group(), &group)
     }
 
     /// Takes the Group of the group state given back in place of the Group record if it is of a later
@@ -1712,7 +1717,7 @@ impl<'m> Core<'m> {
         let state = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
         let record = self.areas.group.get(..group_length).ok_or_else(|| internal(here!()))?;
         let (suite, group) = group::decode_group(record, &self.config).map_err(|_| internal(here!()))?;
-        let reached = state.state.group;
+        let reached = state.state.group();
         if suite != state.suite || reached.epoch <= group.epoch {
             return Ok(());
         }
@@ -1796,8 +1801,8 @@ impl<'m> Core<'m> {
         // The records were read alone when they were given back.
         let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
         let (_, full, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
-        let member = (member.group.epoch, member.group_state_number);
-        if member >= (full.group_state.group.epoch, full.group_state.group_state_number) {
+        let member = (member.group().epoch, member.group_state_number);
+        if member >= (full.group_state.group().epoch, full.group_state.group_state_number) {
             return Ok(false);
         }
         let Some(certificate_length) = lengths.issued_certificate else { return Ok(true) };
@@ -1821,7 +1826,7 @@ impl<'m> Core<'m> {
         let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
         let (_, hosted, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
         let hosted = &hosted.group_state;
-        Ok((member.group.epoch, member.group_state_number) > (hosted.group.epoch, hosted.group_state_number))
+        Ok((member.group().epoch, member.group_state_number) > (hosted.group().epoch, hosted.group_state_number))
     }
 
     // ---------------------------------------------------------------------------------------

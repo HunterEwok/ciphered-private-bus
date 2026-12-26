@@ -16,15 +16,22 @@
   under, nor one that revokes the key of its own host or suspends its own host, which is malformed; the
   first group state certificate the host signs for a group state suspends no member; the host keeps its
   suspensions in persistent memory;
-- the owner key update, which opens the next epoch and which only the next owner key, whose hash the
-  epoch holds, approves, as it alone closes the group (pre-rotation); every two adjacent epochs are so
+- the owner key of an epoch, which alone approves the group states of that epoch, and the recovery key,
+  whose hash the epoch holds and which confirms the owner key of the epoch it begins (the one of the first
+  epoch is confirmed with a key made for that alone); a device takes a group state, one that removes it
+  included, only under an owner key confirmed for the epoch of that state, keeps that key while it holds the
+  epoch, and takes no group state of the epoch under another one, confirmed or not; a new device keeps the
+  owner key of the group state it is shown; the group owner confirms the owner key of an epoch on one device,
+  the host, also before it holds a group state of that epoch;
+- the owner key update, which opens the next epoch and which only the recovery key approves, as it alone
+  closes the group (pre-rotation); every two adjacent epochs are so
   linked, a fact the reachable runs are asked with and the proof does without (check 2); the move
   of a device to it, epoch by epoch through the record of each, by the device's own comparison of
   the epochs, in one step; a
   member may also pass into the next epoch by the record of its epoch alone, with the group state it
   holds, and then takes nothing of the epoch it left and, until it holds a group state of its new epoch,
   takes no group state certificate, opens no transfer and accepts no setup packet; the records are taken
-  from anybody, the host brings them; group closure carries only the signature of the next owner key,
+  from anybody, the host brings them; group closure carries only the signature of the recovery key,
   anybody may deliver it, a device takes it in the epoch it closes, which a device that missed updates
   reaches by the records (the model takes group closure of a later epoch in one step, with the records);
   a device keeps the group closure it took in persistent memory;
@@ -94,9 +101,11 @@
   explicit forgetting drops every transfer up to its threshold, while a receiver that frees the record
   of a finished transfer to make room for a new one raises its threshold and keeps its open transfers;
 - an adversary that owns the network and may compromise any device at any time, and may steal any
-  owner key; the owner key of an epoch is the next owner key of the epoch before, so a stolen past
-  owner key gives the record and the closure of that earlier epoch to the devices still in it (the
-  second record a thief of such a key may sign after the group owner's is in the model of the keys).
+  owner key or recovery key: a stolen owner key approves group states of its own epoch and gives nothing
+  in the next one; a stolen recovery key, also after its owner key update, gives the record and the
+  closure of the epoch before to the devices still in it, and confirms an owner key of the thief for the
+  devices that keep none of the epoch it began (the second record a thief of such a key may sign after the
+  group owner's is in the model of the keys).
 
 It is the only record of the model.
 
@@ -120,8 +129,8 @@ file of its own, so it changes no answer. All checks wait in one queue, whatever
 many of them under way at once as there are solvers, since a question is asked under two seeds.
 `TIMES_OUT` names a file that keeps the seconds of each check, and `TIMES` such a file of an earlier
 run: the longest checks then start first. Neither changes any answer. A line too long for a terminal is
-printed without its middle and a run that is found has a limit of lines (`bus_print.py`); `FULL_OUT` names
-a folder that gets them whole.
+printed without its middle and a run that is found has a limit of lines (`bus_print.py`); `FULL_OUT`
+names a folder that gets them whole.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
@@ -236,7 +245,7 @@ from Z3 and is put to Z3 again with a new seed.
 Every question of checks 2 to 6, on a run or on a breakage, is also answered by each of the two
 solvers by itself, in two passes. In the first the two are asked beside each other and the first
 answer is taken, which gives a first result of the whole check early. A run is asked of Z3 under its
-seeds in the way described below for a question about a proof, and of CVC4 beside it
+seeds in the way described below for a question about a variant of the model, and of CVC4 beside it
 (`bus_race.py`): at once for a run that is looked for, which CVC4 finds by finite model finding, and
 after twenty seconds for a run that must not exist. In the second pass `bus_other.py` puts each of
 these questions to the solver whose answer was not taken, from nothing. The check passes only if
@@ -280,24 +289,30 @@ Symbols that never change and that nothing but axioms uses are left out with the
 found for every run of the copy, whatever else it holds: an order of a sort, the adjacency of epochs with the
 owner keys of an epoch, the fields of a transfer key. So nothing the solver is asked about stands unused.
 
-mypyvy does not check that the verification conditions lie in a decidable fragment. A result
-"all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under
-one seed and no answer in minutes under another, on the same property of the same step. No question
-about a proof is therefore left to one seed; the method and its sources are under "Restarts and a
-portfolio of solvers" in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step for a minute; the
-properties it has not answered by then are asked each in a solver run of its own, a few at a time, with
-the seeds 0 and 1 at once and then 2 and 3 at once, a short time each, then a longer time each, then
-with a new seed and twice the time each time, until there is an answer or Z3 has ended with
-"unknown" under eight new seeds, which leaves the question without an answer: a run that answers
-stops the run beside it. A proof completed under any seed is a proof, and the check names
-at its end the steps asked so. The proof of the model itself is thus taken from each solver apart. A
-question about a variant of the model (checks 4 to 6), whether its proof fails, is put to Z3 in the
-same way and, if Z3 has not answered in twenty seconds, to CVC4 beside it (`bus_race.py`); the first pass
-takes the first answer of either solver, a state that breaks the proof or a proof, and the check names at
-its end the variants CVC4 answered first. In check 6 the whole step is asked of Z3 first, briefly, two seeds at once; if no seed
-answers, each property is asked in a run of its own, in the way just described, since in one run over
-the whole step what the solver learns on one property can slow its search on the next. Check 6
-reports `FAIL` for no answer only if both solvers end without one.
+mypyvy does not check that the verification conditions lie in a decidable fragment. A result "all ok" is
+a proof. The time Z3 takes on one question depends on its random seed: a second under one seed and no
+answer in minutes under another, on the same property of the same step. No question about a proof is
+therefore left to one seed; the method and its sources are under "Restarts and a portfolio of solvers"
+in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step
+for a minute; the properties it has not answered by then are asked each apart, a few at a time, under
+several seeds beside each other (`bus_seeds.py`): the seeds 0 and 1 at once, and, while neither has
+answered, two more beside them each time the newest have run for ten seconds, up to eight at once, each
+for forty seconds; the next eight seeds are given twice these times, and so on. The first answer of any
+seed is taken and the other runs are stopped. This weakens nothing: the obligations are the same under
+every seed, a completed proof is a proof whatever the seed, and a run that is stopped or ends with
+"unknown" is not counted as an answer. A property is asked on until it has an answer, and the step is
+proved only when every property has one. The check names at its end the steps asked so and how many
+answers were taken from each seed; `TIMES_OUT` keeps the seed of each. The proof of the model itself is
+thus taken from each solver apart. A question about a variant of the model (checks 4 to 6), whether its
+proof fails, is put to Z3 with the seeds 0 and 1 at once and then 2 and 3 at once, a short time each,
+then a longer time each, then with a new seed and twice the time each time, until there is an answer or
+Z3 has ended with "unknown" under eight new seeds, which leaves the question without an answer; if Z3
+has not answered in twenty seconds, it is put to CVC4 beside it (`bus_race.py`). The first pass takes
+the first answer of either solver, a state that breaks the proof or a proof, and the check names at its
+end the variants CVC4 answered first. In check 6 the whole step is asked of Z3 first, briefly, two seeds
+at once; if no seed answers, each property is asked in a run of its own, in the way just described,
+since in one run over the whole step what the solver learns on one property can slow its search on the
+next. Check 6 reports `FAIL` for no answer only if both solvers end without one.
 
 mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
 property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.
@@ -307,6 +322,20 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- That an owner key is confirmed is a fact of the model (`confirmed`): that the confirmation is a signature
+  of the recovery key over the group and the owner key is not in it, and neither is the message that
+  carries it. A host takes its first group state of an epoch in the model also without the step
+  `confirm_key`; in the bus the owner key is confirmed first.
+- Two group states of one epoch never have one number in the model, also where they are signed under two
+  owner keys, one of them confirmed by a thief. In the bus the thief counts by itself, so a device it led
+  away and one it did not may hold two group states under one number; what the two then do with each other
+  is not shown.
+- A device that took an owner key confirmed by a thief refuses the group states of the group owner until the
+  end of the epoch: the next owner key update brings it back, and nothing before it does. A device that such
+  a group state removed has stopped, and comes back only by bootstrapping, as another device.
+- That the owner key is new in every epoch is a duty of the group owner (Attacker and Assumptions, 1). The
+  model does not take it as a fact: it has a run in which a stolen owner key confirmed again in the next
+  epoch approves a group state there.
 - The key of a direction is given by the two devices and their sessions in the model (`key_of`). The model
   does not say that two directions have two keys: what is proved holds in every world, those included in
   which they have, as on the bus. In the format a pipe that two sessions open

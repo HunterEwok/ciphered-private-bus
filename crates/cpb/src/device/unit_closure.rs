@@ -295,7 +295,7 @@ fn a_device_the_last_group_state_does_not_name_gets_no_answer_after_the_closure(
     let mut nodes = nodes_in(&mut memories, closing_config());
     let groups = epochs(&nodes, 0);
     let mut removing = without_first(&nodes, REMOVING);
-    removing.next_owner_key_hash.clone_from(&groups[0].next_owner_key_hash);
+    removing.recovery_key_hash.clone_from(&groups[0].recovery_key_hash);
     removing.sign();
     host_starts_closed(&mut nodes[HOST], &[removing], 0);
     sent_by(&mut nodes[HOST]);
@@ -414,7 +414,7 @@ fn a_signature_asked_for_before_the_closure_issues_no_certificate() {
     let mut memory = Memory::new(&config, 0);
     let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
     let mut core = external_core(&mut memory, config, &public);
-    let group = group_with_host(&public).naming_next_owner();
+    let group = group_with_host(&public).naming_recovery_key();
     for (kind, bytes) in group.host_records() {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }

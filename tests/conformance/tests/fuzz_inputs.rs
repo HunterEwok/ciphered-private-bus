@@ -62,7 +62,7 @@ use cpb_conformance::judge::{
     CodeReader, Confirmation, Genuine, Given, Lengths, code_fault, header_fault, lawful_answer, must_discard,
     named_key, names_a_check, owes_a_check,
 };
-use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
+use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, recovery_keys};
 use cpb_conformance::observe::{epoch_of_group_state, suite_lengths, supported_suites};
 use cpb_conformance::short_codes::SESPAKE_SUITE;
 use cpb_conformance::states::{DeviceState, Snapshot, Subject, expect_state, message_kind, reach, snapshot};
@@ -855,8 +855,8 @@ struct FuzzedCopies {
     /// The copies as the host made them: one that ends with an owner key update, and one of the group
     /// state after it.
     copies: Vec<Vec<u8>>,
-    /// The public next owner key of both.
-    next_owner_key: Vec<u8>,
+    /// The public recovery key of both.
+    recovery_key: Vec<u8>,
     member: usize,
     new_device: usize,
 }
@@ -872,8 +872,8 @@ impl FuzzedCopies {
         let mut copies = vec![last_group_copy(&world, &group)?];
         next_group_state(&mut world, test, &group)?;
         copies.push(last_group_copy(&world, &group)?);
-        let (next_owner_key, _) = next_owner_keys(&mut world, &group)?;
-        let mut fuzzed = Self { world, captured, reader, copies, next_owner_key, member, new_device: member };
+        let (recovery_key, _) = recovery_keys(&mut world, &group)?;
+        let mut fuzzed = Self { world, captured, reader, copies, recovery_key, member, new_device: member };
         fuzzed.take_a_new_device(test, suite)?;
         Ok(fuzzed)
     }
@@ -903,7 +903,7 @@ impl FuzzedCopies {
         let participant = Participant::Device(device);
         let before = snapshot(&mut self.world, device)?;
         let mark = self.world.mark();
-        let call = match self.world.take_group_copy(device, copy, part_size, &self.next_owner_key) {
+        let call = match self.world.take_group_copy(device, copy, part_size, &self.recovery_key) {
             Ok(call) => call,
             Err(error) => {
                 judged.breaks_a_rule(&error);
@@ -950,7 +950,7 @@ impl FuzzedCopies {
 
     /// Gives `copy` to the group member and to the new device.
     fn judge(&mut self, copy: &[u8], part_size: usize) -> Result<Judged, Failure> {
-        let checked = self.captured.check_group_copy(&mut self.world, &self.reader, (copy, &self.next_owner_key))?;
+        let checked = self.captured.check_group_copy(&mut self.world, &self.reader, (copy, &self.recovery_key))?;
         let is_unchanged = self.copies.iter().any(|original| original == copy);
         let of_member = self.judge_copy(self.member, (copy, part_size), is_unchanged, &checked)?;
         let mut judged = self.judge_copy(self.new_device, (copy, part_size), is_unchanged, &checked)?;

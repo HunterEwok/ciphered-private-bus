@@ -20,7 +20,7 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, epochs_changed_to,
     hosted_group, hosted_group_with, new_device_with, next_group_state, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
+use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, recovery_keys};
 use cpb_conformance::observe::{required, sent_by_device};
 use cpb_conformance::runs::{
     FIRST_DATA_PACKET, RUN_TRANSFER_PROTOCOL, member_at, open_run_transfer, run_suite, send_run_packet, take_sent_by,
@@ -362,8 +362,7 @@ impl EpochsAhead {
         let captured = Captured::attach(world)?;
         let bearer = captured.add_detached(world, "bearer", suite)?;
         let first = next_update(world, test, group)?;
-        let copy =
-            GivenCopy { bytes: last_group_copy(world, group)?, next_owner_key: next_owner_keys(world, group)?.0 };
+        let copy = GivenCopy { bytes: last_group_copy(world, group)?, recovery_key: recovery_keys(world, group)?.0 };
         let second = next_update(world, test, group)?;
         next_group_state(world, test, group)?;
         let approved = last_group_copy(world, group)?;
@@ -529,7 +528,7 @@ impl ChangeThatWaits {
             }
             opened = opened.saturating_add(1);
         }
-        let copy = world.take_group_copy(device, &ahead.copy.bytes, GROUP_COPY_PART, &ahead.copy.next_owner_key)?;
+        let copy = world.take_group_copy(device, &ahead.copy.bytes, GROUP_COPY_PART, &ahead.copy.recovery_key)?;
         world.answer_stores_alone(device)?;
         let epoch = state_of(world, device)?.epoch;
         let observed = format!(

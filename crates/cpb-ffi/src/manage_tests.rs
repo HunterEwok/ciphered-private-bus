@@ -17,7 +17,7 @@
 use core::ptr::{null, null_mut};
 
 use cpb::device::log::MAX_HASH_LENGTH;
-use cpb::device::names::KeyLocation;
+use cpb::device::names::{GroupStateSource, KeyLocation};
 use cpb::status::Status;
 
 use crate::core_api::*;
@@ -39,6 +39,41 @@ fn empty_request() -> AdmissionRequestFields {
         proposed_display_name: none,
         code_number: none,
     }
+}
+
+/// An empty `cpb_group_state` of the first minor version.
+fn empty_group_state() -> GroupStateFields {
+    GroupStateFields {
+        struct_size: u32::try_from(size_of::<GroupStateFields>()).unwrap(),
+        epoch: 0,
+        group_state_number: 0,
+        application_data_hash: ApplicationDataHashFields { length: 0, bytes: [0; MAX_HASH_LENGTH] },
+        group_name: LentBytes { bytes: null(), length: 0 },
+        line_count: 0,
+    }
+}
+
+/// An empty `cpb_group_state_line` of the first minor version.
+fn empty_line() -> GroupStateLineFields {
+    GroupStateLineFields {
+        struct_size: u32::try_from(size_of::<GroupStateLineFields>()).unwrap(),
+        device: KeyReferenceFields { length: 0, bytes: [0; MAX_HASH_LENGTH] },
+        display_name: LentBytes { bytes: null(), length: 0 },
+        is_host: false,
+    }
+}
+
+/// What the two functions that read a group state answer on `core` for `source`.
+fn reading(core: *const CoreHandle, source: u32) -> [Status; 2] {
+    let (mut state, mut line) = (empty_group_state(), empty_line());
+    // SAFETY: a core of the test or null, and structures of the test of the sizes they state.
+    let answers = unsafe {
+        [
+            cpb_core_get_group_state(core, source, &raw mut state),
+            cpb_core_get_group_state_line(core, source, 0, &raw mut line),
+        ]
+    };
+    answers.map(|value| Status::from_value(value).unwrap())
 }
 
 /// A reference of a device no group names.
@@ -74,6 +109,7 @@ fn answers(core: *mut CoreHandle) -> [Vec<Status>; 2] {
                 cpb_core_draft_find_member(core, &raw const device, null_mut()),
                 cpb_core_draft_set_group_name(core, null(), few),
                 cpb_core_draft_set_application_data_hash(core, null(), few),
+                cpb_core_approve_draft(core, START_TIME, null(), few),
                 cpb_core_update_owner_key(core, START_TIME, null(), few, at, few),
                 cpb_core_update_owner_key(core, START_TIME, at, few, null(), few),
                 cpb_core_sign_group_closure(core, null(), few),
@@ -89,7 +125,7 @@ fn answers(core: *mut CoreHandle) -> [Vec<Status>; 2] {
                 cpb_core_draft_set_session_lifetime(core, 1),
                 cpb_core_draft_set_group_name(core, name.as_ptr(), name.len()),
                 cpb_core_draft_set_application_data_hash(core, at, few),
-                cpb_core_approve_draft(core, START_TIME),
+                cpb_core_approve_draft(core, START_TIME, at, few),
                 cpb_core_update_owner_key(core, START_TIME, at, few, at, few),
                 cpb_core_sign_group_closure(core, at, few),
             ],
@@ -133,6 +169,48 @@ fn each_function_refuses_a_null_core_a_null_argument_and_a_device_that_does_not_
     drop(memory);
 }
 
+#[test]
+fn reading_a_group_state_refuses_what_it_cannot_take_and_a_core_that_holds_none() {
+    let sources = GroupStateSource::ALL.map(GroupStateSource::value);
+    for source in sources {
+        assert_eq!(reading(null(), source), [built(Status::InvalidArgument); 2]);
+    }
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    add_entropy(handle);
+    set_external_key(handle);
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::Ok.value());
+    store_all(handle);
+    // A device outside any group holds no group state, whichever one is asked for.
+    for source in sources {
+        assert_eq!(reading(handle, source), [built(Status::WrongState); 2]);
+    }
+    let hosted = GroupStateSource::Hosted.value();
+    for unknown in [NO_SOURCE, AFTER_THE_SOURCES, u32::MAX] {
+        assert_eq!(reading(handle, unknown), [built(Status::InvalidArgument); 2]);
+    }
+    let (mut state, mut line) = (empty_group_state(), empty_line());
+    state.struct_size -= 1;
+    line.struct_size -= 1;
+    // SAFETY: a live core, and pointers that are null or to structures of the test.
+    let refused = unsafe {
+        [
+            cpb_core_get_group_state(handle, hosted, null_mut()),
+            cpb_core_get_group_state_line(handle, hosted, 0, null_mut()),
+            cpb_core_get_group_state(handle, hosted, &raw mut state),
+            cpb_core_get_group_state_line(handle, hosted, 0, &raw mut line),
+        ]
+    };
+    assert_all(&refused.map(|value| Status::from_value(value).unwrap()), built(Status::InvalidArgument));
+    drop(memory);
+}
+
+/// Values of `cpb_group_state_source` that name no group state: the one before the first and the one after the
+/// last.
+const NO_SOURCE: u32 = 0;
+const AFTER_THE_SOURCES: u32 = 4;
+
 #[cfg(all(feature = "host", feature = "key-in-library"))]
 pub(crate) mod life {
     use core::ffi::CStr;
@@ -159,8 +237,17 @@ pub(crate) mod life {
     const COPY_PART: usize = 100;
     /// The byte of the randomness of the owner signatures.
     const SIGNING_BYTE: u8 = 0x6B;
-    /// The first bytes of the candidates of the owner keys: another key for each.
+    /// The first bytes of the candidates of the keys of the group owner that a test gives: the confirming key of
+    /// the first epoch, then the recovery key of each epoch.
     const OWNER_KEYS: [u8; 3] = [0x20, 0x28, 0x30];
+    /// The first byte of the candidate of the owner key of the first epoch; each epoch after it has the next one.
+    const FIRST_EPOCH_OWNER_KEY: u8 = 0x21;
+    /// The epochs whose owner keys the tests have.
+    const EPOCHS_WITH_OWNER_KEYS: u16 = 4;
+    /// What the group owner signs in an approval: the owner key confirmation in the first one of an epoch, and
+    /// the group state.
+    const PURPOSE_CONFIRMATION: &str = "confirm the owner key of the epoch";
+    const PURPOSE_GROUP_STATE: &str = "approve a group state";
     /// The session lifetime of the group, in seconds.
     const LIFETIME: u32 = 600;
     /// The bytes of the application data hash of the group.
@@ -181,6 +268,32 @@ pub(crate) mod life {
         });
         assert!(made);
         (private, public)
+    }
+
+    /// The owner key pair of `epoch` in the tests: another one in each epoch, and none of the keys that a test
+    /// gives by its first byte.
+    pub(crate) fn epoch_owner_key(crypto: &dyn SuiteCrypto, epoch: u16) -> (Vec<u8>, Vec<u8>) {
+        owner_key(crypto, FIRST_EPOCH_OWNER_KEY.checked_add(u8::try_from(epoch).unwrap()).unwrap())
+    }
+
+    /// The group owner approves the draft of `core` at `now` with the owner key of its epoch.
+    pub(crate) fn approve_draft(core: *mut CoreHandle, now: u64) {
+        let mut state = empty_state();
+        // SAFETY: a live core and a structure of the test of the size it states.
+        ok(unsafe { cpb_core_get_state(core, &raw mut state) });
+        let suite = u16::try_from(state.cipher_suite).ok().and_then(CipherSuite::from_value).unwrap();
+        let (_, key) = epoch_owner_key(suite_crypto(suite).unwrap(), state.epoch);
+        // SAFETY: a live core and bytes of the test.
+        ok(unsafe { cpb_core_approve_draft(core, now, key.as_ptr(), key.len()) });
+    }
+
+    /// Answers the signature requests of an approval on `core`: that of the owner key confirmation first, in the
+    /// first approval of an epoch, then that of the group state.
+    pub(crate) fn sign_approval(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)]) {
+        let purposes = sign(core, keys);
+        let (state, confirmation) = purposes.split_last().unwrap();
+        assert_eq!(state, PURPOSE_GROUP_STATE);
+        assert!(confirmation.iter().eq(confirmation.first().filter(|first| *first == PURPOSE_CONFIRMATION)));
     }
 
     /// Checks that a call answered `CPB_STATUS_OK`.
@@ -210,7 +323,8 @@ pub(crate) mod life {
         (memory, handle)
     }
 
-    /// Answers every owner signature request of `core` with the key of `keys` it names; their purposes.
+    /// Answers every owner signature request of `core` with the key it names, one of `keys` or the owner key of
+    /// an epoch; their purposes.
     pub(crate) fn sign(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
         let mut purposes = Vec::new();
         loop {
@@ -230,15 +344,58 @@ pub(crate) mod life {
             purposes.push(unsafe { CStr::from_ptr(request.purpose) }.to_str().unwrap().to_owned());
             let suite = u16::try_from(request.cipher_suite).ok().and_then(CipherSuite::from_value).unwrap();
             let crypto = suite_crypto(suite).unwrap();
-            let (private, _) = keys.iter().find(|(_, key)| *key == public).unwrap();
+            let of_epochs = (0..EPOCHS_WITH_OWNER_KEYS).map(|epoch| epoch_owner_key(crypto, epoch));
+            let given = keys.iter().find(|(_, key)| *key == public).cloned();
+            let (private, _) = given.or_else(|| of_epochs.into_iter().find(|(_, key)| *key == public)).unwrap();
             let lengths = crypto.private_lengths().signature(Signer::Owner);
             let mut signature = vec![0; suite.lengths().owner_signature];
             crypto
-                .sign(Signer::Owner, private, &[&content], &vec![SIGNING_BYTE; lengths.randomness], &mut signature)
+                .sign(Signer::Owner, &private, &[&content], &vec![SIGNING_BYTE; lengths.randomness], &mut signature)
                 .unwrap();
             // SAFETY: a live core and bytes of the test.
             ok(unsafe { cpb_core_supply_signature(core, request.request_id, signature.as_ptr(), signature.len()) });
         }
+    }
+
+    /// What `core` shows of the group state `source` names: its epoch, number, application data hash and name,
+    /// and of each line the key reference, the name and whether it is the host.
+    type Shown = (u16, u32, Vec<u8>, Vec<u8>, Vec<(Vec<u8>, Vec<u8>, bool)>);
+
+    /// The group state `source` names as `core` shows it; past its last line it gives `CPB_STATUS_EMPTY`.
+    fn shown(core: *mut CoreHandle, source: GroupStateSource) -> Shown {
+        let source = source.value();
+        let mut state = empty_group_state();
+        // SAFETY: a live core and a structure of the test of the size it states; the core lends the bytes until
+        // the next call into it, here and below.
+        let (hash, name) = unsafe {
+            ok(cpb_core_get_group_state(core, source, &raw mut state));
+            let hash = state.application_data_hash;
+            let name = slice::from_raw_parts(state.group_name.bytes, state.group_name.length).to_vec();
+            (hash.bytes[..usize::from(hash.length)].to_vec(), name)
+        };
+        let lines = (0..state.line_count).map(|index| {
+            let mut line = empty_line();
+            // SAFETY: as above.
+            unsafe {
+                ok(cpb_core_get_group_state_line(core, source, index, &raw mut line));
+                let name = slice::from_raw_parts(line.display_name.bytes, line.display_name.length).to_vec();
+                (line.device.bytes[..usize::from(line.device.length)].to_vec(), name, line.is_host)
+            }
+        });
+        let lines = lines.collect();
+        let mut line = empty_line();
+        // SAFETY: as above.
+        let past = unsafe { cpb_core_get_group_state_line(core, source, state.line_count, &raw mut line) };
+        assert_eq!(past, Status::Empty.value());
+        (state.epoch, state.group_state_number, hash, name, lines)
+    }
+
+    /// The key reference of the device of `core`.
+    fn device_of(core: *mut CoreHandle) -> Vec<u8> {
+        let mut state = empty_state();
+        // SAFETY: a live core and a structure of the test of the size it states.
+        ok(unsafe { cpb_core_get_state(core, &raw mut state) });
+        state.device.bytes[..usize::from(state.device.length)].to_vec()
     }
 
     /// The role, epoch and group state number of `core`.
@@ -299,11 +456,11 @@ pub(crate) mod life {
             ok(cpb_core_draft_set_session_lifetime(core, LIFETIME));
             ok(cpb_core_draft_set_group_name(core, name.as_ptr(), name.len()));
             assert_eq!(cpb_core_draft_set_permissions(core, NO_LINE, 0, 1, true), Status::InvalidArgument.value());
-            ok(cpb_core_approve_draft(core, START_TIME));
         }
+        approve_draft(core, START_TIME);
         // The random seed of the salts is written before the group owner is asked to sign.
         let mut records = store_all(core);
-        assert_eq!(sign(core, keys).len(), 1);
+        sign_approval(core, keys);
         records.append(&mut store_all(core));
         records.into_iter().find(|record| record.kind == RecordKind::GroupCopy.value()).unwrap().bytes
     }
@@ -317,12 +474,14 @@ pub(crate) mod life {
     fn a_group_is_created_and_moved_to_another_host_through_the_exported_functions() {
         let crypto = suite_crypto(first_suite()).unwrap();
         let keys = OWNER_KEYS.map(|first| owner_key(crypto, first));
-        let [(_, owner), (_, next), (_, after)] = &keys;
+        let [(_, confirming), (_, next), (_, after)] = &keys;
         let suite = suite_values()[0];
 
         let (memory, first) = device(ENTROPY[0]);
         // SAFETY: a live core and bytes of the test, here and below.
-        ok(unsafe { cpb_core_create_group(first, suite, owner.as_ptr(), owner.len(), next.as_ptr(), next.len()) });
+        ok(unsafe {
+            cpb_core_create_group(first, suite, confirming.as_ptr(), confirming.len(), next.as_ptr(), next.len())
+        });
         assert_eq!(sign(first, &keys).len(), 1);
         store_all(first);
         assert_eq!(state_of(first), (Role::HostWithoutGroupState, 0, 0));
@@ -342,6 +501,11 @@ pub(crate) mod life {
         let copy = approve_with_own_line(first, &keys, b"first", 0);
         assert_eq!(state_of(first), (Role::Host, 0, 1));
         assert_eq!([data_hash_of(first), accepted_data_hash(first)], [data_hash.clone(), data_hash.clone()]);
+        // The host shows the group state it holds with its one line.
+        let first_line = (device_of(first), b"first".to_vec(), true);
+        let hosted = (0, 1, data_hash.clone(), b"first".to_vec(), vec![first_line.clone()]);
+        assert_eq!(shown(first, GroupStateSource::Hosted), hosted);
+        assert_eq!(reading(first, GroupStateSource::Copy.value()), [Status::WrongState; 2]);
 
         // The other device takes the copy in parts.
         let (other_memory, second) = device(ENTROPY[1]);
@@ -357,6 +521,9 @@ pub(crate) mod life {
         }
         store_all(second);
         assert_eq!(state_of(second), (Role::HostWithoutGroupState, 0, 0));
+        // It shows the group state of the copy, in which the first device is the host.
+        assert_eq!(shown(second, GroupStateSource::Copy), hosted);
+        assert_eq!(reading(second, GroupStateSource::Hosted.value()), [Status::WrongState; 2]);
         let (from, to) = ((next.as_ptr(), next.len()), (after.as_ptr(), after.len()));
         // SAFETY: as above.
         ok(unsafe { cpb_core_update_owner_key(second, START_TIME, from.0, from.1, to.0, to.1) });
@@ -365,8 +532,15 @@ pub(crate) mod life {
         assert_eq!(state_of(second), (Role::HostWithoutGroupState, 1, 0));
         // SAFETY: as above.
         ok(unsafe { cpb_core_draft_begin(second) });
+        // Its draft begins with the line of the copy, which is not its own, in the epoch it holds.
+        let drafted =
+            (1, 0, data_hash.clone(), b"first".to_vec(), vec![(first_line.0.clone(), first_line.1.clone(), false)]);
+        assert_eq!(shown(second, GroupStateSource::Draft), drafted);
         approve_with_own_line(second, &keys, b"second", 1);
         assert_eq!(state_of(second), (Role::Host, 1, 1));
+        let lines = vec![drafted.4[0].clone(), (device_of(second), b"second".to_vec(), true)];
+        assert_eq!(shown(second, GroupStateSource::Hosted), (1, 1, data_hash.clone(), b"second".to_vec(), lines));
+        assert_eq!(reading(second, GroupStateSource::Copy.value()), [Status::WrongState; 2]);
         // The copy carried the application data hash to the draft of the new host.
         assert_eq!([data_hash_of(second), accepted_data_hash(second)], [data_hash.clone(), data_hash]);
 

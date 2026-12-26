@@ -28,7 +28,7 @@ use cpb_conformance::group::{
     step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{FormerHost, group_closure, last_group_copy, move_host_to_captured};
+use cpb_conformance::manage::{FormerHost, approve_draft, group_closure, last_group_copy, move_host_to_captured};
 use cpb_conformance::observe::{devices_named, required};
 use cpb_conformance::runs::{member_at, open_run_transfer, send_run_packet, transfer_goes_through, transfers_taken};
 use cpb_conformance::states::{
@@ -928,7 +928,7 @@ fn link(world: &mut World, test: &str, group: &Group, lines: &[(u16, u16)], allo
             step_ok(world, test, "api.md 8.3", call)?;
         }
     }
-    let call = world.approve_draft(group.host.device)?;
+    let call = approve_draft(world, group, group.host.device)?;
     step_ok(world, test, "api.md 8.3, format 11.3", call)?;
     settle_network(world, test)
 }

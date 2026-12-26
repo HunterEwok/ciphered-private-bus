@@ -41,7 +41,10 @@ fn check(name: &str, expected: PerSuite, measure: impl Fn(Samples) -> Option<usi
 
 #[test]
 fn group_state_messages_have_the_sizes_of_13_4() {
-    check("GroupState", all([312, 16_455, 7402, 7482, 439, 312]), |s| Some(size(s.suite, &s.group_state(1))));
+    check("GroupState", all([448, 32_734, 14_628, 14_708, 702, 448]), |s| Some(size(s.suite, &s.group_state(1))));
+    check("OwnerKeyConfirmation", all([237, 16_363, 9854, 9870, 427, 237]), |s| {
+        Some(size(s.suite, &s.owner_key_confirmation()))
+    });
     check("OwnerKeyUpdate", all([271, 16_397, 9888, 9920, 461, 271]), |s| Some(size(s.suite, &s.owner_key_update())));
     check("GroupClosure", all([239, 16_365, 9856, 9872, 429, 239]), |s| Some(size(s.suite, &s.group_closure())));
     check("GroupStateCertificate with empty sets", all([194, 2533, 5966, 7300, 257, 194]), |s| {
@@ -74,14 +77,14 @@ fn session_messages_have_the_sizes_of_13_4() {
         check("AnnouncementWithLine", all([294, 5048, 6577, 8919, 292, 294]), |s| {
             Some(size(s.suite, &s.announcement_with_line(hashes)) - s.lengths.hash * hashes)
         });
-        check("AnnouncementWithState", all([600, 21_497, 13_973, 16_395, 725, 600]), |s| {
+        check("AnnouncementWithState", all([736, 37_776, 21_199, 23_621, 988, 736]), |s| {
             Some(size(s.suite, &s.announcement_with_state(hashes)) - s.lengths.hash * hashes)
         });
     }
     let per_update = all([271, 16_397, 9888, 9920, 461, 271]);
     for updates in 0..=TRIED_UPDATES {
         for hashes in 0..=TRIED_PATH_HASHES {
-            check("HostLine with the receiver's line", all([541, 19_178, 11_405, 12_797, 666, 541]), |s| {
+            check("HostLine with the receiver's line", all([677, 35_457, 18_631, 20_023, 929, 677]), |s| {
                 let measured = size(s.suite, &s.host_line(updates, hashes, true));
                 let update = s.owner_key_update();
                 Some(
@@ -90,7 +93,7 @@ fn session_messages_have_the_sizes_of_13_4() {
                         - PATHS_WITH_THE_RECEIVERS_LINE * s.lengths.hash * hashes,
                 )
             });
-            check("HostLine with two neighbors", all([506, 17_896, 9483, 10_251, 632, 506]), |s| {
+            check("HostLine with two neighbors", all([642, 34_175, 16_709, 17_477, 895, 642]), |s| {
                 let measured = size(s.suite, &s.host_line(updates, hashes, false));
                 Some(
                     measured
@@ -150,8 +153,8 @@ fn short_code_messages_have_the_sizes_of_13_4() {
 
 #[test]
 fn the_group_copy_and_its_proof_have_the_sizes_of_13_4() {
-    check("NextOwnerKeyProof", all([172, 16_315, 7262, 7278, 299, 172]), |s| {
-        Some(size(s.suite, &s.next_owner_key_proof()))
+    check("RecoveryKeyProof", all([172, 16_315, 7262, 7278, 299, 172]), |s| {
+        Some(size(s.suite, &s.recovery_key_proof()))
     });
     for updates in 0..=TRIED_UPDATES {
         check("GroupCopy", all([185, 16_328, 7275, 7291, 312, 185]), |s| {

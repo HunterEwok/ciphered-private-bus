@@ -56,8 +56,7 @@ fn test_lines(group: &TestGroup) -> Vec<Line> {
 
 /// Approves the draft of `node`, and gives the full group state of the copy saved to `check`.
 fn approve(node: &mut Node<'_>, storage: &mut Storage, keys: &OwnerKeys, check: &dyn Fn(&FullGroupState<'_>)) {
-    node.core.approve_draft(START).unwrap();
-    assert_eq!(keys.answer(&mut node.core).len(), 1);
+    approve_signed(node, keys);
     storage.store_all(node);
     let copy = storage.copy.clone().unwrap();
     let copy = GroupCopy::read(&mut Reader::new(&copy), first_suite()).unwrap();
@@ -75,7 +74,7 @@ fn a_draft_begins_as_the_group_state_hosted() {
     approve(host, &mut storages[HOST], &keys, &|full| {
         let state = &full.group_state;
         assert_eq!((state.group_state_number, state.host, state.line_count), (LATER, HOST_LINE, LINES));
-        assert_eq!(state.group, group.group());
+        assert_eq!(state.group(), group.group());
         assert_eq!(state.max_session_lifetime, TEST_SESSION_LIFETIME);
         assert_eq!(state.application_data_hash, group.application_data_hash);
         assert_eq!(lines_of(full), test_lines(&group));
@@ -203,7 +202,7 @@ fn only_the_host_drafts_and_every_other_call_needs_a_draft() {
             core.draft_set_session_lifetime(NEW_LIFETIME),
             core.draft_set_group_name(NEW_GROUP_NAME),
             core.draft_set_application_data_hash(&vec![0; first_suite().lengths().hash]),
-            core.approve_draft(START),
+            core.approve_draft(START, &any_owner_key()),
         ]
     };
     assert_eq!(calls(&mut nodes[HOST].core), [Err(Status::WrongState); 8]);
@@ -242,11 +241,11 @@ fn a_draft_is_approved_only_with_a_line_of_the_device_a_lifetime_and_a_name() {
         for (_, part) in parts.iter().enumerate().filter(|(index, _)| *index != missing) {
             part(&mut node.core);
         }
-        assert_eq!(node.core.approve_draft(START), Err(Status::WrongState));
+        assert_eq!(node.core.approve_draft(START, &keys.owner_of(&node.core)), Err(Status::WrongState));
     }
     // What was missing is added.
     name(&mut node.core);
-    node.core.approve_draft(START).unwrap();
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
 }
 
 #[test]
@@ -260,7 +259,7 @@ fn a_host_without_the_proof_of_its_group_approves_nothing() {
     };
     super::unit_state::host_joins(&mut nodes[HOST].core, &group);
     nodes[HOST].core.draft_begin().unwrap();
-    assert_eq!(nodes[HOST].core.approve_draft(START), Err(Status::WrongState));
+    assert_eq!(nodes[HOST].core.approve_draft(START, &any_owner_key()), Err(Status::WrongState));
 }
 
 #[test]
@@ -275,7 +274,7 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_group_state_before_or_the_one_a
     after.2 = LATER;
     let act = |node: &mut Node<'_>| {
         node.core.draft_begin().unwrap();
-        node.core.approve_draft(START).unwrap();
+        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     };
     let reached = lose_power_at_every_record(&config, &keys, &storages[HOST], &act);
     write_every_part_of_every_set(&config, &keys, &storages[HOST], &act, &reached);

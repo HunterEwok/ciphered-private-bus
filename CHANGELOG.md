@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A device that holds a Group refused a group copy whose owner key update of its epoch was of
+  another Group with `CPB_CHECK_EPOCH`, before it checked the signature of that update, the group
+  state and the recovery key proof of the copy. The checks now follow the order of format 11.5, so
+  the log names the first one that the copy does not pass.
 - A host that lost power while the Group of one epoch made room for that of another could delete
   the Group of an epoch whose owner key update it no longer keeps, and so serve the group members
   of that epoch no longer, when it started again. It now has the same Group make room as it did

@@ -984,6 +984,29 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
 }
 
+/// The place of `group` in an owner key update: after its header and `cipher_suite`, as the list is in a copy.
+const GROUP_PLACE: usize = LIST_PLACE;
+
+#[test]
+fn a_group_member_refuses_a_copy_by_the_first_check_it_does_not_pass_too() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    // The Group of the update is changed: its signature is not over it, and it is not the Group the group
+    // member holds either. The signature is checked first (format 11.5, checks 2 and 5).
+    let mut changed = copy_of(&storages[HOST]);
+    changed[PREFIX_LENGTH + GROUP_PLACE] ^= CHANGED;
+    let (mut new, _) = new_device(&mut memory, config, NEW_DEVICE);
+    for core in [&mut new.core, &mut nodes[FIRST].core] {
+        assert_eq!(give_copy(core, &changed, keys.next(1), changed.len()), Err(Status::Discarded));
+        assert_eq!(refused_by(core), Rule::Signature);
+    }
+}
+
 /// Gives a new device whose limits are `limits` the copy `copy` in any parts: it takes nothing of it and
 /// returns `status`; the rule it names.
 fn refusal_of(copy: &[u8], next: &[u8], limits: Limits, status: Status) -> Rule {

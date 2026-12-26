@@ -3278,8 +3278,9 @@ cpb_status cpb_core_draft_remove_member(cpb_core *core, const cpb_key_reference 
  * Gives the epoch, the number, the application data hash, the display name and the number of lines
  * of the group state the application chooses, and changes nothing. CPB_STATUS_WRONG_STATE if the
  * core does not hold that group state, as a group member does not, which holds only its own line
- * and the line of the host (format 6.4). Not thread-safe: call it for one object from one thread at
- * a time.
+ * and the line of the host (format 6.4), and as no core does after a start before it has taken the
+ * group from its records (api.md 5.3). Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param source Which group state.

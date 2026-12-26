@@ -1732,7 +1732,7 @@ parameters = [
 name = "cpb_core_get_group_state"
 group = "core"
 returns = "cpb_status"
-description = "Gives the epoch, the number, the application data hash, the display name and the number of lines of the group state the application chooses, and changes nothing. CPB_STATUS_WRONG_STATE if the core does not hold that group state, as a group member does not, which holds only its own line and the line of the host (format 6.4)."
+description = "Gives the epoch, the number, the application data hash, the display name and the number of lines of the group state the application chooses, and changes nothing. CPB_STATUS_WRONG_STATE if the core does not hold that group state, as a group member does not, which holds only its own line and the line of the host (format 6.4), and as no core does after a start before it has taken the group from its records (api.md 5.3)."
 parameters = [
   { name = "core", type = "const cpb_core *", description = "The core." },
   { name = "source", type = "cpb_group_state_source", description = "Which group state." },

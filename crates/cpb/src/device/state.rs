@@ -73,10 +73,6 @@ const GENERATION_RECORDS: u8 = 3;
 /// are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
 
-/// Events the commit reports when it ends the session with the largest boot count: the acceptance
-/// and `CPB_EVENT_STOPPED`.
-const LAST_ACCEPTANCE_EVENTS: usize = 2;
-
 /// The records a group state of a later epoch asks to write once it is held: the boot count of the new
 /// session, the Group, and the number of the group state certificate that came with it.
 pub(super) const EPOCH_RECORDS: usize = 3;
@@ -759,9 +755,7 @@ impl Core<'_> {
         if pending.epoch != held.epoch {
             // The certificate that came is taken in no session of the epoch before (format 7.4); the
             // largest boot count has no session after it (format 13.2).
-            let last_session = self.boot_count.checked_add(1).is_none();
-            let events = if last_session { LAST_ACCEPTANCE_EVENTS } else { ACCEPTANCE_EVENTS };
-            return Ok(events.min(self.event_table.len()));
+            return Ok(self.events_before_session());
         }
         let acceptance = if pending.names_only { 0 } else { ACCEPTANCE_EVENTS };
         let certificate = pending
@@ -906,7 +900,9 @@ impl Core<'_> {
         };
         self.areas.next_certificate.zeroize();
         self.next_certificate_length = None;
-        self.report_acceptance(held)?;
+        if self.reports_before_session() {
+            self.report_acceptance(held)?;
+        }
         self.forget_peers();
         // A group state taken without names asks the host for them (format 7.4, 9.11).
         self.state_request_owed = !held.names;

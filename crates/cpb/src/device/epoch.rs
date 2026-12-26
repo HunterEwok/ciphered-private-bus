@@ -33,13 +33,6 @@ const SECTION_EPOCH: &core::ffi::CStr = c"format 6.5";
 /// The section of the records and their confirmation.
 const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
 
-/// The events of the move into the next epoch: `CPB_EVENT_EPOCH_CHANGED`.
-const EPOCH_EVENTS: usize = 1;
-
-/// The events of a move that ends the session with the largest boot count: the one before and
-/// `CPB_EVENT_STOPPED`.
-const LAST_SESSION_EVENTS: usize = 2;
-
 /// The records the move writes before the core moves: the Group of the next epoch.
 const GROUP_RECORDS: usize = 1;
 
@@ -311,16 +304,16 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored) else { return Ok(()) };
-        // The largest boot count has no session after it: the core stops (format 13.2).
-        let last_session = self.boot_count.checked_add(1).is_none();
-        let events = if last_session { LAST_SESSION_EVENTS } else { EPOCH_EVENTS };
         if !self.stop_hosting()? {
             return Ok(());
         }
+        // It reports `CPB_EVENT_EPOCH_CHANGED`; the largest boot count has no session after it, and the
+        // core stops (format 13.2).
         let room = self.events.room(self.event_table);
-        if room < events.min(self.event_table.len()) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
+        if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(());
         }
+        let reports = self.reports_before_session();
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
         held.hosts = false;
@@ -330,8 +323,7 @@ impl Core<'_> {
             self.drop_management();
         }
         self.missing_updates = MissingUpdates::None;
-        // A table of one event holds only that the core stopped.
-        if room >= events {
+        if reports {
             self.report_epoch(held.epoch, held.group_state_number)?;
         }
         self.forget_peers();

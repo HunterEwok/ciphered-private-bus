@@ -215,6 +215,13 @@ pub(super) fn sign_in_library(
         .map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
 }
 
+/// The event a step reports before it begins a new session: that of the group state, the epoch, the
+/// change or the group closure it took.
+const EVENT_BEFORE_SESSION: usize = 1;
+/// The events of such a step in the session with the largest boot count: the one before and
+/// `CPB_EVENT_STOPPED` (format 13.2).
+const LAST_SESSION_EVENTS: usize = 2;
+
 impl Core<'_> {
     /// The provider of the suite of the group the core holds, or of the one a new device is bootstrapped
     /// into.
@@ -433,6 +440,25 @@ impl Core<'_> {
         }
         self.state_version = state_version;
         Ok(())
+    }
+
+    /// Whether the session held is the one with the largest boot count, which has no session after it:
+    /// a step that would begin a new session stops the core instead (format 13.2).
+    pub(super) const fn is_last_session(&self) -> bool {
+        self.boot_count.checked_add(1).is_none()
+    }
+
+    /// The events a step needs room for that reports one event and then begins a new session: in the
+    /// last session `CPB_EVENT_STOPPED` as well, and never more than the table of events holds.
+    pub(super) fn events_before_session(&self) -> usize {
+        let events = if self.is_last_session() { LAST_SESSION_EVENTS } else { EVENT_BEFORE_SESSION };
+        events.min(self.event_table.len())
+    }
+
+    /// Whether a step that begins a new session reports its one event: a table of one event holds
+    /// only that the core stopped, in the last session.
+    pub(super) fn reports_before_session(&self) -> bool {
+        !self.is_last_session() || self.events.room(self.event_table) >= LAST_SESSION_EVENTS
     }
 
     /// Makes the announcement of the own session if it waits, and logs a failure to make it: the

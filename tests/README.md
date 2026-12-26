@@ -363,7 +363,9 @@ or deletion fails, or the device loses its power right before or right after it;
 once it is done again. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
 each way. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
 removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
-the seed of the run says its suite. `fuzz_lives.rs` plays the lives of a group among the
+the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
+number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the
+same rest at each. `fuzz_lives.rs` plays the lives of a group among the
 devices of an attacker: the host is a core device or a captured one and two more captured devices are group
 members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
 takes the revocations back, a captured device passes on in its own session what the host signed, and the

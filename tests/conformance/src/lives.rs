@@ -1087,7 +1087,11 @@ fn packets_taken(world: &World) -> Vec<(usize, u64)> {
 }
 
 /// A transfer of one core device to another arrives.
-fn a_transfer_passes(world: &mut World, test: &str, sender: &Member, receiver: &Member) -> Result<(), Failure> {
+///
+/// # Errors
+///
+/// It did not, or a device broke a rule of the interface.
+pub fn a_transfer_passes(world: &mut World, test: &str, sender: &Member, receiver: &Member) -> Result<(), Failure> {
     let mark = world.mark();
     send_a_transfer(world, sender.device, &receiver.reference)?;
     settle_network(world, test)?;

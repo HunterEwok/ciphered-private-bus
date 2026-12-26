@@ -29,8 +29,8 @@ use cpb_sys::{cpb_event_kind, cpb_key_location, cpb_message_kind};
 use crate::Failure;
 use crate::group::{
     CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, admit_held_devices,
-    approve_first_state, approve_held_devices, begin_member_sessions, created_group_of, event_kinds, new_device,
-    reported, settle_network, step, step_ok,
+    approve_first_state, approve_held_devices, begin_member_sessions, bootstrap_with_host_code, created_group_of,
+    event_kinds, new_device, reported, settle_network, step, step_ok,
 };
 use crate::json::{self, Value};
 use crate::manage::{KeyStore, epoch_of_owner};
@@ -683,6 +683,19 @@ pub fn flip() -> Value {
     json::object([("flip", Value::Bool(true))])
 }
 
+/// The key `Owner.owner_key` of `tools/cpb_device/owner.py` gives under a name: the recovery key of the
+/// Group, the confirming key of the Group itself, the owner key of its epoch, that of the epoch before, and a
+/// new key the group owner named nowhere.
+pub const RECOVERY: &str = "recovery";
+/// See `RECOVERY`.
+pub const CONFIRMING: &str = "confirming";
+/// See `RECOVERY`.
+pub const CURRENT: &str = "current";
+/// See `RECOVERY`.
+pub const PREVIOUS: &str = "previous";
+/// See `RECOVERY`.
+pub const FRESH: &str = "fresh";
+
 /// The changes of a group state that make `change` to `field` of the owner key confirmation in it, which holds
 /// the Group (format 6.1, 6.10).
 #[must_use]
@@ -878,6 +891,25 @@ pub fn owner_held_group(
     Ok((group, owner_keys))
 }
 
+/// A group whose owner keys stand in a key store, with a core host and one core group member.
+///
+/// # Errors
+///
+/// A step did not give what the text says, or the process failed.
+pub fn owner_held_group_with_a_member(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+) -> Result<(Group, OwnerKeys, Member), Failure> {
+    let (mut group, owner) = owner_held_group(world, test, captured, suite)?;
+    let device = new_device(world, test, "member", suite)?;
+    bootstrap_with_host_code(world, test, &group, device, b"member")?;
+    admit_held_devices(world, test, &mut group)?;
+    let member = group.members.first().cloned().ok_or("the group has no member")?;
+    Ok((group, owner, member))
+}
+
 /// The group owner of a group whose owner keys stand in a key store of the captured devices'
 /// process, which signs with them for every core: its position in the world and the key store.
 fn key_store(world: &mut World, captured: &Captured, suite: cpb_cipher_suite) -> Result<(usize, KeyStore), Failure> {
@@ -924,23 +956,39 @@ impl Captured {
         number: u32,
     ) -> Result<Vec<u8>, Failure> {
         self.owner_signed(world, owner, number)?;
+        self.full_group_state_with(owner, members, number, Vec::new())
+    }
+
+    /// As `full_group_state`, with `fields` in the request, of which `confirmation` makes another owner key
+    /// confirmation and `signing` names another key that signs. The oracle learns nothing of it, so that no
+    /// device may take it.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn full_group_state_with(
+        &self,
+        owner: &OwnerKeys,
+        members: &[&Member],
+        number: u32,
+        fields: Vec<(&'static str, Value)>,
+    ) -> Result<Vec<u8>, Failure> {
         let lines = members
             .iter()
             .map(|member| json::object([("key", json::hex(&member.key)), ("name", json::hex(&member.name))]))
             .collect();
-        self.owner_message(
-            owner,
-            "owner_full_group_state",
-            [("members", Value::Array(lines)), ("number", Value::Number(i128::from(number)))],
-        )
+        let mut request = vec![("members", Value::Array(lines)), ("number", Value::Number(i128::from(number)))];
+        request.extend(fields);
+        self.owner_message(owner, "owner_full_group_state", request)
     }
 
     /// The `HostLine` for the device `receiver` of the full group state `full_group_state`, whoever is its
-    /// host, with the owner key updates `updates`, as the captured device `bearer` makes it (format 7.4).
+    /// host, with the owner key updates `updates`, as the captured device `bearer` makes it (format 7.4): with
+    /// the line of the device, or the proof that its key is absent.
     ///
     /// # Errors
     ///
-    /// The group state does not name the device, or the process failed.
+    /// The process failed.
     pub fn host_line_of(
         &self,
         world: &mut World,

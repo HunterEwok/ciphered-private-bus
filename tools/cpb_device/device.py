@@ -1217,7 +1217,10 @@ class Device:
         return sorted(self.wire.key_reference(line["member_key"]) for line in self.host.lines)
 
     def absence_proof(self, device: bytes) -> dict[str, Any]:
-        keys = self.sorted_key_references()
+        return self.absence_among(self.sorted_key_references(), device)
+
+    def absence_among(self, keys: list[bytes], device: bytes) -> dict[str, Any]:
+        """The proof that `device` is not among the sorted key references `keys` (Section 6.2)."""
         positions = tree.absence_neighbors(keys, device) or []
         neighbors = [
             {
@@ -1840,11 +1843,22 @@ class Device:
     def earlier_update_to(self, device: bytes, number: int) -> bytes:
         """Seals to `device` the group state update packet of a group state it hosted before, under
         the group state certificate it issued for it."""
+        return self.update_as_host_of(self.hosted[number], device, number)
+
+    def update_of(self, full_group_state: bytes, device: bytes, held_number: int) -> bytes:
+        """Seals to `device`, which holds the group state `held_number`, the group state update packet of
+        any full group state, as if it hosted that one, under a group state certificate it issues for it."""
+        full = self.wire.read("FullGroupState", full_group_state)
+        return self.update_as_host_of(HostState(full, full["lines"]), device, held_number)
+
+    def update_as_host_of(self, hosted: HostState, device: bytes, held_number: int) -> bytes:
+        """Seals to `device` the group state update packet it would send were `hosted` what it hosts; it
+        issues a group state certificate if `hosted` has none."""
         current, current_state = self.host, self.group_state
-        self.host = self.hosted[number]
-        self.group_state = self.host.full["group_state"]
+        self.host, self.group_state = hosted, hosted.full["group_state"]
         try:
-            content = self.group_state_update(device, number)
+            hosted.certificate = hosted.certificate or self.make_certificate({})
+            content = self.group_state_update(device, held_number)
         finally:
             self.host, self.group_state = current, current_state
         return self.seal_content(self.pipe_with(device), content)
@@ -1889,9 +1903,9 @@ class Device:
         return self.wire.write("HostLine", merge(message, changes))
 
     def host_line_of(self, full_group_state: bytes, device: bytes, updates: list[bytes]) -> bytes:
-        """The HostLine for `device` of any full group state that names it (Section 7.4), whoever is
-        its host, with the owner key updates `updates`: anyone who holds the lines can make it, since
-        only the group owner signs in it."""
+        """The HostLine for `device` of any full group state (Section 7.4), whoever is its host, with the
+        owner key updates `updates` and the line of the device, or the proof that its key is absent: anyone
+        who holds the lines can make it, since only the group owner signs in it."""
         value = self.wire.read("FullGroupState", full_group_state)
         state, lines = value["group_state"], value["lines"]
         keys = [self.wire.key_reference(line["member_key"]) for line in lines]
@@ -1900,8 +1914,8 @@ class Device:
             "owner_key_updates": [self.wire.read("OwnerKeyUpdate", update) for update in updates],
             "group_state": state,
             "host_line": self.proven_among(lines, state["host"]),
-            "own_line": [self.proven_among(lines, keys.index(device))],
-            "own_absence": NO_NEIGHBORS,
+            "own_line": [self.proven_among(lines, keys.index(device))] if device in keys else [],
+            "own_absence": NO_NEIGHBORS if device in keys else self.absence_among(sorted(keys), device),
         }
         return self.wire.write("HostLine", message)
 

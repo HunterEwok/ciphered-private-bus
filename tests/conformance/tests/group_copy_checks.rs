@@ -13,7 +13,9 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, CapturedDevice, OwnerKeys, flip, owner_held_group, supported_suites};
+use cpb_conformance::captured::{
+    CONFIRMING, CURRENT, Captured, CapturedDevice, FRESH, OwnerKeys, RECOVERY, flip, owner_held_group, supported_suites,
+};
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, bootstrap_with_host_code, group_with_members, hosted_group, new_device,
@@ -24,7 +26,7 @@ use cpb_conformance::manage::{
     Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, give_group_copy, last_group_copy, recovery_keys,
     saved_group_copy, update_owner_key_on,
 };
-use cpb_conformance::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, required, suite_lengths};
+use cpb_conformance::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, required, suite_of_equal_lengths};
 use cpb_conformance::states::{GivenCopy, TOO_FEW_HOSTED_MEMBERS, discard_claim, refuses_group_copy, snapshot};
 use cpb_conformance::{Failure, SUITES, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::DeviceConfig;
@@ -130,14 +132,6 @@ impl Maker<'_> {
     }
 }
 
-/// The key `Owner.owner_key` of `tools/cpb_device/owner.py` gives under a name: the recovery key of the
-/// Group, the confirming key of the Group itself, the owner key of its epoch, and a key the Group does not
-/// name.
-const RECOVERY: &str = "recovery";
-const CONFIRMING: &str = "confirming";
-const CURRENT: &str = "current";
-const FRESH: &str = "fresh";
-
 /// The lines a group copy is made of.
 struct Lines<'a> {
     host: &'a Member,
@@ -163,15 +157,6 @@ fn wrong(
     checks: &'static [cpb_check],
 ) -> WrongCopy {
     WrongCopy { what, requirements, wrong_for: WrongFor::Every, given, checks }
-}
-
-/// A cipher suite the library supports whose owner keys, owner signatures and hashes are as long as those
-/// of `suite`, if there is one.
-fn suite_of_equal_lengths(suite: cpb_cipher_suite) -> Option<cpb_cipher_suite> {
-    let lengths_of =
-        |suite| suite_lengths(suite).map(|lengths| (lengths.owner_public_key, lengths.owner_signature, lengths.hash));
-    let own = lengths_of(suite)?;
-    SUITES.into_iter().find(|other| *other != suite && lengths_of(*other) == Some(own))
 }
 
 /// The group copy `copy`, which ends with a proof of `proof_length` bytes, with `beyond` added to the length in

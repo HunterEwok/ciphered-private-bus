@@ -21,13 +21,13 @@
 use cpb_conformance::captured::{
     BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members,
-    confirmation_changes, flip, join, join_captured_host, owner_held_group, owner_held_group_of_a_captured_host,
-    sealed, sealed_bytes, start_and_pair, supported_suites,
+    confirmation_changes, flip, join, join_captured_host, owner_held_group_of_a_captured_host,
+    owner_held_group_with_a_member, sealed, sealed_bytes, start_and_pair, supported_suites,
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, approve_held_devices, begin_member_sessions, bootstrap_with_host_code,
-    event_kinds, group_with_members, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+    Member, admit_held_devices, approve_held_devices, begin_member_sessions, event_kinds, group_with_members,
+    new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, approve, give_group_copy};
@@ -159,21 +159,6 @@ fn a_group_state_that_differs_under_the_number_held_is_not_taken() -> Result<(),
         )?;
     }
     fail_if_any(TEST, SEED, &failed)
-}
-
-/// A group whose owner keys stand in a key store, with a core host and one core group member.
-fn owner_held_group_with_a_member(
-    world: &mut World,
-    test: &str,
-    captured: &Captured,
-    suite: cpb_sys::cpb_cipher_suite,
-) -> Result<(Group, OwnerKeys, Member), Failure> {
-    let (mut group, owner) = owner_held_group(world, test, captured, suite)?;
-    let device = new_device(world, test, "member", suite)?;
-    bootstrap_with_host_code(world, test, &group, device, b"member")?;
-    admit_held_devices(world, test, &mut group)?;
-    let member = group.members.first().cloned().ok_or("the group has no member")?;
-    Ok((group, owner, member))
 }
 
 /// A group member takes a group state certificate of the group state it holds only under a higher

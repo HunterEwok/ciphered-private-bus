@@ -30,10 +30,11 @@ FIRST_GROUP_STATE = 1
 
 # Which key of the group owner a message reveals, names or is signed with (Sections 6.5, 6.6, 6.9 and
 # 6.10): the recovery key the Group names by its hash, the confirming key in the Group, the owner key of
-# the epoch, or a new key the group owner has named nowhere.
+# the epoch, the owner key of the epoch before, or a new key the group owner has named nowhere.
 NAMED_KEY = "recovery"
 CONFIRMING_KEY = "confirming"
 CURRENT_KEY = "current"
+PREVIOUS_KEY = "previous"
 FRESH_KEY = "fresh"
 # The field of a group copy that holds the group state (Section 11.5).
 FULL_GROUP_STATE_FIELD = "full_group_state"
@@ -114,10 +115,14 @@ class Owner:
         self.next_suite = suite_number
         # The Group of the epoch before the current one, and its recovery key, once an update moved it.
         self.previous: tuple[dict[str, Any], bytes] | None = None
+        # The owner keys of the epoch it is in and of the epoch before, none before the first.
+        self.public_key = b""
+        self.previous_public = b""
         self.begin_epoch()
 
     def begin_epoch(self) -> None:
         """Makes the owner key of the epoch of its Group and confirms it (Sections 6.5 and 6.10)."""
+        self.previous_public = self.public_key
         self.public_key = self.new_key()
         self.private_key = self.private_keys[self.public_key]
         self.confirmation = self.owner_key_confirmation()
@@ -137,14 +142,17 @@ class Owner:
         return self.wire.suite.owner_signature.sign(private_key, content)
 
     def owner_key(self, which: str) -> bytes:
-        """The public key that `which` names: NAMED_KEY, CONFIRMING_KEY, CURRENT_KEY or FRESH_KEY."""
-        if which == CONFIRMING_KEY:
-            return self.confirming_public
-        if which == CURRENT_KEY:
-            return self.public_key
+        """The public key that `which` names: NAMED_KEY, CONFIRMING_KEY, CURRENT_KEY, PREVIOUS_KEY or
+        FRESH_KEY."""
         if which == FRESH_KEY:
             return self.new_key()
-        return self.recovery_public
+        named = {
+            NAMED_KEY: self.recovery_public,
+            CONFIRMING_KEY: self.confirming_public,
+            CURRENT_KEY: self.public_key,
+            PREVIOUS_KEY: self.previous_public,
+        }
+        return named[which]
 
     def recovery_key(self, public_key: bytes, suite_number: int | None = None) -> dict[str, Any]:
         return {"cipher_suite": suite_number or self.wire.suite_number, "public_key": public_key}
@@ -310,6 +318,7 @@ class Owner:
         state_changes: dict[str, Any] | None = None,
         full_changes: dict[str, Any] | None = None,
         confirmation: dict[str, Any] | None = None,
+        signing: str | None = None,
     ) -> bytes:
         """The line `host` is the host's; every other line may send to every line but its own, except
         that neither of the two lines `unlinked` may send to the other. It names no application data."""
@@ -319,7 +328,12 @@ class Owner:
             others = {other for other in range(len(members)) if other not in apart}
             draft.lines.append(DraftLine(key, self.salted(name), set() if index == host else others))
         return self.approved(
-            number, draft, state_changes=state_changes, full_changes=full_changes, confirmation=confirmation
+            number,
+            draft,
+            state_changes=state_changes,
+            full_changes=full_changes,
+            confirmation=confirmation,
+            signing=signing,
         )
 
     def next_group_state(
@@ -361,10 +375,12 @@ class Owner:
         state_changes: dict[str, Any] | None = None,
         full_changes: dict[str, Any] | None = None,
         confirmation: dict[str, Any] | None = None,
+        signing: str | None = None,
     ) -> bytes:
         """The full group state of `draft` with the number `number`, signed by the group owner. With
         `confirmation`, the arguments of `owner_key_confirmation`, it carries another owner key confirmation
-        than the one of the epoch and is signed with the owner key that one names."""
+        than the one of the epoch and is signed with the owner key that one names, unless `signing` names
+        another key."""
         confirming = self.owner_key_confirmation(**confirmation) if confirmation else self.confirmation
         names = [line.name for line in draft.lines]
         lines = [
@@ -392,7 +408,8 @@ class Owner:
             "owner_signature": b"",
         }
         state = merge(state, state_changes or {})
-        private_key = self.private_keys.get(confirming["owner_key"], self.private_key)
+        signing_public = self.owner_key(signing) if signing else confirming["owner_key"]
+        private_key = self.private_keys.get(signing_public, self.private_key)
         signed = self.wire.signed("GroupState", state, private_key, self.group, by_owner=True)
         full = {
             "header": {},

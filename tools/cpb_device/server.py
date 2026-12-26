@@ -161,6 +161,11 @@ class Server:
             "earlier_update_to": lambda device, request: {
                 "packet": device.earlier_update_to(raw(request, "peer"), request["number"]).hex()
             },
+            "update_of": lambda device, request: {
+                "packet": device.update_of(
+                    self.full_group_state_in(device, request), raw(request, "peer"), request["held_number"]
+                ).hex()
+            },
             "host_line": lambda device, request: {
                 "bytes": device.host_line_message(
                     raw(request, "peer"),
@@ -337,6 +342,7 @@ class Server:
                 state_changes=from_changes(request.get("state_changes", {})),
                 full_changes=from_changes(request.get("full_changes", {})),
                 confirmation=from_changes(request.get("confirmation", {})),
+                signing=request.get("signing"),
             )
         if command == "owner_key_update":
             return owner.key_update(

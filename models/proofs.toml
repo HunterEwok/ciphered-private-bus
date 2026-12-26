@@ -22,14 +22,14 @@ proved = [
 
 [bus-ivy]
 checks = "python3 check_bus_ivy.py"
-code_sha256 = "09179ad23419acf43277f1cd546b112703900797ba2ae0a9ed84b793e4961523"
+code_sha256 = "61617312123285eae032245e12bf9aecbfcc51d693c2a6d0a43741543483eba7"
 tools = [
   "Ivy 1.8.26",
   "Z3 5.5.0",
 ]
 proved = [
-  "140 conditions, 57 steps, 18 assertions",
-  "8138 checks",
+  "164 conditions, 61 steps, 19 assertions",
+  "10187 checks",
 ]
 
 [keys]

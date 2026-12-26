@@ -50,7 +50,7 @@ ASSERTION = re.compile(r"^    assert [^;]*;\n", re.MULTILINE)
 PARAMETERS = re.compile(r"^action (\w+)\(([^)]*)\)", re.MULTILINE)
 CALL = re.compile(r"(\w+)\(([^)]*)\)")
 # Two names of one of these types name two different things in a run.
-DISTINCT_TYPES = ("device", "group", "group_state", "certificate", "session")
+DISTINCT_TYPES = ("device", "group", "owner_key", "group_state", "certificate", "session")
 
 
 @dataclass(frozen=True)
@@ -63,12 +63,25 @@ class Run:
     then: str
 
 
+def owner_key_of(group: str) -> str:
+    """The owner key that the group owner confirms for an epoch has the name of the Group."""
+    return group.replace("_group", "_owner_key")
+
+
+def confirm_key(device: str, group: str) -> str:
+    return f"\nconfirm_owner_key({device}, {group}, {owner_key_of(group)}, {group})\n"
+
+
 def approve_state(host: str, group: str, state: str, session: str, after: str = "") -> str:
-    """The group owner approves a group state on a device, which takes it once the copy is saved."""
+    """The group owner approves a group state on a device, which takes it once the copy is saved.
+
+    Before the first group state of an epoch it confirms the owner key of the epoch there.
+    """
+    key = owner_key_of(group)
     approval = (
-        f"approve_next_state({host}, {group}, {after}, {state})"
+        f"approve_next_state({host}, {group}, {after}, {state}, {key})"
         if after
-        else f"approve_first_state({host}, {group}, {state})"
+        else f"{confirm_key(host, group)} approve_first_state({host}, {group}, {state}, {key})"
     )
     return f"""
         {approval}
@@ -106,8 +119,8 @@ def take_next_state_on_all(state: str, next_state: str) -> str:
     return (
         approve_state("hub", "first_group", next_state, "hub_session", after=state)
         + f"""
-        take_state_as_member(lamp, first_group, {next_state}, lamp_session)
-        take_state_as_member(switch, first_group, {next_state}, switch_session)
+        take_state_as_member(lamp, first_group, {next_state}, first_owner_key, lamp_session)
+        take_state_as_member(switch, first_group, {next_state}, first_owner_key, switch_session)
     """
     )
 
@@ -141,17 +154,17 @@ def link(one_session: str, other_session: str, state: str, group: str = "first_g
 
 CREATE_GROUP = "create_group(hub)" + approve_state("hub", "first_group", "first_state", "hub_session")
 
-BOOTSTRAP_LAMP = CREATE_GROUP + "bootstrap_device(hub, lamp, first_state, lamp_session)"
+BOOTSTRAP_LAMP = CREATE_GROUP + "bootstrap_device(hub, lamp, first_state, first_owner_key, lamp_session)"
 
 ADMIT_LAMP = (
     BOOTSTRAP_LAMP
     + approve_state("hub", "first_group", "second_state", "hub_session", after="first_state")
-    + "take_state_as_member(lamp, first_group, second_state, lamp_session)"
+    + "take_state_as_member(lamp, first_group, second_state, first_owner_key, lamp_session)"
 )
 
 ADMIT_LAMP_AND_SWITCH = (
     BOOTSTRAP_LAMP
-    + "bootstrap_device(hub, switch, first_state, switch_session)"
+    + "bootstrap_device(hub, switch, first_state, first_owner_key, switch_session)"
     + take_next_state_on_all("first_state", "second_state")
 )
 
@@ -164,9 +177,27 @@ TAKE_LINK_AWAY = (
 
 # A group member takes the copy with the group state it holds.
 LAMP_TAKES_COPY = """
-    take_copy_as_member(lamp, first_group, first_group, second_state, first_group, first_group,
-                        lamp_session)
+    take_copy_as_member(lamp, first_group, first_group, second_state, first_owner_key, first_group,
+                        first_group, lamp_session)
 """
+
+# The host has moved to the second epoch, and the key that began the epoch is stolen after that.
+STEAL_CONFIRMING_KEY = (
+    ADMIT_LAMP
+    + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+    + "attacker_steals_confirming_key(second_group)"
+)
+
+# With that key a thief gives the lamp an owner key of its own.
+CONFIRM_FORGED_KEY = (
+    STEAL_CONFIRMING_KEY
+    + """
+        attacker_steals_owner_key(first_group, first_owner_key)
+        attacker_confirms_owner_key(second_group, first_owner_key)
+        take_owner_key_update(lamp, first_group, second_group, next_lamp_session)
+        take_owner_key(lamp, second_group, first_owner_key)
+    """
+)
 
 # The host has moved to the second epoch and no longer keeps the update that leads there.
 LAMP_WAITS = (
@@ -232,7 +263,7 @@ RUNS = (
         steps=CREATE_GROUP
         + """
             attacker_compromises_device(hub)
-            attacker_bootstraps_device(lamp, first_state, lamp_session)
+            attacker_bootstraps_device(lamp, first_state, first_owner_key, lamp_session)
         """,
         then="role(lamp) = bootstrapped & ~bootstrapped_by_host(hub, lamp)",
     ),
@@ -240,11 +271,14 @@ RUNS = (
         name="lost_host_is_replaced_by_a_new_device",
         address="goal 10: a new device becomes the host from a copy, the former host is removed",
         steps=CREATE_GROUP
-        + "take_copy_as_new_device(spare_hub, first_group, first_state, first_group, first_group)"
+        + """
+            take_copy_as_new_device(spare_hub, first_group, first_state, first_owner_key,
+                                    first_group, first_group)
+        """
         + become_host("spare_hub", "recovery_state", "spare_hub_session")
         + """
             issue_certificate(spare_hub, recovery_state, recovery_certificate)
-            take_removal(hub, first_group, recovery_state)
+            take_removal(hub, first_group, recovery_state, second_owner_key)
         """,
         then="role(spare_hub) = host & ready(spare_hub) & was_stopped(hub)",
     ),
@@ -253,12 +287,12 @@ RUNS = (
         address="goal 10: a bootstrapped device becomes the host, which learns it from a group state",
         steps=BOOTSTRAP_LAMP
         + """
-            take_copy_as_member(lamp, first_group, first_group, first_state, first_group,
-                                first_group, lamp_session)
+            take_copy_as_member(lamp, first_group, first_group, first_state, first_owner_key,
+                                first_group, first_group, lamp_session)
             sign_group_closure(lamp, first_group, first_group)
         """
         + become_host("lamp", "second_state", "next_lamp_session")
-        + "take_state_as_member(hub, first_group, second_state, next_hub_session)",
+        + "take_state_as_member(hub, first_group, second_state, second_owner_key, next_hub_session)",
         then="role(lamp) = host & role(hub) = group_member & held_state(hub, second_state)"
         " & ~state_names(first_state, lamp)",
     ),
@@ -271,7 +305,7 @@ RUNS = (
         + """
             issue_certificate(lamp, third_state, third_certificate)
             take_owner_key_update(hub, first_group, second_group, next_hub_session)
-            take_state_as_member(hub, second_group, third_state, next_hub_session)
+            take_state_as_member(hub, second_group, third_state, second_owner_key, next_hub_session)
         """
         + link("next_lamp_session", "next_hub_session", "third_state", "second_group")
         + """
@@ -288,8 +322,8 @@ RUNS = (
         steps=ADMIT_LAMP
         + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
         + """
-            take_copy_as_member(lamp, first_group, second_group, second_state, first_group,
-                                second_group, next_lamp_session)
+            take_copy_as_member(lamp, first_group, second_group, second_state, first_owner_key,
+                                first_group, second_group, next_lamp_session)
         """
         + approve_update("lamp", "second_group", "third_group")
         + "take_approved_update_without_state(lamp, second_group, third_group)"
@@ -307,7 +341,7 @@ RUNS = (
         + """
             save_update_copy(hub, first_group, second_group)
             take_approved_update_as_host(hub, first_group, second_group, next_hub_session)
-            take_state_as_member(hub, second_group, third_state, next_hub_session)
+            take_state_as_member(hub, second_group, third_state, second_owner_key, next_hub_session)
         """,
         then="role(lamp) = host & updated_on(hub, first_group, second_group)"
         " & updated_on(lamp, first_group, second_group) & role(hub) = group_member",
@@ -317,11 +351,12 @@ RUNS = (
         address="Residual risk: a stolen key of the epoch replaces a host that has no state of it yet",
         steps=ADMIT_LAMP
         + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+        + confirm_key("hub", "second_group")
         + """
-            approve_first_state(hub, second_group, third_state)
-            attacker_steals_owner_key(second_group)
-            attacker_approves_state(forged_state)
-            take_state_as_member(hub, second_group, forged_state, next_hub_session)
+            approve_first_state(hub, second_group, third_state, second_owner_key)
+            attacker_steals_owner_key(second_group, second_owner_key)
+            attacker_approves_state(forged_state, second_owner_key)
+            take_state_as_member(hub, second_group, forged_state, second_owner_key, next_hub_session)
         """,
         then="role(hub) = group_member & held_state(hub, forged_state) & ~approved_state(hub, third_state)",
     ),
@@ -330,10 +365,11 @@ RUNS = (
         address="Residual risk: a stolen key of the epoch removes a host that has no state of it yet",
         steps=ADMIT_LAMP
         + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+        + confirm_key("hub", "second_group")
         + """
-            attacker_steals_owner_key(second_group)
-            attacker_approves_state(forged_state)
-            take_removal(hub, second_group, forged_state)
+            attacker_steals_owner_key(second_group, second_owner_key)
+            attacker_approves_state(forged_state, second_owner_key)
+            take_removal(hub, second_group, forged_state, second_owner_key)
         """,
         then="was_stopped(hub) & ~owner_approved_state(forged_state)",
     ),
@@ -362,7 +398,7 @@ RUNS = (
         + become_host("lamp", "third_state", "next_lamp_session")
         + """
             take_owner_key_update(hub, first_group, second_group, next_hub_session)
-            take_state_as_member(hub, second_group, third_state, next_hub_session)
+            take_state_as_member(hub, second_group, third_state, second_owner_key, next_hub_session)
             announce_session(lamp, next_lamp_session)
             take_session(hub, third_state, next_lamp_session, second_group)
             pass_evidence(hub, switch, third_state, next_lamp_session)
@@ -389,9 +425,9 @@ RUNS = (
         address="Residual risk: a stolen owner key approves group states of its epoch",
         steps=ADMIT_LAMP
         + """
-            attacker_steals_owner_key(first_group)
-            attacker_approves_state(forged_state)
-            take_state_as_member(lamp, first_group, forged_state, lamp_session)
+            attacker_steals_owner_key(first_group, first_owner_key)
+            attacker_approves_state(forged_state, first_owner_key)
+            take_state_as_member(lamp, first_group, forged_state, first_owner_key, lamp_session)
         """,
         then="held_state(lamp, forged_state) & ~owner_approved_state(forged_state) & state_host(forged_state) = hub",
     ),
@@ -400,28 +436,119 @@ RUNS = (
         address="Residual risk: a member that holds no group state of the epoch takes any host",
         steps=ADMIT_LAMP
         + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+        + confirm_key("hub", "second_group")
         + """
-            attacker_steals_owner_key(second_group)
-            attacker_approves_state(forged_state)
+            attacker_steals_owner_key(second_group, second_owner_key)
+            attacker_approves_state(forged_state, second_owner_key)
             take_owner_key_update(lamp, first_group, second_group, next_lamp_session)
-            take_state_as_member(lamp, second_group, forged_state, next_lamp_session)
+            take_state_as_member(lamp, second_group, forged_state, second_owner_key,
+                                 next_lamp_session)
         """,
         then="held_state(lamp, forged_state) & state_host(forged_state) ~= hub & role(hub) = host",
     ),
     Run(
         name="thief_leads_a_lagging_member_away",
-        address="Residual risk: a stolen key of an epoch leads a group member into another branch",
-        steps=ADMIT_LAMP
-        + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+        address="Residual risk: a stolen next owner key that has made its update leads a group member"
+        " still in the epoch before into another branch",
+        steps=STEAL_CONFIRMING_KEY
         + """
-            attacker_steals_owner_key(second_group)
+            attacker_steals_owner_key(first_group, first_owner_key)
             attacker_updates_key(first_group, forged_group)
             attacker_proves_next_owner_key(forged_group)
-            take_owner_key_update(lamp, first_group, forged_group, next_lamp_session)
-            attacker_approves_closure(forged_group)
-            take_closure(lamp, forged_group)
+            attacker_confirms_owner_key(forged_group, first_owner_key)
+            attacker_approves_state(forged_state, first_owner_key)
+            take_state_as_member(lamp, first_group, forged_state, first_owner_key,
+                                 next_lamp_session)
         """,
-        then="was_stopped(lamp) & ~owner_made_group(forged_group)",
+        then="held_state(lamp, forged_state) & held_group(lamp, forged_group)"
+        " & ~owner_made_group(forged_group) & state_host(forged_state) ~= hub",
+    ),
+    Run(
+        name="thief_closes_the_group_for_a_lagging_member",
+        address="Residual risk: a stolen next owner key that has made its update closes the group for a"
+        " group member still in the epoch before",
+        steps=STEAL_CONFIRMING_KEY
+        + """
+            attacker_approves_closure(first_group)
+            take_closure(lamp, first_group)
+        """,
+        then="was_stopped(lamp) & ~owner_approved_closure(first_group) & role(hub) = host",
+    ),
+    Run(
+        name="thief_confirms_an_owner_key_to_a_member",
+        address="Residual risk: a stolen next owner key that has made its update takes a group member that"
+        " does not hold the owner key of the epoch yet",
+        steps=CONFIRM_FORGED_KEY
+        + approve_state("hub", "second_group", "third_state", "next_hub_session"),
+        then="holds_owner_key(lamp, first_owner_key) & state_signed(third_state, second_owner_key)"
+        " & confirmation_signed(second_group, second_owner_key)"
+        " & ~verifies_with(lamp, second_group, second_owner_key)",
+    ),
+    Run(
+        name="next_update_cures_a_stolen_next_owner_key",
+        address="Assumption 1: a group member led away inside an epoch takes the next owner key update and"
+        " the group state of the group owner",
+        steps=CONFIRM_FORGED_KEY
+        + update_key_on_the_host("hub", "second_group", "third_group", "third_hub_session")
+        + approve_state("hub", "third_group", "third_state", "third_hub_session")
+        + "take_state_as_member(lamp, second_group, third_state, third_owner_key, third_lamp_session)",
+        then="held_state(lamp, third_state) & holds_owner_key(lamp, third_owner_key)"
+        " & attacker_knows_owner_key(group_confirming_key(second_group))"
+        " & ~attacker_knows_owner_key(group_confirming_key(third_group))",
+    ),
+    Run(
+        name="next_update_cures_a_stolen_owner_key",
+        address="Assumption 1: a group member that took a group state of a thief takes the next owner key"
+        " update and the group state of the group owner",
+        steps=ADMIT_LAMP
+        + """
+            attacker_steals_owner_key(first_group, first_owner_key)
+            attacker_approves_state(forged_state, first_owner_key)
+            take_state_as_member(lamp, first_group, forged_state, first_owner_key, lamp_session)
+        """
+        + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+        + approve_state("hub", "second_group", "third_state", "next_hub_session")
+        + "take_state_as_member(lamp, first_group, third_state, second_owner_key, next_lamp_session)",
+        then="was_held_state(lamp, forged_state) & held_state(lamp, third_state)"
+        " & ~owner_approved_state(forged_state) & ~attacker_knows_owner_key(second_owner_key)",
+    ),
+    Run(
+        name="lost_owner_key_is_replaced_by_the_next_update",
+        address="goal 10: an owner key lost before the first group state of its epoch is replaced by one"
+        " more owner key update",
+        steps=ADMIT_LAMP
+        + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+        + confirm_key("hub", "second_group")
+        + update_key_on_the_host("hub", "second_group", "third_group", "third_hub_session")
+        + approve_state("hub", "third_group", "third_state", "third_hub_session"),
+        then="role(hub) = host & held_state(hub, third_state) & holds_owner_key(hub, third_owner_key)"
+        " & owner_confirmed(second_group, second_owner_key)",
+    ),
+    Run(
+        name="stolen_new_host_is_replaced_from_the_older_copy",
+        address="goal 10: a device with the older copy makes the same owner key update and the next one,"
+        " and a group member passes both",
+        steps=ADMIT_LAMP
+        + """
+            take_copy_as_new_device(spare_hub, first_group, second_state, first_owner_key,
+                                    first_group, first_group)
+        """
+        + become_host("spare_hub", "third_state", "spare_hub_session")
+        + """
+            attacker_compromises_device(spare_hub)
+            attacker_steals_owner_key(second_group, second_owner_key)
+            take_copy_as_new_device(last_hub, first_group, second_state, first_owner_key,
+                                    first_group, first_group)
+        """
+        + approve_update("last_hub", "first_group", "second_group")
+        + "take_approved_update_without_state(last_hub, first_group, second_group)"
+        + approve_update("last_hub", "second_group", "third_group")
+        + "take_approved_update_without_state(last_hub, second_group, third_group)"
+        + approve_state("last_hub", "third_group", "fourth_state", "last_hub_session")
+        + "take_state_as_member(lamp, first_group, fourth_state, third_owner_key, next_lamp_session)",
+        then="role(last_hub) = host & held_state(lamp, fourth_state) & was_held_group(lamp, second_group)"
+        " & updated_on(spare_hub, first_group, second_group)"
+        " & updated_on(last_hub, first_group, second_group)",
     ),
     Run(
         name="group_is_closed",
@@ -442,7 +569,7 @@ RUNS = (
         + update_key_on_the_host("hub", "first_group", "second_group", "second_hub_session")
         + update_key_on_the_host("hub", "second_group", "third_group", "third_hub_session")
         + approve_state("hub", "third_group", "third_state", "third_hub_session")
-        + "take_state_as_member(lamp, first_group, third_state, next_lamp_session)",
+        + "take_state_as_member(lamp, first_group, third_state, third_owner_key, next_lamp_session)",
         then="held_group(lamp, third_group) & was_held_group(lamp, second_group)"
         " & current_session(lamp, next_lamp_session)",
     ),
@@ -476,7 +603,7 @@ RUNS = (
         + approve_state("hub", "second_group", "third_state", "next_hub_session")
         + """
             take_owner_key_update(lamp, first_group, second_group, next_lamp_session)
-            take_state_as_member(lamp, second_group, third_state, next_lamp_session)
+            take_state_as_member(lamp, second_group, third_state, second_owner_key, next_lamp_session)
         """,
         then="held_state(lamp, third_state) & held_group(lamp, second_group)"
         " & role(lamp) = group_member & ~waits_for_updates(lamp)"

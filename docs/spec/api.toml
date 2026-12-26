@@ -485,9 +485,9 @@ name = "cpb_group_state_source"
 group = "core"
 description = "Which group state cpb_core_get_group_state and cpb_core_get_group_state_line read."
 values = [
-  { name = "CPB_GROUP_STATE_SOURCE_HOSTED", value = 1, description = "The group state that the host holds." },
+  { name = "CPB_GROUP_STATE_SOURCE_HOSTED", value = 1, description = "The group state that the host holds, until it takes the next one: also while an approved one is not yet taken, after an owner key update made on the host, with the epoch of the group state, and after the group closure. cpb_core_get_state gives the epoch the core holds." },
   { name = "CPB_GROUP_STATE_SOURCE_COPY", value = 2, description = "The group state of the group copy that this device took to become the host, until it is the host (cpb_core_take_group_copy). Its epoch may be earlier than the latest one of the copy, which cpb_core_get_state gives." },
-  { name = "CPB_GROUP_STATE_SOURCE_DRAFT", value = 3, description = "The draft, until the group owner has approved it (cpb_core_draft_begin)." },
+  { name = "CPB_GROUP_STATE_SOURCE_DRAFT", value = 3, description = "The draft (cpb_core_draft_begin), until cpb_core_approve_draft, and again if that approval is cancelled." },
 ]
 
 [[enum]]

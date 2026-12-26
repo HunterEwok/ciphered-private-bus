@@ -876,6 +876,11 @@ the key reference of a device, its display name and whether it is the host. A co
 hold the group state chosen gives `CPB_STATUS_WRONG_STATE`; so does every group member that took no
 copy, since it holds only its own line and that of the host.
 
+The host holds a group state until it takes the next one: also while an approved one is not yet
+taken, after an owner key update made on it, and after the group closure. The epoch given is that of
+the group state; `cpb_core_get_state` gives the epoch the core holds. The draft can be read until
+`cpb_core_approve_draft`, and again if that approval is cancelled (Section 8.1).
+
 A draft also begins with the application data hash of that group state, and
 `cpb_core_draft_set_application_data_hash` gives it another. The core neither computes nor checks
 the hash ([FORMAT], Section 5). On every device the application learns the hash of the group state

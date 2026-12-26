@@ -929,7 +929,9 @@ typedef enum cpb_role {
  */
 typedef enum cpb_group_state_source {
     /**
-     * The group state that the host holds.
+     * The group state that the host holds, until it takes the next one: also while an approved one
+     * is not yet taken, after an owner key update made on the host, with the epoch of the group
+     * state, and after the group closure. cpb_core_get_state gives the epoch the core holds.
      */
     CPB_GROUP_STATE_SOURCE_HOSTED = 1,
     /**
@@ -939,7 +941,8 @@ typedef enum cpb_group_state_source {
      */
     CPB_GROUP_STATE_SOURCE_COPY = 2,
     /**
-     * The draft, until the group owner has approved it (cpb_core_draft_begin).
+     * The draft (cpb_core_draft_begin), until cpb_core_approve_draft, and again if that approval is
+     * cancelled.
      */
     CPB_GROUP_STATE_SOURCE_DRAFT = 3,
     /** Makes the enumeration 32 bits wide; never a value. */

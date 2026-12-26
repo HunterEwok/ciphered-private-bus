@@ -4350,10 +4350,10 @@ lemma accepted_packet_is_made_by_its_sender:
 #endif
 #ifdef WITHOUT_AUTHENTICATION_OF_PACKET_HEADER
 // The variant states it for one run: a setup packet of two members, taken with another header; every other honest
-// step is named.
+// step is named, with the announcement that each of the two answers answers, and no device is bootstrapped.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
-lemma accepted_packet_is_made_by_its_sender [heuristic={packets}]:
-  "All e e3 e4 A ekA B ekB t q t2 q2 m ssA ssB P w1 Q #i #d #s #l1 #l2 #a1 #a2 #a3 #a4 #f1 #f2 #r #p1 #p2 #o1 #o2.
+lemma accepted_packet_is_made_by_its_sender [heuristic={named_steps_first}]:
+  "All e e3 e4 A ekA B ekB t q t2 q2 m ssA ssB P w1 Q K ct #i #d #s #l1 #l2 #a1 #a2 #a3 #a4 #f1 #f2 #r #p1 #p2 #o1 #o2 #ck #tk1 #tk2.
       Received(<P, w1, h(Q)>, 'setup', <e3, A, ekA, B, ekB, t, q>, m) @ i
     & Device(A) @ d
     & Sent(<P, w1, h(Q)>, 'setup', <e4, A, ekA, B, ekB, t2, q2>, m) @ s
@@ -4361,6 +4361,7 @@ lemma accepted_packet_is_made_by_its_sender [heuristic={packets}]:
     & Learned(B, <P, w1, h(Q)>, e, A, A) @ l2
     & Answered(A, ekA, B, ekB, ssA) @ a1
     & Answered(B, ekB, A, ekA, ssB) @ a2
+    & AnsweredAnnouncementTo(A, ssA, 'any') @ a1 & AnsweredAnnouncementTo(B, ssB, <B, ekB, ct>) @ a2
     & Accepted(A, ekA, B, ekB, ssB) @ a3
     & Accepted(B, ekB, A, ekA, ssA) @ a4
     & Founded(A, <P, w1, h(Q)>) @ f1
@@ -4368,6 +4369,11 @@ lemma accepted_packet_is_made_by_its_sender [heuristic={packets}]:
     & ApprovedRoot(<P, w1, h(Q)>, e, A) @ r
     & Approved(<P, w1, h(Q)>, e, A, A) @ p1
     & Approved(<P, w1, h(Q)>, e, A, B) @ p2
+    & ConfirmedOwnerKey(<P, w1, h(Q)>, K) @ ck
+    & TookOwnerKey(A, <P, w1, h(Q)>, K) @ tk1 & TookOwnerKey(B, <P, w1, h(Q)>, K) @ tk2
+    & (All v0 v1 #x. ConfirmedOwnerKey(v0, v1) @ x ==> #x = #ck)
+    & (All v0 v1 v2 #x. TookOwnerKey(v0, v1, v2) @ x ==> #x = #tk1 | #x = #tk2)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. BootstrapTaken(v0, v1, v2, v3, v4, v5) @ x)
     & (All v0 v1 v2 v3 #x. Received(v0, v1, v2, v3) @ x ==> #x = #i)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
     & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)

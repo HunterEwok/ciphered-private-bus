@@ -294,3 +294,24 @@ pub(super) fn load_at(
 pub(super) fn entropy(byte: u8) -> [u8; super::random::MIN_ENTROPY_LENGTH] {
     [byte; super::random::MIN_ENTROPY_LENGTH]
 }
+
+/// Every part of `count` records that can be the written one: for each, whether the record at each position is
+/// written.
+pub(super) fn every_part_of(count: usize) -> Vec<Vec<bool>> {
+    let parts = 1_usize.checked_shl(u32::try_from(count).unwrap()).unwrap();
+    (0..parts).map(|part| (0..count).map(|position| (part >> position) % 2 == 1).collect()).collect()
+}
+
+/// What keeps a record that the core gave from being written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WriteLost {
+    /// The application reports that the write failed, and the device goes on.
+    Failed,
+    /// The power is lost before the record is written.
+    PowerLost,
+}
+
+impl WriteLost {
+    /// Both.
+    pub(super) const ALL: [Self; 2] = [Self::Failed, Self::PowerLost];
+}

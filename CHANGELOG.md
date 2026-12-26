@@ -242,6 +242,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   both records had the same place in the order of bootstrapping. A request now stands after every request
   the host made or was given back since it started. Two records with one place that a host already has
   are both taken at its start, in the order of their record indexes.
+- A host that took the group state of another host and lost the power, or was started again after a
+  failed write, with only a part of the three records of that group state written refused its records with
+  `CPB_STATUS_INVALID_RECORD` and was outside the group. It now starts as the host of the group state it
+  keeps, as before the other group state came, and has what is left of the three records deleted
+  (`api.md` 5.2).
+- Records of two group states that were not all written, one after the other, could stand under one
+  record index as one generation; a group member refused them with `CPB_STATUS_INVALID_RECORD` at its
+  start. Such records are no set now: the records of a group state and its lines are taken together only
+  when both lines lead to the root of that group state, and the device starts from the set before.
 - A host that had stored its group state certificate gave the application, after a restart, the admission
   request of a device that its group state names, if the record of that request had not been deleted. It
   now has that record deleted at its first session and does not give the request (format 8.5).

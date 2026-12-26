@@ -328,7 +328,9 @@ impl Core<'_> {
         } else {
             self.management.leftovers.add(Leftover::Approved, self.group_records.approved_change.take().is_some());
         }
-        let issued = self.former_host.has_certificate() || self.management.has_member_records();
+        // Records of a group member that are being deleted as no whole set say nothing of the device.
+        let was_member = self.management.has_member_records() && !self.management.leftovers.has(Leftover::Member);
+        let issued = self.former_host.has_certificate() || was_member;
         if hosts && self.management.proof.is_some() && !issued {
             // It went on from a host without a group state and has told no group member yet.
             if let Some(hosted) = self.hosted.as_mut() {

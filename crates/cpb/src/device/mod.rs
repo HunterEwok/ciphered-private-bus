@@ -397,17 +397,34 @@ struct Areas<'m> {
 
 /// The generation of the records of a group state and its lines whose lengths are `lengths` in the
 /// areas `areas`, if they are whole: the group state, the own line and the host's line of one
-/// generation (format 6.2; a host keeps the full group state instead, C.1). Each was read alone
-/// when it was given back.
+/// generation, each line leading to the root of that group state, the host's at the index the group
+/// state names (format 6.2; a host keeps the full group state instead, C.1). Records of one generation
+/// that are of two group states, each left of a set that was not all written, are no whole set. Each
+/// record was read alone when it was given back.
 fn whole_generation(
     config: &Config,
     lengths: (Option<usize>, Option<usize>, Option<usize>),
     areas: (&[u8], &[u8], &[u8]),
-) -> Option<u32> {
-    let state = group::decode_group_state(areas.0.get(..lengths.0?)?, config).ok()?;
-    let own = group::decode_own_line(areas.1.get(..lengths.1?)?, config).ok()?;
-    let host = group::decode_host_line(areas.2.get(..lengths.2?)?, config).ok()?;
-    (own.generation == state.generation && host.generation == state.generation).then_some(state.generation)
+) -> Result<Option<u32>, Failure> {
+    let records = (
+        lengths.0.and_then(|length| areas.0.get(..length)),
+        lengths.1.and_then(|length| areas.1.get(..length)),
+        lengths.2.and_then(|length| areas.2.get(..length)),
+    );
+    let (Some(state), Some(own), Some(host)) = records else { return Ok(None) };
+    let read = (
+        group::decode_group_state(state, config),
+        group::decode_own_line(own, config),
+        group::decode_host_line(host, config),
+    );
+    let (Ok(state), Ok(own), Ok(host)) = read else { return Ok(None) };
+    let of_one = own.generation == state.generation
+        && host.generation == state.generation
+        && host.line.line.proof.line_index == state.state.host;
+    let Some(crypto) = suite_crypto(state.suite).filter(|_| of_one) else { return Ok(None) };
+    let whole = group::line_leads_to_root(crypto, &own.line, &state.state)?
+        && group::line_leads_to_root(crypto, &host.line, &state.state)?;
+    Ok(whole.then_some(state.generation))
 }
 
 /// The two equal halves of `area`.
@@ -595,13 +612,19 @@ impl<'m> Areas<'m> {
         self.copy_updates.zeroize();
     }
 
-    /// Erases what a group member holds of its group state, in both generations.
-    fn erase_member(&mut self) {
+    /// Erases the records of a group member given back: both generations of the group state and its lines,
+    /// and the certificate number.
+    fn erase_member_records(&mut self) {
         self.group_state.zeroize();
         self.own_line.zeroize();
         self.host_line.zeroize();
         self.erase_next_generation();
         self.certificate_number.zeroize();
+    }
+
+    /// Erases what a group member holds of its group state, in both generations.
+    fn erase_member(&mut self) {
+        self.erase_member_records();
         self.certificate.zeroize();
         self.next_certificate.zeroize();
         self.marks_in_force.zeroize();
@@ -741,6 +764,18 @@ impl GroupRecordLengths {
             (RecordKind::ApprovedChange, ONLY_INDEX) => Some(&mut self.approved_change),
             _ => None,
         }
+    }
+
+    /// Forgets the records of a group member: both generations of the group state and its lines, and the
+    /// certificate number.
+    const fn forget_member_records(&mut self) {
+        self.group_state = None;
+        self.own_line = None;
+        self.host_line = None;
+        self.next_group_state = None;
+        self.next_own_line = None;
+        self.next_host_line = None;
+        self.certificate_number = None;
     }
 
     /// Swaps the lengths of the records of the two generations.
@@ -1544,26 +1579,30 @@ impl<'m> Core<'m> {
 
     /// Takes the set of records of the group given back: as the host of the full group state it
     /// keeps, or as a group member. The core is the host only with the record that it is the host in
-    /// the epoch it holds, and not once it has the records of a group member of a later group state
-    /// (format 11.6). The records of the other are left as they are until the core writes them again
-    /// or deletes them.
+    /// the epoch it holds, and not once it has the whole records of a group member of a later group
+    /// state (format 11.6). The records of the other are left as they are until the core writes them
+    /// again or deletes them; records of a group member that are no whole set are deleted by a host.
     fn take_group_set(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
-        let generation = self.choose_generation();
+        let generation = self.choose_generation()?;
         if let Some(number) = self.shown_group_state {
             self.shown_record = store::RecordPlace::Held;
             if generation.is_none() && (self.group_records.group.is_none() || !self.hosts_epoch_given()?) {
                 return self.take_shown_set(key, number);
             }
         }
-        let became_host = self.became_host()?;
         let lengths = self.group_records;
         let public_length = key.suite.lengths().device_key;
         self.hosted = None;
+        // Records of a group member that are no whole set say nothing beside those of a host.
         if let (Some(full_length), Some(group_length)) = (lengths.full_group_state, lengths.group)
-            && !self.member_set_is_later()?
+            && !(generation.is_some() && self.member_set_is_later()?)
             && self.hosts_epoch_given()?
         {
+            if generation.is_none() {
+                self.drop_incomplete_member_set();
+            }
+            let became_host = self.became_host()?;
             let areas = &mut self.areas;
             let records = host::HostRecords {
                 group: areas.group.get(..group_length).ok_or_else(|| internal(here!()))?,
@@ -1692,18 +1731,18 @@ impl<'m> Core<'m> {
     /// newer whole one and moves it into the areas of the generation held (see [`group`]); a set
     /// that is not whole is checked, and refused, only when no other one is. Gives its generation, if
     /// it is whole.
-    fn choose_generation(&mut self) -> Option<u32> {
+    fn choose_generation(&mut self) -> Result<Option<u32>, Failure> {
         let lengths = self.group_records;
         let main = (lengths.group_state, lengths.own_line, lengths.host_line);
         let next = (lengths.next_group_state, lengths.next_own_line, lengths.next_host_line);
         let areas = &self.areas;
         let main_generation =
-            whole_generation(&self.config, main, (&*areas.group_state, &*areas.own_line, &*areas.host_line));
+            whole_generation(&self.config, main, (&*areas.group_state, &*areas.own_line, &*areas.host_line))?;
         let next_generation = whole_generation(
             &self.config,
             next,
             (&*areas.next_group_state, &*areas.next_own_line, &*areas.next_host_line),
-        );
+        )?;
         let main_given = main.0.is_some() || main.1.is_some() || main.2.is_some();
         let next_given = next.0.is_some() || next.1.is_some() || next.2.is_some();
         let take_next = match (main_generation, next_generation) {
@@ -1712,7 +1751,7 @@ impl<'m> Core<'m> {
             (Some(_), None) => false,
             (None, None) => !main_given && next_given,
         };
-        if take_next {
+        Ok(if take_next {
             self.areas.swap_generations();
             self.group_records.swap_generations();
             self.held_index = NEXT_INDEX;
@@ -1720,7 +1759,19 @@ impl<'m> Core<'m> {
         } else {
             self.held_index = ONLY_INDEX;
             main_generation
-        }
+        })
+    }
+
+    /// Forgets the records of a group member given back to a host when those of a group state and its
+    /// lines are no whole set: they are left of a group state whose records were not all written, which
+    /// the device did not come to hold (see [`group`]). It is the host of the group state it keeps, as
+    /// before that group state came, and has what is left deleted.
+    fn drop_incomplete_member_set(&mut self) {
+        self.areas.erase_member_records();
+        self.group_records.forget_member_records();
+        self.held_index = ONLY_INDEX;
+        let left = self.management.has_member_records();
+        self.management.leftovers.add(manage_records::Leftover::Member, left);
     }
 
     /// Whether the Group given back is of an epoch in which the device is the host.

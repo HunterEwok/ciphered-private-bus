@@ -286,6 +286,34 @@ fn a_long_packet_that_does_not_open_counts_against_its_key() {
     give_in_parts(&mut nodes[FIRST].core, &packet, PART).unwrap();
 }
 
+/// The receiving key of the pipe of slot `slot`.
+fn receiving_key<'a>(core: &'a mut Core<'_>, slot: usize) -> &'a mut super::peers::ReceiveKey {
+    let keys = core.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
+    keys.receive.as_mut().unwrap()
+}
+
+#[test]
+fn a_long_packet_opens_under_the_key_of_the_host_whichever_other_key_has_its_pointer() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let content = long_update(&nodes, &groups);
+    let packet = sealed_long(&mut nodes, &content);
+    let [host, other] = [HOST, SECOND].map(|node| nodes[node].device());
+    let member = &mut nodes[FIRST].core;
+    let [of_host, of_other] = [host, other].map(|device| member.peer_slot(device.as_bytes()).unwrap());
+    // The pipe with the other group member stands before that with the host and has its pointer.
+    assert!(of_other < of_host);
+    let pointer = *receiving_key(member, of_host).keys.key_pointer();
+    receiving_key(member, of_other).keys.set_key_pointer_for_tests(pointer);
+    let failed =
+        |core: &mut Core<'_>| [of_other, of_host].map(|slot| format!("{:?}", receiving_key(core, slot).failed));
+    let before = failed(member);
+    give_in_parts(member, &packet, PART).unwrap();
+    assert_eq!(failed(member), before, "it counts against neither key");
+    write_records(member);
+    assert_moved(&mut nodes[FIRST], groups.last().unwrap());
+}
+
 #[test]
 fn a_long_packet_with_more_text_than_its_key_opens_is_discarded_as_its_last_part_comes() {
     let mut memories = memories(&one_suite_config(), DEVICES);

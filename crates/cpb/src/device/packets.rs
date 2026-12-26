@@ -186,9 +186,14 @@ impl Core<'_> {
         self.events.room(self.event_table) >= keys.saturating_add(exchanges)
     }
 
-    /// The slot of the first pipe whose receiving key has `pointer`.
-    pub(super) fn slot_with_pointer(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> Option<usize> {
-        (0..self.peer_table.len()).find(|slot| self.receive_pointer(*slot) == Some(pointer))
+    /// The slot of the pipe with the host if its receiving key has `pointer`. A packet longer than the area
+    /// for messages is tried under that key alone: only the host sends one (format 9.7), and a packet in
+    /// parts is opened once.
+    pub(super) fn host_slot_with_pointer(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> Option<usize> {
+        let is_host = |slot: &usize| {
+            self.peer_table.get(*slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| peer.link.is_host)
+        };
+        (0..self.peer_table.len()).filter(is_host).find(|slot| self.receive_pointer(*slot) == Some(pointer))
     }
 
     /// The key pointer of the receiving key of the pipe of slot `slot`, if it holds one.

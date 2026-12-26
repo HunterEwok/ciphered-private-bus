@@ -171,7 +171,7 @@ impl Core<'_> {
                 let tag = held.suite.lengths().aead_tag;
                 let Ok(packet) = PacketHeader::decode(header) else { return past_the_area };
                 let sealed_length = length.saturating_sub(PACKET_HEADER_LENGTH);
-                let Some(slot) = self.slot_with_pointer(packet.key_pointer) else {
+                let Some(slot) = self.host_slot_with_pointer(packet.key_pointer) else {
                     return LongMessage::dropped_by(Rule::PacketKey);
                 };
                 let Ok(stream) = self.opening_under(slot, packet.sequence_number, header) else { return past_the_area };
@@ -415,7 +415,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
         // The pipe may have ended, or its key been dropped, since the first part came.
-        let Some(slot) = self.slot_with_pointer(packet.pointer) else {
+        let Some(slot) = self.host_slot_with_pointer(packet.pointer) else {
             return Err(discard(Rule::PacketKey, SECTION_POINTER, here!()));
         };
         if !self.has_room_for_failure(packet.pointer) {

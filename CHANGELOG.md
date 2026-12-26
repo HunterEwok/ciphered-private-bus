@@ -255,6 +255,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A packet longer than the area for messages received was opened only under the first key that had
+  its key pointer. If the receiving key of another pipe had the pointer of the host's, a group
+  state update packet of the host was discarded. Such a packet is now opened under the key of the
+  host, and one with the pointer of another key alone is discarded with `CPB_CHECK_PACKET_KEY`
+  before any of it is opened.
 - The first line packet after a new group state from a device whose key the group state certificate
   revokes was taken: its display name was kept and reported with `CPB_EVENT_PEER_DISPLAY_NAME`. The
   core now takes only the place of that device from it, reports

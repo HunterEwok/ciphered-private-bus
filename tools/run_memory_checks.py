@@ -19,7 +19,8 @@ CHECKER is one of:
               at the build of the library gives the reports their lines and leaves the code as it is. The
               optimizer may test bytes that nobody has written where the outcome does not depend on them:
               --suppressions gives Valgrind a file of such reports to leave out. On a library built with
-              CPB_LIBRARY_BUILD=unoptimized there are none, so what the file hides is checked there.
+              CPB_LIBRARY_BUILD=unoptimized there are none in this repository's own packages, so what the file hides
+              is checked there.
 
 DIR holds a library with the core and the application protocols. FOLDER is new or empty and receives the
 findings: a report of the checker, or a test that fails. A report says whose code it names, since the simulator and

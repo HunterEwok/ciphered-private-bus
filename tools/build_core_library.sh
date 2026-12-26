@@ -16,10 +16,11 @@
 # checked by AddressSanitizer, C code also for undefined behaviour, which ends the program at once, and Rust
 # code keeps its debug assertions and checks of overflow. That takes clang and the nightly toolchain that
 # CPB_SANITIZER_TOOLCHAIN names, "nightly" without it. A program that loads such a library has to be built with
-# AddressSanitizer too. With CPB_LIBRARY_BUILD=unoptimized the compiler leaves the code as it is written, Rust and C,
-# for a checker that takes a decision of optimized code for one of the source, as Valgrind can. RUSTFLAGS reach
-# every build: --cfg cpb_mldsa_backend="mldsa_native" chooses the other
-# implementation of ML-DSA.
+# AddressSanitizer too. With CPB_LIBRARY_BUILD=unoptimized the compiler leaves the code of this repository's packages
+# as it is written, for a checker that takes a decision of optimized code for one of the source, as Valgrind can; the
+# packages they depend on, the cryptography among them, are optimized as in the released library, since such a checker
+# is too slow for them otherwise. RUSTFLAGS reach every build: --cfg cpb_mldsa_backend="mldsa_native" chooses the
+# other implementation of ML-DSA.
 #
 #   sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER [PART_LEFT_OUT]
 #   CPB_CONFORMANCE_SUITE=application-protocols sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER
@@ -62,6 +63,7 @@ case ${CPB_CONFORMANCE_SUITE:-core} in
 esac
 target=
 undefined_symbols=
+optimized_packages=
 case ${CPB_LIBRARY_BUILD:-released} in
     released) ;;
     sanitized)
@@ -82,6 +84,8 @@ case ${CPB_LIBRARY_BUILD:-released} in
     unoptimized)
         export CARGO_PROFILE_RELEASE_OPT_LEVEL=0
         export CARGO_PROFILE_RELEASE_LTO=off
+        # Every package that is not of the workspace; no variable of the environment says it.
+        optimized_packages='profile.release.package."*".opt-level=3'
         export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
         ;;
     *) echo "CPB_LIBRARY_BUILD is released, sanitized or unoptimized" >&2; exit 2 ;;
@@ -120,6 +124,9 @@ else
     features=$(python3 "$root/tools/library_features.py" "$package" "$part_left_out" <"$work/metadata.json")
     built_with="all but $part_left_out"
     set -- --no-default-features --features "$features"
+fi
+if [ -n "$optimized_packages" ]; then
+    set -- "$@" --config "$optimized_packages"
 fi
 (cd "$checkout" && cargo rustc --color never --quiet --release --locked --package "$package" --lib "$@" \
     --target-dir "$work/target" -- --print native-static-libs) >"$build_log" 2>&1 || status=$?

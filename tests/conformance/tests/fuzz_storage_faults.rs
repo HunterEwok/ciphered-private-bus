@@ -5,8 +5,12 @@
 //! and the first write or deletion that a device asks for on the way fails, then in another run the second, and
 //! so on to the last; and at each of them the device loses its power: before the request is carried out,
 //! after, before the core learns of it, or before it while those that wait with it are carried out; or the request
-//! fails and the power is lost later, after one more request or when the device asks for none (api.md 5.2). Each time the act comes about after it is done
-//! again, and at rest every device holds the records of its state and takes its full load.
+//! fails and the power is lost later, after one more request or when the device asks for none (api.md 5.2). Of
+//! requests that a device makes at once any may be carried out when the power fails: each choice among them has a
+//! run too. Each time the act comes about after it is done again. A device that lost a write and went on may hold
+//! other records than its state asks for until it starts again: then every device does, the group is still where
+//! the act led, and only then are the records looked at. At rest every device holds those of its state and takes
+//! its full load.
 //!
 //! `long_every_store_request_goes_wrong_once` takes every request of every act in one cipher suite. The fuzzer
 //! takes one in each of its runs, of `INPUTS_OF_A_RUN` inputs, in an act, a suite and a way that the seed of the
@@ -48,10 +52,12 @@ const INPUTS_OF_A_RUN: u64 = 25;
 /// How many inputs one cycle of the long life stands for.
 const INPUTS_OF_A_CYCLE: u64 = 100;
 /// What one act gave.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Played {
     /// How many store requests it took.
     requests: u64,
+    /// The number of the first of those a device made at once, and how many they were.
+    asked_at_once: Vec<(u64, usize)>,
     /// The one that went wrong.
     met: Option<MetFault>,
     /// How often the act was begun.
@@ -68,11 +74,12 @@ fn play(
     let mut world = World::new(seed);
     let mut course = Course::begin(&mut world, test, suite, MEMBERS, scene)?;
     world.stores_answered = 0;
+    world.asked_at_once.clear();
     world.planned_fault = planned;
     let begun = course.perform(&mut world, test, scene.act)?;
-    let requests = world.stores_answered;
+    let (requests, asked_at_once) = (world.stores_answered, world.asked_at_once.clone());
     world.end()?;
-    Ok(Played { requests, met: world.met_fault, begun })
+    Ok(Played { requests, asked_at_once, met: world.met_fault, begun })
 }
 
 /// Plays `scene` with the fault `planned`; gives what it found.
@@ -85,7 +92,7 @@ fn found_with(
     let name = format!("suite 0x{:04X}, {scene:?}, store request {}, {:?}", suite.0, planned.request, planned.fault);
     let (is_well, observed) = match play(test, (suite, seed), scene, Some(planned)) {
         // A run without its fault would show nothing: up to the fault it is the run that counted the requests.
-        Ok(Played { requests, met, begun }) => {
+        Ok(Played { requests, met, begun, .. }) => {
             (met.is_some(), format!("{name}: begun {begun} times, {requests} store requests, the fault met {met:?}"))
         }
         Err(failure) => (false, format!("{name}: {failure:?}")),
@@ -110,11 +117,13 @@ fn long_every_store_request_goes_wrong_once() -> Result<(), Failure> {
     let suite = life_cycle_suite();
     let mut failed = Vec::new();
     for scene in Scene::STORING {
-        let requests = play(TEST, (suite, SEED), scene, None)?.requests;
-        for request in 0..requests {
-            for fault in StoreFault::WAYS {
-                failed.extend(found_with(TEST, (suite, SEED), scene, PlannedFault { request, fault })?);
-            }
+        let Played { requests, asked_at_once, .. } = play(TEST, (suite, SEED), scene, None)?;
+        let of_one = (0..requests).flat_map(|request| StoreFault::EACH_REQUEST.map(|fault| (request, fault)));
+        let of_several = asked_at_once.into_iter().flat_map(|(first, waiting)| {
+            StoreFault::choices_among(waiting).into_iter().map(move |fault| (first, fault))
+        });
+        for (request, fault) in of_one.chain(of_several) {
+            failed.extend(found_with(TEST, (suite, SEED), scene, PlannedFault { request, fault })?);
         }
     }
     fail_if_any(TEST, SEED, &failed)

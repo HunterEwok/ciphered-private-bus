@@ -681,6 +681,9 @@ pub fn end_at_rest(world: &mut World, test: &str) -> Result<(), Failure> {
 pub fn rest(world: &mut World, test: &str, when: &str) -> Result<usize, Failure> {
     world.calm()?;
     settle_network(world, test)?;
+    if world.start_again_after_failures()? {
+        settle_network(world, test)?;
+    }
     pass_the_deadlines(world, test)?;
     check_records(world, test, when)
 }

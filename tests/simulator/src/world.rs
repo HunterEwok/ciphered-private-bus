@@ -217,13 +217,19 @@ pub enum StoreFault {
         /// How many requests it still makes.
         after: u64,
     },
+    /// The power of the device fails once some of the requests that wait with it, and it if that is one of them,
+    /// are carried out: the application may take them in any order. The device starts again from its records.
+    PowerLostWith {
+        /// A bit for each request that is carried out: the lowest for this one, the next for the one after it.
+        carried_out: u8,
+    },
 }
 
 impl StoreFault {
-    /// Every way in which a store request goes wrong. After one that failed the device goes on with those it does
-    /// not need it for, so that its power may fail when some of them are done; it asks for none before
+    /// The ways in which any one store request goes wrong. After one that failed the device goes on with those it
+    /// does not need it for, so that its power may fail when some of them are done; it asks for none before
     /// `u64::MAX` of them.
-    pub const WAYS: [Self; 6] = [
+    pub const EACH_REQUEST: [Self; 6] = [
         Self::Fails,
         Self::PowerLostBefore,
         Self::PowerLostAfter,
@@ -232,15 +238,46 @@ impl StoreFault {
         Self::FailsAndPowerIsLost { after: u64::MAX },
     ];
 
-    /// What the power leaves of a request that waits when it fails, of the one the fault meets and of another;
-    /// none if the power does not fail at the request.
-    const fn left_by_the_power(self) -> Option<(AfterPowerLoss, AfterPowerLoss)> {
-        match self {
-            Self::PowerLostBefore => Some((AfterPowerLoss::Old, AfterPowerLoss::Old)),
-            Self::PowerLostAfter => Some((AfterPowerLoss::New, AfterPowerLoss::Old)),
-            Self::PowerLostBeforeItAlone => Some((AfterPowerLoss::Old, AfterPowerLoss::New)),
-            Self::Fails | Self::FailsAndPowerIsLost { .. } => None,
-        }
+    /// Those, and the ones in which one of the next three requests alone is carried out.
+    pub const WAYS: [Self; 9] = [
+        Self::Fails,
+        Self::PowerLostBefore,
+        Self::PowerLostAfter,
+        Self::PowerLostBeforeItAlone,
+        Self::FailsAndPowerIsLost { after: 1 },
+        Self::FailsAndPowerIsLost { after: u64::MAX },
+        Self::PowerLostWith { carried_out: 0b10 },
+        Self::PowerLostWith { carried_out: 0b100 },
+        Self::PowerLostWith { carried_out: 0b1000 },
+    ];
+
+    /// The faults at the first of `waiting` requests asked for at once that, with `EACH_REQUEST` at each of
+    /// them, leave every choice among them carried out: those leave the first few, and all but one.
+    #[must_use]
+    pub fn choices_among(waiting: usize) -> Vec<Self> {
+        let waiting = u32::try_from(waiting).unwrap_or(u32::MAX).min(u8::BITS);
+        let is_left_out = |carried_out: u8| {
+            let are_the_first = carried_out.trailing_ones() == carried_out.count_ones();
+            are_the_first || carried_out.count_ones().saturating_add(1) == waiting
+        };
+        (0..=u8::MAX)
+            .take_while(|carried_out| u8::BITS.saturating_sub(carried_out.leading_zeros()) <= waiting)
+            .filter(|carried_out| !is_left_out(*carried_out))
+            .map(|carried_out| Self::PowerLostWith { carried_out })
+            .collect()
+    }
+
+    /// What the power leaves of a request that waits when it fails, of the one the fault meets and of the one
+    /// `after` places after it; none if the power does not fail at the request.
+    fn left_by_the_power(self, after: u32) -> Option<AfterPowerLoss> {
+        let is_carried_out = match self {
+            Self::PowerLostBefore => false,
+            Self::PowerLostAfter => after == 0,
+            Self::PowerLostBeforeItAlone => after != 0,
+            Self::PowerLostWith { carried_out } => carried_out.checked_shr(after).unwrap_or(0) & 1 == 1,
+            Self::Fails | Self::FailsAndPowerIsLost { .. } => return None,
+        };
+        Some(if is_carried_out { AfterPowerLoss::New } else { AfterPowerLoss::Old })
     }
 }
 
@@ -485,6 +522,11 @@ pub struct World {
     pub stores_answered: u64,
     /// How often a planned fault took the power of a device: what its core asked for before is gone.
     power_cuts: u64,
+    /// The devices that lost a write or a deletion since they started.
+    failed_since_a_start: BTreeSet<usize>,
+    /// The number of the first of the store requests that a device made at once, as `stores_answered` counts, and
+    /// how many they were; a test may empty it.
+    pub asked_at_once: Vec<(u64, usize)>,
     /// Whether a check of the run failed (`note_a_failure`).
     has_failed: Cell<bool>,
     /// Whether the run was put to the ending of its observer.
@@ -552,6 +594,8 @@ impl World {
             power_cut_due: None,
             stores_answered: 0,
             power_cuts: 0,
+            failed_since_a_start: BTreeSet::new(),
+            asked_at_once: Vec::new(),
             has_failed: Cell::new(false),
             has_ended: false,
             owner_key_random: Random::new(!seed),
@@ -865,6 +909,7 @@ impl World {
     /// The device does not exist or already has power, or its outputs broke a rule of the interface.
     pub fn prepare_device(&mut self, position: usize, start: Start) -> Result<Call, String> {
         let participant = Participant::Device(position);
+        self.failed_since_a_start.remove(&position);
         let call = self.device(position)?.power_on()?;
         if !self.called(participant, call).is_ok() {
             return Ok(call);
@@ -985,6 +1030,9 @@ impl World {
     /// it started again and settled: the core that made the rest is gone.
     fn answer_in_order(&mut self, participant: Participant, stores: &[StoreRequest]) -> Result<bool, String> {
         let cuts = self.power_cuts;
+        if matches!(participant, Participant::Device(_)) {
+            self.asked_at_once.push((self.stores_answered, stores.len()));
+        }
         for store in stores {
             self.answer_store(participant, store)?;
             if self.power_cuts != cuts {
@@ -1301,10 +1349,13 @@ impl World {
             }
         }
         let fault = self.fault_of(participant, store);
-        if let (Some((of_it, of_others)), Participant::Device(position)) =
-            (fault.and_then(StoreFault::left_by_the_power), participant)
-        {
-            return self.cut_the_power(position, |pending| if pending == store.store_id { of_it } else { of_others });
+        if let (Some(fault), Participant::Device(position)) = (fault, participant) {
+            if fault.left_by_the_power(0).is_some() {
+                // The requests a device makes at once have numbers in a row.
+                let left =
+                    |pending: u32| pending.checked_sub(store.store_id).and_then(|after| fault.left_by_the_power(after));
+                return self.cut_the_power(position, |pending| left(pending).unwrap_or(AfterPowerLoss::Old));
+            }
         }
         let has_failed = matches!(fault, Some(StoreFault::Fails | StoreFault::FailsAndPowerIsLost { .. }));
         let policy = self.store_policy;
@@ -1319,6 +1370,9 @@ impl World {
         let written =
             !is_kept && !has_failed && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
         if !written {
+            if let Participant::Device(position) = participant {
+                self.failed_since_a_start.insert(position);
+            }
             self.failures_without_quiet = self.failures_without_quiet.saturating_add(1);
             if self.failures_without_quiet > MOST_FAILURES_WITHOUT_QUIET {
                 return Err(format!(
@@ -1408,6 +1462,22 @@ impl World {
              returned {:?}; the store request that went wrong: {:?}",
             call.function, call.status, self.met_fault
         ))
+    }
+
+    /// Every device with power that lost a write or a deletion since it started loses its power, and starts again
+    /// from the records it holds: until then it may hold more or less than its state asks for. Whether there was
+    /// one.
+    ///
+    /// # Errors
+    ///
+    /// A device did not start, or broke a rule of the interface.
+    pub fn start_again_after_failures(&mut self) -> Result<bool, String> {
+        let is_powered = |position: &usize| self.devices.get(*position).is_some_and(Device::is_powered);
+        let failed: Vec<usize> = self.failed_since_a_start.iter().copied().filter(is_powered).collect();
+        for position in &failed {
+            self.cut_the_power(*position, |_| AfterPowerLoss::Old)?;
+        }
+        Ok(!failed.is_empty())
     }
 
     /// Writes the records a device asks to store, until it asks for none, and polls nothing else of it:
@@ -2074,6 +2144,8 @@ impl ShownPeer {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
     use super::{
@@ -2083,7 +2155,7 @@ mod tests {
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
-    use crate::storage::{Operation, Pending, RecordName};
+    use crate::storage::{AfterPowerLoss, Operation, Pending, RecordName};
 
     const SEED: u64 = 1;
     const SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
@@ -2127,6 +2199,30 @@ mod tests {
             });
             let said = ended.err().and_then(|said| said.downcast::<String>().ok()).map(|said| *said);
             assert_eq!(said, (!has_failed).then(|| ENDED.to_owned()));
+        }
+    }
+
+    #[test]
+    fn every_choice_among_requests_made_at_once_is_met() {
+        let kept = |fault: StoreFault, waiting: u32| -> Vec<bool> {
+            (0..waiting).map(|after| fault.left_by_the_power(after) == Some(AfterPowerLoss::New)).collect()
+        };
+        for (waiting, others) in [(0, 0), (1, 0), (2, 0), (3, 2), (4, 8), (5, 22)] {
+            let choices = StoreFault::choices_among(waiting);
+            assert_eq!(choices.len(), others);
+            let waiting = u32::try_from(waiting).unwrap_or(0);
+            let mut met: BTreeSet<Vec<bool>> = choices.iter().map(|fault| kept(*fault, waiting)).collect();
+            assert_eq!(met.len(), others);
+            for at in 0..waiting {
+                // The requests before the one the fault meets were carried out.
+                for fault in
+                    [StoreFault::PowerLostBefore, StoreFault::PowerLostAfter, StoreFault::PowerLostBeforeItAlone]
+                {
+                    let before = std::iter::repeat_n(true, usize::try_from(at).unwrap_or(0));
+                    met.insert(before.chain(kept(fault, waiting.saturating_sub(at))).collect());
+                }
+            }
+            assert!(waiting == 0 || met.len() == 1 << waiting, "{waiting} requests: {met:?}");
         }
     }
 

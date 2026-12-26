@@ -239,8 +239,42 @@ impl Course {
             ),
             missing.is_none(),
         )?;
+        self.goes_on_from_the_records(world, test, act, &before)?;
         self.end(world, act)?;
         Ok(begun)
+    }
+
+    /// A device that lost a write or a deletion and went on may hold other records than its state asks for until it
+    /// starts again (api.md 5.2; format 11.6). Then every device does, and the group is still where `act` led.
+    fn goes_on_from_the_records(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        act: Act,
+        before: &Before,
+    ) -> Result<(), Failure> {
+        if !world.start_again_after_failures()? {
+            return Ok(());
+        }
+        settle_network(world, test)?;
+        for (device, _) in crate::schedules::devices(&self.group) {
+            starts_again(world, device)?;
+            settle_network(world, test)?;
+        }
+        let missing = self.missing(world, act, before)?;
+        step(
+            world,
+            test,
+            "format 11.3 to 11.6; api.md 5.2",
+            "a core whose store request failed goes on with what it was told, and from the records it holds after a \
+             restart: the host and every group member are where the act led",
+            &format!(
+                "{act:?}, after every device started again; the fault met: {:?}; {}",
+                world.met_fault,
+                missing.as_deref().unwrap_or("nothing is missing")
+            ),
+            missing.is_none(),
+        )
     }
 
     /// The group owner goes on from the epoch the host is in; a removed device has no more part in the course.

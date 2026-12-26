@@ -362,9 +362,10 @@ many of its schedules a host started from both records. `fuzz_storage_faults.rs`
 wrong in each of its runs: a group goes through one act, such as an admission or a new host, some of them also
 after an owner key update or another new host, and that write or deletion fails, or the device loses its power
 right before it, right after it, or before it while the requests that wait with it are carried out; or the
-request fails and the power is lost later, after the next request or once the device asks for none. The act has
-to come about once it is done again. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
-each way. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
+request fails and the power is lost later, after the next request or once the device asks for none. Of requests
+that a device makes at once any may have been carried out when its power fails. The act has to come about once it
+is done again, and a device that lost a write and went on is started again before its records are looked at. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
+each way, and one for each choice among requests made at once. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
 removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
 the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
 number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the

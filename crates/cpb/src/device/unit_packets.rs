@@ -672,6 +672,44 @@ fn a_certificate_whose_number_is_written_goes_on_as_the_table_of_events_has_room
     assert_eq!(reported(&Event::KeyRevocationChanged { device: second, revoked: true }), 1);
 }
 
+/// Fewer events than the certificate of [`marking_all`] reports to a device that was not ready: the own
+/// suspension, the suspension and the key revocation of the second group member, and the readiness.
+const FEWER_QUEUED_OUTPUTS: u32 = 3;
+
+/// The first certificate of `group`, which suspends both group members and revokes the key of the
+/// second.
+fn marking_all(group: &TestGroup) -> CertificateFields {
+    CertificateFields {
+        suspended: vec![FIRST_LINE, SECOND_LINE],
+        revoked: vec![SECOND_LINE],
+        ..CertificateFields::of(group, FIRST_HOST_NUMBER)
+    }
+}
+
+#[test]
+fn a_certificate_that_reports_more_than_the_table_of_events_holds_is_taken_and_reported_in_parts() {
+    let limits = Limits { max_queued_outputs: FEWER_QUEUED_OUTPUTS, ..test_limits() };
+    let config = config_with(limits, KeyLocation::InLibrary);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, config);
+    assert_eq!(settle(&mut nodes), []);
+    nodes[FIRST].event_kinds();
+    records(&mut nodes[FIRST].core);
+    // The table of events is empty, and never has room for all of them at once.
+    certify(&mut nodes, &group, &marking_all(&group), FIRST).unwrap();
+    assert_eq!(shown(&nodes), (false, true, FIRST_HOST_NUMBER, true));
+    nodes[FIRST].take_events();
+    assert_eq!(shown(&nodes), (true, true, FIRST_HOST_NUMBER, true));
+    let (own, second) = (nodes[FIRST].device(), nodes[SECOND].device());
+    let reported = [
+        Event::SuspensionChanged { device: own, suspended: true },
+        Event::SuspensionChanged { device: second, suspended: true },
+        Event::KeyRevocationChanged { device: second, revoked: true },
+        Event::Ready,
+    ];
+    assert_eq!(nodes[FIRST].events, reported);
+}
+
 /// Fills the table of records of `core` with records of another kind than the number of a certificate.
 fn fill_with_other_records(core: &mut Core<'_>) {
     while StoreQueue::has_room(core.store_table, 1) {

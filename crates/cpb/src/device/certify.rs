@@ -502,9 +502,11 @@ impl Core<'_> {
     }
 
     /// Issues the certificate signed whose record is confirmed, once the table of events has room
-    /// for what it changes: it takes the place of the one issued before, its suspensions come in
-    /// force and are reported, and it goes to every session whose pipe has its keys (format 6.7,
-    /// 9.6).
+    /// for what it changes: its suspensions come in force and are reported, it takes the place of
+    /// the one issued before, and it goes to every session whose pipe has its keys (format 6.7,
+    /// 9.6). One that changes more than the table of events holds waits for an empty table; its
+    /// suspensions then come in force one by one, as the table has room, and it is issued after the
+    /// last of them.
     fn issue_signed(&mut self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
@@ -514,8 +516,25 @@ impl Core<'_> {
             .filter(|&line| marks_of(self.areas.signed_marks, line).0 != self.hosted_marks_of(line).0)
             .count();
         let events = changed.saturating_add(usize::from(hosted.issued.is_none() || !self.certificate.in_session));
-        if self.events.room(self.event_table) < events {
+        if self.events.room(self.event_table) < events.min(self.event_table.len()) {
             return Ok(());
+        }
+        for line in 0..held.line_count {
+            let suspended = marks_of(self.areas.signed_marks, line).0;
+            if suspended == self.hosted_marks_of(line).0 {
+                continue;
+            }
+            if !self.events.has_room(self.event_table) {
+                // The rest goes on at a later step.
+                return Ok(());
+            }
+            self.set_suspended(line, suspended)?;
+            let device = self
+                .hosted_key_index()
+                .and_then(|index| index.key_of_line(line))
+                .and_then(KeyReference::new)
+                .ok_or_else(|| internal(here!()))?;
+            self.report(Event::SuspensionChanged { device, suspended })?;
         }
         let record = self.areas.signed_certificate.get(..signed.record_length).ok_or_else(|| internal(here!()))?;
         self.areas
@@ -530,19 +549,6 @@ impl Core<'_> {
             }
             hosted.issued = Some(signed);
             hosted.signed = None;
-        }
-        for line in 0..held.line_count {
-            let suspended = marks_of(self.areas.signed_marks, line).0;
-            if suspended == self.hosted_marks_of(line).0 {
-                continue;
-            }
-            self.set_suspended(line, suspended)?;
-            let device = self
-                .hosted_key_index()
-                .and_then(|index| index.key_of_line(line))
-                .and_then(KeyReference::new)
-                .ok_or_else(|| internal(here!()))?;
-            self.report(Event::SuspensionChanged { device, suspended })?;
         }
         self.areas.signed_marks.zeroize();
         for entry in self.peer_table.iter_mut() {

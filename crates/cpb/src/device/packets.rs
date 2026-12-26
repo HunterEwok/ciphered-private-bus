@@ -472,7 +472,8 @@ impl Core<'_> {
             Some(taken) => (taken.accepted == accepted).then_some(taken.store_id),
             None => (held.certificate == Some(accepted)).then_some(None),
         };
-        let events = self.certificate_events(certificate, held.own_index);
+        // More events than the table holds are reported in parts, from an empty table on.
+        let events = self.certificate_events(certificate, held.own_index).min(self.event_table.len());
         let has_room = recorded.is_some()
             || StoreQueue::queued(self.store_table, number)
             || StoreQueue::has_room(self.store_table, 1);

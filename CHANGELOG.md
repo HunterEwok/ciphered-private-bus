@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A group state certificate that reported more events than `max_queued_outputs` was never taken by a
+  group member, which discarded it with `CPB_CHECK_CAPACITY` each time, and never issued by the host
+  that had signed and stored it. Such a certificate now waits for an empty table of events, and what
+  it changes is reported as the application takes the events before.
 - A transfer that was being taken when a group state certificate revoked the key of its sender ended
   and left nothing behind. Once a later certificate lifted the revocation in the same session, its
   setup packet and its data packets, given again, were taken a second time. The threshold of the

@@ -179,6 +179,10 @@ class Work:
         """Plays the round with this number, whose files go to `folder`; gives its inputs and its findings."""
         raise NotImplementedError
 
+    def inputs_so_far(self, folder: Path) -> int:
+        """The inputs that a round which is not at its end has given, by its files."""
+        raise NotImplementedError
+
 
 @dataclass
 class SuiteFuzzer(Work):
@@ -204,7 +208,7 @@ class SuiteFuzzer(Work):
     def play(self, number: int, run: Run, folder: Path) -> tuple[int, list[Case]]:
         variables = run_suite_fuzzers.variables(run_suite_fuzzers.seed_of_round(run.seed, self.name, number))
         status, too_large, checks = self.start(run, folder, variables)
-        inputs = random_findings.inputs_given(folder / "progress.txt")
+        inputs = self.inputs_so_far(folder)
         if not status:
             return inputs, []
         output = random_findings.end_of(folder / "output.txt")
@@ -217,6 +221,9 @@ class SuiteFuzzer(Work):
             asked = random_findings.variables_in(str(check["observed"])) or variables
             cases.append(Case(self.name, check, self.command(asked), output, variables=asked))
         return inputs, cases
+
+    def inputs_so_far(self, folder: Path) -> int:
+        return random_findings.inputs_given(folder / "progress.txt")
 
     def command(self, variables: Mapping[str, str]) -> str:
         settings = " ".join(f"{name}={text}" for name, text in variables.items())
@@ -258,6 +265,9 @@ class Target(Work):
             return found.inputs, [Case(self.name, check, f"{repeat} -- -seed={seed}", output)]
         cases = [Case(self.name, check, f"{repeat} {path.name}", output, input=path) for path in found.findings]
         return found.inputs, cases
+
+    def inputs_so_far(self, folder: Path) -> int:
+        return random_findings.inputs_of_a_target(folder / "output.txt")
 
 
 @dataclass
@@ -310,16 +320,25 @@ class Run:
             work = min(self.works, key=lambda each: (each.time_so_far(now), len(each.started)))
             number = work.rounds + len(work.started)
             work.started[number] = now
-        folder = self.folder / "rounds" / f"{work.name}-{number}"
+        folder = self.folder_of(work, number)
         folder.mkdir(parents=True)
-        inputs, cases = work.play(number, self, folder)
-        for case in cases:
-            self.keep(work, case, folder)
-        random_findings.remove(folder)
+        try:
+            inputs, cases = work.play(number, self, folder)
+        except StoppedError:
+            # The round is not at its end, but its inputs were given.
+            with self.lock:
+                work.inputs += work.inputs_so_far(folder)
+            raise
         with self.lock:
             work.seconds += time.monotonic() - work.started.pop(number)
             work.rounds += 1
             work.inputs += inputs
+        for case in cases:
+            self.keep(work, case, folder)
+        random_findings.remove(folder)
+
+    def folder_of(self, work: Work, number: int) -> Path:
+        return self.folder / "rounds" / f"{work.name}-{number}"
 
     def keep(self, work: Work, case: Case, folder: Path) -> None:
         kind, place = self.findings.add(case)
@@ -334,10 +353,13 @@ class Run:
         with self.lock:
             rounds = sum(work.rounds for work in self.works)
             inputs = sum(work.inputs for work in self.works)
+            inputs += sum(
+                work.inputs_so_far(self.folder_of(work, number)) for work in self.works for number in work.started
+            )
             running = [(start, work.name) for work in self.works for start in work.started.values()]
         now = time.monotonic()
         minutes = (now - self.begun) / SECONDS_OF_A_MINUTE
-        text = f"alive {minutes:.0f} min: {rounds} rounds and {inputs} inputs done, {self.findings.count()}"
+        text = f"alive {minutes:.0f} min: {rounds} rounds done, {inputs} inputs given, {self.findings.count()}"
         if running:
             start, name = min(running)
             fuzzers = len({each for _, each in running})
@@ -416,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     run = Run(works, arguments.seed, folder, corpus, Findings(folder / "findings"))
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda *_: run.stopped.set())
-    say(f"seed {arguments.seed}, {arguments.jobs} rounds side by side: {', '.join(work.name for work in works)}")
+    say(f"seed {arguments.seed}, {arguments.jobs} rounds side by side of {len(works)} fuzzers")
     run.go(arguments.jobs, arguments.report_seconds, int(arguments.memory_gib * BYTES_OF_A_GIB))
     print(run.summary(), flush=True)
     if run.broken:

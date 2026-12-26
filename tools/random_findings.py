@@ -20,17 +20,20 @@ FIRST_CASE = "case-1"
 OUTPUT_CHARACTERS = 200_000
 # A kind is told from the others by the beginning of what was observed.
 KIND_CHARACTERS = 300
-NUMBER = re.compile(r"0x[0-9A-Fa-f]+|\d+")
+# A place in the code tells kinds apart; the other numbers do not.
+NUMBER = re.compile(r"(?P<place>\S+\.\w+:\d+:\d+)|0x[0-9A-Fa-f]+|\d+")
 # The calls that a result line lists, as many as the run made: a kind is which they are, not how often.
 CALL = re.compile(r"cpb_\w+ returned \w+")
 # What repeats a finding, at the beginning of its result line (tests/README.md).
 SETTING = re.compile(r"(CPB_FUZZ_\w+)=(\w+)[ :]")
 PROGRESS = re.compile(r"(?P<test>\S+): (?P<given>\d+) of \d+ inputs")
+# How many inputs a target has had, in the lines that libFuzzer prints as it goes.
+INPUTS_OF_A_TARGET = re.compile(r"^#(\d+)\s", re.MULTILINE)
 # The line in which a program says why it failed, the most telling first.
 FAILURES = (
+    re.compile(r"^.*panicked at .*(?:\n.*)?$", re.MULTILINE),
     re.compile(r"^SUMMARY: .*$", re.MULTILINE),
     re.compile(r"^Error: .*$", re.MULTILINE),
-    re.compile(r"^.*panicked at .*(?:\n.*)?$", re.MULTILINE),
     re.compile(r"^.*ERROR: .*$", re.MULTILINE),
 )
 
@@ -48,8 +51,8 @@ class Case:
 
     def kind(self) -> tuple[str, str, str]:
         observed = str(self.check["observed"])
-        calls = sorted({NUMBER.sub("#", call) for call in CALL.findall(observed)})
-        said = "; ".join(calls) if calls else NUMBER.sub("#", observed)
+        calls = sorted({without_numbers(call) for call in CALL.findall(observed)})
+        said = "; ".join(calls) if calls else without_numbers(observed)
         return self.test, str(self.check.get("section", "")), said[:KIND_CHARACTERS]
 
 
@@ -102,6 +105,10 @@ class Findings:
             return f"{sum(kind.cases for kind in self.kinds.values())} findings of {len(self.kinds)} kinds"
 
 
+def without_numbers(text: str) -> str:
+    return NUMBER.sub(lambda number: number["place"] or "#", text)
+
+
 def write_case(place: Path, case: Case) -> None:
     place.mkdir(parents=True)
     lines = [f"test: {case.test}", *(f"{name}: {text}" for name, text in case.check.items())]
@@ -135,8 +142,16 @@ def inputs_given(progress: Path) -> int:
     if not progress.exists():
         return 0
     given = [int(note["given"]) for note in map(PROGRESS.fullmatch, progress.read_text().splitlines()) if note]
-    following = [*given[1:], 0]
+    following = [*given, 0][1:]
     return sum(count for count, after in zip(given, following, strict=True) if after <= count)
+
+
+def inputs_of_a_target(output: Path) -> int:
+    """The inputs that a target has had, by what it has printed so far."""
+    if not output.exists():
+        return 0
+    counts = INPUTS_OF_A_TARGET.findall(output.read_text(errors="replace"))
+    return int(counts[-1]) if counts else 0
 
 
 def failure_in(output: str, status: int) -> str:

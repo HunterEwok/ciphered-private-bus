@@ -47,6 +47,7 @@ echo what the test printed
 exit 101
 """
 CRASHES = "echo the last words; kill -SEGV $$"
+GIVES_AND_SLEEPS = 'echo "fuzz_a: 1000 of 1600 inputs" > "$CPB_FUZZ_PROGRESS"; echo >> given.txt; sleep 1000'
 SLEEPS = "sleep 1000 & echo $! >> children.txt; wait"
 FINDS_AN_INPUT = """
 for option; do case $option in -artifact_prefix=*) echo input > "${option#-artifact_prefix=}crash-01";; esac; done
@@ -174,8 +175,22 @@ class RunTest(unittest.TestCase):
         enough = time.monotonic() + SECONDS_FOR_REPORTS
         run = self.run_of(self.fuzzer("fuzz_slow", SLEEPS))
         printed = self.go(run, lambda: time.monotonic() > enough, report=LOOK_SECONDS)
-        self.assertIn("alive 0 min: 0 rounds and 0 inputs done, 0 findings of 0 kinds", printed)
+        self.assertIn("alive 0 min: 0 rounds done, 0 inputs given, 0 findings of 0 kinds", printed)
         self.assertRegex(printed, r"now 3 rounds of 1 fuzzers, the longest fuzz_slow, 0 s")
+
+    def test_the_inputs_of_a_round_that_is_stopped_are_counted(self) -> None:
+        fuzzer = self.fuzzer("fuzz_slow", GIVES_AND_SLEEPS)
+        run = self.run_of(fuzzer)
+
+        def all_have_given() -> bool:
+            if len(self.lines("given.txt")) < JOBS:
+                return False
+            run.report()
+            return True
+
+        printed = self.go(run, all_have_given)
+        self.assertIn(f"0 rounds done, {1000 * JOBS} inputs given, 0 findings", printed)
+        self.assertEqual((fuzzer.rounds, fuzzer.inputs), (0, 1000 * JOBS))
 
     def test_a_target_that_fails_leaves_its_input(self) -> None:
         script = self.fuzzer("cargo-fuzz", FINDS_AN_INPUT).program
@@ -214,7 +229,7 @@ class MainTest(unittest.TestCase):
     def test_the_status_says_whether_something_was_found(self) -> None:
         status, printed = self.status([self.fuzzer("/bin/true")])
         self.assertEqual(status, run_random_tests.NOTHING_FOUND)
-        self.assertIn(f"seed {SEED}, 1 rounds side by side: fuzz_a", printed)
+        self.assertIn(f"seed {SEED}, 1 rounds side by side of 1 fuzzers", printed)
         self.assertTrue(printed.endswith("no findings\n"))
         self.assertEqual(self.status([self.fuzzer("/bin/false")])[0], run_random_tests.FOUND)
 
@@ -236,6 +251,12 @@ class FindingsTest(unittest.TestCase):
         self.assertEqual(self.kind("suite 0x0001, step 5: lost"), self.kind("suite 0x000A, step 17: lost"))
         self.assertNotEqual(self.kind("step 5: lost"), self.kind("step 5: found"))
 
+    def test_the_place_of_a_panic_is_its_kind(self) -> None:
+        self.assertEqual(
+            self.kind("panicked at src/a.rs:5:1:\nindex 7"), self.kind("panicked at src/a.rs:5:1:\nindex 9")
+        )
+        self.assertNotEqual(self.kind("panicked at src/a.rs:5:1:"), self.kind("panicked at src/a.rs:6:1:"))
+
     def test_the_calls_of_a_line_are_its_kind_and_not_how_many_there_are(self) -> None:
         one, other = "Device(1): cpb_core_receive returned CPB_A", "Device(0): cpb_core_start returned CPB_B"
         self.assertEqual(self.kind(f"{one}, {other}, {one}"), self.kind(f"{other}, {one}"))
@@ -253,10 +274,19 @@ class FindingsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "progress.txt"
             self.assertEqual(random_findings.inputs_given(path), 0)
+            path.touch()
+            self.assertEqual(random_findings.inputs_given(path), 0)
             given = (1000, 1600, 1000, 1600, 1000)
             in_all = sum(given[1::2]) + given[-1]
             path.write_text("".join(f"a::fuzz_a: {count} of 1600 inputs\n" for count in given))
             self.assertEqual(random_findings.inputs_given(path), in_all)
+
+    def test_the_inputs_of_a_target_are_read_as_it_goes(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "output.txt"
+            self.assertEqual(random_findings.inputs_of_a_target(path), 0)
+            path.write_text(f"INFO: a\n#2\tINITED cov: 5\n#{INPUTS_OF_THE_TARGET}\tpulse  cov: 5\n")
+            self.assertEqual(random_findings.inputs_of_a_target(path), INPUTS_OF_THE_TARGET)
 
     def test_half_a_result_line_is_passed_over(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -266,7 +296,7 @@ class FindingsTest(unittest.TestCase):
             self.assertEqual(random_findings.failed_checks(path), [{"outcome": "failed"}])
 
     def test_a_program_says_why_it_failed(self) -> None:
-        panic = "INFO: a\nthread 'main' panicked at src/lib.rs:5:\nindex out of bounds\nERROR: libFuzzer: deadly signal"
+        panic = "INFO: a\nthread 'main' panicked at src/lib.rs:5:\nindex out of bounds\nSUMMARY: libFuzzer: signal"
         self.assertEqual(
             random_findings.failure_in(panic, FAILED_INPUT),
             "thread 'main' panicked at src/lib.rs:5:\nindex out of bounds",

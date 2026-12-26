@@ -46,23 +46,23 @@ pub struct Deliveries {
     makers: BTreeMap<Content, Participant>,
     /// The packets of transfers that each device took.
     taken: BTreeSet<(usize, Content)>,
-    /// The session public key each honest device announced last, by its boot count.
+    /// The session public key each such device announced last, by its boot count.
     announced: BTreeMap<usize, AnnouncedSession>,
     /// `World::quiet_deliveries` after the step before.
     quiet: u64,
 }
 
 impl Deliveries {
-    /// Looks at the `entries` of a step; `shown` holds the snapshots before and after it, and `is_honest` tells
-    /// the devices whose keys no adversary holds.
+    /// Looks at the `entries` of a step; `shown` holds the snapshots before and after it, and `is_sound` tells
+    /// the devices that run from their own records.
     pub fn after_step(
         &mut self,
         world: &World,
         entries: &[Entry],
         shown: (&BTreeMap<usize, Shown>, &BTreeMap<usize, Shown>),
-        is_honest: impl Fn(usize) -> bool,
+        is_sound: impl Fn(usize) -> bool,
     ) -> Option<Finding> {
-        self.read_seen(world, &is_honest);
+        self.read_seen(world, &is_sound);
         let is_quiet = self.quiet != world.quiet_deliveries;
         self.quiet = world.quiet_deliveries;
         let mut first = None;
@@ -76,7 +76,7 @@ impl Deliveries {
             }
             let Participant::Device(device) = entry.participant else { continue };
             if let Happening::Delivered { id, .. } = happening {
-                let is_read = is_honest(device) && !is_quiet && !world.changed.contains(id);
+                let is_read = is_sound(device) && !is_quiet && !world.changed.contains(id);
                 let content = self.contents.get(id).copied().filter(|_| is_read);
                 if let Some(content) = content {
                     let after = entries.get(place.saturating_add(1)..).unwrap_or_default();
@@ -98,13 +98,13 @@ impl Deliveries {
     }
 
     /// Reads the messages put in flight since the step before.
-    fn read_seen(&mut self, world: &World, is_honest: impl Fn(usize) -> bool) {
+    fn read_seen(&mut self, world: &World, is_sound: impl Fn(usize) -> bool) {
         for envelope in world.seen.get(self.seen..).unwrap_or_default() {
             let content = content_of(&envelope.bytes);
             self.contents.insert(envelope.id, content);
             self.makers.entry(content).or_insert(envelope.from);
             let Participant::Device(device) = envelope.from else { continue };
-            if !is_honest(device) {
+            if !is_sound(device) {
                 continue;
             }
             let session = lengths_of(world, device).and_then(|lengths| announced_session(&envelope.bytes, &lengths));
@@ -121,15 +121,7 @@ impl Deliveries {
 
     /// A packet of a transfer that a device took from bytes it took a packet from before.
     fn taken_again(&mut self, device: usize, content: Content, followed: &[&Entry]) -> Option<Finding> {
-        let is_taken = followed.iter().any(|entry| match &entry.happening {
-            Happening::Event(event) => {
-                TAKEN.contains(&event.kind)
-                    && matches!(&event.detail, EventDetail::Transfer { direction, .. }
-                        if *direction == cpb_transfer_direction::CPB_TRANSFER_INCOMING.0)
-            }
-            _ => false,
-        });
-        if !is_taken || self.taken.insert((device, content)) {
+        if !is_taken(followed) || self.taken.insert((device, content)) {
             return None;
         }
         Some(Finding {
@@ -213,6 +205,18 @@ impl Deliveries {
             ),
         })
     }
+}
+
+/// Whether a device took a packet of a transfer from a message, by what `followed` its delivery.
+pub(crate) fn is_taken(followed: &[&Entry]) -> bool {
+    followed.iter().any(|entry| match &entry.happening {
+        Happening::Event(event) => {
+            TAKEN.contains(&event.kind)
+                && matches!(&event.detail, EventDetail::Transfer { direction, .. }
+                    if *direction == cpb_transfer_direction::CPB_TRANSFER_INCOMING.0)
+        }
+        _ => false,
+    })
 }
 
 /// Whether an announcement of `session`, under the key of the device that is in its session `own`, is made by a

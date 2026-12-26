@@ -1136,7 +1136,9 @@ impl Observer for Oracle {
         let honest: BTreeSet<usize> = (0..world.devices.len()).filter(|device| self.honest(*device)).collect();
         let is_honest = |device: usize| honest.contains(&device);
         let not_taken = self.owed.after_step(world, entries, is_honest);
-        let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_honest).or(not_taken);
+        // A device whose key an adversary holds too still runs a core of its own, unless its records were replaced.
+        let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
+        let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };

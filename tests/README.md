@@ -291,8 +291,8 @@ keep to them. So the oracle also holds a device to the packets it has to take
 the first time, has to be accepted where the interface shows that every condition of
 `docs/spec/format.md`, Sections 9.5 and 9.13, holds, whatever the network delivered before it or lost.
 Where a condition does not show, such as whether a group member holds the line of another, the packet is
-not judged. The fuzzer of schedules says how many packets it judged and which condition kept the others
-out, and fails if there were none; `tests/conformance/tests/owed_packets.rs` checks that in a group that
+not judged. The fuzzers of schedules and of lives say how many packets they judged and which condition kept
+the others out, and that of lives fails if there were none; `tests/conformance/tests/owed_packets.rs` checks that in a group that
 nothing disturbs every packet is judged.
 
 A third part (`tests/conformance/src/deliveries.rs`) looks at the message each event came from, which no
@@ -346,7 +346,13 @@ answer: every device has to start again from the records it holds. Requests for 
 the order in which the core made them, those for different records in any order. One of its two fuzzers also
 bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
-many of its schedules a host started from both records. Every run of the schedules of `fuzz_schedules.rs`
+many of its schedules a host started from both records. `fuzz_lives.rs` plays the lives of a group among the
+devices of an attacker: the host is a core device or a captured one and two more captured devices are group
+members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
+takes the revocations back, a captured device passes on in its own session what the host signed, and the
+attacker gives earlier messages again, to their receiver or to another device, brings an owner key update
+alone, cuts a device off and starts a copy of one. Each life takes about half of these kinds of steps, and
+the last result line of a run says how often each situation came about. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
 be what a participant made, and a refusal has to name its check and to change nothing. The messages of
@@ -366,7 +372,7 @@ each in every part:
 | `fuzz_messages_to_a_device_in_each_state`, `fuzz_records_given_back_at_a_start`, `fuzz_group_copies` | 200 inputs | 1200 inputs of each part |
 | `fuzz_bootstrapping_codes` | 20 inputs | 120 inputs |
 | `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
-| `fuzz_schedules_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
+| `fuzz_schedules_of_a_group`, `fuzz_lives_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
 
 These variables before the command change the run:
 

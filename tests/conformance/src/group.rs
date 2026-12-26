@@ -478,7 +478,7 @@ pub fn held_admission_requests(world: &mut World, group: &Group) -> Result<Vec<A
 
 /// Puts the devices of `requests`, each with its line, among the group members of `group`; gives
 /// those with a core.
-fn add_admitted(
+pub(crate) fn add_admitted(
     world: &mut World,
     group: &mut Group,
     requests: Vec<(usize, AdmissionRequest)>,

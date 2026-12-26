@@ -370,14 +370,26 @@ impl Owed {
         }
     }
 
-    /// The pipes in which a device opened a packet in this step: the certificate that made it ready, or a
-    /// packet of a transfer. Only a step in which one device alone did something tells between which sessions.
+    /// The pipes in which devices opened a packet in this step.
     fn keep_pipes(&mut self, entries: &[Entry], busy: &BTreeSet<usize>) {
-        let [device] = busy.iter().copied().collect::<Vec<usize>>()[..] else {
-            return;
-        };
-        let deliveries = entries.iter().filter(|entry| matches!(entry.happening, Happening::Delivered { .. })).count();
-        let Some(shown) = self.now.get(&device).filter(|shown| shown.is_ready && deliveries == 1) else {
+        for device in busy {
+            self.keep_pipes_of(entries, *device);
+        }
+    }
+
+    /// The pipe in which a device opened a packet in this step: the certificate that made it ready, or a packet of
+    /// a transfer. Only of a device that was given one message, and began no session after it, does the snapshot
+    /// after the step tell between which sessions.
+    fn keep_pipes_of(&mut self, entries: &[Entry], device: usize) {
+        let own = || entries.iter().filter(|entry| entry.participant == Participant::Device(device));
+        let deliveries = own().filter(|entry| matches!(entry.happening, Happening::Delivered { .. })).count();
+        let has_begun_again = own().any(|entry| match &entry.happening {
+            Happening::PowerLost => true,
+            Happening::Event(event) => event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED,
+            _ => false,
+        });
+        let is_told = deliveries == 1 && !has_begun_again;
+        let Some(shown) = self.now.get(&device).filter(|shown| shown.is_ready && is_told) else {
             return;
         };
         for entry in entries.iter().filter(|entry| entry.participant == Participant::Device(device)) {
@@ -641,6 +653,23 @@ mod tests {
         run.sends(1, (MEMBER, HOST), 0);
         assert!(run.keeps(&[event(HOST, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, EventDetail::None)]));
         assert!(run.keeps(&[delivered(HOST, 1)]));
+    }
+
+    #[test]
+    fn what_another_device_did_in_the_step_hides_no_opened_pipe() {
+        for (with_it, count) in [(HOST, 1), (MEMBER, 0)] {
+            let call = Call { function: "cpb_core_draft_begin", status: cpb_status::CPB_STATUS_OK };
+            let certificate = event(MEMBER, cpb_event_kind::CPB_EVENT_READY, EventDetail::None);
+            let mut entries = vec![of(HOST, Happening::Call(call)), delivered(MEMBER, u64::MAX), certificate];
+            if with_it == MEMBER {
+                entries.push(delivered(MEMBER, u64::MAX - 1));
+            }
+            let mut run = Run::new();
+            assert!(run.keeps(&entries));
+            run.sends(1, (MEMBER, HOST), 0);
+            assert!(run.keeps(&[delivered(HOST, 1), opened(HOST, MEMBER)]));
+            assert_eq!(run.owed.count(), count);
+        }
     }
 
     #[test]

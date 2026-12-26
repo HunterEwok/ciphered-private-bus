@@ -9,7 +9,7 @@
 //! `Course` holds the group; `Course::perform` takes one act to its end.
 
 use cpb_simulator::{AdmissionRequest, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_role, cpb_stop_reason};
+use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_role, cpb_stop_reason};
 
 use crate::Failure;
 use crate::group::{
@@ -53,6 +53,11 @@ pub enum Act {
     NewHost,
     /// The group owner closes the group (format 6.6, 11.7).
     Closure,
+    /// The group owner approves a group state on the host, whose application cannot save the group copy: the host
+    /// does not take the group state and keeps what was approved (format 11.3; api.md 8.3).
+    GroupStateNotSaved,
+    /// The same with an owner key update (format 11.4).
+    OwnerKeyUpdateNotSaved,
 }
 
 /// An act of a new group and the acts it went through before.
@@ -65,9 +70,10 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// Those in whose act a core asks to store something: each such act in a group just made, and those that
-    /// leave records of an epoch or of a host behind also in a group that has some.
-    pub const STORING: [Self; 15] = [
+    /// Those in whose act a core asks to store something: each such act in a group just made, those that leave
+    /// records of an epoch or of a host behind also in a group that has some, and a new host also after the
+    /// former one was lost to the group owner in the middle of an approval.
+    pub const STORING: [Self; 20] = [
         Self::of(&[], Act::Founding),
         Self::of(&[], Act::Admission),
         Self::of(&[], Act::NextGroupState),
@@ -83,6 +89,11 @@ impl Scene {
         Self::of(&[Act::NewHost], Act::NewHost),
         Self::of(&[Act::NewHost], Act::Admission),
         Self::of(&[Act::OwnerKeyUpdate, Act::NewHost], Act::Closure),
+        Self::of(&[Act::GroupStateNotSaved], Act::NewHost),
+        Self::of(&[Act::OwnerKeyUpdateNotSaved], Act::NewHost),
+        Self::of(&[Act::OwnerKeyUpdate, Act::OwnerKeyUpdateNotSaved], Act::NewHost),
+        Self::of(&[Act::NewHost, Act::GroupStateNotSaved], Act::NewHost),
+        Self::of(&[Act::NewHost, Act::OwnerKeyUpdateNotSaved], Act::NewHost),
     ];
 
     /// A group just made, with a new device to admit.
@@ -202,6 +213,10 @@ impl Course {
     /// The act did not lead where the text says, or a device broke a rule of the interface.
     pub fn perform(&mut self, world: &mut World, test: &str, act: Act) -> Result<usize, Failure> {
         let before = self.stand(world)?;
+        if matches!(act, Act::GroupStateNotSaved | Act::OwnerKeyUpdateNotSaved) {
+            self.leave_unsaved(world, test, act, &before)?;
+            return Ok(1);
+        }
         let mut missing = None;
         let mut begun = 0;
         for attempt in 0..ATTEMPTS {
@@ -242,6 +257,26 @@ impl Course {
         self.goes_on_from_the_records(world, test, act, &before)?;
         self.end(world, act)?;
         Ok(begun)
+    }
+
+    /// The group owner approves a change on the host, whose application cannot save the group copy: the host stays
+    /// where it is. It is not started again, after which it would go on with the change.
+    fn leave_unsaved(&mut self, world: &mut World, test: &str, act: Act, before: &Before) -> Result<(), Failure> {
+        let host = self.group.host.device;
+        let unsaved = (host, cpb_record_kind::CPB_RECORD_GROUP_COPY);
+        world.fails_at_write.push(unsaved);
+        self.attempt(world, test, act, before)?;
+        settle_network(world, test)?;
+        world.fails_at_write.retain(|failing| *failing != unsaved);
+        let state = state_of(world, host)?;
+        step(
+            world,
+            test,
+            "format 11.3, 11.4; api.md 8.3",
+            "a host whose application did not save the group copy does not take what the group owner approved",
+            &format!("{act:?}: epoch {}, group state {}; before: {before:?}", state.epoch, state.group_state_number),
+            (state.epoch, state.group_state_number) == (before.epoch, before.group_state_number),
+        )
     }
 
     /// A device that lost a write or a deletion and went on may hold other records than its state asks for until it
@@ -303,7 +338,7 @@ impl Course {
         match act {
             Act::Founding => self.found(world),
             Act::Admission => self.admit(world, test),
-            Act::NextGroupState => self.approve(world, host, Drafted::Name),
+            Act::NextGroupState | Act::GroupStateNotSaved => self.approve(world, host, Drafted::Name),
             Act::Suspension => {
                 let chosen = self.chosen()?;
                 world.suspend_member(host, &chosen.reference)?;
@@ -334,6 +369,7 @@ impl Course {
                 world.start_session(chosen.device)?;
                 Ok(())
             }
+            Act::OwnerKeyUpdateNotSaved => self.update_the_owner_key(world, host),
             Act::OwnerKeyUpdate => {
                 if state_of(world, host)?.epoch == before.epoch {
                     self.update_the_owner_key(world, host)?;

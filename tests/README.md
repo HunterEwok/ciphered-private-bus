@@ -360,7 +360,7 @@ bootstraps new devices, which the group owner admits or refuses; one of its step
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
 many of its schedules a host started from both records. `fuzz_storage_faults.rs` lets one store request go
 wrong in each of its runs: a group goes through one act, such as an admission or a new host, some of them also
-after an owner key update or another new host, and that write or deletion fails, or the device loses its power
+after an owner key update, another new host or an approval whose group copy was not saved, and that write or deletion fails, or the device loses its power
 right before it, right after it, or before it while the requests that wait with it are carried out; or the
 request fails and the power is lost later, after the next request or once the device asks for none. Of requests
 that a device makes at once any may have been carried out when its power fails. The act has to come about once it
@@ -403,7 +403,7 @@ each in every part:
 | `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
 | `fuzz_schedules_of_a_group`, `fuzz_lives_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
 | `fuzz_written_lives_of_a_group` | one life of 64 inputs | 384 inputs |
-| `fuzz_one_store_request_goes_wrong` | fifteen acts of 25 inputs | 2250 inputs |
+| `fuzz_one_store_request_goes_wrong` | twenty acts of 25 inputs | 3000 inputs |
 
 These variables before the command change the run:
 

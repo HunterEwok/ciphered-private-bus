@@ -590,7 +590,8 @@ const ALWAYS_TAKEN: [&str; 11] = [
 
 /// Whether the text lets `function` return `status` in a running group whose members have power,
 /// memory and storage, and lose nothing but messages and power: a call that opens a transfer waits
-/// for a session, a certificate or the end of a suspension, or is not permitted (api.md 4, 6.1); a
+/// for a session, a certificate or the end of a suspension, is not permitted, or is to a device whose key the
+/// core keeps as copied (api.md 4, 5.3, 6.1); a
 /// data packet right after it waits only for room (6.1); a message is taken or discarded (4.1); the host gives
 /// `CPB_STATUS_EMPTY` past its last admission request (Appendix B).
 #[must_use]
@@ -606,6 +607,7 @@ pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
             cpb_status::CPB_STATUS_SUSPENDED,
             cpb_status::CPB_STATUS_NOT_READY,
             cpb_status::CPB_STATUS_NO_PEER_SESSION,
+            cpb_status::CPB_STATUS_PEER_KEY_COPIED,
             cpb_status::CPB_STATUS_CAPACITY,
         ]
         .contains(&status),

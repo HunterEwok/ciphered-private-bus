@@ -599,6 +599,11 @@ impl Parts {
         })
     }
 
+    /// The bytes of a whole whose last part has not come.
+    pub(crate) fn unfinished(&self) -> usize {
+        if self.open { self.bytes.len() } else { 0 }
+    }
+
     /// Adds a part; gives the whole once its last part has come.
     pub(crate) fn add(&mut self, function: &'static str, part: &Part<'_>) -> Result<Option<Vec<u8>>, Violation> {
         let Part { whole_length, offset, bytes, ref fields, largest } = *part;

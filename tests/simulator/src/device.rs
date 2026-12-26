@@ -320,6 +320,8 @@ pub struct Device {
     /// takes them again (api.md 5.3).
     pub leaves_events: bool,
     powered: Option<Powered>,
+    /// A poll function that returned a status it has no reason to: the call and the log records after it.
+    refused: Option<(Call, Vec<LogRecord>)>,
 }
 
 /// The status of a call, and the function, for messages that name the cause.
@@ -359,6 +361,7 @@ impl Device {
             now: 0,
             leaves_events: false,
             powered: None,
+            refused: None,
         }
     }
 
@@ -383,6 +386,7 @@ impl Device {
             now: self.now,
             leaves_events: self.leaves_events,
             powered: None,
+            refused: None,
         })
     }
 
@@ -786,8 +790,37 @@ impl Device {
         Ok(outputs)
     }
 
-    fn unexpected(&self, function: &'static str, status: cpb_status) -> String {
-        format!("{}: {function} returned {status:?}", self.name)
+    /// A poll function returned `status`, which it has no reason to: what the core logged of it is taken, too
+    /// (api.md 2.7: a defect of the library gives `CPB_STATUS_INTERNAL` with a log record).
+    fn unexpected(&mut self, function: &'static str, status: cpb_status) -> String {
+        let mut logs = Vec::new();
+        while let Ok(core) = self.core() {
+            let mut record = cpb_log_record { struct_size: struct_size::<cpb_log_record>(), ..Default::default() };
+            // SAFETY: the core is live and the structure is valid for writing.
+            if unsafe { cpb_sys::cpb_core_poll_log(core, &raw mut record) } != cpb_status::CPB_STATUS_OK {
+                break;
+            }
+            // SAFETY: filled by the call that just returned.
+            match unsafe { LogRecord::from_interface("cpb_core_poll_log", &record) } {
+                Ok(record) => logs.push(record),
+                Err(violation) => self.violations.push(violation),
+            }
+        }
+        let unfinished = self.powered.as_ref().map(|powered| powered.transmit_parts.unfinished());
+        let message = format!(
+            "{} (address {}): {function} returned {status:?}, given a structure of the size of the header; bytes of an \
+             unfinished message before it: {}; the log records after it: {logs:?}",
+            self.name,
+            String::from_utf8_lossy(&self.address),
+            unfinished.unwrap_or(0)
+        );
+        self.refused = Some((Call { function, status }, logs));
+        message
+    }
+
+    /// The call of a poll function that returned a status it has no reason to, and the log records after it, once.
+    pub(crate) fn take_refused(&mut self) -> Option<(Call, Vec<LogRecord>)> {
+        self.refused.take()
     }
 
     fn poll_one<T: Default + StructSize, U>(

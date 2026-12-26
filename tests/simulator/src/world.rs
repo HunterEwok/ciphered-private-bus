@@ -468,6 +468,8 @@ pub struct World {
     /// The kinds of record whose deletions fail, each with its device: the record stays, and the deletion is
     /// confirmed with `CPB_STATUS_STORAGE_FAILED`.
     pub kept_at_deletion: Vec<(usize, cpb_record_kind)>,
+    /// The kinds of records of which each write of a device fails.
+    pub fails_at_write: Vec<(usize, cpb_record_kind)>,
     /// How many deletions have failed because of `kept_at_deletion`.
     pub kept_deletions: usize,
     /// How many store requests failed since the device that asked was last quiet.
@@ -569,6 +571,7 @@ impl World {
             store_policy: StorePolicy::default(),
             left_unconfirmed: Vec::new(),
             kept_at_deletion: Vec::new(),
+            fails_at_write: Vec::new(),
             kept_deletions: 0,
             failures_without_quiet: 0,
             faults: Faults::default(),
@@ -628,6 +631,7 @@ impl World {
         begun.store_policy = self.store_policy;
         begun.left_unconfirmed.clone_from(&self.left_unconfirmed);
         begun.kept_at_deletion.clone_from(&self.kept_at_deletion);
+        begun.fails_at_write.clone_from(&self.fails_at_write);
         begun.kept_deletions = self.kept_deletions;
         begun.faults = self.faults;
         begun.given_to_application.clone_from(&self.given_to_application);
@@ -687,6 +691,7 @@ impl World {
         self.isolated.clear();
         self.left_unconfirmed.clear();
         self.kept_at_deletion.clear();
+        self.fails_at_write.clear();
         self.unpolled.clear();
         for (position, device) in self.devices.iter_mut().enumerate() {
             device.leaves_events = false;
@@ -993,7 +998,15 @@ impl World {
         let now = self.now;
         let device = self.device(position)?;
         device.now = now;
-        device.poll()
+        let polled = device.poll();
+        if let Some((call, logs)) = device.take_refused() {
+            let participant = Participant::Device(position);
+            self.log(participant, Happening::Call(call));
+            for record in logs {
+                self.log(participant, Happening::Log(record));
+            }
+        }
+        polled
     }
 
     /// Polls a participant until it is quiet and answers what it gave: messages go in flight,
@@ -1136,10 +1149,17 @@ impl World {
         }
         self.check_origin(sender, "cpb_core_poll_transmit", key_reference, address, never_given)?;
         // An announcement sent back alone goes where the earlier one came from, a message the device did not
-        // accept (format 7.3): `check_origin` alone judges its address.
-        let wrong =
-            shown.wrong_address(key_reference, address).filter(|_| !(is_member && is_bare_announcement(message)));
+        // accept (format 7.3): `check_origin` alone judges its address. Those a host makes itself have no line
+        // either; one it sends back is another's.
+        let wrong = shown
+            .wrong_address(key_reference, address)
+            .filter(|_| !(is_bare_announcement(message) && (is_member || self.is_of_another(sender, message))));
         wrong.map_or(Ok(()), |violation| Err(self.broken(sender, violation)))
+    }
+
+    /// Whether `message` was first put in flight by another participant than `sender`.
+    fn is_of_another(&self, sender: Participant, message: &[u8]) -> bool {
+        self.seen.iter().find(|envelope| envelope.bytes == message).is_some_and(|envelope| envelope.from != sender)
     }
 
     /// Checks that `address`, unless it is empty, is one from which `sender` was given a message of
@@ -1357,13 +1377,13 @@ impl World {
                 return self.cut_the_power(position, |pending| left(pending).unwrap_or(AfterPowerLoss::Old));
             }
         }
-        let has_failed = matches!(fault, Some(StoreFault::Fails | StoreFault::FailsAndPowerIsLost { .. }));
+        let is_named = |(device, kind): &(usize, cpb_record_kind)| {
+            Participant::Device(*device) == participant && kind.0 == store.name.kind
+        };
+        let has_failed = matches!(fault, Some(StoreFault::Fails | StoreFault::FailsAndPowerIsLost { .. }))
+            || (matches!(store.operation, Operation::Write(_)) && self.fails_at_write.iter().any(is_named));
         let policy = self.store_policy;
-        let is_kept = matches!(store.operation, Operation::Delete)
-            && self
-                .kept_at_deletion
-                .iter()
-                .any(|(device, kind)| Participant::Device(*device) == participant && kind.0 == store.name.kind);
+        let is_kept = matches!(store.operation, Operation::Delete) && self.kept_at_deletion.iter().any(is_named);
         if is_kept {
             self.kept_deletions = self.kept_deletions.saturating_add(1);
         }

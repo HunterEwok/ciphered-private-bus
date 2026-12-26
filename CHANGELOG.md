@@ -8,6 +8,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- The core confirms the owner key of each epoch: every group state it writes carries the owner key
+  confirmation, the first approval of an epoch asks for two signatures in turn, and a device takes no
+  group state of an epoch signed with another owner key than the one it holds for that epoch.
+  `cpb_core_approve_draft` takes the owner key, and `cpb_core_create_group` the confirming key.
+- Reading of a whole group state through `cpb_core_get_group_state` and
+  `cpb_core_get_group_state_line`: the one a host holds, the group copy of a device, or the open draft.
+- `cpb_make_owner_key_pair_from_seed` makes an owner key pair from a seed whose length
+  `cpb_suite_lengths` gives in `owner_key_seed`.
 - Release from a tag (`docs/releases.md`): archives of the static libraries for eight targets, the source, a list
   of dependencies and checksums, each with an attestation of its build. The conformance suite and a program
   in C run with the libraries of the archives before the draft of a release is made.

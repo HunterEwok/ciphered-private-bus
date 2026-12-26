@@ -24,6 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import random_findings
 import run_fuzzers
 from reached_lines import ReachedLines
 
@@ -65,15 +66,19 @@ def main(argv: list[str] | None = None) -> int:
     targets = [target for target in run_fuzzers.TARGETS if any((corpus / target).glob("*"))]
     found = {target: lines_of_target(target, corpus, folder) for target in targets}
     together = ReachedLines({})
+    shares = {}
     for target, lines in found.items():
         if lines:
             print(f"{target}: {lines.said()}")
             together = together.together_with(lines)
     print(f"all targets: {together.said()}")
+    shares["targets"] = together.share()
     if suite:
         together = together.together_with(suite)
         print(f"the suite: {suite.said()}")
         print(f"the targets and the suite: {together.said()}")
+        shares |= {"suite": suite.share(), "both": together.share()}
+    random_findings.write_result(folder, shares)
     (folder / "not-reached.txt").write_text("".join(f"{line}\n" for line in together.not_reached()))
     return 1 if None in found.values() else 0
 

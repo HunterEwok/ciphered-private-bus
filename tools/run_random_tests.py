@@ -20,7 +20,8 @@ the corpus folder, FOLDER/corpus without --corpus, from which the next run goes 
 A finding ends its round and not the run. Findings that differ only in their numbers are one kind. The folder
 FOLDER/findings/kind-N keeps the first cases of a kind, each with what was expected and observed, the command
 that repeats it, the end of the output, the input of a target, and what a second run of the same inputs gave;
-later cases are counted. FOLDER/findings/kinds.txt lists the kinds.
+later cases are counted. FOLDER/findings/kinds.txt lists the kinds, kinds.json does for a program, and
+FOLDER/result.json has the seed, the rounds and the inputs of the run.
 
 --report-seconds  how often a line says how far the run is
 --memory-gib      the memory that all rounds may hold together: above it the largest process is ended, which
@@ -68,6 +69,11 @@ LIBRARY_VARIABLE = "CPB_LIBRARY_DIR"
 LARGEST_TARGET_SEED = 0xFFFF_FFFF
 
 
+def seconds_for_one_input() -> str:
+    """The longest a call on one input may take, by the clock: CPB_FUZZ_INPUT_SECONDS, if it is set."""
+    return os.environ.get(INPUT_SECONDS_VARIABLE, SECONDS_FOR_ONE_INPUT)
+
+
 @dataclass
 class Work:
     """A fuzzer or a target, and what its rounds have given so far."""
@@ -106,7 +112,7 @@ class SuiteFuzzer(Work):
         status, too_large = run.processes.run(
             command,
             self.program.folder,
-            {INPUT_SECONDS_VARIABLE: SECONDS_FOR_ONE_INPUT, **files, **variables},
+            {INPUT_SECONDS_VARIABLE: seconds_for_one_input(), **files, **variables},
             folder / "output.txt",
         )
         return status, too_large, random_findings.failed_checks(results) if status else []
@@ -153,7 +159,7 @@ class Target(Work):
         seed = run_suite_fuzzers.seed_of_round(run.seed, self.name, number) % LARGEST_TARGET_SEED + 1
         options = [
             f"-max_total_time={SECONDS_OF_A_TARGET_ROUND}",
-            f"-timeout={SECONDS_FOR_ONE_INPUT}",
+            f"-timeout={seconds_for_one_input()}",
             f"-artifact_prefix={inputs}{os.sep}",
             f"-seed={seed}",
             "-print_final_stats=1",
@@ -346,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(number, lambda *_: run.stopped.set())
     say(f"seed {arguments.seed}, {arguments.jobs} rounds side by side of {len(works)} fuzzers")
     run.go(arguments.jobs, arguments.report_seconds, int(arguments.memory_gib * BYTES_OF_A_GIB))
+    totals = {"rounds": sum(work.rounds for work in works), "inputs": sum(work.inputs for work in works)}
+    random_findings.write_result(folder, {"seed": arguments.seed, **totals})
     print(run.summary(), flush=True)
     if run.broken:
         print(f"the run ended by itself: {run.broken[0]!r}")

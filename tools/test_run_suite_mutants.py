@@ -18,6 +18,7 @@ from unittest import mock
 
 import measure_corpus_coverage
 import mutants
+import process_groups
 import run_suite_mutants
 import run_tests
 from mutants import CAUGHT, MISSED, NOT_BUILT, NOT_REACHED, SAME_LIBRARY, Mutant, PatchError, Trials
@@ -217,8 +218,13 @@ class RunTest(unittest.TestCase):
 
     def test_a_test_that_never_ends_catches_the_mutant(self) -> None:
         with mock.patch.object(run_suite_mutants, "LEAST_SECONDS", 1):
-            self.go([mutant()], self.shell_test("hangs", "sleep 1000", seconds=A_MOMENT))
+            self.go([mutant()], self.shell_test("hangs", "while :; do :; done", seconds=A_MOMENT))
         self.assertEqual([trial.test for trial in self.trials.with_outcome(CAUGHT)], ["hangs"])
+
+    def test_a_test_that_waits_for_ever_catches_the_mutant(self) -> None:
+        with mock.patch.object(process_groups, "LONGEST_WAIT", A_MOMENT):
+            self.go([mutant()], self.shell_test("waits", "sleep 1000", seconds=A_MOMENT))
+        self.assertEqual([trial.test for trial in self.trials.with_outcome(CAUGHT)], ["waits"])
 
     def test_the_tests_that_caught_mutants_of_the_file_run_first(self) -> None:
         self.trials.add(mutant("earlier"), CAUGHT, "slow", SUITE)

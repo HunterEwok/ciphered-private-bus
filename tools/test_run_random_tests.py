@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import signal
 import tempfile
@@ -143,6 +144,8 @@ class RunTest(unittest.TestCase):
         self.assertIn(" 5", self.lines("seeds.txt"))
         self.assertIn("kind 1, cases ", self.lines("findings/kinds.txt")[0])
         self.assertIn("kind 1, cases ", run.summary())
+        (told,) = json.loads((self.folder / "findings" / random_findings.KINDS_FILE).read_text())
+        self.assertEqual(told["cases"], run.findings.kinds[next(iter(run.findings.kinds))].cases)
 
     def test_a_program_that_crashes_is_a_finding(self) -> None:
         fuzzer = self.fuzzer("fuzz_crash", CRASHES)

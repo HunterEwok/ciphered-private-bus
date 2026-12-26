@@ -103,7 +103,7 @@ class ReportsTest(unittest.TestCase):
         self.assertEqual(by_a_function_the_library_called.place, "store::write /source/store.rs:9:1")
         self.assertEqual(
             str(by_the_test),
-            f"{OUTSIDE}: leak of 5 byte(s) in 1 object(s), at packets::one /source/tests/packets.rs:67:14",
+            f"{OUTSIDE}: leak of 5 byte(s) in 1 object(s), at packets::one tests/packets.rs:67:14",
         )
 
     def test_a_check_of_undefined_behaviour_is_told_in_words(self) -> None:
@@ -132,6 +132,11 @@ class ReportsTest(unittest.TestCase):
         self.assertIn("Conditional jump", found)
         self.assertIn(f"{IN_THE_LIBRARY}: Uninitialised value was created by a stack allocation, at open<T>", found)
         self.assertEqual(memory_reports.origins_of_valgrind(VALGRIND), [])
+
+    def test_a_place_does_not_name_the_folder_of_the_build(self) -> None:
+        built = OVERFLOW.replace("/source/header.c", "/builds/Ab3/checkout/crates/cpb-ffi/tests/header.c")
+        (found,) = memory_reports.of_sanitizers(built)
+        self.assertEqual(found.place, "write_header crates/cpb-ffi/tests/header.c:143:68")
 
     def test_no_report_is_read_where_there_is_none(self) -> None:
         self.assertEqual(memory_reports.of_sanitizers("==17==Processing suppressions\n"), [])

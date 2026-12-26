@@ -22,7 +22,7 @@ What is printed has numbers only.
 --seconds ends the run after that time. --lines names a report in the lcov format of the lines the tests reach at this
 commit (.github/scripts/measure_suite_coverage.sh writes lines.info): a mutant in lines that no test reaches is
 counted as not reached and not tried. --jobs is the number of processors to use, --side-by-side the number of mutants
-tried at a time. A test that takes SLOWER times as long as on the library as it is counts as failed: a mutant may
+tried at a time. A test that uses SLOWER times the time it takes on the library as it is counts as failed: a mutant may
 never end.
 
 The exit status is 0 if the run ended by itself, 2 if it did not start, 130 if it was stopped by hand.
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import os
 import shutil
 import signal
@@ -46,6 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import mutants
+import random_findings
 import run_tests
 from mutants import Mutant, Trials
 from process_groups import BYTES_OF_A_GIB, Processes, StoppedError, say
@@ -188,7 +190,7 @@ class Copy:
         command = [test.program.path, "--exact", test.name, "--include-ignored", "--test-threads=1"]
         # It is looked for here before the folder that is written in the test program.
         variables = {"LD_LIBRARY_PATH": str(self.library)}
-        limit = max(LEAST_SECONDS, test.seconds * SLOWER) if test.seconds else None
+        limit = max(LEAST_SECONDS, math.ceil(test.seconds * SLOWER)) if test.seconds else None
         begun = time.monotonic()
         status, _ = self.processes.run(command, test.program.folder, variables, output, limit)
         output.unlink()
@@ -392,9 +394,12 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         shutil.rmtree(folder / "copies", ignore_errors=True)
     write_lists(run.trials, folder)
-    print(f"mutants: {run.said()}")
     known = Counter(trial.outcome for trial in run.trials.of_mutants.values())
-    print(f"of all runs so far: {', '.join(f'{known[outcome]} {outcome}' for outcome in mutants.OUTCOMES)}")
+    tried = {outcome: run.outcomes[outcome] for outcome in mutants.OUTCOMES}
+    of_all_runs = {outcome: known[outcome] for outcome in mutants.OUTCOMES}
+    random_findings.write_result(folder, {"tried": tried, "of all runs": of_all_runs, "wait": len(run.waiting)})
+    print(f"mutants: {run.said()}")
+    print(f"of all runs so far: {', '.join(f'{number} {outcome}' for outcome, number in of_all_runs.items())}")
     print(f"the names are in {folder / 'missed.txt'} and {folder / 'not-reached.txt'}", flush=True)
     if run.broken:
         print(f"the run ended by itself: {type(run.broken[0]).__name__}")

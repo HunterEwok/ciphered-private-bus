@@ -46,11 +46,15 @@ class ReachedLines:
         return ReachedLines(files)
 
     def said(self) -> str:
-        """The share of the lines that ran."""
-        counts = [count for lines in self.files.values() for count in lines.values()]
-        reached = sum(count > 0 for count in counts)
-        share = reached * WHOLE / len(counts) if counts else 0
-        return f"{share:.2f} % ({reached} of {len(counts)} lines)"
+        """The share of the lines that ran, in words."""
+        return f"{self.share():.2f} % ({sum(map(bool, self.counts()))} of {len(self.counts())} lines)"
+
+    def share(self) -> float:
+        """The share of the lines that ran, in per cent."""
+        return sum(map(bool, self.counts())) * WHOLE / max(1, len(self.counts()))
+
+    def counts(self) -> list[int]:
+        return [count for lines in self.files.values() for count in lines.values()]
 
     def not_reached(self) -> list[str]:
         """The lines that never ran, one file a line."""

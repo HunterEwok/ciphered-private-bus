@@ -16,6 +16,9 @@ from pathlib import Path
 # So many cases of a kind are kept; the others are counted.
 CASES_KEPT = 5
 FIRST_CASE = "case-1"
+KINDS_FILE = "kinds.json"
+# What a run writes of itself at its end, in its folder.
+RESULT_FILE = "result.json"
 # The end of the output that a case keeps.
 OUTPUT_CHARACTERS = 200_000
 # A kind is told from the others by the beginning of what was observed.
@@ -72,6 +75,21 @@ class Kind:
         tests = f", tests {len(self.tests)}" if self.first.in_any_test else ""
         return f"kind {self.number}, cases {self.cases}{tests}: {self.first.test}: {observed}"
 
+    def told(self) -> dict[str, object]:
+        """The kind for a program that follows several runs: equal kinds of two runs have equal names."""
+        return {
+            "number": self.number,
+            "name": " | ".join(self.first.kind()),
+            "cases": self.cases,
+            "tests": len(self.tests),
+            "first": {
+                "test": self.first.test,
+                **{name: str(value) for name, value in self.first.check.items()},
+                "repeat": self.first.repeat,
+                "input": self.first.input.name if self.first.input else "",
+            },
+        }
+
 
 @dataclass
 class Findings:
@@ -92,6 +110,7 @@ class Findings:
                 place = self.folder / f"kind-{kind.number}" / f"case-{kind.cases}"
                 write_case(place, case)
             (self.folder / "kinds.txt").write_text("\n".join(self.lines()) + "\n")
+            (self.folder / KINDS_FILE).write_text(json.dumps([each.told() for each in self.kinds.values()], indent=1))
             return kind, place
 
     def lines(self) -> list[str]:
@@ -121,6 +140,10 @@ def write_case(place: Path, case: Case) -> None:
     (place / "output.txt").write_text(case.output)
     if case.input:
         shutil.copyfile(case.input, place / case.input.name)
+
+
+def write_result(folder: Path, result: dict[str, object]) -> None:
+    (folder / RESULT_FILE).write_text(json.dumps(result, indent=1) + "\n")
 
 
 def failed_checks(results: Path) -> list[dict[str, object]]:

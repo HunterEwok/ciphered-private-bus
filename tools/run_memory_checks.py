@@ -352,6 +352,8 @@ def main(argv: list[str] | None = None) -> int:
     long_tests = sum(test.is_long for test in tests)
     say(f"{checker.name}: {len(tests)} tests, {long_tests} long ones at the end, {arguments.jobs} side by side")
     run.go(arguments.jobs, arguments.report_seconds, int(arguments.memory_gib * BYTES_OF_A_GIB))
+    outcomes = {outcome: run.outcomes[outcome] for outcome in (PASSED, FAILED, WITH_A_REPORT)}
+    random_findings.write_result(folder, {"tests": len(tests), **outcomes})
     print(run.summary(), flush=True)
     if run.broken:
         print(f"the run ended by itself: {run.broken[0]!r}")

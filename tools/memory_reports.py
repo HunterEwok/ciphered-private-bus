@@ -45,6 +45,8 @@ OF_THE_SYSTEM = re.compile(r"libc\.so|libc-|ld-linux|vgpreload_")
 # The places of the standard library of Rust, which is built into the code that uses it.
 OF_THE_STANDARD_LIBRARY = "/rustc/"
 NO_LINE = "<null>"
+# What differs from build to build in the place of a file of the repository: the folder it was built in.
+BEFORE_THE_REPOSITORY = re.compile(r"^.*?/(?=(?:crates|tests)/)")
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,7 @@ def report(what: str, frames: Sequence[Frame]) -> Report:
     # In the code of the owner, the first place that is not in the standard library of Rust says the most.
     of_the_owner = [frame for frame in own if frame.module == own[0].module]
     named = next((frame for frame in of_the_owner if frame.has_a_place_of_its_own), own[0])
-    return Report(what, owner, f"{named.function} {named.place}")
+    return Report(what, owner, f"{named.function} {BEFORE_THE_REPOSITORY.sub('', named.place)}")
 
 
 def of_sanitizers(text: str) -> list[Report]:

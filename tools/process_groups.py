@@ -7,6 +7,7 @@ largest one ended when they hold too much memory."""
 from __future__ import annotations
 
 import os
+import resource
 import signal
 import subprocess
 import threading
@@ -19,6 +20,9 @@ BYTES_OF_A_GIB = 1024**3
 LONGEST_LINE = 240
 # Places in /proc/PID/stat after the name of the program: the process group and the pages in memory.
 GROUP_FIELD, PAGES_FIELD = 2, 21
+
+# A program with a limit on its time of a processor may wait this long for what never comes, in seconds by the clock.
+LONGEST_WAIT = 3600
 
 
 class StoppedError(Exception):
@@ -46,10 +50,11 @@ class Processes:
         folder: Path,
         variables: Mapping[str, str],
         output: Path,
-        seconds: float | None = None,
+        cpu_seconds: int | None = None,
     ) -> tuple[int, bool]:
         """Runs a command with its output in a file; gives its exit status, and whether it was ended because the
-        run held too much memory. After the seconds, if they are given, it is ended by SIGKILL."""
+        run held too much memory. With `cpu_seconds` a process of it that uses more time of a processor is ended by
+        a signal, and the command is too once LONGEST_WAIT has passed, which a program that waits for ever reaches."""
         with output.open("wb") as file:
             with self.lock:
                 if self.is_stopped:
@@ -64,8 +69,10 @@ class Processes:
                     start_new_session=True,
                 )
                 self.running[process.pid] = process
-            limit = threading.Timer(seconds, self.end, [process.pid]) if seconds is not None else None
-            if limit:
+            limit = None
+            if cpu_seconds is not None:
+                resource.prlimit(process.pid, resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+                limit = threading.Timer(LONGEST_WAIT, self.end, [process.pid])
                 limit.daemon = True
                 limit.start()
             # The process is waited for but kept as an ended one until its group is ended too: only then can

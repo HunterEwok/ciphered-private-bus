@@ -24,8 +24,8 @@ use super::kept::longest_kept_update;
 use super::names::RecordKind;
 use super::records::RecordRefusal;
 use crate::codec::{
-    CipherSuite, Element, EncodeError, FullGroupState, MESSAGE_HEADER_LENGTH, MessageKind, RecoveryKeyProof,
-    OwnerKeyUpdate, Reader, Sink, read_message_header,
+    CipherSuite, Element, EncodeError, FullGroupState, MESSAGE_HEADER_LENGTH, MessageKind, OwnerKeyUpdate, Reader,
+    RecoveryKeyProof, Sink, read_message_header,
 };
 use crate::status::Status;
 
@@ -166,10 +166,7 @@ pub(super) struct KeptProof<'a> {
 /// # Errors
 ///
 /// As [`decode_approved_change`], and `CPB_STATUS_INVALID_RECORD` for a mark that is none.
-pub(super) fn decode_recovery_key_proof<'a>(
-    bytes: &'a [u8],
-    config: &Config,
-) -> Result<KeptProof<'a>, RecordRefusal> {
+pub(super) fn decode_recovery_key_proof<'a>(bytes: &'a [u8], config: &Config) -> Result<KeptProof<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, RECOVERY_KEY_PROOF_RECORD, config)?;
     let made_here = match reader.u8(place(RECOVERY_KEY_PROOF_RECORD, "made_here")).map_err(refused)? {
         FROM_COPY => false,

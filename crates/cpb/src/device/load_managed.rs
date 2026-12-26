@@ -115,7 +115,7 @@ impl Core<'_> {
         let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
         let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
         let message = record.get(super::group::with_header(0)..).ok_or_else(|| internal(here!()))?;
-        Ok(Some((message, full.group_state.group)))
+        Ok(Some((message, full.group_state.group())))
     }
 
     /// How the approved change given back stands to what the other records say; `None` for one of another
@@ -124,7 +124,7 @@ impl Core<'_> {
         let Some(change) = self.given_change()? else { return Ok(None) };
         let group = self.given_group()?;
         Ok(match change {
-            ApprovedChange::GroupState { message, full, .. } => (full.group_state.group == group).then_some(
+            ApprovedChange::GroupState { message, full, .. } => (full.group_state.group() == group).then_some(
                 if self.given_full_state()?.is_some_and(|(held, _)| held == message) {
                     GivenChange::Taken(Subject::GroupState)
                 } else {
@@ -145,7 +145,7 @@ impl Core<'_> {
         let Some(length) = self.group_records.group_state else { return Ok(None) };
         let record = self.areas.group_state.get(..length).ok_or_else(|| internal(here!()))?;
         let state = decode_group_state(record, &self.config).map_err(|_| internal(here!()))?;
-        Ok(Some(state.state.group.epoch))
+        Ok(Some(state.state.group().epoch))
     }
 
     /// What the records of the group given back make of the device.
@@ -282,7 +282,7 @@ impl Core<'_> {
         let Some(length) = self.group_records.full_group_state else { return Ok(()) };
         let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
         let (given, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
-        let named = full.group_state.group;
+        let named = full.group_state.group();
         if given != suite {
             return Err(refused_set(Rule::CipherSuite, here!()));
         }

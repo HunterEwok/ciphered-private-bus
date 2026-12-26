@@ -237,7 +237,7 @@ fn approval_that_adds<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<
     let core = &mut nodes[HOST].core;
     core.draft_begin().unwrap();
     core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    core.approve_draft(START).unwrap();
+    core.approve_draft(START, &keys.owner_of(core)).unwrap();
     (nodes, storages, number)
 }
 
@@ -281,7 +281,7 @@ fn a_device_is_not_refused_while_the_approval_that_adds_it_waits_for_random_byte
     let mut host = storages[HOST].start(&mut again, config());
     host.core.draft_begin().unwrap();
     host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     assert!(host.core.poll_signature_request().unwrap().is_none());
     assert_not_refused(&mut host, &number);
     storages[HOST].store_all(&mut host);
@@ -1027,7 +1027,7 @@ fn a_request_of_a_device_admitted_whose_record_stayed_is_deleted_at_the_next_sta
     let host = &mut nodes[HOST];
     host.core.draft_begin().unwrap();
     host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     assert_eq!(keys.answer(&mut host.core).len(), 1);
     assert_eq!(store_without_deletions(&mut nodes, &mut storages), 1);
     let requests =

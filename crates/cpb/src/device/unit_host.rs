@@ -35,9 +35,9 @@ use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// The largest `FullGroupState` in suite 0x0001 (format 13.3).
-const LARGEST_FULL_GROUP_STATE_0X0001: usize = 562_479_335;
+const LARGEST_FULL_GROUP_STATE_0X0001: usize = 562_479_471;
 /// The largest `FullGroupState` in suite 0x0004 (format 13.3).
-const LARGEST_FULL_GROUP_STATE_0X0004: usize = 729_142_010;
+const LARGEST_FULL_GROUP_STATE_0X0004: usize = 729_149_236;
 /// The place of suite 0x0001 among the registered suites.
 const SUITE_0X0001: usize = 0;
 /// The place of suite 0x0004 among the registered suites.

@@ -147,7 +147,7 @@ fn packet_keys(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     let suite = crypto.suite();
     let lengths = suite.lengths();
     let (owner_key, epoch, recovery_key_hash) = group(vectors);
-    let group = Group { owner_key: &owner_key, epoch, recovery_key_hash: &recovery_key_hash };
+    let group = Group { confirming_key: &owner_key, epoch, recovery_key_hash: &recovery_key_hash };
     let devices = &vectors["keys"]["devices"];
     let cases = vectors["packet_keys"].as_array().unwrap();
     for case in cases {
@@ -405,7 +405,7 @@ fn a_third_secret_in_a_pair_exchange_is_refused() {
     let context = KeyContext {
         exchange: Exchange::Pair,
         cipher_suite: suite,
-        group: Group { owner_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
+        group: Group { confirming_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
         sender: &hash,
         sender_session: &hash,
         sender_boot_count: 0,
@@ -444,7 +444,7 @@ fn a_third_secret_has_the_length_of_its_exchange() {
         let context = KeyContext {
             exchange: Exchange::Bootstrapping,
             cipher_suite: suite,
-            group: Group { owner_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
+            group: Group { confirming_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
             sender: &hash,
             sender_session: &hash,
             sender_boot_count: 0,

@@ -45,7 +45,7 @@ fn working_host(keys: &OwnerKeys) -> [Storage; 2] {
     storage.store_all(host);
     approve_state(host, storage, keys);
     host.core.draft_begin().unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     assert_eq!(storage.store_next(&mut host.core), Some((RecordKind::ApprovedChange, 0, false)));
     [storage.clone(), storages[FIRST].clone()]
@@ -219,7 +219,7 @@ fn a_new_host_that_lost_power_before_its_certificate_tells_the_group_members_of_
     update(member, &keys, 0);
     storage.store_all(member);
     member.core.draft_begin().unwrap();
-    member.core.approve_draft(START).unwrap();
+    member.core.approve_draft(START, &keys.owner_of(&member.core)).unwrap();
     keys.answer(&mut member.core);
     while member.core.state().role != Role::Host {
         member.take_events();

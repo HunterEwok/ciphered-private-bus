@@ -90,7 +90,7 @@ impl Core<'_> {
     fn end_change(&mut self, approved: bool) {
         self.management.change = None;
         self.management.leftovers.add(Leftover::Approved, approved);
-        self.areas.recovery_key.zeroize();
+        self.areas.given_key.zeroize();
         if !approved {
             self.areas.approved.zeroize();
         }

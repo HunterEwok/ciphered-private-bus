@@ -18,7 +18,7 @@ use super::events::EVENT_KIND_STOPPED;
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
 use super::unit_chain::{FIRST_LINE, ready_nodes_with};
-use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
+use super::unit_group_support::{TEST_EPOCH, TestGroup, confirming_key_pair};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, keyed_core};
 use super::unit_state::{EARLIER, LATER, anyone, confirm_with, state_config};
@@ -83,8 +83,8 @@ fn a_group_closure_is_taken_only_as_format_6_6_allows() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, group) = ready_nodes(&mut memories);
     let crypto = suite_crypto(first_suite()).unwrap();
-    let (closing_private, closing_public) = owner_key_pair(crypto, TEST_EPOCH + 1);
-    let (later_private, later_public) = owner_key_pair(crypto, TEST_EPOCH + 2);
+    let (closing_private, closing_public) = confirming_key_pair(crypto, TEST_EPOCH + 1);
+    let (later_private, later_public) = confirming_key_pair(crypto, TEST_EPOCH + 2);
     let signed = |public: &[u8], private: &[u8]| group.group_closure_signed(public, private, OWN_MINOR_VERSION, &[]);
     let mut broken = group.group_closure();
     *broken.last_mut().unwrap() ^= 1;
@@ -92,9 +92,9 @@ fn a_group_closure_is_taken_only_as_format_6_6_allows() {
         // The closure of a later epoch waits until the member passed the epochs it missed.
         (group.in_next_epoch(LATER).group_closure(), Rule::Epoch),
         // The owner key of the epoch held closes nothing, and neither does one no Group names.
-        (signed(&group.owner_public, &group.owner_private), Rule::RecoveryKey),
+        (signed(&group.confirming_public, &group.confirming_private), Rule::RecoveryKey),
         (signed(&later_public, &later_private), Rule::RecoveryKey),
-        (signed(&closing_public, &group.owner_private), Rule::Signature),
+        (signed(&closing_public, &group.confirming_private), Rule::Signature),
         (broken, Rule::Signature),
         // One with a tail longer than the core holds.
         (
@@ -222,7 +222,7 @@ fn the_records_of_an_end_are_read_as_strictly_as_a_message() {
     let nodes = nodes_in(&mut memories, state_config());
     let group = group_of(&nodes, HOST_LINE).naming_recovery_key();
     let crypto = suite_crypto(first_suite()).unwrap();
-    let (private, public) = owner_key_pair(crypto, TEST_EPOCH + 1);
+    let (private, public) = confirming_key_pair(crypto, TEST_EPOCH + 1);
     let closure = group.group_closure_record(&group.group_closure());
     let tailed = group.group_closure_signed(&public, &private, OWN_MINOR_VERSION + 1, &[EXTRA_BYTE]);
     assert_eq!(closure[size_of::<u16>()..][..size_of::<u16>()], GROUP_CLOSURE_FORM.to_be_bytes());

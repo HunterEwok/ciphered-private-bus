@@ -651,13 +651,13 @@ fn a_message_is_read_by_its_header_before_the_state_of_the_core() {
     let config = test_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, _) = started_group(&mut memories, config);
-    // Room for the `cipher_suite` field a group state begins with, and one byte more.
+    // Room for the `cipher_suite` field an owner key update begins with, and one byte more.
     let length = MESSAGE_HEADER_LENGTH + size_of::<u16>() + 1;
-    let mut other_major = message_of(MessageKind::GroupState, length);
+    let mut other_major = message_of(MessageKind::OwnerKeyUpdate, length);
     other_major[MAJOR_VERSION_PLACE] = OWN_MAJOR_VERSION + 1;
-    let mut unknown_kind = message_of(MessageKind::GroupState, length);
+    let mut unknown_kind = message_of(MessageKind::OwnerKeyUpdate, length);
     unknown_kind[KIND_PLACE] = UNKNOWN_KIND;
-    let mut wrong_length = message_of(MessageKind::GroupState, length);
+    let mut wrong_length = message_of(MessageKind::OwnerKeyUpdate, length);
     wrong_length.push(0);
     let cases = [(&other_major, Rule::MajorVersion), (&unknown_kind, Rule::UnknownKind), (&wrong_length, Rule::Length)];
     // A device outside any group: the rules that need no suite, then its state.
@@ -668,7 +668,7 @@ fn a_message_is_read_by_its_header_before_the_state_of_the_core() {
     for (bytes, rule) in &cases {
         assert_eq!(discarded_whole_and_in_parts(&mut outside, bytes), *rule);
     }
-    let unnamed = message_of(MessageKind::GroupState, length);
+    let unnamed = message_of(MessageKind::OwnerKeyUpdate, length);
     assert_eq!(discarded_whole_and_in_parts(&mut outside, &unnamed), Rule::None);
     // A stopped core: the same rules, and the form in the suite of its group, then its state.
     let core = &mut nodes[FIRST].core;
@@ -687,10 +687,10 @@ fn a_cipher_suite_the_library_does_not_hold_is_named_before_the_state_at_member_
     let config = test_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, _) = started_group(&mut memories, config);
-    // A group state whose `cipher_suite` names no suite the format assigns, and one that names
+    // An owner key update whose `cipher_suite` names no suite the format assigns, and one that names
     // a suite this library holds but the group does not use.
     let length = MESSAGE_HEADER_LENGTH + size_of::<u16>() + 1;
-    let unassigned = message_of(MessageKind::GroupState, length);
+    let unassigned = message_of(MessageKind::OwnerKeyUpdate, length);
     let held = nodes[HOST].core.group.unwrap().suite;
     let other_suite = crate::codec::REGISTERED_SUITES
         .iter()

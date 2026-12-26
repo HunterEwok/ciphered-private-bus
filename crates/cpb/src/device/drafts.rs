@@ -15,13 +15,14 @@ use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{encode_group_record, reference, with_header};
 use super::host::{bit_of, decode_full_group_state, hosted_members, roots_of, set_bit};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
-use super::manage::Manager;
+use super::manage::{Change, Manager};
 use super::names::RecordKind;
 use super::session::held_group;
 use crate::codec::{
     CipherSuite, DisplayName, Element, EncodeError, EncodeProblem, FIRST_GROUP_STATE_NUMBER, GroupState,
-    MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MIN_SESSION_LIFETIME, NewLine, OWN_MINOR_VERSION, Place,
-    RefHashValue, SALT_LENGTH, SaltedName, Sink, bitmap_length, label, write_new_full_group_state,
+    MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MIN_SESSION_LIFETIME, NewLine, OWN_MINOR_VERSION,
+    OwnerKeyConfirmation, Place, RefHashValue, SALT_LENGTH, SaltedName, Sink, bitmap_length, label,
+    write_new_full_group_state,
 };
 use crate::crypto::suite_crypto;
 use crate::limits::next_group_state_number;
@@ -228,10 +229,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         self.manager(SECTION_DRAFT)?;
         let suite = self.drafting_suite()?;
-        let from = match self.hosted {
-            Some(hosted) => Some(hosted.record_length),
-            None => self.group_records.full_group_state,
-        };
+        let from = self.drafted_from_length();
         let members = hosted_members(self.config.limits());
         self.management.draft = None;
         self.areas.draft.fill(0);
@@ -586,10 +584,31 @@ impl Core<'_> {
         }
     }
 
-    /// Writes the full group state of the draft, with its number and without its signature, as an
-    /// approved change into its area; the length of its record. The names that wait for a salt get one:
-    /// the generator gives bytes.
-    pub(super) fn write_drafted_state(&mut self) -> Result<usize, Failure> {
+    /// The group state from which a draft is made: the one the core hosts, or that of the group copy it
+    /// took; `None` on a device that has none.
+    pub(super) fn state_drafted_from(&self) -> Result<Option<GroupState<'_>>, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
+        let Some(length) = self.drafted_from_length() else { return Ok(None) };
+        let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
+        // Read and checked when the core took it.
+        let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
+        Ok(Some(full.group_state))
+    }
+
+    /// Bytes of the record of the full group state from which a draft is made.
+    fn drafted_from_length(&self) -> Option<usize> {
+        match self.hosted {
+            Some(hosted) => Some(hosted.record_length),
+            None => self.group_records.full_group_state,
+        }
+    }
+
+    /// Writes the full group state of the draft, with its number and without its signatures, as an
+    /// approved change into its area; the change that waits for them. The names that wait for a salt get
+    /// one: the generator gives bytes. The first group state of an epoch gets the owner key confirmation of
+    /// the owner key given with the approval, which waits for its signature too; a later one carries that
+    /// of the group state the core hosts (format 11.3).
+    pub(super) fn write_drafted_state(&mut self) -> Result<Change, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let suite = self.managed_suite().ok_or_else(|| internal(here!()))?;
         let draft = self.management.draft.ok_or_else(|| internal(here!()))?;
@@ -598,6 +617,7 @@ impl Core<'_> {
         let max_session_lifetime = draft.lifetime.ok_or_else(|| internal(here!()))?;
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
         let members = hosted_members(self.config.limits());
+        let from = self.drafted_from_length();
         let areas = &mut self.areas;
         let (group_name, mut entries) = Entries::split(areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
         let not_made = |not_ready: super::random::NotReady| not_ready.failure(here!());
@@ -624,10 +644,30 @@ impl Core<'_> {
         let no_hash = [0; MAX_HASH_LENGTH];
         let no_hash = no_hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?;
         let approved = &mut *areas.approved;
+        // The group state of the epoch that the core hosts, if this is not the first approval of the epoch.
+        let hosted = match from {
+            Some(length) => {
+                let record = areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
+                let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
+                Some(full.group_state).filter(|state| state.group().epoch == group.epoch)
+            }
+            None => None,
+        };
+        let confirms = hosted.is_none();
+        let owner_key_confirmation = match hosted {
+            Some(state) => state.owner_key_confirmation,
+            None => OwnerKeyConfirmation {
+                minor_version: OWN_MINOR_VERSION,
+                cipher_suite: suite,
+                group,
+                owner_key: areas.given_key.get(..lengths.owner_key).ok_or_else(|| internal(here!()))?,
+                tail: &[],
+                confirming_signature: signature,
+            },
+        };
         let unsigned = GroupState {
             minor_version: OWN_MINOR_VERSION,
-            cipher_suite: suite,
-            group,
+            owner_key_confirmation,
             group_state_number: number,
             host,
             max_session_lifetime,
@@ -668,6 +708,6 @@ impl Core<'_> {
             approved.get_mut(at..next).ok_or_else(|| internal(here!()))?.copy_from_slice(root);
             at = next;
         }
-        Ok(length)
+        Ok(Change::signing_state(length, confirms))
     }
 }

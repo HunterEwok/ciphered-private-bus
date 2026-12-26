@@ -77,7 +77,7 @@ fn a_signature_covers_the_suite_the_group_and_the_message() {
         let lengths = suite.lengths();
         let (private, public) = owner_key_pair(crypto);
         let hash = vec![FILL; lengths.hash];
-        let group = Group { owner_key: &public, epoch: EPOCH, recovery_key_hash: &hash };
+        let group = Group { confirming_key: &public, epoch: EPOCH, recovery_key_hash: &hash };
         let randomness = vec![FILL; crypto.private_lengths().signature(Signer::Owner).randomness];
         let mut signature = vec![0; lengths.owner_signature];
         sign_signed(crypto, Signer::Owner, &private, &group, TO_BE_SIGNED, &randomness, &mut signature).unwrap();
@@ -117,7 +117,7 @@ fn a_signature_of_one_suite_does_not_verify_as_another() {
             let (one, other) = (suite_crypto(*first).unwrap(), suite_crypto(*second).unwrap());
             let (private, public) = owner_key_pair(one);
             let hash = vec![FILL; first.lengths().hash];
-            let group = Group { owner_key: &public, epoch: EPOCH, recovery_key_hash: &hash };
+            let group = Group { confirming_key: &public, epoch: EPOCH, recovery_key_hash: &hash };
             let randomness = vec![FILL; one.private_lengths().signature(Signer::Owner).randomness];
             let mut signature = vec![0; first.lengths().owner_signature];
             sign_signed(one, Signer::Owner, &private, &group, TO_BE_SIGNED, &randomness, &mut signature).unwrap();

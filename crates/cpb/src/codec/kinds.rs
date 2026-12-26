@@ -103,6 +103,8 @@ wire_enum! {
         GroupCopy = 0x20,
         /// `recovery_key_proof` (format 6.9).
         RecoveryKeyProof = 0x21,
+        /// `owner_key_confirmation` (format 6.10).
+        OwnerKeyConfirmation = 0x22,
     }
 }
 

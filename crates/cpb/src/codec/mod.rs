@@ -36,8 +36,8 @@ pub(crate) use bootstrap::{
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
 };
 pub(crate) use common::{
-    DisplayName, Group, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, RecoveryKey, ProvenKey,
-    ProvenLine, SaltedName,
+    DisplayName, Group, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, ProvenKey, ProvenLine, RecoveryKey,
+    SaltedName,
 };
 pub(crate) use derived::{
     BinderInput, KdfContext, KdfLabel, KeyContext, Label, NewDeviceContentNamed, NewDeviceContentUnnamed, RefHashInput,
@@ -52,7 +52,8 @@ pub(crate) use frame::{is_later_minor_version, read_whole};
 pub(crate) use frame::{message_header_bytes, named_cipher_suite, read_message_header, split_signature};
 pub(crate) use group_copy::RecoveryKeyProof;
 pub(crate) use group_state::{
-    FullGroupState, GroupClosure, GroupStateCertificate, NewLine, OwnerKeyUpdate, write_new_full_group_state,
+    FullGroupState, GroupClosure, GroupStateCertificate, NewLine, OwnerKeyConfirmation, OwnerKeyUpdate,
+    owner_key_confirmation_in, write_new_full_group_state,
 };
 pub use kinds::MessageKind;
 pub(crate) use kinds::{Exchange, PacketKind};

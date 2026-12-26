@@ -197,8 +197,8 @@ macro_rules! json_structure {
 }
 
 json_structure! {
-    Group { owner_key, epoch, recovery_key_hash }
-    RecoveryKey { cipher_suite, owner_key }
+    Group { confirming_key, epoch, recovery_key_hash }
+    RecoveryKey { cipher_suite, public_key }
     SaltedName { salt, name }
     GroupStateLine { member_key, permissions, display_name_hash }
     ProvenLine { line, proof }
@@ -241,13 +241,14 @@ macro_rules! json_message {
 }
 
 json_message! {
+    OwnerKeyConfirmation { cipher_suite, group, owner_key, confirming_signature }
     GroupState {
-        cipher_suite, group, group_state_number, host, max_session_lifetime, group_name_hash,
+        owner_key_confirmation, group_state_number, host, max_session_lifetime, group_name_hash,
         application_data_hash, line_count, root, key_root, owner_signature
     }
     DisplayNames { group_name, member_names }
     FullGroupState { group_state, lines, display_names }
-    OwnerKeyUpdate { cipher_suite, group, new_owner_key, recovery_key_hash, owner_signature }
+    OwnerKeyUpdate { cipher_suite, group, confirming_key, recovery_key_hash, owner_signature }
     GroupClosure { cipher_suite, group, closing_key, owner_signature }
     GroupStateCertificate {
         cipher_suite, group, group_state_number, host, host_number, suspended, revoked, host_signature
@@ -318,6 +319,7 @@ impl Json for AnyMessage<'_> {
     fn json(&self, suite: CipherSuite) -> Value {
         match self {
             Self::GroupState(message) => message.json(suite),
+            Self::OwnerKeyConfirmation(message) => message.json(suite),
             Self::FullGroupState(message) => message.json(suite),
             Self::DisplayNames(message) => message.json(suite),
             Self::GroupClosure(message) => message.json(suite),
@@ -499,7 +501,7 @@ fn kind_of(value: &Value) -> MessageKind {
 
 fn group_of(value: &Value) -> Group<'static> {
     Group {
-        owner_key: bytes_of(&value["owner_key"]),
+        confirming_key: bytes_of(&value["owner_key"]),
         epoch: number(&value["epoch"]),
         recovery_key_hash: bytes_of(&value["recovery_key_hash"]),
     }

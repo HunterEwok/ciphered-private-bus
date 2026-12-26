@@ -74,9 +74,9 @@ fn the_host_moves_the_group_to_the_next_epoch_and_stays_its_host() {
     let updates: Vec<_> = copy.owner_key_updates.iter().map(|link| link.unwrap()).collect();
     assert_eq!(updates.iter().map(|link| link.group).collect::<Vec<_>>(), [group.group()]);
     let recovery_key_hash = updates[0].recovery_key_hash;
-    let reached = Group { owner_key: keys.next(0), epoch: NEXT_EPOCH, recovery_key_hash };
+    let reached = Group { confirming_key: keys.next(0), epoch: NEXT_EPOCH, recovery_key_hash };
     assert_eq!(copy.recovery_key_proof.group, reached);
-    assert_eq!(copy.full_group_state.group_state.group, group.group());
+    assert_eq!(copy.full_group_state.group_state.group(), group.group());
 
     // The update goes to all devices, before the new session.
     let sent = poll_message(&mut nodes[HOST].core).unwrap();

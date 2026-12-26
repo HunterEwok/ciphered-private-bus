@@ -167,7 +167,7 @@ fn updates_given_back_that_do_not_lead_to_the_group_held_are_refused() {
     };
     let broken = (Err(Status::InvalidRecord), Some(Rule::RecoveryKey));
     // Another owner key, and another recovery key hash, than the Group after it.
-    assert_eq!(refused(&|groups| groups[2].owner_public = groups[1].owner_public.clone()), broken);
+    assert_eq!(refused(&|groups| groups[2].confirming_public = groups[1].confirming_public.clone()), broken);
     assert_eq!(refused(&|groups| groups[2].recovery_key_hash = groups[1].recovery_key_hash.clone()), broken);
     // A new owner key its Group does not name.
     assert_eq!(refused(&|groups| groups[1].recovery_key_hash = groups[0].recovery_key_hash.clone()), broken);
@@ -246,9 +246,9 @@ fn a_device_that_never_hosts_keeps_nothing_and_takes_none_of_these_records() {
 fn long_update(groups: &[TestGroup]) -> Vec<u8> {
     let next = &groups[1];
     groups[0].owner_key_update_of_version(
-        &next.owner_public,
+        &next.confirming_public,
         &next.recovery_key_hash,
-        &next.owner_private,
+        &next.confirming_private,
         OWN_MINOR_VERSION + 1,
         &[FLIPPED_BIT; TAIL_ALLOWANCE + 1],
     )

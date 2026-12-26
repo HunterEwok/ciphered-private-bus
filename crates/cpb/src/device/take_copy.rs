@@ -13,7 +13,7 @@
 //! The first check that fails is remembered and refuses the copy with its last part; a copy that cannot be
 //! read is refused by the rule of reading it breaks.
 
-use super::approved::{encode_recovery_key_proof, recovery_key_proof_length, proof_place};
+use super::approved::{encode_recovery_key_proof, proof_place, recovery_key_proof_length};
 use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
 use super::group::{encode_group_record, line_count_place, with_header};
 use super::group_copy::COPY_PREFIX_LENGTH;
@@ -27,12 +27,12 @@ use super::store::{StoreContent, StoreQueue};
 use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, DecodeError, Element, FullGroupState, Group, MAX_OWNER_KEY_UPDATE_ELEMENTS, MESSAGE_HEADER_LENGTH,
-    MessageKind, RecoveryKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, Sink, is_later_minor_version,
+    MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RecoveryKeyProof, Sink, is_later_minor_version,
     read_message_header, split_signature,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::limits::next_epoch;
-use crate::signed::verify_signed;
+use crate::signed::{verify_group_state, verify_signed};
 use crate::status::Status;
 
 /// The section of the group copy.
@@ -228,7 +228,7 @@ impl Core<'_> {
         }
         let end = offset.checked_add(wide(bytes.len())).filter(|end| *end <= copy_length);
         let end = end.ok_or_else(|| invalid(here!()))?;
-        let key = self.areas.recovery_key.get_mut(..recovery_key.len()).ok_or_else(|| internal(here!()))?;
+        let key = self.areas.given_key.get_mut(..recovery_key.len()).ok_or_else(|| internal(here!()))?;
         let mut copy = if offset == 0 {
             key.copy_from_slice(recovery_key);
             IncomingCopy::new(copy_length)
@@ -364,6 +364,11 @@ impl Core<'_> {
             Ok(_) => return Ok(Err(Refused::by(Rule::Malformed, here!()))),
             Err(error) => return Ok(Err(Refused::unreadable(&error, here!()))),
         }
+        // Its owner key confirmation, the first field, may be longer in a later minor version too.
+        let confirmation = group_state.get(MESSAGE_HEADER_LENGTH..).ok_or_else(|| internal(here!()))?;
+        if read_message_header(confirmation).is_ok_and(|header| is_later_minor_version(header.minor_version)) {
+            return Ok(Err(Refused::beyond_limits(here!())));
+        }
         let line_count = bytes.get(place..).and_then(|bytes| bytes.try_into().ok()).map(u16::from_be_bytes);
         if line_count.ok_or_else(|| internal(here!()))? > hosted_members(self.config.limits()) {
             return Ok(Err(Refused::beyond_limits(here!())));
@@ -472,7 +477,7 @@ impl Core<'_> {
         let Some(last) = copy.links.end.checked_sub(1).filter(|_| !copy.links.is_empty()) else { return Ok(None) };
         let update = update_message(self.areas.copy_updates, last, &self.config).ok_or_else(|| internal(here!()))?;
         Ok(Some(Group {
-            owner_key: update.new_owner_key.owner_key,
+            confirming_key: update.confirming_key.public_key,
             epoch: next_epoch(update.group.epoch).map_err(|_| internal(here!()))?,
             recovery_key_hash: update.recovery_key_hash,
         }))
@@ -547,18 +552,18 @@ impl Core<'_> {
         let record = self.areas.approved.get(..copy.state_length).ok_or_else(|| internal(here!()))?;
         let (_, full, state_bytes) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
         let state = &full.group_state;
-        let latest = self.reached_by_copy(copy)?.unwrap_or(state.group);
+        let latest = self.reached_by_copy(copy)?.unwrap_or(state.group());
 
         // The updates lead to the Group of the full group state, or on from it.
-        let state_epoch = u32::from(state.group.epoch);
+        let state_epoch = u32::from(state.group().epoch);
         if copy.links.has(state_epoch) {
             match update_message(self.areas.copy_updates, state_epoch, &self.config) {
-                Some(link) if link.group == state.group => {}
+                Some(link) if link.group == state.group() => {}
                 Some(_) => return refused(Rule::Epoch, here!()),
                 // The core keeps too few updates to lead on from this group state.
                 None => return Err(Refused::beyond_limits(here!()).failure()),
             }
-        } else if latest != state.group {
+        } else if latest != state.group() {
             return refused(Rule::Epoch, here!());
         }
         let kept = self.config.limits().kept_owner_key_updates;
@@ -567,8 +572,9 @@ impl Core<'_> {
             return Err(Refused::beyond_limits(here!()).failure());
         }
 
-        let (to_be_signed, signature) = split_signature(state_bytes, owner_signature).map_err(|_| internal(here!()))?;
-        if verify_signed(crypto, Signer::Owner, state.group.owner_key, &state.group, to_be_signed, signature).is_err() {
+        // Its owner key may differ from that of the group state the device holds, which the copy does not
+        // replace (format 11.5, check 3).
+        if verify_group_state(crypto, state, state_bytes).is_err() {
             return refused(Rule::Signature, here!());
         }
         if state.line_count > hosted_members(self.config.limits()) {
@@ -591,7 +597,7 @@ impl Core<'_> {
             &self.config,
         )
         .map_err(|_| internal(here!()))?;
-        let next_key = self.areas.recovery_key.get(..suite.lengths().owner_key).ok_or_else(|| internal(here!()))?;
+        let next_key = self.areas.given_key.get(..suite.lengths().owner_key).ok_or_else(|| internal(here!()))?;
         let (to_be_signed, signature) =
             split_signature(proof.message, owner_signature).map_err(|_| internal(here!()))?;
         let refused_proof =
@@ -608,7 +614,7 @@ impl Core<'_> {
         if moves && !copy.leads_from_held {
             return refused(Rule::Epoch, here!());
         }
-        let later = (state.group.epoch, state.group_state_number) > (held.state_epoch, held.group_state_number);
+        let later = (state.group().epoch, state.group_state_number) > (held.state_epoch, held.group_state_number);
         if later {
             let own = self.device_public_key().ok_or_else(|| internal(here!()))?;
             let names_own_key =

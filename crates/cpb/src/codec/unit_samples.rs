@@ -101,18 +101,28 @@ impl Samples {
     }
 
     pub(super) fn group(self) -> Group<'static> {
-        Group { owner_key: Self::bytes(self.lengths.owner_key), epoch: 0, recovery_key_hash: self.hash() }
+        Group { confirming_key: Self::bytes(self.lengths.owner_key), epoch: 0, recovery_key_hash: self.hash() }
     }
 
     pub(super) fn recovery_key(self) -> RecoveryKey<'static> {
-        RecoveryKey { cipher_suite: self.suite, owner_key: Self::bytes(self.lengths.owner_key) }
+        RecoveryKey { cipher_suite: self.suite, public_key: Self::bytes(self.lengths.owner_key) }
+    }
+
+    pub(super) fn owner_key_confirmation(self) -> OwnerKeyConfirmation<'static> {
+        OwnerKeyConfirmation {
+            minor_version: OWN_MINOR_VERSION,
+            cipher_suite: self.suite,
+            group: self.group(),
+            owner_key: Self::bytes(self.lengths.owner_key),
+            tail: &[],
+            confirming_signature: Self::bytes(self.lengths.owner_signature),
+        }
     }
 
     pub(super) fn group_state(self, line_count: u16) -> GroupState<'static> {
         GroupState {
             minor_version: OWN_MINOR_VERSION,
-            cipher_suite: self.suite,
-            group: self.group(),
+            owner_key_confirmation: self.owner_key_confirmation(),
             group_state_number: 1,
             host: 0,
             max_session_lifetime: MIN_SESSION_LIFETIME,
@@ -173,7 +183,7 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: self.suite,
             group: self.group(),
-            new_owner_key: self.recovery_key(),
+            confirming_key: self.recovery_key(),
             recovery_key_hash: self.hash(),
             tail: &[],
             owner_signature: Self::bytes(self.lengths.owner_signature),

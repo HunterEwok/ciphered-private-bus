@@ -193,10 +193,13 @@ fn an_owner_key_update_is_taken_only_as_format_6_5_allows() {
         // A link that leaves another epoch than the one held.
         (next.owner_key_update(&after), Rule::Epoch),
         // The owner key of the epoch held, and one no Group names, reveal nothing (goal 10).
-        (earlier.owner_key_update_signed(&earlier.owner_public, hash, &earlier.owner_private), Rule::RecoveryKey),
-        (earlier.owner_key_update_signed(&after.owner_public, hash, &after.owner_private), Rule::RecoveryKey),
+        (
+            earlier.owner_key_update_signed(&earlier.confirming_public, hash, &earlier.confirming_private),
+            Rule::RecoveryKey,
+        ),
+        (earlier.owner_key_update_signed(&after.confirming_public, hash, &after.confirming_private), Rule::RecoveryKey),
         // The key named, signed by the owner key of the epoch held.
-        (earlier.owner_key_update_signed(&next.owner_public, hash, &earlier.owner_private), Rule::Signature),
+        (earlier.owner_key_update_signed(&next.confirming_public, hash, &earlier.confirming_private), Rule::Signature),
         (broken, Rule::Signature),
         (other_suite, Rule::CipherSuite),
     ];
@@ -217,7 +220,8 @@ fn no_link_leads_past_the_last_epoch() {
     let crypto = suite_crypto(last.suite).unwrap();
     for (epoch, reached) in [(MAX_EPOCH - 1, Ok(MAX_EPOCH)), (MAX_EPOCH, Err(Rule::Epoch))] {
         last.epoch = epoch;
-        let update = last.owner_key_update_signed(&next.owner_public, &next.recovery_key_hash, &next.owner_private);
+        let update =
+            last.owner_key_update_signed(&next.confirming_public, &next.recovery_key_hash, &next.confirming_private);
         let Ok(AnyMessage::OwnerKeyUpdate(link)) = AnyMessage::decode(&update, last.suite) else {
             panic!("not an owner key update");
         };
@@ -422,7 +426,7 @@ fn a_group_that_does_not_follow_that_of_the_group_state_is_refused() {
     refused(
         |earlier, next| {
             let mut other = next.clone();
-            other.owner_public.clone_from(&earlier.owner_public);
+            other.confirming_public.clone_from(&earlier.confirming_public);
             other.group_record()
         },
         Rule::RecoveryKey,

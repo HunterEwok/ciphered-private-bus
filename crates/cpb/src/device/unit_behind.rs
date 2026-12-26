@@ -116,7 +116,7 @@ fn assert_leads_through(host_line: &HostLine<'_>, groups: &[TestGroup]) {
     for (link, update) in carried.iter().zip(&updates) {
         assert_eq!(AnyMessage::decode(update, first_suite()).unwrap(), AnyMessage::OwnerKeyUpdate(*link));
     }
-    assert_eq!(host_line.group_state.group, groups.last().unwrap().group());
+    assert_eq!(host_line.group_state.group(), groups.last().unwrap().group());
 }
 
 /// Passes messages and writes the records of the members until they are ready in the group of the

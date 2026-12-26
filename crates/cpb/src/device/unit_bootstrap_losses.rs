@@ -101,7 +101,7 @@ impl Pair<'_, '_> {
             let line = host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
             host.core.draft_set_permissions(line, HOST_LINE, 1, true).unwrap();
         }
-        host.core.approve_draft(self.now).unwrap();
+        host.core.approve_draft(self.now, &self.keys.owner_of(&host.core)).unwrap();
         assert_eq!(self.keys.answer(&mut host.core), [(MessageKind::GroupState, SIGNING_KEY_OWNER)]);
         self.go_on(REPEATS_TIME);
         // The next certificate, as each session lifetime brings one.

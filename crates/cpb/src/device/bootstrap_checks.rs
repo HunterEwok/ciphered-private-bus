@@ -21,7 +21,7 @@ use crate::codec::{
 };
 use crate::crypto::schedule::{PacketKeyInput, PacketKeys, ScheduleError, binder, ref_hash};
 use crate::crypto::{Signer, SuiteCrypto, equal_in_constant_time};
-use crate::signed::verify_signed;
+use crate::signed::{verify_group_state, verify_signed};
 use crate::status::Status;
 
 /// The section of the packets of bootstrapping.
@@ -124,7 +124,7 @@ fn new_device_signature_verifies(
     let verified = match *names {
         CodeNames::ByHost { group, .. } => {
             let epoch = group.epoch.to_be_bytes();
-            let content = [&start[..], group.owner_key, &epoch, group.recovery_key_hash, to_be_signed];
+            let content = [&start[..], group.confirming_key, &epoch, group.recovery_key_hash, to_be_signed];
             crypto.verify(Signer::Device, device_key, &content, signature)
         }
         CodeNames::ByDevice { .. } => {
@@ -298,12 +298,8 @@ pub(crate) fn check_bootstrap_packet(
     state_message: &[u8],
 ) -> Result<(), Refused> {
     let state = &content.group_state;
-    require(state.group == host.group, Rule::Epoch)?;
-    let (to_be_signed, signature) =
-        split_signature(state_message, crypto.suite().lengths().owner_signature).map_err(|_| Rule::Malformed)?;
-    let owner_key = host.group.owner_key;
-    let verified = verify_signed(crypto, Signer::Owner, owner_key, &host.group, to_be_signed, signature);
-    require(verified.is_ok(), Rule::Signature)?;
+    require(state.group() == host.group, Rule::Epoch)?;
+    require(verify_group_state(crypto, state, state_message).is_ok(), Rule::Signature)?;
     require(content.host_line_proof.line_index == state.host, Rule::Host)?;
     require(content.host_line.member_key == host.device_key, Rule::Host)?;
     let line = ProvenLine { line: content.host_line, proof: content.host_line_proof };

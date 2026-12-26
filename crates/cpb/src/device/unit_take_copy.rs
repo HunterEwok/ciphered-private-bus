@@ -22,7 +22,7 @@ use super::records::ONLY_INDEX;
 use super::session::SIGNING_KEY_OWNER;
 use super::transmit::Destination;
 use super::unit_chain::LIST_LENGTH;
-use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
+use super::unit_group_support::{TEST_EPOCH, TestGroup, confirming_key_pair};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
@@ -234,7 +234,11 @@ fn a_new_device_becomes_the_host_and_the_former_one_is_removed() {
     let former = nodes[HOST].device();
     new_host.core.draft_begin().unwrap();
     assert_eq!(new_host.core.draft_find_member(former.as_bytes()), Ok(HOST_LINE));
-    assert_eq!(new_host.core.approve_draft(START), Err(Status::WrongState), "it has no line of the device");
+    assert_eq!(
+        new_host.core.approve_draft(START, &keys.owner_of(&new_host.core)),
+        Err(Status::WrongState),
+        "it has no line of the device"
+    );
     let line = new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     new_host.core.draft_remove_member(former.as_bytes()).unwrap();
     let own = new_host.device();
@@ -255,7 +259,8 @@ fn a_new_device_becomes_the_host_and_the_former_one_is_removed() {
     nodes[HOST] = storages[HOST].start(&mut restarted, config);
     storages[HOST].store_all(&mut nodes[HOST]);
     nodes[HOST].core.draft_begin().unwrap();
-    nodes[HOST].core.approve_draft(START).unwrap();
+    let owner_key = keys.owner_of(&nodes[HOST].core);
+    nodes[HOST].core.approve_draft(START, &owner_key).unwrap();
     assert_eq!(keys.answer(&mut nodes[HOST].core).len(), 1);
     assert_eq!(storages[HOST].store_next(&mut nodes[HOST].core), Some((RecordKind::ApprovedChange, ONLY_INDEX, false)));
     let copy = poll_record(&mut nodes[HOST].core).unwrap();
@@ -785,7 +790,7 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     }
     // The proof is signed with the key given, which is not the one the latest Group names.
     let crypto = suite_crypto(first_suite()).unwrap();
-    let another = owner_key_pair(crypto, THIRD_EPOCH);
+    let another = confirming_key_pair(crypto, THIRD_EPOCH);
     let length = super::approved::recovery_key_proof_length(first_suite());
     let without_proof = &alone[..alone.len().checked_sub(length).unwrap()];
     let signed_by_another = [without_proof, &group.recovery_key_proof_signed(&another.0)].concat();
@@ -857,6 +862,8 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
         (&longer_update, PREFIX_LENGTH),
         (&longer_state, state),
         (&longer_state, group_state),
+        // The owner key confirmation, the first field of the group state.
+        (&longer_state, group_state.checked_add(MESSAGE_HEADER_LENGTH).unwrap()),
         (&with_longer_message(&copy, proof, more), proof),
     ] {
         let later = with_later_minor_version(longer.clone(), place);
@@ -1016,9 +1023,10 @@ fn devices_with_new_host<'m>(
         new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     }
     // A device started again stores its boot count before it asks for the signature.
-    new_host.core.approve_draft(START).unwrap();
+    new_host.core.approve_draft(START, &keys.owner_of(&new_host.core)).unwrap();
     storage.store_all(&mut new_host);
-    assert_eq!(keys.answer(&mut new_host.core), [(MessageKind::GroupState, SIGNING_KEY_OWNER)]);
+    // The first group state of the epoch of the new host: its owner key is confirmed first.
+    assert_eq!(keys.answer(&mut new_host.core), [CONFIRMATION_SIGNED, (MessageKind::GroupState, SIGNING_KEY_OWNER)]);
     nodes.push(new_host);
     storages.push(storage);
     settle_stored(&mut nodes, &mut storages);

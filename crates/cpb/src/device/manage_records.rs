@@ -191,8 +191,7 @@ impl Core<'_> {
     /// names of the draft, queues the next record, and takes the change once all are written.
     pub(super) fn advance_management(&mut self) -> Result<(), Failure> {
         if self.management.change.is_some_and(|change| change.step == Step::Salting) && self.random.can_fill() {
-            let length = self.write_drafted_state()?;
-            self.management.change = Some(Change::signing(Subject::GroupState, length, 1));
+            self.management.change = Some(self.write_drafted_state()?);
             self.step(SECTION_ORDER, here!());
         }
         if self.management.waits

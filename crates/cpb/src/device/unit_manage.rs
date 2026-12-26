@@ -17,7 +17,7 @@
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
-use super::session::{SIGNING_KEY_RECOVERY, SIGNING_KEY_OWNER};
+use super::session::{SIGNING_KEY_OWNER, SIGNING_KEY_RECOVERY};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::Node;
 use super::unit_session_support::START;
@@ -152,11 +152,12 @@ fn the_first_group_state_is_hosted_once_its_copy_is_saved() {
     create(&mut node, &keys);
     storage.store_all(&mut node);
     draft_first(&mut node.core);
-    node.core.approve_draft(LATER_TIME).unwrap();
-    assert_eq!(node.core.approve_draft(LATER_TIME), Err(Status::WrongState));
+    node.core.approve_draft(LATER_TIME, &keys.owner_of(&node.core)).unwrap();
+    assert_eq!(node.core.approve_draft(LATER_TIME, &keys.owner_of(&node.core)), Err(Status::WrongState));
     assert_eq!(node.core.draft_begin(), Err(Status::WrongState));
     assert_eq!(node.core.sign_group_closure(keys.public(1)), Err(Status::WrongState));
-    assert_eq!(keys.answer(&mut node.core), [(MessageKind::GroupState, SIGNING_KEY_OWNER)]);
+    // The first approval of an epoch: the confirming key confirms the owner key, which then signs.
+    assert_eq!(keys.answer(&mut node.core), [CONFIRMATION_SIGNED, (MessageKind::GroupState, SIGNING_KEY_OWNER)]);
     let mut order = Vec::new();
     for _ in 0..3 {
         assert_eq!(node.core.state().role, Role::HostWithoutGroupState);
@@ -173,8 +174,8 @@ fn the_first_group_state_is_hosted_once_its_copy_is_saved() {
     // The copy holds the group state and the proof the core keeps.
     let copy = storage.copy.clone().unwrap();
     let copy = <GroupCopy<'_> as crate::codec::Element<'_>>::read(&mut Reader::new(&copy), first_suite()).unwrap();
-    let group = copy.full_group_state.group_state.group;
-    assert_eq!((group.owner_key, group.epoch), (keys.public(0), FIRST_EPOCH));
+    let group = copy.full_group_state.group_state.group();
+    assert_eq!((group.confirming_key, group.epoch), (keys.public(0), FIRST_EPOCH));
     assert_eq!(copy.recovery_key_proof.group, group);
     check_first_state(&copy.full_group_state);
 }
@@ -201,7 +202,7 @@ fn a_loss_of_power_at_any_record_of_the_first_group_state_leaves_it_approved_or_
     let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
     let approve = |node: &mut Node<'_>| {
         draft_first(&mut node.core);
-        node.core.approve_draft(START).unwrap();
+        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     };
     let reached = lose_power_at_every_record(&config, &keys, &storage, &approve);
     write_every_part_of_every_set(&config, &keys, &storage, &approve, &reached);
@@ -221,7 +222,7 @@ fn a_record_that_fails_undoes_the_approval_or_is_written_again_at_a_later_time()
     storage.store_all(&mut node);
     let reached = fail_every_record(&config, &keys, &storage, &|node| {
         draft_first(&mut node.core);
-        node.core.approve_draft(START).unwrap();
+        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     });
     let undone = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
     let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
@@ -251,16 +252,16 @@ fn an_approval_that_is_undone_leaves_the_draft_to_be_approved_again() {
     storage.store_all(&mut node);
     draft_first(&mut node.core);
     // The signature does not come.
-    node.core.approve_draft(START).unwrap();
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     let id = node.core.poll_signature_request().unwrap().unwrap().request_id;
     node.core.cancel_signature_request(id).unwrap();
     // What was approved could not be written.
-    node.core.approve_draft(START).unwrap();
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     keys.answer(&mut node.core);
     assert_eq!(Storage::fail_next(&mut node.core), Some(RecordKind::ApprovedChange));
     assert!(storage.store_all(&mut node).is_empty());
     assert_eq!(node.core.draft_find_member(node.device().as_bytes()), Ok(0));
-    node.core.approve_draft(START).unwrap();
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     keys.answer(&mut node.core);
     storage.store_all(&mut node);
     assert_eq!(node.core.state().role, Role::Host);

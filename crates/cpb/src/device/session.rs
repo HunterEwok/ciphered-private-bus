@@ -42,6 +42,8 @@ pub const SIGNING_KEY_DEVICE: u32 = 0;
 pub const SIGNING_KEY_OWNER: u32 = 1;
 /// `CPB_SIGNING_KEY_RECOVERY`: the recovery key.
 pub const SIGNING_KEY_RECOVERY: u32 = 2;
+/// `CPB_SIGNING_KEY_CONFIRMING`: the confirming key of the current epoch.
+pub const SIGNING_KEY_CONFIRMING: u32 = 3;
 
 /// The purpose of the signature of a session announcement, in the words of `api.md` 5.4.
 pub const PURPOSE_SESSION_ANNOUNCEMENT: &CStr = c"announce a new session of this device";
@@ -132,7 +134,8 @@ pub struct SignatureRequest<'a> {
     pub request_id: u32,
     /// The suite whose device signature algorithm to use.
     pub cipher_suite: CipherSuite,
-    /// Which key signs: [`SIGNING_KEY_DEVICE`], [`SIGNING_KEY_OWNER`] or [`SIGNING_KEY_RECOVERY`].
+    /// Which key signs: [`SIGNING_KEY_DEVICE`], [`SIGNING_KEY_OWNER`], [`SIGNING_KEY_RECOVERY`] or
+    /// [`SIGNING_KEY_CONFIRMING`].
     pub signing_key: u32,
     /// The public key that signs.
     pub public_key: &'a [u8],
@@ -184,7 +187,7 @@ pub(super) fn write_signature_content(
     let place = crate::codec::Place::new("SignatureContent", "to_be_signed", "3.4");
     let mut writer = SliceWriter::new(out);
     writer.put(&suite.value().to_be_bytes(), place).map_err(internal)?;
-    writer.put(group.owner_key, place).map_err(internal)?;
+    writer.put(group.confirming_key, place).map_err(internal)?;
     writer.put(&group.epoch.to_be_bytes(), place).map_err(internal)?;
     writer.put(group.recovery_key_hash, place).map_err(internal)?;
     write(&mut writer).map_err(internal)?;

@@ -222,7 +222,7 @@ impl Config {
             hosted_keys: largest_hosted(host::hosted_keys_length),
             approved: largest_hosted(approved::approved_length),
             recovery_key_proof: largest_hosted(approved::recovery_key_proof_record_length),
-            recovery_key: largest_hosted(super::manage::recovery_key_length),
+            given_key: largest_hosted(super::manage::given_key_length),
             owner_closure: largest_hosted(super::manage::owner_closure_length),
             draft: largest_hosted(super::drafts::draft_length),
             owner_scratch: largest_hosted(super::manage::owner_scratch_length),
@@ -360,8 +360,8 @@ pub struct ByteAreas {
     pub approved: usize,
     /// Host: the record of the recovery key proof of the Group it holds.
     pub recovery_key_proof: usize,
-    /// Host: the public recovery key whose signature it asks for.
-    pub recovery_key: usize,
+    /// Host: the public key of the group owner given with a call, whose signature it asks for.
+    pub given_key: usize,
     /// Host: a group closure made for the application, until it is lent.
     pub owner_closure: usize,
     /// Host: the draft of the next group state.
@@ -462,7 +462,7 @@ impl ByteAreas {
             self.hosted_keys,
             self.approved,
             self.recovery_key_proof,
-            self.recovery_key,
+            self.given_key,
             self.owner_closure,
             self.draft,
             self.owner_scratch,

@@ -22,7 +22,7 @@ use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::store::{StoreContent, StoreQueue};
 use super::waiting::MissingUpdates;
-use crate::codec::{Element, Group, List, RecoveryKey, OwnerKeyUpdate, RefHashValue, label, split_signature};
+use crate::codec::{Element, Group, List, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::next_epoch;
 use crate::signed::verify_signed;
@@ -63,33 +63,25 @@ pub(super) struct PendingEpoch {
     reported: u16,
 }
 
-/// Whether `owner_key` of the suite of `crypto` is the one `group` names for the epoch after its own
-/// (format 6.5).
+/// Whether `public_key` of the suite of `crypto` is the recovery key that `group` names (format 6.5).
 ///
 /// # Errors
 ///
 /// The provider fails, a defect.
-pub(super) fn is_recovery_key(
-    crypto: &dyn SuiteCrypto,
-    group: &Group<'_>,
-    owner_key: &[u8],
-) -> Result<bool, Failure> {
-    let hash = recovery_key_hash(crypto, owner_key)?;
+pub(super) fn is_recovery_key(crypto: &dyn SuiteCrypto, group: &Group<'_>, public_key: &[u8]) -> Result<bool, Failure> {
+    let hash = recovery_key_hash(crypto, public_key)?;
     Ok(hash.get(..crypto.suite().lengths().hash) == Some(group.recovery_key_hash))
 }
 
-/// The hash by which a Group names `owner_key` of the suite of `crypto` as its recovery key, in the
+/// The hash by which a Group names `public_key` of the suite of `crypto` as its recovery key, in the
 /// first Nh bytes (format 6.5).
 ///
 /// # Errors
 ///
 /// The provider fails, a defect.
-pub(super) fn recovery_key_hash(
-    crypto: &dyn SuiteCrypto,
-    owner_key: &[u8],
-) -> Result<[u8; MAX_HASH_LENGTH], Failure> {
+pub(super) fn recovery_key_hash(crypto: &dyn SuiteCrypto, public_key: &[u8]) -> Result<[u8; MAX_HASH_LENGTH], Failure> {
     let suite = crypto.suite();
-    let named = RecoveryKey { cipher_suite: suite, owner_key };
+    let named = RecoveryKey { cipher_suite: suite, public_key };
     let mut hash = [0; MAX_HASH_LENGTH];
     reference(crypto, label::RECOVERY_KEY, RefHashValue::Written(&|sink| named.write(suite, sink)), &mut hash)?;
     Ok(hash)
@@ -108,14 +100,14 @@ pub(super) fn follow_link<'a>(
     }
     // No epoch comes after `max_epoch` (format 13.1).
     let epoch = next_epoch(group.epoch).map_err(|_| Rule::Epoch)?;
-    // Reading refused an update, or a new owner key, of another suite than that of the group.
-    let owner_key = link.new_owner_key.owner_key;
-    if !is_recovery_key(crypto, group, owner_key).map_err(|_| Rule::None)? {
+    // Reading refused an update, or a key in it, of another suite than that of the group.
+    let confirming_key = link.confirming_key.public_key;
+    if !is_recovery_key(crypto, group, confirming_key).map_err(|_| Rule::None)? {
         return Err(Rule::RecoveryKey);
     }
-    verify_signed(crypto, Signer::Owner, owner_key, group, to_be_signed, link.owner_signature)
+    verify_signed(crypto, Signer::Owner, confirming_key, group, to_be_signed, link.owner_signature)
         .map_err(|_| Rule::Signature)?;
-    Ok(Group { owner_key, epoch, recovery_key_hash: link.recovery_key_hash })
+    Ok(Group { confirming_key, epoch, recovery_key_hash: link.recovery_key_hash })
 }
 
 impl Core<'_> {

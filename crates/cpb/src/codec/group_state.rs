@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Group state messages (format 6): the group state, display names, the full group state, the
-//! owner key update, the group closure and the group state certificate.
+//! Group state messages (format 6): the owner key confirmation, the group state, display names, the
+//! full group state, the owner key update, the group closure and the group state certificate.
 
 use super::common::{Group, GroupStateLine, RecoveryKey, SaltedName};
 use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{
-    Extent, SignatureField, check_suite_for, read_frame, read_suite, read_tail, write_message, write_suite,
+    Extent, MESSAGE_HEADER_LENGTH, SignatureField, check_suite_for, read_frame, read_message_header, read_suite,
+    read_tail, write_message, write_suite,
 };
 use super::kinds::MessageKind;
 use super::line_set::{LineSet, bitmap_indexes, bitmap_within, encode_line_set_of};
@@ -16,6 +17,75 @@ use super::numbers::{MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME, OWN_MINOR_V
 use super::reader::Reader;
 use super::suite::CipherSuite;
 use super::writer::{Counter, Sink, put_fixed, put_state_number, put_u16, put_u32};
+
+const CONFIRMATION: Place = Place::new("OwnerKeyConfirmation", "header", "6.10");
+const CONFIRMATION_OWNER_KEY: Place = Place::new("OwnerKeyConfirmation", "owner_key", "6.10");
+const CONFIRMATION_SIGNATURE: Place = Place::new("OwnerKeyConfirmation", "confirming_signature", "6.10");
+
+/// `OwnerKeyConfirmation` (format 6.10): the confirming key of an epoch signs, once, the owner key of
+/// that epoch. Every group state of the epoch carries it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerKeyConfirmation<'a> {
+    /// `minor_version` of the message.
+    pub(crate) minor_version: u8,
+    /// `cipher_suite`.
+    pub(crate) cipher_suite: CipherSuite,
+    /// `group`: the Group of the epoch of `owner_key`.
+    pub(crate) group: Group<'a>,
+    /// `owner_key`: the owner key of that epoch, Nko bytes.
+    pub(crate) owner_key: &'a [u8],
+    /// Fields of a later minor version.
+    pub(crate) tail: &'a [u8],
+    /// `confirming_signature`, made with `group.confirming_key`, Nso bytes.
+    pub(crate) confirming_signature: &'a [u8],
+}
+
+impl OwnerKeyConfirmation<'_> {
+    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+        let suite = self.cipher_suite;
+        let lengths = suite.lengths();
+        let signature = SignatureField {
+            bytes: self.confirming_signature,
+            length: lengths.owner_signature,
+            place: CONFIRMATION_SIGNATURE,
+        };
+        write_message(
+            sink,
+            MessageKind::OwnerKeyConfirmation,
+            self.minor_version,
+            self.tail,
+            Some(signature),
+            extent,
+            &|sink| {
+                write_suite(sink, suite)?;
+                self.group.write(suite, sink)?;
+                put_fixed(sink, self.owner_key, lengths.owner_key, CONFIRMATION_OWNER_KEY)
+            },
+        )
+    }
+}
+
+impl<'a> Element<'a> for OwnerKeyConfirmation<'a> {
+    fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
+        let lengths = suite.lengths();
+        let frame = read_frame(reader, MessageKind::OwnerKeyConfirmation, CONFIRMATION, suite)?
+            .signed(lengths.owner_signature, CONFIRMATION_SIGNATURE)?;
+        let mut fields = frame.fields;
+        Ok(Self {
+            minor_version: frame.minor_version,
+            cipher_suite: read_suite(&mut fields, suite)?,
+            group: Group::read(&mut fields, suite)?,
+            owner_key: fields.bytes(lengths.owner_key, CONFIRMATION_OWNER_KEY)?,
+            tail: read_tail(&mut fields, frame.minor_version)?,
+            confirming_signature: frame.signature,
+        })
+    }
+
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
+        self.write_extent(sink, Extent::Whole)
+    }
+}
 
 const GROUP_STATE: Place = Place::new("GroupState", "header", "6.1");
 const GROUP_STATE_NUMBER: Place = Place::new("GroupState", "group_state_number", "6.1");
@@ -28,15 +98,14 @@ const GROUP_STATE_ROOT: Place = Place::new("GroupState", "root", "6.1");
 const GROUP_STATE_KEY_ROOT: Place = Place::new("GroupState", "key_root", "6.1");
 const GROUP_STATE_SIGNATURE: Place = Place::new("GroupState", "owner_signature", "6.1");
 
-/// `GroupState` (format 6.1), signed by the group owner.
+/// `GroupState` (format 6.1), signed by the group owner with the owner key of its epoch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupState<'a> {
     /// `minor_version` of the message.
     pub(crate) minor_version: u8,
-    /// `cipher_suite`.
-    pub(crate) cipher_suite: CipherSuite,
-    /// `group`.
-    pub(crate) group: Group<'a>,
+    /// `owner_key_confirmation`, of the epoch of the group state: it holds the cipher suite of the
+    /// group, the Group of the epoch and the owner key of the epoch.
+    pub(crate) owner_key_confirmation: OwnerKeyConfirmation<'a>,
     /// `group_state_number`, from `first_group_state_number`, below `closure_state_number`.
     pub group_state_number: u32,
     /// `host`: the line index of the host, below `line_count`.
@@ -55,8 +124,41 @@ pub struct GroupState<'a> {
     pub(crate) key_root: &'a [u8],
     /// Fields of a later minor version, kept so that the message is passed on unchanged.
     pub(crate) tail: &'a [u8],
-    /// `owner_signature`, Nso bytes.
+    /// `owner_signature`, made with `owner_key_confirmation.owner_key`, Nso bytes.
     pub(crate) owner_signature: &'a [u8],
+}
+
+impl<'a> GroupState<'a> {
+    /// The cipher suite of the group, which the owner key confirmation holds (format 6.1).
+    #[must_use]
+    pub(crate) const fn cipher_suite(&self) -> CipherSuite {
+        self.owner_key_confirmation.cipher_suite
+    }
+
+    /// The Group of the epoch of the group state, which the owner key confirmation holds (format 6.1).
+    #[must_use]
+    pub(crate) const fn group(&self) -> Group<'a> {
+        self.owner_key_confirmation.group
+    }
+
+    /// The owner key of the epoch, which signs the group state (format 6.1).
+    #[must_use]
+    pub(crate) const fn owner_key(&self) -> &'a [u8] {
+        self.owner_key_confirmation.owner_key
+    }
+}
+
+/// The bytes of the owner key confirmation that the whole group state `message` begins with, after
+/// its header (format 6.1); `None` if `message` does not hold one whole.
+#[must_use]
+pub(crate) fn owner_key_confirmation_in(message: &[u8]) -> Option<&[u8]> {
+    let fields = message.get(MESSAGE_HEADER_LENGTH..)?;
+    let header = read_message_header(fields).ok()?;
+    if header.kind != MessageKind::OwnerKeyConfirmation {
+        return None;
+    }
+    let whole = usize::try_from(header.length?).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
+    fields.get(..whole)
 }
 
 impl GroupState<'_> {
@@ -80,15 +182,15 @@ impl GroupState<'_> {
 
     fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
-        let lengths = self.cipher_suite.lengths();
+        let suite = self.cipher_suite();
+        let lengths = suite.lengths();
         let signature = SignatureField {
             bytes: self.owner_signature,
             length: lengths.owner_signature,
             place: GROUP_STATE_SIGNATURE,
         };
         write_message(sink, MessageKind::GroupState, self.minor_version, self.tail, Some(signature), extent, &|sink| {
-            write_suite(sink, self.cipher_suite)?;
-            self.group.write(self.cipher_suite, sink)?;
+            self.owner_key_confirmation.write(suite, sink)?;
             put_u32(sink, self.group_state_number, GROUP_STATE_NUMBER)?;
             put_u16(sink, self.host, GROUP_STATE_HOST)?;
             put_u32(sink, self.max_session_lifetime, GROUP_STATE_LIFETIME)?;
@@ -109,8 +211,7 @@ impl<'a> Element<'a> for GroupState<'a> {
         let mut fields = frame.fields;
         let message = Self {
             minor_version: frame.minor_version,
-            cipher_suite: read_suite(&mut fields, suite)?,
-            group: Group::read(&mut fields, suite)?,
+            owner_key_confirmation: OwnerKeyConfirmation::read(&mut fields, suite)?,
             group_state_number: fields.u32(GROUP_STATE_NUMBER)?,
             host: fields.u16(GROUP_STATE_HOST)?,
             max_session_lifetime: fields.u32(GROUP_STATE_LIFETIME)?,
@@ -127,7 +228,7 @@ impl<'a> Element<'a> for GroupState<'a> {
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
-        check_suite_for(self.cipher_suite, suite)?;
+        check_suite_for(self.cipher_suite(), suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }
@@ -323,7 +424,7 @@ pub(crate) fn write_new_full_group_state<'a, S: Sink + ?Sized>(
     line: &dyn Fn(u16) -> Option<NewLine<'a>>,
     name_hash: &dyn Fn(&SaltedName<'_>, &mut dyn Sink) -> Result<(), EncodeError>,
 ) -> Result<(), EncodeError> {
-    let suite = group_state.cipher_suite;
+    let suite = group_state.cipher_suite();
     let line_count = group_state.line_count;
     let line = |index| line(index).ok_or(EncodeError::new(EncodeProblem::ValueOutOfRange, FULL_GROUP_STATE_LINES));
     let write_lines = |sink: &mut dyn Sink| -> Result<(), EncodeError> {
@@ -373,13 +474,13 @@ pub struct OwnerKeyUpdate<'a> {
     pub(crate) cipher_suite: CipherSuite,
     /// `group`: the Group of epoch w.
     pub(crate) group: Group<'a>,
-    /// `new_owner_key`, named by `group.recovery_key_hash`.
-    pub(crate) new_owner_key: RecoveryKey<'a>,
+    /// `confirming_key`, named by `group.recovery_key_hash`.
+    pub(crate) confirming_key: RecoveryKey<'a>,
     /// `recovery_key_hash`: names the owner key of epoch w + 2.
     pub(crate) recovery_key_hash: &'a [u8],
     /// Fields of a later minor version.
     pub(crate) tail: &'a [u8],
-    /// `owner_signature`, made with `new_owner_key`.
+    /// `owner_signature`, made with `confirming_key`.
     pub(crate) owner_signature: &'a [u8],
 }
 
@@ -402,7 +503,7 @@ impl OwnerKeyUpdate<'_> {
             &|sink| {
                 write_suite(sink, suite)?;
                 self.group.write(suite, sink)?;
-                self.new_owner_key.write(suite, sink)?;
+                self.confirming_key.write(suite, sink)?;
                 put_fixed(sink, self.recovery_key_hash, lengths.hash, OWNER_KEY_UPDATE_NEXT)
             },
         )
@@ -419,7 +520,7 @@ impl<'a> Element<'a> for OwnerKeyUpdate<'a> {
             minor_version: frame.minor_version,
             cipher_suite: read_suite(&mut fields, suite)?,
             group: Group::read(&mut fields, suite)?,
-            new_owner_key: RecoveryKey::read(&mut fields, suite)?,
+            confirming_key: RecoveryKey::read(&mut fields, suite)?,
             recovery_key_hash: fields.bytes(lengths.hash, OWNER_KEY_UPDATE_NEXT)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
             owner_signature: frame.signature,

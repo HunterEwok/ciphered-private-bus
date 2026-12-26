@@ -70,7 +70,7 @@ const SECTION_KEPT: &core::ffi::CStr = c"format 13.3";
 /// tail allowance (format 6.5, 13.4).
 pub(super) fn longest_kept_update(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
-    // `cipher_suite`, and that of `new_owner_key`.
+    // `cipher_suite`, and that of `confirming_key`.
     let suites = size_of::<u16>().saturating_add(size_of::<u16>());
     [suites, group_length(suite), lengths.owner_key, lengths.hash, lengths.owner_signature, TAIL_ALLOWANCE]
         .into_iter()
@@ -976,9 +976,9 @@ impl Core<'_> {
                 return Err(refused_set(Rule::CipherSuite, here!()));
             }
             let update = &kept.update;
-            if update.new_owner_key.owner_key != reached.owner_key
+            if update.confirming_key.public_key != reached.confirming_key
                 || update.recovery_key_hash != reached.recovery_key_hash
-                || !is_recovery_key(crypto, &update.group, reached.owner_key)?
+                || !is_recovery_key(crypto, &update.group, reached.confirming_key)?
             {
                 return Err(refused_set(Rule::RecoveryKey, here!()));
             }

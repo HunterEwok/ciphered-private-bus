@@ -330,7 +330,8 @@ fn a_chain_is_taken_only_link_by_link_from_the_group_held() {
     *broken[1].last_mut().unwrap() ^= 1;
     assert_refused(&mut nodes, reached, &broken, Rule::Signature);
     let (first, last) = (&groups[0], &groups[LINKS]);
-    let other = first.owner_key_update_signed(&last.owner_public, &last.recovery_key_hash, &last.owner_private);
+    let other =
+        first.owner_key_update_signed(&last.confirming_public, &last.recovery_key_hash, &last.confirming_private);
     assert_refused(&mut nodes, reached, &[other], Rule::RecoveryKey);
     // Links that pass before a group state that does not.
     let mut unsigned = reached.clone();
@@ -371,8 +372,8 @@ fn a_group_state_of_a_later_epoch_removes_a_device_it_does_not_name() {
     let without = TestGroup::new(first_suite(), &members, HOST_LINE_WITHOUT_FIRST);
     let reached = numbered(
         TestGroup {
-            owner_private: last.owner_private,
-            owner_public: last.owner_public,
+            confirming_private: last.confirming_private,
+            confirming_public: last.confirming_public,
             recovery_key_hash: last.recovery_key_hash,
             epoch: last.epoch,
             ..without

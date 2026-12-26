@@ -55,8 +55,8 @@ use crate::codec::{
     RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter, bitmap_length, label, split_signature,
 };
 use crate::crypto::schedule::ref_hash;
-use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
-use crate::signed::verify_signed;
+use crate::crypto::{SuiteCrypto, suite_crypto};
+use crate::signed::verify_group_state;
 use crate::status::Status;
 use crate::tree::{leaf_hash, proves_inclusion, written_leaf_hash};
 
@@ -136,13 +136,21 @@ pub(crate) fn group_length(suite: CipherSuite) -> usize {
     lengths.owner_key.saturating_add(EPOCH_FIELD).saturating_add(lengths.hash)
 }
 
+/// Bytes of an `OwnerKeyConfirmation` of `suite` in this minor version, without a tail (format 6.10, 13.4).
+#[must_use]
+pub(crate) fn owner_key_confirmation_length(suite: CipherSuite) -> usize {
+    let lengths = suite.lengths();
+    [SUITE_FIELD, group_length(suite), lengths.owner_key, lengths.owner_signature]
+        .into_iter()
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+}
+
 /// Bytes of a `GroupState` of `suite` in this minor version, without a tail (format 6.1, 13.4).
 #[must_use]
 pub(crate) fn group_state_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     [
-        SUITE_FIELD,
-        group_length(suite),
+        owner_key_confirmation_length(suite),
         NUMBER_FIELD,
         LINE_INDEX_FIELD,
         NUMBER_FIELD,
@@ -159,12 +167,13 @@ pub(crate) fn group_state_length(suite: CipherSuite) -> usize {
     .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
-/// Bytes of a `GroupState` of `suite` before its `line_count`, in any minor version (format 6.1).
+/// Bytes of a `GroupState` of `suite` before its `line_count`, in any minor version of it whose owner key
+/// confirmation is of this minor version (format 6.1, 6.10).
 #[must_use]
 pub(crate) fn line_count_place(suite: CipherSuite) -> usize {
     let hash = suite.lengths().hash;
     // Before it stand `group_name_hash` and `application_data_hash`.
-    [SUITE_FIELD, group_length(suite), NUMBER_FIELD, LINE_INDEX_FIELD, NUMBER_FIELD, hash, hash]
+    [owner_key_confirmation_length(suite), NUMBER_FIELD, LINE_INDEX_FIELD, NUMBER_FIELD, hash, hash]
         .into_iter()
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
@@ -309,7 +318,7 @@ pub(super) fn check_follows_state(
     if of_state.epoch >= group.epoch {
         return Err(refused_set(Rule::Epoch, here!()));
     }
-    if of_state.epoch.checked_add(1) == Some(group.epoch) && !is_recovery_key(crypto, of_state, group.owner_key)? {
+    if of_state.epoch.checked_add(1) == Some(group.epoch) && !is_recovery_key(crypto, of_state, group.confirming_key)? {
         return Err(refused_set(Rule::RecoveryKey, here!()));
     }
     Ok(())
@@ -327,7 +336,7 @@ pub(super) fn check_one_group(
     if of_state.epoch <= group.epoch {
         return check_follows_state(crypto, of_state, group);
     }
-    if group.epoch.checked_add(1) == Some(of_state.epoch) && !is_recovery_key(crypto, group, of_state.owner_key)? {
+    if group.epoch.checked_add(1) == Some(of_state.epoch) && !is_recovery_key(crypto, group, of_state.confirming_key)? {
         return Err(refused_set(Rule::RecoveryKey, here!()));
     }
     Ok(())
@@ -337,7 +346,7 @@ pub(super) fn check_one_group(
 /// of an earlier epoch while the core holds no group state of its own (format 6.5).
 pub(super) fn state_group<'a>(area: &'a [u8], length: Option<usize>, config: &Config) -> Result<Group<'a>, Failure> {
     let bytes = length.and_then(|length| area.get(..length)).ok_or_else(|| internal(here!()))?;
-    decode_group_state(bytes, config).map(|record| record.state.group).map_err(|_| internal(here!()))
+    decode_group_state(bytes, config).map(|record| record.state.group()).map_err(|_| internal(here!()))
 }
 
 /// Reads the record of the Group whose header is checked.
@@ -927,12 +936,11 @@ pub(crate) fn take_group(
     let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
 
     // The group state, signed with the owner key of its Group (format 3.4, 6.1).
-    check_follows_state(crypto, &state.group, &group)?;
+    check_follows_state(crypto, &state.group(), &group)?;
     let lengths = suite.lengths();
-    let (to_be_signed, signature) =
+    let (to_be_signed, _) =
         split_signature(message, lengths.owner_signature).map_err(|_| refused_set(Rule::Length, here!()))?;
-    verify_signed(crypto, Signer::Owner, state.group.owner_key, &state.group, to_be_signed, signature)
-        .map_err(|_| refused_set(Rule::Signature, here!()))?;
+    verify_group_state(crypto, &state, message).map_err(|_| refused_set(Rule::Signature, here!()))?;
 
     // The own line: the device's key, its name, its permissions, its proof (format 5, 6.2).
     let own_index = own.line.proof.line_index;
@@ -950,7 +958,7 @@ pub(crate) fn take_group(
     // The host's line (format 6.2). A host keeps the full group state it hosts (C.1): records of
     // a group member that name the device as host are a set the core takes only once it has left the
     // epoch of that group state, and with it the place of the host (format 11.6).
-    let waits_for_state = state.group.epoch != group.epoch;
+    let waits_for_state = state.group().epoch != group.epoch;
     let Some(host_line) = records.host_line.filter(|_| own_index != state.host || waits_for_state) else {
         return Err(refused_set(Rule::Host, here!()));
     };
@@ -989,7 +997,7 @@ pub(crate) fn take_group(
     Ok(Some(HeldGroup {
         suite,
         epoch: group.epoch,
-        state_epoch: state.group.epoch,
+        state_epoch: state.group().epoch,
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,

@@ -83,7 +83,7 @@ impl Core<'_> {
     pub(super) fn can_lead_from_full_state(&self) -> Result<bool, Failure> {
         let (_, full, _) =
             decode_full_group_state(self.full_state_record()?, &self.config).map_err(|_| internal(here!()))?;
-        let from = full.group_state.group.epoch;
+        let from = full.group_state.group().epoch;
         Ok(from == self.managed_group()?.epoch || self.kept_range().has(u32::from(from)))
     }
 
@@ -171,7 +171,7 @@ impl Core<'_> {
             self.management.change.filter(|change| change.is_approved()).and_then(|_| self.approved_update().ok());
         approved.is_some_and(|approved| {
             approved.update.group == update.group
-                && approved.update.new_owner_key.owner_key == update.new_owner_key.owner_key
+                && approved.update.confirming_key.public_key == update.confirming_key.public_key
                 && approved.update.recovery_key_hash == update.recovery_key_hash
                 && next_epoch(update.group.epoch).ok() == Some(approved.proof.group.epoch)
         })

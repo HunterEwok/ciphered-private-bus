@@ -50,7 +50,7 @@ const LATER_MINOR_VERSION: u8 = 1;
 const ONE_BYTE_TAIL: &[u8] = &[0];
 
 /// `GroupState` in each registered suite (format 13.4).
-const GROUP_STATE_SIZES: [usize; 6] = [312, 16_455, 7402, 7482, 439, 312];
+const GROUP_STATE_SIZES: [usize; 6] = [448, 32_734, 14_628, 14_708, 702, 448];
 /// The longest `GroupStateLine` in each registered suite (format 13.4, "at most").
 const LONGEST_LINE_SIZES: [usize; 6] = [8295, 9542, 10_182, 10_838, 8294, 8295];
 /// The longest `InclusionProof` in each registered suite (format 13.4, "at most").

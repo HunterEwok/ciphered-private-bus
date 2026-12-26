@@ -14,18 +14,18 @@ use super::reader::Reader;
 use super::suite::CipherSuite;
 use super::writer::{Sink, put_fixed, put_u16};
 
-/// `Group` (format 5): the owner key of an epoch, the epoch and the hash of the recovery key.
+/// `Group` (format 5): the confirming key of an epoch, the epoch and the hash of the recovery key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Group<'a> {
-    /// `owner_key`, Nko bytes.
-    pub(crate) owner_key: &'a [u8],
+    /// `confirming_key`, Nko bytes (format 6.10).
+    pub(crate) confirming_key: &'a [u8],
     /// `epoch`.
     pub(crate) epoch: u16,
     /// `recovery_key_hash`, Nh bytes (format 6.5).
     pub(crate) recovery_key_hash: &'a [u8],
 }
 
-const GROUP_OWNER_KEY: Place = Place::new("Group", "owner_key", "5");
+const GROUP_CONFIRMING_KEY: Place = Place::new("Group", "confirming_key", "5");
 const GROUP_EPOCH: Place = Place::new("Group", "epoch", "5");
 const GROUP_NEXT: Place = Place::new("Group", "recovery_key_hash", "5");
 
@@ -33,7 +33,7 @@ impl<'a> Element<'a> for Group<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
         Ok(Self {
-            owner_key: reader.bytes(lengths.owner_key, GROUP_OWNER_KEY)?,
+            confirming_key: reader.bytes(lengths.owner_key, GROUP_CONFIRMING_KEY)?,
             epoch: reader.u16(GROUP_EPOCH)?,
             recovery_key_hash: reader.bytes(lengths.hash, GROUP_NEXT)?,
         })
@@ -41,33 +41,33 @@ impl<'a> Element<'a> for Group<'a> {
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
-        put_fixed(sink, self.owner_key, lengths.owner_key, GROUP_OWNER_KEY)?;
+        put_fixed(sink, self.confirming_key, lengths.owner_key, GROUP_CONFIRMING_KEY)?;
         put_u16(sink, self.epoch, GROUP_EPOCH)?;
         put_fixed(sink, self.recovery_key_hash, lengths.hash, GROUP_NEXT)
     }
 }
 
-/// `RecoveryKey` (format 6.5): an owner key with the suite that sets its length.
+/// `RecoveryKey` (format 6.5): a public key of the group owner with the suite that sets its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RecoveryKey<'a> {
     /// `cipher_suite`.
     pub(crate) cipher_suite: CipherSuite,
-    /// `owner_key`, Nko bytes of that suite.
-    pub(crate) owner_key: &'a [u8],
+    /// `public_key`, Nko bytes of that suite.
+    pub(crate) public_key: &'a [u8],
 }
 
-const RECOVERY_KEY: Place = Place::new("RecoveryKey", "owner_key", "6.5");
+const RECOVERY_KEY: Place = Place::new("RecoveryKey", "public_key", "6.5");
 
 impl<'a> Element<'a> for RecoveryKey<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let cipher_suite = read_suite(reader, suite)?;
-        Ok(Self { cipher_suite, owner_key: reader.bytes(cipher_suite.lengths().owner_key, RECOVERY_KEY)? })
+        Ok(Self { cipher_suite, public_key: reader.bytes(cipher_suite.lengths().owner_key, RECOVERY_KEY)? })
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         write_suite(sink, self.cipher_suite)?;
-        put_fixed(sink, self.owner_key, self.cipher_suite.lengths().owner_key, RECOVERY_KEY)
+        put_fixed(sink, self.public_key, self.cipher_suite.lengths().owner_key, RECOVERY_KEY)
     }
 }
 

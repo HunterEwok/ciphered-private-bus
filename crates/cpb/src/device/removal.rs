@@ -30,10 +30,10 @@ use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{
     Announcement, AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, List,
     MAX_ABSENCE_NEIGHBORS, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, ProvenKey, SessionAnnouncement, SliceWriter,
-    label, split_signature,
+    label,
 };
-use crate::crypto::{Signer, SuiteCrypto};
-use crate::signed::verify_signed;
+use crate::crypto::SuiteCrypto;
+use crate::signed::verify_group_state;
 use crate::status::Status;
 
 /// The section of the removal notice.
@@ -231,13 +231,13 @@ impl Core<'_> {
         let (suite, crypto) = self.group_crypto()?;
         // The epoch of its group state is one the host serves; that of its session, which may be a later
         // one, is one from which it holds every owner key update.
-        let state_epoch = message.group_state.group.epoch;
+        let state_epoch = message.group_state.group().epoch;
         let served = self.served_groups();
-        let group = served.group(state_epoch)?.filter(|group| *group == message.group_state.group);
+        let group = served.group(state_epoch)?.filter(|group| *group == message.group_state.group());
         let session_epoch = message.announcement.epoch;
-        let Some(group) = group.filter(|_| self.can_bring_from(session_epoch)) else {
+        if group.is_none() || !self.can_bring_from(session_epoch) {
             return Err(discard(Rule::Epoch, here!()));
-        };
+        }
         if (state_epoch, message.group_state.group_state_number) > (held.state_epoch, held.group_state_number) {
             return Err(discard(Rule::GroupStateNumber, here!()));
         }
@@ -256,9 +256,9 @@ impl Core<'_> {
         message.group_state.write(suite, &mut counter).map_err(|_| internal(here!()))?;
         let state_end = MESSAGE_HEADER_LENGTH.checked_add(counter.total()).ok_or_else(|| internal(here!()))?;
         let state_bytes = bytes.get(MESSAGE_HEADER_LENGTH..state_end).ok_or_else(|| internal(here!()))?;
-        let (to_be_signed, signature) = split_signature(state_bytes, suite.lengths().owner_signature)
-            .map_err(|_| discard(Rule::Malformed, here!()))?;
-        if verify_signed(crypto, Signer::Owner, group.owner_key, &group, to_be_signed, signature).is_err() {
+        // It is checked by its signatures alone, not against the owner key the host holds for the epoch
+        // (format 7.6).
+        if verify_group_state(crypto, &message.group_state, state_bytes).is_err() {
             return Err(discard(Rule::Signature, here!()));
         }
         if !group::proven_line_leads_to_root(crypto, &message.line, &message.group_state)

@@ -335,6 +335,10 @@ pub enum Rule {
     /// A group state names another host than the group state of the same epoch that the device holds (format 6.1,
     /// 7.4, 9.7).
     OtherHostInEpoch,
+    /// The owner key of a group state, or the one that the application gives with an approval, is not the
+    /// owner key that the device holds for the epoch; or, in the first approval of an epoch, it is a key that
+    /// the group owner already uses for something else (format 6.1, 7.4, 9.7, 11.3).
+    OwnerKey,
     /// A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no
     /// room for the session or the boot count of one more device, after which the core may begin a new session
     /// (format 7.5).
@@ -343,7 +347,7 @@ pub enum Rule {
 
 impl Rule {
     /// Every value, in the order of the header.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::None,
         Self::MajorVersion,
         Self::UnknownKind,
@@ -378,6 +382,7 @@ impl Rule {
         Self::AbsenceProof,
         Self::RecoveryKey,
         Self::OtherHostInEpoch,
+        Self::OwnerKey,
         Self::Capacity,
     ];
 
@@ -419,6 +424,7 @@ impl Rule {
             Self::AbsenceProof => 33,
             Self::RecoveryKey => 34,
             Self::OtherHostInEpoch => 35,
+            Self::OwnerKey => 36,
             Self::Capacity => 30,
         }
     }
@@ -467,6 +473,7 @@ impl Rule {
             Self::AbsenceProof => "CPB_CHECK_ABSENCE_PROOF",
             Self::RecoveryKey => "CPB_CHECK_RECOVERY_KEY",
             Self::OtherHostInEpoch => "CPB_CHECK_OTHER_HOST_IN_EPOCH",
+            Self::OwnerKey => "CPB_CHECK_OWNER_KEY",
             Self::Capacity => "CPB_CHECK_CAPACITY",
         }
     }

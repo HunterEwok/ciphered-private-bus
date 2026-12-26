@@ -85,8 +85,7 @@ fn store_lent(node: &mut Node<'_>, storage: &mut Storage) -> Vec<Lent> {
 
 /// Approves the draft of `node` and writes every record of it; what its events of a group state lend.
 fn approve_lent(node: &mut Node<'_>, storage: &mut Storage, keys: &OwnerKeys) -> Vec<Lent> {
-    node.core.approve_draft(START).unwrap();
-    assert_eq!(keys.answer(&mut node.core).len(), 1);
+    approve_signed(node, keys);
     store_lent(node, storage)
 }
 

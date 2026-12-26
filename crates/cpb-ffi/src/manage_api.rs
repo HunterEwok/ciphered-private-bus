@@ -131,8 +131,8 @@ pub unsafe extern "C" fn cpb_core_take_group_copy(
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         manage(core, Some(now), |core| {
-            let given = given_bytes(bytes, length)
-                .and_then(|part| Ok((part, given_bytes(recovery_key, recovery_key_length)?)));
+            let given =
+                given_bytes(bytes, length).and_then(|part| Ok((part, given_bytes(recovery_key, recovery_key_length)?)));
             let (part, next) = given.map_err(|status| refused(core, Some(now), status, here!()))?;
             core.take_group_copy(now, copy_length, offset, part, next)
         })

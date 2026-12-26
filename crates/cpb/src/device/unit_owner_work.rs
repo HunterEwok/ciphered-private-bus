@@ -236,7 +236,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
     let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
     let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
     host.core.draft_begin().unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     assert_eq!(storage.store_next(&mut host.core), Some((RecordKind::ApprovedChange, 0, false)));
     assert_eq!(Storage::fail_next(&mut host.core), Some(RecordKind::GroupCopy));
@@ -257,7 +257,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
     assert_eq!(host.core.state().group_state_number, LATER);
     // It fails once more with the next change approved, which stays.
     host.core.draft_begin().unwrap();
-    host.core.approve_draft(RETRY).unwrap();
+    host.core.approve_draft(RETRY, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     host.core.handle_timeout(RETRY).unwrap();
     assert_eq!(Storage::fail_next(&mut host.core), Some(RecordKind::ApprovedChange));
@@ -296,7 +296,7 @@ fn a_signature_that_is_cancelled_is_logged_at_the_time_of_the_call_and_each_requ
     host.update_owner_key(CALL_TIME, keys.next(0), keys.next(1)).unwrap();
     cancel(host, "update", CALL_TIME);
     host.draft_begin().unwrap();
-    host.approve_draft(RETRY).unwrap();
+    host.approve_draft(RETRY, &keys.owner_of(host)).unwrap();
     cancel(host, "draft", RETRY);
     assert_eq!(calls.len(), 2);
     // A copy that is refused is logged with its time too.
@@ -333,7 +333,7 @@ fn a_host_that_another_device_moves_on_drops_all_it_had_begun_and_has_none_of_it
     let mut approving = approving_storage.start(&mut approving_memory, config);
     approving_storage.store_all(&mut approving);
     approving.core.draft_begin().unwrap();
-    approving.core.approve_draft(START).unwrap();
+    approving.core.approve_draft(START, &keys.owner_of(&approving.core)).unwrap();
     keys.answer(&mut approving.core);
     let lent = poll_record(&mut approving.core).unwrap();
     assert_eq!((lent.kind, lent.operation), (RecordKind::ApprovedChange, StoreOperation::Write));
@@ -381,7 +381,7 @@ fn the_group_state_approved_ends_the_transfers_and_the_draft_and_waits_for_the_c
     host.take_events();
     host.events.clear();
     host.core.draft_begin().unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     // Up to the first group state certificate of it, whose record fails.
     while host.core.state().group_state_number != LATER {
@@ -403,7 +403,7 @@ fn the_group_state_approved_ends_the_transfers_and_the_draft_and_waits_for_the_c
         storage.confirm(&mut host.core, polled);
     };
     host.core.draft_begin().unwrap();
-    host.core.approve_draft(START).unwrap();
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     host.core.confirm_store(certificate.store_id, Status::StorageFailed.value(), 0).unwrap();
     storage.store_all(host);
@@ -425,7 +425,7 @@ fn a_device_with_its_last_boot_count_stops_as_it_takes_what_the_group_owner_appr
     create(&mut new, &keys);
     storage.store_all(&mut new);
     draft_first(&mut new.core);
-    new.core.approve_draft(START).unwrap();
+    new.core.approve_draft(START, &keys.owner_of(&new.core)).unwrap();
     keys.answer(&mut new.core);
     nodes[HOST].core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
     keys.answer(&mut nodes[HOST].core);
@@ -478,7 +478,7 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
         if !new {
             node.core.draft_begin().unwrap();
         }
-        node.core.approve_draft(START).unwrap();
+        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
         keys.answer(&mut node.core);
         node.take_events();
         node.core.boot_count = boot_count;
@@ -499,7 +499,7 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
     create(&mut node, &keys);
     storage.store_all(&mut node);
     draft_first(&mut node.core);
-    node.core.approve_draft(START).unwrap();
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     keys.answer(&mut node.core);
     fill_events(&mut node.core);
     while storage.store_next(&mut node.core).is_some() {}
@@ -598,7 +598,7 @@ fn the_group_closure_ends_what_was_approved_on_the_host_also_after_a_restart() {
     let config = managing_config();
     let approve_draft = |core: &mut Core<'_>| {
         core.draft_begin().unwrap();
-        core.approve_draft(START).unwrap();
+        core.approve_draft(START, &keys.owner_of(core)).unwrap();
     };
     let approve_update = |core: &mut Core<'_>| core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
     let approvals: [&dyn Fn(&mut Core<'_>); 2] = [&approve_draft, &approve_update];

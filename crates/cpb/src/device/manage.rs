@@ -33,13 +33,15 @@ use super::kept::Epochs;
 use super::log::LogRecord;
 use super::manage_records::{Leftover, Leftovers, ManagedRecord, MemberRecords};
 use super::names::{LogLevel, RecordKind, Rule};
-use super::session::{SIGNING_KEY_RECOVERY, SIGNING_KEY_OWNER, held_group, write_signature_content};
+use super::session::{
+    SIGNING_KEY_CONFIRMING, SIGNING_KEY_OWNER, SIGNING_KEY_RECOVERY, held_group, write_signature_content,
+};
 use super::store::{StoreContent, StoreQueue};
 use super::take_copy::IncomingCopy;
 use super::{Core, Phase};
 use crate::codec::{
-    CipherSuite, Element, FIRST_EPOCH, Group, GroupClosure, MESSAGE_HEADER_LENGTH, MessageKind, RecoveryKey,
-    RecoveryKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, SliceWriter, split_signature,
+    CipherSuite, Element, FIRST_EPOCH, Group, GroupClosure, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION,
+    OwnerKeyUpdate, RecoveryKey, RecoveryKeyProof, SliceWriter, owner_key_confirmation_in, split_signature,
 };
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
 use crate::limits::next_epoch;
@@ -56,8 +58,13 @@ const SECTION_OWNER_KEY_UPDATE: &core::ffi::CStr = c"format 11.4";
 /// The section of the group closure made on this device.
 const SECTION_CLOSURE: &core::ffi::CStr = c"format 6.6";
 
+/// The section of the approval of a group state.
+const SECTION_APPROVAL: &core::ffi::CStr = c"format 11.3";
+
 /// The purpose of the signature of a group state, as the interface gives it.
 const PURPOSE_GROUP_STATE: &core::ffi::CStr = c"approve a group state";
+/// The purpose of the signature of an owner key confirmation.
+const PURPOSE_OWNER_KEY_CONFIRMATION: &core::ffi::CStr = c"confirm the owner key of the epoch";
 /// The purpose of the signature of an owner key update.
 const PURPOSE_OWNER_KEY_UPDATE: &core::ffi::CStr = c"move the group to the recovery key";
 /// The purpose of the signature of a recovery key proof.
@@ -65,8 +72,12 @@ const PURPOSE_RECOVERY_KEY_PROOF: &core::ffi::CStr = c"prove that the recovery k
 /// The purpose of the signature of a group closure.
 const PURPOSE_GROUP_CLOSURE: &core::ffi::CStr = c"close the group";
 
-/// The most owner signatures one change needs: those of an owner key update and of its proof.
+/// The most owner signatures one change needs: those of an owner key update and of its proof, or those of
+/// an owner key confirmation and of the first group state of its epoch.
 const CHANGE_SIGNATURES: usize = 2;
+/// The place of the signature of the owner key confirmation among those of a group state: it comes first,
+/// since the group state signs it (format 6.1, 11.3).
+const CONFIRMATION_PLACE: usize = 0;
 
 /// What a change changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,8 +135,8 @@ pub(super) struct Change {
     pub(super) step: Step,
     /// The signatures it needs, in the order of the messages in its area.
     signatures: [OwnerSignature; CHANGE_SIGNATURES],
-    /// Bytes of the record of what was approved, of the full group state of a group copy, or of the next
-    /// owner key proof of a group created.
+    /// Bytes of the record of what was approved, of the full group state of a group copy, or of the recovery
+    /// key proof of a group created.
     pub(super) length: usize,
 }
 
@@ -139,6 +150,16 @@ impl Change {
     pub(super) fn signing(subject: Subject, length: usize, count: usize) -> Self {
         let mut change = Self::at(subject, Step::Signing, length);
         change.signatures.iter_mut().take(count).for_each(|signature| *signature = OwnerSignature::Needed);
+        change
+    }
+
+    /// The approval of a group state that waits for its signature, and before it for that of its owner
+    /// key confirmation if `confirms`: in the first approval of an epoch (format 11.3).
+    pub(super) fn signing_state(length: usize, confirms: bool) -> Self {
+        let mut change = Self::signing(Subject::GroupState, length, CHANGE_SIGNATURES);
+        if let Some(confirmation) = change.signatures.get_mut(CONFIRMATION_PLACE).filter(|_| !confirms) {
+            *confirmation = OwnerSignature::Done;
+        }
         change
     }
 
@@ -299,9 +320,10 @@ pub(super) fn longest_owner_signature_content(suite: CipherSuite, members: u16) 
     super::session::signature_content_length(suite, longest)
 }
 
-/// Bytes of the area of the public recovery key that signs a proof; 0 for a device that never hosts.
+/// Bytes of the area of the public key of the group owner given with a call: the recovery key that signs a
+/// proof, or the owner key of an approval; 0 for a device that never hosts.
 #[must_use]
-pub(super) fn recovery_key_length(suite: CipherSuite, members: u16) -> usize {
+pub(super) fn given_key_length(suite: CipherSuite, members: u16) -> usize {
     if members == 0 { 0 } else { suite.lengths().owner_key }
 }
 
@@ -392,19 +414,24 @@ impl Core<'_> {
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a suite other than that of the device key or a key that is not
     /// Nko bytes; `CPB_STATUS_CAPACITY` on a device whose configuration hosts no group.
-    pub fn create_group(&mut self, cipher_suite: u32, owner_key: &[u8], recovery_key: &[u8]) -> Result<(), Status> {
-        let result = self.begin_creation(cipher_suite, owner_key, recovery_key);
+    pub fn create_group(
+        &mut self,
+        cipher_suite: u32,
+        confirming_key: &[u8],
+        recovery_key: &[u8],
+    ) -> Result<(), Status> {
+        let result = self.begin_creation(cipher_suite, confirming_key, recovery_key);
         self.finish_management(result)
     }
 
-    fn begin_creation(&mut self, cipher_suite: u32, owner_key: &[u8], recovery_key: &[u8]) -> Result<(), Failure> {
+    fn begin_creation(&mut self, cipher_suite: u32, confirming_key: &[u8], recovery_key: &[u8]) -> Result<(), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_CREATION, location);
         self.check_going(SECTION_CREATION)?;
         self.check_outside_group(SECTION_CREATION)?;
         let key = self.device_key.ok_or_else(|| refuse(Status::WrongState, here!()))?;
         let suite = self.configured_suite(cipher_suite)?;
         let lengths = suite.lengths();
-        if suite != key.suite || owner_key.len() != lengths.owner_key || recovery_key.len() != lengths.owner_key {
+        if suite != key.suite || confirming_key.len() != lengths.owner_key || recovery_key.len() != lengths.owner_key {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         if hosted_members(self.config.limits()) == 0 {
@@ -413,7 +440,7 @@ impl Core<'_> {
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
         let hash = recovery_key_hash(crypto, recovery_key)?;
         let recovery_key_hash = hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?;
-        let group = Group { owner_key, epoch: FIRST_EPOCH, recovery_key_hash };
+        let group = Group { confirming_key, epoch: FIRST_EPOCH, recovery_key_hash };
         self.management.incoming = None;
         let areas = &mut self.areas;
         let proof = RecoveryKeyProof {
@@ -424,13 +451,9 @@ impl Core<'_> {
             owner_signature: areas.owner_scratch.get(..lengths.owner_signature).ok_or_else(|| internal(here!()))?,
         };
         let write = |sink: &mut dyn crate::codec::Sink| proof.write(suite, sink);
-        let length = encode_recovery_key_proof(suite, true, &write, areas.recovery_key_proof)
-            .map_err(|_| internal(here!()))?;
-        areas
-            .recovery_key
-            .get_mut(..recovery_key.len())
-            .ok_or_else(|| internal(here!()))?
-            .copy_from_slice(recovery_key);
+        let length =
+            encode_recovery_key_proof(suite, true, &write, areas.recovery_key_proof).map_err(|_| internal(here!()))?;
+        areas.given_key.get_mut(..recovery_key.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(recovery_key);
         self.management.change = Some(Change::signing(Subject::Creation, length, 1));
         self.step(SECTION_CREATION, here!());
         Ok(())
@@ -447,33 +470,68 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// The group owner approves the draft (`cpb_core_approve_draft`; format 11.3).
+    /// The group owner approves the draft with the owner key `owner_key` of the epoch
+    /// (`cpb_core_approve_draft`; format 11.3). The first approval of an epoch asks for two signatures in
+    /// turn: that of the owner key confirmation, with the confirming key of the Group, then that of the
+    /// group state, with `owner_key`. A later one asks for that of the group state alone.
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` without a draft that has a line of this device, a session lifetime and
+    /// `CPB_STATUS_INVALID_ARGUMENT` for a key that is not Nko bytes, and with `CPB_CHECK_OWNER_KEY` for
+    /// one that is not the owner key of the group state of the epoch which the device hosts, or that in
+    /// the first approval of an epoch is the confirming key of the Group, the recovery key it names, or the
+    /// owner key of the group state from which the draft is made; `CPB_STATUS_WRONG_STATE` without a draft that has a line of this device, a session lifetime and
     /// the display name of the group, while something approved is not taken yet, and on a host that lacks
     /// the recovery key proof of its Group, without which there is no group copy, or whose group is
     /// closed; `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
     /// [`Self::draft_begin`]; `CPB_STATUS_NEEDS_ENTROPY` without a random seed for the salts of new names;
     /// `CPB_STATUS_NUMBER_EXHAUSTED` once the epoch has no group state number left.
-    pub fn approve_draft(&mut self, now: u64) -> Result<(), Status> {
+    pub fn approve_draft(&mut self, now: u64, owner_key: &[u8]) -> Result<(), Status> {
         self.take_time(now);
-        let result = self.begin_approval();
+        let result = self.begin_approval(owner_key);
         self.finish_management(result)
     }
 
-    fn begin_approval(&mut self) -> Result<(), Failure> {
+    fn begin_approval(&mut self, owner_key: &[u8]) -> Result<(), Failure> {
         self.check_draft_complete()?;
         if self.management.proof.is_none() || self.lends_approved() {
             return Err(Failure::new(Status::WrongState, SECTION_MANAGEMENT, here!()));
         }
+        self.check_approving_key(owner_key)?;
         match self.ready_random() {
             Err(failure) if failure.status != Status::SeedNotStored => return Err(failure),
             _ => {}
         }
+        let given = self.areas.given_key.get_mut(..owner_key.len()).ok_or_else(|| internal(here!()))?;
+        given.copy_from_slice(owner_key);
         self.management.change = Some(Change::at(Subject::GroupState, Step::Salting, 0));
         self.step(SECTION_MANAGEMENT, here!());
+        Ok(())
+    }
+
+    /// Checks the owner key given with an approval (format 11.3). If the device hosts a group state of the
+    /// epoch of its Group, the key is the owner key of that group state. Otherwise the approval is the first
+    /// of the epoch and the key is a new one: not the confirming key of the Group, not the recovery key that
+    /// the Group names, not the owner key of the group state from which the draft is made.
+    fn check_approving_key(&self, owner_key: &[u8]) -> Result<(), Failure> {
+        let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_APPROVAL, location);
+        let suite = self.managed_suite().ok_or_else(|| internal(here!()))?;
+        if owner_key.len() != suite.lengths().owner_key {
+            return Err(invalid(here!()));
+        }
+        let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
+        let group = self.managed_group()?;
+        let is_excluded = match self.state_drafted_from()? {
+            Some(state) if state.group().epoch == group.epoch => state.owner_key() != owner_key,
+            earlier => {
+                owner_key == group.confirming_key
+                    || super::epoch::is_recovery_key(crypto, &group, owner_key)?
+                    || earlier.is_some_and(|state| state.owner_key() == owner_key)
+            }
+        };
+        if is_excluded {
+            return Err(invalid(here!()).with_rule(Rule::OwnerKey));
+        }
         Ok(())
     }
 
@@ -523,7 +581,7 @@ impl Core<'_> {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
             group,
-            new_owner_key: RecoveryKey { cipher_suite: suite, owner_key: next },
+            confirming_key: RecoveryKey { cipher_suite: suite, public_key: next },
             recovery_key_hash,
             tail: &[],
             owner_signature,
@@ -531,7 +589,7 @@ impl Core<'_> {
         let proof = RecoveryKeyProof {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
-            group: Group { owner_key: next, epoch: reached, recovery_key_hash },
+            group: Group { confirming_key: next, epoch: reached, recovery_key_hash },
             tail: &[],
             owner_signature,
         };
@@ -541,7 +599,7 @@ impl Core<'_> {
         };
         let length = encode_group_record(RecordKind::ApprovedChange, suite, &write, areas.approved)
             .map_err(|_| internal(here!()))?;
-        areas.recovery_key.get_mut(..new_next.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(new_next);
+        areas.given_key.get_mut(..new_next.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(new_next);
         self.management.change = Some(Change::signing(Subject::OwnerKeyUpdate, length, CHANGE_SIGNATURES));
         self.step(SECTION_OWNER_KEY_UPDATE, here!());
         Ok(())
@@ -573,7 +631,7 @@ impl Core<'_> {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
             group,
-            closing_key: RecoveryKey { cipher_suite: suite, owner_key: next },
+            closing_key: RecoveryKey { cipher_suite: suite, public_key: next },
             tail: &[],
             owner_signature: owner_signature.ok_or_else(|| internal(here!()))?,
         };
@@ -661,7 +719,7 @@ impl Core<'_> {
                     message,
                     end: length,
                     group: closure.group,
-                    key: closure.closing_key.owner_key,
+                    key: closure.closing_key.public_key,
                     kind: MessageKind::GroupClosure,
                     purpose: PURPOSE_GROUP_CLOSURE,
                 });
@@ -675,11 +733,24 @@ impl Core<'_> {
             return self.unsigned_proof(kept.message, change.length, kept.proof.group);
         }
         match self.approved_change()? {
+            // The owner key confirmation is the first field of the group state (format 6.1).
+            ApprovedChange::GroupState { full, state, .. } if place == CONFIRMATION_PLACE => {
+                let confirmation = owner_key_confirmation_in(state).ok_or_else(|| internal(here!()))?;
+                let start = with_header(MESSAGE_HEADER_LENGTH).saturating_add(MESSAGE_HEADER_LENGTH);
+                Ok(Unsigned {
+                    message: confirmation,
+                    end: start.saturating_add(confirmation.len()),
+                    group: full.group_state.group(),
+                    key: full.group_state.group().confirming_key,
+                    kind: MessageKind::OwnerKeyConfirmation,
+                    purpose: PURPOSE_OWNER_KEY_CONFIRMATION,
+                })
+            }
             ApprovedChange::GroupState { full, state, .. } => Ok(Unsigned {
                 message: state,
                 end: with_header(MESSAGE_HEADER_LENGTH).saturating_add(state.len()),
-                group: full.group_state.group,
-                key: full.group_state.group.owner_key,
+                group: full.group_state.group(),
+                key: full.group_state.owner_key(),
                 kind: MessageKind::GroupState,
                 purpose: PURPOSE_GROUP_STATE,
             }),
@@ -687,7 +758,7 @@ impl Core<'_> {
                 message: update.message,
                 end: with_header(update.message.len()),
                 group: update.update.group,
-                key: update.update.new_owner_key.owner_key,
+                key: update.update.confirming_key.public_key,
                 kind: MessageKind::OwnerKeyUpdate,
                 purpose: PURPOSE_OWNER_KEY_UPDATE,
             }),
@@ -700,7 +771,7 @@ impl Core<'_> {
     /// The recovery key proof `message` of `group`, which ends at `end` in its area, as a message that waits
     /// for its signature.
     fn unsigned_proof<'a>(&'a self, message: &'a [u8], end: usize, group: Group<'a>) -> Result<Unsigned<'a>, Failure> {
-        let key = self.areas.recovery_key.get(..group.owner_key.len()).ok_or_else(|| internal(here!()))?;
+        let key = self.areas.given_key.get(..group.confirming_key.len()).ok_or_else(|| internal(here!()))?;
         Ok(Unsigned {
             message,
             end,
@@ -777,8 +848,11 @@ impl Core<'_> {
     /// `cpb_signing_key`, its public key and its cipher suite.
     pub(super) fn owner_request_key(&self, request_id: u32) -> Option<(u32, &[u8], CipherSuite)> {
         let unsigned = self.unsigned_message(self.requested_signature(request_id)?).ok()?;
-        let signing_key =
-            if unsigned.kind == MessageKind::GroupState { SIGNING_KEY_OWNER } else { SIGNING_KEY_RECOVERY };
+        let signing_key = match unsigned.kind {
+            MessageKind::GroupState => SIGNING_KEY_OWNER,
+            MessageKind::OwnerKeyConfirmation => SIGNING_KEY_CONFIRMING,
+            _ => SIGNING_KEY_RECOVERY,
+        };
         Some((signing_key, unsigned.key, self.managed_or_created_suite().ok()?))
     }
 
@@ -913,7 +987,7 @@ impl Core<'_> {
     /// further; a record of what was approved is lent to its end.
     pub(super) fn drop_change(&mut self) {
         self.management.change = None;
-        self.areas.recovery_key.zeroize();
+        self.areas.given_key.zeroize();
         StoreQueue::unqueue(self.store_table, StoreContent::is_managed);
         self.store.abandon(self.store_table, |content| *content == StoreContent::Managed(ManagedRecord::GroupCopy));
     }

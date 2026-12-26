@@ -47,12 +47,12 @@ import random_findings
 import run_fuzzers
 import run_suite_fuzzers
 import run_tests
+from process_groups import BYTES_OF_A_GIB, Processes, StoppedError, say
 from random_findings import Case, Findings
 
 NOTHING_FOUND, FOUND, NOT_STARTED = 0, 1, 2
 REPORT_SECONDS = 180
 MEMORY_GIB = 32
-BYTES_OF_A_GIB = 1024**3
 # How often the memory of the rounds is measured.
 MEMORY_SECONDS = 2
 SECONDS_OF_A_MINUTE = 60
@@ -66,100 +66,6 @@ RESULTS_VARIABLE = "CPB_RESULTS_LOG"
 LIBRARY_VARIABLE = "CPB_LIBRARY_DIR"
 # The seed of libFuzzer has 32 bits, and 0 asks for one of its own.
 LARGEST_TARGET_SEED = 0xFFFF_FFFF
-LONGEST_LINE = 240
-# Places in /proc/PID/stat after the name of the program: the process group and the pages in memory.
-GROUP_FIELD, PAGES_FIELD = 2, 21
-
-
-class StoppedError(Exception):
-    """The run was stopped before or while a process of it ran."""
-
-
-def say(text: str) -> None:
-    line = f"{time.strftime('%H:%M:%S')} {' '.join(text.split())}"
-    print(line[:LONGEST_LINE], flush=True)
-
-
-@dataclass
-class Processes:
-    """The processes of the rounds. Each has a process group of its own, which Ctrl-C does not reach, so that
-    a round that is ended by hand is no finding."""
-
-    lock: threading.Lock = field(default_factory=threading.Lock)
-    running: dict[int, subprocess.Popen[bytes]] = field(default_factory=dict)
-    above_the_limit: set[int] = field(default_factory=set)
-    is_stopped: bool = False
-
-    def run(self, command: Sequence[str], folder: Path, variables: Mapping[str, str], output: Path) -> tuple[int, bool]:
-        """Runs a command with its output in a file; gives its exit status, and whether it was ended because the
-        run held too much memory."""
-        with output.open("wb") as file:
-            with self.lock:
-                if self.is_stopped:
-                    raise StoppedError
-                process = subprocess.Popen(
-                    command,
-                    cwd=folder,
-                    env={**os.environ, **variables},
-                    stdin=subprocess.DEVNULL,
-                    stdout=file,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-                self.running[process.pid] = process
-            # The process is waited for but kept as an ended one until its group is ended too: only then can
-            # its number be given to another.
-            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
-            with self.lock:
-                end_group(process.pid)
-                status = process.wait()
-                del self.running[process.pid]
-                too_large = process.pid in self.above_the_limit
-                self.above_the_limit.discard(process.pid)
-                if self.is_stopped and status == -signal.SIGKILL:
-                    raise StoppedError
-        return status, too_large
-
-    def stop(self) -> None:
-        """Ends every process, and starts no other."""
-        with self.lock:
-            self.is_stopped = True
-            for group in self.running:
-                end_group(group)
-
-    def keep_below(self, limit: int) -> None:
-        """Ends the largest process group if all of them together hold more memory than the limit, in bytes."""
-        with self.lock:
-            held = memory_of_groups(self.running)
-            if sum(held.values()) <= limit:
-                return
-            largest = max(held, key=lambda group: held[group])
-            self.above_the_limit.add(largest)
-            end_group(largest)
-        say(f"MEMORY: the rounds held {sum(held.values()) / BYTES_OF_A_GIB:.1f} GiB; the largest was ended")
-
-
-def end_group(group: int) -> None:
-    try:
-        os.killpg(group, signal.SIGKILL)
-    except ProcessLookupError:
-        return
-
-
-def memory_of_groups(groups: Mapping[int, object]) -> dict[int, int]:
-    """The bytes in memory that the processes of each group hold."""
-    held = dict.fromkeys(groups, 0)
-    page = os.sysconf("SC_PAGE_SIZE")
-    for process in filter(lambda entry: entry.name.isdigit(), Path("/proc").iterdir()):
-        try:
-            stat = (process / "stat").read_text(errors="replace")
-        except OSError:
-            continue
-        fields = stat.rpartition(")")[2].split()
-        group = int(fields[GROUP_FIELD])
-        if group in held:
-            held[group] += int(fields[PAGES_FIELD]) * page
-    return held
 
 
 @dataclass

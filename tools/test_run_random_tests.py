@@ -168,7 +168,7 @@ class RunTest(unittest.TestCase):
         fuzzer = self.fuzzer("fuzz_large", SLEEPS)
         run = self.run_of(fuzzer)
         printed = self.go(run, lambda: bool(run.findings.kinds), memory=0)
-        self.assertIn("MEMORY: the rounds held ", printed)
+        self.assertIn("MEMORY: the runs held ", printed)
         self.assertIn("held the most memory", self.lines("findings/kinds.txt")[0])
 
     def test_a_line_says_how_far_the_run_is(self) -> None:

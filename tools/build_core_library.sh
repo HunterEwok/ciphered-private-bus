@@ -12,6 +12,13 @@
 # exit status. With CPB_CONFORMANCE_SUITE=application-protocols it builds the package
 # cpb-application-protocols-ffi in place of cpb-ffi: one library of both headers of include/.
 #
+# With CPB_LIBRARY_BUILD=sanitized it builds the library for tools/run_memory_checks.py: every access to memory is
+# checked by AddressSanitizer, C code also for undefined behaviour, which ends the program at once, and Rust
+# code keeps its debug assertions and checks of overflow. That takes clang and the nightly toolchain that
+# CPB_SANITIZER_TOOLCHAIN names, "nightly" without it. A program that loads such a library has to be built with
+# AddressSanitizer too. RUSTFLAGS reach both builds: --cfg cpb_mldsa_backend="mldsa_native" chooses the other
+# implementation of ML-DSA.
+#
 #   sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER [PART_LEFT_OUT]
 #   CPB_CONFORMANCE_SUITE=application-protocols sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER
 #
@@ -50,6 +57,27 @@ case ${CPB_CONFORMANCE_SUITE:-core} in
         declarations=cpb-application-protocols-sys
         ;;
     *) echo "CPB_CONFORMANCE_SUITE is core or application-protocols" >&2; exit 2 ;;
+esac
+target=
+undefined_symbols=
+case ${CPB_LIBRARY_BUILD:-released} in
+    released) ;;
+    sanitized)
+        RUSTUP_TOOLCHAIN=${CPB_SANITIZER_TOOLCHAIN:-nightly}
+        export RUSTUP_TOOLCHAIN
+        # With a target named, the build scripts are built without the sanitizer.
+        target=$(rustc --print host-tuple)
+        export CARGO_BUILD_TARGET="$target"
+        export RUSTFLAGS="-Zsanitizer=address -Cforce-frame-pointers=yes ${RUSTFLAGS:-}"
+        export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+        export CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true
+        export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
+        export CC=clang
+        export CFLAGS="-fsanitize=address,undefined -fsanitize-trap=undefined -fno-omit-frame-pointer -g"
+        # The functions of the sanitizer are in the program that loads the library.
+        undefined_symbols=-Wl,-z,undefs
+        ;;
+    *) echo "CPB_LIBRARY_BUILD is released or sanitized" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -92,7 +120,7 @@ if [ "$status" -ne 0 ]; then
     echo "the build of $package at $commit failed with exit status $status; its output is not shown" >&2
     exit 1
 fi
-static_library=$work/target/release/lib$(printf '%s' "$package" | tr - _).a
+static_library=$work/target/${target:+$target/}release/lib$(printf '%s' "$package" | tr - _).a
 if [ ! -f "$static_library" ]; then
     echo "the build of $package left no static library" >&2
     exit 1
@@ -101,11 +129,12 @@ native=$(sed -n 's/^.*native-static-libs: //p' "$build_log" | tail -n 1)
 compiler=$(cd "$checkout" && rustc --version)
 
 cp "$static_library" "$output/libcpb.a"
-NATIVE_LIBRARIES=$native sh "$root/tools/wrap_library.sh" "$output/libcpb.a" "$output" "$declarations"
+NATIVE_LIBRARIES="$native $undefined_symbols" sh "$root/tools/wrap_library.sh" "$output/libcpb.a" "$output" "$declarations"
 {
     echo "commit: $commit"
     echo "package: $package"
     echo "features: $built_with"
+    echo "build: ${CPB_LIBRARY_BUILD:-released}${RUSTFLAGS:+, flags of the compiler: $RUSTFLAGS}"
     echo "compiler: $compiler"
     echo "system libraries: $native"
     (cd "$output" && sha256sum libcpb.a libcpb.so)

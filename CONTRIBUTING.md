@@ -111,6 +111,8 @@ The rest of this file records the conventions the maintainer follows.
   with new inputs; `tools/run_suite_fuzzers.py` says how to run them here. `tools/run_random_tests.py` runs both
   until it is stopped, on all processors. An input at which a fuzzer failed becomes a test in the change that
   corrects the fault.
+- **Checks of memory.** `tools/run_memory_checks.py` runs every test of the conformance suite with AddressSanitizer or
+  Valgrind and says of each report whether it names the library or the tests.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests. A pull request has to pass
   the checks `ci-ok` and `hygiene`, and code scanning. `ci-ok` is the last job of `.github/workflows/ci.yml`, which
   calls the other workflows; it is green when every one of them passed. A new workflow for pull requests is called

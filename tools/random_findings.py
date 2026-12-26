@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""What tools/run_random_tests.py keeps of its findings: which of them are of one kind, and the folder that
-holds the first cases of each kind."""
+"""What tools/run_random_tests.py and tools/run_memory_checks.py keep of their findings: which of them are of
+one kind, and the folder that holds the first cases of each kind."""
 
 from __future__ import annotations
 
@@ -48,12 +48,14 @@ class Case:
     output: str
     variables: dict[str, str] = field(default_factory=dict)
     input: Path | None = None
+    # A report of a memory checker is of the same kind in whatever test it appears.
+    in_any_test: bool = False
 
     def kind(self) -> tuple[str, str, str]:
         observed = str(self.check["observed"])
         calls = sorted({without_numbers(call) for call in CALL.findall(observed)})
         said = "; ".join(calls) if calls else without_numbers(observed)
-        return self.test, str(self.check.get("section", "")), said[:KIND_CHARACTERS]
+        return "" if self.in_any_test else self.test, str(self.check.get("section", "")), said[:KIND_CHARACTERS]
 
 
 @dataclass

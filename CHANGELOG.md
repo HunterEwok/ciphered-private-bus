@@ -255,6 +255,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A host answered a key that its group state does not name once in each of its own sessions, whatever
+  session that device was in. A removed device that missed the answer, or that began a new session
+  while the host answered the one before, was told no more and did not learn of its removal before
+  the host started again. The host now answers each session of such a key once, in both steps of the
+  removal notice, and keeps the session reference beside the key reference for that.
 - A host given back the evidence about a device that its group state no longer names deleted the
   record of the evidence and wrote none of the key reference: it kept the key as copied until its
   next start and no longer after it. It now writes the record of the key reference first, as a group

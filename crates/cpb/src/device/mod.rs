@@ -1005,7 +1005,7 @@ pub struct Core<'m> {
     pending_epoch: Option<epoch::PendingEpoch>,
     /// The message of the removal notice waiting to be sent (format 7.6).
     clear_reply: Option<removal::ClearReply>,
-    /// Host: the keys it answered in the removal notice in its session (format 7.6).
+    /// Host: the sessions of keys it answered in the removal notice in its session (format 7.6).
     answered: [removal::AnsweredKey; removal::ANSWERED_KEYS],
     /// The length of the group state certificate in the area of the next certificate.
     next_certificate_length: Option<usize>,
@@ -2084,7 +2084,7 @@ impl<'m> Core<'m> {
         self.group = group;
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
-        // The keys answered and the message waiting belong to the session that ended.
+        // The sessions answered and the message waiting belong to the session that ended.
         self.clear_reply = None;
         self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.phase = Phase::Started;

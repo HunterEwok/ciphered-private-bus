@@ -604,6 +604,42 @@ fn announcements_of_strangers_never_keep_the_host_from_answering_others() {
     assert_eq!(answer(host, &strangers[1]), Ok(true));
 }
 
+/// `bytes`, a lone session announcement, with every byte of its session public key set to `fill`: an
+/// announcement of another session of the same device to one with no key to check it with.
+fn of_session(bytes: &[u8], fill: u8) -> Vec<u8> {
+    let announcement = session_in(bytes);
+    let session_key = vec![fill; announcement.session_key.len()];
+    let mut out = Bytes::default();
+    SessionAnnouncement { session_key: &session_key, ..announcement }.write(first_suite(), &mut out).unwrap();
+    out.0
+}
+
+#[test]
+fn sessions_of_one_stranger_take_the_entries_of_the_host_as_strangers_do() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    let passed = announcements(&mut nodes);
+    let stranger = vec![FIRST_STRANGER; first_suite().lengths().hash];
+    let sample = alone_naming(&from_node(&passed, FIRST), &stranger);
+    let sessions: Vec<Vec<u8>> = (0..=removal::ANSWERED_KEYS)
+        .map(|index| of_session(&sample, FIRST_STRANGER.checked_add(u8::try_from(index).unwrap()).unwrap()))
+        .collect();
+    let address = TransportAddress::new(b"stranger").unwrap();
+    let host = &mut nodes[HOST].core;
+    let answer = |host: &mut Core<'_>, announcement: &[u8]| {
+        give(host, &address, announcement).map(|()| poll_message(host).is_some())
+    };
+    // One more session of the key than the host keeps entries: each is answered once.
+    for announcement in &sessions {
+        assert_eq!(answer(host, announcement), Ok(true));
+    }
+    assert_eq!(answer(host, sessions.last().unwrap()), Err(Status::Discarded));
+    assert_eq!(host.last_error().unwrap().rule, Rule::Once);
+    // The session answered first gave its entry up, and the one after it does next.
+    assert_eq!(answer(host, &sessions[0]), Ok(true));
+    assert_eq!(answer(host, &sessions[1]), Ok(true));
+}
+
 #[test]
 fn the_host_answers_the_announcement_of_a_key_of_no_line_with_a_key_not_in_group() {
     let mut memories = memories(&host_config(), DEVICES + 1);

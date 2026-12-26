@@ -226,7 +226,7 @@ reason = "The attacker takes the keys of a device; the interface offers no funct
 # --------------------------------------------------------------- rules of models/keys/keys.spthy
 
 [[keys_rule]]
-rule = "Owner"
+rule = "NextOwner"
 elements = ["cpb_core_create_group", "cpb_make_owner_key_pair"]
 
 [[keys_rule]]
@@ -415,8 +415,24 @@ rule = "CloseWindow"
 elements = ["cpb_core_poll_deadline", "cpb_core_handle_timeout", "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED"]
 
 [[keys_rule_outside]]
-rule = "RevealOwner"
-reason = "The attacker learns the owner key; the interface offers no function that exports a private key."
+rule = "RevealNextOwner"
+reason = "The attacker learns a next owner key, or the key that began the first epoch; the interface offers no function that exports a private key."
+
+[[keys_rule_outside]]
+rule = "RevealOwnerKey"
+reason = "The attacker learns the owner key of an epoch; the interface offers no function that exports a private key."
+
+[[keys_rule_outside]]
+rule = "ConfirmOwnerKey"
+reason = "The group owner makes the owner key of the epoch on the host and confirms it: the interface has no function for it."
+
+[[keys_rule_outside]]
+rule = "MakeOwnerKey"
+reason = "A rule of one variant of the model only, in which the group owner confirms one owner key in two epochs: the interface has no function for it."
+
+[[keys_rule_outside]]
+rule = "TakeOwnerKey"
+reason = "A device takes the owner key of the epoch with its confirmation: the interface has no message that brings it."
 
 [[keys_rule_outside]]
 rule = "Capture"

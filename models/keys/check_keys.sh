@@ -90,7 +90,7 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
     if grep -q 'Derivation checks timed out' $T/derivations.out; then echo "FAIL derivations: no answer: time limit, after $sec s"
     elif [ "$rc" -ne 0 ]; then echo "FAIL derivations: the prover ended with exit code $rc, after $sec s"
     elif [ -z "$r" ]; then echo "FAIL derivations: no rules named, after $sec s"
-    elif [ "$r" = "BootstrapAnswerHost BootstrapAnswerHostShort BootstrapAnswerNew BootstrapAnswerNewShort LearnState PassEpoch TakeRemoved " ]; then echo "PASS derivations: the rules that match a key by its form are the seven stated in the model, $sec s"
+    elif [ "$r" = "BootstrapAnswerHost BootstrapAnswerHostShort BootstrapAnswerNew BootstrapAnswerNewShort LearnState PassEpoch TakeOwnerKey TakeRemoved " ]; then echo "PASS derivations: the rules that match a key by its form are the eight stated in the model, $sec s"
     else echo "FAIL derivations: the rules named are: $r"; fi
     return
   fi

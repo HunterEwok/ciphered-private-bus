@@ -34,13 +34,13 @@ proved = [
 
 [keys]
 checks = "sh check_keys.sh"
-code_sha256 = "ac8b07daae64d0f2694c98e80756b9ee942f097dc79b16abf576f60d047b93d5"
+code_sha256 = "2a1b7b8511de364bbfa6640873ce761cc30c648c97aafe2e629d71897887e95d"
 tools = [
   "Tamarin prover 1.12.0",
   "Maude, program with the SHA-256 9dd4044e693944aae97ad72086bc70275fa34bf635f9b377a5b2100bf3ed8655",
 ]
 proved = [
-  "120 lemmas, 90 breakages, 10 variants that keep a lemma",
+  "132 lemmas, 96 breakages, 11 variants that keep a lemma",
 ]
 
 [keys-proverif]

@@ -80,6 +80,7 @@ pub(super) struct Answering {
 impl Core<'_> {
     /// Makes the next answer owed, if none is being made and the own session is announced.
     pub(super) fn advance_answers(&mut self) -> Result<(), Failure> {
+        self.take_back_answer_to_revoked();
         if self.answering.is_some() || !matches!(self.phase, Phase::Started) {
             return Ok(());
         }
@@ -87,11 +88,12 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(slot) = self.peer_table.iter().position(|entry| {
-            // No pipe is made with a device whose key is copied (format 7.3), nor with one that no
-            // permission of the group state held links to this one any longer (format 7.2).
+            // No pipe is made with a device whose key is copied (format 7.3) or revoked by the group
+            // state certificate held (format 6.7), nor with one that no permission of the group state
+            // held links to this one any longer (format 7.2).
             entry.peer.as_ref().is_some_and(|peer| {
                 peer.pipe.answer == Answer::Owed
-                    && !peer.marks.key_copied
+                    && !peer.marks.keep_away()
                     && !self.answer_waits_for_request(peer)
                     && (peer.place_unknown || peer.link.lets_packets_pass() || peer.is_bootstrapped())
             })
@@ -123,6 +125,30 @@ impl Core<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Takes back the answer being made to a device whose key the group state certificate held revokes
+    /// meanwhile: nothing goes to that device while the revocation stands (format 6.7), and the answer
+    /// is owed again for the time a later certificate lifts it. What the device encapsulated stays.
+    fn take_back_answer_to_revoked(&mut self) {
+        let Some(answering) = self.answering else { return };
+        let peer = self.peer_table.get_mut(answering.slot).and_then(|entry| entry.peer.as_mut());
+        let Some(peer) = peer.filter(|peer| peer.marks.key_revoked) else { return };
+        peer.pipe.answer = Answer::Owed;
+        peer.pipe.own_secret = false;
+        self.answering = None;
+        if let Some(group) = self.group
+            && let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, answering.slot)
+        {
+            bytes.own_secret.zeroize();
+            bytes.own_encapsulation.zeroize();
+        }
+        self.areas.answer_signature.zeroize();
+        // The content lent for a signature asked outside the library is of this answer.
+        if matches!(answering.stage, AnswerStage::SignatureRequested(_)) {
+            self.areas.signature_content.zeroize();
+        }
+        self.step(SECTION_PIPES, here!());
     }
 
     /// Whether Encap of the suite held takes `session_key` (format 4.9): a trial encapsulation to
@@ -298,6 +324,7 @@ impl Core<'_> {
                     && peer.pipe.answer == Answer::Made
                     && peer.pipe.own_secret
                     && peer.pipe.their_secret
+                    && !peer.marks.keep_away()
             });
             if !ready {
                 continue;

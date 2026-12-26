@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A group member that was making a pipe with a device when a group state certificate revoked the
+  key of that device still sent it its addressed session announcement, made the pipe and reported
+  `CPB_EVENT_PEER_SESSION_STARTED`. It now sends nothing to that device and makes no pipe with it
+  while the revocation stands, and goes on with the pipe once a later certificate lifts it.
 - The host discarded the setup packet of a group member with `CPB_CHECK_LINE_NOT_HELD` until the
   line packet of that member came, though it holds every line of the group state it hosts. A
   transfer that a member opened to the host right after their pipe was made could be lost.

@@ -23,6 +23,7 @@ use super::events::{
 use super::group::{NO_HOST_NUMBER, decode_certificate_number};
 use super::names::{KeyLocation, RecordKind, Rule};
 use super::store::{StoreContent, StoreQueue};
+use super::transmit::Destination;
 use super::unit_group_support::{TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_packets_support::*;
 use super::unit_pipes_support::*;
@@ -252,6 +253,81 @@ fn the_announcement_of_a_revoked_device_is_not_taken() {
     super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
     assert!(settle(&mut nodes).contains(&(FIRST, Rule::KeyRevoked)));
 }
+
+#[test]
+fn no_pipe_is_made_with_a_device_whose_key_is_revoked_while_the_pipe_is_being_made() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    let second = nodes[SECOND].device();
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    assert!(settle(&mut nodes).is_empty());
+    // The first member takes a new session of the second and makes its answer; before the answer is
+    // sent, a certificate revokes the key of the second.
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
+    for message in collect(&mut nodes) {
+        if message.from == SECOND && reaches(&nodes, &message, FIRST) {
+            give_to(&mut nodes, FIRST, SECOND, &message.bytes).unwrap();
+        }
+    }
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    let mut revoking = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    revoking.revoked = vec![SECOND_LINE];
+    certify(&mut nodes, &group, &revoking, FIRST).unwrap();
+    // Nothing goes to the revoked device, and no session with it is reported as started (format 6.7).
+    assert!(collect(&mut nodes).iter().all(|message| message.from != FIRST || !reaches(&nodes, message, SECOND)));
+    nodes[FIRST].take_events();
+    let events = core::mem::take(&mut nodes[FIRST].events);
+    assert_eq!(events, [Event::KeyRevocationChanged { device: second, revoked: true }]);
+    // Once a later certificate lifts the revocation, the answer goes and the pipe is made.
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER + 2), FIRST).unwrap();
+    assert!(collect(&mut nodes).iter().any(|message| message.from == FIRST && reaches(&nodes, message, SECOND)));
+}
+
+#[test]
+fn a_pipe_that_waits_for_room_to_be_reported_is_not_made_while_the_key_of_its_device_is_revoked() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    let second = nodes[SECOND].device();
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    assert!(settle(&mut nodes).is_empty());
+    // The two exchange the announcements of a new session of the second. Before the last of them
+    // comes, the first takes a certificate that revokes the key of the second, whose number is not
+    // written yet, and has no room to report the pipe.
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
+    let from_second: Vec<Passed> = collect(&mut nodes).into_iter().filter(|message| message.from == SECOND).collect();
+    let to_all = |message: &&Passed| message.destination == Destination::AllDevices;
+    let announcement = from_second.iter().find(to_all).unwrap();
+    let answer = from_second.iter().find(|message| !to_all(message) && reaches(&nodes, message, FIRST)).unwrap();
+    give_to(&mut nodes, FIRST, SECOND, &announcement.bytes).unwrap();
+    assert!(collect(&mut nodes).iter().any(|message| message.from == FIRST && reaches(&nodes, message, SECOND)));
+    let started = Event::PeerSessionStarted { device: second };
+    let mut revoking = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    revoking.revoked = vec![SECOND_LINE];
+    certify_unwritten(&mut nodes, &group, &revoking, FIRST).unwrap();
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    fill_events(&mut nodes[FIRST].core);
+    give_to(&mut nodes, FIRST, SECOND, &answer.bytes).unwrap();
+    write_certificate_number(&mut nodes[FIRST].core);
+    for _ in 0..ROUNDS_OF_EVENTS {
+        nodes[FIRST].take_events();
+    }
+    let events = core::mem::take(&mut nodes[FIRST].events);
+    assert!(events.contains(&Event::KeyRevocationChanged { device: second, revoked: true }));
+    assert!(!events.contains(&started), "{events:?}");
+    // Once a later certificate lifts the revocation, the pipe is made.
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER + 2), FIRST).unwrap();
+    for _ in 0..ROUNDS_OF_EVENTS {
+        nodes[FIRST].take_events();
+    }
+    assert!(nodes[FIRST].events.contains(&started));
+}
+
+/// How many times a test takes the events of a core to let it report all that waits for room.
+const ROUNDS_OF_EVENTS: usize = 3;
 
 #[test]
 fn the_announcement_held_of_a_revoked_device_goes_back_to_an_earlier_session() {

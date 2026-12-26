@@ -190,10 +190,10 @@ key. This rests on the model of the signature: a signature is valid under one ke
 
 ## Run the checks
 
-The times of the checks add up to about 580 seconds. The longest check takes about 40 seconds, and the
-largest needs about 380 MiB of memory. By default the script runs as many checks at once as the
+The times of the checks add up to about 1720 seconds. The longest check takes about 140 seconds, and
+the largest needs about 710 MiB of memory. By default the script runs as many checks at once as the
 processors and the free memory allow, leaving 10 processors and 8 GiB free; `CHECKS_AT_ONCE` sets the
-number. With 32 checks at once on 32 processors, all checks end within about 40 seconds.
+number. With 32 checks at once on 32 processors, all checks end within about 140 seconds.
 
 | Program | Version | Source |
 | --- | --- | --- |

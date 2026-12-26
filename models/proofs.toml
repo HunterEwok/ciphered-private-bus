@@ -45,12 +45,12 @@ proved = [
 
 [keys-proverif]
 checks = "bash check_keys_proverif.sh"
-code_sha256 = "ddd370b04b61c45d7c8bbf05c7affea9ef9a3f266b78ccf9e6314a6de0cf3f6f"
+code_sha256 = "a2c41ca1669e9c02b0397daef0ffb3c2982e3f5977913e2b5753047c86a2aef0"
 tools = [
   "ProVerif 2.05",
 ]
 proved = [
-  "34 properties",
-  "22 runs",
-  "53 breakages",
+  "37 properties",
+  "40 runs",
+  "72 breakages",
 ]

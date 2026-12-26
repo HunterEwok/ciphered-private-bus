@@ -310,6 +310,13 @@ fn a_device_shows_the_group_state_of_the_copy_it_took_until_it_is_the_host() {
     assert_eq!((new.core.state().role, new.core.state().epoch), (Role::HostWithoutGroupState, next_epoch));
     assert_eq!(shown(&new.core, GroupStateSource::Copy), Ok(copied.clone()));
     assert_holds_none(&new.core, GroupStateSource::Hosted);
+    // Started again, it begins no session: it has taken its records once it is told the time.
+    let mut again = Memory::new(&config, 0);
+    let restarted = storage.start(&mut again, config);
+    assert_eq!(restarted.core.state().role, Role::HostWithoutGroupState);
+    assert_eq!(shown(&restarted.core, GroupStateSource::Copy), Ok(copied.clone()));
+    assert_holds_none(&restarted.core, GroupStateSource::Hosted);
+    assert_holds_none(&restarted.core, GroupStateSource::Draft);
     // Its draft begins with the lines of the copy, none of which is its own, in the epoch it holds.
     new.core.draft_begin().unwrap();
     let begun = Shown { epoch: next_epoch, number: NO_NUMBER, lines: lines_of(&group, None), ..copied.clone() };

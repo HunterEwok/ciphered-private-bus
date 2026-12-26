@@ -24,7 +24,7 @@ its sentence. A sentence that says that a device or the group owner does somethi
 `runs`, a run of a model in which it does it: a run the keys prover builds or a satisfiable trace of
 the bus model. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
-its sentence says is a judgment the check cannot make. 0 of the 223 sentences of the goals are
+its sentence says is a judgment the check cannot make. 0 of the 224 sentences of the goals are
 open; the check prints them on every run.
 
 ## Names in the models
@@ -32,6 +32,8 @@ open; the check prints them on every run.
 The texts of the models use the terms of the specification, and so do the names of the lemmas and of
 the variants of `keys.spthy`. The other names inside `bus.pyv` and `keys.spthy`, and the comments in
 those two files, keep shorter or older words, so that the proved files stay as they were checked:
+
+The recovery key is called the next owner key in the code of all the models.
 
 | Term | `bus.pyv` | `keys.spthy` |
 |---|---|---|

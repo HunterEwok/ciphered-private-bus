@@ -23,8 +23,8 @@
 
 type group_seed.
 
-(* The keys of a group owner for each epoch, as in owner.pv: the confirming key, which is the next
-   owner key of the epoch before and confirms the owner key of the epoch, and the owner key, which
+(* The keys of a group owner for each epoch, as in owner.pv: the confirming key, which is the recovery
+   key of the epoch before and confirms the owner key of the epoch, and the owner key, which
    approves its group states. *)
 fun confirming_signing_key(group_seed, nat): signing_key [private].
 fun owner_signing_key(group_seed, nat): signing_key [private].
@@ -146,7 +146,7 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
     event(OwnerApprovedGroupState(held_group, state, lines)) || event(ConfirmingKeyStolen(held_group)).
 
 (* run a_stolen_confirming_key_admits_the_sender_of_a_transfer
-   Residual risk: "A stolen next owner key controls the entire group" *)
+   Residual risk: "A stolen recovery key controls the entire group" *)
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
     state: bitstring, sender_line: bitstring, lines: line_list;
@@ -228,7 +228,7 @@ query receiver: verification_key, receiver_session: bitstring, sender: verificat
    the host ([GOALS], Assumptions, 9: the device it approves on is not captured at that moment, and the
    group owner chooses the lines). The attacker may steal the owner key and the confirming key of any
    epoch ([GOALS], Assumptions, 1, and Residual risk), and obtains the signatures of the confirming
-   keys on the other kinds (owner key update, group closure, next owner key proof), over any Group. *)
+   keys on the other kinds (owner key update, group closure, recovery key proof), over any Group. *)
 
 let GroupOwner(seed: group_seed) =
   ( ! in(network, epoch: nat);

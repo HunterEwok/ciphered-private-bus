@@ -619,11 +619,10 @@ typedef enum cpb_check {
      */
     CPB_CHECK_ABSENCE_PROOF = 33,
     /**
-     * The next owner key that an owner key update or a group closure reveals, or that the
-     * application gives, does not have the next owner key hash of the Group (format 6.5, 6.6, 6.9,
-     * 11.1).
+     * The recovery key that an owner key update or a group closure reveals, or that the application
+     * gives, does not have the recovery key hash of the Group (format 6.5, 6.6, 6.9, 11.1).
      */
-    CPB_CHECK_NEXT_OWNER_KEY = 34,
+    CPB_CHECK_RECOVERY_KEY = 34,
     /**
      * A group state names another host than the group state of the same epoch that the device holds
      * (format 6.1, 7.4, 9.7).
@@ -795,9 +794,9 @@ typedef enum cpb_message_kind {
      */
     CPB_MESSAGE_GROUP_COPY = 32,
     /**
-     * NextOwnerKeyProof (format 6.9).
+     * RecoveryKeyProof (format 6.9).
      */
-    CPB_MESSAGE_NEXT_OWNER_KEY_PROOF = 33,
+    CPB_MESSAGE_RECOVERY_KEY_PROOF = 33,
     /**
      * OwnerKeyConfirmation (format 6.10).
      */
@@ -988,15 +987,15 @@ typedef enum cpb_signing_key {
      */
     CPB_SIGNING_KEY_OWNER = 1,
     /**
-     * The next owner key of the Group in the content to sign, kept apart. It signs at most three
-     * things: the proof that it is the next owner key, once, when it is made; the group closure of
+     * The recovery key of the Group in the content to sign, kept apart. It signs at most three
+     * things: the proof that it is the recovery key, once, when it is made; the group closure of
      * its epoch; and the owner key update that reveals it (format 6.5, 6.6, 6.9). From that update
      * on it is the confirming key of the new epoch.
      */
-    CPB_SIGNING_KEY_NEXT_OWNER = 2,
+    CPB_SIGNING_KEY_RECOVERY = 2,
     /**
-     * The confirming key of the current epoch: the next owner key that began the epoch, or in epoch
-     * 0 the key made for this alone. It signs one thing, once: the owner key confirmation (format
+     * The confirming key of the current epoch: the recovery key that began the epoch, or in epoch 0
+     * the key made for this alone. It signs one thing, once: the owner key confirmation (format
      * 6.10, 11.3).
      */
     CPB_SIGNING_KEY_CONFIRMING = 3,
@@ -1135,8 +1134,8 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_BOOT_COUNT_AND_SEED = 2,
     /**
-     * The cipher suite and the Group (confirming key, epoch and next owner key hash) the device
-     * holds (format 13.3).
+     * The cipher suite and the Group (confirming key, epoch and recovery key hash) the device holds
+     * (format 13.3).
      */
     CPB_RECORD_GROUP = 3,
     /**
@@ -1224,13 +1223,13 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_ADMISSION_REQUEST = 19,
     /**
-     * Host, and a device that took a group copy: the next owner key proof of the Group it holds,
+     * Host, and a device that took a group copy: the recovery key proof of the Group it holds,
      * which it puts into each group copy (format 6.9, 11.5).
      */
-    CPB_RECORD_NEXT_OWNER_KEY_PROOF = 31,
+    CPB_RECORD_RECOVERY_KEY_PROOF = 31,
     /**
      * Host, and a device that took a group copy: what the group owner approved and the device has
-     * not yet taken, a group state with its number, or an owner key update with its next owner key
+     * not yet taken, a group state with its number, or an owner key update with its recovery key
      * proof. Written before the group copy (format 11.3, 11.4).
      */
     CPB_RECORD_APPROVED_CHANGE = 32,
@@ -2212,7 +2211,7 @@ typedef struct cpb_signature_request {
     cpb_signing_key signing_key;
     /**
      * The public key that signs, so that the application finds the private key; for the owner key
-     * and the next owner key, the one the application gave with the call that needs the signature.
+     * and the recovery key, the one the application gave with the call that needs the signature.
      */
     cpb_bytes public_key;
     /**
@@ -2296,7 +2295,7 @@ cpb_status cpb_describe_log_record(
 
 /**
  * Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key
- * as bytes: an owner key, a next owner key or the confirming key of epoch 0. The library keeps
+ * as bytes: an owner key, a recovery key or the confirming key of epoch 0. The library keeps
  * neither key and wipes its working memory before it returns. The private key is in the form of the
  * library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes
  * it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer
@@ -3022,9 +3021,9 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint
 
 /**
  * Creates a group on a new device, which will be its first host (format 11.2). The core makes the
- * Group of epoch 0 and asks the next owner key for the next owner key proof of that Group. Once
- * that signature is given and the records are confirmed, the core is a host without a group state:
- * the group owner begins a draft, adds this device and approves the first group state.
+ * Group of epoch 0 and asks the recovery key for the recovery key proof of that Group. Once that
+ * signature is given and the records are confirmed, the core is a host without a group state: the
+ * group owner begins a draft, adds this device and approves the first group state.
  * CPB_STATUS_WRONG_STATE on a core that holds a group. Not thread-safe: call it for one object from
  * one thread at a time.
  *
@@ -3033,30 +3032,30 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint
  * @param confirming_key The public confirming key of epoch 0, Nko bytes: a key made for this alone,
  *     which confirms the owner key in the first approval (format 6.10).
  * @param confirming_key_length Its length.
- * @param next_owner_key The public next owner key, Nko bytes.
- * @param next_owner_key_length Its length.
+ * @param recovery_key The public recovery key, Nko bytes.
+ * @param recovery_key_length Its length.
  */
 cpb_status cpb_core_create_group(
     cpb_core *core,
     cpb_cipher_suite cipher_suite,
     const uint8_t *confirming_key,
     size_t confirming_key_length,
-    const uint8_t *next_owner_key,
-    size_t next_owner_key_length);
+    const uint8_t *recovery_key,
+    size_t recovery_key_length);
 
 /**
  * Gives a device that is to become the host one part of a group copy, parts in order (format 11.5,
- * 11.6). The core takes the copy only if the public next owner key given with it signed the next
- * owner key proof of the copy; the group owner then updates the owner key on this device and
- * approves a group state on it. A new device is from the copy on a host without a group state; a
- * group member and a bootstrapped device keep their role until the owner key is updated. A copy
- * that fails a check gives CPB_STATUS_DISCARDED and changes nothing; the log record names the
- * check. A copy whose later group state has no line of a group member is not taken: the group owner
- * has removed it. The host, a host without a group state, and a core that holds something approved
- * and not yet taken take no copy: CPB_STATUS_WRONG_STATE. A core whose limits cannot hold the full
- * group state of the copy, or that cannot hold a tail of a later minor version in a message of the
- * copy (format 3.3), gives CPB_STATUS_CAPACITY and takes nothing; the copy itself is not at fault.
- * Not thread-safe: call it for one object from one thread at a time.
+ * 11.6). The core takes the copy only if the public recovery key given with it signed the recovery
+ * key proof of the copy; the group owner then updates the owner key on this device and approves a
+ * group state on it. A new device is from the copy on a host without a group state; a group member
+ * and a bootstrapped device keep their role until the owner key is updated. A copy that fails a
+ * check gives CPB_STATUS_DISCARDED and changes nothing; the log record names the check. A copy
+ * whose later group state has no line of a group member is not taken: the group owner has removed
+ * it. The host, a host without a group state, and a core that holds something approved and not yet
+ * taken take no copy: CPB_STATUS_WRONG_STATE. A core whose limits cannot hold the full group state
+ * of the copy, or that cannot hold a tail of a later minor version in a message of the copy (format
+ * 3.3), gives CPB_STATUS_CAPACITY and takes nothing; the copy itself is not at fault. Not thread-
+ * safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3064,9 +3063,9 @@ cpb_status cpb_core_create_group(
  * @param offset The position of this part.
  * @param bytes The bytes of this part.
  * @param length Their number.
- * @param next_owner_key The public next owner key that the group owner holds, Nko bytes, the same
- *     with every part.
- * @param next_owner_key_length Its length.
+ * @param recovery_key The public recovery key that the group owner holds, Nko bytes, the same with
+ *     every part.
+ * @param recovery_key_length Its length.
  */
 cpb_status cpb_core_take_group_copy(
     cpb_core *core,
@@ -3075,8 +3074,8 @@ cpb_status cpb_core_take_group_copy(
     uint64_t offset,
     const uint8_t *bytes,
     size_t length,
-    const uint8_t *next_owner_key,
-    size_t next_owner_key_length);
+    const uint8_t *recovery_key,
+    size_t recovery_key_length);
 
 /**
  * Host: gives one of the admission requests the core holds, by its position in the order of
@@ -3251,55 +3250,55 @@ cpb_status cpb_core_approve_draft(
 
 /**
  * The group owner moves the group to the next epoch, in which the first approval confirms a new
- * owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the next owner
- * key, for the owner key update that reveals it, and of the new next owner key, for its next owner
- * key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as
+ * owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery
+ * key, for the owner key update that reveals it, and of the new recovery key, for its recovery key
+ * proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as
  * cpb_core_approve_draft does, takes the update once the copy is confirmed
  * (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping
  * codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device
  * that took a group copy then ends its session, sends nothing and becomes a host without a group
  * state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither
- * the group members nor the permissions. A next owner key that is not the one the Group names gives
+ * the group members nor the permissions. A recovery key that is not the one the Group names gives
  * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before
  * its first group state, and while something the group owner approved is not yet taken. Not thread-
  * safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
- * @param next_owner_key The public next owner key of the current epoch, Nko bytes: the update
- *     reveals it, and it becomes the confirming key of the next epoch.
- * @param next_owner_key_length Its length.
- * @param new_next_owner_key The public key of the new next owner key, Nko bytes.
- * @param new_next_owner_key_length Its length.
+ * @param recovery_key The public recovery key of the current epoch, Nko bytes: the update reveals
+ *     it, and it becomes the confirming key of the next epoch.
+ * @param recovery_key_length Its length.
+ * @param new_recovery_key The public key of the new recovery key, Nko bytes.
+ * @param new_recovery_key_length Its length.
  */
 cpb_status cpb_core_update_owner_key(
     cpb_core *core,
     uint64_t now,
-    const uint8_t *next_owner_key,
-    size_t next_owner_key_length,
-    const uint8_t *new_next_owner_key,
-    size_t new_next_owner_key_length);
+    const uint8_t *recovery_key,
+    size_t recovery_key_length,
+    const uint8_t *new_recovery_key,
+    size_t new_recovery_key_length);
 
 /**
  * Makes the group closure of the current epoch, to close the group or in advance (goal 10, format
- * 6.6). The core asks the next owner key for the signature and gives the finished message with
+ * 6.6). The core asks the recovery key for the signature and gives the finished message with
  * cpb_core_poll_transmit to CPB_DESTINATION_APPLICATION; it does not keep it and does not take it.
  * The group closes when the application gives the message to the host or to any group member, as a
  * message from the transport. A group member or a bootstrapped device makes it only after it took a
- * group copy (format 11.6), and gives CPB_STATUS_NOT_HOST otherwise. A next owner key that is not
- * the one the Group names gives CPB_STATUS_INVALID_ARGUMENT; CPB_STATUS_WRONG_STATE while something
- * the group owner approved is not yet taken. Not thread-safe: call it for one object from one
- * thread at a time.
+ * group copy (format 11.6), and gives CPB_STATUS_NOT_HOST otherwise. A recovery key that is not the
+ * one the Group names gives CPB_STATUS_INVALID_ARGUMENT; CPB_STATUS_WRONG_STATE while something the
+ * group owner approved is not yet taken. Not thread-safe: call it for one object from one thread at
+ * a time.
  *
  * @param core The core.
- * @param next_owner_key The public next owner key of the current epoch, Nko bytes: the group
- *     closure reveals it.
- * @param next_owner_key_length Its length.
+ * @param recovery_key The public recovery key of the current epoch, Nko bytes: the group closure
+ *     reveals it.
+ * @param recovery_key_length Its length.
  */
 cpb_status cpb_core_sign_group_closure(
     cpb_core *core,
-    const uint8_t *next_owner_key,
-    size_t next_owner_key_length);
+    const uint8_t *recovery_key,
+    size_t recovery_key_length);
 
 #ifdef __cplusplus
 }

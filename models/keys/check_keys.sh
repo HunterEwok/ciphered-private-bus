@@ -203,7 +203,7 @@ grep -o '^lemma [a-z_0-9]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed
 cut -f1 $T/names.lemmas | sed 's/$/ model/' | cmp -s - $T/lemmas || bad "the lemmas of the model are not the ones keys_names.py reads"
 # the two flags of a search each leave out rules, and what then binds nothing, and nothing else, so they only leave
 # runs out. NO_PIPE_END: the one rule that ends a pipe, the restriction PipeErased, and the cases of PipeOnce after an
-# end. NO_GROUP_COPY: the rule that proves the next owner key and the one that takes the copy
+# end. NO_GROUP_COPY: the rule that proves the recovery key and the one that takes the copy
 # every rule begins a line and its name is read: a rule written in another way would not be searched for an action
 [ "$(grep -cE '^[[:space:]]*rule[[:space:]]' keys.spthy)" = "$(grep -cE '^rule [A-Za-z_0-9]+[ :[]' keys.spthy)" ] \
   || flagbad "a rule of the model is not written as 'rule Name' at the start of a line"

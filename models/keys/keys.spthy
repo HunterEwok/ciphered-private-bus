@@ -10,14 +10,14 @@
  *
  * Keys.
  *  - The group owner has signing keys of two kinds. The owner key approves the group states of one epoch and nothing
- *    else; it is new in every epoch. The next owner key, kept apart from the host and named in the group by its hash
- *    before it is used, signs four things: once, when it is made, that it is the next owner key of this group; the
+ *    else; it is new in every epoch. The recovery key, kept apart from the host and named in the group by its hash
+ *    before it is used, signs four things: once, when it is made, that it is the recovery key of this group; the
  *    owner key update into the epoch it begins; once, the confirmation of the owner key of that epoch; and the group
  *    closure. In the epoch in which the group is created a key made for that alone confirms the owner key.
- *  - The group is named by the key that began its epoch, the number of the epoch and the hash of the next owner key
+ *  - The group is named by the key that began its epoch, the number of the epoch and the hash of the recovery key
  *    (the structure Group of the format; a group in this model is that triple), and every approval of the group owner
  *    names it. In the rules and lemmas O is the key that began the epoch and confirms its owner key K, also called
- *    the confirming key, and N the next owner key, which begins the next epoch and is the O of the group there. The
+ *    the confirming key, and N the recovery key, which begins the next epoch and is the O of the group there. The
  *    group owner chooses the suite number of the group with the key that begins its epoch.
  *  - A device of a group takes the owner key with its confirmation (`TakeOwnerKey`), holds it while it holds the epoch
  *    and takes no other in that epoch. It takes a group state only under the owner key it holds.
@@ -27,7 +27,7 @@
  *    takes a boot count that it has never used before.
  * Messages.
  *  - Every signed message begins with a label, the suite number, the group and the key of the
- *    signer; the group closure, signed with the next owner key, has only the hash of that key, as the
+ *    signer; the group closure, signed with the recovery key, has only the hash of that key, as the
  *    group holds it. The label stands for the label and the version of the format. The first announcement
  *    of a new device, which may not know the suite number and the group yet, has in their place
  *    what its bootstrapping code names of them; they are not sent, the host holds the same
@@ -103,9 +103,9 @@
  *    takes only what its bootstrapping code names. In the format a bootstrapping code issued by the host
  *    names both the host and the group; here any bootstrapping code may name nothing (wider).
  *  - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). A group holds,
- *    with the key that began its epoch and the epoch, the hash of the next owner key, which the group owner keeps
- *    apart. The owner key update record names the group it leaves, the next owner key with its suite and the
- *    hash of the next owner key after it; it is signed with the next owner key, which shows itself in it, and
+ *    with the key that began its epoch and the epoch, the hash of the recovery key, which the group owner keeps
+ *    apart. The owner key update record names the group it leaves, the recovery key with its suite and the
+ *    hash of the recovery key after it; it is signed with the recovery key, which shows itself in it, and
  *    names no new epoch: the device counts the epoch after the one it leaves (`next_epoch`). It does not name the owner
  *    key of the new epoch, which the same key confirms in a message of its own (`ConfirmOwnerKey`); so the record
  *    serves a second device when the first one on which it was made is lost
@@ -115,9 +115,9 @@
  *    that the key that signed is the one whose hash its group holds, and that the record names its group and its
  *    suite, and moves to the group of the next epoch with the same persistent key; it is not bootstrapped again (a
  *    new key is vouched for with the old one and accepted by its own signature: RFC 4210, 4.4). The group owner may
- *    give the next owner key another suite here (wider: in the format a group has one suite), so the suite a device
+ *    give the recovery key another suite here (wider: in the format a group has one suite), so the suite a device
  *    compares in a record has a lemma of its own (owner_key_update_keeps_the_cipher_suite).
- *  - A next owner key that has made its owner key update can still sign another record out of the same epoch. A thief
+ *  - A recovery key that has made its owner key update can still sign another record out of the same epoch. A thief
  *    of that key, also after the group has moved on, does so: a device that lags in that epoch takes the record and
  *    moves into a branch of the thief, with any host (used_next_owner_key_of_a_past_epoch_leads_a_member_away). A
  *    thief of the key that began an epoch can also confirm an owner key of its own to a device that holds none of
@@ -126,16 +126,16 @@
  *  - Three places are wider than the bus. A device may take the confirmation of the owner key without a group state and
  *    from anybody, whatever message carries it in the format, so no lemma rests on how it travels. The group owner may
  *    confirm the owner key of an epoch before the owner key update that begins the epoch. The group owner destroys the
- *    owner key of an epoch that has ended and a next owner key that has done its work; that is not modelled, so here
+ *    owner key of an epoch that has ended and a recovery key that has done its work; that is not modelled, so here
  *    any of these keys may be stolen at any time.
- *  - That a next owner key signs its proof, the owner key update and the confirmation of the owner key only once is a
+ *  - That a recovery key signs its proof, the owner key update and the confirmation of the owner key only once is a
  *    duty of the group owner (assumption 1 of the goals): here `Once` leaves the other runs out, and no device
  *    checks it. What fails without it for the owner key is the variant WITHOUT_ONE_CONFIRMATION_OF_AN_OWNER_KEY. That
  *    the owner key of every epoch is a new one is a duty of the same kind
  *    (WITHOUT_NEW_OWNER_KEY_IN_EACH_EPOCH).
- *  - A new device may become the host from a group copy, which the application saved outside the bus: the next owner
- *    key of the group signs once that it is the next owner key of that group (`ProveNextKey`), the application
- *    gives the device the public next owner key, and the device takes the group whose hash and proof agree with it
+ *  - A new device may become the host from a group copy, which the application saved outside the bus: the recovery
+ *    key of the group signs once that it is the recovery key of that group (`ProveNextKey`), the application
+ *    gives the device the public recovery key, and the device takes the group whose hash and proof agree with it
  *    (`TakeCopy`, group_copy_gives_only_a_group_of_the_owner_key_named). The group owner then updates the owner key
  *    on that device, confirms the owner key made on it and approves a group state that names it as host. The former
  *    host takes no part
@@ -144,13 +144,13 @@
  *    state (wider: in the format all group states of an epoch name one host, and another device becomes the host only
  *    in a new epoch). The group a copy names has its epoch as a public value, as in the bootstrapping; a group of any
  *    epoch may be created here.
- *  - The group closure is signed with the next owner key of the group, not with its owner key, and
+ *  - The group closure is signed with the recovery key of the group, not with its owner key, and
  *    carries nothing else; anybody may deliver it. A device takes it only in the epoch it closes, which is
  *    a guard of the state model (`pass_epoch` in `../bus/bus.pyv`): here a device takes the group closure
  *    of any group it was bound to or moved into, also after it passed to the next epoch (wider). A device
  *    that missed an owner key update first passes the epochs it missed by their records, which the host
  *    brings it and which it takes from anybody, each checked as in a move, and then takes the group closure
- *    signed by the next owner key of its group. A group closure approved ahead of time names its group, so
+ *    signed by the recovery key of its group. A group closure approved ahead of time names its group, so
  *    after an owner key update the group owner signs it again for the new group. The host that took the
  *    group closure does one thing more: it brings the members that fell behind, and tells one it cannot
  *    bring that it cannot (host_of_a_closed_group_still_answers_a_member_behind). A device keeps the group closure it
@@ -207,9 +207,9 @@
  *    host at that index from the start, and a device learns the key of the host from the line proved to it at
  *    that index. A line carries its index and its key, not the number of the state or the host: the root, a
  *    fresh value, ties it to both.
- *    The group owner signs the group closure of any group whose next owner key it holds, under any
+ *    The group owner signs the group closure of any group whose recovery key it holds, under any
  *    number and at any time, also after the owner key update (wider: in the format it approves the
- *    closure ahead of time, when it makes the next owner key).
+ *    closure ahead of time, when it makes the recovery key).
  *    This gives the adversary the choices of the group owner. An application of a new device and an
  *    approval of the group owner are not linked here.
  *  - The numbers in a packet header (group state, transfer, packet), the boot count and the
@@ -233,7 +233,7 @@
  *    BootstrapAnswerHostShort, BootstrapAnswerNew and BootstrapAnswerNewShort; the prover's check of what a
  *    rule can derive from its premises names these eight and no other. The two rules of a bootstrapping exchange
  *    that take a group from the bootstrapping code match it as a public key, an epoch and the hash
- *    of a public key (`<pk(ok), $w, h(pk(nk))>`): a run in which a next owner key, once revealed, names a
+ *    of a public key (`<pk(ok), $w, h(pk(nk))>`): a run in which a recovery key, once revealed, names a
  *    group whose third part is no such hash is left out. Without these forms the prover does
  *    not finish its account of what the adversary can take out of the messages.
  *  - A device learns that it was removed from a group state signed by the group owner whose tree proves its
@@ -318,7 +318,7 @@
  *    give what a running session holds in volatile memory: the session key pair and the secrets it
  *    encapsulated. The adversary that captures a device takes all three. A session that has ended
  *    can no longer be captured: its memory is erased.
- *    `RevealNextOwner` gives a next owner key, or the key that began the first epoch, which the group owner holds
+ *    `RevealNextOwner` gives a recovery key, or the key that began the first epoch, which the group owner holds
  *    outside the bus. `RevealOwnerKey` gives the owner key of one group, from the host where it was made.
  *    `LeakCodeSecret` gives a code secret, read from its
  *    carrier or from the memory of a captured device. `GuessCode` gives a short code, one guess in
@@ -332,7 +332,7 @@
  *                              `GuessCode`;
  *  1 (owner keys)            - the lemmas name `RevealNextOwner` and `RevealOwnerKey` as their exceptions; one root
  *                              under one number of an epoch, one owner key update and one confirmation of an owner
- *                              key with a next owner key (`Once`), and an owner key made new for each group
+ *                              key with a recovery key (`Once`), and an owner key made new for each group
  *                              (`Fr`); the rest is in the state model;
  *  2 (cipher suite)          - perfect primitives;
  *  3 (keys kept secret)      - a key is known to the adversary only by a capture rule;
@@ -759,7 +759,7 @@ macros: certificate(s, O, H, e, l, body) = <'cstate', s, O, H, e, l, body>
 #endif
 
 // What the owner key signs of a group state: the suite number s, the group, which is the key O that began the
-// epoch, with the epoch w and the hash of the next owner key (here w stands for both), the number e of the
+// epoch, with the epoch w and the hash of the recovery key (here w stands for both), the number e of the
 // state, the index `host` of the line of its host and the root t of its tree. The key of the host is not signed
 // by itself: it is the key of the line at that index (format 6.2). The variant leaves the epoch and the hash out.
 #ifdef WITHOUT_EPOCH_IN_GROUP_STATE_SIGNATURE
@@ -790,7 +790,7 @@ macros: signer(held, brought) = brought
 macros: signer(held, brought) = held
 #endif
 
-// What the next owner key signs of the group closure: the group as above. The variant leaves the epoch
+// What the recovery key signs of the group closure: the group as above. The variant leaves the epoch
 // and the hash out.
 #ifdef WITHOUT_EPOCH_IN_GROUP_CLOSURE_SIGNATURE
 macros: closure(s, O, w, e) = <'closure', s, O, e>
@@ -798,8 +798,8 @@ macros: closure(s, O, w, e) = <'closure', s, O, e>
 macros: closure(s, O, w, e) = <'closure', s, <O, w>, e>
 #endif
 
-// What the next owner key signs to confirm that it is the next owner key of a group: the suite and the group,
-// with the key O that began the epoch, the epoch and the hash of the next owner key (here w stands for both). The
+// What the recovery key signs to confirm that it is the recovery key of a group: the suite and the group,
+// with the key O that began the epoch, the epoch and the hash of the recovery key (here w stands for both). The
 // variant leaves the group out.
 #ifdef WITHOUT_GROUP_IN_NEXT_OWNER_KEY_PROOF
 macros: nextproof(s, O, w) = <'nextkey', s>
@@ -808,9 +808,9 @@ macros: nextproof(s, O, w) = <'nextkey', s, <O, w>>
 #endif
 
 // An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'): the group holds the
-// hash of the next owner key, and only that key moves the group on. The record of an owner key update
-// names the group it leaves, the next owner key with the suite of its group, and the hash of the next owner key after
-// it; it is signed with the next owner key, which shows itself in it. It names no new epoch: the device counts the
+// hash of the recovery key, and only that key moves the group on. The record of an owner key update
+// names the group it leaves, the recovery key with the suite of its group, and the hash of the recovery key after
+// it; it is signed with the recovery key, which shows itself in it. It names no new epoch: the device counts the
 // epoch after the one it leaves (`next_epoch`). The owner key of the epoch left signs nothing of it. The device
 // compares the group the record names with its own, the hash its group holds with the hash of the key that signed,
 // and the suite the record names with its own, and checks the signature; each variant drops one of these,
@@ -980,12 +980,12 @@ restriction StoppedActsNothing:
  & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & Acts(X, G) @ j ==> #j < #i)
  & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)"
 #endif
-// The check of the signature on the proof of the next owner key in a group copy.
+// The check of the signature on the proof of the recovery key in a group copy.
 #ifdef not WITHOUT_SIGNATURE_ON_NEXT_OWNER_KEY_PROOF
 restriction NextProofSigned:
   "All x y #i. EqNextProof(x, y) @ i ==> x = y"
 #endif
-// The group owner proves the next owner key only of a group of its own: one it created or moved to a new epoch,
+// The group owner proves the recovery key only of a group of its own: one it created or moved to a new epoch,
 // which commits to that key.
 restriction OwnGroupProved:
   "All G N #i. ProvedNextKey(G, N) @ i ==> Ex #j. Committed(G, N) @ j & #j < #i"
@@ -1161,7 +1161,7 @@ restriction NamedGroup:
 // its defect needs two sessions of a device.
 // A variant about sessions, packets and state packets has no bootstrapping and one packet sent; a variant
 // about the bootstrapping has one bootstrapping code and no group exchange. Most variants have, besides, one
-// group owner with two keys, the one that began the epoch and the next owner key, neither they nor the owner key
+// group owner with two keys, the one that began the epoch and the recovery key, neither they nor the owner key
 // revealed, and members that are devices; a
 // variant keeps the capture of a persistent key or of a session, the leak of a bootstrapping code and a bootstrapping
 // code that leaves a name out only where its counterexample needs it. A variant whose defect has nothing to do with
@@ -1265,12 +1265,12 @@ restriction NoUnavailable:
 // that one in the same way, so the question can be asked without end. The mark changes how fast an
 // answer is found, not what the answer is.
 
-// The keys of the group owner are of two kinds. The next owner keys, made here, are kept apart from the host. Each is
+// The keys of the group owner are of two kinds. The recovery keys, made here, are kept apart from the host. Each is
 // named by its hash in the group before it is used, and begins the epoch after that group; the epoch in which a group
 // is created is begun by a key made for that alone, which is made here too. The key that began an epoch names the
-// group of the epoch: O below, N the next owner key of the group, and `ok`, `nk` their private halves. The owner key
+// group of the epoch: O below, N the recovery key of the group, and `ok`, `nk` their private halves. The owner key
 // of an epoch, K with its private half `owk`, is another key: it is made for one group and confirmed once by O
-// (`ConfirmOwnerKey`), and only it signs the group states of that group. The group owner takes a next owner key and
+// (`ConfirmOwnerKey`), and only it signs the group states of that group. The group owner takes a recovery key and
 // chooses the suite number of the group with it.
 rule NextOwner:
     [ Fr(~ok) ]
@@ -1283,7 +1283,7 @@ rule RevealNextOwner:
     [ Out(~ok) ]
 
 // The key O that began an epoch confirms the owner key of that epoch, once for the group: the owner key is new, and
-// what O signs names the group whole, with the epoch and the hash of the next owner key. It is a step of its own: the
+// what O signs names the group whole, with the epoch and the hash of the recovery key. It is a step of its own: the
 // owner key update record does not name the owner key, so the same record serves whatever device the owner key
 // of the new epoch is made on, also when the first one is lost. The group is any the adversary names with the key O,
 // and the step waits for no owner key update (wider: in the format the group owner confirms the owner key after the
@@ -1331,8 +1331,8 @@ rule Capture:
     [ Out(~ltk), !Seized(D) ]
 
 // The group owner creates the group on a device: that device learns the group directly, the key O that began its
-// epoch, the epoch and the hash of the next owner key, which the group owner holds too. The group
-// commits to that next owner key, another key than O. The owner key of the group is no part of it: the device takes it
+// epoch, the epoch and the hash of the recovery key, which the group owner holds too. The group
+// commits to that recovery key, another key than O. The owner key of the group is no part of it: the device takes it
 // with its confirmation (`TakeOwnerKey`).
 rule Found:
   let G = <O, $w, h(N)>
@@ -1368,8 +1368,8 @@ rule ApproveRoot:
     [ !Tree(<O, w>, $e, H, ~t), Out(<~t, sign(stated(s, O, w, $e, $i, ~t), owk)>) ]
 #endif
 
-// The next owner key N of a group G1 approves the owner key update record, once for the group: it
-// names G1, N itself with its suite, and the hash of the next owner key N3 after it, which the
+// The recovery key N of a group G1 approves the owner key update record, once for the group: it
+// names G1, N itself with its suite, and the hash of the recovery key N3 after it, which the
 // group owner holds too; the group of the next epoch has the epoch after the one of G1. The host, the members and the
 // permissions do not change with it. The group of the next epoch commits to N3. Each key is another than the key
 // before it. The record does not name the owner key of the next epoch (`ConfirmOwnerKey`), and the owner key of G1
@@ -1397,7 +1397,7 @@ rule ApproveUpdate:
     [ Out(sign(<'update', s, earlier(L1, L1), N, named(h(N3))>, nk)) ]
 #endif
 
-// The next owner key of a group confirms once, when it is made, that it is the next owner key of that group
+// The recovery key of a group confirms once, when it is made, that it is the recovery key of that group
 // (NextOwnerKeyProof, format 6.9): it signs the group whole. The group owner makes the proof only for a group it
 // created or moved to a new epoch, with that key as the next one (`OwnGroupProved`). `NO_GROUP_COPY` leaves out
 // this rule and the one that takes the proof (`TakeCopy`).
@@ -1511,7 +1511,7 @@ rule LearnState:
     [ !Peer(A, <O, w>, s, $e, H, D), !Line(A, <O, w>, $e, H, D, <t, sig, nh, $j>) ]
 #endif
 
-// The next owner key of a group closes it under the number e; the owner key of the group cannot. The
+// The recovery key of a group closes it under the number e; the owner key of the group cannot. The
 // next key signs with the suite of its own group. The variant closes with the owner key of the group.
 #ifdef WITHOUT_NEXT_OWNER_KEY_ON_GROUP_CLOSURE
 rule ApproveClosure:
@@ -1571,7 +1571,7 @@ rule PassEpoch:
     [ !Bound(A, G2, s) ]
 #endif
 
-// A device takes the group closure of its group signed with the next owner key the group commits to.
+// A device takes the group closure of its group signed with the recovery key the group commits to.
 // The variants take the group closure of any group, reached or not, one signed with the owner key
 // of the group, or one signed with any key the message brings, not compared with the hash the group holds.
 #ifdef WITHOUT_CHECK_OF_GROUP_IN_GROUP_CLOSURE
@@ -1604,7 +1604,7 @@ rule LearnClosure:
 #endif
 
 // A new device takes a group from a group copy, to become its host (format 11.5). Its application gives it the
-// public next owner key N of the group, which the group owner holds; everything else in the copy comes from
+// public recovery key N of the group, which the group owner holds; everything else in the copy comes from
 // anybody. The device checks that the group commits to N by its hash and that the proof in the copy is signed
 // with N over that group. It then holds the group, as the device on which the group was created does, takes the
 // owner key update that the group owner makes on it (`PassEpoch`), the owner key confirmed for the new epoch
@@ -2170,7 +2170,7 @@ rule BootstrapAnnounceShort:
 // The host answers a new device whose tag is right; the bootstrapping code stays open. With a short code it
 // answers any new device that names no tag: the code secret in the key decides. The answer carries
 // the suite number and the group in the clear: a new device may not know them yet. A suite number is
-// a public value and a group is a public key with the number of its epoch and the hash of the next owner key.
+// a public value and a group is a public key with the number of its epoch and the hash of the recovery key.
 rule BootstrapAnswerHost:
   let ekH = pk(skH)
       O   = <pk(ok), $w, h(pk(nk))>
@@ -3295,7 +3295,7 @@ lemma host_and_group_member_pass_to_the_next_epoch: exists-trace
 
 // The group owner closes the group and a member takes the group closure.
 // run (Group Life Cycle, 9): the group owner closes the group and a group member takes the closure.
-//   "The group owner makes group closure known, signed with the next owner key"
+//   "The group owner makes group closure known, signed with the recovery key"
 lemma group_member_takes_the_group_closure: exists-trace
   "Ex A G e #i #j. ApprovedClosure(G, e) @ j & LearnedClosure(A, G, e) @ i & #j < #i
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
@@ -3310,10 +3310,10 @@ lemma group_member_takes_the_group_closure: exists-trace
     & not (Ex D c #x. Raised(D, c) @ x)"
 
 // A device of a group that missed an owner key update takes the group closure of the
-// next epoch: it passes that epoch by the record and takes the group closure signed by the next owner key
+// next epoch: it passes that epoch by the record and takes the group closure signed by the recovery key
 // that group commits to.
 // run (Group Life Cycle, 9): a group member one epoch behind passes it and takes the closure.
-//   "The group owner makes group closure known, signed with the next owner key"
+//   "The group owner makes group closure known, signed with the recovery key"
 lemma member_behind_passes_an_epoch_and_takes_the_closure: exists-trace
   "Ex A O1 w1 O2 w2 s e #f #o1 #o2 #c #z #p #l.
       Founded(A, <O1, w1>) @ f & NextOwner(O1) @ o1 & NextOwner(O2) @ o2 & not (O1 = O2)
@@ -3363,12 +3363,12 @@ lemma member_behind_takes_a_new_state_without_any_host: exists-trace
     & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 // The group owner makes a new device the host with the former host lost: the device takes the group copy with the
-// public next owner key, the group owner updates the owner key on it, the device passes to the next epoch and
+// public recovery key, the group owner updates the owner key on it, the device passes to the next epoch and
 // takes its own line of a group state that names it as host. The device on which the group was created, the former
 // host, takes no step. Every honest step of the run is named.
 // run (goal 10): with the former host lost, a new device takes the group copy, the next epoch and a state that names
 //   it host.
-//   "On that device the group owner moves the group to a new epoch with the next owner key"
+//   "On that device the group owner moves the group to a new epoch with the recovery key"
 lemma new_device_becomes_the_host_from_a_group_copy: exists-trace
   "Ex D H O1 w1 N w2 N2 s e K #f #q #t #u #m #r #p #l #o1 #o2 #o3 #ck1 #tk1.
       Founded(H, <O1, w1, h(N)>) @ f & not (D = H) & NextOwner(O1) @ o1 & NextOwner(N) @ o2 & NextOwner(N2) @ o3 & not (O1 = N2)
@@ -3588,12 +3588,12 @@ lemma confirming_key_does_not_mislead_a_holder_of_the_owner_key [heuristic={owne
     | (Ex #r. RevealOwnerKey(<O, w>, K) @ r & #r < #i)"
 #endif
 
-// A new device that takes a group copy with the public next owner key N holds a group that the group owner
-// created, or moved to a new epoch, with N as its next owner key, unless N is revealed. So a copy that names
-// another group with the same next owner key is not taken.
+// A new device that takes a group copy with the public recovery key N holds a group that the group owner
+// created, or moved to a new epoch, with N as its recovery key, unless N is revealed. So a copy that names
+// another group with the same recovery key is not taken.
 // Each variant states it for one run of the small world of the copy.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
-// property (goal 10): a new device takes from a group copy only a group that the group owner made with the next owner
+// property (goal 10): a new device takes from a group copy only a group that the group owner made with the recovery
 //   key given.
 //   "The device receives the full group state as a copy that the group owner signed."
 #ifdef WITHOUT_SIGNATURE_ON_NEXT_OWNER_KEY_PROOF | WITHOUT_CHECK_OF_NEXT_OWNER_KEY_IN_GROUP_COPY
@@ -3630,11 +3630,11 @@ lemma group_copy_gives_only_a_group_of_the_owner_key_named:
     | (Ex #r. RevealNextOwner(N) @ r & #r < #i)"
 #endif
 
-// The same for the group closure, with the next owner key the group commits to: the owner key of the
+// The same for the group closure, with the recovery key the group commits to: the owner key of the
 // group cannot close it, so its being revealed is no exception.
 // The variants WITHOUT_SIGNATURE_ON_GROUP_CLOSURE, WITHOUT_EPOCH_IN_GROUP_CLOSURE_SIGNATURE and
 // WITHOUT_NEXT_OWNER_KEY_ON_GROUP_CLOSURE are searched in the default order of the prover.
-// property (goal 10): a device takes a group closure only if the next owner key signed it.
+// property (goal 10): a device takes a group closure only if the recovery key signed it.
 //   "group closure, which the group owner may sign with it in advance"
 #ifdef WITHOUT_SIGNATURE_ON_GROUP_CLOSURE | WITHOUT_EPOCH_IN_GROUP_CLOSURE_SIGNATURE | WITHOUT_NEXT_OWNER_KEY_ON_GROUP_CLOSURE | WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_CLOSURE
 lemma group_closure_is_signed_with_the_next_owner_key:
@@ -3908,7 +3908,7 @@ lemma certificate_is_taken_whole_as_the_one_the_host_signed [heuristic={signatur
 //   "The group owner gives the group and each group member a display name for people to use and approves the names
 //   with the group state."
 #ifdef WITHOUT_CHECK_OF_DISPLAY_NAMES
-// The variant states it for the name the host gives of itself, with both next owner keys of the run named.
+// The variant states it for the name the host gives of itself, with both recovery keys of the run named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma display_name_is_given_by_the_group_owner:
   "All A O w e dn H ekA ekH l what ssA ssH #i #o #l1 #l2 #l3 #a1 #a2 #a3 #a4 #e1 #f1 #f2 #r1 #p1 #p2 Q #o2.
@@ -4399,7 +4399,7 @@ lemma accepted_packet_is_made_by_its_sender [heuristic={named_steps_first}]:
 // into a group binds the device to that group and to no other (`OneGroup`). The proof of the lemma after this
 // one asks for the group of a device at every announcement that the device signs; this lemma answers once.
 // The variant WITHOUT_ONE_GROUP_OF_A_DEVICE, in which a device that holds a group takes another, states it for
-// one run: a device founds two groups, each begun by its own next owner key, is the host of both and learns its
+// one run: a device founds two groups, each begun by its own recovery key, is the host of both and learns its
 // own line of a group state of each; every other honest step is named, and no device is bootstrapped. This
 // form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 // helper of accepted_packet_is_made_by_its_sender: a device learns the group states of one group only, until
@@ -5611,7 +5611,7 @@ lemma owner_key_update_cures_a_stolen_confirming_key: exists-trace
 // owner takes another device E and the group copy made before: E passes the same owner key update record, the group
 // owner makes the next update with N2 and confirms with it the owner key of a third epoch, and approves there a group
 // state that names E as host. A group member, still in the first epoch, passes both updates and takes that state. No
-// next owner key is stolen. Every honest step of the run is named; the device that was the host at first is not, and
+// recovery key is stolen. Every honest step of the run is named; the device that was the host at first is not, and
 // takes no step.
 // run (goal 10): the new host is stolen, and a second device becomes the host two epochs on, with the group member.
 //   "The group owner makes any device the host, a new device included."
@@ -5808,11 +5808,11 @@ lemma stolen_confirming_key_gives_two_names_to_the_group: exists-trace
     & (All v0 v1 v2 #x. TookOwnerKey(v0, v1, v2) @ x ==> #x = #tk1)
     & not (Ex v0 v1 #x. ConfirmedOwnerKey(v0, v1) @ x)"
 
-// The witnesses of an exception of the next owner key have two keys: the one that began the epoch stays
-// unrevealed, and only the next owner key is revealed.
-// exception (Residual risk): with the next owner key stolen, a device takes a closure that the group owner never
+// The witnesses of an exception of the recovery key have two keys: the one that began the epoch stays
+// unrevealed, and only the recovery key is revealed.
+// exception (Residual risk): with the recovery key stolen, a device takes a closure that the group owner never
 //   approved.
-//   "A stolen next owner key controls the entire group"
+//   "A stolen recovery key controls the entire group"
 lemma stolen_next_owner_key_closes_the_group: exists-trace
   "Ex A O w N e #i #c #r. LearnedClosure(A, <O, w, h(N)>, e) @ i & Committed(<O, w, h(N)>, N) @ c & RevealNextOwner(N) @ r & #r < #i
     & not (O = N) & (All P #x. RevealNextOwner(P) @ x ==> P = N)
@@ -5824,10 +5824,10 @@ lemma stolen_next_owner_key_closes_the_group: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)"
 
-// The exception of group_closure_is_signed_with_the_next_owner_key for a used next owner key: one that made its owner
+// The exception of group_closure_is_signed_with_the_next_owner_key for a used recovery key: one that made its owner
 // key update, revealed after the group moved on once more, closes the group for a device still in the epoch before that
 // update. The group owner approved no group closure.
-// exception (Residual risk): with a used next owner key stolen, a group member behind takes a false closure.
+// exception (Residual risk): with a used recovery key stolen, a group member behind takes a false closure.
 //   "or close the group for them"
 lemma used_next_owner_key_closes_the_group_for_a_member_behind: exists-trace
   "Ex A O1 w1 N w2 N2 G3 e s s3 #f #u1 #u2 #r #i #o1 #o2 #o3.
@@ -5851,11 +5851,11 @@ lemma used_next_owner_key_closes_the_group_for_a_member_behind: exists-trace
     & not (Ex v0 v1 #x. Start(v0, v1) @ x)
     & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)"
 
-// The exception of group_copy_gives_only_a_group_of_the_owner_key_named: with the next owner key revealed, a new
+// The exception of group_copy_gives_only_a_group_of_the_owner_key_named: with the recovery key revealed, a new
 // device takes a group copy that names a group the group owner neither created nor moved to.
-// exception (Residual risk): with the next owner key stolen, a new device takes a group that the group owner never
+// exception (Residual risk): with the recovery key stolen, a new device takes a group that the group owner never
 //   made.
-//   "A stolen next owner key controls the entire group"
+//   "A stolen recovery key controls the entire group"
 lemma stolen_next_owner_key_makes_a_false_group_copy: exists-trace
   "Ex D O w N #i #o #r.
       TookCopy(D, <O, w, h(N)>, N) @ i & NextOwner(N) @ o & RevealNextOwner(N) @ r & #r < #i
@@ -5999,8 +5999,8 @@ lemma stolen_confirming_key_removes_a_group_member: exists-trace
     & (All v0 v1 v2 #x. TookOwnerKey(v0, v1, v2) @ x ==> #x = #tk1)
     & not (Ex v0 v1 #x. ConfirmedOwnerKey(v0, v1) @ x)"
 
-// exception (Residual risk): with the next owner key stolen, a device passes to an epoch of the attacker.
-//   "A stolen next owner key controls the entire group"
+// exception (Residual risk): with the recovery key stolen, a device passes to an epoch of the attacker.
+//   "A stolen recovery key controls the entire group"
 lemma stolen_next_owner_key_leads_a_member_away: exists-trace
   "Ex H O1 w1 G2 N s #i #c #r. Moved(H, <O1, w1, h(N)>, G2, s) @ i
     & Committed(<O1, w1, h(N)>, N) @ c & RevealNextOwner(N) @ r & #r < #i
@@ -6013,11 +6013,11 @@ lemma stolen_next_owner_key_leads_a_member_away: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)"
 
-// The exception of next_epoch_is_approved_by_the_named_next_owner_key for a used next owner key: the key that began an
+// The exception of next_epoch_is_approved_by_the_named_next_owner_key for a used recovery key: the key that began an
 // epoch the group owner has already left behind, revealed after the group moved on (from a copy kept outside the bus,
 // or stolen before it was erased), leads a device still in the epoch before it into another group of the next epoch, of
 // the thief's making, with any host there. No host is captured.
-// exception (Residual risk): with a next owner key used two updates ago stolen, a group member behind is led into a
+// exception (Residual risk): with a recovery key used two updates ago stolen, a group member behind is led into a
 //   branch.
 //   "into a branch of the group of its own"
 lemma used_next_owner_key_of_a_past_epoch_leads_a_member_away: exists-trace
@@ -6036,12 +6036,12 @@ lemma used_next_owner_key_of_a_past_epoch_leads_a_member_away: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)"
 
-// The same with the next owner key used last: the group owner has moved the group once, and the key that began the
+// The same with the recovery key used last: the group owner has moved the group once, and the key that began the
 // epoch it is in now, revealed, leads a device that is still in the epoch before into another group of the next
 // epoch. No host is captured.
-// exception (Residual risk): with the next owner key that began the current epoch stolen, a group member behind is led
+// exception (Residual risk): with the recovery key that began the current epoch stolen, a group member behind is led
 //   into a branch.
-//   "A stolen next owner key that has already made its owner key update"
+//   "A stolen recovery key that has already made its owner key update"
 lemma used_next_owner_key_leads_a_member_behind_away: exists-trace
   "Ex A O1 w1 N G2 G2b s s2 #f #u #r #i #o1 #o2.
       Founded(A, <O1, w1, h(N)>) @ f & NextOwner(O1) @ o1 & NextOwner(N) @ o2
@@ -6062,11 +6062,11 @@ lemma used_next_owner_key_leads_a_member_behind_away: exists-trace
     & not (Ex v0 v1 #x. Start(v0, v1) @ x)
     & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)"
 
-// The exception of no_step_into_the_next_epoch_without_its_owner_key for a key of no group owner: with the next
-// owner key revealed, a device is led into a group of the thief's making whose next key is the thief's own, and moves
+// The exception of no_step_into_the_next_epoch_without_its_owner_key for a key of no group owner: with the recovery
+// key revealed, a device is led into a group of the thief's making whose next key is the thief's own, and moves
 // on from there by a record that key signs. No host is captured.
 // exception (Residual risk): a device led away passes on to an epoch signed with a key of the attacker.
-//   "A stolen next owner key controls the entire group"
+//   "A stolen recovery key controls the entire group"
 lemma member_led_away_follows_further_keys_of_the_attacker: exists-trace
   "Ex D O1 w1 N w2 N3 G3 s s3 #f #r #i #j.
       Founded(D, <O1, w1, h(N)>) @ f & RevealNextOwner(N) @ r & #r < #i
@@ -6083,8 +6083,8 @@ lemma member_led_away_follows_further_keys_of_the_attacker: exists-trace
 
 // The exception of owner_key_update_keeps_the_cipher_suite: with the key that begins the epoch revealed, a device moves
 // to a group for which that key chose another suite; the record is signed with the revealed key and not approved.
-// exception (Residual risk): with the next owner key stolen, a device passes to an epoch with another cipher suite.
-//   "A stolen next owner key controls the entire group"
+// exception (Residual risk): with the recovery key stolen, a device passes to an epoch with another cipher suite.
+//   "A stolen recovery key controls the entire group"
 lemma stolen_next_owner_key_changes_the_cipher_suite: exists-trace
   "Ex H G1 O2 w2 s s2 #i #o #r. Moved(H, G1, <O2, w2>, s) @ i
     & NextOwnerSuite(O2, s2) @ o & not (s = s2)
@@ -6541,7 +6541,7 @@ lemma attacker_session_under_a_copied_key_reads_its_payload: exists-trace
 
 // The exceptions of display_names_from_the_host_are_hidden_from_the_network: the session of the host, or of the
 // device, captured while it ran; or the device captured and the session one it never drew.
-// In the first two the run is named: the two next owner keys of the run, both devices founding it, its root
+// In the first two the run is named: the two recovery keys of the run, both devices founding it, its root
 // and its two lines.
 // Every honest step of the run is named, and there is no other of its kind.
 // exception (goal 8): the attacker reads the display names through the session of the host.
@@ -6893,7 +6893,7 @@ lemma read_code_gets_an_answer_from_the_host: exists-trace
     & not (Ex D c #x. Raised(D, c) @ x)"
 
 // Every honest step of the run is named, and there is no other of its kind: a run of this form is a run of the
-// exception, with a group of one founder and two next owner keys.
+// exception, with a group of one founder and two recovery keys.
 // exception (assumption 8): with the code read, a new device takes a group that the host did not give.
 //   "A bootstrapping code is known only to the host and the new device whose bootstrapping it is issued for, and a
 //   short bootstrapping code is not guessed within the attempts the new device and the host allow."
@@ -6942,7 +6942,7 @@ lemma read_code_gives_a_new_device_a_group_of_the_attacker: exists-trace
 // The exception of new_device_takes_a_group_only_from_a_holder_of_the_code with a short code: a short code guessed in
 // the attempt of the new device gives a group from a host that does not hold the code; nothing is read or captured.
 // Every honest step of the run is named, and there is no other of its kind: a run of this form is a run of the
-// exception, with a group of one founder and two next owner keys.
+// exception, with a group of one founder and two recovery keys.
 // exception (assumption 8): with the short code guessed in an attempt, a new device takes a group of the attacker.
 //   "A bootstrapping code is known only to the host and the new device whose bootstrapping it is issued for, and a
 //   short bootstrapping code is not guessed within the attempts the new device and the host allow."
@@ -6992,7 +6992,7 @@ lemma guessed_short_code_gives_a_group_of_the_attacker: exists-trace
 // The exception of new_device_takes_a_group_only_from_a_holder_of_the_code with a short code read from its carrier:
 // it gives a group from a host that does not hold the code; nothing is guessed or captured.
 // Every honest step of the run is named, and there is no other of its kind: a run of this form is a run of the
-// exception, with a group of one founder and two next owner keys.
+// exception, with a group of one founder and two recovery keys.
 // exception (assumption 8): with the short code read, a new device takes a group of the attacker.
 //   "A bootstrapping code is known only to the host and the new device whose bootstrapping it is issued for, and a
 //   short bootstrapping code is not guessed within the attempts the new device and the host allow."
@@ -7131,7 +7131,7 @@ lemma read_code_and_copied_host_key_replace_the_named_host: exists-trace
     & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
 // Every honest step of the run is named, and there is no other of its kind: a run of this form is a run of the
-// exception, with a group of one founder and two next owner keys.
+// exception, with a group of one founder and two recovery keys.
 // exception (Residual risk): with the owner key stolen, a new device takes a host that the group owner never named.
 //   "A stolen owner key of an epoch approves the group states of that epoch and can remove a group member from the
 //   group"
@@ -7264,7 +7264,7 @@ lemma read_code_admits_a_device_that_took_no_group: exists-trace
     & not (Ex v0 v1 v2 #x. BootstrapAnnounce(v0, v1, v2) @ x)"
 
 // Every honest step of the run is named, and there is no other of its kind: a run of this form is a run of the
-// exception, with a group of one founder and two next owner keys.
+// exception, with a group of one founder and two recovery keys.
 // exception (Attacker): with the code read, the attacker goes through bootstrapping under the key of a compromised
 //   device.
 //   "can obtain everything a compromised device stores and act on its behalf"
@@ -7520,7 +7520,7 @@ lemma compromised_device_is_shown_by_copied_key_evidence: exists-trace
 
 /* ---------------------------------------------------------------------------- helper and properties: moves */
 
-// A device moves to the next epoch only by an owner key update record that the next owner key of the
+// A device moves to the next epoch only by an owner key update record that the recovery key of the
 // group it leaves approved, unless that key is revealed or is no key of a group owner (a group the adversary made a
 // device move to). It is proved by induction and used by the lemmas after it. The lemmas about moves stand
 // last, so that no other lemma rests on it.
@@ -7559,13 +7559,13 @@ lemma no_step_into_the_next_epoch_without_its_owner_key [reuse, use_induction, h
     | not (Ex #o. NextOwner(N) @ o)"
 #endif
 
-// A device moves to the next epoch only by an owner key update record approved with the next owner
+// A device moves to the next epoch only by an owner key update record approved with the recovery
 // key that the group it belonged to commits to: the record names that group, the group it moves to,
-// with the hash of the next owner key after it, and the suite of the device. The owner key of the group
+// with the hash of the recovery key after it, and the suite of the device. The owner key of the group
 // left takes no part, so its being revealed is no exception.
 // The variants are searched in the default order of the prover.
 // property (goal 10): a device passes to the next epoch only by an update signed with the owner key named before.
-//   "Each epoch names, by its hash, the next owner key"
+//   "Each epoch names, by its hash, the recovery key"
 #ifdef WITHOUT_SIGNATURE_ON_OWNER_KEY_UPDATE | WITHOUT_EPOCH_IN_OWNER_KEY_UPDATE_SIGNATURE | WITHOUT_CHECK_OF_GROUP_IN_OWNER_KEY_UPDATE | WITHOUT_NEXT_KEY_HASH_IN_UPDATE_SIGNATURE
 lemma next_epoch_is_approved_by_the_named_next_owner_key:
   "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>

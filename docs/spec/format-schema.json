@@ -235,7 +235,7 @@
           "value": 32
         },
         {
-          "name": "next_owner_key_proof",
+          "name": "recovery_key_proof",
           "value": 33
         },
         {
@@ -595,7 +595,7 @@
           "width": 2
         },
         {
-          "name": "next_owner_key_hash",
+          "name": "recovery_key_hash",
           "type": "opaque",
           "kind": "bytes",
           "length": "Nh",
@@ -1359,7 +1359,7 @@
       }
     },
     {
-      "name": "NextOwnerKey",
+      "name": "RecoveryKey",
       "kind": "struct",
       "section": "6.5",
       "fields": [
@@ -1370,7 +1370,7 @@
           "width": 2
         },
         {
-          "name": "owner_key",
+          "name": "public_key",
           "type": "opaque",
           "kind": "bytes",
           "length": "Nko",
@@ -1434,11 +1434,11 @@
         },
         {
           "name": "confirming_key",
-          "type": "NextOwnerKey",
+          "type": "RecoveryKey",
           "kind": "struct"
         },
         {
-          "name": "next_owner_key_hash",
+          "name": "recovery_key_hash",
           "type": "opaque",
           "kind": "bytes",
           "length": "Nh",
@@ -1516,7 +1516,7 @@
         },
         {
           "name": "closing_key",
-          "type": "NextOwnerKey",
+          "type": "RecoveryKey",
           "kind": "struct"
         },
         {
@@ -1741,7 +1741,7 @@
       }
     },
     {
-      "name": "NextOwnerKeyProof",
+      "name": "RecoveryKeyProof",
       "kind": "struct",
       "section": "6.9",
       "fields": [
@@ -4747,8 +4747,8 @@
           "kind": "struct"
         },
         {
-          "name": "next_owner_key_proof",
-          "type": "NextOwnerKeyProof",
+          "name": "recovery_key_proof",
+          "type": "RecoveryKeyProof",
           "kind": "struct"
         }
       ],

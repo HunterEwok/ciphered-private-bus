@@ -169,7 +169,7 @@ query device_key: verification_key, host_key: verification_key, number: bitstrin
     || event(ConfirmingKeyStolen(confirming_key)).
 
 (* run a_stolen_confirming_key_names_another_host_to_a_new_device
-   Residual risk: "A stolen next owner key controls the entire group" *)
+   Residual risk: "A stolen recovery key controls the entire group" *)
 query device_key: verification_key, host_key: verification_key, number: bitstring,
     confirming_key: verification_key, epoch: nat, next_hash: bitstring,
     owner_key: verification_key, state_number: bitstring, host_index: line_index,
@@ -477,7 +477,7 @@ let Capture(device_signing_key: signing_key, capturable: bool) =
   event DeviceCaptured(verification_key_of(device_signing_key)); out(network, device_signing_key).
 
 (* The owner key of the epoch approves any group state of that epoch shown to the group owner. The
-   confirming key of the epoch confirms that owner key alone, and signs, as the next owner key of the
+   confirming key of the epoch confirms that owner key alone, and signs, as the recovery key of the
    epoch before it, whatever the other parts have it sign (format, Section 6.5). The attacker may
    steal both. *)
 let GroupOwner(confirming_signing_key: signing_key, owner_signing_key: signing_key,

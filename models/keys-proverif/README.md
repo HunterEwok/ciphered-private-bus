@@ -31,9 +31,9 @@ says who can have made or read a message, not which of two messages is newer.
 ## The keys of the group owner
 
 Each epoch has two keys of the group owner ([goals](../../docs/spec/goals.md), goal 10). The model
-calls the key that began the epoch its confirming key: it is the next owner key of the epoch before,
+calls the key that began the epoch its confirming key: it is the recovery key of the epoch before,
 or, in the first epoch, a key made for this alone. A Group names the confirming key, the epoch number
-and the hash of the next owner key. The confirming key signs one confirmation, which names the cipher
+and the hash of the recovery key. The confirming key signs one confirmation, which names the cipher
 suite, the Group and the owner key of the epoch; the owner key approves the group states of the epoch.
 
 A device takes a confirmation from anyone, so no property depends on which message carries it. In one
@@ -108,7 +108,7 @@ About the parties, each with its place in the assumptions of the
 [goals](../../docs/spec/goals.md#attacker-and-assumptions):
 
 - The keys of the group owner are secret except where an event of the model says that one is stolen (1).
-- The group owner does not make two owner key updates or confirm two owner keys with one next owner
+- The group owner does not make two owner key updates or confirm two owner keys with one recovery
   key, nor confirm one owner key in two epochs, nor approve two group states with one number (1).
 - A device keeps the owner key it took in an epoch to the end of the epoch (4).
 - The host keeps its last host number in nonvolatile memory, so each group state certificate that it
@@ -135,8 +135,8 @@ Where the model gives the attacker more than the bus does:
   a permission or through the host.
 - The attacker obtains every signature that the other parts model, on content of its choice.
 - The group owner signs with an owner key any group state of its epoch that the attacker chooses. In the
-  parts other than `owner.pv`, the group owner also signs with a next owner key, on content of the
-  attacker's choice, owner key updates, group closure and the proof of the next owner key.
+  parts other than `owner.pv`, the group owner also signs with a recovery key, on content of the
+  attacker's choice, owner key updates, group closure and the proof of the recovery key.
 - A device takes the owner key of an epoch and its confirmation from the network, also in
   bootstrapping. In `sessions.pv` it may take another confirmed key with each group state.
 

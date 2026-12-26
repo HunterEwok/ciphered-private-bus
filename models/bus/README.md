@@ -16,14 +16,14 @@
   under, nor one that revokes the key of its own host or suspends its own host, which is malformed; the
   first group state certificate the host signs for a group state suspends no member; the host keeps its
   suspensions in persistent memory;
-- the owner key of an epoch, which alone approves the group states of that epoch, and the next owner key,
+- the owner key of an epoch, which alone approves the group states of that epoch, and the recovery key,
   whose hash the epoch holds and which confirms the owner key of the epoch it begins (the one of the first
   epoch is confirmed with a key made for that alone); a device takes a group state, one that removes it
   included, only under an owner key confirmed for the epoch of that state, keeps that key while it holds the
   epoch, and takes no group state of the epoch under another one, confirmed or not; a new device keeps the
   owner key of the group state it is shown; the group owner confirms the owner key of an epoch on one device,
   the host, also before it holds a group state of that epoch;
-- the owner key update, which opens the next epoch and which only the next owner key approves, as it alone
+- the owner key update, which opens the next epoch and which only the recovery key approves, as it alone
   closes the group (pre-rotation); every two adjacent epochs are so
   linked, a fact the reachable runs are asked with and the proof does without (check 2); the move
   of a device to it, epoch by epoch through the record of each, by the device's own comparison of
@@ -31,7 +31,7 @@
   member may also pass into the next epoch by the record of its epoch alone, with the group state it
   holds, and then takes nothing of the epoch it left and, until it holds a group state of its new epoch,
   takes no group state certificate, opens no transfer and accepts no setup packet; the records are taken
-  from anybody, the host brings them; group closure carries only the signature of the next owner key,
+  from anybody, the host brings them; group closure carries only the signature of the recovery key,
   anybody may deliver it, a device takes it in the epoch it closes, which a device that missed updates
   reaches by the records (the model takes group closure of a later epoch in one step, with the records);
   a device keeps the group closure it took in persistent memory;
@@ -101,8 +101,8 @@
   explicit forgetting drops every transfer up to its threshold, while a receiver that frees the record
   of a finished transfer to make room for a new one raises its threshold and keeps its open transfers;
 - an adversary that owns the network and may compromise any device at any time, and may steal any
-  owner key or next owner key: a stolen owner key approves group states of its own epoch and gives nothing
-  in the next one; a stolen next owner key, also after its owner key update, gives the record and the
+  owner key or recovery key: a stolen owner key approves group states of its own epoch and gives nothing
+  in the next one; a stolen recovery key, also after its owner key update, gives the record and the
   closure of the epoch before to the devices still in it, and confirms an owner key of the thief for the
   devices that keep none of the epoch it began (the second record a thief of such a key may sign after the
   group owner's is in the model of the keys).
@@ -323,7 +323,7 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
 - That an owner key is confirmed is a fact of the model (`confirmed`): that the confirmation is a signature
-  of the next owner key over the group and the owner key is not in it, and neither is the message that
+  of the recovery key over the group and the owner key is not in it, and neither is the message that
   carries it. A host takes its first group state of an epoch in the model also without the step
   `confirm_key`; in the bus the owner key is confirmed first.
 - Two group states of one epoch never have one number in the model, also where they are signed under two

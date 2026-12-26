@@ -62,7 +62,7 @@ GUARD = {
                    '(closed_at(e) | confirmed(g_epoch(e), s_key(e)))',
                    '(forall Y. holds_key(d, Y) & g_epoch(e) = oepoch(d) & !closed_at(e) -> s_key(e) = Y)']
                   + OWN_SESSIONLESS,
-    # the owner key update record of the device's epoch: signed with the next owner key of that epoch; nothing about a
+    # the owner key update record of the device's epoch: signed with the recovery key of that epoch; nothing about a
     # sender
     'pass_epoch': ['next_e(oepoch(d), w)', 'updated(oepoch(d))', 'upd_suite(oepoch(d)) = g_suite'] + OWN,
     # the group owner begins the next epoch on a device that is not the host, which holds a group copy: the owner key

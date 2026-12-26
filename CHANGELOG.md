@@ -70,7 +70,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   links it into a C program in which two devices use each protocol.
 - Example application `crates/cpb-tcp-example`: a command-line program for macOS and Linux that
   makes a group, lets a device join it with a bootstrapping code and exchanges messages over TCP
-  with the application protocols. It is not a part of the bus. It keeps the key of the next owner in a
+  with the application protocols. It is not a part of the bus. It keeps the recovery key in a
   directory of its own, refuses files that other users can read, and goes on with a group that it was
   stopped while making. It states the kind of device and the operating system in its description, and
   shows what another device states.
@@ -109,7 +109,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   packet; a group member keeps the host number and the hash of the last one it accepted, so no
   other certificate replaces it under the same number, also after a restart. A group member
   keeps only its own line, the host's line and the group state; each device brings its line,
-  with the epoch and number of its group state, with its session announcement. Each epoch names the next owner key by its hash, and only that
+  with the epoch and number of its group state, with its session announcement. Each epoch names the recovery key by its hash, and only that
   key moves the group to the next epoch, confirms the owner key of that epoch or closes the group;
   every group state carries the owner key confirmation. A group member takes an owner key update
   from anyone. Only the group owner closes the group: a group member that takes the group
@@ -140,7 +140,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   gives and the bus does not interpret. The group owner approves group states, updates the owner key
   and closes the group on the host, and holds the owner keys outside the bus. A group copy, which
   the application carries to a new host, holds the group state, the display names, the owner key
-  updates and a proof made with the next owner key; a device that takes it with that key becomes
+  updates and a proof made with the recovery key; a device that takes it with that key becomes
   the host once the group owner updates the owner key and approves a group state on it, whether
   the former host works or is lost.
 - Application protocols above the bus in `docs/spec/application-protocols.md`: the form Request and
@@ -217,7 +217,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 ### Changed
 
 - Goal 10 is shorter, and each epoch has a new owner key, which approves only the group states of that epoch.
-  The next owner key that began the epoch no longer becomes its owner key: it confirms the owner key once. The
+  The recovery key that began the epoch no longer becomes its owner key: it confirms the owner key once. The
   group owner destroys it once a group copy made after that confirmation, or after the end of that epoch, is
   saved outside the host: until then it repeats the owner key update on another device if the new host is lost.
 - Message format: a `GroupState` begins with an `OwnerKeyConfirmation` (0x22) in place of its cipher suite and

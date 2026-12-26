@@ -76,9 +76,9 @@ fun binder(code_secret, bitstring): bitstring.
 
 (* ---------------------------------------------------------------------------------------------- *)
 (* The group in one epoch (format, Section 5) and the signed content (format, Section 3.4). A Group
-   names the key that began the epoch, the epoch number and the hash of the next owner key; it does
+   names the key that began the epoch, the epoch number and the hash of the recovery key; it does
    not name the owner key of the epoch, which the key that began the epoch confirms by a signature
-   ([GOALS], goal 10). In this model that key is the confirming key of the epoch: the next owner key of
+   ([GOALS], goal 10). In this model that key is the confirming key of the epoch: the recovery key of
    the epoch before, or, in the first epoch, a key made for this alone. A group uses one cipher suite (format, Section 4.1), so the cipher suite is one constant. Every signed
    content begins with the kind of its message, so that a signature of one kind is never taken for a
    signature of another. *)

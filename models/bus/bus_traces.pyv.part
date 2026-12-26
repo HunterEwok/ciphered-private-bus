@@ -141,7 +141,7 @@ sat trace {
   assert exists K, L. acc_setup(K, L) & bad(k_from(K)) & !sent_setup(K, L)
 }
 # group_owner_closes_the_group
-#   life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the
+#   life cycle, step 9: "The group owner makes group closure known, signed with the recovery key, and it ends the
 #   group (goal 10)."
 #   the group owner closes the group and a device learns it
 sat trace {
@@ -598,7 +598,7 @@ sat trace {
   assert exists K, L, Y. acc_setup(K, L) & gone(k_from(K), k_ss(K)) & !bad(k_from(K)) & gone(k_to(K), Y) & k_rs(K) = boot(k_to(K))
 }
 # device_takes_one_more_group_state_before_group_closure
-#   life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the
+#   life cycle, step 9: "The group owner makes group closure known, signed with the recovery key, and it ends the
 #   group (goal 10)."
 #   the group closure is made public; the group owner approves one more group state and a device that has not learned
 #   the group closure learns that state, then the group closure
@@ -665,7 +665,7 @@ sat trace {
   assert exists D, B1, X1, M1. hstate_packet(D, X1, M1, B1) & l_gstate(B1) != known(D) & has_l(D) & !le_l(l_num(B1), held_l(D)) & !bad(D) & hstate_packet(D, boot(D), M1, the_l(D))
 }
 # member_becomes_the_host_after_an_owner_key_update
-#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key, confirms the new
+#   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
 #   owner key with it and approves a group state that names it as host."
 #   a member becomes the host by an owner key update on it and certifies its first group state; the former host takes
 #   that state as a member, and its certificate
@@ -1538,8 +1538,8 @@ sat trace {
     !bad(D) & !bad(H)
 }
 # attacker_with_the_next_owner_key_begins_an_epoch
-#   Residual risk: "A stolen next owner key controls the entire group."
-#   the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and a member
+#   Residual risk: "A stolen recovery key controls the entire group."
+#   the recovery key of an epoch is stolen; the adversary approves the owner key update record with it, and a member
 #   moves to the next epoch by that record
 sat trace {
   owner_decide
@@ -1552,8 +1552,8 @@ sat trace {
   assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(nkey(W1)) & !bad(D)
 }
 # attacker_with_the_next_owner_key_closes_the_group
-#   Residual risk: "A stolen next owner key controls the entire group."
-#   the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
+#   Residual risk: "A stolen recovery key controls the entire group."
+#   the recovery key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
 #   device takes it
 sat trace {
   owner_decide
@@ -1565,10 +1565,10 @@ sat trace {
   assert exists D. ended(D) & !own_closed(known(D)) & !bad(D)
 }
 # used_next_owner_key_stolen_closes_the_group_for_a_late_member
-#   Residual risk: "A stolen next owner key that has already made its owner key update, including one taken from a
+#   Residual risk: "A stolen recovery key that has already made its owner key update, including one taken from a
 #   copy kept outside the bus, can lead the group members that have not yet accepted that update into a branch of the
 #   group of its own, naming any key as host there, or close the group for them."
-#   the group owner moves the group to the next epoch; the next owner key that made that owner key update is stolen
+#   the group owner moves the group to the next epoch; the recovery key that made that owner key update is stolen
 #   after it, and the adversary closes the group with it for a device still in the epoch before
 sat trace {
   owner_decide
@@ -1581,7 +1581,7 @@ sat trace {
   assert exists D, W1, W2. next_e(W1, W2) & own_upd(W1) & stolen(ckey(W2)) & ended(D) & g_epoch(known(D)) = W1 & !own_closed(known(D))
 }
 # stolen_current_owner_key_gives_no_update_and_no_closure
-#   goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the next owner key
+#   goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the recovery key
 #   of this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next
 #   epoch; and group closure, which the group owner may sign with it in advance."
 #   the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a
@@ -1999,7 +1999,8 @@ sat trace {
 }
 # group_owner_creates_a_group_and_its_first_host
 #   life cycle, step 1: "On the device that will be the first host, the group owner creates the group: makes the owner
-#   key and the next owner key, confirms the owner key with a key made for that alone, takes them away and approves
+#   key and the recovery key, confirms the owner key with a key made for that alone, takes the recovery key away and
+#   approves
 #   the first group state with this host."
 #   the group owner creates a group on a device and approves on it the first group state, which names it the host; the
 #   device starts a session and certifies that state
@@ -2280,7 +2281,7 @@ sat trace {
   assert exists D, W1, W2. moved(D, W1, W2) & stolen(ckey(W1)) & own_issued(known(D)) & g_epoch(known(D)) = W2 & (exists Y. took_key(D, W1, Y) & Y != ekey(W1)) & !bad(D)
 }
 # owner_key_is_confirmed_on_the_second_device_of_the_same_update
-#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key, confirms the new
+#   goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
 #   owner key with it and approves a group state that names it as host."
 #   the group owner updates the owner key on the host and, before it confirms the new owner key there, makes the same
 #   owner key update on another device, confirms the new owner key and approves the first group state of the epoch on

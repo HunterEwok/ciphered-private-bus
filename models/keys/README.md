@@ -27,11 +27,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 ## The design in the model
 
 - The group owner has signing keys of two kinds and chooses the cipher suite of its group. The owner key
-  approves the group states of one epoch and nothing else, and every epoch has a new one. The next owner
-  key, kept apart from the host, signs four things: once, when it is made, that it is the next owner
+  approves the group states of one epoch and nothing else, and every epoch has a new one. The recovery
+  key, kept apart from the host, signs four things: once, when it is made, that it is the recovery
   key of the group; the owner key update into the epoch it begins; once, the confirmation of the owner
   key of that epoch; and group closure. The group of one epoch is named by the public half of the key
-  that began the epoch, together with the number of the epoch and the hash of the next owner key (the
+  that began the epoch, together with the number of the epoch and the hash of the recovery key (the
   structure Group of the format), and every approval of the group owner names the group. In the first
   epoch the key that names the group is made for that alone, and confirms the first owner key.
 - A device takes the owner key of its epoch with its confirmation, which names the group, holds it while
@@ -57,7 +57,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   the group closure, and a group state with the proof that its key is absent; no host signs any of
   it.
 - Every signed message begins with a label, the cipher suite, the group and the key of the signer;
-  the group closure, signed with the next owner key, has only the hash of that key, as the group holds it.
+  the group closure, signed with the recovery key, has only the hash of that key, as the group holds it.
   The first announcement of a new device has, in place of the cipher suite and the group, what its
   bootstrapping code names of them.
 - A session announcement is signed with the persistent key. It carries the public half of its session key pair, the
@@ -111,25 +111,25 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   by it, waits, and goes on once anybody brings it the records it lacks, which is a run the prover must
   build.
 - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). The record of the
-  update names the group it leaves, with its epoch, the next owner key with its cipher suite, and the hash
-  of the next owner key after it, and nothing else: no host, no members and no new epoch, which a device counts
-  itself from the epoch of the group it leaves. It is signed with the next owner key of the group it
+  update names the group it leaves, with its epoch, the recovery key with its cipher suite, and the hash
+  of the recovery key after it, and nothing else: no host, no members and no new epoch, which a device counts
+  itself from the epoch of the group it leaves. It is signed with the recovery key of the group it
   leaves, which shows itself in it; the owner key of the
   epoch left signs nothing of it, so its loss or theft neither moves the group nor closes it. The record
-  does not name the owner key of the next epoch either, which the same next owner key confirms apart
+  does not name the owner key of the next epoch either, which the same recovery key confirms apart
   from it. So a second device can take the same record when the first new host is stolen, and the group
   goes on from there by the next update (run `group_returns_after_the_new_host_is_stolen`). A device takes the
   record from anybody: it checks the signature, that the key that signed is the one whose hash its
   group holds, and that the record names its group and its cipher suite, and moves to the group of
   the next epoch with the same persistent key; it is not bootstrapped again. The host, the members and
-  the permissions stay. The group owner may give the next owner key another cipher suite here, which
+  the permissions stay. The group owner may give the recovery key another cipher suite here, which
   is wider (in the format a group has one suite), so the suite a device compares in a record has a
   lemma of its own. The order of the epochs, and that a device takes nothing of an earlier epoch, are
   in `../bus/bus.pyv`.
-- A thief of a next owner key that has made its owner key update, also after the group has moved on, signs
+- A thief of a recovery key that has made its owner key update, also after the group has moved on, signs
   a record of its own, and a device that lags in the epoch before that update
   takes it and moves into the thief's branch of the group, with any host; the prover must build such a run.
-- Group closure carries only the signature of the next owner key of the group, and anybody may
+- Group closure carries only the signature of the recovery key of the group, and anybody may
   deliver it; a device takes it only in the epoch it closes. A device that missed updates first
   passes the epochs it missed by their records, which the host brings it and which it takes from
   anybody, checked as in a move, one step for each epoch, and then takes the closure of its group.
@@ -205,9 +205,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   every guess offline; the model gives the code to an adversary that holds one, and a lemma says that
   none is sent. That the key of the password exchange tests no guess offline is taken from the two
   exchanges and is not derived here.
-- A new device can take the group from a group copy, when the host is lost (format 11.5): the next
-  owner key of a group signs once that it is the next owner key of that group, and the group owner makes
-  that proof only for a group it created or moved to. The new device has the public next owner key from
+- A new device can take the group from a group copy, when the host is lost (format 11.5): the recovery
+  key of a group signs once that it is the recovery key of that group, and the group owner makes
+  that proof only for a group it created or moved to. The new device has the public recovery key from
   its application and everything else from anybody: it checks the hash in the group and the proof, holds
   the group, and then takes an owner key update, the owner key of the new epoch and a group state as a
   member does, the one that names it
@@ -266,7 +266,7 @@ and with `ALL PASS`.
      used by the ones after them: the secret encapsulated to a session stays with its two sessions, a
      device learns the group states of one group until an owner key update, the code secret stays with
      its holders, a session of an uncaptured device is announced only by that device, and a device moves
-     to the next epoch only by a record the next owner key approved, unless that key is revealed or is no
+     to the next epoch only by a record the recovery key approved, unless that key is revealed or is no
      key of a group owner;
    - a **run** is one the prover must build, named by what happens in it: a bootstrapping by a long code
      and by a short one, two members that exchange packets, a pipe made again after its end, the owner

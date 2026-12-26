@@ -127,7 +127,7 @@ MUTS = {
   'a_stopped_device_takes_an_announcement': ('stopped_device_takes_no_step_in_the_group', step('take_announce', ("  !stopped(d) &\n", ""))),
   'a_stopped_device_answers_an_announcement': ('stopped_device_takes_no_step_in_the_group', step('answer', ("  !stopped(m) &\n", ""))),
   'a_device_does_not_compare_epochs': ('device_never_returns_to_an_epoch_it_left device_takes_no_group_state_of_an_epoch_it_left', [(CHAINED, CHAINED.replace("  le_e(a, b) & (", "  ("), 1)]),
-  # an owner key update record or a group closure taken signed with the owner key of the epoch, not its next owner key
+  # an owner key update record or a group closure taken signed with the owner key of the epoch, not its recovery key
   'the_current_owner_key_signs_an_owner_key_update': ('epoch_begins_only_by_the_group_owner_or_a_stolen_next_key', [(CHAINED, CHAINED.replace("updated(W) & upd_suite(W) = g_suite", "(updated(W) & upd_suite(W) = g_suite | cur_upd(W))"), 1)]),
   'a_device_checks_only_the_first_owner_key_update': ('missed_epochs_are_passed_one_by_one_in_order', [(CHAINED, "  le_e(a, b) & (a != b -> updated(a) & upd_suite(a) = g_suite)\n", 1)]),
   'a_device_opens_a_transfer_before_it_begins_a_session': ('device_without_a_session_takes_no_step packet_is_sent_in_a_session_of_the_epoch_of_its_group_state', step('setup', ("  !pending(k_from(k)) &\n", ""))),

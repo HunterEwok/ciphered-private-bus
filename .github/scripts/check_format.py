@@ -1006,7 +1006,7 @@ SIZE_ROWS: dict[str, Row] = {
     "ShortCodeDeviceAnnouncement": Row("ShortCodeDeviceAnnouncement"),
     "ShortCodeConfirmation": Row("ShortCodeConfirmation"),
     "ShortCodeDeviceConfirmation": Row("ShortCodeDeviceConfirmation"),
-    "NextOwnerKeyProof": Row("NextOwnerKeyProof"),
+    "RecoveryKeyProof": Row("RecoveryKeyProof"),
     "GroupCopy": Row(
         "GroupCopy",
         [{"u": u, "f": f} for u in (0, 1, 255) for f in (ONE_MEBIBYTE, 2 * ONE_MEBIBYTE)],

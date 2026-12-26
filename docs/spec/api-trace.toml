@@ -33,7 +33,7 @@ elements = ["cpb_core_sign_group_closure", "CPB_DESTINATION_APPLICATION"]
 
 [[bus_step]]
 step = "owner_update"
-elements = ["cpb_core_update_owner_key", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY", "CPB_RECORD_NEXT_OWNER_KEY_PROOF", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_update_owner_key", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY", "CPB_RECORD_RECOVERY_KEY_PROOF", "CPB_SIGNING_KEY_RECOVERY"]
 
 [[bus_step]]
 step = "bind"
@@ -41,7 +41,7 @@ elements = ["CPB_RECORD_GROUP"]
 
 [[bus_step]]
 step = "create_group"
-elements = ["cpb_core_create_group", "cpb_core_take_group_copy", "CPB_RECORD_GROUP", "CPB_RECORD_NEXT_OWNER_KEY_PROOF", "CPB_ROLE_HOST_WITHOUT_GROUP_STATE"]
+elements = ["cpb_core_create_group", "cpb_core_take_group_copy", "CPB_RECORD_GROUP", "CPB_RECORD_RECOVERY_KEY_PROOF", "CPB_ROLE_HOST_WITHOUT_GROUP_STATE"]
 
 [[bus_step]]
 step = "continue_group"
@@ -193,7 +193,7 @@ reason = "A step of the attacker: a last data packet it makes reaches the core t
 
 [[bus_step_outside]]
 step = "adv_steal"
-reason = "The attacker steals an owner key or a next owner key; the interface offers no function that exports a private key."
+reason = "The attacker steals an owner key or a recovery key; the interface offers no function that exports a private key."
 
 [[bus_step_outside]]
 step = "adv_decide"
@@ -205,19 +205,19 @@ reason = "A step of the attacker holding the confirming key of an epoch: the own
 
 [[bus_step_outside]]
 step = "adv_update"
-reason = "A step of the attacker holding a next owner key: an owner key update it makes reaches the core through cpb_core_receive."
+reason = "A step of the attacker holding a recovery key: an owner key update it makes reaches the core through cpb_core_receive."
 
 [[bus_step_outside]]
 step = "adv_close"
-reason = "A step of the attacker holding a next owner key: a group closure it makes reaches the core through cpb_core_receive."
+reason = "A step of the attacker holding a recovery key: a group closure it makes reaches the core through cpb_core_receive."
 
 [[bus_step_outside]]
 step = "adv_update_current"
-reason = "A step of the attacker holding the owner key of an epoch: the core checks an owner key update with the next owner key and refuses this one (CPB_CHECK_NEXT_OWNER_KEY)."
+reason = "A step of the attacker holding the owner key of an epoch: the core checks an owner key update with the recovery key and refuses this one (CPB_CHECK_RECOVERY_KEY)."
 
 [[bus_step_outside]]
 step = "adv_close_current"
-reason = "A step of the attacker holding the owner key of an epoch: the core checks a group closure with the next owner key and refuses this one (CPB_CHECK_NEXT_OWNER_KEY)."
+reason = "A step of the attacker holding the owner key of an epoch: the core checks a group closure with the recovery key and refuses this one (CPB_CHECK_RECOVERY_KEY)."
 
 [[bus_step_outside]]
 step = "compromise"
@@ -247,7 +247,7 @@ elements = ["cpb_core_draft_add_member", "cpb_core_approve_draft"]
 
 [[keys_rule]]
 rule = "ApproveUpdate"
-elements = ["cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_RECOVERY"]
 
 
 [[keys_rule]]
@@ -260,7 +260,7 @@ elements = ["cpb_core_sign_group_closure"]
 
 [[keys_rule]]
 rule = "ProveNextKey"
-elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_RECOVERY"]
 
 [[keys_rule]]
 rule = "TakeCopy"
@@ -424,7 +424,7 @@ elements = ["cpb_core_receive", "cpb_core_take_group_copy", "CPB_RECORD_GROUP_ST
 
 [[keys_rule_outside]]
 rule = "RevealNextOwner"
-reason = "The attacker learns a next owner key, or the key that began the first epoch; the interface offers no function that exports a private key."
+reason = "The attacker learns a recovery key, or the key that began the first epoch; the interface offers no function that exports a private key."
 
 [[keys_rule_outside]]
 rule = "RevealOwnerKey"
@@ -589,8 +589,8 @@ kind = "group_copy"
 elements = ["cpb_core_approve_draft", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_GROUP_COPY"]
 
 [[message_kind]]
-kind = "next_owner_key_proof"
-elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_NEXT_OWNER_KEY_PROOF"]
+kind = "recovery_key_proof"
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_RECOVERY_KEY_PROOF"]
 
 [[message_kind]]
 kind = "owner_key_confirmation"
@@ -888,7 +888,7 @@ elements = ["CPB_EVENT_STOPPED", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSE
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "That key signs only four things"
-elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "cpb_core_approve_draft", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_SIGNING_KEY_CONFIRMING", "CPB_CHECK_NEXT_OWNER_KEY"]
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "cpb_core_approve_draft", "CPB_SIGNING_KEY_RECOVERY", "CPB_SIGNING_KEY_CONFIRMING", "CPB_CHECK_RECOVERY_KEY"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -897,7 +897,7 @@ elements = ["CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "On that device the group owner moves the group to a new epoch with the next owner key"
+phrase = "On that device the group owner moves the group to a new epoch with the recovery key"
 elements = ["cpb_core_take_group_copy", "cpb_core_update_owner_key", "cpb_core_draft_begin", "cpb_core_approve_draft"]
 
 [[goal]]

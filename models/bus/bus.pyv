@@ -14,8 +14,8 @@
 # is tied to the session number, which is the value of the counter at that start.
 # An epoch is the time of one owner key, which approves the group states of that epoch and nothing else. The group owner
 # may move the group to a new owner key by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'): every epoch holds the
-# hash of its next owner key, which the group owner keeps apart. The next owner key signs the owner key update record of
-# the epoch, which names that key and the hash of the next owner key after it and nothing else, once the confirmation of
+# hash of its recovery key, which the group owner keeps apart. The recovery key signs the owner key update record of
+# the epoch, which names that key and the hash of the recovery key after it and nothing else, once the confirmation of
 # the owner key of the epoch it begins, and the group closure of the epoch it ends. The owner key of the first epoch is
 # confirmed with a key made for that alone. A device takes a group state only under an owner key confirmed for the epoch
 # of that state (`confirmed`), keeps that key while it holds the epoch, and takes no group state of the epoch under
@@ -30,7 +30,7 @@
 # group state it holds serves its own epoch and earlier ones and not a later one: the two have no pipe until the member
 # has taken the group state of the new epoch, whoever brings it, and then the certificate of the host that state names,
 # as after a start. A device that has not learned of the owner key update goes on in its epoch. The group closure of an
-# epoch carries the signature of the next owner key of its epoch and nothing else: a device takes it only in the epoch
+# epoch carries the signature of the recovery key of its epoch and nothing else: a device takes it only in the epoch
 # it closes, and reaches that epoch by the owner key update records, as any later epoch.
 # A group member keeps only its epoch, and no number of records. The host keeps the records only from an epoch on, the
 # latest ones, and while it is the host the earliest epoch it keeps only rises; it brings a session of an earlier
@@ -55,16 +55,16 @@
 # holds, or was shown when it was bootstrapped, names.
 #
 # Abstractions (assumptions on the environment):
-#  1. the owner key of an epoch approves the group states of its epoch, and the next owner key of the epoch approves
+#  1. the owner key of an epoch approves the group states of its epoch, and the recovery key of the epoch approves
 #     its owner key update record, its group closure and, once, the owner key of the next epoch (`confirmed`); the
 #     owner key of the first epoch is confirmed with a key made for that alone. The owner key the group owner confirms
 #     for an epoch is a function of the epoch (`ekey`): so the group owner confirms no two for one epoch, and no step
 #     of the confirmation is asked before a group state is approved. The adversary may steal any of these keys
 #     (`adv_steal`). With the owner key of an epoch it approves group states of that epoch (`adv_decide`); with the
-#     next owner key it approves what that key approves (`adv_update`, `adv_close`), and any key it likes as an owner
+#     recovery key it approves what that key approves (`adv_update`, `adv_close`), and any key it likes as an owner
 #     key of the epoch that key begins (`adv_confirm`). What it signs with a key that no confirmation names is taken by
 #     no device, and neither is an owner key update record or a group closure signed with the owner key of the epoch
-#     (`adv_update_current`, `adv_close_current`). The key that confirmed the owner key of an epoch is the next owner
+#     (`adv_update_current`, `adv_close_current`). The key that confirmed the owner key of an epoch is the recovery
 #     key of the epoch before (`next_e`), so once stolen, also after its owner key update, it gives the adversary the
 #     owner key update record and the group closure of the epoch before, for the devices still in it, and an owner key
 #     of its own for the devices that hold none of the epoch it began. A group state here may name any host, also
@@ -75,8 +75,8 @@
 #     each other is not expressed. The group owner never approves two group states under one number of an epoch and
 #     never forgets the last number. That the owner key is new in every epoch is not said either: what is proved names
 #     the epoch of the key it speaks of, and a run shows what a key used again loses
-#     (`owner_key_used_again_is_not_cured_by_an_update`). The next owner key of an epoch approves one owner key update
-#     record at most: an epoch here has one record, so a second record, approved by a thief of a next owner key after
+#     (`owner_key_used_again_is_not_cured_by_an_update`). The recovery key of an epoch approves one owner key update
+#     record at most: an epoch here has one record, so a second record, approved by a thief of a recovery key after
 #     the record of the group owner, and the group of the thief it opens are not expressed here; they are in the model
 #     of the keys (`../keys/keys.spthy`, `used_next_owner_key_of_a_past_epoch_leads_a_member_away`). The group closure
 #     of an epoch has the greatest number of the epoch, which no other group state takes: the group owner may approve it in
@@ -387,7 +387,7 @@ sort cstate     # a certified group state: a group state as its host certified i
 sort lnum    # number of a certified group state
 sort epoch     # an epoch: the time of one owner key of the group
 sort suite   # a suite number
-sort okey    # a key of the group owner, or of a thief: an owner key, a next owner key
+sort okey    # a key of the group owner, or of a thief: an owner key, a recovery key
 sort sealnum # sequence number of a packet under the key that seals it
 sort pkey    # a key packets are sealed with: the key of one direction of a pipe
 
@@ -414,21 +414,21 @@ axiom is_top(X) & g_epoch(Y) = g_epoch(X) -> le_g(Y, X)
 axiom is_top(X) & is_top(Y) & g_epoch(X) = g_epoch(Y) -> X = Y
 axiom !is_top(zero)
 immutable constant g_suite: suite   # the suite of the group
-# the owner key the group owner confirms for an epoch, which signs its group states, and the next owner key, whose hash
+# the owner key the group owner confirms for an epoch, which signs its group states, and the recovery key, whose hash
 # the epoch holds and which signs its owner key update record and its group closure
 immutable function ekey(epoch): okey
 immutable function nkey(epoch): okey
-# the key that confirms the owner key of an epoch: the next owner key that began the epoch, or, for the first one, a key
+# the key that confirms the owner key of an epoch: the recovery key that began the epoch, or, for the first one, a key
 # made for that alone
 immutable function ckey(epoch): okey
 # the key a group state is signed with
 immutable function s_key(gstate): okey
-# the epoch right after another one: the next owner key of the one before begins it and confirms its owner key
+# the epoch right after another one: the recovery key of the one before begins it and confirms its owner key
 immutable relation next_e(epoch, epoch)
 axiom next_e(X, Y) -> le_e(X, Y) & X != Y
 axiom next_e(X, Y) & le_e(X, Z) & le_e(Z, Y) -> Z = X | Z = Y
 axiom next_e(X, Y) -> nkey(X) = ckey(Y)
-# Every two adjacent epochs are linked so (goal 10 of the goals: the next owner key that made the owner key update
+# Every two adjacent epochs are linked so (goal 10 of the goals: the recovery key that made the owner key update
 # confirms the owner key of the epoch it began). That is an axiom of the reachable runs only
 # (bus_traces_axioms.pyv.part): the proof and the forbidden runs do without it, so they hold also where two adjacent
 # epochs are not linked
@@ -511,11 +511,11 @@ mutable relation perm(gstate, dev, dev)
 mutable relation closed_at(gstate)
 mutable relation bound(dev)               # devices that entered the group
 mutable function oepoch(dev): epoch           # persistent: the epoch a device holds (before joining: the one it will learn)
-mutable relation updated(epoch)              # owner key update records: the epochs whose next owner key approved one
+mutable relation updated(epoch)              # owner key update records: the epochs whose recovery key approved one
 mutable function upd_suite(epoch): suite           # of such a record: the suite it names
 mutable relation own_upd(epoch)              # ghost: the group owner approved the owner key update record of the epoch
 mutable relation own_closed(gstate)          # ghost: the group owner approved this group closure
-mutable relation stolen(okey)                # ghost: owner keys and next owner keys the adversary holds
+mutable relation stolen(okey)                # ghost: owner keys and recovery keys the adversary holds
 mutable relation own_issued(gstate)          # ghost: the group owner approved this group state
 mutable relation adv_conf(epoch, okey)       # owner keys the adversary confirmed for an epoch, with the stolen key that confirms its owner key
 mutable relation holds_key(dev, okey)        # persistent: the owner key a device keeps of the epoch it holds
@@ -825,7 +825,7 @@ transition owner_decide(e: gstate, h: dev)
   s_key(e) = ekey(g_epoch(e))
 
 # The group closure: a group state with no host, no members and no permissions, under the greatest number of its epoch,
-# signed with the next owner key of the epoch. The group owner approves it at the start of the epoch and keeps it apart;
+# signed with the recovery key of the epoch. The group owner approves it at the start of the epoch and keeps it apart;
 # this step makes it public. A group closure approved ahead names its epoch, so after an owner key update the group
 # owner approves one for the new epoch.
 transition owner_close(e: gstate)
@@ -835,8 +835,8 @@ transition owner_close(e: gstate)
   (new(closed_at(E)) <-> closed_at(E) | E = e) &
   (new(own_closed(E)) <-> own_closed(E) | E = e)
 
-# The owner key update record: the next owner key of an epoch approves it once. It names that key, which the epoch named
-# by its hash, with its suite, and the hash of the next owner key after it, and nothing else: no host, no members and no
+# The owner key update record: the recovery key of an epoch approves it once. It names that key, which the epoch named
+# by its hash, with its suite, and the hash of the recovery key after it, and nothing else: no host, no members and no
 # permissions, and not the owner key of the epoch it begins, which that key confirms apart (`confirm_key`).
 transition owner_update(w: epoch, u: suite)
   modifies updated, upd_suite, own_upd
@@ -845,7 +845,7 @@ transition owner_update(w: epoch, u: suite)
   (new(upd_suite(W)) = if W = w then u else upd_suite(W)) &
   (new(own_upd(W)) <-> own_upd(W) | W = w)
 
-# The adversary steals a key of the group owner: the owner key of an epoch, or a next owner key, before its owner key
+# The adversary steals a key of the group owner: the owner key of an epoch, or a recovery key, before its owner key
 # update or after it. Every key it makes itself it holds as well: here it steals that one too.
 transition adv_steal(k: okey)
   modifies stolen
@@ -865,13 +865,13 @@ transition adv_decide(e: gstate, h: dev)
   stolen(s_key(e))
 
 # With the key that confirms the owner key of an epoch stolen, the adversary confirms any key it likes for that epoch:
-# the next owner key that began the epoch signs the owner key of it once, and a thief of it signs another.
+# the recovery key that began the epoch signs the owner key of it once, and a thief of it signs another.
 transition adv_confirm(w: epoch, k: okey)
   modifies adv_conf
   stolen(ckey(w)) &
   (new(adv_conf(W, K)) <-> adv_conf(W, K) | W = w & K = k)
 
-# With the next owner key of an epoch stolen, the adversary approves what that key approves, as the group owner does:
+# With the recovery key of an epoch stolen, the adversary approves what that key approves, as the group owner does:
 # the owner key update record of the epoch and its group closure.
 transition adv_update(w: epoch, u: suite)
   modifies updated, upd_suite
@@ -886,7 +886,7 @@ transition adv_close(e: gstate)
   (new(closed_at(E)) <-> closed_at(E) | E = e)
 
 # With the owner key of an epoch stolen, the adversary signs with it an owner key update record and a group closure of
-# that epoch. No device takes them: a device checks both with the next owner key of its epoch.
+# that epoch. No device takes them: a device checks both with the recovery key of its epoch.
 transition adv_update_current(w: epoch)
   modifies cur_upd
   stolen(ekey(w)) &
@@ -935,7 +935,7 @@ transition create_group(d: dev, low: epoch)
 # copy, and so begins the next epoch there (format 11.6): the device is from then on a host without a group state and
 # keeps the owner key update records of the copy, from the epoch `low` on, and the one made on it. Its session ends. It
 # keeps its device key and what it holds of copied keys; the group state it held it uses no more. The former host is not
-# asked. Only the group owner updates the owner key on a device: a thief of the next owner key does so elsewhere
+# asked. Only the group owner updates the owner key on a device: a thief of the recovery key does so elsewhere
 # (`pass_epoch`). The device keeps no owner key of the epoch it left, and has none of the new one until the group owner
 # confirms it (`confirm_key`).
 transition continue_group(d: dev, w: epoch, low: epoch)
@@ -1037,8 +1037,8 @@ transition bootstrap(h: dev, d: dev)
 # its superior if and only if it is current, whoever delivered it. The signature of the group owner is current when
 # it is made with the owner key of the epoch the device holds, or, for a group state of a later epoch, with the owner
 # key of that epoch reached by the owner key update record of every epoch from the one the device holds up to it, each
-# signed with the next owner key of its epoch and naming the suite of the group (`chained`); a group closure is signed
-# with the next owner key of its epoch. The owner key of an epoch is one confirmed for it (`confirmed`); a device that
+# signed with the recovery key of its epoch and naming the suite of the group (`chained`); a group closure is signed
+# with the recovery key of its epoch. The owner key of an epoch is one confirmed for it (`confirmed`); a device that
 # keeps the owner key of the epoch it holds takes no group state of that epoch signed with another key, confirmed or
 # not, and none that removes it. So a thief that confirms a key of its own leads away only devices that keep no owner
 # key of that epoch yet, and such a device refuses the group states of the group owner until the next epoch. The state
@@ -1828,7 +1828,7 @@ safety [device_never_returns_to_an_earlier_group_state] known(D) = max_known(D)
 # A device takes a group state, one that removes it included, only under an owner key confirmed for the epoch of that
 # state: by the group owner, or by a thief of the key that confirms it.
 # System Components, group member: "It trusts only the owner key it received when it entered the group and the owner
-#   keys confirmed after it by next owner keys, each named in advance by the epoch it ends."
+#   keys confirmed after it by recovery keys, each named in advance by the epoch it ends."
 safety [group_state_is_taken_only_under_a_confirmed_owner_key] took_key(D, W, Y) -> confirmed(W, Y)
 # A device takes one owner key in an epoch, also where two are confirmed, one of them by a thief: the one under which it
 # took its first group state of the epoch, or was shown one when it was bootstrapped, or the one the group owner
@@ -1846,17 +1846,17 @@ safety [group_state_is_of_the_group_owner_or_a_thief_of_its_epoch] known(D) != z
 safety [group_owner_approves_only_with_the_owner_key_of_the_epoch] own_issued(E) -> s_key(E) = ekey(g_epoch(E))
 # The group owner confirms the owner key of an epoch on one device, also where it made the owner key update on two.
 # Attacker and Assumptions: "The group owner does not approve two group states with the same number or two owner key
-#   updates with the same next owner key, does not confirm two owner keys with the same key or one owner key
+#   updates with the same recovery key, does not confirm two owner keys with the same key or one owner key
 #   in two epochs, and does not forget the last group state number."
 safety [owner_key_of_an_epoch_is_confirmed_on_one_device] key_on(D1, W) & key_on(D2, W) -> D1 = D2
 # goal 2: "Only a group state that the group owner approves makes the new device a group member."
 safety [device_holds_a_group_state_only_after_it_entered_the_group] known(D) != zero -> bound(D)
 # Group closure is the last group state, and it has no host, no members and no permissions. No other group state
 # takes its number.
-# life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the group
+# life cycle, step 9: "The group owner makes group closure known, signed with the recovery key, and it ends the group
 #   (goal 10)."
 safety [group_closure_is_the_last_group_state_of_its_epoch] closed_at(E) & issued(E2) & g_epoch(E2) = g_epoch(E) -> le_g(E2, E)
-# life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the group
+# life cycle, step 9: "The group owner makes group closure known, signed with the recovery key, and it ends the group
 #   (goal 10)."
 safety [last_number_of_an_epoch_belongs_to_group_closure] is_top(E) & issued(E) -> closed_at(E)
 # A device holds a group state of the epoch it holds, or of the epoch it left by the owner key update record alone
@@ -1917,15 +1917,15 @@ safety [no_transfer_until_the_group_state_is_of_the_current_epoch] !other_epoch
 #   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
 #   implementation allows."
 safety [missed_epochs_are_passed_one_by_one_in_order] moved(D, W1, W2) & le_e(W1, W) & W != W2 & le_e(W, W2) -> updated(W) & upd_suite(W) = g_suite
-# The group goes to no key of the adversary and is not closed by it while the next owner key is not stolen: a device
+# The group goes to no key of the adversary and is not closed by it while the recovery key is not stolen: a device
 # passes an epoch only by the record the group owner approved, and takes only the group closure the group owner
-# approved, unless the next owner key of that epoch is stolen. The owner key of an epoch, stolen, gives neither: it
+# approved, unless the recovery key of that epoch is stolen. The owner key of an epoch, stolen, gives neither: it
 # signs group states of its epoch only.
-# goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the next owner key of
+# goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the recovery key of
 #   this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next epoch;
 #   and group closure, which the group owner may sign with it in advance."
 safety [epoch_begins_only_by_the_group_owner_or_a_stolen_next_key] moved(D, W1, W2) & le_e(W1, W) & W != W2 & le_e(W, W2) -> own_upd(W) | stolen(nkey(W))
-# goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the next owner key of
+# goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the recovery key of
 #   this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next epoch;
 #   and group closure, which the group owner may sign with it in advance."
 safety [group_is_closed_only_by_the_group_owner_or_a_stolen_next_key] ended(D) -> own_closed(known(D)) | stolen(nkey(g_epoch(known(D))))
@@ -1967,7 +1967,7 @@ safety [session_ends_with_its_epoch_its_lifetime_or_a_stop] pending(D) & !bad(D)
 # goal 8: "Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot
 #   create or read packets for those sessions."
 safety [device_never_goes_on_in_a_session_it_ended] gone(D, boot(D)) -> pending(D)
-# life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the group
+# life cycle, step 9: "The group owner makes group closure known, signed with the recovery key, and it ends the group
 #   (goal 10)."
 safety [closed_group_has_no_host_no_members_and_no_permissions] closed_at(E) -> !host(E, D) & !member(E, D) & !perm(E, D1, D2)
 # The host of a group state is one of its members.
@@ -2157,19 +2157,19 @@ safety [no_second_session_under_a_boot_count_announced] !count_twice
 safety [member_never_changes_the_host_within_an_epoch] held_host(D, W, H1) & held_host(D, W, H2) -> H1 = H2
 # The host, also without a group state yet or after the group closure, is a device on which the group owner began the
 # epoch it holds. So a host that takes an owner key update made elsewhere is the host no more.
-# goal 10: "On that device the group owner moves the group to a new epoch with the next owner key, confirms the new
+# goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
 #   owner key with it and approves a group state that names it as host."
 safety [host_holds_only_an_epoch_begun_on_it] hosting(D) | stateless(D) | closing(D) -> begun_on(D, oepoch(D))
-# A device on which a new epoch begins has the owner key update of the group owner: a thief of the next owner key makes
+# A device on which a new epoch begins has the owner key update of the group owner: a thief of the recovery key makes
 # no device the host.
-# goal 10: "On that device the group owner moves the group to a new epoch with the next owner key, confirms the new
+# goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
 #   owner key with it and approves a group state that names it as host."
 safety [new_host_begins_its_epoch_only_with_the_group_owner] updated_on(D, W) -> own_upd(W)
 # A host without a group state has no session: it exchanges no packet until a group state names it the host.
 # axiom 2: "Only group members exchange packets."
 safety [host_without_a_group_state_has_no_session] stateless(D) -> pending(D)
 # The first group state a new host takes names it the host.
-# goal 10: "On that device the group owner moves the group to a new epoch with the next owner key, confirms the new
+# goal 10: "On that device the group owner moves the group to a new epoch with the recovery key, confirms the new
 #   owner key with it and approves a group state that names it as host."
 safety [new_host_takes_only_a_group_state_that_names_it] !other_host_taken
 # Every step of the host is taken by the device the group state it holds names as the host, in an epoch the group owner

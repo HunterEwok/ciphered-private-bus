@@ -34,6 +34,9 @@ const NO_PLATFORM_CODE: i32 = 0;
 /// The most store requests of a device that fail before it is quiet: a core that asks again each time at once
 /// would never be.
 const MOST_FAILURES_WITHOUT_QUIET: usize = 64;
+/// With this variable set to 1, a store request for a record whose earlier request is not confirmed breaks a
+/// rule of the interface in every world.
+pub const ONE_STORE_REQUEST_VARIABLE: &str = "CPB_CHECK_ONE_STORE_REQUEST";
 
 /// What a device did with a message given quietly (`World::inject_quietly`).
 #[derive(Clone, Debug)]
@@ -320,6 +323,9 @@ pub struct World {
     /// The kinds of record whose writes and deletions stay unconfirmed, each with its device: the
     /// writes of everything else are answered as `store_policy` says.
     pub left_unconfirmed: Vec<(usize, cpb_record_kind)>,
+    /// Whether a store request for a record whose earlier request is not confirmed breaks a rule of the
+    /// interface; as `ONE_STORE_REQUEST_VARIABLE` says when the world is made.
+    pub one_store_request_for_a_record: bool,
     /// The kinds of record whose deletions fail, each with its device: the record stays, and the deletion is
     /// confirmed with `CPB_STATUS_STORAGE_FAILED`.
     pub kept_at_deletion: Vec<(usize, cpb_record_kind)>,
@@ -382,6 +388,7 @@ impl World {
             history: Vec::new(),
             store_policy: StorePolicy::default(),
             left_unconfirmed: Vec::new(),
+            one_store_request_for_a_record: std::env::var(ONE_STORE_REQUEST_VARIABLE).is_ok_and(|value| value == "1"),
             kept_at_deletion: Vec::new(),
             kept_deletions: 0,
             failures_without_quiet: 0,
@@ -778,6 +785,9 @@ impl World {
                 Operation::Delete => None,
             };
             self.log(participant, Happening::StoreAsked { store_id: store.store_id, name: store.name, record });
+            if self.one_store_request_for_a_record {
+                self.check_no_earlier_request(position, store)?;
+            }
         }
         for transmit in outputs.transmits {
             if transmit.destination == Destination::Application {
@@ -801,6 +811,23 @@ impl World {
             self.ask_signer(participant, request)?;
         }
         Ok(outputs.stores)
+    }
+
+    /// A core asks to write or delete a record only once its earlier request for that record is confirmed
+    /// (api.md 5.2). A second one is noted once for each record of a device; the run goes on, since the
+    /// application carries the requests out in their order.
+    fn check_no_earlier_request(&mut self, position: usize, asked: &StoreRequest) -> Result<(), String> {
+        let device = self.device(position)?;
+        if device.store.asked_earlier(asked.store_id, asked.name).is_none() {
+            return Ok(());
+        }
+        let RecordName { kind, index } = asked.name;
+        let detail = format!("a request for the record {kind:#06x} [{index}], whose earlier request is not confirmed");
+        let violation = Violation { function: "cpb_core_poll_store", detail };
+        if !device.violations.contains(&violation) {
+            device.violations.push(violation);
+        }
+        Ok(())
     }
 
     /// A message for one device carries the address the last message of that device came from, or
@@ -1739,7 +1766,7 @@ mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
     use super::{DEFAULT_STORAGE_FAILURE_CODE, Happening, Heard, RecordOrder, ShownPeer, World, is_evidence};
-    use crate::device::{DeviceConfig, StoreRequest};
+    use crate::device::{DeviceConfig, Outputs, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
     use crate::storage::{Operation, Pending, RecordName};
@@ -1804,6 +1831,27 @@ mod tests {
         assert_eq!(answered.iter().map(|store| store.store_id).collect::<Vec<_>>(), [OF_ANOTHER_RECORD]);
         let refused = world.answer_store(Participant::Device(position), &request(LATER, NAME));
         assert!(refused.is_err_and(|error| error.contains("before the earlier one 1")));
+        Ok(())
+    }
+
+    /// With the check on, a second request for a record is a broken rule, noted once; without it, none is.
+    #[test]
+    fn a_second_request_for_a_record_breaks_a_rule_when_it_is_checked() -> Result<(), String> {
+        const FIRST: u32 = 1;
+        const SECOND: u32 = 2;
+        const THIRD: u32 = 3;
+        const NAME: RecordName = RecordName { kind: 1, index: 0 };
+        for (is_checked, broken_rules) in [(false, 0), (true, 1)] {
+            let (mut world, position) = world_with_a_device()?;
+            world.one_store_request_for_a_record = is_checked;
+            for store_id in [FIRST, SECOND, THIRD] {
+                world.device(position)?.store.request(Pending { store_id, name: NAME, operation: Operation::Delete });
+                let stores = vec![StoreRequest { store_id, name: NAME, operation: Operation::Delete }];
+                world.take_device_outputs(position, Outputs { stores, ..Outputs::default() })?;
+            }
+            let broken = world.violations();
+            assert_eq!(broken.len(), broken_rules, "{broken:?}");
+        }
         Ok(())
     }
 

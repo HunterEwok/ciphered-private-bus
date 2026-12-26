@@ -318,6 +318,10 @@ The long tests, whose names begin with `long_`, such as the one that brings a ke
 to its limit of 2^21 failed packets, are left out of that run and are run with
 `CPB_CONFORMANCE_LONG=1` before the command.
 
+With `CPB_CHECK_ONE_STORE_REQUEST=1` before the command, the simulator checks in every test that a core asks
+to write or delete a record only once its earlier request for that record is confirmed; a core that asks before
+fails each check made after it in that run, and the result line names the record.
+
 The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records,
 bootstrapping codes and group copies a run of the bus gave and give them to the implementation through
 every path by which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2, 7.2, 7.3 and 8.5), and play

@@ -244,6 +244,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - C interface: `CPB_EVENT_CONFLICTING_GROUP_STATE` is new. The core gives it when it discards a group state that
   is validly signed under the number of the group state it holds and differs from it, which shows a stolen owner
   key or an error of the group owner.
+- C interface: the specification now states, without a change of behavior, what still works on a stopped core,
+  which member of `cpb_event_detail` each event fills, which calls queue no log record, in which order the core
+  gives requests for one record, when a transfer received whole frees its place, when a suspension is in force
+  on the host, and more reasons for a status or a check. An application gives a time that counts the sleep of
+  the device or begins a new session after each sleep, and lets no copy of the memory of a core run.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.

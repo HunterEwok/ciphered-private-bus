@@ -31,7 +31,7 @@ kind, with the whole report and the command that repeats it, and FOLDER/findings
 Under Valgrind the first test with a report of a new kind runs once more at once, with --track-origins=yes, which
 is slower still: again.txt beside the report says where a value that nobody had written was created.
 
-The long tests run last. Ctrl-C or SIGTERM ends the run and every process of it, and it prints what it found so
+The long tests start first. Ctrl-C or SIGTERM ends the run and every process of it, and it prints what it found so
 far. The exit status is 0 if nothing was found, 1 if something was, 2 if the run did not start, and 130 if it
 was stopped before every test had run.
 """
@@ -171,7 +171,7 @@ class Test:
 
     @property
     def is_long(self) -> bool:
-        return not run_tests.is_chosen(self.name, long_too=False, text="")
+        return run_tests.is_long(self.name)
 
 
 @dataclass
@@ -317,7 +317,7 @@ class Run:
 
 
 def tests_of_the_suites(text: str) -> list[Test] | None:
-    """The tests of both suites whose names contain the text, built, the long ones last; none if a suite does
+    """The tests of both suites whose names contain the text, built, the long ones first; none if a suite does
     not build."""
     tests = []
     for suite in run_tests.SUITES:
@@ -326,7 +326,7 @@ def tests_of_the_suites(text: str) -> list[Test] | None:
             print(f"the tests of the suite {suite} do not build")
             return None
         tests += [Test(suite, program, name) for program in programs for name in run_tests.tests_of(program)]
-    return sorted((test for test in tests if text in test.name), key=lambda test: test.is_long)
+    return sorted((test for test in tests if text in test.name), key=lambda test: not test.is_long)
 
 
 def is_sanitized(library: Path) -> bool:
@@ -373,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda *_: run.stopped.set())
     long_tests = sum(test.is_long for test in tests)
-    say(f"{checker.name}: {len(tests)} tests, {long_tests} long ones at the end, {arguments.jobs} side by side")
+    say(f"{checker.name}: {len(tests)} tests, {long_tests} long ones first, {arguments.jobs} side by side")
     run.go(arguments.jobs, arguments.report_seconds, int(arguments.memory_gib * BYTES_OF_A_GIB))
     outcomes = {outcome: run.outcomes[outcome] for outcome in (PASSED, FAILED, WITH_A_REPORT)}
     random_findings.write_result(folder, {"tests": len(tests), **outcomes})

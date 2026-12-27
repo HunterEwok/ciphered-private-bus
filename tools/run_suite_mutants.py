@@ -11,11 +11,12 @@ A change that no test notices is called missed: the suite does not check that pa
 the change makes no difference that a user of the library could see. cargo-mutants (https://mutants.rs) lists
 the changes, called mutants, but can only run the tests of Cargo's packages; so this script puts each into a copy
 of the last commit of this repository, builds the library, and runs the tests of the suite, but the long ones, until
-one fails. The tests that caught other mutants of the same file run first, then the quickest.
+one fails. The tests that caught other mutants of the same file run first, then the quickest; a long test starts as soon
+as the others would end before it, so that it does not run alone at the end.
 
 Before the first mutant the tests run on the library as it is, which tells those that pass and how long each takes.
 FOLDER/times.jsonl keeps the times as long as the library and the tests stay the same, so a later run, or one that
-goes on after a stop, runs only the tests that are not there.
+goes on after a stop, runs only the tests that are not there, those first that took the longest with an earlier library.
 
 FOLDER keeps the results from run to run: trials.jsonl has the last trial of each mutant. A run goes on where the
 last one ended: with the mutants never tried, then with those tried with an earlier version of the tests. A mutant of a
@@ -44,7 +45,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
@@ -279,7 +280,7 @@ class Run:
                     if not self.waiting:
                         return
                     mutant = self.waiting.pop(0)
-                    ordered = self.ordered(mutant)
+                    ordered = self.ordered(mutant, copy.jobs)
                 try:
                     self.note(mutant, *copy.try_mutant(mutant, ordered))
                 except StoppedError:
@@ -293,10 +294,18 @@ class Run:
             self.stopped.set()
             raise
 
-    def ordered(self, mutant: Mutant) -> list[Test]:
-        """The tests for a mutant: those that caught others of its file, then the quickest."""
+    def ordered(self, mutant: Mutant, jobs: int) -> list[Test]:
+        """The tests for a mutant: those that caught others of its file, then the quickest, but a long one as soon as
+        the others, shared by the jobs, would end before it."""
         killers = {name: place for place, name in enumerate(self.trials.killers(mutant.file))}
-        return sorted(self.tests, key=lambda test: (killers.get(test.name, len(killers)), test.seconds))
+        first = sorted((test for test in self.tests if test.name in killers), key=lambda test: killers[test.name])
+        others = deque(sorted((test for test in self.tests if test.name not in killers), key=lambda test: test.seconds))
+        left = sum(test.seconds for test in others)
+        while others:
+            is_long = others[-1].seconds * jobs >= left
+            first.append(others.pop() if is_long else others.popleft())
+            left -= first[-1].seconds
+        return first
 
     def said(self) -> str:
         with self.lock:
@@ -356,6 +365,8 @@ class FirstPass:
 
     def tests_that_pass(self, tests: Sequence[Test], jobs: int) -> list[Test]:
         new = [test for test in tests if test.key not in self.known.seconds]
+        # Of a test that is not known, nothing says that it is quick.
+        new.sort(key=lambda test: self.known.earlier.get(test.key, math.inf), reverse=True)
         self.all, self.kept, self.is_building = len(tests), len(tests) - len(new), False
         say(self.said())
         with ThreadPoolExecutor(jobs) as pool:

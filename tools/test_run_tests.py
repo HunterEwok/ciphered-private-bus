@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import io
+import math
 import signal
 import stat
 import tempfile
@@ -23,12 +24,21 @@ JOBS = 3
 TESTS_IN_THE_PROGRAM = 12
 # As many parts as divide the tests of the program unevenly.
 PARTS = 5
+CIPHER_SUITES = ["0x0001", "0x0002"]
 # A program that answers as a Rust test program does, for the one test it is asked to run.
 PROGRAM = """#!/bin/sh
 case $2 in
 passes*) echo "test $2 ... ok"; echo; echo "test result: ok. 1 passed" ;;
 fails) echo "test $2 ... FAILED"; echo; echo "test result: FAILED. 0 passed"; exit 101 ;;
 crashes) printf 'test %s ... ' "$2"; kill -ABRT $$ ;;
+by_suite)
+    for suite in ${CPB_CONFORMANCE_ONLY_SUITE:-0x0001 0x0002}; do
+        echo "{\\"suite\\": \\"$suite\\", \\"all\\": 3, \\"library\\": 2, \\"captured_devices\\": 1}" >>"$CPB_TIMES_LOG"
+    done
+    if [ "$CPB_CONFORMANCE_ONLY_SUITE" = 0x0001 ]; then
+        echo "test $2 ... FAILED"; echo; echo "test result: FAILED. 0 passed"; exit 101
+    fi
+    echo "test $2 ... ok"; echo; echo "test result: ok. 1 passed" ;;
 esac
 """
 
@@ -52,7 +62,7 @@ def printed(tests: list[str], jobs: int) -> tuple[int, write_results.TestRun]:
         path.write_text(PROGRAM, encoding="utf-8")
         path.chmod(stat.S_IRWXU)
         program = run_tests.Program(str(path), Path(folder), "tests/start.rs")
-        status = run_tests.run_all([(program, test) for test in tests], jobs)
+        status = run_tests.run_all([run_tests.Task(program, test) for test in tests], jobs)
     return status, write_results.parse_test_output(output.getvalue())
 
 
@@ -70,11 +80,6 @@ class ProgramTest(unittest.TestCase):
 
 
 class ChoiceTest(unittest.TestCase):
-    def test_long_tests_run_first_and_the_others_keep_their_order(self) -> None:
-        tests = [("one", "start"), ("one", "long_life"), ("two", "tests::again"), ("two", "tests::long_search")]
-        first = [("one", "long_life"), ("two", "tests::long_search"), ("one", "start"), ("two", "tests::again")]
-        self.assertEqual(run_tests.long_ones_first(tests), first)
-
     def test_long_tests_run_only_when_asked(self) -> None:
         self.assertFalse(run_tests.is_chosen("long_run", long_too=False, text=""))
         self.assertFalse(run_tests.is_chosen("tests::long_run", long_too=False, text=""))
@@ -86,31 +91,82 @@ class ChoiceTest(unittest.TestCase):
         self.assertFalse(run_tests.is_chosen("start", long_too=False, text="fuzz_"))
 
 
+class TaskTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.program = run_tests.Program("/target/start", PACKAGE, "tests/start.rs")
+        self.long = run_tests.LongTests({"tests/start.rs::every_suite": 60}, {"tests/start.rs::one_suite": 30})
+
+    def tasks(self, test: str, cipher_suites: list[str]) -> list[tuple[str | None, float]]:
+        tasks = self.long.tasks(self.program, test, cipher_suites)
+        return [(task.cipher_suite, task.seconds) for task in tasks]
+
+    def test_a_long_test_of_every_suite_gets_a_process_for_each(self) -> None:
+        self.assertEqual(self.tasks("every_suite", CIPHER_SUITES), [("0x0001", 30), ("0x0002", 30)])
+        self.assertEqual(self.tasks("one_suite", CIPHER_SUITES), [(None, 30)])
+        self.assertEqual(self.tasks("another", CIPHER_SUITES), [(None, run_tests.SECONDS_OF_ANOTHER_TEST)])
+
+    def test_a_library_of_one_suite_or_none_gives_nothing_to_split(self) -> None:
+        for cipher_suites in ([], CIPHER_SUITES[:1]):
+            self.assertEqual(self.tasks("every_suite", cipher_suites), [(None, 60)])
+
+    def test_the_longest_start_first_and_the_others_keep_their_order(self) -> None:
+        names = ("start", "one_suite", "tests::again", "tests::long_search", "every_suite")
+        tasks = [task for name in names for task in self.long.tasks(self.program, name, [])]
+        first = ["tests::long_search", "every_suite", "one_suite", "start", "tests::again"]
+        self.assertEqual([task.test for task in run_tests.longest_first(tasks)], first)
+
+    def test_every_named_long_test_exists_and_takes_its_suites_as_asked(self) -> None:
+        named = run_tests.long_tests()
+        self.assertFalse(set(named.each_suite_apart) & set(named.whole))
+        for name in [*named.each_suite_apart, *named.whole]:
+            with self.subTest(name):
+                path, _, test = name.partition("::")
+                source = (run_tests.TESTS / "conformance" / path).read_text(encoding="utf-8")
+                _, found, rest = source.partition(f"\nfn {test}() ")
+                self.assertTrue(found)
+                if name in named.each_suite_apart:
+                    self.assertRegex(rest.partition("\n}\n")[0], r"supported_suites\(|both_ways\(")
+
+    def test_no_library_supports_no_suite(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(run_tests.supported_cipher_suites(folder), [])
+        self.assertEqual(run_tests.supported_cipher_suites(None), [])
+
+
 class PartTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tests = [
-            (run_tests.Program(f"/target/{program}", PACKAGE, f"tests/{program}.rs"), f"test_{number}")
+        self.tasks = [
+            run_tests.Task(run_tests.Program(f"/target/{program}", PACKAGE, f"tests/{program}.rs"), f"test_{number}")
             for program in ("start", "events")
             for number in range(TESTS_IN_THE_PROGRAM)
         ]
-        self.parts = [run_tests.tests_of_part(self.tests, run_tests.part(f"{n}/{PARTS}")) for n in range(1, PARTS + 1)]
+        self.parts = self.parts_of(self.tasks)
+
+    def parts_of(self, tasks: list[run_tests.Task]) -> list[list[run_tests.Task]]:
+        return [run_tests.tasks_of_part(tasks, run_tests.part(f"{n}/{PARTS}")) for n in range(1, PARTS + 1)]
 
     def test_every_test_is_in_exactly_one_part(self) -> None:
-        dealt = [test for tests in self.parts for test in tests]
-        self.assertEqual(len(dealt), len(self.tests))
-        self.assertEqual(set(dealt), set(self.tests))
+        dealt = [task for tasks in self.parts for task in tasks]
+        self.assertEqual(len(dealt), len(self.tasks))
+        self.assertEqual(set(dealt), set(self.tasks))
 
-    def test_the_parts_differ_by_at_most_one_test(self) -> None:
-        sizes = [len(tests) for tests in self.parts]
+    def test_parts_of_equal_tests_differ_by_at_most_one(self) -> None:
+        sizes = [len(tasks) for tasks in self.parts]
         self.assertLessEqual(max(sizes) - min(sizes), 1)
 
+    def test_a_long_test_has_a_part_with_less_beside_it(self) -> None:
+        whole = sum(task.seconds for task in self.tasks)
+        for seconds in (whole, math.inf):
+            long = run_tests.Task(self.tasks[0].program, "long_life", None, seconds)
+            another = run_tests.Task(self.tasks[0].program, "slow", None, whole)
+            alone = [tasks for tasks in self.parts_of([*self.tasks, long, another]) if {long, another} & set(tasks)]
+            self.assertEqual(sorted(alone, key=lambda tasks: tasks[0].test), [[long], [another]])
+
     def test_the_parts_do_not_depend_on_the_order_of_the_build(self) -> None:
-        backwards = self.tests[::-1]
-        for number, tests in enumerate(self.parts, start=1):
-            self.assertEqual(run_tests.tests_of_part(backwards, run_tests.Part(number, PARTS)), tests)
+        self.assertEqual(self.parts_of(self.tasks[::-1]), self.parts)
 
     def test_one_part_of_one_is_every_test(self) -> None:
-        self.assertEqual(set(run_tests.tests_of_part(self.tests, run_tests.part("1/1"))), set(self.tests))
+        self.assertEqual(set(run_tests.tasks_of_part(self.tasks, run_tests.part("1/1"))), set(self.tasks))
 
     def test_what_names_no_part_is_refused(self) -> None:
         for text in ("", "1", "0/3", "4/3", "1/0", "a/3", "1/", "-1/3", "1/3/3"):
@@ -126,6 +182,32 @@ class PartTest(unittest.TestCase):
 
 
 class RunTest(unittest.TestCase):
+    def printed_of(self, cipher_suites: list[str | None]) -> str:
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(output):
+            path = Path(folder) / "program"
+            path.write_text(PROGRAM, encoding="utf-8")
+            path.chmod(stat.S_IRWXU)
+            program = run_tests.Program(str(path), Path(folder), "tests/start.rs")
+            run_tests.run_all([run_tests.Task(program, "by_suite", suite) for suite in cipher_suites], JOBS)
+        return output.getvalue()
+
+    def test_a_test_that_fails_for_one_cipher_suite_failed(self) -> None:
+        # The suite that passes ends last or first: the result is the same.
+        output = self.printed_of(["0x0001", "0x0002"])
+        self.assertIn("\nfailed: tests/start.rs::by_suite (cipher suite 0x0001)\n", output)
+        backwards = "\n".join(f"     Running {each}" for each in reversed(output.split("     Running ")[1:]))
+        for text in (output, backwards):
+            self.assertEqual(write_results.parse_test_output(text).statuses, {"tests/start.rs::by_suite": "FAILED"})
+
+    def test_the_table_says_where_the_time_of_a_test_went(self) -> None:
+        lines = self.printed_of([None]).splitlines()
+        table = lines[lines.index(run_tests.HEAD_OF_THE_TABLE) + 1 :]
+        self.assertRegex(table[0], r"^ +\d+\.\d +4\.0 +2\.0 tests/start\.rs::by_suite$")
+        of_suites = [f"      3.0       2.0       1.0     cipher suite {suite}" for suite in CIPHER_SUITES]
+        self.assertEqual(table[1:-1], of_suites)
+        self.assertRegex(table[-1], r" 4\.0 +2\.0 all tests$")
+
     def test_every_test_is_reported_whole_when_several_run_at_once(self) -> None:
         tests = [f"passes_{number}" for number in range(TESTS_IN_THE_PROGRAM)]
         status, run = printed(tests, JOBS)
@@ -145,7 +227,7 @@ class RunTest(unittest.TestCase):
             path.write_text(PROGRAM, encoding="utf-8")
             path.chmod(stat.S_IRWXU)
             program = run_tests.Program(str(path), Path(folder), "tests/start.rs")
-            run_tests.run_all([(program, test) for test in ("fails", "passes", "crashes")], JOBS)
+            run_tests.run_all([run_tests.Task(program, test) for test in ("fails", "passes", "crashes")], JOBS)
         ends = ["failed: tests/start.rs::crashes", "failed: tests/start.rs::fails"]
         self.assertEqual(output.getvalue().splitlines()[-len(ends) :], ends)
 

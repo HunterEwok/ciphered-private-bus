@@ -538,7 +538,7 @@ impl Device {
                 let end = offset.saturating_add(part_size.max(1)).min(record.bytes.len());
                 let part = record.bytes.get(offset..end).unwrap_or_default();
                 // SAFETY: the core is live; the part is valid for the call.
-                let status = unsafe {
+                let status = crate::times::of_library(|| unsafe {
                     cpb_sys::cpb_core_load_record(
                         core,
                         cpb_sys::cpb_record_kind(name.kind),
@@ -548,7 +548,7 @@ impl Device {
                         part.as_ptr(),
                         part.len(),
                     )
-                };
+                });
                 if status != cpb_status::CPB_STATUS_OK {
                     return Ok(call("cpb_core_load_record", status));
                 }
@@ -579,8 +579,12 @@ impl Device {
     /// The device has no power.
     pub fn generate_device_key(&mut self, cipher_suite: cpb_cipher_suite) -> Result<Call, String> {
         let core = self.core()?;
+        crate::times::suite_begins(cipher_suite);
         // SAFETY: the core is live.
-        Ok(call("cpb_core_generate_device_key", unsafe { cpb_sys::cpb_core_generate_device_key(core, cipher_suite) }))
+        Ok(call(
+            "cpb_core_generate_device_key",
+            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_generate_device_key(core, cipher_suite) }),
+        ))
     }
 
     /// Starts the session (api.md 3.1, step 4).
@@ -597,7 +601,10 @@ impl Device {
             }
         }
         // SAFETY: the core is live.
-        Ok(call("cpb_core_start_session", unsafe { cpb_sys::cpb_core_start_session(core, now) }))
+        Ok(call(
+            "cpb_core_start_session",
+            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_start_session(core, now) }),
+        ))
     }
 
     /// Gives a message from the transport, in parts of `part_size` bytes (api.md 4.1); returns the
@@ -616,7 +623,7 @@ impl Device {
             let end = offset.saturating_add(part_size.max(1)).min(message.len());
             let part = message.get(offset..end).unwrap_or_default();
             // SAFETY: the core is live; the address and the part are valid for the call.
-            let status = unsafe {
+            let status = crate::times::of_library(|| unsafe {
                 cpb_sys::cpb_core_receive(
                     core,
                     now,
@@ -626,7 +633,7 @@ impl Device {
                     part.as_ptr(),
                     part.len(),
                 )
-            };
+            });
             offset = end;
             if status != cpb_status::CPB_STATUS_OK || offset >= message.len() {
                 return Ok(call("cpb_core_receive", status));
@@ -652,9 +659,9 @@ impl Device {
         let address = transport_address(from).ok_or_else(|| format!("address of {} bytes", from.len()))?;
         self.heard_from.insert(from.to_vec());
         // SAFETY: the core is live; the address and the part are valid for the call.
-        let status = unsafe {
+        let status = crate::times::of_library(|| unsafe {
             cpb_sys::cpb_core_receive(core, now, &raw const address, message_length, offset, part.as_ptr(), part.len())
-        };
+        });
         Ok(call("cpb_core_receive", status))
     }
 
@@ -666,7 +673,10 @@ impl Device {
     pub fn handle_timeout(&mut self, now: u64) -> Result<Call, String> {
         let core = self.core()?;
         // SAFETY: the core is live.
-        Ok(call("cpb_core_handle_timeout", unsafe { cpb_sys::cpb_core_handle_timeout(core, now) }))
+        Ok(call(
+            "cpb_core_handle_timeout",
+            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_handle_timeout(core, now) }),
+        ))
     }
 
     /// Confirms a store request: `Ok` once written, or `CPB_STATUS_STORAGE_FAILED` with the code of
@@ -679,9 +689,12 @@ impl Device {
         let core = self.core()?;
         let result = if written { cpb_status::CPB_STATUS_OK } else { cpb_status::CPB_STATUS_STORAGE_FAILED };
         // SAFETY: the core is live.
-        Ok(call("cpb_core_confirm_store", unsafe {
-            cpb_sys::cpb_core_confirm_store(core, store_id, result, underlying_code)
-        }))
+        Ok(call(
+            "cpb_core_confirm_store",
+            crate::times::of_library(|| unsafe {
+                cpb_sys::cpb_core_confirm_store(core, store_id, result, underlying_code)
+            }),
+        ))
     }
 
     /// Calls every poll function, in the order of api.md 3.2, until each gives
@@ -886,7 +899,7 @@ impl Device {
         let mut value = T::default();
         value.set_struct_size();
         // SAFETY: the core is live and the structure is valid for writing.
-        let status = unsafe { poll(core, &raw mut value) };
+        let status = crate::times::of_library(|| unsafe { poll(core, &raw mut value) });
         match status {
             cpb_status::CPB_STATUS_EMPTY => Ok(None),
             cpb_status::CPB_STATUS_OK => match copy(&value) {
@@ -944,7 +957,7 @@ impl Device {
             let core = self.core()?;
             let mut store = cpb_store { struct_size: struct_size::<cpb_store>(), ..Default::default() };
             // SAFETY: the core is live and the structure is valid for writing.
-            let status = unsafe { cpb_sys::cpb_core_poll_store(core, &raw mut store) };
+            let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_poll_store(core, &raw mut store) });
             match status {
                 cpb_status::CPB_STATUS_EMPTY => {
                     self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STATUS_EMPTY")?;
@@ -1002,7 +1015,8 @@ impl Device {
             let core = self.core()?;
             let mut transmit = cpb_transmit { struct_size: struct_size::<cpb_transmit>(), ..Default::default() };
             // SAFETY: the core is live and the structure is valid for writing.
-            let status = unsafe { cpb_sys::cpb_core_poll_transmit(core, &raw mut transmit) };
+            let status =
+                crate::times::of_library(|| unsafe { cpb_sys::cpb_core_poll_transmit(core, &raw mut transmit) });
             match status {
                 cpb_status::CPB_STATUS_EMPTY => {
                     self.nothing_unfinished(FUNCTION, |powered| &powered.transmit_parts, "CPB_STATUS_EMPTY")?;
@@ -1076,7 +1090,7 @@ impl Device {
     ) -> Result<Call, String> {
         let core = self.core()?;
         // SAFETY: the core is live; the part is valid for the call.
-        let status = unsafe {
+        let status = crate::times::of_library(|| unsafe {
             cpb_sys::cpb_core_load_record(
                 core,
                 cpb_sys::cpb_record_kind(name.kind),
@@ -1086,7 +1100,7 @@ impl Device {
                 part.as_ptr(),
                 part.len(),
             )
-        };
+        });
         Ok(call("cpb_core_load_record", status))
     }
 
@@ -1145,7 +1159,7 @@ impl Device {
         let core = self.core()?;
         let mut state = cpb_core_state { struct_size: size, ..Default::default() };
         // SAFETY: the core is live and the structure is valid for writing.
-        let status = unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) };
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) });
         Ok(call("cpb_core_get_state", status))
     }
 
@@ -1163,7 +1177,7 @@ impl Device {
         let core = self.core()?;
         let mut state = cpb_core_state { struct_size: struct_size::<cpb_core_state>(), ..Default::default() };
         // SAFETY: the core is live and the structure is valid for writing.
-        let status = unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) };
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) });
         if status != cpb_status::CPB_STATUS_OK {
             return Err(self.unexpected("cpb_core_get_state", status));
         }
@@ -1195,7 +1209,7 @@ impl Device {
         let core = self.core()?;
         let mut peer = cpb_peer_state { struct_size: struct_size::<cpb_peer_state>(), ..Default::default() };
         // SAFETY: the core is live and the structure is valid for writing.
-        let status = unsafe { cpb_sys::cpb_core_get_peer(core, position, &raw mut peer) };
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_get_peer(core, position, &raw mut peer) });
         Ok((call("cpb_core_get_peer", status), peer))
     }
 

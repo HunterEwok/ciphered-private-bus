@@ -324,6 +324,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   update of the copy, as a group member does; it reported one event, with the last epoch, for all of them.
 - A device that becomes a group member by a group state update packet with the group state it was shown at
   bootstrapping reports `CPB_EVENT_GROUP_STATE_ACCEPTED`; it became a member without the event.
+- A new device whose bootstrapping was cut short by a failed write or a loss of power deletes, at its next
+  start, every record of the group it was shown. It kept `CPB_RECORD_GROUP` and
+  `CPB_RECORD_SHOWN_GROUP_STATE`, and a later bootstrapping into another group that was cut short in the
+  same way left records of two groups, with which every start returned `CPB_STATUS_INVALID_RECORD`.
 - A core of the Rust crate that is dropped without `Core::wipe` erases its tables too, with the keys of its
   pipes and the secrets of its codes, not only its areas: they stayed in the memory of the caller. The copies
   of secrets on the stack that the core made while it read the record of the random seed and while it

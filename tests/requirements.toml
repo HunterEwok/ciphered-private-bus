@@ -230,7 +230,7 @@ document = "format"
 section = "9.5"
 phrase = "A group member MUST NOT send a setup or data packet while the group state certificate it holds names its own line in `suspended`, and MUST discard a setup or data packet from a sender whose line that group state certificate names in `suspended` (Section 6.7); a suspension that a later group state certificate lifts no longer holds it back."
 party = "core"
-tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member", "tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member", "tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/schedule_sessions.rs::a_host_takes_nothing_of_a_member_that_has_not_heard_it_is_suspended", "tests/conformance/tests/schedule_sessions.rs::a_suspended_member_stays_so_in_a_new_session_before_its_certificate"]
 
 [[keyword]]
 id = "F-028"

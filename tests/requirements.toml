@@ -251,6 +251,15 @@ tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_t
 not_reached = "the limit of every suite but 0x0005: 2^46 or 2^63 blocks, which no run gives"
 
 [[keyword]]
+id = "F-046"
+document = "format"
+section = "9.10"
+phrase = "In suite 0x0005, with P = 1 889 940 blocks in the longest packet (Section 9.2), a receiver MUST discard a packet whose L is above P before `AEAD-Open`, and does not count it as a failed packet."
+party = "core"
+tests = ["tests/conformance/tests/failed_packets.rs::a_new_device_discards_a_packet_longer_than_it_takes", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+not_reached = "that `AEAD-Open` is not called: a run sees that the packet is discarded for its form or its length, not for its key, and that it is not counted"
+
+[[keyword]]
 id = "F-030"
 document = "format"
 section = "9.10"

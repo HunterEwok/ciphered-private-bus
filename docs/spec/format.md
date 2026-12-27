@@ -1058,9 +1058,8 @@ What this section requires of a device is also in the data.
 - **Keys of an earlier session.** A device erases the keys of a session when the session ends
   (Section 7.1). An attacker that obtained them before that, without the device key, and recorded
   the announcements of that session can deliver these again later. A device takes none of a session
-  older than the one it holds or, while it holds none, as when a permission has been withdrawn and
-  given again, older than the last one it took from that key (Section 7.5): the pipe with the
-  earlier session does not come back. It remembers this only until its own session ends, because the
+  older than the one it holds or, while it holds none, older than the last one it took from that key
+  (Section 7.5): the pipe with the earlier session does not come back. It remembers this only until its own session ends, because the
   recorded addressed session announcement names that session of its own and is not taken in the next
   one (Section 7.2), and without it the two have no packet keys (Section 10.2).
 - **A group member left behind.** A group member whose epoch is older than the oldest owner key

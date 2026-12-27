@@ -29,6 +29,8 @@ FULL_GROUP_STATE = "3: full group state"
 RECOVERY_KEY_PROOF = "4: recovery key proof"
 GROUP_OF_THE_DEVICE = "5: Group of the device"
 LINE_OF_THE_DEVICE = "6: line of the device"
+# The rule for every Group a device takes, whatever message brings it.
+REUSED_RECOVERY_KEY = "Section 6.5: the recovery key of a Group is its confirming key"
 
 
 def failed_check(device: Device, data: bytes, recovery_key: bytes) -> str | None:
@@ -44,6 +46,8 @@ def failed_check(device: Device, data: bytes, recovery_key: bytes) -> str | None
     groups = groups_of(device, copied["owner_key_updates"], group_of(full["group_state"]))
     if groups is None:
         return OWNER_KEY_UPDATES
+    if any(reuses_its_confirming_key(device, group) for group in groups):
+        return REUSED_RECOVERY_KEY
     # The owner key of the copy may differ from that of the group state the device holds.
     if not device.full_group_state_holds(full, group_of(full["group_state"]), of_a_copy=True):
         return FULL_GROUP_STATE
@@ -118,6 +122,13 @@ def groups_of(
             return None
         groups.append(reached)
     return groups if group_of_state in groups else None
+
+
+def reuses_its_confirming_key(device: Device, group: dict[str, Any]) -> bool:
+    """Whether `group` names its own confirming key as its recovery key (Section 6.5)."""
+    wire = device.wire
+    revealed = wire.write("RecoveryKey", {"cipher_suite": wire.suite_name, "public_key": group["confirming_key"]})
+    return wire.ref(RECOVERY_KEY, revealed) == group["recovery_key_hash"]
 
 
 def proves(device: Device, proof: dict[str, Any], latest: dict[str, Any], recovery_key: bytes) -> bool:

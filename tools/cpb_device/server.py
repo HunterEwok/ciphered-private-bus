@@ -116,6 +116,7 @@ class Server:
                 raw(request, "digits"), raw(request, "proposed_name"), optional_raw(request, "pbkdf_salt")
             ),
             "enter_short_code": lambda device, request: device.enter_short_code(raw(request, "digits")),
+            "take_device_code": lambda device, request: device.take_device_code(raw(request, "code")),
             "issue_code": lambda device, _request: {"code": device.issue_code().hex()},
             "evidence_of": lambda device, request: {
                 "bytes": device.evidence_of(
@@ -166,7 +167,10 @@ class Server:
             },
             "update_of": lambda device, request: {
                 "packet": device.update_of(
-                    self.full_group_state_in(device, request), raw(request, "peer"), request["held_number"]
+                    self.full_group_state_in(device, request),
+                    raw(request, "peer"),
+                    request["held_number"],
+                    [bytes.fromhex(update) for update in request.get("updates", [])],
                 ).hex()
             },
             "host_line": lambda device, request: {

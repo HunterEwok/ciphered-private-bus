@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Releases
 
-A release is built by GitHub from a tag of the branch `main` (`.github/workflows/release.yml`) and published
+A release is built by GitHub from a signed tag of the branch `main` (`.github/workflows/release.yml`) and published
 by the maintainer. [Versions and Compatibility](versioning.md) says what its version means.
 
 ## What a release holds
@@ -12,6 +12,7 @@ by the maintainer. [Versions and Compatibility](versioning.md) says what its ver
 | `ciphered-private-bus-VERSION-source.tar.gz` | The files of the repository at the tag |
 | `ciphered-private-bus-VERSION.cdx.json` | The crates that a build may hold, in the format [CycloneDX](https://cyclonedx.org) |
 | `SHA256SUMS` | The SHA-256 of every file above |
+| `ciphered-private-bus-VERSION.intoto.jsonl` | The attestations of the files above, one in a line |
 
 The targets with ready libraries are in `.github/release.toml`: Linux with glibc, macOS and Windows, each on
 x86-64 and on 64-bit Arm, and two microcontrollers, Arm Cortex-M4F and 32-bit RISC-V. Every other target of
@@ -47,14 +48,20 @@ The commands need the [command line of GitHub](https://cli.github.com), here for
 gh release verify v1.0.0 --repo HunterEwok/ciphered-private-bus
 gh attestation verify ciphered-private-bus-1.0.0-x86_64-unknown-linux-gnu.tar.gz \
   --repo HunterEwok/ciphered-private-bus \
-  --signer-workflow HunterEwok/ciphered-private-bus/.github/workflows/release.yml \
+  --signer-workflow HunterEwok/ciphered-private-bus/.github/workflows/release-attestation.yml \
   --source-ref refs/tags/v1.0.0 --deny-self-hosted-runners
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
 The first shows that the release has not changed since it was published, the second that GitHub built the file from
 this tag with the workflow of this repository, and the third that the file arrived whole. With
-`--predicate-type https://cyclonedx.org/bom` the second shows the attested list of dependencies of an archive.
+`--predicate-type https://cyclonedx.org/bom` the second shows the attested list of dependencies of an archive, and
+with `--bundle ciphered-private-bus-1.0.0.intoto.jsonl` it takes the attestations from the file of the release
+instead of from GitHub.
+
+The files are built and attested in a workflow that the workflow of the release calls
+(`.github/workflows/release-attestation.yml`), apart from the workflow that starts the build. This is how a build on
+GitHub meets Build Level 3 of [SLSA](https://slsa.dev) version 1.0.
 
 The tag of a release carries the signature of the maintainer. GitHub verifies it before the files are built, and shows
 the result beside the tag.

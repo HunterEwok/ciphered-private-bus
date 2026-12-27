@@ -46,18 +46,25 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: python3 .github/scripts/release_notes.py "$RUNNER_TEMP/release-notes.md" --tag "$TAG"
-      # The attestation is made only after every check of release.yml has passed.
-      - name: Check that release.yml built the files of the release from this tag
+      # The attestation is made only after every check of release-files.yml has passed. The file of the
+      # attestations in the release has to prove the same as the attestations that GitHub keeps.
+      - name: Check that release-attestation.yml built the files of the release from this tag
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/files"
-          for file in "$RUNNER_TEMP"/files/*; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+          verify() {
+            gh attestation verify "$@" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-attestation.yml" \
               --source-ref "refs/tags/$TAG" --deny-self-hosted-runners
+          }
+          attestations=("$RUNNER_TEMP"/files/*.intoto.jsonl)
+          for file in "$RUNNER_TEMP"/files/*; do
+            if [ "$file" = "${attestations[0]}" ]; then continue; fi
+            verify "$file"
+            verify "$file" --bundle "${attestations[0]}"
           done
           cd "$RUNNER_TEMP/files"
           sha256sum --check SHA256SUMS

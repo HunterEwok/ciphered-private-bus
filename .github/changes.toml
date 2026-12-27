@@ -24,6 +24,7 @@ paths = [
   ".github/scripts/release_tag.py",
   ".github/scripts/reproducible_build.py",
   ".github/scripts/try_archive.sh",
+  ".github/workflows/release-attestation.yml",
   ".github/workflows/release-files.yml",
   ".github/workflows/release.yml",
   "crates/cpb-application-protocols-ffi/c/",

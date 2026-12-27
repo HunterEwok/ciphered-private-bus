@@ -3,7 +3,8 @@
 
 # Builds the files of a release from a tag v* and makes a draft of the release, which the maintainer
 # publishes by hand (docs/releases.md). The draft is made only after the conformance suite and a program in
-# C have passed with the very libraries of the archives (release-files.yml).
+# C have passed with the very libraries of the archives (release-files.yml), and the files have been attested
+# (release-attestation.yml).
 #
 # A run by hand is a rehearsal: it goes the same way without a tag, leaves the files as an artifact of the run and
 # makes no release. A pull request that changes how a release is made runs release-files.yml alone.
@@ -26,43 +27,20 @@ defaults:
     shell: bash
 
 jobs:
-  files:
-    name: files
+  # The files are built and attested in a workflow that is called, apart from this one (release-attestation.yml).
+  build:
+    name: build
     permissions:
       contents: read
-    uses: ./.github/workflows/release-files.yml
-
-  # Neither of the two jobs below checks out the repository or runs a program of it: each has a permission to
-  # write, and gets its files from the jobs above. The attestation has to stay in this file: the signer is the
-  # workflow that holds the job, and publish.yml takes only files signed by release.yml.
-  attestation:
-    name: attestation
-    needs: files
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
       id-token: write
       attestations: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release
-          path: files
-      - name: Attest how and from which commit the files were built
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: files/*
-      - name: Attest the list of dependencies of the archives
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: |
-            files/*.tar.gz
-            files/*.zip
-          sbom-path: files/ciphered-private-bus-${{ needs.files.outputs.version }}.cdx.json
+    uses: ./.github/workflows/release-attestation.yml
 
+  # The job has a permission to write: it does not check out the repository or run a program of it, and gets its
+  # files from the job above.
   draft:
     name: draft of the release
-    needs: [files, attestation]
+    needs: build
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -75,6 +53,10 @@ jobs:
           path: files
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: release-attestations
+          path: files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: release-notes
           path: notes
       - name: Make the draft
@@ -82,8 +64,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.files.outputs.version }}
-          CANDIDATE: ${{ needs.files.outputs.candidate }}
+          VERSION: ${{ needs.build.outputs.version }}
+          CANDIDATE: ${{ needs.build.outputs.candidate }}
         run: |
           gh release create "$TAG" files/* --draft --verify-tag --prerelease="$CANDIDATE" \
             --title "Ciphered Private Bus $VERSION" --notes-file notes/release-notes.md

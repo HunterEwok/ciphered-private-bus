@@ -3,7 +3,7 @@
 
 # Builds the files of a release and tries them: the conformance suite and a program in C run with the very
 # libraries of the archives. It leaves the files as the artifact `release` of the run and the description as
-# `release-notes`. `release.yml` calls it for a release, and `ci.yml` as a rehearsal, for a pull request that changes
+# `release-notes`. `release-attestation.yml` calls it for a release, and `ci.yml` as a rehearsal, for a pull request that changes
 # how a release is made. It writes nothing outside the run, so its jobs may only read.
 
 name: release-files

@@ -522,6 +522,7 @@ rules = [
   { says = "A device takes an announcement that makes such evidence, and has room for evidence about its own key at all times." },
   { says = "A group member takes copied key evidence only about the key of a line it holds: its own, that of the host, or that of a device whose session it holds." },
   { says = "The host takes copied key evidence about the key of any line of its group state." },
+  { says = "Two announcements of a new device that the host took from messages make such evidence too; the host then holds it and reports it to the application, but sends nothing, since its group state has no line of that key to revoke.", see = ["bootstrap"] },
   { says = "A device that has been bootstrapped takes no copied key evidence that another device has made; two announcements of its host that it took from messages, with the same `boot_count` and different `session_key` values, are evidence that it makes itself, holds and reports to the application.", see = ["bootstrap"] },
   { says = "A bootstrapped device that has made such evidence does not stop: it keeps its group state, its Group and its state, ends the pipe with that host and takes no further announcement of it, but still takes a HostLine with its own line, an owner key update and the group closure." },
   { says = "It sends the evidence once to the host of the group state it holds, which is that same device, and then keeps only the key reference; if it restarts before that, it sends the evidence only once another device is the host." },
@@ -671,8 +672,10 @@ rules = [
   { check = "CPB_CHECK_LINE_NOT_HELD", says = "A group member discards an announcement that comes alone from a device other than the host of the group state it holds, and does not look at its `boot_count`." },
   { says = "A line of the sender in a later group state that shows that no permission links the two any more ends the pipe, and the receiver forgets the session.", see = ["pipe"] },
   { says = "A device holds at most one session of each other device." },
+  { says = "The host holds the session that a new device had in its bootstrapping exchange only once the admission request of that device is stored: before that it compares neither the `boot_count` nor the `session_key` of the exchange with an announcement of the device, takes one that passes the other checks as that of a first session, and sends nothing for it until the request is stored.", see = ["admission_request", "bootstrap"] },
+  { says = "Once the host has taken an announcement of the new device from a message, it goes by that announcement and no longer by the session of the exchange." },
   { id = "R-033", check = [
-    { name = "CPB_CHECK_SESSION", when = "The `boot_count` is lower, or the device knows the session only from a bootstrapping exchange." },
+    { name = "CPB_CHECK_SESSION", when = "The `boot_count` is lower, or the `session_key` is another and the device knows the session only from a bootstrapping exchange." },
     { name = "CPB_CHECK_CAPACITY", when = "There is no room for the evidence, or another answer in the clear still waits to be sent." },
   ], says = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; if it took the announcement of that session from a message and not from a bootstrapping exchange, one with the same `boot_count` and another `session_key` makes the two copied key evidence, and for one with a lower `boot_count` the device sends back the one it holds.", see = ["copied_key_evidence"] },
   { says = "An announcement with a higher `boot_count` replaces the session it holds and ends the pipe with the earlier one.", see = ["addressed_session_announcement"] },
@@ -2042,7 +2045,7 @@ see = ["copied_key_evidence", "sessions_of_other_devices"]
 
 [reactions.another_session_under_one_boot_count]
 when = "The device holds an announcement of the sender that it took from a message, with the same `boot_count` and another `session_key`, and the input passes the checks of `sessions_of_other_devices` that stand before that of the session."
-does = ["Takes the two announcements as copied key evidence, if it has room for it, and holds it in nonvolatile memory.", "As a group member, sends the evidence at once to the host, keeps only the key reference and drops that session.", "As a bootstrapped device, ends the pipe with the host, sends the evidence once to it, then keeps only the key reference, and goes on otherwise.", "As the host, does with the evidence as with that of a message."]
+does = ["Takes the two announcements as copied key evidence, if it has room for it, and holds it in nonvolatile memory.", "As a group member, sends the evidence at once to the host, keeps only the key reference and drops that session.", "As a bootstrapped device, ends the pipe with the host, sends the evidence once to it, then keeps only the key reference, and goes on otherwise.", "As the host, does with the evidence as with that of a message, but sends nothing about a new device, which its group state does not name."]
 check = [
   { name = "CPB_CHECK_CAPACITY", when = "There is no room for the evidence, and the device discards the input." },
 ]
@@ -2748,7 +2751,7 @@ sends = ["addressed_session_announcement", "certificate", "update_unavailable"]
 
 [[outcomes.cases]]
 when = "The input comes from a new device that the host has bootstrapped and passes the checks of `sessions_of_other_devices`."
-does = ["Takes it as `sessions_of_other_devices` says, also as the first of a new session.", "Answers with an addressed session announcement of its own, if it has not made one for that pipe.", "Holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Sends the new device its first group state that names it in a group state update packet, once it holds one."]
+does = ["Takes it as `sessions_of_other_devices` says, also as the first of a new session.", "Once the admission request is stored, answers with an addressed session announcement of its own, if it has not made one for that pipe.", "Then holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Sends the new device its first group state that names it in a group state update packet, once it holds one."]
 events = ["CPB_EVENT_PEER_SESSION_STARTED"]
 sends = ["addressed_session_announcement", "group_state_update"]
 

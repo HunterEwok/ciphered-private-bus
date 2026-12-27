@@ -121,6 +121,8 @@ mod unit_chain;
 #[cfg(test)]
 mod unit_closure;
 #[cfg(test)]
+mod unit_conflict;
+#[cfg(test)]
 mod unit_copied;
 #[cfg(test)]
 mod unit_core;
@@ -1008,6 +1010,9 @@ pub struct Core<'m> {
     /// Which records were given back since the core was made.
     records_given: GivenRecords,
     group: Option<HeldGroup>,
+    /// The epoch and the number of the group state held about which it reported another one under that
+    /// number (goal 2), which it does once. No record has them.
+    reported_conflict: Option<(u16, u32)>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
     transmit: Option<Lending>,
@@ -1118,6 +1123,7 @@ impl<'m> Core<'m> {
             group_taken: TakenGroup::NOT_YET,
             records_given: GivenRecords::None,
             group: None,
+            reported_conflict: None,
             hosted: None,
             session: None,
             transmit: None,

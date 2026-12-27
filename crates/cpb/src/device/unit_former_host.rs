@@ -17,7 +17,9 @@
 
 use super::Core;
 use super::config::{Config, Limits};
-use super::events::{EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event};
+use super::events::{
+    EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
+};
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::records::{ONLY_INDEX, encode_removed};
@@ -995,6 +997,9 @@ fn the_host_refuses_a_host_line_that_does_not_make_another_device_the_host_of_a_
         (host_line_message(&later, HOST_LINE), Rule::Epoch),
     ];
     let host = &mut nodes[HOST];
+    // The first message that conflicts with the group state held is reported, which is all it changes.
+    assert_eq!(give(&mut host.core, &anyone(), &cases[0].0), Err(Status::Discarded));
+    assert_eq!(host.event_kinds(), [EVENT_KIND_CONFLICTING_GROUP_STATE]);
     let state = host.core.state();
     for (message, rule) in cases {
         assert_eq!(give(&mut host.core, &anyone(), &message), Err(Status::Discarded), "{rule:?}");

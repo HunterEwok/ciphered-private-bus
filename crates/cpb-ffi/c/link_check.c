@@ -123,6 +123,8 @@
  * in parts.
  */
 #define GROUP_SIZE 4u
+/* The owner key updates each core keeps: the fewest of a host. */
+#define GROUP_KEPT_OWNER_KEY_UPDATES 2u
 #define GROUP_TRANSFERS 2u
 #define GROUP_WINDOW 4u
 #define GROUP_MESSAGE_PART 64u
@@ -810,6 +812,7 @@ static cpb_core_config group_config(const cpb_cipher_suite *suite, cpb_key_locat
     config.limits.max_queued_packets = GROUP_TRANSFERS;
     config.limits.receive_window = GROUP_WINDOW;
     config.limits.max_hosted_members = GROUP_SIZE;
+    config.limits.kept_owner_key_updates = GROUP_KEPT_OWNER_KEY_UPDATES;
     config.limits.max_message_part = GROUP_MESSAGE_PART;
     config.limits.max_queued_outputs = GROUP_QUEUED_OUTPUTS;
     config.limits.max_log_records = GROUP_QUEUED_OUTPUTS;

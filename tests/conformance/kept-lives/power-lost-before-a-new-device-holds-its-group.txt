@@ -4,72 +4,20 @@
 # The power of a new device fails after it wrote the group and the number of the group state it was shown, and before
 # the group state is written: at its next start it deletes them, since it never came to hold the group (goals, goal 2;
 # format 11.2, 13.3, C.1).
-suite 0x0002
+suite 0x0001
 beginning later-epoch
 network loses
 end closed
 seed 1363961154
-permission 185 97 75 176 76 189 139
-deliver-some 141 33 189 46 148 214 114
-rest 75 129 80 184 188 244 77
-deliver-some 224 3 108 211 0 25 196
-deliver-some 162 185 65 227 137 84 40
-deliver-some 48 153 171 79 0 230 199
-owner-key-update 132 120 239 97 239 95 221
-deliver-some 37 156 88 70 61 198 54
-heard-of-a-copy 219 175 214 252 127 249 47
-deliver-some 209 188 151 93 17 171 54
-admission 225 93 75 81 155 166 4
-permission 222 46 80 177 1 110 28
-deliver-some 42 107 41 104 171 188 63
-rest 141 172 55 254 112 243 136
-power-failure 151 6 177 0 81 96 100
-power-failure 175 202 199 208 195 216 31
-rest 6 132 114 124 197 157 178
-deliver-some 254 6 210 60 177 100 143
-deliver-some 153 83 37 21 171 180 55
-lose-message 111 171 134 230 227 137 133
-deliver-some 37 245 63 28 162 169 149
-partition 130 50 193 34 190 18 2
-partition 204 135 179 108 19 148 153
-deliver-some 123 163 146 74 254 87 245
 new-host 104 252 226 193 237 56 221
 owner-key-update 235 65 212 150 198 190 97
 deliver-some 98 229 194 200 132 215 62
-admission 30 199 42 60 174 247 26
-permission 9 72 200 219 248 204 55
-deliver-some 135 118 36 138 90 97 87
-copy 152 15 191 56 67 254 182
-deliver-some 107 137 243 195 72 247 144
-deliver-some 136 234 67 125 146 193 157
-suspension 131 88 152 17 92 45 254
-admission 156 194 18 94 77 195 198
-deliver-some 37 128 209 14 220 28 19
-deliver-some 113 43 175 231 201 64 185
-deliver-some 144 205 222 48 11 57 248
 rest 148 87 136 120 105 199 132
-deliver-some 22 136 152 32 202 109 156
-deliver-message 115 217 116 101 22 26 82
-deliver-some 6 12 113 20 100 34 103
-deliver-some 168 190 21 89 21 179 50
-deliver-some 83 35 252 143 99 66 9
-partition 19 127 128 139 200 181 165
-deliver-some 239 13 2 82 58 251 171
 bootstrapping 238 72 70 164 50 107 56
 deliver-some 221 248 238 245 222 218 181
 removal 252 6 110 198 220 184 69
 deliver-some 238 188 101 171 140 100 241
-removal 127 12 79 101 15 169 212
-deliver-some 142 108 187 222 211 112 32
-rest 60 204 46 91 35 55 196
-deliver-some 137 157 21 25 149 120 103
-rest 64 39 207 173 177 8 173
-deliver-some 30 132 109 61 28 230 223
-copy 28 182 128 62 250 102 86
 store-fault 82 72 201 89 200 177 101
 next-deadline 163 97 11 215 179 234 46
 deliver-some 188 202 223 46 117 135 241
 deliver-some 3 43 127 65 167 97 19
-deliver-some 157 118 213 253 72 32 11
-rest 236 173 224 133 177 80 239
-deliver-some 68 247 138 187 148 179 237

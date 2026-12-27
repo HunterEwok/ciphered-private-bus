@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""Plays one life of a group of core devices again, such as one that tools/run_guided_group.py found.
+"""Plays one life of a group of core devices that is written down, such as one that went wrong.
 
     CPB_LIBRARY_DIR=DIR python3 tools/play_life.py FILE [--shorten NEW_FILE]
 
 DIR holds an ordinary library, as tools/build_core_library.sh makes it without CPB_LIBRARY_BUILD. FILE is a life in the
-form of tests/conformance/kept-lives. The test kept_lives_of_a_group plays it, and what the test prints is shown: the
-account of the run, if the life goes wrong, and what the library printed.
+form of tests/conformance/kept-lives: the finding of each test of tests/conformance/tests/kept_lives.rs ends with one.
+The test kept_lives_of_a_group plays it, and what the test prints is shown: the account of the run, if the life goes
+wrong, and what the library printed.
 
   --shorten  takes steps out of the life as long as it goes wrong in the same way, and writes what is left to NEW_FILE:
              a life for tests/conformance/kept-lives, where every run of the suite plays it. Ctrl-C ends this early,

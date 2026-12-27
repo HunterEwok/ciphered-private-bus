@@ -247,6 +247,10 @@ impl Core<'_> {
                 self.drop_given_copy();
                 self.management.leftovers.add(Leftover::Approved, self.group_records.approved_change.is_some());
                 self.forget_given();
+                if self.shown_group_state.is_some() {
+                    self.shown_record = RecordPlace::Held;
+                    self.delete_shown_records();
+                }
                 Ok(true)
             }
             GivenRole::WithoutState => self.take_without_state(key).map(|()| true),

@@ -89,6 +89,11 @@ const SHOWN_RECORDS: [StoreContent; 3] = [
     StoreContent::NextGroup,
 ];
 
+/// Whether `content` is one of the records of a group state shown.
+const fn is_of_group_shown(content: &StoreContent) -> bool {
+    matches!(content, StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup)
+}
+
 /// When the last message is sent again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Repeat {
@@ -292,14 +297,24 @@ impl Core<'_> {
             self.end_exchange(OWN_EXCHANGE);
             self.end_own_bootstrapping();
         }
-        let writes = StoreQueue::holds(self.store_table, |content| {
-            matches!(
-                content,
-                StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
-            )
-        });
         // The records written of the group state shown are deleted before the first record of the change.
-        !writes && !self.management.leftovers.has(Leftover::Member)
+        !self.writes_shown_records() && !self.deletes_shown_records()
+    }
+
+    /// Whether a record of a group state shown to a device that holds no group waits to be written or
+    /// confirmed.
+    pub(super) fn writes_shown_records(&self) -> bool {
+        StoreQueue::holds(self.store_table, is_of_group_shown)
+    }
+
+    /// Whether records of a group state shown which the device did not come to hold are still to be deleted.
+    fn deletes_shown_records(&self) -> bool {
+        self.management.leftovers.has(Leftover::Member) || self.management.leftovers.has(Leftover::Shown)
+    }
+
+    /// Whether the records of a group state shown are being written, for the device to hold that group.
+    pub(super) fn takes_group_shown(&self) -> bool {
+        self.bootstrapping.is_some_and(|bootstrapping| bootstrapping.shown.is_some())
     }
 
     /// Ends the bootstrapping the device began, if any: the code and what was not written whole of the
@@ -314,12 +329,7 @@ impl Core<'_> {
 
     /// Drops the group state shown whose records are not all written.
     fn drop_shown(&mut self) {
-        StoreQueue::unqueue(self.store_table, |content| {
-            matches!(
-                content,
-                StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
-            )
-        });
+        StoreQueue::unqueue(self.store_table, is_of_group_shown);
         self.areas.erase_next_generation();
         self.group_records.next_group_state = None;
         self.group_records.next_host_line = None;
@@ -329,10 +339,18 @@ impl Core<'_> {
 
     /// Has the records deleted that were written of a group state shown which the device did not come to
     /// hold: beside the records of a group created on it later, or of a group copy given to it, a start
-    /// of the device would read them as those of a group member.
+    /// of the device would read them as those of a group member, and beside those of the next group shown
+    /// to it, as records of that group.
     pub(super) fn delete_shown_records(&mut self) {
-        if self.group.is_none() {
-            self.management.leftovers.add(Leftover::Member, self.management.has_member_records());
+        if self.group.is_some() {
+            return;
+        }
+        let leftovers = &mut self.management.leftovers;
+        leftovers.add(Leftover::Member, self.management.member_records.contains(&true));
+        // A host without a group state has a Group of its own.
+        if self.management.without_state.is_none() {
+            let written = [self.shown_record, self.shown_group_record].contains(&RecordPlace::Held);
+            leftovers.add(Leftover::Shown, written);
         }
     }
 
@@ -501,13 +519,7 @@ impl Core<'_> {
         }
         // Records of one dropped before may still wait for their confirmation, which must not count for
         // these.
-        let still_written = StoreQueue::holds(self.store_table, |content| {
-            matches!(
-                content,
-                StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
-            )
-        });
-        if still_written {
+        if self.writes_shown_records() {
             return Err(discard(Rule::Capacity, here!()));
         }
         let mut counter = Counter::new();
@@ -563,8 +575,8 @@ impl Core<'_> {
         }
         let Some(mut shown) = bootstrapping.shown else { return Ok(()) };
         // The records of this group state take the place of those of one shown before: the deletion
-        // of what is left of that one would delete them.
-        if self.management.leftovers.has(Leftover::Member) {
+        // of what is left of that one would delete them, and a loss of power would leave records of both.
+        if self.deletes_shown_records() {
             return Ok(());
         }
         if !shown.mark_queued && StoreQueue::has_room(self.store_table, 1) {
@@ -588,8 +600,29 @@ impl Core<'_> {
 
     /// Takes the confirmation of the record `content`, if it is one of a group state shown; `false` if
     /// it is of another writer.
-    pub(super) fn shown_record_stored(&mut self, content: &StoreContent, written: bool) -> bool {
+    pub(super) fn shown_record_confirmed(&mut self, content: &StoreContent, written: bool) -> bool {
+        if !self.shown_record_stored(content, written) {
+            return false;
+        }
+        if let StoreContent::Generation { kind, .. } = content {
+            self.note_member_record(*kind, self.next_index(), written);
+        }
+        // Its bootstrapping ended while the record was being written, or one of the records failed.
+        if !self.takes_group_shown() {
+            self.delete_shown_records();
+        }
+        true
+    }
+
+    /// Counts the record `content` for the group state shown.
+    fn shown_record_stored(&mut self, content: &StoreContent, written: bool) -> bool {
         let marks = matches!(content, StoreContent::ShownGroupState { .. });
+        if written && marks {
+            self.shown_record = RecordPlace::Held;
+        }
+        if written && self.group.is_none() && *content == StoreContent::NextGroup {
+            self.shown_group_record = RecordPlace::Held;
+        }
         // A bootstrapped device or a group member writes the others for itself, and none is shown to it.
         let Some(shown) = self.bootstrapping.as_mut().and_then(|bootstrapping| bootstrapping.shown.as_mut()) else {
             return self.group.is_none() || marks;
@@ -604,7 +637,6 @@ impl Core<'_> {
         }
         if marks {
             shown.marked = true;
-            self.shown_record = RecordPlace::Held;
         } else {
             shown.written = shown.written.saturating_add(1);
         }
@@ -638,6 +670,7 @@ impl Core<'_> {
         self.group_records.next_group_state = None;
         self.group_records.next_host_line = None;
         self.group = Some(self.shown_group()?);
+        self.shown_group_record = RecordPlace::None;
         let (device, code_number) = self
             .exchange(OWN_EXCHANGE)
             .map(|exchange| (exchange.device, exchange.code_number))

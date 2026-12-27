@@ -268,8 +268,9 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a length of 0 or a key reference of a wrong length;
     /// `CPB_STATUS_NOT_READY` without a group state certificate taken in the session;
-    /// `CPB_STATUS_SUSPENDED` while it suspends this device; `CPB_STATUS_NO_PEER_SESSION` without a
-    /// pipe to a session of `receiver`; `CPB_STATUS_PEER_KEY_REVOKED` or
+    /// `CPB_STATUS_SUSPENDED` while the group state certificate the device holds suspends it, taken
+    /// in the session or in one before; `CPB_STATUS_NO_PEER_SESSION` without a pipe to a session of
+    /// `receiver`; `CPB_STATUS_PEER_KEY_REVOKED` or
     /// `CPB_STATUS_PEER_KEY_COPIED` for such a key; `CPB_STATUS_NOT_PERMITTED` if the group state
     /// gives no permission; `CPB_STATUS_CAPACITY` without a free place or room for the event;
     /// `CPB_STATUS_NUMBER_EXHAUSTED` after transfer number 2^32 - 1, when a new session begins;
@@ -406,7 +407,7 @@ impl Core<'_> {
     /// number of 0, a payload longer than `CPB_MAX_PAYLOAD_LENGTH` or a last packet not above every
     /// number given; `CPB_STATUS_UNKNOWN_TRANSFER` for a transfer the core does not hold;
     /// `CPB_STATUS_TRANSFER_LIMIT` beyond the declared length or after the packet marked last;
-    /// `CPB_STATUS_SUSPENDED` while the group state certificate suspends this device.
+    /// `CPB_STATUS_SUSPENDED` while the group state certificate the device holds suspends it.
     pub fn send_data(
         &mut self,
         now: u64,
@@ -836,8 +837,8 @@ impl Core<'_> {
 
     /// Writes the next setup packet, or else the next data packet given, into the area of
     /// messages lent: to the host always, to another receiver once a group state certificate is
-    /// taken in the session; nothing while that certificate suspends this device (format 9.5;
-    /// goal 9).
+    /// taken in the session; nothing while the certificate the device holds suspends it (format
+    /// 9.5; goal 9).
     pub(super) fn write_next_transfer_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSFERS, location);
         let Some(held) = self.group else { return Ok(None) };
@@ -962,11 +963,13 @@ impl Core<'_> {
         (ready && peer.pipe.keys.is_some() && !peer.marks.key_revoked).then_some(slot)
     }
 
-    /// The group state certificate taken in the session suspends this device: it sends no setup
-    /// or data packet (format 6.7, 9.5). Without one taken in the session, a member does not know
-    /// it is suspended and sends to the host, which knows (goal 9).
+    /// The group state certificate the device holds suspends it: it sends no setup or data packet,
+    /// to the host neither (format 6.7, 9.5), whether it took that certificate in the session or in
+    /// one before. A later certificate ends it, or a new group state, with which the device holds
+    /// that certificate no more. A device started again holds none before it takes one: it does not
+    /// know it is suspended and sends to the host, which knows (goal 9).
     const fn sends_suspended(&self) -> bool {
-        self.certificate.in_session && self.certificate.own_suspended
+        self.certificate.own_suspended
     }
 
     // ---------------------------------------------------------------------------------------

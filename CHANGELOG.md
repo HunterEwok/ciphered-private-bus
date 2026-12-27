@@ -446,6 +446,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   keeps, and the group copy saved then was refused with `CPB_STATUS_CAPACITY` by every device of the
   same limits: the latest copy could restore no device. The call now returns `CPB_STATUS_CAPACITY`
   until a group state of the epoch reached is approved.
+- A suspended group member that began a new session sent setup and data packets to the host until it took
+  a group state certificate in that session: `cpb_core_open_transfer` and `cpb_core_send_data` returned
+  `CPB_STATUS_OK`, though `cpb_core_state` showed the device as suspended, and the host discarded the
+  packets. They now return `CPB_STATUS_SUSPENDED` while the group state certificate the device holds
+  names its line as suspended, whichever session it was taken in, until a later certificate or a new group
+  state.
 - A host that took copied key evidence while it held a pipe with a device it had bootstrapped, which
   its group state did not name yet, returned `CPB_STATUS_INTERNAL` from every
   `cpb_core_poll_transmit` as long as that pipe lasted. It owes such a device no evidence now.

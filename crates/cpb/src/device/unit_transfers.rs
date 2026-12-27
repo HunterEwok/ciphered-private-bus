@@ -954,16 +954,25 @@ fn a_transfer_not_taken_whole_is_not_taken_again_once_the_revocation_of_its_send
 }
 
 #[test]
-fn a_member_suspended_in_an_earlier_session_sends_to_the_host_until_a_certificate_comes() {
+fn a_member_suspended_in_an_earlier_session_sends_nothing_to_the_host_before_a_later_certificate() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, group) = ready(&mut memories);
     let mut suspending = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
     suspending.suspended = vec![FIRST_LINE];
     certify(&mut nodes, &group, &suspending, FIRST);
     assert_eq!(open(&mut nodes, FIRST, HOST), Err(Status::Suspended));
+    // In its next session the device still holds that certificate, and has taken none in the session.
     nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
     confirm_records(&mut nodes[FIRST].core);
     assert_eq!(settle(&mut nodes), []);
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.ready, state.suspended), (false, true));
+    assert_eq!(open(&mut nodes, FIRST, HOST), Err(Status::Suspended));
+    let sent = send(&mut nodes, (FIRST, HOST, MIN_PACKET_NUMBER), FIRST_PACKET, true, PAYLOAD);
+    assert_eq!(sent, Err(Status::Suspended));
+    assert!(collect(&mut nodes).iter().all(|message| message.from != FIRST));
+    // A later certificate that names its line no more ends it.
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER + 2), FIRST);
     let number = open(&mut nodes, FIRST, HOST).unwrap();
     send(&mut nodes, (FIRST, HOST, number), FIRST_PACKET, true, PAYLOAD).unwrap();
     assert!(collect(&mut nodes).iter().any(|message| message.from == FIRST && reaches(&nodes, message, HOST)));

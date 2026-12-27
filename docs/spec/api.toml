@@ -351,10 +351,10 @@ values = [
   { name = "CPB_CHECK_UNKNOWN_KIND", value = 2, description = "A message kind or packet kind the core does not know, or one that the cipher suite of the group does not define (format 3.5, 4.2)." },
   { name = "CPB_CHECK_CIPHER_SUITE", value = 3, description = "A cipher suite the core does not implement or the group does not use (format 3.5, 4.1)." },
   { name = "CPB_CHECK_LENGTH", value = 4, description = "The length field disagrees with the bytes delivered (format 3.5, 12)." },
-  { name = "CPB_CHECK_MALFORMED", value = 5, description = "A malformed list, a value outside its field, bytes beyond the last field, or a display name that does not have the hash in its line (format 2.2, 3.3, 3.5, 9.13)." },
+  { name = "CPB_CHECK_MALFORMED", value = 5, description = "A malformed list, a value outside its field, bytes beyond the last field, a display name that does not have the hash in its line, or a packet without content or, in suite 0x0005, longer than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.13)." },
   { name = "CPB_CHECK_SIGNATURE", value = 6, description = "A signature does not verify (format 3.4)." },
   { name = "CPB_CHECK_DECAPSULATION", value = 7, description = "Decap rejected an encapsulation (format 4.9)." },
-  { name = "CPB_CHECK_PACKET_KEY", value = 8, description = "No key of the core opens the packet (format 9.3)." },
+  { name = "CPB_CHECK_PACKET_KEY", value = 8, description = "No key of the core opens the packet, or a packet longer than those that a device other than the host sends has the key pointer of no key of the host (format 9.3)." },
   { name = "CPB_CHECK_PACKET_KIND_FOR_KEY", value = 9, description = "The packet kind does not belong to the exchange or direction of its key (format 9.4)." },
   { name = "CPB_CHECK_FAILED_AUTHENTICATION_LIMIT", value = 10, description = "A key reached Nfail and was dropped (format 9.10)." },
   { name = "CPB_CHECK_ADDRESSEE", value = 11, description = "An addressed message names another session or device (format 7.2, 8.3)." },
@@ -583,7 +583,7 @@ values = [
   { name = "CPB_RECORD_CERTIFICATE_NUMBER", value = 7, description = "The host number and the hash of the last group state certificate accepted (assumption 5, format 6.7)." },
   { name = "CPB_RECORD_SHOWN_GROUP_STATE", value = 8, description = "The number of the group state the device was shown in bootstrapping (goal 2)." },
   { name = "CPB_RECORD_COPIED_KEY_EVIDENCE", value = 9, description = "Copied key evidence about one device, held until it is passed to the host; the host keeps it while the device is in the group (goal 8). The index is the slot." },
-  { name = "CPB_RECORD_COPIED_KEY_REFERENCE", value = 10, description = "The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The index is the slot." },
+  { name = "CPB_RECORD_COPIED_KEY_REFERENCE", value = 10, description = "The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The index is the slot. For evidence that came from the host, the core reports CPB_EVENT_COPIED_KEY_EVIDENCE once this record is confirmed; after a failed write it keeps nothing until the evidence comes again." },
   { name = "CPB_RECORD_REMOVED", value = 26, description = "That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7)." },
   { name = "CPB_RECORD_SHORT_CODE_REGISTRATION", value = 27, description = "New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or Q_PW with SESPAKE; not the code. Deleted once the device is bootstrapped with any code, creates a group or takes a group copy, and, with SESPAKE, once the code is spent (format 8.6)." },
   { name = "CPB_RECORD_SHORT_CODE_FAILURES", value = 28, description = "New device: its counts of failed attempts with the short bootstrapping code, written before each attempt. Deleted once the device is bootstrapped with any code, creates a group or takes a group copy; those of a spent code stay until the device issues a new one (format 8.6)." },
@@ -591,9 +591,9 @@ values = [
   { name = "CPB_RECORD_FULL_GROUP_STATE", value = 13, description = "Host: the full group state it hosts. On a device that took a group copy, the one of the copy, from which it begins its draft; it does not make the device the host (format 6.4, 11.5)." },
   { name = "CPB_RECORD_GROUP_STATE_CERTIFICATE", value = 15, description = "Host: the last group state certificate it issued, with its suspensions and key revocations, written before it is sent (assumption 5)." },
   { name = "CPB_RECORD_OWNER_KEY_UPDATE", value = 16, description = "Host, and a device that took a group copy: one owner key update it keeps, made on it or taken in a group copy; the index is the epoch it leaves (format 13.3)." },
-  { name = "CPB_RECORD_OLDEST_KEPT_EPOCH", value = 17, description = "Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3)." },
-  { name = "CPB_RECORD_HOSTED_GROUP", value = 18, description = "Host: the Group of an epoch in which it is or has been the host; the index is the epoch (format 13.3). The core is the host after a restart only with this record of the epoch it is in: a device that stops being the host deletes these records, and a group copy writes none." },
-  { name = "CPB_RECORD_ADMISSION_REQUEST", value = 19, description = "Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5)." },
+  { name = "CPB_RECORD_OLDEST_KEPT_EPOCH", value = 17, description = "Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3). Until it is confirmed and the updates no longer kept are deleted, the next change of the group on this device and a group copy wait." },
+  { name = "CPB_RECORD_HOSTED_GROUP", value = 18, description = "Host: the Group of an epoch in which it is or has been the host; the index is the epoch (format 13.3). The core is the host after a restart only with this record of the epoch it is in: a device that stops being the host deletes these records, and a group copy writes none. Until it is confirmed, the next change of the group on this device waits." },
+  { name = "CPB_RECORD_ADMISSION_REQUEST", value = 19, description = "Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5). Until it is confirmed, the core does not show the request, reports no event of it and does not announce its session to the new device; after a failed write it asks again when the device repeats its acknowledgement." },
   { name = "CPB_RECORD_RECOVERY_KEY_PROOF", value = 31, description = "Host, and a device that took a group copy: the recovery key proof of the Group it holds, which it puts into each group copy (format 6.9, 11.5)." },
   { name = "CPB_RECORD_APPROVED_CHANGE", value = 32, description = "Host, and a device that took a group copy: what the group owner approved and the device has not yet taken, a group state with its number, or an owner key update with its recovery key proof. Written before the group copy (format 11.3, 11.4)." },
   { name = "CPB_RECORD_GROUP_COPY", value = 33, description = "Host, and a device that took a group copy: the group copy with the last approved group state or owner key update, which the application saves outside this device. The bytes are the GroupCopy message itself, from its message header on, with nothing before it (format 11.5). It holds every display name and no private key. cpb_core_take_group_copy takes these bytes as they are on the device that is to become the host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT." },
@@ -1614,7 +1614,7 @@ parameters = [
 name = "cpb_core_close_short_code_window"
 group = "core"
 returns = "cpb_status"
-description = "New device: closes the open window for the short bootstrapping code at once, as at its deadline; an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6)."
+description = "New device: closes the open window for the short bootstrapping code at once, as at its deadline; an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). With no window open it gives CPB_STATUS_SHORT_CODE_WINDOW_CLOSED."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },

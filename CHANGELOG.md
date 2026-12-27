@@ -249,6 +249,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   gives requests for one record, when a transfer received whole frees its place, when a suspension is in force
   on the host, and more reasons for a status or a check. An application gives a time that counts the sleep of
   the device or begins a new session after each sleep, and lets no copy of the memory of a core run.
+- Message format: the specification now states, without a change of the bytes, the order in
+  which a device checks a message, more values that make a message malformed, that a signature with a
+  device key takes fresh randomness, that a group member announces its session again after it takes a later
+  group state and gives its display name only to devices that state names, that a host revokes a copied key
+  of which it holds only the reference, when a receiver raises its threshold of transfer numbers by itself,
+  what a device keeps of a group copy, and how it takes a packet longer than other devices send. Appendix C
+  has the commands `cpb_core_cancel_transfer`, `cpb_core_revoke_bootstrapping_code` and
+  `cpb_core_close_short_code_window`.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.

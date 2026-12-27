@@ -507,8 +507,9 @@ typedef enum cpb_check {
      */
     CPB_CHECK_LENGTH = 4,
     /**
-     * A malformed list, a value outside its field, bytes beyond the last field, or a display name
-     * that does not have the hash in its line (format 2.2, 3.3, 3.5, 9.13).
+     * A malformed list, a value outside its field, bytes beyond the last field, a display name that
+     * does not have the hash in its line, or a packet without content or, in suite 0x0005, longer
+     * than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.13).
      */
     CPB_CHECK_MALFORMED = 5,
     /**
@@ -520,7 +521,8 @@ typedef enum cpb_check {
      */
     CPB_CHECK_DECAPSULATION = 7,
     /**
-     * No key of the core opens the packet (format 9.3).
+     * No key of the core opens the packet, or a packet longer than those that a device other than
+     * the host sends has the key pointer of no key of the host (format 9.3).
      */
     CPB_CHECK_PACKET_KEY = 8,
     /**
@@ -1206,7 +1208,9 @@ typedef enum cpb_record_kind {
     CPB_RECORD_COPIED_KEY_EVIDENCE = 9,
     /**
      * The key reference of a device whose key is copied, kept after the evidence is passed to the
-     * host (goal 8). The index is the slot.
+     * host (goal 8). The index is the slot. For evidence that came from the host, the core reports
+     * CPB_EVENT_COPIED_KEY_EVIDENCE once this record is confirmed; after a failed write it keeps
+     * nothing until the evidence comes again.
      */
     CPB_RECORD_COPIED_KEY_REFERENCE = 10,
     /**
@@ -1247,18 +1251,23 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_OWNER_KEY_UPDATE = 16,
     /**
-     * Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3).
+     * Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3). Until it
+     * is confirmed and the updates no longer kept are deleted, the next change of the group on this
+     * device and a group copy wait.
      */
     CPB_RECORD_OLDEST_KEPT_EPOCH = 17,
     /**
      * Host: the Group of an epoch in which it is or has been the host; the index is the epoch
      * (format 13.3). The core is the host after a restart only with this record of the epoch it is
      * in: a device that stops being the host deletes these records, and a group copy writes none.
+     * Until it is confirmed, the next change of the group on this device waits.
      */
     CPB_RECORD_HOSTED_GROUP = 18,
     /**
      * Host: an admission request it holds until the group owner decides on it; the index is the
-     * slot (format 8.5).
+     * slot (format 8.5). Until it is confirmed, the core does not show the request, reports no
+     * event of it and does not announce its session to the new device; after a failed write it asks
+     * again when the device repeats its acknowledgement.
      */
     CPB_RECORD_ADMISSION_REQUEST = 19,
     /**
@@ -3152,8 +3161,9 @@ cpb_status cpb_core_open_short_code_window(
 /**
  * New device: closes the open window for the short bootstrapping code at once, as at its deadline;
  * an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core
- * reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). Not
- * thread-safe: call it for one object from one thread at a time.
+ * reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). With no
+ * window open it gives CPB_STATUS_SHORT_CODE_WINDOW_CLOSED. Not thread-safe: call it for one object
+ * from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

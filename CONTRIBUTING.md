@@ -110,7 +110,7 @@ The rest of this file records the conventions the maintainer follows.
   ([tools/fuzz/README.md](tools/fuzz/README.md)). The fuzzers of the conformance suite run every night too,
   with new inputs; `tools/run_suite_fuzzers.py` says how to run them here. `tools/run_random_tests.py` runs both
   until it is stopped, on all processors. An input at which a fuzzer failed becomes a test in the change that
-  corrects the fault.
+  corrects the fault. `tools/play_life.py` plays one life of a whole group again and makes it shorter.
 - **Checks of memory.** `tools/run_memory_checks.py` runs every test of the conformance suite with AddressSanitizer or
   Valgrind and says of each report whether it names the library or the tests. With Valgrind and a library built with
   optimization, give it `--suppressions crates/cpb-ffi/valgrind.supp`: that file names the places where such a build

@@ -472,10 +472,11 @@ A life begins from the records of a group that is made once, so that short lives
 stand in its own line alone: a line changed, added or taken out leaves the other steps as they were. A script
 has a form of bytes too, in which any bytes are one, for a search that changes them.
 
-`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. The finding of each test of `kept_lives.rs`
-ends with the script of its life: saved as a file of that folder, it is played from then on, and
-`CPB_KEPT_LIVES` plays a file from elsewhere. `long_speed_of_written_lives` measures how many lives a core plays
-in a second in each cipher suite and what takes the time, and writes that to the file `CPB_FUZZ_PROGRESS` names.
+`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. The finding of each test of `kept_lives.rs` ends
+with the script of its life: saved as a file of that folder, it is played from then on, and `tools/play_life.py` plays a
+file from elsewhere, and can take out of it the steps that the finding does not need. `long_speed_of_written_lives`
+measures how many lives a core plays in a second in each cipher suite and what takes the time, and writes that to the
+file `CPB_FUZZ_PROGRESS` names.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

@@ -379,10 +379,9 @@ struct Areas<'m> {
     message_out: &'m mut [u8],
     message_part: &'m mut [u8],
     message_in: &'m mut [u8],
-    answer_signature: &'m mut [u8],
-    /// Host: the signature of the own addressed session announcement sent to the device of each
-    /// slot of the table of peers, while it may have to be sent again.
-    kept_signatures: &'m mut [u8],
+    /// The signature of the own addressed session announcement to the device of each slot of the table
+    /// of peers, while it may have to be sent again.
+    answer_signatures: &'m mut [u8],
     evidence: &'m mut [u8],
     /// Bytes of the place of one copied key in `evidence`.
     evidence_stride: usize,
@@ -495,8 +494,7 @@ impl<'m> Areas<'m> {
         let (message_out, rest) = rest.split_at_mut_checked(areas.message_out)?;
         let (message_part, rest) = rest.split_at_mut_checked(areas.message_part)?;
         let (message_in, rest) = rest.split_at_mut_checked(areas.message_in)?;
-        let (answer_signature, rest) = rest.split_at_mut_checked(areas.answer_signature)?;
-        let (kept_signatures, rest) = rest.split_at_mut_checked(areas.kept_signatures)?;
+        let (answer_signatures, rest) = rest.split_at_mut_checked(areas.answer_signatures)?;
         let ([evidence, peer_bytes, certificate], rest) =
             split_each(rest, [areas.evidence, areas.peer_bytes, areas.certificate])?;
         let (certificate, next_certificate) = halves(certificate)?;
@@ -543,8 +541,7 @@ impl<'m> Areas<'m> {
             message_out,
             message_part,
             message_in,
-            answer_signature,
-            kept_signatures,
+            answer_signatures,
             evidence,
             evidence_stride: areas.evidence.checked_div(plan.copied_slots).unwrap_or(0),
             peer_bytes,
@@ -574,8 +571,7 @@ impl<'m> Areas<'m> {
         self.message_out.zeroize();
         self.message_part.zeroize();
         self.message_in.zeroize();
-        self.answer_signature.zeroize();
-        self.kept_signatures.zeroize();
+        self.answer_signatures.zeroize();
         self.evidence.zeroize();
         self.peer_bytes.zeroize();
         self.windows.zeroize();

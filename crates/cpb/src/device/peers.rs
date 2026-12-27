@@ -9,9 +9,11 @@
 //! session and its own (format 7.2): its own addressed session announcement to it, the shared
 //! secrets of the two encapsulations until the keys of the pipe are derived (format 10.2), and those
 //! keys. The bytes too long for the slot (the session public key of the other device, the two
-//! secrets, the own encapsulation until it is sent, and the display name once checked) lie in the
-//! area of bytes of the peers, at the place of the slot. Its transport addresses, most recent first, lie in a
-//! table of their own, `max_addresses_per_peer` entries for each slot.
+//! secrets, the own encapsulation, and the display name once checked) lie in the area of bytes of the
+//! peers, at the place of the slot. The own encapsulation and the signature of the own addressed
+//! announcement stay until a packet of the other device opens, to send the same announcement again.
+//! Its transport addresses, most recent first, lie in a table of their own, `max_addresses_per_peer`
+//! entries for each slot.
 
 use zeroize::Zeroize;
 
@@ -29,8 +31,8 @@ use crate::status::Status;
 pub(crate) const MAX_SHARED_SECRET_LENGTH: usize = 64;
 
 /// Bytes the core keeps for one peer in `suite`, apart from its slot: the session public key of
-/// the other device (Nks), the secret each side encapsulated (Nss each), the own encapsulation until it is
-/// sent (Nenc), the display name and the announcement of the session held, which it may send back
+/// the other device (Nks), the secret each side encapsulated (Nss each), the own encapsulation (Nenc),
+/// the display name and the announcement of the session held, which it may send back
 /// (format 5, 7.2, 7.3, 10.2).
 #[must_use]
 pub(crate) fn peer_bytes_length(suite: CipherSuite) -> usize {
@@ -63,7 +65,7 @@ pub(super) struct PeerBytes<'a> {
     pub(super) own_secret: &'a mut [u8],
     /// The secret the other device encapsulated to the own session.
     pub(super) their_secret: &'a mut [u8],
-    /// The own encapsulation, until the own addressed session announcement is written.
+    /// The own encapsulation, as long as the own addressed session announcement may be sent.
     pub(super) own_encapsulation: &'a mut [u8],
     /// The display name, once checked.
     pub(super) display_name: &'a mut [u8],
@@ -86,9 +88,10 @@ pub(super) fn peer_bytes(area: &mut [u8], suite: CipherSuite, slot: usize) -> Op
     Some(PeerBytes { session_key, own_secret, their_secret, own_encapsulation, display_name, announcement })
 }
 
-/// The place in `area` of the signature kept of the own addressed session announcement to the
-/// device of slot `slot`, for the group suite `suite`; `None` in a core that never hosts.
-pub(super) fn kept_signature(area: &mut [u8], suite: CipherSuite, slot: usize) -> Option<&mut [u8]> {
+/// The place in `area` of the signature of the own addressed session announcement to the device of
+/// slot `slot`, for the group suite `suite`; `None` if the area is too short, which the plan of the
+/// memory never makes it.
+pub(super) fn answer_signature(area: &mut [u8], suite: CipherSuite, slot: usize) -> Option<&mut [u8]> {
     let length = suite.lengths().device_signature;
     let start = length.checked_mul(slot)?;
     area.get_mut(start..start.checked_add(length)?)
@@ -159,14 +162,14 @@ pub(super) enum Answer {
     Cancelled,
 }
 
-/// What a host keeps of its addressed session announcement once it is sent (format 7.2).
+/// What is kept of the own addressed session announcement once it is sent (format 7.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum KeptAnswer {
-    /// Nothing: the device takes it as it comes.
+    /// Nothing: it is not sent yet, or a packet of the pipe opened, which shows that the device took it.
     #[default]
     Nothing,
-    /// Its encapsulation and signature, to send the same bytes again: the device may have discarded
-    /// it, not knowing this host yet.
+    /// Its encapsulation and signature, to send the same announcement again: the device may have
+    /// discarded it, holding another group state or not knowing its host yet.
     Kept,
     /// The same, to be sent again now.
     Again,
@@ -242,7 +245,7 @@ pub(super) struct Pipe {
     pub(super) their_encapsulation: [u8; MAX_HASH_LENGTH],
     /// The keys, once both secrets are held.
     pub(super) keys: Option<PipeKeys>,
-    /// Host: what is kept of the own addressed session announcement once it is sent.
+    /// What is kept of the own addressed session announcement once it is sent.
     pub(super) kept_answer: KeptAnswer,
     /// The threshold of the transfer numbers of the other device in this pipe (goal 4).
     pub(super) transfer_threshold: u32,
@@ -260,6 +263,13 @@ impl Pipe {
             keys: None,
             kept_answer: KeptAnswer::Nothing,
             transfer_threshold: 0,
+        }
+    }
+
+    /// Has the own addressed session announcement sent again, if it was sent and is still kept.
+    pub(super) const fn send_again(&mut self) {
+        if matches!(self.kept_answer, KeptAnswer::Kept) {
+            self.kept_answer = KeptAnswer::Again;
         }
     }
 }
@@ -448,16 +458,28 @@ impl Core<'_> {
             .map_or(TransportAddress::EMPTY, |entry| entry.address)
     }
 
-    /// Erases the secrets and the own encapsulation of the pipe of slot `slot`.
+    /// Erases the encapsulation and the signature of the own addressed session announcement of slot
+    /// `slot`: it is not sent again.
+    pub(super) fn drop_kept_answer(&mut self, slot: usize) {
+        let Some(group) = self.group else { return };
+        if let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, slot) {
+            bytes.own_encapsulation.zeroize();
+        }
+        if let Some(signature) = answer_signature(self.areas.answer_signatures, group.suite, slot) {
+            signature.zeroize();
+        }
+        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.pipe.kept_answer = KeptAnswer::Nothing;
+        }
+    }
+
+    /// Erases the secrets of the pipe of slot `slot` and what is kept of the own answer.
     pub(super) fn erase_pipe_secrets(&mut self, slot: usize) {
+        self.drop_kept_answer(slot);
         let Some(group) = self.group else { return };
         if let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, slot) {
             bytes.own_secret.zeroize();
             bytes.their_secret.zeroize();
-            bytes.own_encapsulation.zeroize();
-        }
-        if let Some(signature) = kept_signature(self.areas.kept_signatures, group.suite, slot) {
-            signature.zeroize();
         }
         if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
             peer.pipe.own_secret = false;
@@ -485,7 +507,6 @@ impl Core<'_> {
         }
         if self.answering.is_some_and(|answering| answering.slot == slot) {
             self.answering = None;
-            self.areas.answer_signature.zeroize();
         }
     }
 
@@ -497,7 +518,6 @@ impl Core<'_> {
             }
         }
         self.answering = None;
-        self.areas.answer_signature.zeroize();
     }
 
     /// Forgets the display name and the addresses of the device of slot `slot`, and when it was

@@ -22,16 +22,18 @@ use super::events::EVENT_KIND_TRANSFER_OPENED;
 use super::host::FIRST_HOST_NUMBER;
 use super::log::KeyReference;
 use super::names::{RecordKind, Rule};
-use super::peers::{GroupStateShown, kept_signature};
+use super::peers::{GroupStateShown, answer_signature};
 use super::transmit::Destination;
 use super::unit_copied::{copied_host_config, reference_record, second_session};
 use super::unit_group_support::{Bytes, TestGroup, key_pair_from};
 use super::unit_kept::{BEFORE_HOSTING_MARK, oldest_record, update_record};
 use super::unit_packets_support::{CertificateFields, device_private, issued_record};
+use super::unit_pipes::pipe_key;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, Sent, join, poll_message};
 use super::unit_state::{
-    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, number_and_ready, numbered, state_config,
+    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, number_and_ready, numbered,
+    state_config,
 };
 use super::unit_support::*;
 use crate::codec::{AnnouncementWithLine, AnyMessage, Element, HostLine, ProvenLine, Reader};
@@ -387,9 +389,9 @@ fn a_session_announced_beside_an_earlier_line_gets_a_host_line_and_later_the_sam
     assert!(host_line_in(&sent[0].bytes).is_some(), "the HostLine goes before the answer");
     let (addressed, host_lines) = to_device(&sent, first);
     assert_eq!((addressed.len(), host_lines.len()), (1, 1));
-    // The same announcement again gets neither again.
+    // The same announcement again gets the same answer again, and no second HostLine.
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
-    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (vec![], vec![]));
+    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (addressed.clone(), vec![]));
     // The member does not know its host yet, and takes the HostLine.
     assert_eq!(give_to(&mut nodes, FIRST, NEW_HOST, &addressed[0]), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
@@ -398,14 +400,18 @@ fn a_session_announced_beside_an_earlier_line_gets_a_host_line_and_later_the_sam
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
     assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (addressed.clone(), vec![]), "the same bytes");
-    // Sent again once, and nothing of it is kept.
+    // Sent again each time, and kept until a packet of the member opens.
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
-    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (vec![], vec![]));
+    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (addressed.clone(), vec![]));
     let slot = slot_of(&nodes[NEW_HOST].core, &first);
-    let kept = kept_signature(nodes[NEW_HOST].core.areas.kept_signatures, first_suite(), slot).unwrap();
-    assert!(kept.iter().all(|byte| *byte == 0));
+    let is_kept = |nodes: &mut [Node<'_>]| {
+        let kept = answer_signature(nodes[NEW_HOST].core.areas.answer_signatures, first_suite(), slot).unwrap();
+        kept.iter().any(|byte| *byte != 0)
+    };
+    assert!(is_kept(&mut nodes));
     give_to(&mut nodes, FIRST, NEW_HOST, &addressed[0]).unwrap();
     first_comes_to_the_new_host(&mut nodes);
+    assert!(!is_kept(&mut nodes));
     assert_exchange_with_new_host(&mut nodes);
 }
 
@@ -422,7 +428,7 @@ fn what_the_host_keeps_of_an_answer_is_erased_with_its_session() {
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
     sent_by(&mut nodes[NEW_HOST]);
     let kept =
-        |node: &Node<'_>| node.core.areas.kept_signatures.iter().any(|byte| *byte != PIPE_FILL_BYTE && *byte != 0);
+        |node: &Node<'_>| node.core.areas.answer_signatures.iter().any(|byte| *byte != PIPE_FILL_BYTE && *byte != 0);
     assert!(kept(&nodes[NEW_HOST]));
     nodes[NEW_HOST].core.start_session(START).unwrap();
     assert!(!kept(&nodes[NEW_HOST]));
@@ -455,7 +461,7 @@ fn a_session_announced_before_the_certificate_is_written_is_told_with_the_other_
 }
 
 #[test]
-fn a_member_that_comes_to_the_new_host_before_it_is_answered_is_answered_once() {
+fn a_member_that_comes_to_the_new_host_before_it_is_answered_gets_one_answer() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, state_config());
     let earlier = with_former_host(&nodes);
@@ -474,9 +480,13 @@ fn a_member_that_comes_to_the_new_host_before_it_is_answered_is_answered_once() 
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
-    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first).0.len(), 1);
-    give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
-    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (vec![], vec![]));
+    let answer = to_device(&sent_by(&mut nodes[NEW_HOST]), first).0;
+    assert_eq!(answer.len(), 1);
+    // Each time the same announcement comes again, the same bytes go again.
+    for _ in 0..ROUNDS {
+        give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
+        assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (answer.clone(), vec![]));
+    }
 }
 
 #[test]
@@ -686,4 +696,36 @@ fn a_member_with_a_session_is_told_of_a_new_host_once_whatever_group_state_it_sh
         give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
         assert_eq!(told(&sent_by(&mut nodes[NEW_HOST]), &later), [first, former]);
     }
+}
+
+#[test]
+fn a_member_told_of_its_new_host_a_group_state_late_comes_to_the_keys_of_the_pipe_with_it() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, state_config());
+    let earlier = with_former_host(&nodes);
+    let told_of = with_new_host(&nodes, LATER);
+    let hosted = with_new_host(&nodes, LATER + 1);
+    let certificate = becomes_host(&mut nodes[NEW_HOST], &earlier, &hosted);
+    certificate_written(&mut nodes[NEW_HOST], certificate);
+    sent_by(&mut nodes[NEW_HOST]);
+    let first = nodes[FIRST].device();
+    joins_the_next_epoch(&mut nodes[FIRST], &earlier, &told_of);
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
+    let (addressed, _) = to_device(&sent_by(&mut nodes[NEW_HOST]), first);
+    // The member does not know its new host yet, and then takes the `HostLine` that the host made while it
+    // held the group state before.
+    assert_eq!(give_to(&mut nodes, FIRST, NEW_HOST, &addressed[0]), Err(Status::Discarded));
+    give_to(&mut nodes, FIRST, NEW_HOST, &host_line_message(&told_of, FIRST_LINE)).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    // Its announcement beside that earlier line has the same answer sent again, which it takes now.
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
+    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first).0, addressed);
+    give_to(&mut nodes, FIRST, NEW_HOST, &addressed[0]).unwrap();
+    settle(&mut nodes[..WITHOUT_FORMER_HOST]);
+    let host = nodes[NEW_HOST].device();
+    let sending = pipe_key(&nodes[FIRST].core, &host, true);
+    assert!(sending.is_some());
+    assert_eq!(sending, pipe_key(&nodes[NEW_HOST].core, &first, false));
 }

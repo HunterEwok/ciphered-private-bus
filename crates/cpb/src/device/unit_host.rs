@@ -537,8 +537,9 @@ fn the_host_takes_the_announcement_of_a_member_that_comes_alone() {
     assert!(matches!(host_line, Ok(AnyMessage::HostLine(_))));
     assert!(matches!(addressed, Ok(AnyMessage::AddressedSessionAnnouncement(_))));
     assert!(poll_message(&mut nodes[HOST].core).is_none());
-    // Once in the session.
+    // The same announcement again gets the same answer again, the HostLine once in the session.
     give_to(&mut nodes, HOST, FIRST, &lone).unwrap();
+    assert_eq!(poll_message(&mut nodes[HOST].core).unwrap().bytes, answers[1].bytes);
     assert!(poll_message(&mut nodes[HOST].core).is_none());
 }
 

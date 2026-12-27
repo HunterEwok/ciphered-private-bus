@@ -16,6 +16,7 @@
 
 use super::log::KeyReference;
 use super::names::Rule;
+use super::peers::Answer;
 use super::taken_sessions::TakenSessionSlot;
 use super::unit_bootstrap_support as bootstrapping;
 use super::unit_group_support::{Bytes, TestGroup};
@@ -73,9 +74,12 @@ fn announcement_of(nodes: &[Node<'_>], group: &TestGroup, node: usize, key_of: u
 }
 
 /// The group state [`LINKED_AGAIN`], which links the two members, on nodes of which the first held a
-/// session of the second and forgot it with the group state before, which linked them no more.
+/// session of the second, made no answer to it, and forgot it with the group state before, which linked them
+/// no more: it goes on with its session.
 fn linked_again(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
     let mut nodes = on_earlier(memories);
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    nodes[FIRST].core.peer_table[slot].peer.as_mut().unwrap().pipe.answer = Answer::Cancelled;
     let mut later = group_of(&nodes, HOST_LINE);
     later.lines[FIRST].permissions = vec![HOST_LINE];
     later.lines[SECOND].permissions = vec![HOST_LINE];

@@ -274,8 +274,10 @@ impl Config {
                 .max()
                 .unwrap_or(0),
             message_in: largest(messages::longest_message_taken),
-            answer_signature: largest(|suite| suite.lengths().device_signature),
-            kept_signatures: product(count(self.limits.max_peers)?, largest_hosted(host::kept_signature_length))?,
+            answer_signatures: product(
+                count(self.limits.max_peers)?,
+                largest(|suite| suite.lengths().device_signature),
+            )?,
             evidence: product(copied_slots, largest(copied::held_evidence_room))?,
             peer_bytes: product(count(self.limits.max_peers)?, largest(peers::peer_bytes_length))?,
             certificate: generations(largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE)),
@@ -417,11 +419,9 @@ pub struct ByteAreas {
     pub message_part: usize,
     /// A message the application gives in parts, held whole until its last part.
     pub message_in: usize,
-    /// The signature of the addressed session announcement being made.
-    pub answer_signature: usize,
-    /// Host: the signature of the addressed session announcement sent to each device that showed
-    /// the line of an earlier group state, `max_peers` times `host::kept_signature_length`.
-    pub kept_signatures: usize,
+    /// The signature of the own addressed session announcement to each device whose session the core
+    /// holds, kept until a packet of the pipe opens, `max_peers` times the longest device signature.
+    pub answer_signatures: usize,
     /// The copied key evidence the core holds, `max_copied_keys` + 1 times the longest
     /// `copied::held_evidence_room`.
     pub evidence: usize,
@@ -501,8 +501,7 @@ impl ByteAreas {
             self.message_out,
             self.message_part,
             self.message_in,
-            self.answer_signature,
-            self.kept_signatures,
+            self.answer_signatures,
             self.evidence,
             self.peer_bytes,
             self.certificate,

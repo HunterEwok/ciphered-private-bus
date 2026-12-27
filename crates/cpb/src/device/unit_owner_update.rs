@@ -20,25 +20,31 @@ use super::events::{
     EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_CLOSED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED,
     EVENT_KIND_UPDATE_UNAVAILABLE,
 };
+use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::session::SIGNING_KEY_RECOVERY;
 use super::transmit::Destination;
 use super::unit_behind::sent_by;
 use super::unit_bootstrap_support::kind_of;
+use super::unit_former_host::with_new_host;
 use super::unit_group_support::{Bytes, TEST_EPOCH};
 use super::unit_manage_support::*;
+use super::unit_pipes::pipe_key;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, Sent, poll_message};
-use super::unit_state::{EARLIER, LATER};
+use super::unit_state::{EARLIER, LATER, anyone, host_line_message};
 use super::unit_support::*;
 use crate::codec::{
-    Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate,
-    Reader,
+    Announcement, AnyMessage, Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, MessageKind,
+    OWN_MINOR_VERSION, OwnerKeyUpdate, Reader,
 };
 use crate::status::Status;
 
 /// The first epoch of the tests as the index of a record.
 const FIRST_INDEX: u32 = 2;
+/// The lines of the first member and of the host.
+const FIRST_LINE: u16 = 0;
+const FORMER_HOST_LINE: u16 = 2;
 /// The epoch after it.
 const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 /// The records of an owner key update before the core takes it.
@@ -144,7 +150,7 @@ fn a_member_is_told_of_no_group_state_of_an_epoch_before_that_of_its_session() {
 
 /// The address of a device that only carries messages.
 fn anyone_at() -> super::transmit::TransportAddress {
-    super::unit_state::anyone()
+    anyone()
 }
 
 #[test]
@@ -407,6 +413,19 @@ fn an_owner_key_update_not_sent_yet_goes_to_no_device_after_the_group_closure() 
     assert!(sent.iter().all(|sent| kind_of(&sent.bytes) != MessageKind::OwnerKeyUpdate), "{sent:?}");
 }
 
+/// A `KeyNotInGroup` that names the key of `device` and its session `session`.
+fn key_not_in_group(device: &KeyReference, session: &KeyReference) -> Vec<u8> {
+    let notice = KeyNotInGroup {
+        minor_version: OWN_MINOR_VERSION,
+        device: device.as_bytes(),
+        session: session.as_bytes(),
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    notice.write(first_suite(), &mut bytes).unwrap();
+    bytes.0
+}
+
 /// The one message node `from` sends now, which is of `kind`.
 fn the_one_sent(nodes: &mut [Node<'_>], from: usize, kind: MessageKind) -> Vec<u8> {
     let sent = poll_message(&mut nodes[from].core).unwrap();
@@ -444,16 +463,9 @@ fn a_host_whose_group_state_is_of_an_earlier_epoch_tells_a_removed_device_once_i
     assert!(poll_message(&mut nodes[HOST].core).is_none());
     // Nor does it answer that group state, which the device shows to anyone who tells it that its key is in
     // no group.
-    let (device, session) = (nodes[FIRST].device(), nodes[FIRST].core.session.unwrap().reference);
-    let notice = KeyNotInGroup {
-        minor_version: OWN_MINOR_VERSION,
-        device: device.as_bytes(),
-        session: session.as_bytes(),
-        tail: &[],
-    };
-    let mut bytes = Bytes::default();
-    notice.write(first_suite(), &mut bytes).unwrap();
-    give_to(&mut nodes, FIRST, SECOND, &bytes.0).unwrap();
+    let session = nodes[FIRST].core.session.unwrap().reference;
+    let notice = key_not_in_group(&nodes[FIRST].device(), &session);
+    give_to(&mut nodes, FIRST, SECOND, &notice).unwrap();
     let with_state = the_one_sent(&mut nodes, FIRST, MessageKind::AnnouncementWithState);
     assert_eq!(give_to(&mut nodes, HOST, FIRST, &with_state), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
@@ -470,6 +482,123 @@ fn a_host_whose_group_state_is_of_an_earlier_epoch_tells_a_removed_device_once_i
     give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
     let written = storages[FIRST].store_all(&mut nodes[FIRST]);
     assert!(written.iter().any(|(kind, _, deleted)| *kind == RecordKind::Removed && !*deleted), "{written:?}");
+}
+
+#[test]
+fn a_device_without_an_announced_session_discards_what_comes_to_it() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let device = nodes[FIRST].device();
+    let session = nodes[FIRST].core.session.unwrap().reference;
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let sent: Vec<Sent> = core::iter::from_fn(|| poll_message(&mut nodes[HOST].core)).collect();
+    let update = sent.iter().find(|sent| kind_of(&sent.bytes) == MessageKind::OwnerKeyUpdate).unwrap();
+    give_to(&mut nodes, FIRST, HOST, &update.bytes).unwrap();
+
+    // The device takes the update; the record of the boot count of its new session is not written.
+    let mut boot_count = None;
+    while let Some(record) = poll_record(&mut nodes[FIRST].core) {
+        if record.kind == RecordKind::BootCountAndSeed {
+            boot_count = Some(record);
+            break;
+        }
+        nodes[FIRST].core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
+    }
+    let boot_count = boot_count.unwrap();
+    assert_eq!(nodes[FIRST].core.state().epoch, NEXT_EPOCH);
+    discards_all(&mut nodes, &device, &session, &sent);
+    nodes[FIRST].core.confirm_store(boot_count.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(nodes[FIRST].core.announced_session().is_none());
+    discards_all(&mut nodes, &device, &session, &sent);
+
+    // It has a session again once the application starts one.
+    nodes[FIRST].core.start_session(START).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    assert!(core::iter::from_fn(|| poll_message(&mut nodes[FIRST].core)).count() > 0);
+    let session = nodes[FIRST].core.session.unwrap().reference;
+    give_to(&mut nodes, FIRST, SECOND, &key_not_in_group(&device, &session)).unwrap();
+    the_one_sent(&mut nodes, FIRST, MessageKind::AnnouncementWithState);
+}
+
+/// Checks that the first device, whose key `device` names, discards a `KeyNotInGroup` that names its
+/// earlier session `session`, and that no message of the host in `sent` is an error of the core.
+fn discards_all(nodes: &mut [Node<'_>], device: &KeyReference, session: &KeyReference, sent: &[Sent]) {
+    let notice = key_not_in_group(device, session);
+    assert_eq!(give_to(nodes, FIRST, SECOND, &notice), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
+    for message in sent {
+        let taken = give_to(nodes, FIRST, HOST, &message.bytes);
+        assert!(matches!(taken, Ok(()) | Err(Status::Discarded)), "{:?}: {taken:?}", kind_of(&message.bytes));
+    }
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+}
+
+#[test]
+fn a_host_that_learns_of_the_host_of_its_epoch_sends_its_answers_again_beside_its_line() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = started_devices(&mut memories, config);
+    let later = with_new_host(group.in_next_epoch(LATER));
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let sent = sent_by(&mut nodes[HOST]);
+    let update = sent.iter().find(|sent| kind_of(&sent.bytes) == MessageKind::OwnerKeyUpdate).unwrap();
+    give_to(&mut nodes, FIRST, HOST, &update.bytes).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    let announcement = sent_by(&mut nodes[FIRST]).remove(0).bytes;
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    let answer = the_one_answer(&sent_by(&mut nodes[HOST]));
+
+    // The member learns first that the group state of the epoch names another host, and discards the answer
+    // that has no line beside it.
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &answer), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
+    let session = nodes[HOST].core.session.unwrap();
+    assert_eq!(nodes[HOST].core.state().role, Role::Host);
+    give(&mut nodes[HOST].core, &anyone(), &host_line_message(&later, FORMER_HOST_LINE)).unwrap();
+    storages[HOST].store_all(&mut nodes[HOST]);
+    assert_eq!((nodes[HOST].core.state().role, nodes[HOST].core.state().epoch), (Role::Member, NEXT_EPOCH));
+    assert_eq!(nodes[HOST].core.session.unwrap().reference, session.reference, "its session goes on");
+
+    // The same answer goes beside its line, and the member takes it.
+    let sent = sent_by(&mut nodes[HOST]);
+    assert_eq!(the_one_answer(&sent), answer);
+    for message in &sent {
+        let taken = give_to(&mut nodes, FIRST, HOST, &message.bytes);
+        assert!(taken.is_ok() || kind_of(&message.bytes) == MessageKind::Packet, "{taken:?}");
+    }
+    for message in sent_by(&mut nodes[FIRST]) {
+        let taken = give_to(&mut nodes, HOST, FIRST, &message.bytes);
+        assert!(matches!(taken, Ok(()) | Err(Status::Discarded)), "{taken:?}");
+    }
+    let (first, former) = (nodes[FIRST].device(), nodes[HOST].device());
+    let sending = pipe_key(&nodes[HOST].core, &first, true);
+    assert!(sending.is_some());
+    assert_eq!(sending, pipe_key(&nodes[FIRST].core, &former, false));
+}
+
+/// The one addressed session announcement in `sent`, without the line that may be beside it.
+fn the_one_answer(sent: &[Sent]) -> Vec<u8> {
+    let answers = sent.iter().filter_map(|sent| {
+        let announcement = match AnyMessage::decode(&sent.bytes, first_suite()).unwrap() {
+            AnyMessage::AnnouncementWithLine(with_line) => with_line.announcement,
+            AnyMessage::AddressedSessionAnnouncement(answer) => Announcement::Addressed(answer),
+            _ => return None,
+        };
+        let Announcement::Addressed(answer) = announcement else { return None };
+        let mut bytes = Bytes::default();
+        answer.write(first_suite(), &mut bytes).unwrap();
+        Some(bytes.0)
+    });
+    let answers: Vec<_> = answers.collect();
+    let [answer] = answers.as_slice() else { panic!("{} answers", answers.len()) };
+    answer.clone()
 }
 
 /// The Groups of earlier epochs the host of the next test keeps: one, beside that of its own epoch.

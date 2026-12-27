@@ -122,13 +122,6 @@ pub(crate) fn issued_certificate_record_length(suite: CipherSuite, members: u16)
     with_header(longest_certificate(suite))
 }
 
-/// Bytes of the signature a host of `suite` keeps of the addressed session announcement it sent to
-/// a device, to send it again (format 7.2); 0 for a device that never hosts.
-#[must_use]
-pub(crate) fn kept_signature_length(suite: CipherSuite, members: u16) -> usize {
-    if members == 0 { 0 } else { suite.lengths().device_signature }
-}
-
 /// Bytes of the longest `SignatureContent` of a group state certificate a host of `suite` signs; 0
 /// for a device that never hosts (format 3.4, 6.7).
 #[must_use]

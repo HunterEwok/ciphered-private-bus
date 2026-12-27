@@ -699,7 +699,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-014"
 section = "6.2"
 phrase = "No two lines of a group state have the same `member_key`: the host gives the group owner no such group state to sign, and a FullGroupState or a group state update packet in which two lines have the same key is malformed."
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_in_an_update_packet", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-100"

@@ -332,6 +332,13 @@ impl CapturedHostScene {
         Ok(Member { device, key, reference, line: 1, name: MEMBER_NAME.to_vec() })
     }
 
+    /// A device outside the group with a key of its own, which a group state may name.
+    fn outsider(&mut self, test: &str) -> Result<Member, Failure> {
+        let device = new_device(&mut self.world, test, "outsider", self.group.suite)?;
+        let (key, reference) = (self.world.device_key(device)?, self.world.key_reference_of(device)?);
+        Ok(Member { device, key, reference, line: 0, name: ANOTHER_HOST_NAME.to_vec() })
+    }
+
     /// Another group state with `lines`, the first as host, under the number `receiver` holds, in a group state
     /// update packet and in a `HostLine`. `changes` are made after the signature.
     fn messages(
@@ -375,10 +382,12 @@ impl CapturedHostScene {
 /// of its host, whatever `group_name`, `own_line` and `own_absence` hold: names that do not match their hashes, a
 /// proof that the member is absent. A `HostLine` and a packet with it share one report. A packet whose group state
 /// names another host holds the line of that host and not of its sender: the member discards it before it compares
-/// the group states, and reports nothing.
+/// the group states, and reports nothing. If that host is the member itself, the packet has two lines with its key
+/// and is malformed.
 ///
 /// Requirement: F-048
 /// Requirement: F-049
+/// Requirement: R-014
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_reports_another_group_state_in_an_update_packet() -> Result<(), Failure> {
@@ -414,15 +423,34 @@ fn a_member_reports_another_group_state_in_an_update_packet() -> Result<(), Fail
             scene.reports(TEST, true, given, &mut failed)?;
         }
         restart(&mut scene.world, TEST, member.device)?;
-        let (packet, _) = scene.messages(&member, &[&member, &host], json::object([]))?;
-        let expected = "a group member discards a group state update packet with another group state under the number \
-                        it holds that names another host, whose line in the packet is not that of the sender: \
-                        CPB_STATUS_DISCARDED, the log names CPB_CHECK_HOST, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["F-049"], OF_UPDATE_PACKET, expected);
-        let message = (scene.host.address.as_slice(), packet);
-        let check = cpb_check::CPB_CHECK_HOST;
-        let found = done_in_place_of_a_discard(&mut scene.world, claim, member.device, message, check)?;
-        failed.extend(found.map(|found| format!("{suite:?}: a packet that names another host: {found}")));
+        let other = scene.outsider(TEST)?;
+        let cases: [(&str, &[&Member], &str, cpb_check); 2] = [
+            (
+                "a third device as host, whose line is not that of the sender",
+                &[&other, &member, &host],
+                "F-049",
+                cpb_check::CPB_CHECK_HOST,
+            ),
+            (
+                "the member as host, whose line it holds twice",
+                &[&member, &host],
+                "R-014",
+                cpb_check::CPB_CHECK_MALFORMED,
+            ),
+        ];
+        for (names, lines, rule, check) in cases {
+            let (packet, _) = scene.messages(&member, lines, json::object([]))?;
+            let expected = format!(
+                "a group member discards a group state update packet with another group state under the number it \
+                 holds that names {names}: CPB_STATUS_DISCARDED, the log names {check:?}, nothing sent, stored or \
+                 reported"
+            );
+            let rules = [rule];
+            let claim = discard_claim(TEST, &rules, OF_UPDATE_PACKET, &expected);
+            let message = (scene.host.address.as_slice(), packet);
+            let found = done_in_place_of_a_discard(&mut scene.world, claim, member.device, message, check)?;
+            failed.extend(found.map(|found| format!("{suite:?}: a packet that names {names}: {found}")));
+        }
         expect_state(&mut scene.world, TEST, member.device, DeviceState::Member)?;
     }
     fail_if_any(TEST, SEED, &failed)

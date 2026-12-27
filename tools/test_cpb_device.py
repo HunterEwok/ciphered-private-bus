@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import itertools
 import json
 import unittest
 from io import StringIO
@@ -880,6 +881,20 @@ class JoinedGroup:
     def lines(devices: list[Device]) -> list[tuple[bytes, bytes]]:
         return [(device.public_key, device.name) for device in devices]
 
+    def answers_of(self, sender_name: bytes, recipient_name: bytes) -> Callable[[bytes, bytes, bytes], bool]:
+        """Tells the addressed session announcements of one device to another from everything else."""
+        wire = self.owner.wire
+
+        def is_answer(sender: bytes, recipient: bytes, data: bytes) -> bool:
+            if (sender, recipient) != (sender_name, recipient_name):
+                return False
+            type_name = wire.read_any(data)[0]
+            if type_name == "AnnouncementWithLine":
+                type_name = wire.read_any(self.announced(data))[0]
+            return type_name == "AddressedSessionAnnouncement"
+
+        return is_answer
+
     def give_state(self, host: Device, *messages: bytes) -> None:
         """Gives `host` what the group owner approved, and lets the devices finish."""
         host.take_from_owner(list(messages))
@@ -926,7 +941,7 @@ class AnswerSentAgainTest(unittest.TestCase):
         self.group = JoinedGroup((FIRST_NAME, SECOND_NAME))
         self.network = self.group.network
         self.first, self.second = self.group.members
-        self.network.holds = self.is_answer_of_the_first
+        self.network.holds = self.group.answers_of(FIRST_NAME, SECOND_NAME)
         # The second hears the session of the first from its announcement to all devices.
         for device in (self.second, self.first):
             self.network.held.clear()
@@ -935,15 +950,6 @@ class AnswerSentAgainTest(unittest.TestCase):
         (self.answer,) = self.taken_from_the_held()
         self.assertTrue(self.pipe_of(self.first, self.second).ready)
         self.assertFalse(self.pipe_of(self.second, self.first).ready)
-
-    def is_answer_of_the_first(self, sender: bytes, recipient: bytes, data: bytes) -> bool:
-        if (sender, recipient) != (FIRST_NAME, SECOND_NAME):
-            return False
-        wire = self.group.owner.wire
-        type_name = wire.read_any(data)[0]
-        if type_name == "AnnouncementWithLine":
-            type_name = wire.read_any(self.group.announced(data))[0]
-        return type_name == "AddressedSessionAnnouncement"
 
     def taken_from_the_held(self) -> list[bytes]:
         held, self.network.held = self.network.held, []
@@ -1012,9 +1018,80 @@ class AnswerSentAgainTest(unittest.TestCase):
     def test_a_device_keeps_no_answer_of_an_open_pipe(self) -> None:
         self.give_the_second(self.answer)
         self.check_keys_on_both_sides()
-        self.network.holds = self.is_answer_of_the_first
+        self.network.holds = self.group.answers_of(FIRST_NAME, SECOND_NAME)
         self.group.next_state()
         self.assertEqual(self.taken_from_the_held(), [])
+
+
+class PermissionGivenBackTest(unittest.TestCase):
+    """Two group members whose pipe a group state ends by their permissions, before the next links them again
+    in the same epoch (format.md, Section 7.1)."""
+
+    def begin(self) -> None:
+        self.group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        self.members = self.group.members
+        for sender, receiver in (self.members, reversed(self.members)):
+            receiver.receive(sender.name, sender.send_content(receiver.reference, "SetupPacketContent", {}))
+
+    def take(self, *, linked: bool, late: bytes | None) -> None:
+        """Both take the next group state, the device `late` after the other."""
+        group, names = self.group, [device.name for device in self.group.devices]
+        apart = None if linked else (names.index(FIRST_NAME), names.index(SECOND_NAME))
+        if late is not None:
+            group.network.waiting[late] = []
+        group.number += NEXT_STATE_STEP
+        state = group.owner.full_group_state(group.number, group.lines(group.devices), unlinked=apart)
+        group.give_state(group.host, state)
+        if late is not None:
+            group.network.release(late)
+
+    def boot_counts(self) -> list[int]:
+        return [device.boot_count for device in self.group.devices]
+
+    def check_keys_on_both_sides(self) -> None:
+        for sender, receiver in (self.members, reversed(self.members)):
+            receiver.receive(sender.name, sender.send_content(receiver.reference, "SetupPacketContent", {}))
+            self.assertEqual(kinds(receiver)[-1], "content")
+
+    def test_a_device_whose_pipe_ended_begins_a_session(self) -> None:
+        orders = (None, FIRST_NAME, SECOND_NAME)
+        for late_apart, late_again in itertools.product(orders, orders):
+            with self.subTest(apart=late_apart, again=late_again):
+                self.begin()
+                before = self.boot_counts()
+                self.take(linked=False, late=late_apart)
+                self.assertEqual(self.boot_counts(), before)
+                ended = [device.lost_a_permission for device in self.group.devices]
+                self.assertEqual(ended, [False, *(device.name != late_apart for device in self.members)])
+                self.take(linked=True, late=late_again)
+                self.assertEqual(
+                    [after - count for after, count in zip(self.boot_counts(), before, strict=True)], ended
+                )
+                self.check_keys_on_both_sides()
+                again = self.boot_counts()
+                self.take(linked=True, late=None)
+                self.assertEqual(self.boot_counts(), again)
+                self.check_keys_on_both_sides()
+
+    def test_a_pipe_that_ended_before_it_had_keys_counts_too(self) -> None:
+        """One of the two begins a session, and the answers of the second are lost. A device that made an answer
+        begins a new session, whether or not it had the keys; one that made none does not."""
+        for beginner, begun in ((0, [False, True]), (1, [True, True])):
+            for late_again in (FIRST_NAME, SECOND_NAME):
+                with self.subTest(beginner=beginner, again=late_again):
+                    self.begin()
+                    network = self.group.network
+                    network.holds = self.group.answers_of(SECOND_NAME, FIRST_NAME)
+                    self.members[beginner].start_session()
+                    network.run()
+                    self.assertTrue(network.held)
+                    network.holds = lambda _sender, _recipient, _data: False
+                    _, *before = self.boot_counts()
+                    self.take(linked=False, late=None)
+                    self.take(linked=True, late=late_again)
+                    _, *after = self.boot_counts()
+                    self.assertEqual([count != earlier for count, earlier in zip(after, before, strict=True)], begun)
+                    self.check_keys_on_both_sides()
 
 
 class UpdatePacketTest(unittest.TestCase):

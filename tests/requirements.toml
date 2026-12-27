@@ -1148,6 +1148,12 @@ phrase = "A group member of an earlier epoch keeps no Group of that epoch and di
 tests = ["tests/conformance/tests/former_hosts.rs::a_host_announces_its_session_in_its_own_epoch_alone"]
 
 [[receiver_check]]
+id = "R-106"
+section = "7.1"
+phrase = "If a group member has made an addressed session announcement in its current session for a pipe that has ended because no permission links the two devices any more, also when the pipe ended before it held the keys of that pipe, it begins a new session when it takes a later group state of the same epoch and does not announce the earlier one again."
+tests = ["tests/conformance/tests/permissions_given_back.rs::a_device_that_made_no_answer_announces_its_session_again", "tests/conformance/tests/permissions_given_back.rs::a_device_whose_pipe_ended_begins_a_session_with_the_next_group_state", "tests/conformance/tests/permissions_given_back.rs::a_group_state_in_a_packet_begins_the_session_too", "tests/conformance/tests/permissions_given_back.rs::a_group_state_that_does_not_link_the_two_begins_the_session_too", "tests/conformance/tests/permissions_given_back.rs::a_group_state_that_ends_no_pipe_begins_no_session", "tests/conformance/tests/permissions_given_back.rs::a_pipe_that_ended_before_it_had_keys_counts_too", "tests/conformance/tests/remembered_boot_counts.rs::a_group_member_linked_again_takes_any_boot_count"]
+
+[[receiver_check]]
 id = "R-087"
 section = "7.5"
 phrase = "The epoch of that group state is that of the announcement or, after an owner key update that the device took on its own, an earlier one (Section 6.5); an AnnouncementWithLine whose `group_state_epoch` is above `epoch` of its `announcement` is malformed."
@@ -1181,7 +1187,7 @@ tests = ["tests/conformance/tests/captured_epochs.rs::a_host_leaves_a_state_requ
 id = "R-092"
 section = "7.5"
 phrase = "While it holds no session of that device, it discards an announcement with a lower `boot_count` than the one it remembers and sends nothing back, since it holds no announcement to send; one with the same or a higher `boot_count` it takes by the checks of this section, as for a new pipe."
-tests = ["tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back", "tests/conformance/tests/remembered_boot_counts.rs::a_host_does_not_answer_a_removed_device_with_a_lower_boot_count", "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
+tests = ["tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back", "tests/conformance/tests/remembered_boot_counts.rs::a_host_does_not_answer_a_removed_device_with_a_lower_boot_count", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
 
 [[receiver_check]]
 id = "R-093"
@@ -1511,7 +1517,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 id = "T-062"
 state = "Group member without a group state certificate, Group member"
 input = "`group_state_update`"
-tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session"]
+tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/permissions_given_back.rs::a_group_state_in_a_packet_begins_the_session_too"]
 
 [[transition]]
 id = "T-063"

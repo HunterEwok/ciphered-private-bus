@@ -32,7 +32,7 @@
 "tests/peer_capacity.rs::no_room_for_one_more_boot_count_begins_a_new_session" = { 0x0002 = 14, 0x0003 = 6, 0x0004 = 9, 0x0005 = 14 }
 "tests/events.rs::startup_keeps_what_the_state_keeps" = { 0x0002 = 29, 0x0003 = 6, 0x0004 = 7 }
 "tests/commands.rs::every_state_takes_the_limits_of_the_application" = { 0x0002 = 27, 0x0003 = 6, 0x0005 = 7 }
-"tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again" = { 0x0002 = 14, 0x0004 = 8, 0x0005 = 13, 0x0006 = 5 }
+"tests/remembered_boot_counts.rs::a_group_member_linked_again_takes_any_boot_count" = { 0x0002 = 14, 0x0004 = 8, 0x0005 = 13, 0x0006 = 5 }
 "tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_takes_any_boot_count" = { 0x0002 = 13, 0x0003 = 9, 0x0004 = 6, 0x0005 = 11 }
 "tests/near_the_limits.rs::a_group_goes_on_in_the_last_epoch_and_leaves_it_no_more" = { 0x0002 = 13, 0x0004 = 6, 0x0005 = 20 }
 "tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host" = { 0x0002 = 13, 0x0003 = 6, 0x0005 = 18 }
@@ -121,7 +121,7 @@
 "tests/fuzz_storage_faults.rs::long_store_faults_owner_key_update" = 34
 "tests/peer_capacity.rs::a_member_without_room_begins_one_new_session_not_two" = 30
 "tests/new_group_states.rs::a_group_state_of_an_earlier_epoch_is_earlier_whatever_its_number" = 29
-"tests/remembered_boot_counts.rs::a_remembered_boot_count_alone_is_no_evidence" = 26
+"tests/remembered_boot_counts.rs::a_boot_count_taken_in_the_session_before_is_no_evidence" = 26
 "tests/captured_certificates.rs::member_names_the_check_of_each_line_packet_it_discards" = 26
 "tests/kept_lives.rs::fuzz_written_lives_of_a_group" = 26
 "tests/short_code_records.rs::an_undone_deletion_of_a_short_code_is_asked_for_again" = 25

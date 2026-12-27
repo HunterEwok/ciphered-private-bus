@@ -19,79 +19,41 @@
 )]
 
 use cpb_conformance::announcements::release;
-use cpb_conformance::captured::{
-    Captured, CapturedDevice, Content, holds_pipe_with, join, sealed, steps_named, steps_since,
-};
+use cpb_conformance::captured::{holds_pipe_with, steps_named, steps_since};
 use cpb_conformance::group::{
-    Group, Member, begin_member_sessions, event_kinds, group_with_members, next_group_state_in_flight, settle_network,
-    state_of, step, step_ok,
+    Group, event_kinds, group_with_members, next_group_state_in_flight, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::json::{self, Value};
+use cpb_conformance::json;
 use cpb_conformance::observe::{
     announcement_of, deliver_holding, devices_named, group_state_of_line, own_announcement, require_suites, required,
     supported_suites,
 };
-use cpb_conformance::runs::{RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL, member_at, transfer_goes_through};
+use cpb_conformance::pairs::{FIRST, Pair, Party, SECOND, Sides, TWO_DEVICES, is_to, other_than};
+use cpb_conformance::runs::{member_at, transfer_goes_through};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, captured, check, fail_if_any};
-use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x414E_5357_4552;
-/// The core group members of a group, beside a captured one or not.
+/// The core group members beside a host.
 const ONE_MEMBER: usize = 1;
-const TWO_MEMBERS: usize = 2;
-/// The places of the two devices.
-const FIRST: usize = 0;
-const SECOND: usize = 1;
 /// How often an answer goes out on one occasion in one group state.
 const ONCE: usize = 1;
 /// The group states the first device takes while the second stays behind.
 const SEVERAL_GROUP_STATES: usize = 2;
 /// The transfer a captured device opens.
 const FIRST_TRANSFER: i128 = 1;
-const CAPTURED_NAME: &str = "captured member";
 const ADDRESSED: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT;
 const PLAIN: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT;
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
-
-/// Which of the two is a captured device.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sides {
-    BothCores,
-    FirstCaptured,
-    SecondCaptured,
-}
 
 /// Which of the two takes the next group state before the other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Order {
     SecondBeforeFirst,
     FirstBeforeSecond,
-}
-
-/// One of the two devices.
-#[derive(Clone, Debug)]
-struct Party {
-    participant: Participant,
-    reference: Vec<u8>,
-    captured: Option<CapturedDevice>,
-}
-
-impl Party {
-    fn core(member: &Member) -> Self {
-        Self { participant: Participant::Device(member.device), reference: member.reference.clone(), captured: None }
-    }
-
-    fn captured(device: CapturedDevice) -> Self {
-        Self {
-            participant: Participant::Captured(device.position),
-            reference: device.reference.clone(),
-            captured: Some(device),
-        }
-    }
 }
 
 /// A message of one device to another that stays in the network.
@@ -107,28 +69,21 @@ enum Held {
 
 /// A group in which the two devices are, the first with the keys of their pipe and the second without.
 struct Scene {
-    world: World,
-    group: Group,
-    captured: Option<Captured>,
-    parties: [Party; TWO_MEMBERS],
+    pair: Pair,
     /// Where in the history each of the two began its session.
-    begun: [usize; TWO_MEMBERS],
+    begun: [usize; TWO_DEVICES],
     /// The answer of the first to the session of the second, which waited in the network.
     answer: Envelope,
 }
 
-fn is_to(envelope: &Envelope, party: &Party) -> bool {
-    matches!(&envelope.destination, Destination::Device { key_reference, .. } if *key_reference == party.reference)
-}
-
 /// Whether `envelope` is an answer of the first to a session of the second.
-fn is_answer([first, second]: &[Party; TWO_MEMBERS], envelope: &Envelope) -> bool {
+fn is_answer([first, second]: &[Party; TWO_DEVICES], envelope: &Envelope) -> bool {
     envelope.from == first.participant
         && is_to(envelope, second)
         && own_announcement(&envelope.bytes, &first.reference) == Some(ADDRESSED)
 }
 
-fn is_held(parties: &[Party; TWO_MEMBERS], host: Participant, held: Held, envelope: &Envelope) -> bool {
+fn is_held(parties: &[Party; TWO_DEVICES], host: Participant, held: Held, envelope: &Envelope) -> bool {
     match held {
         Held::Answers => is_answer(parties, envelope),
         Held::PacketsOfTheHost(place) => {
@@ -141,55 +96,25 @@ fn is_held(parties: &[Party; TWO_MEMBERS], host: Participant, held: Held, envelo
 }
 
 /// Delivers everything but the messages of `held`, which it gives.
-fn deliver_but(
-    world: &mut World,
-    group: &Group,
-    parties: &[Party; TWO_MEMBERS],
-    held: &[Held],
-) -> Result<Vec<Envelope>, Failure> {
-    let host = Participant::Device(group.host.device);
-    deliver_holding(world, |envelope| held.iter().any(|kind| is_held(parties, host, *kind, envelope)))
-}
-
-fn begin_a_session(world: &mut World, test: &str, captured: Option<&Captured>, party: &Party) -> Result<(), Failure> {
-    match (party.participant, captured, &party.captured) {
-        (Participant::Device(device), ..) => {
-            let call = world.start_session(device)?;
-            step_ok(world, test, "api.md 3.1, 4.3", call)
-        }
-        (_, Some(captured), Some(device)) => {
-            captured.command(world, device, "start_session", [])?;
-            Ok(())
-        }
-        _ => Err(Failure::from("a device of the scene is neither a core nor a captured device")),
-    }
+fn deliver_but(pair: &mut Pair, held: &[Held]) -> Result<Vec<Envelope>, Failure> {
+    let host = Participant::Device(pair.group.host.device);
+    let parties = &pair.parties;
+    deliver_holding(&mut pair.world, |envelope| held.iter().any(|kind| is_held(parties, host, *kind, envelope)))
 }
 
 impl Scene {
     /// Both devices begin a session while they hold one group state. The second hears the first and answers it; what
     /// the first answers waits in the network.
     fn new(test: &str, suite: cpb_cipher_suite, sides: Sides) -> Result<Self, Failure> {
-        let mut world = World::new(SEED);
-        let (group, captured, parties) = if sides == Sides::BothCores {
-            let group = group_with_members(&mut world, test, suite, TWO_MEMBERS)?;
-            begin_member_sessions(&mut world, test, &group)?;
-            let parties = [Party::core(&member_at(&group, FIRST)?), Party::core(&member_at(&group, SECOND)?)];
-            (group, None, parties)
-        } else {
-            let captured = Captured::attach(&mut world)?;
-            let mut group = group_with_members(&mut world, test, suite, ONE_MEMBER)?;
-            let device = Party::captured(join(&mut world, test, &captured, &mut group, CAPTURED_NAME)?);
-            begin_member_sessions(&mut world, test, &group)?;
-            let core = Party::core(&member_at(&group, FIRST)?);
-            let parties = if sides == Sides::FirstCaptured { [device, core] } else { [core, device] };
-            (group, Some(captured), parties)
-        };
+        let mut pair = Pair::begin(SEED, test, suite, sides)?;
         let mut answers = Vec::new();
-        let mut begun = [0; TWO_MEMBERS];
-        for (party, begun) in parties.iter().zip(&mut begun).rev() {
-            *begun = world.mark();
-            begin_a_session(&mut world, test, captured.as_ref(), party)?;
-            answers = deliver_but(&mut world, &group, &parties, &[Held::Answers])?;
+        let mut begun = [0; TWO_DEVICES];
+        for place in [SECOND, FIRST] {
+            if let Some(begun) = begun.get_mut(place) {
+                *begun = pair.world.mark();
+            }
+            pair.begin_a_session(test, place)?;
+            answers = deliver_but(&mut pair, &[Held::Answers])?;
         }
         let [answer] = answers.as_slice() else {
             return Err(Failure::from(format!(
@@ -198,10 +123,10 @@ impl Scene {
             )));
         };
         let answer = answer.clone();
-        let mut scene = Self { world, group, captured, parties, begun, answer };
+        let mut scene = Self { pair, begun, answer };
         let keys = [scene.has_keys(FIRST)?, scene.has_keys(SECOND)?];
         step(
-            &scene.world,
+            &scene.pair.world,
             test,
             "format 7.2, 10.2",
             "the device that has the answer of the other to its session has the keys of their pipe, and the other, whose \
@@ -212,33 +137,31 @@ impl Scene {
         Ok(scene)
     }
 
-    fn party(&self, place: usize) -> Result<Party, Failure> {
-        self.parties.get(place).cloned().ok_or_else(|| Failure::from("no such device in the scene"))
-    }
-
     /// Whether the device at `place` has the keys of the pipe with the other: a core reports it, once in the pipe.
     fn has_keys(&mut self, place: usize) -> Result<bool, Failure> {
-        let (own, other) = (self.party(place)?, self.party(other_than(place))?);
-        match (own.participant, &self.captured, &own.captured) {
+        let (own, other) = (self.pair.party(place)?, self.pair.party(other_than(place))?);
+        match (own.participant, &self.pair.captured, &own.captured) {
             (Participant::Device(_), ..) => Ok(self.times_told_of_keys(place)? > 0),
-            (_, Some(captured), Some(device)) => holds_pipe_with(&mut self.world, captured, device, &other.reference),
-            _ => Err(Failure::from("a device of the scene is neither a core nor a captured device")),
+            (_, Some(captured), Some(device)) => {
+                holds_pipe_with(&mut self.pair.world, captured, device, &other.reference)
+            }
+            _ => Err(Failure::from("a device of the pair is neither a core nor a captured device")),
         }
     }
 
     /// How often the device at `place`, a core, reported the session of the other in its own; a captured device tells
     /// it by a step.
     fn times_told_of_keys(&self, place: usize) -> Result<usize, Failure> {
-        let (own, other) = (self.party(place)?, self.party(other_than(place))?);
+        let (own, other) = (self.pair.party(place)?, self.pair.party(other_than(place))?);
         let begun = self.begun.get(place).copied().unwrap_or_default();
         Ok(match (own.participant, &own.captured) {
             (Participant::Device(device), _) => {
                 let started = cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED;
-                let named = devices_named(&self.world, device, begun, started);
+                let named = devices_named(&self.pair.world, device, begun, started);
                 named.iter().filter(|(reference, _)| *reference == other.reference).count()
             }
             (_, Some(device)) => {
-                let steps = steps_named(&self.world, device, begun, "pipe_ready");
+                let steps = steps_named(&self.pair.world, device, begun, "pipe_ready");
                 steps.iter().filter(|step| step.get("device") == Some(&json::hex(&other.reference))).count()
             }
             _ => 0,
@@ -247,20 +170,20 @@ impl Scene {
 
     /// The group owner approves the next group state; everything but the messages of `held` arrives, which this gives.
     fn next_group_state(&mut self, test: &str, held: &[Held]) -> Result<Vec<Envelope>, Failure> {
-        next_group_state_in_flight(&mut self.world, test, &self.group)?;
+        next_group_state_in_flight(&mut self.pair.world, test, &self.pair.group)?;
         self.deliver_but(held)
     }
 
     fn deliver_but(&mut self, held: &[Held]) -> Result<Vec<Envelope>, Failure> {
-        deliver_but(&mut self.world, &self.group, &self.parties, held)
+        deliver_but(&mut self.pair, held)
     }
 
     /// Gives the device at `place` those of `messages` that are for it, and nothing that follows.
     fn give(&mut self, place: usize, messages: &[Envelope]) -> Result<(), Failure> {
-        let party = self.party(place)?;
+        let party = self.pair.party(place)?;
         for envelope in messages {
-            if self.world.recipients(envelope).contains(&party.participant) {
-                let _ = self.world.deliver_to(envelope, party.participant)?;
+            if self.pair.world.recipients(envelope).contains(&party.participant) {
+                let _ = self.pair.world.deliver_to(envelope, party.participant)?;
             }
         }
         Ok(())
@@ -268,54 +191,38 @@ impl Scene {
 
     /// The answers of the first among `messages`.
     fn answers_among(&self, messages: &[Envelope]) -> Vec<Envelope> {
-        messages.iter().filter(|envelope| is_answer(&self.parties, envelope)).cloned().collect()
+        messages.iter().filter(|envelope| is_answer(&self.pair.parties, envelope)).cloned().collect()
     }
 
     /// `messages` without the answers of the first.
     fn all_but_answers(&self, messages: Vec<Envelope>) -> Vec<Envelope> {
-        messages.into_iter().filter(|envelope| !is_answer(&self.parties, envelope)).collect()
+        messages.into_iter().filter(|envelope| !is_answer(&self.pair.parties, envelope)).collect()
     }
 
     /// How often the device at `place` sent the other an addressed session announcement since `mark`.
     fn answers_sent(&self, place: usize, mark: usize) -> Result<usize, Failure> {
-        let (own, other) = (self.party(place)?, self.party(other_than(place))?);
-        Ok(answers_between(&self.world, &own, &other, mark).len())
-    }
-
-    /// The epoch and the number of the group state the device at `place` holds.
-    fn group_state(&mut self, place: usize) -> Result<(u16, u32), Failure> {
-        let own = self.party(place)?;
-        match (own.participant, &self.captured, &own.captured) {
-            (Participant::Device(device), ..) => {
-                let state = state_of(&mut self.world, device)?;
-                Ok((state.epoch, state.group_state_number))
-            }
-            (_, Some(captured), Some(device)) => {
-                let state = captured.command(&mut self.world, device, "state", [])?;
-                let number = |name: &str| state.get(name).and_then(Value::as_number).ok_or("no group state");
-                let epoch = u16::try_from(number("epoch")?).map_err(|_| "no epoch")?;
-                Ok((epoch, u32::try_from(number("group_state_number")?).map_err(|_| "no group state number")?))
-            }
-            _ => Err(Failure::from("a device of the scene is neither a core nor a captured device")),
-        }
+        let (own, other) = (self.pair.party(place)?, self.pair.party(other_than(place))?);
+        Ok(answers_between(&self.pair.world, &own, &other, mark).len())
     }
 
     /// The second is given `answer`, made beside a line in a group state it does not hold: it discards it and still
     /// has no keys.
     fn second_discards(&mut self, test: &str, answer: &Envelope) -> Result<(), Failure> {
-        let mark = self.world.mark();
+        let mark = self.pair.world.mark();
         self.give(SECOND, std::slice::from_ref(answer))?;
-        let second = self.party(SECOND)?;
+        let second = self.pair.party(SECOND)?;
         let named = match (second.participant, &second.captured) {
-            (_, Some(device)) => !steps_named(&self.world, device, mark, "announcement_of_another_state").is_empty(),
+            (_, Some(device)) => {
+                !steps_named(&self.pair.world, device, mark, "announcement_of_another_state").is_empty()
+            }
             (participant, None) => {
-                let logs = self.world.logs_since(participant, mark);
+                let logs = self.pair.world.logs_since(participant, mark);
                 logs.iter().any(|log| log.check == cpb_check::CPB_CHECK_GROUP_STATE_NUMBER)
             }
         };
         let has_keys = self.has_keys(SECOND)?;
         step(
-            &self.world,
+            &self.pair.world,
             test,
             "format 7.5",
             "a group member discards an announcement beside a line in another group state than its own, naming \
@@ -328,7 +235,7 @@ impl Scene {
     /// Checks that `sent` is one answer: the first one byte for byte, beside the line of the first in the group state it
     /// holds.
     fn is_the_answer_again(&mut self, test: &str, occasion: &str, sent: &[Envelope]) -> Result<(), Failure> {
-        let held = self.group_state(FIRST)?;
+        let held = self.pair.group_state(FIRST)?;
         let first_answer = announcement_of(&self.answer.bytes);
         let same = sent.iter().all(|envelope| announcement_of(&envelope.bytes) == first_answer);
         let lines: Vec<_> = sent.iter().map(|envelope| group_state_of_line(&envelope.bytes)).collect();
@@ -344,23 +251,26 @@ impl Scene {
             "{occasion}: sent {} times, the same bytes {same}, beside lines in the group states {lines:?}, held {held:?}",
             sent.len()
         );
-        check(&self.world, claim, &observed, sent.len() == ONCE && same && lines == [Some(held)])
+        check(&self.pair.world, claim, &observed, sent.len() == ONCE && same && lines == [Some(held)])
     }
 
     /// The answer is given to the second: it has the keys, which it reports once, also when the answer comes again.
     /// Then each takes a transfer of the other, all in the sessions the two began with.
     fn come_together(&mut self, test: &str, answer: &Envelope, held: &[Envelope]) -> Result<(), Failure> {
-        for _ in 0..TWO_MEMBERS {
+        for _ in 0..TWO_DEVICES {
             self.give(SECOND, std::slice::from_ref(answer))?;
         }
-        release(&mut self.world, test, held)?;
+        release(&mut self.pair.world, test, held)?;
         let told = [self.times_told_of_keys(FIRST)?, self.times_told_of_keys(SECOND)?];
-        let opened = [self.opens_a_transfer(test, FIRST)?, self.opens_a_transfer(test, SECOND)?];
+        let opened = [
+            self.pair.opens_a_transfer(test, FIRST, FIRST_TRANSFER)?,
+            self.pair.opens_a_transfer(test, SECOND, FIRST_TRANSFER)?,
+        ];
         let mut kinds = Vec::new();
-        for (party, begun) in self.parties.iter().zip(self.begun) {
+        for (party, begun) in self.pair.parties.iter().zip(self.begun) {
             kinds.push(match &party.captured {
-                Some(device) => steps_since(&self.world, device, begun),
-                None => event_kinds(&self.world, party.participant, begun),
+                Some(device) => steps_since(&self.pair.world, device, begun),
+                None => event_kinds(&self.pair.world, party.participant, begun),
             });
         }
         let claim = required(
@@ -371,58 +281,21 @@ impl Scene {
              the other once, and each takes the setup packet of the other, without a new session",
         );
         let observed = format!("reported {told:?} times, setup packets taken {opened:?}; {}", kinds.join(" | "));
-        check(&self.world, claim, &observed, told == [ONCE, ONCE] && opened == [true, true])
-    }
-
-    /// Whether the other device takes a setup packet of the one at `place`.
-    fn opens_a_transfer(&mut self, test: &str, place: usize) -> Result<bool, Failure> {
-        let (sender, receiver) = (self.party(place)?, self.party(other_than(place))?);
-        let mark = self.world.mark();
-        match (sender.participant, &self.captured, &sender.captured) {
-            (Participant::Device(device), ..) => {
-                self.world.open_transfer(device, &receiver.reference, RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL)?;
-            }
-            (_, Some(captured), Some(device)) => {
-                if !holds_pipe_with(&mut self.world, captured, device, &receiver.reference)? {
-                    return Ok(false);
-                }
-                let changes = json::object([("transfer_number", Value::Number(FIRST_TRANSFER))]);
-                let content = Content::honest("SetupPacketContent", changes);
-                let packet = sealed(&mut self.world, captured, device, &receiver.reference, content)?;
-                let _ = self.world.inject(receiver.participant, &device.address, packet)?;
-            }
-            _ => return Err(Failure::from("a device of the scene is neither a core nor a captured device")),
-        }
-        settle_network(&mut self.world, test)?;
-        if let Some(device) = &receiver.captured {
-            return Ok(steps_named(&self.world, device, mark, "content").iter().any(|content| {
-                content.get("device") == Some(&json::hex(&sender.reference))
-                    && content.get("type").and_then(Value::as_text) == Some("SetupPacketContent")
-            }));
-        }
-        Ok(self.world.events_since(receiver.participant, mark).iter().any(|event| {
-            event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_OPENED
-                && matches!(&event.detail, EventDetail::Transfer { peer, .. } if *peer == sender.reference)
-        }))
+        check(&self.pair.world, claim, &observed, told == [ONCE, ONCE] && opened == [true, true])
     }
 
     /// The last message of `kind`, inside the line around it, that the second sent in the group state it holds.
     fn last_of_the_second(&mut self, kind: cpb_message_kind) -> Result<Envelope, Failure> {
-        let held = self.group_state(SECOND)?;
-        let second = self.party(SECOND)?;
+        let held = self.pair.group_state(SECOND)?;
+        let second = self.pair.party(SECOND)?;
         let is_wanted = |envelope: &&Envelope| {
             envelope.from == second.participant
                 && own_announcement(&envelope.bytes, &second.reference) == Some(kind)
                 && group_state_of_line(&envelope.bytes) == Some(held)
         };
-        let last = self.world.seen.iter().rev().find(is_wanted).cloned();
+        let last = self.pair.world.seen.iter().rev().find(is_wanted).cloned();
         last.ok_or_else(|| Failure::from(format!("the second device sent no {kind:?} in its group state {held:?}")))
     }
-}
-
-/// The place of the other of the two.
-const fn other_than(place: usize) -> usize {
-    if place == FIRST { SECOND } else { FIRST }
 }
 
 /// The addressed session announcements of its own that `sender` sent `receiver` since `mark`.
@@ -544,7 +417,7 @@ fn an_answer_goes_out_once_for_each_occasion_in_a_group_state() -> Result<(), Fa
         let held = scene.deliver_but(&[Held::Answers])?;
         let again = scene.answers_among(&held);
         scene.is_the_answer_again(TEST, &format!("{suite:?}, the session announced again"), &again)?;
-        let mark = scene.world.mark();
+        let mark = scene.pair.world.mark();
         for kind in [PLAIN, ADDRESSED, PLAIN] {
             let message = scene.last_of_the_second(kind)?;
             scene.give(FIRST, &[message])?;
@@ -559,7 +432,7 @@ fn an_answer_goes_out_once_for_each_occasion_in_a_group_state() -> Result<(), Fa
         );
         let observed =
             format!("{suite:?}: given both announcements of the other again, the device answered {more} times");
-        check(&scene.world, claim, &observed, more == 0)?;
+        check(&scene.pair.world, claim, &observed, more == 0)?;
         let answer = again.first().cloned().ok_or("no answer was sent again")?;
         scene.come_together(TEST, &answer, &[])?;
     }
@@ -580,10 +453,10 @@ fn no_answer_goes_out_again_in_an_open_pipe() -> Result<(), Failure> {
         let mut scene = Scene::new(TEST, suite, Sides::BothCores)?;
         let answer = scene.answer.clone();
         scene.come_together(TEST, &answer, &[])?;
-        let mark = scene.world.mark();
+        let mark = scene.pair.world.mark();
         let _ = scene.next_group_state(TEST, &[])?;
         let sent = [scene.answers_sent(FIRST, mark)?, scene.answers_sent(SECOND, mark)?];
-        let states = [scene.group_state(FIRST)?, scene.group_state(SECOND)?];
+        let states = [scene.pair.group_state(FIRST)?, scene.pair.group_state(SECOND)?];
         let claim = required(
             TEST,
             &["R-105"],
@@ -591,7 +464,7 @@ fn no_answer_goes_out_again_in_an_open_pipe() -> Result<(), Failure> {
             "a device that has opened a packet of a pipe keeps no addressed session announcement of it and sends none              again in the next group state",
         );
         let observed = format!("{suite:?}: sent {sent:?}, in the group states {states:?}");
-        check(&scene.world, claim, &observed, sent == [0, 0] && states[FIRST] == states[SECOND])?;
+        check(&scene.pair.world, claim, &observed, sent == [0, 0] && states[FIRST] == states[SECOND])?;
     }
     Ok(())
 }
@@ -696,7 +569,7 @@ fn answers_of_a_host_and_a_late_member(test: &str, suite: cpb_cipher_suite) -> R
     let mark = late.world.mark();
     late.give(late_member, &of_the_host, &[cpb_message_kind::CPB_MESSAGE_HOST_LINE])?;
     let [_, with_the_new_line] = late.between()?;
-    for _ in 0..TWO_MEMBERS {
+    for _ in 0..TWO_DEVICES {
         late.give(host, &with_the_new_line, &[PLAIN])?;
     }
     let [again, of_the_member_again] = late.answers_since(mark);

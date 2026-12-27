@@ -827,9 +827,9 @@ fn opened_from(world: &World, device: usize, mark: usize, sender: &[u8]) -> bool
 /// A group state in which two sessions may no longer send to each other ends their pipe, and its
 /// keys open nothing after it (format 7.2, 9.4): a data packet of a transfer the captured member
 /// opened, sealed under the keys of that pipe before the change, the core member discards. A later
-/// group state that links the core member with both others again, with no session ended, makes their
-/// pipes again: a transfer to the other core member opens; to the captured one the core member sends
-/// an addressed announcement with an encapsulation it did not send before, and takes a setup packet
+/// group state links the core member with both others again. Each of the three then begins a new session, in
+/// which their pipes are made: a transfer to the other core member opens; to the captured one the core member
+/// sends an addressed announcement with an encapsulation it did not send before, and takes a setup packet
 /// under the keys of the new pipe.
 ///
 /// Requirement: F-016
@@ -906,8 +906,8 @@ fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
             test: TEST,
             requirements: &[],
             section: "format 7.2, 9.5",
-            expected: "a later group state that links two group members again, with neither session ended, makes \
-                       their pipe again: cpb_core_open_transfer returns CPB_STATUS_OK and the receiver reports \
+            expected: "a later group state that links two group members again after an earlier one ended their pipe \
+                       makes a new pipe between their new sessions: cpb_core_open_transfer returns CPB_STATUS_OK and the receiver reports \
                        CPB_EVENT_TRANSFER_OPENED",
             strength: Strength::Required,
         };

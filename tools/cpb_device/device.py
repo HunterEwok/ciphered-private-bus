@@ -245,6 +245,9 @@ class Device:
         self.peers: dict[bytes, PeerSession] = {}
         self.pipes: dict[tuple[bytes, str], Pipe] = {}
         self.ended_pipes: dict[tuple[bytes, str], Pipe] = {}
+        # Whether a pipe for which it made an answer in its session ended because no permission links the two
+        # devices any more.
+        self.lost_a_permission = False
         # As a new device: the code it took and what the bootstrap packet gave.
         self.code: dict[str, Any] | None = None
         self.proposed_name = name
@@ -344,6 +347,7 @@ class Device:
         self.ended_pipes.update(self.pipes)
         self.pipes.clear()
         self.certificate_in_session = False
+        self.lost_a_permission = False
         self.answered_sessions.clear()
         return self.session
 
@@ -385,8 +389,13 @@ class Device:
 
     def announce_again(self) -> None:
         """Sends the session announcement of its session again, the same bytes, with its line in the
-        group state it has just taken: the other devices then hold that line."""
+        group state it has just taken: the other devices then hold that line. If a group state ended a pipe
+        for which it made an answer in the session, it begins a new one instead: the other device may hold the
+        keys made with that answer (Section 7.1)."""
         if self.session is None or self.own_line is None or self.is_host:
+            return
+        if self.lost_a_permission:
+            self.start_session()
             return
         self.send(ALL_DEVICES, self.with_line(self.session_announcement()))
         self.tell("session_announced_again", boot_count=self.boot_count)
@@ -538,7 +547,10 @@ class Device:
         if not self.exchanges_with(peer, line):
             if line is not None and (peer.device, PAIR) in self.pipes:
                 # A group state that no longer lets the two exchange packets ends their pipe (Section 7.2).
-                self.ended_pipes[(peer.device, PAIR)] = self.pipes.pop((peer.device, PAIR))
+                ended = self.pipes.pop((peer.device, PAIR))
+                self.ended_pipes[(peer.device, PAIR)] = ended
+                self.lost_a_permission |= ended.sent_encapsulation is not None
+                self.tell("pipe_ended_by_a_group_state", device=peer.device)
             return
         pipe = self.pipe_for(peer, PAIR, group or self.require_group())
         self.bring_forward(peer, value["epoch"], line_state)

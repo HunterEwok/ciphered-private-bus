@@ -540,6 +540,34 @@ fn a_code_closed_while_the_events_are_full_frees_its_place_and_is_told_later() {
 }
 
 #[test]
+fn the_codes_that_closed_are_all_told_at_once_when_the_events_have_room() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let host = &mut nodes[HOST];
+    let mut code = vec![0; host.core.issued_code_length(false).unwrap()];
+    let mut issue = |host: &mut Node<'_>| {
+        host.core.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut code).map(|(_, code_id)| code_id).unwrap()
+    };
+    let (first, other) = (issue(host), issue(host));
+    host.take_events();
+    host.events.clear();
+    fill_events(&mut host.core);
+    // Two codes close in the place of the first, one after the other, and one in the other place.
+    host.core.revoke_bootstrapping_code(START, first).unwrap();
+    let second = issue(host);
+    host.core.revoke_bootstrapping_code(START, second).unwrap();
+    host.core.revoke_bootstrapping_code(START, other).unwrap();
+    // The events are taken without another step of the core, which then tells of the codes once.
+    while host.core.events.pop(host.core.event_table).is_some() {}
+    host.core.report_closed_codes().unwrap();
+    let told = core::iter::from_fn(|| host.core.events.pop(host.core.event_table)).map(|(event, _)| match event {
+        Event::BootstrappingCodeClosed { code_id, .. } => code_id,
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [first, second, other]);
+}
+
+#[test]
 fn a_code_is_issued_for_some_time_and_a_whole_key_reference() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);

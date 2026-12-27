@@ -44,7 +44,7 @@ const SECTION_FORMER_HOST: &core::ffi::CStr = c"api 7.1";
 
 /// The records of a group state a group member holds: its own line, the line of the host and the group
 /// state itself.
-const MEMBER_RECORDS: [RecordKind; 3] = [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState];
+pub(super) const MEMBER_RECORDS: [RecordKind; 3] = [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState];
 
 /// Where a core that was the host stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -68,7 +68,7 @@ const SECTION_UPDATE: &core::ffi::CStr = c"format 9.7";
 const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
 
 /// The records of a group state and its lines, written together.
-const GENERATION_RECORDS: u8 = 3;
+pub(super) const GENERATION_RECORDS: u8 = 3;
 /// Events the commit of a new group state reports at once: its acceptance. The transfers it ends
 /// are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
@@ -765,7 +765,7 @@ impl Core<'_> {
             .map(|message| AnyMessage::decode(message, held.suite));
         let Some(Ok(AnyMessage::GroupStateCertificate(certificate))) = certificate else {
             // None came, or one that is refused when it is taken: it reports nothing.
-            return Ok(acceptance.min(self.event_table.len()));
+            return Ok(acceptance);
         };
         let events = if pending.names_only {
             // The group state held, with its names: the certificate reports as the core stands.
@@ -901,9 +901,7 @@ impl Core<'_> {
         };
         self.areas.next_certificate.zeroize();
         self.next_certificate_length = None;
-        if self.reports_before_session() {
-            self.report_acceptance(held)?;
-        }
+        self.report_acceptance(held)?;
         self.forget_peers();
         // A group state taken without names asks the host for them (format 7.4, 9.11).
         self.state_request_owed = !held.names;

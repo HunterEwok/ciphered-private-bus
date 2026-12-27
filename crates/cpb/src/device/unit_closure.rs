@@ -14,7 +14,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::{EVENT_KIND_GROUP_CLOSED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_STOPPED, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
@@ -23,7 +23,7 @@ use super::unit_behind::{KEPT, UNAVAILABLE_LENGTH, load_kept, sent_by};
 use super::unit_certify::{group_with_host, sign};
 use super::unit_chain::{epochs, host_line_with, links_of, write_records};
 use super::unit_copied::{TEST_COPIED_KEYS, evidence_of, second_session, settle_first_round};
-use super::unit_epoch::{ONE, ONE_OUTPUT, TWO_OUTPUTS};
+use super::unit_epoch::{NO_ROOM, NONE, ONE, ROOM_FOR_ONE};
 use super::unit_group_support::{TestGroup, key_pair};
 use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
@@ -374,12 +374,12 @@ fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was() {
     host_closes(host, &group);
 }
 
-/// The events the host reports of the group closure with room for `outputs` of them, in the session
-/// with the largest boot count if `last`, with `waiting` events in the table as its record is
-/// confirmed.
-fn events_of_the_closure(outputs: u32, last: bool, waiting: usize) -> Vec<u32> {
-    let config =
-        config_with(Limits { max_queued_outputs: outputs, ..*closing_config().limits() }, KeyLocation::InLibrary);
+/// The events the host reports of the group closure, after those that waited, in the session with the
+/// largest boot count if `last`: `waiting` events are in its smallest table of events as the record is
+/// confirmed, and `polled` of them are taken.
+fn events_of_the_closure(last: bool, waiting: usize, polled: usize) -> Vec<u32> {
+    let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..*closing_config().limits() };
+    let config = config_with(limits, KeyLocation::InLibrary);
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
     let group = one_epoch(&nodes);
@@ -400,11 +400,11 @@ fn events_of_the_closure(outputs: u32, last: bool, waiting: usize) -> Vec<u32> {
         host.core.report(Event::Ready).unwrap();
     }
     assert_eq!(confirm_with(&mut host.core, Status::Ok)[0], (RecordKind::GroupClosure, ONLY_INDEX));
-    for _ in 0..waiting {
+    for _ in 0..polled {
         assert_eq!(host.core.state().role, Role::Host, "the end of the session waits for room");
         host.core.poll_event().unwrap().unwrap();
     }
-    let kinds = host.event_kinds();
+    let kinds = host.event_kinds().split_off(waiting.checked_sub(polled).unwrap());
     let role = if last { Role::Stopped } else { Role::HostAfterClosure };
     assert_eq!(host.core.state().role, role);
     kinds
@@ -412,11 +412,10 @@ fn events_of_the_closure(outputs: u32, last: bool, waiting: usize) -> Vec<u32> {
 
 #[test]
 fn the_closure_waits_for_room_for_what_it_reports() {
-    assert_eq!(events_of_the_closure(ONE_OUTPUT, false, ONE)[..ONE], [EVENT_KIND_GROUP_CLOSED]);
-    assert_eq!(events_of_the_closure(TWO_OUTPUTS, true, 0), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
-    assert_eq!(events_of_the_closure(TWO_OUTPUTS, true, ONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
-    // A table of one event holds only that the core stopped.
-    assert_eq!(events_of_the_closure(ONE_OUTPUT, true, 0), [EVENT_KIND_STOPPED]);
+    assert_eq!(events_of_the_closure(false, NO_ROOM, ONE)[..ONE], [EVENT_KIND_GROUP_CLOSED]);
+    // The session with the largest boot count ends with two events: with room for one the closure waits.
+    assert_eq!(events_of_the_closure(true, NONE, NONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
+    assert_eq!(events_of_the_closure(true, ROOM_FOR_ONE, ONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
 }
 
 #[test]

@@ -2827,6 +2827,8 @@ impl<'m> Core<'m> {
         self.former_host = former_host::FormerHost::default();
         self.management = manage::Management::default();
         self.held_index = ONLY_INDEX;
+        self.group_taken = TakenGroup::NOT_YET;
+        self.records_given = GivenRecords::None;
         self.group = None;
         self.hosted = None;
         self.session = None;
@@ -2836,6 +2838,7 @@ impl<'m> Core<'m> {
         self.answering = None;
         self.receiving = None;
         self.long_message = None;
+        self.failed_link = None;
         self.receiving_kind = None;
         self.receiving_packet_kind = None;
         self.state_request_owed = false;

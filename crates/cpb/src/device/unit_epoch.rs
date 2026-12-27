@@ -15,7 +15,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::config::Limits;
+use super::config::{Limits, MIN_QUEUED_OUTPUTS};
 use super::epoch::follow_link;
 use super::events::{
     EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_STOPPED, Event,
@@ -498,20 +498,20 @@ fn the_move_waits_for_room_for_what_it_reports_and_writes() {
     assert!(!core.state_request_owed);
 }
 
-/// Tables of records and of events with two entries.
-pub(super) const TWO_OUTPUTS: u32 = 2;
-/// Tables of records and of events with one entry.
-pub(super) const ONE_OUTPUT: u32 = 1;
+/// Events waiting in the smallest table of events that leave room for one more.
+pub(super) const ROOM_FOR_ONE: usize = 2;
+/// Events waiting that fill the smallest table of events.
+pub(super) const NO_ROOM: usize = 3;
 /// No event.
-const NONE: usize = 0;
+pub(super) const NONE: usize = 0;
 /// One event.
 pub(super) const ONE: usize = 1;
 
 /// The group member moves by the owner key update in the session with the largest boot count, with
-/// `waiting` events in its table of `outputs` while the record is written: the events it then
-/// reports once `polled` of those waiting are taken.
-fn events_of_the_last_move(outputs: u32, waiting: usize, polled: usize) -> Vec<u32> {
-    let limits = Limits { max_queued_outputs: outputs, ..*state_config().limits() };
+/// `waiting` events in its smallest table of events while the record is written: the events it then
+/// reports, after those that waited, once `polled` of those are taken.
+fn events_of_the_last_move(waiting: usize, polled: usize) -> Vec<u32> {
+    let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..*state_config().limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
@@ -534,7 +534,7 @@ fn events_of_the_last_move(outputs: u32, waiting: usize, polled: usize) -> Vec<u
         assert_eq!(node.core.state().role, Role::Member, "the move waits for room");
         node.core.poll_event().unwrap().unwrap();
     }
-    let kinds = node.event_kinds();
+    let kinds = node.event_kinds().split_off(waiting.checked_sub(polled).unwrap());
     let state = node.core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::BootCountExhausted));
     kinds
@@ -543,11 +543,10 @@ fn events_of_the_last_move(outputs: u32, waiting: usize, polled: usize) -> Vec<u
 #[test]
 fn the_session_with_the_largest_boot_count_ends_at_the_update_and_the_member_stops() {
     let both = [EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_STOPPED];
-    assert_eq!(events_of_the_last_move(TWO_OUTPUTS, NONE, NONE), both);
-    // With room for one of the two the move waits.
-    assert_eq!(events_of_the_last_move(TWO_OUTPUTS, ONE, ONE), both);
-    // A table of one event holds only that the core stopped.
-    assert_eq!(events_of_the_last_move(ONE_OUTPUT, NONE, NONE), [EVENT_KIND_STOPPED]);
+    assert_eq!(events_of_the_last_move(NONE, NONE), both);
+    // With room for one of the two, and with none, the move waits.
+    assert_eq!(events_of_the_last_move(ROOM_FOR_ONE, ONE), both);
+    assert_eq!(events_of_the_last_move(NO_ROOM, ROOM_FOR_ONE), both);
 }
 
 #[test]

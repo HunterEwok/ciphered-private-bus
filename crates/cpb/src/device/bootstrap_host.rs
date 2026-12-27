@@ -22,8 +22,8 @@ use super::bootstrap_checks::{
     AnsweredDevice, ExchangeSide, Refused, check_device_answer, check_new_device, check_new_device_signature,
 };
 use super::bootstrap_codes::{
-    CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, OpenSecret, ReadCode,
-    code_number, read_code, write_code,
+    CODES_OF_A_SLOT, CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, OpenSecret,
+    ReadCode, code_number, read_code, write_code,
 };
 use super::bootstrap_exchange::{
     AnnouncementHash, ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
@@ -156,6 +156,10 @@ impl Core<'_> {
         if !OpenCodes::has_room(self.code_table) {
             return Err(code_failure(CodeRefusal::Full, here!()));
         }
+        // The room is checked before a random byte is drawn: a call that only learns the length takes none.
+        let length = self.issued_code_length(new_device.is_some()).ok_or_else(|| internal(here!()))?;
+        let place =
+            out.get_mut(..length).ok_or_else(|| Failure::new(Status::BufferTooSmall, SECTION_ARGUMENTS, here!()))?;
         self.ready_random()?;
         let mut drawn = Zeroizing::new([0; CODE_SECRET_LENGTH]);
         self.random.fill(&mut *drawn).map_err(|not_ready| not_ready.failure(here!()))?;
@@ -163,11 +167,6 @@ impl Core<'_> {
         let host = self.device_reference().ok_or_else(|| internal(here!()))?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
         let names = CodeNames::ByHost { group, host: host.as_bytes(), new_device };
-        let mut counter = crate::codec::Counter::new();
-        write_code(suite, &secret, &names, &mut counter).map_err(|_| internal(here!()))?;
-        let length = counter.total();
-        let place =
-            out.get_mut(..length).ok_or_else(|| Failure::new(Status::BufferTooSmall, SECTION_ARGUMENTS, here!()))?;
         let form = names.form();
         write_code(suite, &secret, &names, &mut SliceWriter::new(place)).map_err(|_| internal(here!()))?;
         let number = code_number(crypto, secret.as_bytes()).map_err(|_| internal(here!()))?;
@@ -303,9 +302,9 @@ impl Core<'_> {
     }
 
     /// Reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` of the codes that closed, as the table of events has
-    /// room.
+    /// room: of every one of them when it has room for all.
     pub(super) fn report_closed_codes(&mut self) -> Result<(), Failure> {
-        for _ in 0..self.code_table.len() {
+        for _ in 0..self.code_table.len().saturating_mul(CODES_OF_A_SLOT) {
             if !self.events.has_room(self.event_table) {
                 return Ok(());
             }

@@ -255,6 +255,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Removal notice (format 7.6): a host answers each session of a key that its group state does
   not name at most once in each of its own sessions, and no longer each such key once. A removed device
   that begins a new session is told again.
+- C interface: `cpb_core_memory_size` and `cpb_core_init` give `CPB_STATUS_INVALID_ARGUMENT` for a
+  `max_queued_outputs` below 3 and for a `max_hosted_members` above 65535. Before, a core was made with a
+  table of one or two outputs, which has no room for the records of a group state it takes, and a larger
+  `max_hosted_members` counted as 65535.
 
 ### Fixed
 
@@ -290,6 +294,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   of its configuration, and a message that none of them reads is discarded with the check of
   the rule it breaks: `CPB_CHECK_CIPHER_SUITE` for a cipher suite the device does not have,
   `CPB_CHECK_MALFORMED` for bytes past the last field.
+- `cpb_core_issue_bootstrapping_code` drew the random bytes of the code before it checked the room
+  for it: a call with too little room, as one that only asks for the length, gave
+  `CPB_STATUS_SEED_NOT_STORED` or `CPB_STATUS_NEEDS_ENTROPY` on a host whose random seed was not
+  stored yet. The room is checked first now, and such a call gives `CPB_STATUS_BUFFER_TOO_SMALL`
+  and the length, as `cpb_core_issue_device_bootstrapping_code` does.
 - `cpb_core_forget_transfers` raised the threshold of transfer numbers of a sender on a device that
   takes no transfer: one that is bootstrapped and that no group state names yet, and the host after
   the group closure. The function changes nothing there now, as the reactions of the format say.

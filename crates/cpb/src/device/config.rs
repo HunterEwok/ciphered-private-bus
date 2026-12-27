@@ -92,6 +92,16 @@ pub const MIN_ADDRESSES_PER_PEER: u32 = 1;
 #[doc(hidden)]
 pub const MIN_MESSAGE_PART: u32 = 1;
 
+/// The fewest messages, records and events a configuration may let wait: the records a core stores
+/// together, those of a group state it takes, all wait at once.
+#[doc(hidden)]
+pub const MIN_QUEUED_OUTPUTS: u32 = 3;
+
+/// The most group members a configuration may let the core host: a group state has no more lines
+/// (format 13.3).
+#[doc(hidden)]
+pub const MAX_HOSTED_MEMBERS: u32 = 65_535;
+
 /// The most cipher suites a configuration names: each registered suite once.
 pub const MAX_CONFIGURED_SUITES: usize = REGISTERED_SUITES.len();
 /// The most bytes one object may span on this platform, `isize::MAX`: no offset or slice in Rust
@@ -115,8 +125,8 @@ impl Config {
     ///
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry;
     /// `CPB_STATUS_NOT_BUILT` for a device key in the library in a build that holds none (`api.md`
-    /// 2.7); `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, or a limit below its
-    /// least value.
+    /// 2.7); `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, a limit below its
+    /// least value, or more hosted group members than a group state has lines.
     pub fn new(
         suites: &[CipherSuite],
         limits: Limits,
@@ -142,6 +152,9 @@ impl Config {
             *held.get_mut(position).ok_or_else(|| invalid(here!()))? = Some(*suite);
         }
         if limits.max_addresses_per_peer < MIN_ADDRESSES_PER_PEER || limits.max_message_part < MIN_MESSAGE_PART {
+            return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
+        }
+        if limits.max_queued_outputs < MIN_QUEUED_OUTPUTS || limits.max_hosted_members > MAX_HOSTED_MEMBERS {
             return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
         }
         Ok(Self { suites: held, limits, device_key_location, default_receive_limit })

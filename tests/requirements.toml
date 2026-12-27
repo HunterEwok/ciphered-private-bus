@@ -900,6 +900,12 @@ tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_t
 not_reached = "that the packet is not opened: a run sees that it is discarded naming its key and, in suite 0x0005, that it is not counted"
 
 [[receiver_check]]
+id = "R-104"
+section = "13.3"
+phrase = "A group member of an epoch whose Group and owner key update the host no longer holds gets nothing from it, no update unavailable packet either: the host cannot check its announcement and discards it."
+tests = ["tests/conformance/tests/packets.rs::a_member_of_an_epoch_the_host_forgot_gets_nothing"]
+
+[[receiver_check]]
 id = "R-044"
 section = "8.6"
 phrase = "Each side takes the other's message only if its `addressee` and `addressee_session` name it and its session, `device`, `session_key` and `boot_count` of a ShortCodeDeviceAnnouncement repeat those of the ShortCodeAnnouncement, and its signature, where it has one, verifies; and it checks every element it receives as [RFC9383], Section 6, says."

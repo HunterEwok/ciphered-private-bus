@@ -33,6 +33,7 @@ use super::bootstrap_exchange::{
     OWN_EXCHANGE, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
 };
 use super::bootstrap_host::refusal;
+use super::epoch::names_its_confirming_key;
 use super::events::Event;
 use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS, SECTION_START, here};
 use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
@@ -51,6 +52,7 @@ use crate::codec::{
     CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, OWN_MINOR_VERSION,
     PacketContent, ProvenLine, Sink, SliceWriter, label,
 };
+use crate::crypto::suite_crypto;
 use crate::status::Status;
 
 /// The section of the functions of a new device.
@@ -224,7 +226,8 @@ impl Core<'_> {
     /// - `CPB_STATUS_WRONG_STATE` before the record of the device key is confirmed, or on a device that
     ///   holds a group: only a new device is bootstrapped; `CPB_STATUS_STOPPED` on a stopped core.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for bytes that are no bootstrapping code in the cipher suite of
-    ///   the device key, a code that names another device, or a name of no or too many bytes.
+    ///   the device key, a code that names another device, a name of no or too many bytes, and with
+    ///   `CPB_CHECK_RECOVERY_KEY` for a code whose Group names its own confirming key as its recovery key.
     /// - `CPB_STATUS_CAPACITY` for a code of a later minor version that is longer than those of this one, if
     ///   the core has no room for it beside a name of this length.
     /// - The errors of [`Self::start_session`].
@@ -252,6 +255,13 @@ impl Core<'_> {
         let read = read_code(code, suite).map_err(|rule| invalid(here!()).with_rule(rule))?;
         if read.names.new_device().is_some_and(|named| named != device.as_bytes()) {
             return Err(invalid(here!()).with_rule(Rule::BootstrappingCode));
+        }
+        // A code of the host names the Group that the device is to take.
+        if let CodeNames::ByHost { group, .. } = read.names {
+            let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
+            if names_its_confirming_key(crypto, &group)? {
+                return Err(invalid(here!()).with_rule(Rule::RecoveryKey));
+            }
         }
         // The place is that of the longest code of this minor version: one of a later version may be longer.
         if self.areas.own_code.len() < code.len().saturating_add(name.len()) {

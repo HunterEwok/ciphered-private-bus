@@ -68,6 +68,16 @@ pub(super) fn is_recovery_key(crypto: &dyn SuiteCrypto, group: &Group<'_>, publi
     Ok(hash.get(..crypto.suite().lengths().hash) == Some(group.recovery_key_hash))
 }
 
+/// Whether `group` names its own confirming key as its recovery key: no device takes or makes such a
+/// Group, for that key is known to everyone, and a recovery key is not before its update (format 6.5).
+///
+/// # Errors
+///
+/// The provider fails, a defect.
+pub(super) fn names_its_confirming_key(crypto: &dyn SuiteCrypto, group: &Group<'_>) -> Result<bool, Failure> {
+    is_recovery_key(crypto, group, group.confirming_key)
+}
+
 /// The hash by which a Group names `public_key` of the suite of `crypto` as its recovery key, in the
 /// first Nh bytes (format 6.5).
 ///
@@ -98,6 +108,10 @@ pub(super) fn follow_link<'a>(
     // Reading refused an update, or a key in it, of another suite than that of the group.
     let confirming_key = link.confirming_key.public_key;
     if !is_recovery_key(crypto, group, confirming_key).map_err(|_| Rule::None)? {
+        return Err(Rule::RecoveryKey);
+    }
+    // The Group reached would name the key just revealed, its own confirming key, as its recovery key.
+    if link.recovery_key_hash == group.recovery_key_hash {
         return Err(Rule::RecoveryKey);
     }
     verify_signed(crypto, Signer::Owner, confirming_key, group, to_be_signed, link.owner_signature)

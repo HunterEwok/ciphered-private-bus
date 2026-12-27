@@ -10,6 +10,7 @@
 //! is signed: there it comes before what the group state says is used.
 
 use super::bootstrap_codes::{CodeNames, ReadCode, code_number};
+use super::epoch::names_its_confirming_key;
 use super::failure::{Failure, here};
 use super::group::proven_line_leads_to_root;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
@@ -197,14 +198,16 @@ pub(crate) struct ExchangeSide<'a> {
 
 /// Checks the bootstrap host announcement, whose whole message is `message`, at the new device `own`
 /// that began with `code` (format 8.3): its code number, its addressee and that session; for a code
-/// issued by the host, the host, and the cipher suite and the Group of the code; then its signature.
+/// issued by the host, the host, and the cipher suite and the Group of the code; for one of the new device,
+/// that the Group does not name its own confirming key as its recovery key; then its signature.
 /// Gives the key reference of the host.
 ///
 /// The message was read in the suite of the device's own key, which is that of the code.
 ///
 /// # Errors
 ///
-/// `CPB_CHECK_BOOTSTRAPPING_CODE`, `CPB_CHECK_ADDRESSEE` or `CPB_CHECK_SIGNATURE`.
+/// `CPB_CHECK_BOOTSTRAPPING_CODE`, `CPB_CHECK_ADDRESSEE`, `CPB_CHECK_CIPHER_SUITE`,
+/// `CPB_CHECK_RECOVERY_KEY` or `CPB_CHECK_SIGNATURE`.
 pub(crate) fn check_host_answer(
     crypto: &dyn SuiteCrypto,
     code: &ReadCode<'_>,
@@ -218,8 +221,14 @@ pub(crate) fn check_host_answer(
     require(addressed, Rule::Addressee)?;
     let host = key_reference(crypto, announcement.device_key)?;
     require(announcement.cipher_suite == crypto.suite(), Rule::CipherSuite)?;
-    if let CodeNames::ByHost { group, host: named, .. } = code.names {
-        require(named == host.as_bytes() && announcement.group == group, Rule::BootstrappingCode)?;
+    match code.names {
+        // The Group of the code was checked when bootstrapping began with it.
+        CodeNames::ByHost { group, host: named, .. } => {
+            require(named == host.as_bytes() && announcement.group == group, Rule::BootstrappingCode)?;
+        }
+        CodeNames::ByDevice { .. } => {
+            require(!names_its_confirming_key(crypto, &announcement.group)?, Rule::RecoveryKey)?;
+        }
     }
     let (to_be_signed, signature) =
         split_signature(message, crypto.suite().lengths().device_signature).map_err(|_| Rule::Malformed)?;

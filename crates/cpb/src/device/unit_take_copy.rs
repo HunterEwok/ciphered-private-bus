@@ -1027,6 +1027,59 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
 }
 
+/// The group copy of the group state of `group` with the encoded `updates` after it and the recovery key
+/// proof `proof`; its first bytes are those of `like`.
+fn copy_with(like: &[u8], group: &TestGroup, updates: &[u8], proof: &[u8]) -> Vec<u8> {
+    let list = u32::try_from(updates.len()).unwrap().to_be_bytes();
+    let copy = [&like[..LIST_PLACE], &list, updates, &group.full_group_state(), proof].concat();
+    let content = copy.len().checked_sub(MESSAGE_HEADER_LENGTH).unwrap();
+    with_length(copy, content)
+}
+
+#[test]
+fn a_copy_with_a_group_that_names_its_own_confirming_key_as_its_recovery_key_is_discarded() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, group) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let like = copy_of(&storages[HOST]);
+    let next = group.in_next_epoch(FIRST_GROUP_STATE_NUMBER);
+    let (naming, next_naming) = (group.clone().naming_confirming_key(), next.clone().naming_confirming_key());
+    // An update that leaves such a Group reveals its confirming key again, and may name another one.
+    let after_naming = TestGroup { epoch: NEXT_EPOCH, ..naming.clone() }.naming_recovery_key();
+    let key_after = confirming_key_pair(suite_crypto(first_suite()).unwrap(), THIRD_EPOCH);
+    let proof_of = |latest: &TestGroup, private: &[u8]| latest.recovery_key_proof_signed(private);
+    let copies = [
+        // The Group of the group state, with no update after it.
+        (copy_with(&like, &naming, &[], &proof_of(&naming, &naming.confirming_private)), &naming.confirming_public),
+        // The Group that the only update leaves.
+        (
+            copy_with(&like, &naming, &naming.owner_key_update(&after_naming), &proof_of(&after_naming, &key_after.0)),
+            &key_after.1,
+        ),
+        // The Group that the only update reaches.
+        (
+            copy_with(
+                &like,
+                &group,
+                &group.owner_key_update(&next_naming),
+                &proof_of(&next_naming, &next_naming.confirming_private),
+            ),
+            &next_naming.confirming_public,
+        ),
+    ];
+    for (position, (copy, next_key)) in copies.iter().enumerate() {
+        let rule = refusal_of(copy, next_key, managing_limits(), Status::Discarded);
+        assert_eq!(rule, Rule::RecoveryKey, "{position}");
+    }
+    // Copies made so are taken if the Group names the key of the next epoch.
+    let proof = proof_of(&next, &key_after.0);
+    let good = copy_with(&like, &group, &group.owner_key_update(&next), &proof);
+    let mut memory = Memory::new(&config, 0);
+    let (mut new, _) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new.core, &good, &key_after.1, good.len()).unwrap();
+}
+
 #[test]
 fn the_updates_of_a_copy_that_is_refused_are_not_kept_with_the_next_copy() {
     let keys = OwnerKeys::new();

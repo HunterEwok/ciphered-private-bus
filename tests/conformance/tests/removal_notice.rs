@@ -19,7 +19,7 @@ use cpb_conformance::group::{Group, Member, event_kinds, group_with_members, set
 use cpb_conformance::json::Value;
 use cpb_conformance::judge::named_session;
 use cpb_conformance::observe::{holds_record, required};
-use cpb_conformance::states::{discard_claim, discards, message_kind, stop_reasons};
+use cpb_conformance::states::{DeviceState, discard_claim, discards, expect_state, message_kind, stop_reasons};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
@@ -194,6 +194,53 @@ fn a_host_answers_a_session_of_a_removed_device_once() -> Result<(), Failure> {
         let observed = format!("{suite:?}: {notice}");
         if record(&unaware.world, claim, &observed, notice.is_given_once())? == Outcome::Failed {
             failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The write of the first group state certificate of the group state without the removed device is not confirmed yet,
+/// so the host holds no certificate of it. It answers the device in both steps all the same, once each: what shows
+/// the removal is the owner signature and the proof of absence, not a certificate. The device stops as removed.
+///
+/// Requirement: T-026
+/// Requirement: T-033
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_without_a_certificate_shows_a_device_its_removal() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/removal_notice.rs::a_host_without_a_certificate_shows_a_device_its_removal";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let mut group = group_with_members(&mut world, TEST, suite, TWO_MEMBERS)?;
+        let host = group.host.device;
+        world.left_unconfirmed.push((host, cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE));
+        let removed = remove_unheard(&mut world, TEST, &mut group)?;
+        expect_state(&mut world, TEST, host, DeviceState::HostWithoutCertificate)?;
+        let mut unaware = Unaware { world, group, removed };
+        let announced = unaware.begins_a_session(TEST)?;
+        let notice = unaware.is_answered(&announced)?;
+        let claim = required(
+            TEST,
+            &["T-033"],
+            "format 7.6, C.3",
+            "a host that has not stored the first certificate of its group state answers a device this does not name \
+             with one KeyNotInGroup, and its AnnouncementWithState with one HostLine; the same messages again get \
+             nothing",
+        );
+        let observed = format!("{suite:?}: {notice}");
+        if record(&unaware.world, claim, &observed, notice.is_given_once())? == Outcome::Failed {
+            failed.push(observed);
+            continue;
+        }
+        expect_state(&mut unaware.world, TEST, host, DeviceState::HostWithoutCertificate)?;
+        let (has_stopped, observed) = unaware.learns_its_removal(&notice.lines.sent)?;
+        let expected = "the device takes the HostLine of a host without a certificate, keeps CPB_RECORD_REMOVED and \
+                        stops with CPB_STOP_REMOVED";
+        let claim = required(TEST, &["T-026"], "format 7.4, 7.6, C.3", expected);
+        if record(&unaware.world, claim, &observed, has_stopped)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

@@ -14,10 +14,10 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::update_owner_key;
+use cpb_conformance::catalog::{restart, update_owner_key};
 use cpb_conformance::group::{
-    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step,
-    step_ok,
+    Group, approve_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
+    hosted_group, new_device, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
@@ -680,6 +680,79 @@ fn host_answers_strangers_once_and_old_addresses_not_at_all() -> Result<(), Fail
         }
     }
     Ok(())
+}
+
+/// The host starts again while it holds the admission request of a device it bootstrapped, and so holds no session
+/// of that device. The device, which goes on in its session, answers the new session of the host with an addressed
+/// session announcement alone. The host takes it as the beginning of a session it does not hold, by the same checks
+/// as any other, and answers it: the device, once the group owner admits it, gets the group state that names it and
+/// is ready (format 7.2, 7.5, 9.9).
+///
+/// Requirement: T-019
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_that_started_again_takes_the_answer_of_a_bootstrapped_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/announcements.rs::a_host_that_started_again_takes_the_answer_of_a_bootstrapped_device";
+    const NAME: &str = "new device";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let host = group.host.device;
+        let device = new_device(&mut world, TEST, NAME, suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, NAME.as_bytes())?;
+        let boot_count = state_of(&mut world, device)?.boot_count;
+        let mark = world.mark();
+        restart(&mut world, TEST, host)?;
+        let given = sent_kinds(&world, device, mark);
+        step(
+            &world,
+            TEST,
+            "format 7.2, C.3",
+            "the bootstrapped device answers the new session of its host with one addressed session announcement, \
+             without a line, and nothing else",
+            &format!("sent {given:?}"),
+            given == [ADDRESSED_ANNOUNCEMENT],
+        )?;
+        let discards = world
+            .logs_since(Participant::Device(host), mark)
+            .iter()
+            .filter(|log| log.status == cpb_status::CPB_STATUS_DISCARDED)
+            .map(|log| log.check)
+            .collect::<Vec<_>>();
+        let answers = sent_kinds(&world, host, mark).iter().filter(|kind| **kind == ADDRESSED_ANNOUNCEMENT).count();
+        approve_held_devices(&mut world, TEST, &mut group)?;
+        let (named, seen) = (state_of(&mut world, host)?, state_of(&mut world, device)?);
+        let expected = "a host that started again takes the addressed session announcement of a device it bootstrapped, \
+                        whose session it does not hold: it discards nothing and answers with one of its own; the \
+                        device, still in the same session, is a group member, ready, in the group state approved then";
+        let observed = format!(
+            "{suite:?}: checks of what the host discarded {discards:?}, addressed session announcements it sent \
+             {answers}; the device: role {:?}, ready {}, epoch {}, group state {}, boot count {boot_count} then {} \
+             (host: epoch {}, group state {})",
+            seen.role,
+            seen.ready,
+            seen.epoch,
+            seen.group_state_number,
+            seen.boot_count,
+            named.epoch,
+            named.group_state_number
+        );
+        let held = discards.is_empty()
+            && answers == 1
+            && seen.role == cpb_role::CPB_ROLE_MEMBER
+            && seen.ready
+            && seen.boot_count == boot_count
+            && (seen.epoch, seen.group_state_number) == (named.epoch, named.group_state_number);
+        let claim = required(TEST, &["T-019"], "format 7.2, 7.5, 9.9, C.3", expected);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The host after the group closure ends a group member of the closed epoch that never heard of the

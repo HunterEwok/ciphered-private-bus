@@ -11,7 +11,7 @@ import dataclasses
 import io
 import json
 import tempfile
-import time
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,10 +21,10 @@ import mutants
 import process_groups
 import run_suite_mutants
 import run_tests
-from mutants import CAUGHT, MISSED, NOT_BUILT, NOT_REACHED, SAME_LIBRARY, Mutant, PatchError, Trials
+from mutants import CAUGHT, MISSED, NOT_BUILT, NOT_REACHED, SAME_LIBRARY, KnownTimes, Mutant, PatchError, Trials
 from process_groups import Processes
 from reached_lines import ReachedLines
-from run_suite_mutants import Copy, Run, Test
+from run_suite_mutants import Copy, FirstPass, Run, Test, Watch
 
 FILE = "crates/cpb/src/lib.rs"
 LINES_OF_THE_FILE = 20
@@ -55,7 +55,6 @@ end_of_record
 EXECUTABLE = 0o700
 JOBS = 2
 A_MOMENT = 0.1
-MUCH_MEMORY = 1024**5
 SUITE, OTHER_SUITE = "suite", "other suite"
 
 
@@ -188,10 +187,10 @@ class RunTest(unittest.TestCase):
         path.chmod(EXECUTABLE)
         return Test(run_tests.Program(str(path), self.folder, "tests/packets.rs"), name, seconds)
 
-    def go(self, waiting: list[Mutant], *tests: Test) -> Run:
-        run = Run(self.trials, tests, SUITE, waiting, Processes())
+    def go(self, waiting: list[Mutant], *tests: Test, seconds: float | None = None) -> Run:
+        run = Run(self.trials, tests, SUITE, waiting)
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(run_suite_mutants, "LOOK_SECONDS", A_MOMENT):
-            self.assertFalse(run.go([self.copy], None, time.monotonic(), MUCH_MEMORY))
+            run.go([self.copy], Watch(self.copy.processes, run.stopped, seconds))
         self.assertEqual(run.broken, [])
         return run
 
@@ -226,17 +225,83 @@ class RunTest(unittest.TestCase):
             self.go([mutant()], self.shell_test("waits", "sleep 1000", seconds=A_MOMENT))
         self.assertEqual([trial.test for trial in self.trials.with_outcome(CAUGHT)], ["waits"])
 
+    def test_a_mutant_that_the_end_of_the_time_interrupts_still_waits(self) -> None:
+        run = self.go([mutant("one"), mutant("two")], self.shell_test("endless", "sleep 1000"), seconds=1)
+        self.assertEqual([each.name for each in run.waiting], ["one", "two"])
+        self.assertEqual(self.trials.of_mutants, {})
+        self.assertEqual(self.file.read_text(), SOURCE)
+
     def test_the_tests_that_caught_mutants_of_the_file_run_first(self) -> None:
         self.trials.add(mutant("earlier"), CAUGHT, "slow", SUITE)
         tests = [self.shell_test(name, "exit 0", seconds) for name, seconds in (("slow", 9), ("long", 3), ("quick", 1))]
-        run = Run(self.trials, tests, SUITE, [], Processes())
+        run = Run(self.trials, tests, SUITE, [])
         self.assertEqual([test.name for test in run.ordered(mutant())], ["slow", "quick", "long"])
 
     def test_a_mutant_that_no_test_reaches_is_not_tried(self) -> None:
-        run = Run(self.trials, [], SUITE, [mutant("dead"), mutant("alive", first=4, last=4)], Processes())
+        run = Run(self.trials, [], SUITE, [mutant("dead"), mutant("alive", first=4, last=4)])
         run.leave_out_what_no_test_reaches(ReachedLines.read(LINES))
         self.assertEqual([each.name for each in run.waiting], ["alive"])
         self.assertEqual([trial.name for trial in self.trials.with_outcome(NOT_REACHED)], ["dead"])
+
+    def first_pass(
+        self, *tests: Test, seconds: float | None = None, memory: int = 1024**5
+    ) -> tuple[FirstPass, list[Test] | None, str]:
+        """Runs the tests on the library as it is; gives the tests that pass, if all were run, and what was printed."""
+        processes = Processes()
+        copy = dataclasses.replace(self.copy, processes=processes)
+        first = FirstPass([copy], KnownTimes(self.folder / "times.jsonl", SUITE), self.folder)
+        watch = Watch(processes, threading.Event(), seconds, report_seconds=0, memory=memory)
+        printed = io.StringIO()
+        with (
+            contextlib.redirect_stdout(printed),
+            mock.patch.object(run_suite_mutants, "LOOK_SECONDS", A_MOMENT),
+            mock.patch.object(run_suite_mutants, "list_tests", return_value=list(tests)),
+        ):
+            passed = run_suite_mutants.do_first_pass(first, JOBS, watch)
+        return first, passed, printed.getvalue()
+
+    def test_a_later_first_pass_runs_only_the_tests_that_are_not_known(self) -> None:
+        runs = self.folder / "runs"
+        tests = [
+            self.shell_test(name, f"echo {name} >> {runs}; exit {status}") for name, status in (("a", 0), ("b", 1))
+        ]
+        for _ in range(2):
+            _, passed, _ = self.first_pass(*tests)
+            self.assertEqual([test.name for test in passed or []], ["a"])
+        self.assertEqual(sorted(runs.read_text().split()), ["a", "b", "b"])
+        self.assertEqual((self.folder / "failed-before.txt").read_text(), "b\n")
+
+    def test_a_first_pass_ends_with_the_time_and_keeps_what_it_knows(self) -> None:
+        tests = [self.shell_test("quick", "exit 0"), self.shell_test("endless", "sleep 1000")]
+        first, passed, said = self.first_pass(*tests, seconds=1)
+        self.assertIsNone(passed)
+        self.assertEqual([key.split()[-1] for key in first.known.seconds], ["quick"])
+        self.assertIn("alive 0 min: the library as it is: 1 of 2 tests done, 0 of them in earlier runs, 0 fail", said)
+        self.assertIn("ended before the first mutant", said)
+        self.assertEqual(KnownTimes(self.folder / "times.jsonl", SUITE).seconds, first.known.seconds)
+
+    def test_a_first_pass_keeps_below_the_limit_of_memory(self) -> None:
+        tests = [self.shell_test("quick", "exit 0"), self.shell_test("large", "sleep 1000")]
+        first, passed, said = self.first_pass(*tests, memory=1)
+        self.assertEqual(([test.name for test in passed or []], first.failed), (["quick"], ["large"]))
+        self.assertIn("MEMORY: ", said)
+
+    def test_a_first_build_that_needs_too_much_memory_starts_nothing(self) -> None:
+        with (
+            mock.patch.object(Copy, "build", side_effect=run_suite_mutants.NoMemoryError),
+            self.assertRaisesRegex(run_suite_mutants.NotStartedError, "want of memory"),
+        ):
+            self.first_pass(self.shell_test("quick", "exit 0"))
+
+    def test_the_times_of_another_library_are_forgotten(self) -> None:
+        path = self.folder / "times.jsonl"
+        KnownTimes(path, SUITE).add("a test", 1)
+        with path.open("a") as file:
+            file.write('["half a te')
+        again = KnownTimes(path, SUITE)
+        again.add("another", 2)
+        self.assertEqual(KnownTimes(path, SUITE).seconds, {"a test": 1, "another": 2})
+        self.assertEqual(KnownTimes(path, OTHER_SUITE).seconds, {})
 
 
 if __name__ == "__main__":

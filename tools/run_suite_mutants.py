@@ -13,17 +13,21 @@ the changes, called mutants, but can only run the tests of Cargo's packages; so 
 of the last commit of this repository, builds the library, and runs the tests of the suite, but the long ones, until
 one fails. The tests that caught other mutants of the same file run first, then the quickest.
 
+Before the first mutant the tests run on the library as it is, which tells those that pass and how long each takes.
+FOLDER/times.jsonl keeps the times as long as the library and the tests stay the same, so a later run, or one that
+goes on after a stop, runs only the tests that are not there.
+
 FOLDER keeps the results from run to run: trials.jsonl has the last trial of each mutant. A run goes on where the
 last one ended: with the mutants never tried, then with those tried with an earlier version of the tests. A mutant of a
 file that has changed since is forgotten. At the end FOLDER/missed.txt and FOLDER/not-reached.txt list these mutants
 by name, and FOLDER/failed-before.txt the tests that fail on the library as it is and are therefore of no use here.
 What is printed has numbers only.
 
---seconds ends the run after that time. --lines names a report in the lcov format of the lines the tests reach at this
-commit (.github/scripts/measure_suite_coverage.sh writes lines.info): a mutant in lines that no test reaches is
-counted as not reached and not tried. --jobs is the number of processors to use, --side-by-side the number of mutants
-tried at a time. A test that uses SLOWER times the time it takes on the library as it is counts as failed: a mutant may
-never end.
+--seconds ends the run after that time, be it before the first mutant. --lines names a report in the lcov format of
+the lines the tests reach at this commit (.github/scripts/measure_suite_coverage.sh writes lines.info): a mutant in
+lines that no test reaches is counted as not reached and not tried. --jobs is the number of processors to use,
+--side-by-side the number of mutants tried at a time. A test that uses SLOWER times the time it takes on the library as
+it is counts as failed: a mutant may never end.
 
 The exit status is 0 if the run ended by itself, 2 if it did not start, 130 if it was stopped by hand.
 """
@@ -41,7 +45,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,11 +53,13 @@ from pathlib import Path
 import mutants
 import random_findings
 import run_tests
-from mutants import Mutant, Trials
+from mutants import KnownTimes, Mutant, Trials
 from process_groups import BYTES_OF_A_GIB, Processes, StoppedError, say
 from reached_lines import ReachedLines
 
 ROOT = Path(__file__).resolve().parents[1]
+# What the library and the tests are made of.
+PARTS_OF_THE_BUILD = ("Cargo.lock", "Cargo.toml", "crates", "include", "rust-toolchain.toml", "tests", "tools")
 FILES = (
     "crates/cpb/src/**",
     "crates/cpb-ffi/src/**",
@@ -96,6 +102,10 @@ class Test:
     name: str
     seconds: float = 0
 
+    @property
+    def key(self) -> str:
+        return f"{self.program.name} {self.name}"
+
 
 @dataclass
 class Copy:
@@ -122,7 +132,12 @@ class Copy:
         subprocess.run(clone, check=True, capture_output=True)
 
     def build_unchanged(self) -> None:
-        if not self.build():
+        try:
+            is_built = self.build()
+        except NoMemoryError:
+            message = "the library as it is was not built for want of memory: see --memory-gib"
+            raise NotStartedError(message) from None
+        if not is_built:
             message = f"the library as it is does not build: cargo rustc --release --package {PACKAGE}"
             raise NotStartedError(message)
         self.unchanged = self.hash()
@@ -198,6 +213,34 @@ class Copy:
 
 
 @dataclass
+class Watch:
+    """Looks after a run while its threads work: the end of its time, its memory, and a line now and then."""
+
+    processes: Processes
+    stopped: threading.Event
+    seconds: float | None = None
+    report_seconds: float = REPORT_SECONDS
+    memory: int = MEMORY_GIB * BYTES_OF_A_GIB
+    begun: float = field(default_factory=time.monotonic)
+
+    def is_time_over(self) -> bool:
+        return self.seconds is not None and time.monotonic() - self.begun >= self.seconds
+
+    def until(self, is_done: Callable[[], bool], said: Callable[[], str]) -> None:
+        """Waits until the work is done, the time is over or the run is stopped; in the last two cases it ends the
+        processes of the run, which ends the work."""
+        reported = time.monotonic()
+        while not is_done():
+            if self.stopped.wait(LOOK_SECONDS) or self.is_time_over():
+                self.processes.stop()
+                return
+            self.processes.keep_below(self.memory)
+            if time.monotonic() - reported >= self.report_seconds:
+                reported = time.monotonic()
+                say(f"alive {(reported - self.begun) / SECONDS_OF_A_MINUTE:.0f} min: {said()}")
+
+
+@dataclass
 class Run:
     """A run over the mutants that are to be tried."""
 
@@ -205,12 +248,10 @@ class Run:
     tests: Sequence[Test]
     suite: str
     waiting: list[Mutant]
-    processes: Processes
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopped: threading.Event = field(default_factory=threading.Event)
     outcomes: Counter[str] = field(default_factory=Counter)
     broken: list[BaseException] = field(default_factory=list)
-    begun: float = field(default_factory=time.monotonic)
 
     def leave_out_what_no_test_reaches(self, reached: ReachedLines) -> None:
         for mutant in [each for each in self.waiting if not mutants.is_reached(each, reached)]:
@@ -222,26 +263,14 @@ class Run:
             self.trials.add(mutant, outcome, test, self.suite)
             self.outcomes[outcome] += 1
 
-    def go(self, copies: Sequence[Copy], seconds: float | None, report_seconds: float, memory: int) -> bool:
-        """Tries the mutants until there are none left, the time is over or the run is stopped; tells whether it
-        was stopped by hand."""
+    def go(self, copies: Sequence[Copy], watch: Watch) -> None:
+        """Tries the mutants until there are none left, the time is over or the run is stopped."""
         threads = [threading.Thread(target=self.try_mutants, args=[copy]) for copy in copies]
         for thread in threads:
             thread.start()
-        reported = time.monotonic()
-        while any(thread.is_alive() for thread in threads) and not self.stopped.wait(LOOK_SECONDS):
-            if seconds is not None and time.monotonic() - self.begun >= seconds:
-                break
-            self.processes.keep_below(memory)
-            if time.monotonic() - reported >= report_seconds:
-                reported = time.monotonic()
-                self.report()
-        is_by_hand = self.stopped.is_set()
-        self.stopped.set()
-        self.processes.stop()
+        watch.until(lambda: not any(thread.is_alive() for thread in threads), self.said)
         for thread in threads:
             thread.join()
-        return is_by_hand and not self.broken
 
     def try_mutants(self, copy: Copy) -> None:
         try:
@@ -253,10 +282,12 @@ class Run:
                     ordered = self.ordered(mutant)
                 try:
                     self.note(mutant, *copy.try_mutant(mutant, ordered))
+                except StoppedError:
+                    with self.lock:
+                        self.waiting.insert(0, mutant)
+                    return
                 except NoMemoryError:
                     say("a mutant was not tried for want of memory; a later run tries it")
-        except StoppedError:
-            return
         except BaseException as error:
             self.broken.append(error)
             self.stopped.set()
@@ -266,10 +297,6 @@ class Run:
         """The tests for a mutant: those that caught others of its file, then the quickest."""
         killers = {name: place for place, name in enumerate(self.trials.killers(mutant.file))}
         return sorted(self.tests, key=lambda test: (killers.get(test.name, len(killers)), test.seconds))
-
-    def report(self) -> None:
-        minutes = (time.monotonic() - self.begun) / SECONDS_OF_A_MINUTE
-        say(f"alive {minutes:.0f} min: {self.said()}")
 
     def said(self) -> str:
         with self.lock:
@@ -291,31 +318,73 @@ def git(*arguments: str) -> str:
     return ran.stdout.strip()
 
 
-def tests_that_pass(copy: Copy, jobs: int, folder: Path) -> list[Test]:
-    """The tests of both suites, but the long ones, that pass on the library as it is, with their times."""
-    os.environ["CPB_LIBRARY_DIR"] = str(copy.library)
+def list_tests(copy: Copy) -> list[Test]:
+    """The tests of both suites, but the long ones."""
+    output = copy.folder / "tests.txt"
     tests = []
     for suite in run_tests.SUITES:
-        programs = run_tests.build(suite)
-        if programs is None:
-            message = f"the tests of the suite {suite} do not build"
+        command, variables = run_tests.build_command(suite), {"CPB_LIBRARY_DIR": str(copy.library)}
+        status, too_large = copy.processes.run(command, run_tests.TESTS, variables, output)
+        said = output.read_text(errors="replace")
+        if status:
+            print("\n".join(line for line in said.splitlines() if not line.startswith("{")))
+            reason = " for want of memory: see --memory-gib" if too_large else ""
+            message = f"the tests of the suite {suite} do not build{reason}"
             raise NotStartedError(message)
+        programs = run_tests.test_programs(said)
         names = [(program, name) for program in programs for name in run_tests.tests_of(program)]
         tests += [Test(program, name) for program, name in names if run_tests.is_chosen(name, long_too=False, text="")]
-    with ThreadPoolExecutor(jobs) as pool:
-        ended = list(pool.map(copy.run_test, tests))
-    failed = [test.name for test, (status, _) in zip(tests, ended, strict=True) if status]
-    (folder / "failed-before.txt").write_text("".join(f"{name}\n" for name in failed))
-    passed = [
-        Test(test.program, test.name, seconds)
-        for test, (status, seconds) in zip(tests, ended, strict=True)
-        if not status
-    ]
-    say(f"the library as it is: {len(passed)} tests pass, {len(failed)} fail and are left out (failed-before.txt)")
-    if not passed:
-        message = "no test passes on the library as it is"
-        raise NotStartedError(message)
-    return passed
+    return tests
+
+
+@dataclass
+class FirstPass:
+    """The work before the first mutant: the library as it is, and the tests that pass on it, with their times."""
+
+    copies: Sequence[Copy]
+    known: KnownTimes
+    folder: Path
+    is_building: bool = True
+    all: int = 0
+    kept: int = 0
+    failed: list[str] = field(default_factory=list)
+
+    def go(self, jobs: int) -> list[Test]:
+        with ThreadPoolExecutor(len(self.copies)) as pool:
+            list(pool.map(Copy.build_unchanged, self.copies))
+        return self.tests_that_pass(list_tests(self.copies[0]), jobs)
+
+    def tests_that_pass(self, tests: Sequence[Test], jobs: int) -> list[Test]:
+        new = [test for test in tests if test.key not in self.known.seconds]
+        self.all, self.kept, self.is_building = len(tests), len(tests) - len(new), False
+        say(self.said())
+        with ThreadPoolExecutor(jobs) as pool:
+            list(pool.map(self.measure, new))
+        (self.folder / "failed-before.txt").write_text("".join(f"{name}\n" for name in sorted(self.failed)))
+        known = self.known.seconds
+        passed = [Test(test.program, test.name, known[test.key]) for test in tests if test.key in known]
+        say(f"{self.said()}, {len(passed)} pass; those that fail are left out (failed-before.txt)")
+        if not passed:
+            message = "no test passes on the library as it is"
+            raise NotStartedError(message)
+        seconds = [test.seconds for test in passed]
+        say(f"  one after another these tests take {sum(seconds):.0f} s, the longest of them {max(seconds):.0f} s")
+        return passed
+
+    def measure(self, test: Test) -> None:
+        status, seconds = self.copies[0].run_test(test)
+        # A test that fails is not kept: the next run tries it again.
+        if status:
+            self.failed.append(test.name)
+        else:
+            self.known.add(test.key, seconds)
+
+    def said(self) -> str:
+        if self.is_building:
+            return "building the library as it is and the tests"
+        done = len(self.known.seconds) + len(self.failed)
+        counts = f"{done} of {self.all} tests done, {self.kept} of them in earlier runs, {len(self.failed)} fail"
+        return f"the library as it is: {counts}"
 
 
 def read_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -338,7 +407,7 @@ def read_arguments(argv: list[str] | None) -> argparse.Namespace:
 
 
 def start(arguments: argparse.Namespace, folder: Path, processes: Processes) -> tuple[Run, list[Copy]]:
-    """Lists the mutants, and makes the copies and the tests ready."""
+    """Makes the copies, and lists the mutants that are to be tried."""
     jobs = arguments.jobs // arguments.side_by_side
     copies = [Copy(folder / "copies" / str(number), jobs, processes) for number in range(arguments.side_by_side)]
     for copy in copies:
@@ -349,14 +418,22 @@ def start(arguments: argparse.Namespace, folder: Path, processes: Processes) -> 
     trials.keep_only(listed)
     waiting = trials.in_order(listed, suite)
     say(f"{len(listed)} mutants, {len(waiting)} of them to try with these tests")
-    run = Run(trials, [], suite, waiting, processes)
+    run = Run(trials, [], suite, waiting)
     if arguments.lines:
         run.leave_out_what_no_test_reaches(ReachedLines.read(arguments.lines.read_text()))
-    if waiting:
-        with ThreadPoolExecutor(len(copies)) as pool:
-            list(pool.map(Copy.build_unchanged, copies))
-        run.tests = tests_that_pass(copies[0], arguments.jobs, folder)
     return run, copies
+
+
+def do_first_pass(first: FirstPass, jobs: int, watch: Watch) -> list[Test] | None:
+    """Gives the tests that pass, or none if the time was over or the run was stopped before all were known."""
+    with ThreadPoolExecutor(1) as pool:
+        work = pool.submit(first.go, jobs)
+        watch.until(work.done, first.said)
+        try:
+            return work.result()
+        except StoppedError:
+            say(f"ended before the first mutant; {first.said()}; a later run goes on from there")
+            return None
 
 
 def write_lists(trials: Trials, folder: Path) -> None:
@@ -371,6 +448,8 @@ def main(argv: list[str] | None = None) -> int:
     shutil.rmtree(folder / "copies", ignore_errors=True)
     processes = Processes()
     by_hand = threading.Event()
+    memory = int(arguments.memory_gib * BYTES_OF_A_GIB)
+    watch = Watch(processes, by_hand, arguments.seconds, arguments.report_seconds, memory)
 
     def stop(*_: object) -> None:
         by_hand.set()
@@ -382,12 +461,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run, copies = start(arguments, folder, processes)
         run.stopped = by_hand
-        is_by_hand = run.go(
-            copies, arguments.seconds, arguments.report_seconds, int(arguments.memory_gib * BYTES_OF_A_GIB)
-        )
-    except StoppedError:
-        print("stopped before the first mutant")
-        return run_tests.STOPPED
+        if run.waiting:
+            parts = git("rev-parse", *(f"HEAD:{part}" for part in PARTS_OF_THE_BUILD))
+            first = FirstPass(copies, KnownTimes(folder / "times.jsonl", mutants.digest(parts)), folder)
+            tests = do_first_pass(first, arguments.jobs, watch)
+            if tests:
+                run.tests = tests
+                run.go(copies, watch)
     except NotStartedError as error:
         print(error)
         return run_tests.STOPPED if by_hand.is_set() else NOT_STARTED
@@ -404,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
     if run.broken:
         print(f"the run ended by itself: {type(run.broken[0]).__name__}")
         return NOT_STARTED
-    return run_tests.STOPPED if is_by_hand else ENDED
+    return run_tests.STOPPED if by_hand.is_set() else ENDED
 
 
 if __name__ == "__main__":

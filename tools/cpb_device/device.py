@@ -183,10 +183,9 @@ class Pipe:
     taken_secret: bytes | None = None
     taken_encapsulation: bytes | None = None
     # The addressed session announcement of this device, as it was sent: its answer, which it keeps until it
-    # opens the first packet, and the occasions, each in a group state, on which it sent it again (Section 7.2).
+    # opens the first packet (Section 7.2).
     sent_announcement: bytes = b""
     opened: bool = False
-    sent_again: set[tuple[str, StateOrder]] = field(default_factory=set)
     # What a second addressed announcement to the session of a ready pipe encapsulates.
     second_secret: bytes | None = None
     second_encapsulation: bytes | None = None
@@ -406,13 +405,9 @@ class Device:
 
     def send_answer_again(self, pipe: Pipe, occasion: str) -> None:
         """Sends the addressed session announcement it keeps for `pipe` once more, the same bytes with its
-        line in the group state it holds, once for each `occasion` in each group state (Section 7.2)."""
-        held = self.state_order
-        if held is None or pipe.exchange != PAIR or not pipe.sent_announcement or pipe.opened:
+        line in the group state it holds, as often as an `occasion` comes (Section 7.2)."""
+        if pipe.exchange != PAIR or not pipe.sent_announcement or pipe.opened:
             return
-        if (occasion, held) in pipe.sent_again or not self.holds_a_state_of(pipe):
-            return
-        pipe.sent_again.add((occasion, held))
         self.send(device_for(pipe.peer.device, pipe.peer.address), self.with_line(pipe.sent_announcement))
         self.tell("answer_sent_again", device=pipe.peer.device, occasion=occasion)
 
@@ -555,7 +550,7 @@ class Device:
         pipe = self.pipe_for(peer, PAIR, group or self.require_group())
         self.bring_forward(peer, value["epoch"], line_state)
         addressed = type_name == "AddressedSessionAnnouncement"
-        if not addressed and line_state is not None and line_state == self.state_order:
+        if not addressed:
             self.send_answer_again(pipe, SESSION_ANNOUNCED_AGAIN)
         if addressed and value["addressee"] == self.reference and value["addressee_session"] == self.session.reference:
             secret = self.wire.suite.kem.decap(value["encapsulation"], self.session.private_key)

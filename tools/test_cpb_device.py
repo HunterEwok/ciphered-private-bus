@@ -1007,12 +1007,45 @@ class AnswerSentAgainTest(unittest.TestCase):
         again = self.taken_from_the_held()
         self.assertEqual(again, early)
         self.check_the_same_answer(again)
-        # The same announcement once more, and an answer, bring nothing in this group state.
-        self.first.receive(SECOND_NAME, self.second.with_line(self.second.session_announcement()))
-        self.first.receive(SECOND_NAME, self.second.with_line(self.pipe_of(self.second, self.first).sent_announcement))
+        # The same announcement brings the answer each time it comes, an answer never.
+        session = self.second.with_line(self.second.session_announcement())
+        answer = self.second.with_line(self.pipe_of(self.second, self.first).sent_announcement)
+        for message, brought in ((session, again), (answer, []), (session, again)):
+            self.first.receive(SECOND_NAME, message)
+            self.network.run()
+            self.assertEqual(self.taken_from_the_held(), brought)
+        self.assertIn("pipe_ready", self.give_the_second(*again))
+        self.check_keys_on_both_sides()
+        self.network.holds = self.group.answers_of(FIRST_NAME, SECOND_NAME)
+        self.first.receive(SECOND_NAME, session)
         self.network.run()
         self.assertEqual(self.taken_from_the_held(), [])
-        self.assertIn("pipe_ready", self.give_the_second(*again))
+
+    def test_an_early_announcement_uses_up_no_answer(self) -> None:
+        """Anyone shows the first the session of the second beside its line in a group state that the second
+        does not hold yet: the answer to it is lost, that to the announcement of the second itself is not."""
+        self.network.waiting[SECOND_NAME] = []
+        self.group.next_state()
+        self.taken_from_the_held()
+        epoch, number = self.first.state_order
+        early = self.group.owner.wire.write(
+            "AnnouncementWithLine",
+            {
+                "header": {},
+                "group_state_epoch": epoch,
+                "group_state_number": number,
+                "line": self.second.own_line,
+                "announcement": self.second.session_announcement(),
+            },
+        )
+        self.first.receive(HOST_ADDRESS, early)
+        self.network.run()
+        (answer,) = self.taken_from_the_held()
+        self.assertIn("announcement_of_another_state", self.give_the_second(answer))
+        self.network.release(SECOND_NAME)
+        (again,) = self.taken_from_the_held()
+        self.check_the_same_answer([again])
+        self.assertIn("pipe_ready", self.give_the_second(again))
         self.check_keys_on_both_sides()
 
     def test_a_device_keeps_no_answer_of_an_open_pipe(self) -> None:
@@ -1021,6 +1054,78 @@ class AnswerSentAgainTest(unittest.TestCase):
         self.network.holds = self.group.answers_of(FIRST_NAME, SECOND_NAME)
         self.group.next_state()
         self.assertEqual(self.taken_from_the_held(), [])
+
+
+class HostsAnswerSentAgainTest(unittest.TestCase):
+    """The answer of a host to the session of a group member, when the group owner moves the host while the two do
+    not hear all of each other (format.md, Sections 7.2, 7.4 and 11.6)."""
+
+    def setUp(self) -> None:
+        self.group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        self.network = self.group.network
+        self.host = self.group.host
+        self.member, self.new_host = self.group.members
+        self.network.waiting[FIRST_NAME] = []
+
+    def taken_from_the_waiting(self) -> list[tuple[bytes, bytes]]:
+        waiting, self.network.waiting[FIRST_NAME] = self.network.waiting[FIRST_NAME], []
+        return waiting
+
+    def give_the_member(self, sender: Device, data: bytes) -> list[str]:
+        """Gives the member one message, and the others what follows from it."""
+        self.member.take_events()
+        self.member.receive(sender.name, data)
+        self.network.run()
+        return kinds(self.member)
+
+    def answers_of(self, sender: Device) -> list[bytes]:
+        """The answers of `sender` that waited for the member; all else that waited is lost."""
+        is_answer = self.group.answers_of(sender.name, FIRST_NAME)
+        return [data for name, data in self.taken_from_the_waiting() if is_answer(name, FIRST_NAME, data)]
+
+    def check_keys_on_both_sides(self, other: Device) -> None:
+        for sender, receiver in ((self.member, other), (other, self.member)):
+            receiver.receive(sender.name, sender.send_content(receiver.reference, "SetupPacketContent", {}))
+            self.assertEqual(kinds(receiver)[-1], "content")
+
+    def test_a_new_host_answers_again_beside_an_earlier_line(self) -> None:
+        """The member learns of the new host from a HostLine in a group state that this host has left: it discarded
+        the answer it could not check, and gets it again for the line in that earlier group state."""
+        self.group.next_state(host=self.new_host)
+        read = self.group.owner.wire.read_any
+        (host_line,) = [data for _, data in self.taken_from_the_waiting() if read(data)[0] == "HostLine"]
+        self.group.next_state(host=self.new_host)
+        self.taken_from_the_waiting()
+        self.member.start_session()
+        self.network.run()
+        (answer,) = self.answers_of(self.new_host)
+        self.assertNotIn("pipe_ready", self.give_the_member(self.new_host, answer))
+        self.taken_from_the_waiting()
+        self.give_the_member(self.new_host, host_line)
+        self.assertLess(self.member.state_order, self.new_host.state_order)
+        self.assertEqual(self.answers_of(self.new_host), [answer])
+        self.assertIn("pipe_ready", self.give_the_member(self.new_host, answer))
+        self.network.release(FIRST_NAME)
+        self.assertEqual(self.member.state_order, self.new_host.state_order)
+        self.check_keys_on_both_sides(self.new_host)
+
+    def test_a_former_host_answers_again_with_its_line(self) -> None:
+        """The answer the host kept goes out again when it goes on as a group member, beside its line."""
+        self.member.start_session()
+        self.network.run()
+        (answer,) = self.answers_of(self.host)
+        number, place = self.group.number + NEXT_STATE_STEP, self.group.devices.index(self.new_host)
+        full = self.group.owner.full_group_state(number, self.group.lines(self.group.devices), host=place)
+        self.group.give_state(self.host, full)
+        (again,) = self.answers_of(self.host)
+        message = self.group.owner.wire.read("AnnouncementWithLine", again)
+        self.assertEqual(message["announcement"], answer)
+        self.assertEqual((message["group_state_epoch"], message["group_state_number"]), self.host.state_order)
+        self.give_the_member(self.host, self.member.host_line_of(full, self.member.reference, []))
+        self.assertEqual(self.member.state_order, self.host.state_order)
+        self.assertIn("pipe_ready", self.give_the_member(self.host, again))
+        self.network.release(FIRST_NAME)
+        self.check_keys_on_both_sides(self.host)
 
 
 class PermissionGivenBackTest(unittest.TestCase):

@@ -2921,7 +2921,10 @@ of the implementation, with a default value of `default_kept_owner_key_updates`.
 epoch of the oldest update it holds in nonvolatile memory; as long as the device is the host that
 epoch only rises, and an update once dropped is not taken back, while a device that becomes the host
 again with a group copy begins from the oldest update of that copy; in suite 0x0002 an update is 16
-397 bytes, so 255 updates are 4 181 235 bytes. A group member whose epoch is older than the oldest
+397 bytes, so 255 updates are 4 181 235 bytes. A group copy leads from its group state through the owner key
+updates made after it (Section 11.5), so the host makes no more of them after the group state it
+holds in full than it keeps, and always the first one: it refuses a further one until the group
+owner approves a group state of the epoch reached. A group member whose epoch is older than the oldest
 update the host holds cannot be brought to the current epoch by the host: the host answers it with
 an update unavailable packet (Section 9.8), the member reports this to the application and waits for
 the missing updates, which anyone who holds them may deliver, and without them it returns to the

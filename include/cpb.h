@@ -3410,9 +3410,13 @@ cpb_status cpb_core_approve_draft(
  * that took a group copy then ends its session, sends nothing and becomes a host without a group
  * state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither
  * the group members nor the permissions. A recovery key that is not the one the Group names gives
- * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before
- * its first group state, and while something the group owner approved is not yet taken. Not thread-
- * safe: call it for one object from one thread at a time.
+ * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the update is not the
+ * first one after the group state the device holds in full and would be one more after it than the
+ * device keeps (kept_owner_key_updates, format 13.3): no device of the same limits could take the
+ * group copy made with it (format 11.5). The group owner first approves a group state of the
+ * current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group
+ * state, and while something the group owner approved is not yet taken. Not thread-safe: call it
+ * for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

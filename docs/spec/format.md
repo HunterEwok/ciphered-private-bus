@@ -13,8 +13,8 @@ registries of the numbers it assigns.
 ## Status of This Document
 
 This document is part of specification version 1.0.0 of the Ciphered Private Bus
-([GLOSSARY], Specification version). Its normative parts are Sections 1 to 17 and Appendices A and C;
-Appendix B is informative.
+([GLOSSARY], Specification version). Its normative parts are Sections 1 to 17, Appendices A and C
+and the file [format.toml](format.toml) (Section 2); Appendix B is informative.
 
 ## Contents
 
@@ -231,9 +231,10 @@ of them (Section 9).
 ## 2. Presentation Language
 
 Messages are written in a subset of the presentation language of TLS [RFC8446], Section 3. Only what
-this section lists is used. The declarations of this document are also given in machine-readable
-form in [format-schema.json](format-schema.json), which is built from them; where the two differ,
-this document takes precedence.
+this section lists is used. The declarations, numbers, cipher suites, labels and registries of this
+document are also given in machine-readable form in [format.toml](format.toml), a normative part of
+this specification; where this document and format.toml differ, format.toml takes precedence.
+[format-schema.json](format-schema.json), which adds the size of every structure, is built from it.
 
 ### 2.1. Byte Order
 

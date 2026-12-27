@@ -37,8 +37,8 @@ specification version 1.0.0:
 - [Goals](docs/spec/goals.md): what the bus does and does not do, the attacker and the assumptions.
 - [Glossary](docs/spec/glossary.md): the terms of the specification.
 - [Message format](docs/spec/format.md): the bytes of every message, the cipher suites, the key
-  derivation and the registries; [format-schema.json](docs/spec/format-schema.json) is built from
-  it.
+  derivation and the registries, also as data in [format.toml](docs/spec/format.toml);
+  [format-schema.json](docs/spec/format-schema.json) is built from it.
 - [C interface](docs/spec/api.md): the functions with which an application drives a device of
   the bus and the group owner manages the group on the host; [include/cpb.h](include/cpb.h) is
   built from [api.toml](docs/spec/api.toml).

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# Checks docs/spec/format.md (types, sizes, widths, kinds, section references) and that
-# docs/spec/format-schema.json is the file built from it, byte for byte.
+# Checks docs/spec/format.toml (names, kinds, labels, registries), that docs/spec/format.md (types,
+# sizes, widths, kinds, section references) says the same, and that docs/spec/format-schema.json is
+# the file built from format.toml, byte for byte.
 
 name: format
 
@@ -22,6 +23,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Test the format checker
-        run: python3 -m unittest discover -s .github/scripts -p 'test_check_format.py'
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_check_format.py'
+          python3 -m unittest discover -s .github/scripts -p 'test_format_data.py'
       - name: Check the message format and its schema file
         run: python3 .github/scripts/check_format.py

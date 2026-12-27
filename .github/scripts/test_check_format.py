@@ -290,8 +290,9 @@ class Document(unittest.TestCase):
         data = json.loads(schema)
         self.assertIn("specification_version", data)
         self.assertEqual([t["name"] for t in data["types"]], [d.name for d in self.model.order])
-        if c.SCHEMA.exists():
-            self.assertEqual(c.SCHEMA.read_text(encoding="utf-8"), schema, "run check_format.py --write")
+        if c.SCHEMA.exists() and c.DATA.exists():
+            from_data = c.build_schema(c.format_data.read(c.DATA))
+            self.assertEqual(c.SCHEMA.read_text(encoding="utf-8"), from_data, "run check_format.py --write")
 
     def test_size_table_rows(self):
         lines = self.text.splitlines()

@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""Checks docs/spec/format.md and builds docs/spec/format-schema.json from it.
+"""Checks docs/spec/format.md and format.toml and builds docs/spec/format-schema.json.
 
-The document is the only source. The program reads its `struct` and `enum` blocks (the notation
+format.toml is the source of the bytes of the format; format_data.py reads and checks it. The
+document gives the same declarations for people. The program reads its `struct` and `enum` blocks (the notation
 of Section 2), the lengths of Section 4.2 and the tables of Sections 9.4, 13.1, 13.4, 16 and
 Appendix A, and checks that:
 
@@ -30,12 +31,15 @@ Appendix A, and checks that:
 Four things the document says in words and the sizes need (a LineSet has one non-empty field, the
 payload is at most 1024 bytes, the elements of an inclusion proof are hashes, an announced session
 is read by its own header) are held in this program, each with a phrase the document must still
-contain; so is the sentence of Section 2 that names the schema file.
+contain; so is the sentence of Section 2 that gives format.toml precedence.
 
-It then builds the schema and compares it byte for byte with docs/spec/format-schema.json.
+It then compares the document with format.toml: every declaration with its sizes, the named numbers,
+the lengths and limits of the cipher suites, who signs a message and how it travels, who sends a
+packet, the labels, the registries and the specification versions. Last it builds the schema from
+format.toml and compares it byte for byte with docs/spec/format-schema.json.
 
-  check_format.py               check the document and the schema file
-  check_format.py --write       check the document and write the schema file
+  check_format.py               check the document, the data and the schema file
+  check_format.py --write       check the document and the data and write the schema file
   check_format.py --unchecked   also list the sizes in the text that no check covers
   check_format.py --bus PATH    take the steps of the state model from PATH
 """
@@ -45,24 +49,40 @@ from __future__ import annotations
 import argparse
 import functools
 import itertools
-import json
 import math
 import re
 import sys
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import format_data
+from format_model import (
+    BASE_TYPES,
+    MAX_NAME_LENGTH,
+    NUMBERS,
+    SUITES,
+    Decl,
+    Field,
+    FormatError,
+    ListMax,
+    Model,
+    UndefinedInSuiteError,
+    build_schema,
+    field_width,
+    length_width,
+    named_values,
+    range_bounds,
+    schema_content,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "spec" / "format.md"
+DATA = ROOT / "docs" / "spec" / "format.toml"
 SCHEMA = ROOT / "docs" / "spec" / "format-schema.json"
 BUS_MODEL = ROOT / "models" / "bus" / "bus.pyv"
 
-SUITES = ("0x0001", "0x0002", "0x0003", "0x0004", "0x0005", "0x0006")
-NUMBERS = {"uint8": 1, "uint16": 2, "uint24": 3, "uint32": 4, "uint64": 8}
-BASE_TYPES = set(NUMBERS) | {"opaque"}
-# The longest name a named number may have (the readable-code rule of CONTRIBUTING.md).
-MAX_NAME_LENGTH = 64
 HEX_BASE = 16
 DECIMAL_BASE = 10
 # How much text before a match the messages show, and how far back a reference to another
@@ -70,14 +90,6 @@ DECIMAL_BASE = 10
 CONTEXT_BEFORE_SIZE = 50
 REFERENCE_LOOKBEHIND = 20
 REFERENCE_CONTEXT = 40
-
-
-class FormatError(Exception):
-    """A defect of the document that stops the check."""
-
-
-class UndefinedInSuiteError(FormatError):
-    """A length that Section 4.2 gives as "none" for a suite: what uses it does not exist there."""
 
 
 # --------------------------------------------------------------------------- document
@@ -161,29 +173,6 @@ def parse_document(text: str) -> Document:
 
 
 # --------------------------------------------------------------------------- declarations
-
-
-@dataclass
-class Field:
-    type: str
-    name: str
-    form: str  # "single", "fixed", "rest", "list"
-    length: str | None = None  # for "fixed": a number or a suite length name
-    floor: int | None = None
-    ceiling: int | None = None
-    comment: str = ""
-
-
-@dataclass
-class Decl:
-    name: str
-    kind: str  # "struct", "enum", "alias"
-    section: str
-    line: int
-    fields: list[Field] = field(default_factory=list)  # struct; alias has one field
-    values: list[tuple[str, int]] = field(default_factory=list)  # enum
-    enum_max: int = 0
-    enum_bytes: int = 0
 
 
 def parse_number(text: str, named: dict[str, int] | None = None) -> int:
@@ -353,31 +342,6 @@ def parse_enum(name: str, items: list[str], block: Block, line: int, width: str)
     return decl
 
 
-def enum_width(decl: Decl) -> int:
-    return decl.enum_bytes
-
-
-def range_bounds(decl: Decl) -> dict[str, tuple[int, int]]:
-    """Ranges named by their ends, `<range>_first` and `<range>_last` (Section 2.2)."""
-    values = dict(decl.values)
-    out = {}
-    for n, v in decl.values:
-        if n.endswith("_first"):
-            stem = n[: -len("_first")]
-            if f"{stem}_last" not in values:
-                raise FormatError(f"{decl.name}: {n} has no {stem}_last")
-            out[stem] = (v, values[f"{stem}_last"])
-    for n, _v in decl.values:
-        if n.endswith("_last") and n[: -len("_last")] not in out:
-            raise FormatError(f"{decl.name}: {n} has no {n[: -len('_last')]}_first")
-    return out
-
-
-def named_values(decl: Decl) -> list[tuple[str, int]]:
-    """The values of an enumeration that are not the ends of a range."""
-    return [(n, v) for n, v in decl.values if not n.endswith(("_first", "_last"))]
-
-
 # --------------------------------------------------------------------------- named numbers
 
 
@@ -428,12 +392,6 @@ def parse_suite_lengths(doc: Document) -> tuple[dict[str, dict[str, int]], dict[
 # --------------------------------------------------------------------------- list maxima
 
 
-@dataclass
-class ListMax:
-    elements: int | None = None
-    bytes: int | None = None
-
-
 def parse_list_maxima(doc: Document) -> dict[str, ListMax]:
     """The list table of Section 13.1: field name (or type name) to its named maximum."""
     out: dict[str, ListMax] = {}
@@ -476,167 +434,48 @@ class Fact:
 EXCLUSIVE = {"LineSet": ("list", "runs", "bitmap")}
 EXCLUSIVE_FACT = Fact("or with more than one field non-empty, is malformed")
 # A `[...]` field that is not last in the message it sits in carries a whole message, read by its
-# own header and length (Section 7.3).
-SELF_DELIMITED = {
+# own header and length (Sections 7.3, 7.5 and 7.6).
+SELF_DELIMITED: dict[tuple[str, str], tuple[str, ...]] = {
     ("AnnouncedSession", "announcement"): ("SessionAnnouncement", "AddressedSessionAnnouncement"),
     ("AnnouncementWithLine", "announcement"): ("SessionAnnouncement", "AddressedSessionAnnouncement"),
+    ("AnnouncementWithState", "announcement"): ("SessionAnnouncement",),
 }
 SELF_DELIMITED_FACT = Fact("`announcement` is read by its own header")
 # The payload of a data packet is at most 1024 bytes (Sections 9.5 and 13.1).
 REST_MAX = {("DataPacketContent", "payload"): "max_payload_length"}
 REST_MAX_FACT = Fact("at most `max_payload_length` bytes in every group")
 # The elements of the `path` of an inclusion proof are hashes of Nh bytes (Section 6.2).
-# The document says that the schema is built from it and that it takes precedence (Section 2).
-SCHEMA_FACT = Fact("where the two differ, this document takes precedence")
-FACTS = (EXCLUSIVE_FACT, SELF_DELIMITED_FACT, REST_MAX_FACT, SCHEMA_FACT)
+# The document says that the data takes precedence over it (Section 2).
+DATA_FACT = Fact("where this document and format.toml differ, format.toml takes precedence")
+FACTS = (EXCLUSIVE_FACT, SELF_DELIMITED_FACT, REST_MAX_FACT, DATA_FACT)
 
 
 # --------------------------------------------------------------------------- model
 
 
 @dataclass
-class Model:
+class DocumentModel(Model):
+    """The declarations as the text of docs/spec/format.md gives them."""
+
     doc: Document
-    decls: dict[str, Decl]
-    order: list[Decl]
-    lengths: dict[str, dict[str, int]]
-    maxima: dict[str, ListMax]
-    named: dict[str, int] = field(default_factory=dict)
-    absent: dict[str, set[str]] = field(default_factory=dict)
 
-    def decl(self, name: str) -> Decl:
-        if name not in self.decls:
-            raise FormatError(f"type {name} is not defined")
-        return self.decls[name]
+    def specification_version(self) -> str:
+        flat = " ".join(self.doc.text.split())
+        m = re.search(r"This document is part of specification version (\d+\.\d+\.\d+)", flat)
+        if not m:
+            raise FormatError("the Status of This Document does not name the specification version")
+        return m.group(1)
 
-    def resolve_length(self, length: str, suite: str) -> int:
-        if re.fullmatch(r"\d+", length):
-            return int(length)
-        if length in self.lengths[suite]:
-            return self.lengths[suite][length]
-        if length in self.absent.get(suite, set()):
-            raise UndefinedInSuiteError(f"length {length} is none in suite {suite}")
-        raise FormatError(f"length {length} is not in the table of Section 4.2")
 
-    def defined(self, name: str, suite: str) -> bool:
-        """Whether the structure exists in the suite, that is, uses no length the suite gives as none."""
-        try:
-            self.bounds(name, suite)
-        except UndefinedInSuiteError:
-            return False
-        return True
-
-    def element_size(self, struct: str, f: Field, suite: str, which: str) -> int | None:
-        if f.type == "opaque":
-            return 1
-        return self.bounds(f.type, suite)[0 if which == "min" else 1]
-
-    def list_max(self, struct: str, f: Field) -> ListMax | None:
-        if f.name in self.maxima:
-            return self.maxima[f.name]
-        if struct in self.maxima:
-            return self.maxima[struct]
-        return None
-
-    def field_bounds(self, struct: str, f: Field, suite: str) -> tuple[int, int | None]:
-        if f.form == "single":
-            if f.type in NUMBERS:
-                return NUMBERS[f.type], NUMBERS[f.type]
-            return self.bounds(f.type, suite)
-        if f.form == "fixed":
-            n = self.resolve_length(f.length or "", suite)
-            return n, n
-        if f.form == "rest":
-            key = (struct, f.name)
-            if key in SELF_DELIMITED:
-                sizes = [self.bounds(t, suite) for t in SELF_DELIMITED[key]]
-                return min(s[0] for s in sizes), max_or_none([s[1] for s in sizes])
-            return 0, self.named[REST_MAX[key]] if key in REST_MAX else None
-        # list
-        if f.ceiling is None or f.floor is None:
-            raise FormatError(f"{struct}.{f.name}: a list without bounds")
-        prefix = length_width(f.ceiling)
-        maximum = f.ceiling
-        lm = self.list_max(struct, f)
-        element = self.element_size(struct, f, suite, "max")
-        if lm and lm.bytes is not None:
-            maximum = min(maximum, lm.bytes)
-        if lm and lm.elements is not None and element is not None:
-            maximum = min(maximum, lm.elements * element)
-        return prefix + f.floor, prefix + maximum
-
-    def bounds(self, name: str, suite: str) -> tuple[int, int | None]:
-        if name in NUMBERS:
-            return NUMBERS[name], NUMBERS[name]
-        d = self.decl(name)
-        if d.kind == "enum":
-            w = enum_width(d)
-            return w, w
-        if d.kind == "alias":
-            return self.field_bounds(name, d.fields[0], suite)
-        low = 0
-        high: int | None = 0
-        exclusive = EXCLUSIVE.get(name, ())
-        excl_bounds = []
+def set_list_maxima(order: list[Decl], maxima: dict[str, ListMax]) -> None:
+    """Gives each list its maximum from the list table, which names a field or the type that holds it."""
+    for d in order:
         for f in d.fields:
-            lo, hi = self.field_bounds(name, f, suite)
-            if f.name in exclusive:
-                excl_bounds.append((lo, hi))
-                continue
-            low += lo
-            high = None if high is None or hi is None else high + hi
-        if excl_bounds:
-            # All fields empty is the smallest; the largest has one field at its largest.
-            low += sum(b[0] for b in excl_bounds)
-            prefixes = sum(b[0] for b in excl_bounds)
-            widest = max_or_none([None if b[1] is None else b[1] - b[0] for b in excl_bounds])
-            high = None if high is None or widest is None else high + prefixes + widest
-        return low, high
-
-    def size(self, name: str, suite: str, fill: dict[str, int]) -> int:
-        """The size of one instance; `fill` gives, per "Struct.field", the content bytes of each
-        list and `[...]` field that is not empty."""
-        if name in NUMBERS:
-            return NUMBERS[name]
-        d = self.decl(name)
-        if d.kind == "enum":
-            return enum_width(d)
-        if d.kind == "alias":
-            return self.field_size(d.fields[0], suite, fill, f"{name}.{d.fields[0].name}")
-        return sum(self.field_size(f, suite, fill, f"{name}.{f.name}") for f in d.fields)
-
-    def field_size(self, f: Field, suite: str, fill: dict[str, int], key: str) -> int:
-        if f.form == "single":
-            if f.type not in NUMBERS and self.decl(f.type).kind == "alias":
-                # An aliased field takes its content from the key of the field that uses the alias.
-                return self.field_size(self.decl(f.type).fields[0], suite, fill, key)
-            return self.size(f.type, suite, fill)
-        if f.form == "fixed":
-            return self.resolve_length(f.length or "", suite)
-        if f.form == "rest":
-            return fill.get(key, 0)
-        if f.ceiling is None:
-            raise FormatError(f"{key}: a field without a ceiling")
-        content = fill.get(key, f.floor or 0)
-        if not (f.floor or 0) <= content <= f.ceiling:
-            raise FormatError(f"{key}: {content} bytes are outside {f.floor}..{f.ceiling}")
-        return length_width(f.ceiling) + content
+            if f.form == "list":
+                f.maximum = maxima.get(f.name, maxima.get(d.name))
 
 
-def max_or_none(values: list[int | None]) -> int | None:
-    if any(v is None for v in values):
-        return None
-    return max(v for v in values if v is not None)
-
-
-def length_width(ceiling: int) -> int:
-    for width in (1, 2, 3, 4):
-        if ceiling <= 2 ** (8 * width) - 1:
-            return width
-    raise FormatError(f"a list ceiling of {ceiling} needs more than 4 bytes of length")
-
-
-def build_model(text: str) -> Model:
+def build_model(text: str) -> DocumentModel:
     doc = parse_document(text)
     named = parse_named_numbers(doc)
     order = parse_declarations(doc, named)
@@ -652,13 +491,14 @@ def build_model(text: str) -> Model:
                 if name in lengths[suite]:
                     raise FormatError(f"{name} is named in both Section 2.4 and Section 4.2")
                 lengths[suite][name] = value
-    return Model(doc, decls, order, lengths, parse_list_maxima(doc), named, absent)
+    set_list_maxima(order, parse_list_maxima(doc))
+    return DocumentModel(decls, order, lengths, named, absent, EXCLUSIVE, SELF_DELIMITED, REST_MAX, doc)
 
 
 # --------------------------------------------------------------------------- checks
 
 
-def check_facts(model: Model, errors: list[str]) -> None:
+def check_facts(model: DocumentModel, errors: list[str]) -> None:
     flat = " ".join(model.doc.text.split())
     for fact in FACTS:
         if fact.anchor not in flat:
@@ -686,35 +526,17 @@ def reachable(model: Model, start: list[str]) -> set[str]:
         seen.add(name)
         for f in model.decls[name].fields:
             stack.append(f.type)
-        for key, targets in SELF_DELIMITED.items():
+        for key, targets in model.holds.items():
             if key[0] == name:
                 stack.extend(targets)
     return seen
-
-
-def field_width(model: Model, f: Field, suite: str) -> str:
-    """How the table of Section 13.1 would write the width of a field."""
-    if f.form == "fixed":
-        return f"{f.length} bytes"
-    if f.form == "single":
-        if f.type in NUMBERS:
-            return f.type
-        if f.type not in model.decls:
-            return f"undefined {f.type}"  # check_types reports it
-        d = model.decls[f.type]
-        if d.kind == "enum":
-            return f"uint{8 * enum_width(d)}"
-        if d.kind == "alias":
-            return field_width(model, d.fields[0], suite)
-        return f"struct {f.type}"
-    return f"{f.form} of {f.type}"
 
 
 def fields_named(model: Model, name: str, wire: set[str]) -> list[tuple[str, Field]]:
     return [(d.name, f) for d in model.order if d.name in wire for f in d.fields if f.name == name]
 
 
-def check_width_tables(model: Model, errors: list[str]) -> None:
+def check_width_tables(model: DocumentModel, errors: list[str]) -> None:
     """The two tables of Section 13.1 against the declarations of the fields they name."""
     wire = reachable(model, roots(model))
     tables = [t for t in model.doc.tables("13.1") if t and len(t[0]) == 4]
@@ -763,7 +585,7 @@ def check_width_tables(model: Model, errors: list[str]) -> None:
                     )
 
 
-def check_types(model: Model, errors: list[str]) -> None:
+def check_types(model: DocumentModel, errors: list[str]) -> None:
     wire = reachable(model, roots(model))
     for d in model.order:
         names = [f.name for f in d.fields]
@@ -806,7 +628,7 @@ def check_types(model: Model, errors: list[str]) -> None:
                     inner.kind == "struct"
                     and inner.fields
                     and inner.fields[-1].form == "rest"
-                    and (inner.name, inner.fields[-1].name) not in SELF_DELIMITED
+                    and (inner.name, inner.fields[-1].name) not in model.holds
                 ):
                     errors.append(
                         f"line {d.line}: {d.name}.{f.name}: {inner.name} ends in [...] and "
@@ -1050,7 +872,7 @@ def evaluate(expression: str, variables: dict[str, int]) -> int:
     return int(value)
 
 
-def check_size_table(model: Model, errors: list[str]) -> None:
+def check_size_table(model: DocumentModel, errors: list[str]) -> None:
     tables = model.doc.tables("13.4")
     if not tables:
         errors.append("Section 13.4 has no table of sizes")
@@ -1075,7 +897,7 @@ def check_size_table(model: Model, errors: list[str]) -> None:
             errors.append(f"Section 13.4: row '{label}' is missing")
 
 
-def check_size_cell(model: Model, label: str, row: Row, suite: str, cell: str, errors: list[str]) -> None:
+def check_size_cell(model: DocumentModel, label: str, row: Row, suite: str, cell: str, errors: list[str]) -> None:
     where = f"Section 13.4, {label}, suite {suite}"
     if not model.defined(row.struct, suite):
         if cell != NO_LENGTH:
@@ -1320,7 +1142,7 @@ def largest_data_packet(m: Model) -> int:
     )
 
 
-def check_datagram(model: Model, errors: list[str]) -> None:
+def check_datagram(model: DocumentModel, errors: list[str]) -> None:
     """Section 12: the largest data packet fits one datagram on any IPv6 path and any QUIC path."""
     for suite in SUITES:
         size = (
@@ -1539,7 +1361,7 @@ def approx_agrees(stated: str, value: float) -> bool:
     return float(stated) in (round(value * scale) / scale, math.floor(value * scale) / scale)
 
 
-def check_approx(model: Model, errors: list[str]) -> None:
+def check_approx(model: DocumentModel, errors: list[str]) -> None:
     flat = " ".join(model.doc.text.split())
     for section, pattern, compute in approx_claims():
         m = re.search(pattern, flat)
@@ -1551,7 +1373,7 @@ def check_approx(model: Model, errors: list[str]) -> None:
             errors.append(f"Section {section}: says about {m.group(1)}, computed {value:.4g} (/{pattern}/)")
 
 
-def check_text_sizes(model: Model, errors: list[str]) -> None:
+def check_text_sizes(model: DocumentModel, errors: list[str]) -> None:
     flat = " ".join(model.doc.text.split())
     for section, pattern, compute in text_claims() + extra_claims():
         m = re.search(pattern, flat)
@@ -1564,7 +1386,7 @@ def check_text_sizes(model: Model, errors: list[str]) -> None:
             errors.append(f"Section {section}: says {stated}, computed {computed} (/{pattern}/)")
 
 
-def unchecked_sizes(model: Model) -> list[str]:
+def unchecked_sizes(model: DocumentModel) -> list[str]:
     """Sizes in the text that no claim covers, for a reader to look at."""
     flat = " ".join(model.doc.text.split())
     covered = []
@@ -1627,7 +1449,7 @@ def check_value_table(name: str, decl: Decl, rows: list[list[str]], errors: list
             errors.append(f"{name}: the range {stem} ({span[0]:#x}-{span[1]:#x}) of {decl.name} is not a row")
 
 
-def check_kind_comments(model: Model, errors: list[str]) -> None:
+def check_kind_comments(model: DocumentModel, errors: list[str]) -> None:
     """Each message kind and packet kind is named by exactly one structure (`kind = x` or `/* x */`)."""
     users: dict[tuple[str, str], list[str]] = {}
     for d in model.order:
@@ -1657,7 +1479,7 @@ def check_kind_comments(model: Model, errors: list[str]) -> None:
                 errors.append(f"{', '.join(structs)}: kind {value} is not a value of {enum_name}")
 
 
-def check_enums(model: Model, errors: list[str]) -> None:
+def check_enums(model: DocumentModel, errors: list[str]) -> None:
     doc = model.doc
     kinds = model.decl("MessageKind")
     packets = model.decl("PacketKind")
@@ -1703,9 +1525,9 @@ def check_enums(model: Model, errors: list[str]) -> None:
         errors.append(f"Section 13.1: the count of kinds in use is not {len(kinds.values)} and {len(packets.values)}")
 
 
-def check_versions(model: Model, errors: list[str]) -> None:
+def check_versions(model: DocumentModel, errors: list[str]) -> None:
     """Appendix A.7 lists the version of this document as Section 1 states it."""
-    version = specification_version(model)
+    version = model.specification_version()
     major, minor, _patch = version.split(".")
     rows = model.doc.tables("A.7")[0]
     if not any(r[0] == major and r[1] == minor and r[2] == version for r in rows):
@@ -1715,7 +1537,7 @@ def check_versions(model: Model, errors: list[str]) -> None:
         errors.append(f"Section 1: the wire version of {version} is not stated")
 
 
-def check_named_numbers(model: Model, errors: list[str]) -> None:
+def check_named_numbers(model: DocumentModel, errors: list[str]) -> None:
     """Each named number of Section 2.4 is used outside that section, by its name, and the sample
     sizes of this program reach the largest of them."""
     for name, sample in (
@@ -1734,7 +1556,7 @@ def check_named_numbers(model: Model, errors: list[str]) -> None:
             errors.append(f"Section 2.4: {name} is not used in the document")
 
 
-def check_contents(model: Model, errors: list[str]) -> None:
+def check_contents(model: DocumentModel, errors: list[str]) -> None:
     """The Contents list names every heading of Sections 1 to 17 and the appendices, in order, as
     the headings read."""
     lines = model.doc.text.splitlines()
@@ -1769,7 +1591,7 @@ REF_RE = re.compile(rf"(Sections?|Appendix) ({REF_ITEM}(?:(?:, | and |-){REF_ITE
 EXTERNAL_BEFORE = re.compile(r"(\[[A-Za-z0-9\-]+\],?|USB 2\.0,|RFC \d+,?)\s*\(?$")
 
 
-def check_section_refs(model: Model, errors: list[str]) -> None:
+def check_section_refs(model: DocumentModel, errors: list[str]) -> None:
     known = {h.number for h in model.doc.headings}
     flat = " ".join(model.doc.text.split())
     for m in REF_RE.finditer(flat):
@@ -1784,7 +1606,7 @@ def check_section_refs(model: Model, errors: list[str]) -> None:
                 errors.append(f"reference to {m.group(1).rstrip('s')} {number}, which does not exist: '{context}'")
 
 
-def check(text: str, bus: Path = BUS_MODEL) -> tuple[Model | None, list[str]]:
+def check(text: str, bus: Path = BUS_MODEL) -> tuple[DocumentModel | None, list[str]]:
     errors: list[str] = []
     try:
         model = build_model(text)
@@ -1933,97 +1755,174 @@ def device_state_errors(doc: Document, kinds: list[str], packets: list[str], bus
     return errors
 
 
-def check_device_states(model: Model, errors: list[str], bus: Path = BUS_MODEL) -> None:
+def check_device_states(model: DocumentModel, errors: list[str], bus: Path = BUS_MODEL) -> None:
     kinds = [n for n, _v in model.decl("MessageKind").values]
     packets = [n for n, _v in model.decl("PacketKind").values]
     errors.extend(device_state_errors(model.doc, kinds, packets, bus.read_text(encoding="utf-8")))
 
 
-# --------------------------------------------------------------------------- schema
+# --------------------------------------------------------------------------- the data
+
+# The tables of the document that repeat what docs/spec/format.toml says.
+SUITE_SECTIONS = dict(zip(SUITES, ("4.3", "4.4", "4.5", "4.6", "4.7", "4.8"), strict=True))
+REGISTRY_SECTIONS = {
+    "message_kinds": "16.1",
+    "packet_kinds": "16.2",
+    "cipher_suites": "16.3",
+    "application_protocols": "16.4",
+    "key_exchanges": "16.6",
+}
+EXCHANGE_NAMES = {
+    "pair": "pair exchange",
+    "bootstrapping": "bootstrapping exchange",
+    "short_code": "short code exchange",
+}
+POLICY_WORDS = {"new major version": "assigned only by this specification, with a new major version (Section 14)"}
+SUITE_ROWS = {
+    "device_signature": "device signature",
+    "owner_signature": "owner signature",
+    "key_encapsulation": "key encapsulation",
+    "authenticated_encryption": "authenticated encryption",
+    "hash": "hash",
+    "key_derivation": "key derivation",
+}
+REFERENCE_RE = re.compile(r"\[[A-Z][A-Z0-9-]*\]")
 
 
-def field_schema(model: Model, struct: str, f: Field) -> dict[str, object]:
-    out: dict[str, object] = {"name": f.name, "type": f.type}
-    resolved = f.type
-    if f.form == "single" and f.type in model.decls and model.decls[f.type].kind == "alias":
-        out["alias"] = True
-    if f.form == "single":
-        if f.type in NUMBERS:
-            out["kind"] = "number"
-            out["width"] = NUMBERS[f.type]
-        elif model.decls[resolved].kind == "enum":
-            out["kind"] = "enum"
-            out["width"] = enum_width(model.decls[resolved])
-        elif model.decls[resolved].kind == "alias":
-            out["kind"] = "alias"
-        else:
-            out["kind"] = "struct"
-    elif f.form == "fixed":
-        out["kind"] = "bytes"
-        length = f.length or ""
-        if length.isdigit():
-            out["length"] = int(length)
-        else:
-            out["length"] = length
-            out["length_in_suite"] = {
-                suite: model.resolve_length(length, suite) for suite in SUITES if length in model.lengths[suite]
-            }
-    elif f.form == "rest":
-        out["kind"] = "rest"
-    else:
-        out["kind"] = "list"
-        out["floor"] = f.floor
-        out["ceiling"] = f.ceiling
-        out["length_width"] = length_width(f.ceiling or 0)
-        lm = model.list_max(struct, f)
-        if lm is not None and lm.elements is not None:
-            out["maximum"] = {"elements": lm.elements}
-        elif lm is not None and lm.bytes is not None:
-            out["maximum"] = {"bytes": lm.bytes}
-    return out
+def differences(where: str, text: object, data: object) -> list[str]:
+    return [] if text == data else [f"{where}: the document has {text}, format.toml has {data}"]
 
 
-def specification_version(model: Model) -> str:
-    m = re.search(r"This document is part of specification version (\d+\.\d+\.\d+)", " ".join(model.doc.text.split()))
-    if not m:
-        raise FormatError("the Status of This Document does not name the specification version")
-    return m.group(1)
+def check_structures_against_data(model: DocumentModel, data: format_data.DataModel, errors: list[str]) -> None:
+    """The declarations, sizes, numbers and lengths, as the two schema files built from them give them."""
+    text, right = schema_content(model), schema_content(data)
+    for key in right:
+        if key != "types":
+            errors.extend(differences(key, text[key], right[key]))
+    errors.extend(differences("the order of the types", [d.name for d in model.order], [d.name for d in data.order]))
+    known = {t["name"]: t for t in text["types"]}
+    for right_type in right["types"]:
+        name = right_type["name"]
+        if name in known and known[name] != right_type:
+            keys = [k for k in right_type if known[name].get(k) != right_type[k]]
+            errors.append(f"{name}: the document and format.toml differ in {', '.join(keys) or 'their keys'}")
 
 
-def build_schema(model: Model) -> str:
-    types = []
-    for d in model.order:
-        entry: dict[str, object] = {"name": d.name, "kind": d.kind, "section": d.section}
-        if d.kind == "enum":
-            entry["width"] = enum_width(d)
-            entry["values"] = [{"name": n, "value": v} for n, v in d.values]
-        elif d.kind == "alias":
-            entry["of"] = field_schema(model, d.name, d.fields[0])
-        else:
-            entry["fields"] = [field_schema(model, d.name, f) for f in d.fields]
-        size = {}
-        for suite in SUITES:
-            if not model.defined(d.name, suite):
+def check_limits_against_data(model: DocumentModel, data: format_data.DataModel, errors: list[str]) -> None:
+    for suite, section in SUITE_SECTIONS.items():
+        rows = {purpose.strip().lower(): row for row in model.doc.tables(section)[0] for purpose in row[0].split(",")}
+        for key, purpose in SUITE_ROWS.items():
+            if purpose not in rows:
+                errors.append(f"Section {section}: no row for {purpose}")
                 continue
-            lo, hi = model.bounds(d.name, suite)
-            size[suite] = {"min": lo, "max": hi}
-        entry["size"] = size
-        types.append(entry)
-    schema = {
-        "description": (
-            "The structures of the message format of Ciphered Private Bus, built from "
-            "docs/spec/format.md by .github/scripts/check_format.py. Where this file and "
-            "format.md differ, format.md is right."
-        ),
-        "specification_version": specification_version(model),
-        "named_numbers": model.named,
-        "cipher_suites": {s: {k: v for k, v in model.lengths[s].items() if k not in model.named} for s in SUITES},
-        "types": types,
-    }
-    return json.dumps(schema, indent=2, ensure_ascii=True) + "\n"
+            entry = data.raw["suites"][suite][key]
+            named = REFERENCE_RE.findall(entry["algorithm"] + entry["source"])
+            missing = [r for r in named if r not in " ".join(rows[purpose])]
+            if missing:
+                errors.append(
+                    f"Section {section}, {purpose}: format.toml names {', '.join(missing)}, the table does not"
+                )
+        cell = rows.get("authenticated encryption", ["", "", ""])[2]
+        for name, limit in data.raw["limits"].items():
+            m = re.search(rf"\b{name} (2\^\d+(?: - 1)?)", cell)
+            text = m.group(1) if m else None
+            errors.extend(differences(f"Section {section}, {name}", text, limit["in_suite"].get(suite)))
+
+
+def way_of_travel(cell: str) -> str:
+    if format_data.OUTSIDE_THE_BUS in cell:
+        return format_data.OUTSIDE_THE_BUS
+    if format_data.ON_ITS_OWN not in cell:
+        return format_data.INSIDE
+    return format_data.BOTH_WAYS if "inside" in cell else format_data.ON_ITS_OWN
+
+
+def signer(entry: format_data.Table) -> str:
+    if "signature" not in entry:
+        return str(entry["authenticated_by"])
+    signature = entry["signature"]
+    return f"{signature['signer']}, {signature['key']}" if signature["signer"] == "group owner" else signature["signer"]
+
+
+def check_messages_against_data(model: DocumentModel, data: format_data.DataModel, errors: list[str]) -> None:
+    """Who signs a message and how it travels (Appendix A.1), and who sends a packet (Section 9.4)."""
+    types = data.raw["types"].values()
+    messages = {e["message_kind"]: e for e in types if "message_kind" in e}
+    for _value, name, signed_by, travels, _section in model.doc.tables("A.1")[0]:
+        if name not in messages:
+            continue
+        entry = messages[name]
+        errors.extend(differences(f"Appendix A.1, {name}, signed by", signed_by.strip("()"), signer(entry)))
+        errors.extend(differences(f"Appendix A.1, {name}, travels", way_of_travel(travels), entry["sent"]))
+    rows = {}
+    for names, sender, receiver, exchanges in model.doc.tables("9.4")[0]:
+        rows.update({name.strip(): (sender, receiver, exchanges) for name in names.split(",")})
+    for entry in types:
+        if "packet_kind" in entry:
+            right = (entry["from"], entry["to"], " or ".join(EXCHANGE_NAMES[e] for e in entry["exchanges"]))
+            errors.extend(differences(f"Section 9.4, {entry['packet_kind']}", rows.get(entry["packet_kind"]), right))
+
+
+def check_labels_against_data(model: DocumentModel, data: format_data.DataModel, errors: list[str]) -> None:
+    labels = data.raw["labels"]
+    listed = {}
+    for texts, use in model.doc.tables("A.5")[0]:
+        listed.update({text: use.split(",")[0] for text in re.findall(r'"([^"]+)"', texts)})
+    errors.extend(differences("Appendix A.5", listed, {e["text"]: e["used_by"] for e in labels.values()}))
+    references = {name.replace(" ", "_"): label.strip('"') for name, label, _of in model.doc.tables("10.4")[0]}
+    right = {name: labels[e["label"]]["text"] for name, e in data.raw["references"].items()}
+    errors.extend(differences("Section 10.4", references, right))
+
+
+def check_registries_against_data(model: DocumentModel, data: format_data.DataModel, errors: list[str]) -> None:
+    for name, section in REGISTRY_SECTIONS.items():
+        width = 2 * data.decl(data.raw["registries"][name]["of"]).enum_bytes
+        right = []
+        for r in data.raw["registries"][name]["ranges"]:
+            first, last = (f"0x{r[end]:0{width}X}" for end in ("first", "last"))
+            policy = POLICY_WORDS.get(r["policy"], r["policy"])
+            right.append((first if first == last else f"{first}-{last}", policy))
+        text = [(values, policy.split(" ([RFC")[0]) for values, policy in model.doc.tables(section)[0]]
+        errors.extend(differences(f"Section {section}", text, right))
+    versions = [tuple(row[:3]) for row in model.doc.tables("A.7")[0]]
+    right_versions = [
+        (str(v["major_version"]), str(v["minor_version"]), v["specification_version"])
+        for v in data.raw["specification_versions"]
+    ]
+    errors.extend(differences("Appendix A.7", versions, right_versions))
+
+
+def compare(model: DocumentModel, data: format_data.DataModel) -> list[str]:
+    """What the document says otherwise than docs/spec/format.toml."""
+    errors: list[str] = []
+    for step in (
+        check_structures_against_data,
+        check_limits_against_data,
+        check_messages_against_data,
+        check_labels_against_data,
+        check_registries_against_data,
+    ):
+        try:
+            step(model, data, errors)
+        except FormatError as exc:
+            errors.append(str(exc))
+    return errors
 
 
 # --------------------------------------------------------------------------- main
+
+
+def write_schema(path: Path, data: Model) -> list[str]:
+    path.write_text(build_schema(data), encoding="utf-8")
+    return []
+
+
+def schema_errors(path: Path, data: Model) -> list[str]:
+    if not path.exists():
+        return [f"{path.name} is missing; run check_format.py --write"]
+    if path.read_text(encoding="utf-8") != build_schema(data):
+        return [f"{path.name} differs from the one built from format.toml; run check_format.py --write"]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2031,6 +1930,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write", action="store_true", help="write docs/spec/format-schema.json")
     parser.add_argument("--unchecked", action="store_true", help="list sizes in the text that no check covers")
     parser.add_argument("--doc", type=Path, default=DOC)
+    parser.add_argument("--data", type=Path, default=DATA)
     parser.add_argument("--schema", type=Path, default=SCHEMA)
     parser.add_argument("--bus", type=Path, default=BUS_MODEL, help="the state model whose steps Appendix B.2 names")
     args = parser.parse_args(argv)
@@ -2039,20 +1939,15 @@ def main(argv: list[str] | None = None) -> int:
     if model is not None and args.unchecked:
         for line in unchecked_sizes(model):
             print(f"unchecked: ...{line}")
-    if model is not None and not errors:
-        try:
-            schema = build_schema(model)
-        except FormatError as exc:
-            errors.append(str(exc))
-        else:
-            if args.write:
-                args.schema.write_text(schema, encoding="utf-8")
-            elif not args.schema.exists():
-                errors.append(f"{args.schema.name} is missing; run check_format.py --write")
-            elif args.schema.read_text(encoding="utf-8") != schema:
-                errors.append(
-                    f"{args.schema.name} differs from the one built from format.md; run check_format.py --write"
-                )
+    try:
+        data = format_data.read(args.data)
+        errors.extend(format_data.errors(data))
+        if model is not None and not errors:
+            errors.extend(compare(model, data))
+        if not errors:
+            errors.extend(write_schema(args.schema, data) if args.write else schema_errors(args.schema, data))
+    except (FormatError, tomllib.TOMLDecodeError) as exc:
+        errors.append(f"{args.data.name}: {exc}")
     if errors:
         print("Format check failed:", file=sys.stderr)
         for e in errors:

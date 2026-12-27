@@ -16,7 +16,7 @@ import hashlib
 import json
 import unittest
 from io import StringIO
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 from cpb_crypto.signatures import EcdsaP256
@@ -62,6 +62,9 @@ from cpb_format.codec import (
 )
 from cpb_format.errors import FormatError
 from make_crypto_vectors import high_s
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SUITES = (0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006)
 HOST_ADDRESS = b"host"
@@ -116,6 +119,9 @@ class Network:
         self.given: list[tuple[bytes, bytes, bytes]] = []
         self.waiting: dict[bytes, list[tuple[bytes, bytes]]] = {}
         self.gone: set[bytes] = set()
+        # Whether a message of one address to another is held back, and those held.
+        self.holds: Callable[[bytes, bytes, bytes], bool] = lambda _sender, _recipient, _data: False
+        self.held: list[tuple[bytes, bytes, bytes]] = []
 
     def release(self, address: bytes) -> None:
         """Delivers what waited for the device at `address`, and whatever follows from it."""
@@ -124,7 +130,9 @@ class Network:
         self.run()
 
     def give(self, sender: bytes, recipient: bytes, data: bytes) -> None:
-        if recipient in self.waiting:
+        if self.holds(sender, recipient, data):
+            self.held.append((sender, recipient, data))
+        elif recipient in self.waiting:
             self.waiting[recipient].append((sender, data))
         elif recipient not in self.gone and sender not in self.gone:
             self.given.append((sender, recipient, data))
@@ -908,6 +916,105 @@ class JoinedGroup:
             self.announced(message) for message in self.messages(since, sender, recipient, "AnnouncementWithLine")
         ]
         return [data for data in announcements if self.owner.wire.read_any(data)[0] == "SessionAnnouncement"]
+
+
+class AnswerSentAgainTest(unittest.TestCase):
+    """Two group members between whom the answer of the first to the session of the second comes while they
+    hold different group states of one epoch (format.md, Section 7.2)."""
+
+    def setUp(self) -> None:
+        self.group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        self.network = self.group.network
+        self.first, self.second = self.group.members
+        self.network.holds = self.is_answer_of_the_first
+        # The second hears the session of the first from its announcement to all devices.
+        for device in (self.second, self.first):
+            self.network.held.clear()
+            device.start_session()
+            self.network.run()
+        (self.answer,) = self.taken_from_the_held()
+        self.assertTrue(self.pipe_of(self.first, self.second).ready)
+        self.assertFalse(self.pipe_of(self.second, self.first).ready)
+
+    def is_answer_of_the_first(self, sender: bytes, recipient: bytes, data: bytes) -> bool:
+        if (sender, recipient) != (FIRST_NAME, SECOND_NAME):
+            return False
+        wire = self.group.owner.wire
+        type_name = wire.read_any(data)[0]
+        if type_name == "AnnouncementWithLine":
+            type_name = wire.read_any(self.group.announced(data))[0]
+        return type_name == "AddressedSessionAnnouncement"
+
+    def taken_from_the_held(self) -> list[bytes]:
+        held, self.network.held = self.network.held, []
+        return [data for _, _, data in held]
+
+    def give_the_second(self, *answers: bytes) -> list[str]:
+        """Gives the second these answers of the first, and tells what it reports."""
+        self.second.take_events()
+        for answer in answers:
+            self.second.receive(FIRST_NAME, answer)
+        return kinds(self.second)
+
+    @staticmethod
+    def pipe_of(device: Device, other: Device) -> Any:
+        return device.pipes[(other.reference, "pair")]
+
+    def check_the_same_answer(self, answers: list[bytes]) -> None:
+        """Each is the first answer, byte for byte, beside the line of the group state the first holds."""
+        for answer in answers:
+            message = self.group.owner.wire.read("AnnouncementWithLine", answer)
+            self.assertEqual(message["announcement"], self.group.announced(self.answer))
+            state = (message["group_state_epoch"], message["group_state_number"])
+            self.assertEqual(state, self.first.state_order)
+
+    def check_keys_on_both_sides(self) -> None:
+        self.network.holds = lambda _sender, _recipient, _data: False
+        self.network.run()
+        for sender, receiver in ((self.first, self.second), (self.second, self.first)):
+            self.assertTrue(self.pipe_of(sender, receiver).ready)
+            receiver.receive(sender.name, sender.send_content(receiver.reference, "SetupPacketContent", {}))
+            self.assertEqual(kinds(receiver)[-1], "content")
+
+    def test_a_device_answers_again_once_it_takes_the_group_state(self) -> None:
+        self.network.waiting[FIRST_NAME] = []
+        self.group.next_state()
+        self.assertIn("announcement_of_another_state", self.give_the_second(self.answer))
+        self.assertFalse(self.pipe_of(self.second, self.first).ready)
+        self.assertEqual(self.taken_from_the_held(), [])
+        self.network.release(FIRST_NAME)
+        again = self.taken_from_the_held()
+        self.assertEqual(len(again), 1)
+        self.check_the_same_answer(again)
+        self.assertIn("pipe_ready", self.give_the_second(*again))
+        self.assertNotIn("pipe_ready", self.give_the_second(*again))
+        self.check_keys_on_both_sides()
+
+    def test_a_device_answers_again_a_session_announced_again(self) -> None:
+        self.network.waiting[SECOND_NAME] = []
+        self.group.next_state()
+        early = self.taken_from_the_held()
+        self.assertEqual(len(early), 1)
+        self.assertIn("announcement_of_another_state", self.give_the_second(*early))
+        self.network.release(SECOND_NAME)
+        self.assertIn("announcement_of_another_state", self.give_the_second(self.answer))
+        again = self.taken_from_the_held()
+        self.assertEqual(again, early)
+        self.check_the_same_answer(again)
+        # The same announcement once more, and an answer, bring nothing in this group state.
+        self.first.receive(SECOND_NAME, self.second.with_line(self.second.session_announcement()))
+        self.first.receive(SECOND_NAME, self.second.with_line(self.pipe_of(self.second, self.first).sent_announcement))
+        self.network.run()
+        self.assertEqual(self.taken_from_the_held(), [])
+        self.assertIn("pipe_ready", self.give_the_second(*again))
+        self.check_keys_on_both_sides()
+
+    def test_a_device_keeps_no_answer_of_an_open_pipe(self) -> None:
+        self.give_the_second(self.answer)
+        self.check_keys_on_both_sides()
+        self.network.holds = self.is_answer_of_the_first
+        self.group.next_state()
+        self.assertEqual(self.taken_from_the_held(), [])
 
 
 class UpdatePacketTest(unittest.TestCase):

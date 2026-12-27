@@ -768,6 +768,12 @@ phrase = "A group member that takes a group state holds no line of the other dev
 tests = ["tests/conformance/tests/captured_model.rs::a_pipe_waits_for_the_line_of_the_other_device", "tests/conformance/tests/packets.rs::a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more"]
 
 [[receiver_check]]
+id = "R-105"
+section = "7.2"
+phrase = "A device sends an addressed session announcement that it keeps again, byte for byte and with its own line in the group state it holds, the host without a line, at most once for each group state on each of these occasions:"
+tests = ["tests/conformance/tests/answers_sent_again.rs::a_core_and_a_captured_device_come_to_common_keys", "tests/conformance/tests/answers_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_its_sender_takes_a_group_state", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_the_other_takes_a_group_state", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_once_for_each_occasion_in_a_group_state", "tests/conformance/tests/answers_sent_again.rs::no_answer_goes_out_again_in_an_open_pipe"]
+
+[[receiver_check]]
 id = "R-024"
 section = "7.3"
 phrase = "A device discards other evidence without checking it."
@@ -1054,8 +1060,8 @@ tests = ["tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epo
 [[receiver_check]]
 id = "R-072"
 section = "7.4"
-phrase = "If the group member then sends the announcement of the same session again with its line in the host's group state, the host sends it the same addressed session announcement again, byte for byte, since the group member may have discarded it before it knew the host."
-tests = ["tests/conformance/tests/new_group_states.rs::a_member_that_missed_a_group_state_is_told_in_its_next_session"]
+phrase = "If the group member then sends the announcement of the same session again with its line in the host's group state, the host sends it the same addressed session announcement again, without a line, as `addressed_session_announcement` says, since the group member may have discarded it before it knew the host."
+tests = ["tests/conformance/tests/answers_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again", "tests/conformance/tests/new_group_states.rs::a_member_that_missed_a_group_state_is_told_in_its_next_session"]
 
 [[receiver_check]]
 id = "R-073"

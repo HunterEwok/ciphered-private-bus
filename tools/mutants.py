@@ -177,18 +177,24 @@ class Trials:
 @dataclass
 class KnownTimes:
     """How many seconds each test took that passes on the library as it is, kept in a file from run to run as long as
-    the version, which stands for the library and the tests, is the same."""
+    the version, which stands for the library and the tests, is the same. The times of the version before only say which
+    tests are likely to be long."""
 
     path: Path
     version: str
     seconds: dict[str, float] = field(default_factory=dict)
+    earlier: dict[str, float] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def __post_init__(self) -> None:
         lines = self.path.read_text().splitlines() if self.path.exists() else []
         # A run that was ended may have left half a line, which is not written again.
-        whole = [line for line in lines[1:] if line.endswith("]")] if lines[:1] == [json.dumps(self.version)] else []
-        self.seconds = dict(json.loads(line) for line in whole)
+        whole = [line for line in lines[1:] if line.endswith("]")]
+        self.earlier = dict(json.loads(line) for line in whole)
+        if lines[:1] == [json.dumps(self.version)]:
+            self.seconds = dict(self.earlier)
+        else:
+            whole = []
         written = self.path.with_suffix(".new")
         written.write_text("".join(f"{line}\n" for line in (json.dumps(self.version), *whole)))
         written.replace(self.path)

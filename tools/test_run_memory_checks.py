@@ -216,6 +216,19 @@ class RunTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
+    def test_the_long_tests_start_first(self) -> None:
+        program = run_tests.Program("/bin/sh", Path("/"), "tests/packets.rs")
+        names = ["first", "module::long_second", "third", "long_other"]
+        with (
+            mock.patch.object(run_tests, "SUITES", (run_tests.CORE_SUITE,)),
+            mock.patch.object(run_tests, "build", return_value=[program]),
+            mock.patch.object(run_tests, "tests_of", return_value=names),
+        ):
+            tests = run_memory_checks.tests_of_the_suites("")
+            chosen = run_memory_checks.tests_of_the_suites("ir")
+        self.assertEqual([test.name for test in tests or []], ["module::long_second", "long_other", "first", "third"])
+        self.assertEqual([test.name for test in chosen or []], ["first", "third"])
+
     def test_a_stop_by_hand_ends_the_run_and_says_what_was_done(self) -> None:
         printed = io.StringIO()
         earlier = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
@@ -235,7 +248,7 @@ class MainTest(unittest.TestCase):
             timer.start()
             status = run_memory_checks.main(["sanitizers", folder, "--jobs=1"])
         self.assertEqual(status, run_tests.STOPPED)
-        self.assertIn("2 tests, 1 long ones at the end, 1 side by side", printed.getvalue())
+        self.assertIn("2 tests, 1 long ones first, 1 side by side", printed.getvalue())
         self.assertIn("0 of 2 tests done", printed.getvalue())
 
     def test_valgrind_and_the_repeat_of_a_finding_get_the_suppressions(self) -> None:

@@ -20,7 +20,7 @@ use std::thread::{self, JoinHandle};
 use cpb_simulator::interface::{Destination, SignatureRequest};
 use cpb_simulator::owner::GroupStateOrder;
 use cpb_simulator::world::{Answer as SignerAnswer, Signer};
-use cpb_simulator::{CapturedDevices, CapturedOutputs, World};
+use cpb_simulator::{CapturedDevices, CapturedOutputs, World, times};
 use cpb_sys::cpb_cipher_suite;
 
 use cpb_simulator::{AdmissionRequest, DeviceConfig, Participant, Start};
@@ -215,6 +215,7 @@ impl Captured {
     pub fn add(&self, world: &mut World, name: &str, suite: cpb_cipher_suite) -> Result<CapturedDevice, Failure> {
         let mut seed = world.seed.to_be_bytes().to_vec();
         seed.extend_from_slice(name.as_bytes());
+        times::suite_begins(suite);
         let answer = self.request(&json::object([
             ("command", Value::Text("new".to_owned())),
             ("device", Value::Text(name.to_owned())),
@@ -653,6 +654,10 @@ impl Captured {
 
     /// Sends one request and reads its answer.
     fn request(&self, request: &Value) -> Result<Answer, String> {
+        times::of(times::Worker::CapturedDevices, || self.answer_of(request))
+    }
+
+    fn answer_of(&self, request: &Value) -> Result<Answer, String> {
         let mut process = self.process.borrow_mut();
         let line = request.to_text();
         let written = writeln!(process.input, "{line}").and_then(|()| process.input.flush());
@@ -794,8 +799,7 @@ pub fn confirmation_changes(field: &str, change: Value) -> Value {
 /// The cipher suites the library supports, or a failure in `failed` if it supports none.
 #[must_use]
 pub fn supported_suites(test: &str, failed: &mut Vec<String>) -> Vec<cpb_cipher_suite> {
-    let suites: Vec<cpb_cipher_suite> =
-        crate::SUITES.iter().copied().filter(|suite| crate::supports(*suite).0).collect();
+    let suites = crate::observe::supported_suites();
     if suites.is_empty() {
         failed.push(format!("{test}: the library supports no cipher suite (format 4.11)"));
     }

@@ -17,7 +17,8 @@ other inputs: its seed comes from the seed of the run, the name of the fuzzer an
 that a run with the same seed gives the same rounds again. The targets keep the inputs that reach new code in
 the corpus folder, FOLDER/corpus without --corpus, from which the next run goes on.
 
-A finding ends its round and not the run. Findings that differ only in their numbers are one kind. The folder
+A finding ends its round and not the run. Findings of one check that differ only in
+their numbers, in the changes that made an input or in the state it met are one kind. The folder
 FOLDER/findings/kind-N keeps the first cases of a kind, each with what was expected and observed, the command
 that repeats it, the end of the output, the input of a target, and what a second run of the same inputs gave;
 later cases are counted. FOLDER/findings/kinds.txt lists the kinds, kinds.json does for a program, and
@@ -129,7 +130,7 @@ class SuiteFuzzer(Work):
         elif not checks:
             checks = [{"observed": f"no failed check: {random_findings.failure_in(output, status)}"}]
         cases = []
-        for check in checks:
+        for check in random_findings.without_repeats(checks):
             asked = random_findings.variables_in(str(check["observed"])) or variables
             cases.append(Case(self.name, check, self.command(asked), output, variables=asked))
         return inputs, cases

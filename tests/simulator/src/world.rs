@@ -596,7 +596,9 @@ impl Drop for World {
         if std::thread::panicking() {
             return;
         }
-        if let Err(failure) = self.end() {
+        let ended = self.end();
+        crate::times::world_ends();
+        if let Err(failure) = ended {
             std::panic::panic_any(failure);
         }
     }

@@ -20,6 +20,7 @@ pub mod owner;
 pub mod random;
 pub mod results;
 pub mod storage;
+pub mod times;
 pub mod world;
 
 pub use captured::{CapturedDevices, CapturedOutputs, CapturedSlot};

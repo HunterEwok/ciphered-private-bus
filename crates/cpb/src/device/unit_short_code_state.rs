@@ -184,6 +184,32 @@ fn a_window_waits_until_the_end_of_the_one_before_is_reported() {
 }
 
 #[test]
+fn a_window_is_not_opened_over_one_whose_end_has_no_room_to_be_reported() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        issue_short(&mut nodes[NEW], &mut Disk::default());
+        open_window(&mut nodes[NEW]);
+        store_all(&mut nodes[NEW]);
+        let new = &mut nodes[NEW].core;
+        fill_events(new);
+        // The new window would close the open one, and its own end would take the place of that report.
+        assert_eq!(new.open_short_code_window(START, WINDOW_SECONDS, PROPOSED_NAME), Err(Status::Capacity));
+        assert_eq!(new.close_short_code_window(START), Ok(()), "the window stays open");
+        let closed = (ShortCodeFailures::default(), Some(WindowCloseReason::ClosedEarly));
+        assert_eq!(short_code_events(&mut nodes[NEW]), [closed]);
+
+        // With room for the report, a window opens over the open one, and both ends are reported.
+        store_all(&mut nodes[NEW]);
+        open_window(&mut nodes[NEW]);
+        store_all(&mut nodes[NEW]);
+        open_window(&mut nodes[NEW]);
+        assert_eq!(nodes[NEW].core.close_short_code_window(START), Ok(()));
+        assert_eq!(short_code_events(&mut nodes[NEW]), [closed, closed]);
+    }
+}
+
+#[test]
 fn a_device_tells_the_number_of_digits_of_its_short_codes() {
     let digits = built_suites().into_iter().map(|suite| {
         let mut memories = memories(&bootstrap_config(), 1);

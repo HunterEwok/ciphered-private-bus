@@ -271,6 +271,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- `cpb_core_open_short_code_window` opened a window over an open one while the table of events was
+  full; when the new window closed before the application polled an event, the report of its end
+  took the place of the report of the first, and `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` of the first
+  window was never given. The function now gives `CPB_STATUS_CAPACITY` and leaves the open window as
+  it is when the table of events has no room for what the end of that window reports.
 - A new device kept its count of failed attempts with a short bootstrapping code raised after the
   record of that count could not be written, although the attempt ended with nothing sent and
   nonvolatile memory held the count before it. In the suite with SESPAKE the twentieth such attempt

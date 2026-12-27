@@ -100,6 +100,11 @@ impl WindowCloseReason {
     }
 }
 
+/// The events the end of a window gives: `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`.
+const WINDOW_END_REPORTS: usize = 1;
+/// The events an attempt that fails gives: `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`.
+const FAILED_ATTEMPT_REPORTS: usize = 1;
+
 /// The record of the registration in its area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HeldRegistration {
@@ -170,6 +175,16 @@ impl OwnShortCode {
             && self.failures.is_spent(suite)
             && self.stored_version == self.version
             && !self.attempts
+    }
+
+    /// How many events the end of the window reports if it closes now without the device being
+    /// bootstrapped: none if no window is open.
+    fn reports_of_an_end(&self) -> usize {
+        match (self.window, self.attempts) {
+            (None, _) => 0,
+            (Some(_), false) => WINDOW_END_REPORTS,
+            (Some(_), true) => WINDOW_END_REPORTS.saturating_add(FAILED_ATTEMPT_REPORTS),
+        }
     }
 
     /// Closes the window for `reason`, if one is open: an attempt in progress fails with it unless the device
@@ -345,7 +360,13 @@ impl Core<'_> {
         if self.short_code.closed.is_some() || self.short_code.failed.is_some() {
             return Err(refuse(Status::Capacity, here!()));
         }
+        // A window that is open closes for the new one. What its end reports needs room now: the end of the
+        // new window would take its place.
+        if self.events.room(self.event_table) < self.short_code.reports_of_an_end() {
+            return Err(refuse(Status::Capacity, here!()));
+        }
         self.begin_session()?;
+        self.report_short_code()?;
         self.areas.own_code.get_mut(..name.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(name);
         self.bootstrapping = Some(Bootstrapping::with_short_code(suite, name.len()));
         self.short_code.failures = failures;

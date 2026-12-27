@@ -19,13 +19,15 @@
 
 use cpb_conformance::announcements::{held_boot_count, is_announcement, release};
 use cpb_conformance::captured::{holds_pipe_with, steps_named, steps_since};
-use cpb_conformance::group::{NEXT_SESSION_LIFETIME_SECONDS, event_kinds, reported, settle_network, state_of};
+use cpb_conformance::group::{
+    NEXT_SESSION_LIFETIME_SECONDS, event_kinds, reported, settle_network, state_of, step, step_ok,
+};
 use cpb_conformance::manage::{Change, approve_in_flight};
 use cpb_conformance::observe::{deliver_holding, held_group_state_update, require_suites, required, supported_suites};
-use cpb_conformance::pairs::{FIRST, Pair, SECOND, Sides, TWO_DEVICES, is_to, other_than};
+use cpb_conformance::pairs::{FIRST, Pair, SECOND, Sides, TWO_DEVICES, answers_between, is_to, other_than};
 use cpb_conformance::runs::member_at;
 use cpb_conformance::{Failure, check, fail_if_any};
-use cpb_simulator::{Envelope, Participant};
+use cpb_simulator::{Envelope, Participant, Start};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind};
 
 /// The seed of every run in this file.
@@ -266,6 +268,26 @@ impl Scene {
     /// The device at `place` begins a session, and nothing the second sends to the first alone arrives.
     fn begin_without_answers_of_the_second(&mut self, test: &str, place: usize) -> Result<(), Failure> {
         self.pair.begin_a_session(test, place)?;
+        self.lose_answers_of_the_second(test)
+    }
+
+    /// The first begins a session in which it knows none of the second, and nothing the second sends to it alone
+    /// arrives. A core loses its power for that: in a session begun otherwise it may answer the announcement of the
+    /// second that it still holds (format 7.5). A captured device answers only what arrives.
+    fn begin_knowing_no_session(&mut self, test: &str) -> Result<(), Failure> {
+        match self.pair.party(FIRST)?.participant {
+            Participant::Device(device) => {
+                self.pair.world.lose_power(device)?;
+                let call = self.pair.world.start_device(device, Start::default())?;
+                step_ok(&self.pair.world, test, "api.md 3.1", call)?;
+            }
+            _ => self.pair.begin_a_session(test, FIRST)?,
+        }
+        self.lose_answers_of_the_second(test)
+    }
+
+    /// Delivers everything but what the second sends to the first alone.
+    fn lose_answers_of_the_second(&mut self, test: &str) -> Result<(), Failure> {
         let (first, second) = (self.pair.party(FIRST)?, self.pair.party(SECOND)?.participant);
         let is_held = |envelope: &Envelope| envelope.from == second && is_to(envelope, &first);
         if deliver_holding(&mut self.pair.world, is_held)?.is_empty() {
@@ -388,8 +410,8 @@ fn a_pipe_that_ended_before_it_had_keys_counts_too() -> Result<(), Failure> {
     })
 }
 
-/// The first began a session and has heard nothing of the second in it: it made no answer, so no other device can hold
-/// keys made with one. It announces the same session with the next group state. The second answered it, and that answer
+/// The first started and has heard nothing of the second since: it made no answer, so no other device can hold keys
+/// made with one. It announces the same session with the next group state. The second answered it, and that answer
 /// was lost: it begins a new session.
 ///
 /// Requirement: R-106
@@ -401,8 +423,20 @@ fn a_device_that_made_no_answer_announces_its_session_again() -> Result<(), Fail
     in_every_scene(TEST, |test, scene| {
         for late_again in LATE_ONES {
             let occasion = format!("no answer of the first, place {late_again} linked last");
-            scene.begin_without_answers_of_the_second(test, FIRST)?;
+            let mark = scene.pair.world.mark();
+            scene.begin_knowing_no_session(test)?;
             let _ = scene.part(test, &occasion, None)?;
+            let (first, second) = (scene.pair.party(FIRST)?, scene.pair.party(SECOND)?);
+            let answers = answers_between(&scene.pair.world, &first, &second, mark).len();
+            step(
+                &scene.pair.world,
+                test,
+                "format 7.2, 7.5",
+                "a device that has heard no session announcement of another since it started makes it no addressed \
+                 session announcement",
+                &format!("{occasion}: answers of the first {answers}"),
+                answers == 0,
+            )?;
             scene.next(test, &occasion, (Permissions::Given, Some(late_again)), [false, true])?;
             scene.exchange_packets(test, &occasion)?;
         }

@@ -4,7 +4,7 @@
 //! Whether a loss may have left two devices without the keys of their pipe, or one without the line of the other. A
 //! device answers the session announcement of another with one addressed session announcement for each pipe, which the
 //! other discards if the two hold different group states. The device therefore sends its answer again when it takes a
-//! later group state, and when the other announces its session in the group state both hold (format 7.2, 7.5): once
+//! later group state, and each time it takes the announcement of that session again (format 7.2, 7.5): once
 //! both are in one group state, whatever they announce from then on gives both the keys, unless something of it does
 //! not arrive. A host and a group member send nothing again for a group state they take, and discard nothing for its
 //! number: between them everything counts that they announced since both are in their sessions. The interface does not

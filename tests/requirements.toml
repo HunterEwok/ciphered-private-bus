@@ -770,8 +770,8 @@ tests = ["tests/conformance/tests/captured_model.rs::a_pipe_waits_for_the_line_o
 [[receiver_check]]
 id = "R-105"
 section = "7.2"
-phrase = "A device sends an addressed session announcement that it keeps again, byte for byte and with its own line in the group state it holds, the host without a line, at most once for each group state on each of these occasions:"
-tests = ["tests/conformance/tests/answers_sent_again.rs::a_core_and_a_captured_device_come_to_common_keys", "tests/conformance/tests/answers_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_its_sender_takes_a_group_state", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_the_other_takes_a_group_state", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_once_for_each_occasion_in_a_group_state", "tests/conformance/tests/answers_sent_again.rs::no_answer_goes_out_again_in_an_open_pipe"]
+phrase = "A device sends an addressed session announcement that it keeps again, byte for byte and with its own line in the group state it holds, a host or a bootstrapped device without a line, on each of these occasions, as often as it comes:"
+tests = ["tests/conformance/tests/answers_of_hosts_sent_again.rs::a_former_host_sends_its_answers_again_with_its_line", "tests/conformance/tests/answers_of_hosts_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again", "tests/conformance/tests/answers_of_hosts_sent_again.rs::a_new_host_answers_again_a_member_with_an_earlier_line", "tests/conformance/tests/answers_sent_again.rs::a_core_and_a_captured_device_come_to_common_keys", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_its_sender_takes_a_group_state", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_the_other_takes_a_group_state", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_as_often_as_its_occasion_comes", "tests/conformance/tests/answers_sent_again.rs::an_early_announcement_of_another_hand_uses_up_no_answer", "tests/conformance/tests/answers_sent_again.rs::no_answer_goes_out_again_in_an_open_pipe"]
 
 [[receiver_check]]
 id = "R-024"
@@ -1060,8 +1060,8 @@ tests = ["tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epo
 [[receiver_check]]
 id = "R-072"
 section = "7.4"
-phrase = "If the group member then sends the announcement of the same session again with its line in the host's group state, the host sends it the same addressed session announcement again, without a line, as `addressed_session_announcement` says, since the group member may have discarded it before it knew the host."
-tests = ["tests/conformance/tests/answers_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again", "tests/conformance/tests/new_group_states.rs::a_member_that_missed_a_group_state_is_told_in_its_next_session"]
+phrase = "The host checks the announcement of a group member with the line it holds, so it sends the same addressed session announcement again, as `addressed_session_announcement` says, also when the line beside the announcement is of an earlier group state than its own."
+tests = ["tests/conformance/tests/answers_of_hosts_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again", "tests/conformance/tests/answers_of_hosts_sent_again.rs::a_new_host_answers_again_a_member_with_an_earlier_line", "tests/conformance/tests/new_group_states.rs::a_member_that_missed_a_group_state_is_told_in_its_next_session"]
 
 [[receiver_check]]
 id = "R-073"
@@ -1361,7 +1361,7 @@ tests = ["tests/conformance/tests/conflicting_group_states.rs::a_member_reports_
 id = "T-027"
 state = "Host without a group state certificate, Host"
 input = "`host_line`"
-tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/conflicting_group_states.rs::a_host_reports_another_group_state_under_the_number_it_hosts", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/answers_of_hosts_sent_again.rs::a_former_host_sends_its_answers_again_with_its_line", "tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/conflicting_group_states.rs::a_host_reports_another_group_state_under_the_number_it_hosts", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-028"

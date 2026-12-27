@@ -4,9 +4,8 @@
 //! Two group members come to the keys of their pipe also when they hold different group states of one epoch while they
 //! answer each other's session announcements (format 7.2, 7.5). A device discards an answer beside a line in another
 //! group state than its own. The device that made the answer therefore keeps it until it opens a packet of the pipe
-//! and sends it again beside its new line, on two occasions, each once for each group state: when it takes a later
-//! group state itself, and when the other announces its session again in the group state both hold. Between a host and
-//! a group member only the second occasion exists (format 7.4).
+//! and sends it again beside its new line, on two occasions, as often as they come: when it takes a later group state
+//! itself, and when it takes the announcement of the same session of the other again.
 //!
 //! In every run the first device answers the session of the second, and that answer waits in the network. Each of the
 //! two is a core, or a captured device beside a core.
@@ -20,29 +19,27 @@
 
 use cpb_conformance::announcements::release;
 use cpb_conformance::captured::{holds_pipe_with, steps_named, steps_since};
-use cpb_conformance::group::{
-    Group, event_kinds, group_with_members, next_group_state_in_flight, settle_network, state_of, step, step_ok,
-};
+use cpb_conformance::group::{event_kinds, next_group_state_in_flight, step};
 use cpb_conformance::json;
 use cpb_conformance::observe::{
     announcement_of, deliver_holding, devices_named, group_state_of_line, own_announcement, require_suites, required,
-    supported_suites,
+    supported_suites, with_group_state_of_line,
 };
-use cpb_conformance::pairs::{FIRST, Pair, Party, SECOND, Sides, TWO_DEVICES, is_to, other_than};
-use cpb_conformance::runs::{member_at, transfer_goes_through};
+use cpb_conformance::pairs::{FIRST, Pair, Party, SECOND, Sides, TWO_DEVICES, answers_between, is_to, other_than};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, captured, check, fail_if_any};
-use cpb_simulator::{Envelope, Participant, World};
+use cpb_simulator::{Envelope, Participant};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x414E_5357_4552;
-/// The core group members beside a host.
-const ONE_MEMBER: usize = 1;
-/// How often an answer goes out on one occasion in one group state.
+/// How often an answer goes out on one occasion.
 const ONCE: usize = 1;
+const NEVER: usize = 0;
 /// The group states the first device takes while the second stays behind.
 const SEVERAL_GROUP_STATES: usize = 2;
+/// How often the same announcement is given again.
+const SEVERAL_TIMES: usize = 2;
 /// The transfer a captured device opens.
 const FIRST_TRANSFER: i128 = 1;
 const ADDRESSED: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT;
@@ -244,8 +241,8 @@ impl Scene {
             &["R-105"],
             "format 7.2, 7.5",
             "a device sends the addressed session announcement it keeps again, once and byte for byte, beside its line in \
-             the group state it holds, when it has taken a later group state of its epoch and when the other announces \
-             the same session again in that group state",
+             the group state it holds, each time it has taken a later group state of its epoch and each time it takes \
+             the session announcement of the same session of the other again",
         );
         let observed = format!(
             "{occasion}: sent {} times, the same bytes {same}, beside lines in the group states {lines:?}, held {held:?}",
@@ -284,6 +281,15 @@ impl Scene {
         check(&self.pair.world, claim, &observed, told == [ONCE, ONCE] && opened == [true, true])
     }
 
+    /// The answers the first sends when it is given the last message of `kind` of the second once more; they are lost.
+    fn answers_to_the_last(&mut self, kind: cpb_message_kind) -> Result<Vec<Envelope>, Failure> {
+        let message = self.last_of_the_second(kind)?;
+        let mark = self.pair.world.mark();
+        self.give(FIRST, &[message])?;
+        let _lost = self.deliver_but(&[Held::Answers])?;
+        Ok(answers_between(&self.pair.world, &self.pair.party(FIRST)?, &self.pair.party(SECOND)?, mark))
+    }
+
     /// The last message of `kind`, inside the line around it, that the second sent in the group state it holds.
     fn last_of_the_second(&mut self, kind: cpb_message_kind) -> Result<Envelope, Failure> {
         let held = self.pair.group_state(SECOND)?;
@@ -296,14 +302,6 @@ impl Scene {
         let last = self.pair.world.seen.iter().rev().find(is_wanted).cloned();
         last.ok_or_else(|| Failure::from(format!("the second device sent no {kind:?} in its group state {held:?}")))
     }
-}
-
-/// The addressed session announcements of its own that `sender` sent `receiver` since `mark`.
-fn answers_between(world: &World, sender: &Party, receiver: &Party, mark: usize) -> Vec<Envelope> {
-    let is_wanted = |envelope: &&Envelope| {
-        is_to(envelope, receiver) && own_announcement(&envelope.bytes, &sender.reference) == Some(ADDRESSED)
-    };
-    world.sent_since(sender.participant, mark).into_iter().filter(is_wanted).cloned().collect()
 }
 
 /// The two take the next group state in `order`, and come to the keys of their pipe.
@@ -392,49 +390,102 @@ fn a_core_and_a_captured_device_come_to_common_keys() -> Result<(), Failure> {
 }
 
 /// The first takes several group states while the second stays behind: its answer goes out once in each. When the second
-/// has taken the last of them, it goes out once more, and neither a repeated session announcement nor an answer of the
-/// second brings it again: answers do not answer each other (format 7.2).
+/// has taken the last of them, the answer goes out for every session announcement of the second that comes, also for
+/// the same one, and for no answer of the second: answers do not answer each other. Once the first has opened a packet
+/// of the pipe, a session announcement brings none either (format 7.2).
 ///
 /// Requirement: R-105
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn an_answer_goes_out_once_for_each_occasion_in_a_group_state() -> Result<(), Failure> {
+fn an_answer_goes_out_as_often_as_its_occasion_comes() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_once_for_each_occasion_in_a_group_state";
+        "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_as_often_as_its_occasion_comes";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
-        let mut scene = Scene::new(TEST, suite, Sides::BothCores)?;
-        let mut waiting = Vec::new();
-        for _ in 0..SEVERAL_GROUP_STATES {
-            let held = [Held::Answers, Held::PacketsOfTheHost(SECOND), Held::OfTheSecond];
-            let held = scene.next_group_state(TEST, &held)?;
-            let answers = scene.answers_among(&held);
-            scene.is_the_answer_again(TEST, &format!("{suite:?}, a group state taken"), &answers)?;
-            waiting.extend(scene.all_but_answers(held));
+        for sides in [Sides::BothCores, Sides::FirstCaptured, Sides::SecondCaptured] {
+            answers_as_often_as_asked(TEST, suite, sides)?;
         }
-        scene.give(SECOND, &waiting)?;
-        let held = scene.deliver_but(&[Held::Answers])?;
-        let again = scene.answers_among(&held);
-        scene.is_the_answer_again(TEST, &format!("{suite:?}, the session announced again"), &again)?;
-        let mark = scene.pair.world.mark();
-        for kind in [PLAIN, ADDRESSED, PLAIN] {
-            let message = scene.last_of_the_second(kind)?;
-            scene.give(FIRST, &[message])?;
-            let _ = scene.deliver_but(&[Held::Answers])?;
+    }
+    Ok(())
+}
+
+fn answers_as_often_as_asked(test: &str, suite: cpb_cipher_suite, sides: Sides) -> Result<(), Failure> {
+    let mut scene = Scene::new(test, suite, sides)?;
+    let mut waiting = Vec::new();
+    for _ in 0..SEVERAL_GROUP_STATES {
+        let held = [Held::Answers, Held::PacketsOfTheHost(SECOND), Held::OfTheSecond];
+        let held = scene.next_group_state(test, &held)?;
+        let answers = scene.answers_among(&held);
+        scene.is_the_answer_again(test, &format!("{suite:?}, {sides:?}, a group state taken"), &answers)?;
+        waiting.extend(scene.all_but_answers(held));
+    }
+    scene.give(SECOND, &waiting)?;
+    let held = scene.deliver_but(&[Held::Answers])?;
+    let again = scene.answers_among(&held);
+    scene.is_the_answer_again(test, &format!("{suite:?}, {sides:?}, the session announced again"), &again)?;
+    for _ in 0..SEVERAL_TIMES {
+        let sent = scene.answers_to_the_last(PLAIN)?;
+        let occasion = format!("{suite:?}, {sides:?}, the same session announcement given again");
+        scene.is_the_answer_again(test, &occasion, &sent)?;
+    }
+    let to_an_answer = scene.answers_to_the_last(ADDRESSED)?.len();
+    let answer = again.first().cloned().ok_or("no answer was sent again")?;
+    scene.come_together(test, &answer, &[])?;
+    let in_an_open_pipe = scene.answers_to_the_last(PLAIN)?.len();
+    let claim = required(
+        test,
+        &["R-105"],
+        "format 7.2",
+        "an addressed session announcement of the other brings no answer again, nor does a session announcement once the \
+         device has opened a packet of the pipe",
+    );
+    let observed = format!(
+        "{suite:?}, {sides:?}: answers to an answer given again {to_an_answer}, to a session announcement given again \
+         in an open pipe {in_an_open_pipe}"
+    );
+    check(&scene.pair.world, claim, &observed, to_an_answer == NEVER && in_an_open_pipe == NEVER)
+}
+
+/// Someone shows the first the session of the second beside a line in a group state that the second does not hold yet:
+/// no signature covers the group state of the line. The second discards the answer to it. When it has taken that group
+/// state and announces its session itself, the answer comes again: the early announcement used none up (format 7.2, 7.5).
+///
+/// Requirement: R-105
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_early_announcement_of_another_hand_uses_up_no_answer() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/answers_sent_again.rs::an_early_announcement_of_another_hand_uses_up_no_answer";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        for sides in [Sides::BothCores, Sides::FirstCaptured, Sides::SecondCaptured] {
+            let mut scene = Scene::new(TEST, suite, sides)?;
+            let withheld = [Held::Answers, Held::PacketsOfTheHost(SECOND)];
+            let mut waiting = scene.next_group_state(TEST, &withheld)?;
+            let group_state = scene.pair.group_state(FIRST)?;
+            let mut early = scene.last_of_the_second(PLAIN)?;
+            early.bytes = with_group_state_of_line(&early.bytes, group_state)
+                .ok_or("the session announcement of the second has no line")?;
+            for _ in 0..SEVERAL_TIMES {
+                scene.give(FIRST, std::slice::from_ref(&early))?;
+                // An answer beside a line in a later group state makes the second ask the host for that group state.
+                let held = scene.deliver_but(&withheld)?;
+                let answers = scene.answers_among(&held);
+                waiting.extend(scene.all_but_answers(held));
+                scene.is_the_answer_again(TEST, &format!("{suite:?}, {sides:?}, announced early"), &answers)?;
+                for answer in &answers {
+                    scene.second_discards(TEST, answer)?;
+                }
+            }
+            scene.give(SECOND, &scene.all_but_answers(waiting))?;
+            let held = scene.deliver_but(&[Held::Answers])?;
+            let again = scene.answers_among(&held);
+            scene.is_the_answer_again(TEST, &format!("{suite:?}, {sides:?}, announced by the second"), &again)?;
+            let answer = again.first().cloned().ok_or("no answer was sent again")?;
+            scene.come_together(TEST, &answer, &held)?;
         }
-        let more = scene.answers_sent(FIRST, mark)?;
-        let claim = required(
-            TEST,
-            &["R-105"],
-            "format 7.2",
-            "a device sends an answer again at most once for each occasion in one group state: a session announcement of              the other that comes once more there brings nothing, nor does an addressed one",
-        );
-        let observed =
-            format!("{suite:?}: given both announcements of the other again, the device answered {more} times");
-        check(&scene.pair.world, claim, &observed, more == 0)?;
-        let answer = again.first().cloned().ok_or("no answer was sent again")?;
-        scene.come_together(TEST, &answer, &[])?;
     }
     Ok(())
 }
@@ -461,158 +512,10 @@ fn no_answer_goes_out_again_in_an_open_pipe() -> Result<(), Failure> {
             TEST,
             &["R-105"],
             "format 7.2",
-            "a device that has opened a packet of a pipe keeps no addressed session announcement of it and sends none              again in the next group state",
+            "a device that has opened a packet of a pipe keeps no addressed session announcement of it and sends none again in the next group state",
         );
         let observed = format!("{suite:?}: sent {sent:?}, in the group states {states:?}");
         check(&scene.pair.world, claim, &observed, sent == [0, 0] && states[FIRST] == states[SECOND])?;
     }
     Ok(())
-}
-
-/// A host and a group member that missed a group state, in a new session of the group member: the messages between the
-/// two wait in the network until the test gives them.
-struct Late {
-    world: World,
-    group: Group,
-    host: Party,
-    member: Party,
-    /// What waited so far, in the order it was sent.
-    kept: Vec<Envelope>,
-}
-
-impl Late {
-    /// Delivers everything but what goes between the two, which it gives: what the host sent, then what the member sent.
-    fn between(&mut self) -> Result<[Vec<Envelope>; 2], Failure> {
-        let (host, member) = (self.host.participant, self.member.participant);
-        let held = deliver_holding(&mut self.world, |envelope| envelope.from == host || envelope.from == member)?;
-        self.kept.extend(held.iter().cloned());
-        Ok([host, member].map(|sender| held.iter().filter(|envelope| envelope.from == sender).cloned().collect()))
-    }
-
-    /// Gives `receiver` those of `messages` whose kind, inside the line around an announcement, is one of `kinds`.
-    fn give(
-        &mut self,
-        receiver: Participant,
-        messages: &[Envelope],
-        kinds: &[cpb_message_kind],
-    ) -> Result<(), Failure> {
-        for envelope in messages {
-            let kind = announcement_of(&envelope.bytes).map_or_else(|| message_kind(&envelope.bytes), message_kind);
-            if kind.is_some_and(|kind| kinds.contains(&kind)) {
-                let _ = self.world.deliver_to(envelope, receiver)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// The addressed session announcements since `mark`: those of the host to the member, and of the member to the host.
-    fn answers_since(&self, mark: usize) -> [Vec<Envelope>; 2] {
-        [
-            answers_between(&self.world, &self.host, &self.member, mark),
-            answers_between(&self.world, &self.member, &self.host, mark),
-        ]
-    }
-}
-
-/// A group member begins a session with its line of an earlier group state. It takes the answer of the host and
-/// answers itself, then takes the later group state from the `HostLine`: it sends the host no answer again. When the
-/// host hears its session announcement with the new line, it sends its own answer again, once, alone and byte for byte;
-/// when the host takes the next group state it sends none; and once it has opened a packet of the group member, a
-/// session announcement in that group state brings none either (format 7.2, 7.4).
-///
-/// Requirement: R-072
-/// Requirement: R-105
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_host_and_a_member_answer_again_only_a_session_announced_again() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/answers_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again";
-    let suites = supported_suites();
-    require_suites(TEST, &suites)?;
-    for suite in suites {
-        answers_of_a_host_and_a_late_member(TEST, suite)?;
-    }
-    Ok(())
-}
-
-fn answers_of_a_host_and_a_late_member(test: &str, suite: cpb_cipher_suite) -> Result<(), Failure> {
-    let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, test, suite, ONE_MEMBER)?;
-    let member = member_at(&group, FIRST)?;
-    let mut late =
-        Late { world, host: Party::core(&group.host), member: Party::core(&member), group, kept: Vec::new() };
-    let (host, late_member) = (late.host.participant, late.member.participant);
-    next_group_state_in_flight(&mut late.world, test, &late.group)?;
-    let _missed = late.between()?;
-    late.kept.clear();
-
-    let mark = late.world.mark();
-    let call = late.world.start_session(member.device)?;
-    step_ok(&late.world, test, "api.md 3.1, 4.3", call)?;
-    let [_, announced] = late.between()?;
-    late.give(host, &announced, &[PLAIN])?;
-    let [of_the_host, _] = late.between()?;
-    late.give(late_member, &of_the_host, &[ADDRESSED])?;
-    let [_, of_the_member] = late.between()?;
-    late.give(host, &of_the_member, &[ADDRESSED])?;
-    let [first_of_the_host, first_of_the_member] = late.answers_since(mark);
-    let counts = [first_of_the_host.len(), first_of_the_member.len()];
-    step(
-        &late.world,
-        test,
-        "format 7.2, 7.4",
-        "the host and a group member of its epoch, whose line is of an earlier group state, answer each other's session \
-         once",
-        &format!("{suite:?}: answers of the host and of the member {counts:?}"),
-        counts == [ONCE, ONCE],
-    )?;
-
-    let mark = late.world.mark();
-    late.give(late_member, &of_the_host, &[cpb_message_kind::CPB_MESSAGE_HOST_LINE])?;
-    let [_, with_the_new_line] = late.between()?;
-    for _ in 0..TWO_DEVICES {
-        late.give(host, &with_the_new_line, &[PLAIN])?;
-    }
-    let [again, of_the_member_again] = late.answers_since(mark);
-    let same = again.iter().map(|envelope| &envelope.bytes).eq(first_of_the_host.iter().map(|first| &first.bytes));
-    let claim = required(
-        test,
-        &["R-072", "R-105"],
-        "format 7.2, 7.4",
-        "a group member that takes a later group state sends the host no answer again; the host, given the announcement \
-         of the same session with the line in its group state, twice, sends its answer again once, alone and byte for \
-         byte",
-    );
-    let observed = format!(
-        "{suite:?}: answers of the host again {}, the same bytes {same}; of the member {}",
-        again.len(),
-        of_the_member_again.len()
-    );
-    check(&late.world, claim, &observed, again.len() == ONCE && same && of_the_member_again.is_empty())?;
-
-    let mark = late.world.mark();
-    next_group_state_in_flight(&mut late.world, test, &late.group)?;
-    let _kept = late.between()?;
-    let on_a_group_state = late.answers_since(mark).map(|answers| answers.len());
-    let kept = std::mem::take(&mut late.kept);
-    release(&mut late.world, test, &kept)?;
-    transfer_goes_through(&mut late.world, test, "format 9.5", &member, &late.group.host)?;
-    let mark = late.world.mark();
-    next_group_state_in_flight(&mut late.world, test, &late.group)?;
-    settle_network(&mut late.world, test)?;
-    let in_an_open_pipe = late.answers_since(mark).map(|answers| answers.len());
-    let of_the_host = state_of(&mut late.world, late.group.host.device)?;
-    let of_the_member = state_of(&mut late.world, member.device)?;
-    let is_together = of_the_member.ready && of_the_host.group_state_number == of_the_member.group_state_number;
-    let claim = required(
-        test,
-        &["R-072", "R-105"],
-        "format 7.2, 7.4",
-        "a host that takes a later group state sends no group member an answer again, and once it has opened a packet of \
-         the pipe, no session announcement in its group state brings one",
-    );
-    let observed = format!(
-        "{suite:?}: answers of the host and the member when the host took a group state {on_a_group_state:?}, in an open \
-         pipe {in_an_open_pipe:?}; the member is ready in the group state of the host {is_together}"
-    );
-    check(&late.world, claim, &observed, on_a_group_state == [0, 0] && in_an_open_pipe == [0, 0] && is_together)
 }

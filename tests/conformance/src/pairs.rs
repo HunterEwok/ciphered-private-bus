@@ -6,12 +6,13 @@
 
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind};
 
 use crate::Failure;
 use crate::captured::{Captured, CapturedDevice, Content, holds_pipe_with, join, sealed, steps_named};
 use crate::group::{Group, Member, begin_member_sessions, group_with_members, settle_network, state_of, step_ok};
 use crate::json::{self, Value};
+use crate::observe::own_announcement;
 use crate::runs::{RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL, member_at};
 
 /// How many devices a pair has.
@@ -68,6 +69,16 @@ impl Party {
 #[must_use]
 pub fn is_to(envelope: &Envelope, party: &Party) -> bool {
     matches!(&envelope.destination, Destination::Device { key_reference, .. } if *key_reference == party.reference)
+}
+
+/// The addressed session announcements of its own that `sender` sent `receiver` since `mark`, alone or beside a line.
+#[must_use]
+pub fn answers_between(world: &World, sender: &Party, receiver: &Party, mark: usize) -> Vec<Envelope> {
+    const ADDRESSED: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT;
+    let is_wanted = |envelope: &&Envelope| {
+        is_to(envelope, receiver) && own_announcement(&envelope.bytes, &sender.reference) == Some(ADDRESSED)
+    };
+    world.sent_since(sender.participant, mark).into_iter().filter(is_wanted).cloned().collect()
 }
 
 /// The place of the other of the two.

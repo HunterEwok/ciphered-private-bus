@@ -9,7 +9,10 @@ another, and the condition `false` is asked for at the end: the tool refuses it 
 whole run is possible, and its counterexample is such a run. The assertions inside the steps are
 left out: the proof is about them. Every step of the model is in at least one run.
 
-Prints one PASS or FAIL line for each run, PASS meaning that the run is possible, and at the end
+A loss is a run in the model without one of the rules that bring two devices to common keys: it ends
+in a state that linked_devices_have_common_keys forbids, so the property is lost without the rule.
+
+Prints one PASS or FAIL line for each run and each loss, PASS meaning that the run is possible, and at the end
 ALL PASS or SOME FAILED. For a run that is not possible it says which step stops it and which
 guards of that step do.
 
@@ -42,6 +45,7 @@ from bus_ivy_model import (
     run_ivy,
     run_together,
     time_part,
+    without_rule,
 )
 
 RUN_END = "run_ends"
@@ -61,6 +65,17 @@ class Run:
     address: str
     steps: str
     then: str
+
+
+@dataclass(frozen=True)
+class Loss:
+    """A run that ends without common keys once one rule is taken away from a part of the model."""
+
+    run: Run
+    left_out: str
+    part: str  # the first words of the declaration that has the rule
+    rule: str
+    without: str
 
 
 def owner_key_of(group: str) -> str:
@@ -114,13 +129,16 @@ def become_host(device: str, state: str, session: str) -> str:
     )
 
 
-def take_next_state_on_all(state: str, next_state: str) -> str:
-    """The host, the lamp and the switch take the next group state of the first epoch."""
+def take_next_state_on_all(state: str, next_state: str, new: str = "") -> str:
+    """The host, the lamp and the switch take the next group state of the first epoch.
+
+    `new` begins the names of the sessions that the lamp and the switch begin with it, if they do.
+    """
     return (
         approve_state("hub", "first_group", next_state, "hub_session", after=state)
         + f"""
-        take_state_as_member(lamp, first_group, {next_state}, first_owner_key, lamp_session)
-        take_state_as_member(switch, first_group, {next_state}, first_owner_key, switch_session)
+        take_state_as_member(lamp, first_group, {next_state}, first_owner_key, {new}lamp_session)
+        take_state_as_member(switch, first_group, {next_state}, first_owner_key, {new}switch_session)
     """
     )
 
@@ -152,6 +170,29 @@ def link(one_session: str, other_session: str, state: str, group: str = "first_g
     """
 
 
+# All that the lamp and the switch sent each other in their first sessions has come to its end.
+ALL_IS_DELIVERED = (
+    "announcement_is_out(lamp_session) & announcement_is_out(switch_session)"
+    " & ~announcement_on_the_way(lamp_session, switch) & ~announcement_on_the_way(switch_session, lamp)"
+    " & ~answer_on_the_way(lamp_session, switch_session, first_group)"
+    " & ~answer_on_the_way(switch_session, lamp_session, first_group)"
+)
+
+
+def keys_are_due_in(state: str) -> str:
+    """What linked_devices_have_common_keys asks before it promises common keys to these two."""
+    return (
+        f"meet(lamp, {state}, switch, {state}) & keys_are_good(lamp, {state}, switch, {state})"
+        f" & held_group(lamp, first_group) & {ALL_IS_DELIVERED}"
+        " & current_session(lamp, lamp_session) & current_session(switch, switch_session)"
+    )
+
+
+COMMON_KEYS = (
+    "seals_with(lamp, lamp_to_switch_key) & opens_with(switch, lamp_to_switch_key)"
+    " & seals_with(switch, switch_to_lamp_key) & opens_with(lamp, switch_to_lamp_key)"
+)
+
 CREATE_GROUP = "create_group(hub)" + approve_state("hub", "first_group", "first_state", "hub_session")
 
 BOOTSTRAP_LAMP = CREATE_GROUP + "bootstrap_device(hub, lamp, first_state, first_owner_key, lamp_session)"
@@ -168,12 +209,128 @@ ADMIT_LAMP_AND_SWITCH = (
     + take_next_state_on_all("first_state", "second_state")
 )
 
-# The switch and the lamp have a pipe, and the third group state no longer links them.
+# The switch and the lamp have a pipe, and the third group state no longer links them: each sees it in
+# the line of the other.
 TAKE_LINK_AWAY = (
     ADMIT_LAMP_AND_SWITCH
     + link("switch_session", "lamp_session", "second_state")
     + take_next_state_on_all("second_state", "third_state")
+    + """
+        take_line_without_permission(lamp, third_state, switch_session)
+        take_line_without_permission(switch, third_state, lamp_session)
+    """
 )
+
+# The switch answers the lamp in the second group state, and the hub has taken the third one.
+SWITCH_ANSWERS_LAMP = (
+    ADMIT_LAMP_AND_SWITCH
+    + """
+        announce_session(lamp, lamp_session)
+        take_session(switch, second_state, lamp_session, first_group)
+        address_session(switch, switch_session, lamp_session, first_group,
+                        switch_encapsulation_for_lamp)
+        finish_announcement(switch, switch_session, second_state, lamp_session, first_group)
+    """
+    + approve_state("hub", "first_group", "third_state", "hub_session", after="second_state")
+)
+
+# The lamp takes the third group state first and discards the answer beside a line of the second one.
+# The switch discards the new line of the lamp, takes the third group state too and has its own
+# announcement answered.
+LAMP_GOES_FIRST = (
+    SWITCH_ANSWERS_LAMP
+    + """
+        take_state_as_member(lamp, first_group, third_state, first_owner_key, lamp_session)
+        discard_answer(lamp, lamp_session, third_state, switch_session)
+        announce_session(lamp, lamp_session)
+        discard_announcement(switch, second_state, lamp_session)
+        take_state_as_member(switch, first_group, third_state, first_owner_key, switch_session)
+        announce_session(switch, switch_session)
+        take_session(lamp, third_state, switch_session, first_group)
+        address_session(lamp, lamp_session, switch_session, first_group,
+                        lamp_encapsulation_for_switch)
+        finish_announcement(lamp, lamp_session, third_state, switch_session, first_group)
+        hold_pipe(switch, switch_session, lamp_session, first_group, switch_encapsulation_for_lamp,
+                  lamp_encapsulation_for_switch, switch_to_lamp_key, lamp_to_switch_key)
+        finish_answer(switch, switch_session, third_state, lamp_session, first_group)
+    """
+)
+
+# The switch takes the third group state first. The lamp discards what comes beside the new line,
+# takes the third group state too and announces its session again.
+SWITCH_GOES_FIRST = (
+    SWITCH_ANSWERS_LAMP
+    + """
+        take_state_as_member(switch, first_group, third_state, first_owner_key, switch_session)
+        announce_session(switch, switch_session)
+        discard_announcement(lamp, second_state, switch_session)
+        discard_answer(lamp, lamp_session, second_state, switch_session)
+        take_state_as_member(lamp, first_group, third_state, first_owner_key, lamp_session)
+        announce_session(lamp, lamp_session)
+        finish_announcement(switch, switch_session, third_state, lamp_session, first_group)
+    """
+)
+
+# The third group state takes the link away and the fourth one gives it back. The lamp sees that in
+# the line of the switch and ends the pipe; the switch, which gets the line of the lamp too early,
+# keeps it.
+ONE_END_LOSES_THE_PIPE = (
+    approve_state("hub", "first_group", "third_state", "hub_session", after="second_state")
+    + """
+        take_state_as_member(lamp, first_group, third_state, first_owner_key, lamp_session)
+        announce_session(lamp, lamp_session)
+        discard_announcement(switch, second_state, lamp_session)
+        take_state_as_member(switch, first_group, third_state, first_owner_key, switch_session)
+        announce_session(switch, switch_session)
+        take_line_without_permission(lamp, third_state, switch_session)
+        discard_announcement(lamp, third_state, switch_session)
+    """
+    + approve_state("hub", "first_group", "fourth_state", "hub_session", after="third_state")
+    + """
+        take_state_as_member(lamp, first_group, fourth_state, first_owner_key, next_lamp_session)
+        take_state_as_member(switch, first_group, fourth_state, first_owner_key, switch_session)
+    """
+)
+
+# The switch has opened a packet of the pipe before, so it keeps no answer.
+LINK_COMES_BACK = (
+    ADMIT_LAMP_AND_SWITCH
+    + link("switch_session", "lamp_session", "second_state")
+    + """
+        send_line(lamp, switch_session, first_group, lamp_to_switch_key, first_sequence_number)
+        open_first_packet(switch, lamp_to_switch_key, first_sequence_number)
+    """
+    + ONE_END_LOSES_THE_PIPE
+)
+
+# The lamp has answered the switch and does not hold the keys of the pipe yet.
+LINK_COMES_BACK_BEFORE_THE_KEYS = (
+    ADMIT_LAMP_AND_SWITCH
+    + """
+        announce_session(switch, switch_session)
+        take_session(lamp, second_state, switch_session, first_group)
+        address_session(lamp, lamp_session, switch_session, first_group,
+                        lamp_encapsulation_for_switch)
+        take_session(switch, second_state, lamp_session, first_group)
+        address_session(switch, switch_session, lamp_session, first_group,
+                        switch_encapsulation_for_lamp)
+        hold_pipe(switch, switch_session, lamp_session, first_group, switch_encapsulation_for_lamp,
+                  lamp_encapsulation_for_switch, switch_to_lamp_key, lamp_to_switch_key)
+    """
+    + ONE_END_LOSES_THE_PIPE
+)
+
+# Each announces its session beside its line in the fourth group state, and the lamp, which has gone
+# on with its session, answers the switch with a new encapsulation.
+LAMP_ANSWERS_AGAIN = """
+    announce_session(lamp, lamp_session)
+    finish_announcement(switch, switch_session, fourth_state, lamp_session, first_group)
+    announce_session(switch, switch_session)
+    take_session(lamp, fourth_state, switch_session, first_group)
+    address_session(lamp, lamp_session, switch_session, first_group, new_lamp_encapsulation_for_switch)
+    finish_announcement(lamp, lamp_session, fourth_state, switch_session, first_group)
+    finish_answer(switch, switch_session, fourth_state, lamp_session, first_group)
+"""
 
 # A group member takes the copy with the group state it holds.
 LAMP_TAKES_COPY = """
@@ -657,13 +814,113 @@ RUNS = (
     ),
     Run(
         name="link_is_given_back",
-        address="axiom 5: the same session is taken again once the link is back, under new keys",
+        address="goal 3: once the link is back, both have begun new sessions and have a pipe again",
         steps=TAKE_LINK_AWAY
-        + take_next_state_on_all("third_state", "fourth_state")
-        + link("switch_session", "lamp_session", "fourth_state", again="new_"),
+        + take_next_state_on_all("third_state", "fourth_state", new="next_")
+        + link("next_switch_session", "next_lamp_session", "fourth_state", again="new_"),
         then="~may_send(third_state, lamp, switch) & ~may_send(third_state, switch, lamp)"
-        " & pipe(lamp, switch_session, first_group) & opens_with(lamp, new_switch_to_lamp_key)"
+        " & pipe(lamp, next_switch_session, first_group) & opens_with(lamp, new_switch_to_lamp_key)"
         " & ~opens_with(lamp, switch_to_lamp_key)",
+    ),
+    Run(
+        name="pipe_goes_on_in_the_next_state",
+        address="goal 3: a pipe outlives a group state that still links the two, once each has the line",
+        steps=ADMIT_LAMP_AND_SWITCH
+        + link("switch_session", "lamp_session", "second_state")
+        + take_next_state_on_all("second_state", "third_state")
+        + """
+            take_line(lamp, third_state, switch_session)
+            send_line(lamp, switch_session, first_group, lamp_to_switch_key, first_sequence_number)
+            open_first_packet(switch, lamp_to_switch_key, first_sequence_number)
+        """,
+        then="held_state(switch, third_state) & exchanges_packets(lamp, switch_session, first_group)"
+        " & ~keeps_answer(switch, lamp_session, first_group)"
+        " & keeps_answer(lamp, switch_session, first_group)",
+    ),
+    Run(
+        name="discarded_answer_comes_again_with_the_next_state",
+        address="goal 3: an answer that came beside an earlier line is sent again by the device that"
+        " takes the group state later",
+        steps=LAMP_GOES_FIRST
+        + """
+            hold_pipe(lamp, lamp_session, switch_session, first_group, lamp_encapsulation_for_switch,
+                      switch_encapsulation_for_lamp, lamp_to_switch_key, switch_to_lamp_key)
+            finish_answer(lamp, lamp_session, third_state, switch_session, first_group)
+        """,
+        then=keys_are_due_in("third_state") + " & " + COMMON_KEYS,
+    ),
+    Run(
+        name="discarded_answer_comes_again_for_an_announcement",
+        address="goal 3: an answer that came beside a later line is sent again when the other device"
+        " announces its session in that group state",
+        steps=SWITCH_GOES_FIRST
+        + """
+            take_session(lamp, third_state, switch_session, first_group)
+            address_session(lamp, lamp_session, switch_session, first_group,
+                            lamp_encapsulation_for_switch)
+            hold_pipe(lamp, lamp_session, switch_session, first_group, lamp_encapsulation_for_switch,
+                      switch_encapsulation_for_lamp, lamp_to_switch_key, switch_to_lamp_key)
+            finish_answer(lamp, lamp_session, third_state, switch_session, first_group)
+            hold_pipe(switch, switch_session, lamp_session, first_group,
+                      switch_encapsulation_for_lamp, lamp_encapsulation_for_switch,
+                      switch_to_lamp_key, lamp_to_switch_key)
+            finish_answer(switch, switch_session, third_state, lamp_session, first_group)
+        """,
+        then=keys_are_due_in("third_state") + " & " + COMMON_KEYS,
+    ),
+    Run(
+        name="pipe_that_one_end_lost_comes_back",
+        address="goal 3: a link is taken away and given back, only one end has seen it, and the new"
+        " session of that end gives both new keys",
+        steps=LINK_COMES_BACK
+        + link("switch_session", "next_lamp_session", "fourth_state", again="new_")
+        + """
+            finish_announcement(switch, switch_session, fourth_state, next_lamp_session, first_group)
+            finish_answer(switch, switch_session, fourth_state, next_lamp_session, first_group)
+            finish_answer(lamp, next_lamp_session, fourth_state, switch_session, first_group)
+        """,
+        then="pipe(switch, next_lamp_session, first_group) & pipe(lamp, switch_session, first_group)"
+        " & seals_with(lamp, new_lamp_to_switch_key) & opens_with(switch, new_lamp_to_switch_key)"
+        " & seals_with(switch, new_switch_to_lamp_key) & opens_with(lamp, new_switch_to_lamp_key)"
+        " & ~answer_on_the_way(switch_session, next_lamp_session, first_group)"
+        " & ~answer_on_the_way(next_lamp_session, switch_session, first_group)",
+    ),
+    Run(
+        name="new_host_answers_again_in_a_later_state",
+        address="goal 3: a new host that has gone on to its second group state answers a group member"
+        " again that has just taken the first one",
+        steps=ADMIT_LAMP_AND_SWITCH
+        + """
+            take_copy_as_member(switch, first_group, first_group, second_state, first_owner_key,
+                                first_group, first_group, switch_session)
+        """
+        + become_host("switch", "third_state", "next_switch_session")
+        + """
+            take_owner_key_update(lamp, first_group, second_group, next_lamp_session)
+            announce_session(lamp, next_lamp_session)
+            take_session(switch, third_state, next_lamp_session, second_group)
+            address_session(switch, next_switch_session, next_lamp_session, second_group,
+                            switch_encapsulation_for_lamp)
+            finish_announcement(switch, next_switch_session, third_state, next_lamp_session,
+                                second_group)
+        """
+        + approve_state("switch", "second_group", "fourth_state", "next_switch_session", after="third_state")
+        + """
+            discard_answer(lamp, next_lamp_session, second_state, next_switch_session)
+            take_state_as_member(lamp, second_group, third_state, second_owner_key, next_lamp_session)
+            announce_session(lamp, next_lamp_session)
+            finish_announcement(switch, next_switch_session, fourth_state, next_lamp_session,
+                                second_group)
+            take_session(lamp, third_state, next_switch_session, second_group)
+            address_session(lamp, next_lamp_session, next_switch_session, second_group,
+                            lamp_encapsulation_for_switch)
+            hold_pipe(lamp, next_lamp_session, next_switch_session, second_group,
+                      lamp_encapsulation_for_switch, switch_encapsulation_for_lamp,
+                      lamp_to_switch_key, switch_to_lamp_key)
+            finish_answer(lamp, next_lamp_session, third_state, next_switch_session, second_group)
+        """,
+        then="role(switch) = host & held_state(switch, fourth_state) & held_state(lamp, third_state)"
+        " & pipe(lamp, next_switch_session, second_group)",
     ),
     Run(
         name="restarted_receiver_takes_an_earlier_session",
@@ -825,6 +1082,72 @@ RUNS = (
     ),
 )
 
+KEYS_ARE_DUE = "goal 3: two devices that are to exchange packets have common keys once all is delivered"
+
+LOSSES = (
+    Loss(
+        run=Run(
+            name="answer_is_lost_to_the_next_state",
+            address=KEYS_ARE_DUE,
+            steps=LAMP_GOES_FIRST,
+            then=keys_are_due_in("third_state")
+            + " & pipe(switch, lamp_session, first_group) & ~pipe(lamp, switch_session, first_group)",
+        ),
+        left_out="the answers sent again with a later group state",
+        part="action go_on_in_the_new_state(",
+        rule="""
+        | current_session(d, M) & keeps_answer(d, N, G) & session_device(N) ~= state_host(s)""",
+        without="",
+    ),
+    Loss(
+        run=Run(
+            name="answer_is_lost_before_the_announcement",
+            address=KEYS_ARE_DUE,
+            steps=SWITCH_GOES_FIRST,
+            then=keys_are_due_in("third_state")
+            + " & ~pipe(switch, lamp_session, first_group) & ~pipe(lamp, switch_session, first_group)",
+        ),
+        left_out="the answer sent again for an announcement of the same session",
+        part="action finish_announcement(",
+        rule=" | keeps_answer(d, n, g)",
+        without="",
+    ),
+    Loss(
+        run=Run(
+            name="one_end_alone_keeps_the_pipe",
+            address=KEYS_ARE_DUE,
+            steps=LINK_COMES_BACK + LAMP_ANSWERS_AGAIN,
+            then=keys_are_due_in("fourth_state")
+            + " & pipe(switch, lamp_session, first_group) & ~pipe(lamp, switch_session, first_group)",
+        ),
+        left_out="the new session after a link was taken away",
+        part="action take_state_as_member(",
+        rule="if exists X. unlinked_from(d, X) {",
+        without="if false {",
+    ),
+    Loss(
+        run=Run(
+            name="two_ends_have_different_keys",
+            address=KEYS_ARE_DUE,
+            steps=LINK_COMES_BACK_BEFORE_THE_KEYS
+            + LAMP_ANSWERS_AGAIN
+            + """
+                hold_pipe(lamp, lamp_session, switch_session, first_group,
+                          new_lamp_encapsulation_for_switch, switch_encapsulation_for_lamp,
+                          new_lamp_to_switch_key, new_switch_to_lamp_key)
+                finish_answer(lamp, lamp_session, fourth_state, switch_session, first_group)
+            """,
+            then=keys_are_due_in("fourth_state")
+            + " & seals_with(lamp, new_lamp_to_switch_key) & ~opens_with(switch, new_lamp_to_switch_key)"
+            " & pipe(switch, lamp_session, first_group)",
+        ),
+        left_out="the new session if the pipe had no keys yet",
+        part="action take_line_without_permission(",
+        rule="answered(d, X) & X = session_device(n)",
+        without="(exists G. pipe(d, n, G)) & X = session_device(n)",
+    ),
+)
+
 
 def calls_of(steps: str) -> list[tuple[str, list[str]]]:
     """Gives the steps of a run in their order, each with its arguments."""
@@ -902,7 +1225,8 @@ def check_table_of_runs(model: str) -> None:
     in_runs = {step for run in RUNS for step, _ in calls_of(run.steps)}
     if missed := set(EXPORTED_STEP.findall(model)) ^ in_runs:
         raise ModelError(f"not in the model or in no run: {', '.join(sorted(missed))}")
-    if without := [run.name for run in RUNS if not RUN_ADDRESS.match(run.address)]:
+    runs = [*RUNS, *(loss.run for loss in LOSSES)]
+    if without := [run.name for run in runs if not RUN_ADDRESS.match(run.address)]:
         raise ModelError(f"no place in the goals: {', '.join(without)}")
 
 
@@ -928,6 +1252,23 @@ def check_runs(model: str, jobs: int, folder: Path, report: Report) -> None:
             say_what_stops(model, run, folder)
 
 
+def check_losses(model: str, jobs: int, folder: Path, report: Report) -> None:
+    """Without a rule the property does not hold: the run reaches a state that breaks it."""
+
+    def result_of(loss: Loss) -> bool:
+        broken = without_rule(model, loss.part, loss.rule, loss.without)
+        return is_possible(variant_of(broken, loss.run), loss.run.name, folder)
+
+    for loss, possible in run_together(jobs, result_of, LOSSES):
+        report.add(
+            f"loss {loss.run.name}, {len(calls_of(loss.run.steps))} steps",
+            loss.run.address,
+            "possible" if possible else "impossible",
+            "possible",
+            when=f"the model leaves out {loss.left_out}",
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     parser.add_argument("--model", type=Path, default=MODEL)
@@ -939,7 +1280,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as temporary:
         folder = arguments.keep or Path(temporary)
         folder.mkdir(parents=True, exist_ok=True)
-        time_part(report, "reachability", partial(check_runs, model, arguments.jobs, folder, report))
+        for part, check in (("reachability", check_runs), ("losses", check_losses)):
+            time_part(report, part, partial(check, model, arguments.jobs, folder, report))
     return report.end("runs")
 
 

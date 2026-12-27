@@ -27,6 +27,13 @@ comment above it names the place. They cover:
   group state or a restart of its sender or receiver, and the receiver accepts no packet beyond the
   transfer length, its own limit or its threshold; it makes room for a new transfer by forgetting a
   finished one, while the open ones go on below the threshold;
+- common keys, without which nothing goes [directly from the sender to the
+  receiver](../../docs/spec/goals.md#3-direct-exchange-and-transfer-independence): once all that two
+  devices of one epoch have sent each other is delivered, and each is to exchange packets with the
+  other, both hold the same pipe, and what one seals the other opens, in both directions. The two
+  hold the same group state, or one is the host that the group state of the other names, whatever
+  group state the host has reached. Neither key is copied, and neither device has seen the other
+  revoked;
 - [confidentiality](../../docs/spec/goals.md#7-confidentiality-and-authenticity): a device seals no
   two packets with the same key and sequence number;
 - [limiting damage](../../docs/spec/goals.md#8-limiting-damage): sessions, boot counts
@@ -93,10 +100,19 @@ missed, one that waits for owner key updates the host no longer keeps, a copied 
 revokes, a suspension that is lifted, a link that is taken away and given back, a device that
 restarts between storing a boot count and announcing it, an open transfer that goes on after a
 later one has made room for another, the group closure, and what the goals name as residual risk
-of a stolen owner key and of a stolen recovery key. Three of them show the way back: the next owner
+of a stolen owner key and of a stolen recovery key. Four runs go from a lost chance to common keys:
+an answer discarded for the line beside it comes again with the next group state or for an
+announcement, a pipe that one end lost comes back in a new session, and a new host that has gone on
+to its second group state answers again. Three others show the way back from a theft: the next owner
 key update after the theft of either key, and a stolen new host that a device with the older group
 copy replaces by the same owner key update and one more. Every step of the model is in at least one
 run.
+
+The same script shows four losses. Each leaves one rule out of the model and goes from the creation
+of the group to a state where all is delivered and two linked devices have no common keys. The rules
+are: an answer is sent again with a later group state; it is sent again for an announcement of the
+same session; a device begins a new session after a pipe it had answered ended for lack of a
+permission; and it does so even if that pipe had no keys yet.
 
 The last two scripts check several variants at a time, half as many as there are processors;
 `--jobs` sets another number. The longest runs start first.
@@ -140,22 +156,34 @@ and 6.7 of the message format require.
 
 ## What it leaves out
 
-- **Safety alone.** The model shows that nothing bad happens, not that an exchange succeeds: the
-  attacker may stop any message.
+- **Delivery itself.** The model shows that nothing bad happens, and that two linked devices have
+  common keys once all is delivered. It does not show that a message arrives: the attacker may stop
+  any of them, and a message lost stays undelivered in the model.
+- **The way to one group state.** That two devices reach the same group state is not shown. The host
+  brings a group state to a group member in a packet, which needs the common keys with the host, or,
+  to a group member that does not know it yet, in a HostLine (Section 7.4 of the message format). The
+  model proves those keys, also while the group member holds an earlier group state of that host;
+  neither message is in it, and a device may take a signed group state at any time or never.
+- **What packets need besides keys.** A device sends in a pipe only once it holds the line of the
+  other device in its group state, and a transfer needs a group state certificate. The property
+  speaks of the keys alone.
+- **Room for sessions and keys.** A device that discards an announcement for lack of memory, or ends
+  its session to make room, is left out, so the property says nothing of it.
 - **Cryptography and bytes.** Encodings, lengths and the exchange of bootstrapping belong to the
   message format and to the models of the keys.
 - **Gaps in sequence numbers.** Under one key they only grow; that they grow by one is left out,
   which allows more. A packet with a number of its own, such as a data packet, is taken under any
   key between the two sessions, which gives the attacker more than the message format does.
-- **State request, line and evidence packets.** Of the kinds without a number of their own the
-  model has the update unavailable packet; a sequence number guards the others in the same way. What
-  a line or evidence says may be delivered at any time without them.
+- **State request and evidence packets, and what a line packet says.** Of the kinds without a number
+  of their own the model has the update unavailable packet; a sequence number guards the others in
+  the same way. A line packet only opens in the model. What a line or evidence says may be delivered
+  at any time without a packet.
 - **The way of a confirmation.** Which message carries the confirmation of an owner key, and whether
   a group copy is saved before others have it, is left open. In the model anyone may have it once it
   is signed and deliver it alone or with a group state, which allows more.
 - **Inclusion proofs.** A device reads names and permissions from the signed group state itself.
 - **Time, queues and limits of memory**, display names, application protocols, admission requests
-  and the count of packets that fail authentication.
+  (the host adds to a group state only devices that it has bootstrapped) and the count of packets that fail authentication.
 - **Messages that only ask for another one**: `KeyNotInGroup` and `AnnouncementWithState`. What they
   ask for may be delivered at any time without them.
 - **What a session stands for.** One step begins a new session both after a restart and within

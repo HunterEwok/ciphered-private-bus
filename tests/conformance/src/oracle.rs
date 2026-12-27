@@ -18,14 +18,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::owner::GroupStateOrder;
-use cpb_simulator::world::{Happening, Observer};
+use cpb_simulator::world::{Ending, Happening, Observer};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
     cpb_transfer_direction,
 };
 
+use crate::at_rest::end_at_rest;
+use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
+use crate::owed::{Finding, Owed, PeerShown, Shown};
+use crate::states::message_kind;
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
@@ -39,6 +43,14 @@ const WIPE: &str = "cpb_core_wipe";
 /// The functions of a startup after the records are loaded (api.md 3.1, step 4).
 const HANDLE_TIMEOUT: &str = "cpb_core_handle_timeout";
 const START_SESSION: &str = "cpb_core_start_session";
+/// The messages in the clear of a new device to the host that bootstraps it (format 8.2, 8.4, 8.6).
+const OF_A_NEW_DEVICE: [cpb_message_kind; 5] = [
+    cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+];
 /// The functions by which a device sends in a transfer.
 const SENDING: [&str; 2] = ["cpb_core_open_transfer", "cpb_core_send_data"];
 /// In the numbers of `CPB_EVENT_TRANSFER_OPENED`: the declared length, then the receiver's limit.
@@ -191,7 +203,7 @@ struct Broken {
 }
 
 /// The oracle of one test.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Oracle {
     test: String,
     position: usize,
@@ -205,6 +217,11 @@ pub struct Oracle {
     sealed: BTreeMap<Vec<u8>, u64>,
     /// The session public key an honest device announced under each boot count, by its key reference.
     announced: BTreeMap<(Vec<u8>, u32), Vec<u8>>,
+    /// The packets that devices have to take.
+    owed: Owed,
+    /// What devices do with a packet they took before, with the certificate of a device that is not their host
+    /// and with an announcement of a copy of themselves.
+    deliveries: Deliveries,
 }
 
 impl Oracle {
@@ -219,7 +236,22 @@ impl Oracle {
             captured_keys: BTreeSet::new(),
             sealed: BTreeMap::new(),
             announced: BTreeMap::new(),
+            owed: Owed::default(),
+            deliveries: Deliveries::default(),
         }
+    }
+
+    /// The result of a message that a device dealt with otherwise than the text says.
+    fn dealt_otherwise(&self, world: &World, finding: &Finding) -> Result<(), String> {
+        let claim = Claim {
+            test: &self.test,
+            requirements: &[],
+            section: finding.section,
+            expected: finding.expected,
+            strength: Strength::Required,
+        };
+        record(world, claim, &finding.observed, false).map_err(|failure| failure.0)?;
+        Err(format!("{}: {}, {}: {}", self.test, finding.section, finding.expected, finding.observed))
     }
 
     fn view(&mut self, device: usize) -> &mut View {
@@ -298,6 +330,12 @@ impl Oracle {
                     if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
                 {
                     self.view(device).boot_counts.clear();
+                }
+                (Participant::Device(device), Happening::Delivered { id, call }) if call.is_ok() => {
+                    let view = self.view(device);
+                    for comes_anew in bootstrapping_senders(world, id) {
+                        view.boot_counts.remove(&comes_anew);
+                    }
                 }
                 (Participant::Device(device), Happening::Sent { id, .. }) => {
                     if self.honest(device) {
@@ -509,6 +547,7 @@ impl Oracle {
     /// (api.md 5.3), and is returned as the error of the step.
     fn snapshots(&mut self, world: &mut World) -> Result<Vec<Broken>, String> {
         let mut broken = Vec::new();
+        self.owed.begin_snapshots();
         for device in 0..world.devices.len() {
             let Some(holder) = world.devices.get_mut(device) else {
                 continue;
@@ -530,12 +569,24 @@ impl Oracle {
             if self.shows_nothing_yet(device, state.role, kept) {
                 continue;
             }
+            let mut shown = shown_state(&state);
+            shown.is_held_up = state.suspended
+                || !holder.store.pending().is_empty()
+                || holder.layer.is_some()
+                || holder.leaves_events
+                || world.unpolled.contains(&Participant::Device(device));
+            shown.places = usize::try_from(holder.config.limits.max_open_transfers).unwrap_or(0);
+            shown.window = u64::from(holder.config.limits.receive_window);
+            shown.deadline = world.deadlines.get(device).copied().flatten();
             let mut host = None;
             let mut shown_uncopied = Vec::new();
             let mut shown_copied = Vec::new();
             let mut shown_sessions = Vec::new();
             for position in 0..state.peer_count {
                 if let Ok((call, peer)) = holder.peer(position) {
+                    if call.is_ok() {
+                        shown.peers.insert(reference(&peer.device), shown_peer(&peer));
+                    }
                     if call.is_ok() && peer.is_host {
                         host = Some(reference(&peer.device));
                     }
@@ -547,6 +598,9 @@ impl Oracle {
                         shown_copied.push(SessionFields::of(&peer));
                     }
                 }
+            }
+            if [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST].contains(&state.role) {
+                self.owed.shows(device, shown);
             }
             let view = self.view(device);
             view.snapshot_given = true;
@@ -580,6 +634,27 @@ impl Oracle {
     }
 }
 
+/// What `Owed` reads of the state of a device.
+fn shown_state(state: &cpb_core_state) -> Shown {
+    Shown {
+        reference: reference(&state.device),
+        boot_count: state.boot_count,
+        is_host: state.role == cpb_role::CPB_ROLE_HOST,
+        group_state: (state.epoch, state.group_state_number),
+        is_ready: state.ready,
+        ..Shown::default()
+    }
+}
+
+/// What `Owed` reads of another device in the state of a device.
+fn shown_peer(peer: &cpb_peer_state) -> PeerShown {
+    PeerShown {
+        boot_count: peer.boot_count,
+        is_host: peer.is_host,
+        is_held_back: peer.suspended || peer.key_revoked || peer.key_copied,
+    }
+}
+
 /// The bytes of a key reference.
 fn reference(key: &cpb_key_reference) -> Vec<u8> {
     let length = usize::from(key.length).min(key.bytes.len());
@@ -595,6 +670,32 @@ fn evidence_kept(view: &View, device: usize, shown_uncopied: &[Vec<u8>], broken:
             expected: "a device that took the evidence that a key is copied holds it from then on",
             observed: format!("device {device} shows without key_copied a device whose key it reported copied"),
         });
+    }
+}
+
+/// The key references of the device that sent the message `id`, if it is one of a new device to its host. Such a
+/// message belongs to an open code and not to the sessions of the group: the host takes it also with a boot count
+/// below the one it remembers of that key (format 7.5, 8.2, 8.6).
+fn bootstrapping_senders(world: &World, id: u64) -> Vec<Vec<u8>> {
+    let Some(message) = world.seen.iter().rev().find(|envelope| envelope.id == id) else {
+        return Vec::new();
+    };
+    if !message_kind(&message.bytes).is_some_and(|kind| OF_A_NEW_DEVICE.contains(&kind)) {
+        return Vec::new();
+    }
+    match message.from {
+        Participant::Device(sender) => {
+            world.devices.get(sender).map(|sender| sender.key_references.iter().cloned().collect()).unwrap_or_default()
+        }
+        Participant::Captured(sender) => {
+            world.captured.get(sender).map(|slot| slot.key_reference.clone()).into_iter().collect()
+        }
+        // The test gives it itself; the address says for whom, if it is that of a captured device.
+        Participant::Attacker => {
+            let of_the_address = world.captured.iter().filter(|slot| slot.address == message.from_address);
+            of_the_address.map(|slot| slot.key_reference.clone()).collect()
+        }
+        Participant::Owner(_) => Vec::new(),
     }
 }
 
@@ -1059,13 +1160,33 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
 }
 
 impl Observer for Oracle {
+    fn packets_owed(&self) -> usize {
+        self.owed.count()
+    }
+
+    fn packets_not_owed(&self) -> BTreeMap<&'static str, usize> {
+        self.owed.not_owed().clone()
+    }
+
+    fn again(&self) -> Option<Box<dyn Observer>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn after_step(&mut self, world: &mut World) -> Result<(), String> {
+        let position = self.position;
         // What happened comes first: a wipe ends the snapshots of a device, restored records make it
         // a captured one, and the state it shows is the one its last events led to.
         let mut broken = self.read_history(world);
         broken.extend(self.snapshots(world)?);
+        let entries = world.history.get(position..).unwrap_or_default();
+        let honest: BTreeSet<usize> = (0..world.devices.len()).filter(|device| self.honest(*device)).collect();
+        let is_honest = |device: usize| honest.contains(&device);
+        let not_taken = self.owed.after_step(world, entries, is_honest);
+        // A device whose key an adversary holds too still runs a core of its own, unless its records were replaced.
+        let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
+        let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
         let Some(first) = broken.into_iter().next() else {
-            return Ok(());
+            return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };
         let section = format!("models/bus/bus.pyv, safety [{}]", first.property);
         let claim = Claim {
@@ -1077,6 +1198,11 @@ impl Observer for Oracle {
         };
         record(world, claim, &first.observed, false).map_err(|failure| failure.0)?;
         Err(format!("{}: the property {} of the bus does not hold: {}", self.test, first.property, first.observed))
+    }
+
+    fn ending(&self) -> Option<Ending> {
+        let test = self.test.clone();
+        Some(Box::new(move |world| end_at_rest(world, &test).map_err(|failure| failure.0)))
     }
 }
 
@@ -1606,6 +1732,36 @@ mod tests {
             let mut found = Vec::new();
             peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), boot_count)], &mut found);
             assert_eq!(named(&found), properties);
+        }
+    }
+
+    /// A device that the host bootstraps anew may come with a lower boot count; one that announces a session may not.
+    #[test]
+    fn a_device_bootstrapped_anew_may_begin_with_a_lower_boot_count() {
+        const MESSAGE: u64 = 0;
+        for (kind, status, is_forgotten) in [
+            (cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT, cpb_status::CPB_STATUS_OK, true),
+            (cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT, cpb_status::CPB_STATUS_DISCARDED, false),
+            (cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT, cpb_status::CPB_STATUS_OK, false),
+        ] {
+            let mut world = World::new(0);
+            let sender = world.add_captured("captured", OTHER_MEMBER);
+            let kind_byte = u8::try_from(kind.0).unwrap_or_default();
+            world.seen.push(Envelope {
+                id: MESSAGE,
+                from: Participant::Captured(sender),
+                from_address: Vec::new(),
+                destination: Destination::AllDevices,
+                bytes: [[0; KIND_OFFSET].as_slice(), &[kind_byte]].concat(),
+                sent_at: 0,
+            });
+            let call = Call { function: "cpb_core_receive", status };
+            let happening = Happening::Delivered { id: MESSAGE, call };
+            world.history.push(Entry { time: 0, participant: Participant::Device(DEVICE), happening });
+            let mut oracle = oracle();
+            oracle.view(DEVICE).boot_counts.insert(OTHER_MEMBER.to_vec(), 2);
+            assert!(oracle.read_history(&world).is_empty());
+            assert_eq!(oracle.view(DEVICE).boot_counts.is_empty(), is_forgotten, "{kind:?} {status:?}");
         }
     }
 

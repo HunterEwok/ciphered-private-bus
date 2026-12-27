@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Lives of a group of core devices that are written down (`cpb_conformance::scripts`).
+//!
+//! `kept_lives_of_a_group` plays the files of `kept-lives`: lives that once went wrong, or that have to keep
+//! coming about. `CPB_KEPT_LIVES` names another file or folder to play in their place; a life that fails then adds
+//! the account of its run (`cpb_conformance::account`). The finding of any test of this file ends with the script
+//! of its life, which is such a file as it stands.
+//!
+//! `fuzz_written_lives_of_a_group` plays random scripts: `CPB_FUZZ_INPUTS` steps in lives of `MOST_STEPS`. The
+//! seed of a life says its script, and `CPB_FUZZ_SCHEDULE_SEED` plays the life of one seed.
+//!
+//! `long_speed_of_written_lives` measures how many lives a core plays in a second, and what takes the time: it
+//! writes a line for each cipher suite to the file that `CPB_FUZZ_PROGRESS` names. How a life ends is not its
+//! matter: it counts the findings and does not fail for them.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use cpb_conformance::observe::{require_suites, supported_suites};
+use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Player, Script, Times};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, fuzz, record};
+use cpb_simulator::{Random, World};
+use cpb_sys::cpb_cipher_suite;
+
+/// The variable that names a file or a folder of lives to play in place of `KEPT_LIVES`.
+const KEPT_LIVES_VARIABLE: &str = "CPB_KEPT_LIVES";
+/// The folder of the lives that are kept.
+const KEPT_LIVES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/kept-lives");
+/// What the name of a kept life ends with.
+const KEPT_LIFE_EXTENSION: &str = "txt";
+/// The seed of the random scripts, unless `CPB_FUZZ_SEED` gives another; each life mixes in its number.
+const SEED: u64 = 0x5343_5249_5054;
+/// How long lives are played in each cipher suite to measure their speed.
+const MEASURED_IN_A_SUITE: Duration = Duration::from_secs(20);
+
+/// The files at `place`, in the order of their names; the file itself if it is one.
+fn files_at(place: &Path) -> Result<Vec<PathBuf>, Failure> {
+    if place.is_file() {
+        return Ok(vec![place.to_owned()]);
+    }
+    let mut files = Vec::new();
+    let cannot_read = |error: std::io::Error| format!("{} cannot be read: {error}", place.display());
+    for entry in std::fs::read_dir(place).map_err(cannot_read)? {
+        let path = entry.map_err(cannot_read)?.path();
+        if path.extension().is_some_and(|extension| extension == KEPT_LIFE_EXTENSION) {
+            files.push(path);
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        return Err(Failure::from(format!("{} holds no life", place.display())));
+    }
+    Ok(files)
+}
+
+/// The script in the file `path`.
+fn script_in(path: &Path) -> Result<Script, Failure> {
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(Script::from_text(&text).map_err(|error| format!("{}: {error}", path.display()))?)
+}
+
+/// The kept lives are read: a file with a mistake would try nothing.
+#[test]
+fn kept_lives_are_scripts() -> Result<(), Failure> {
+    for path in files_at(Path::new(KEPT_LIVES))? {
+        let script = script_in(&path)?;
+        if script.steps.is_empty() {
+            return Err(Failure::from(format!("{} has no step", path.display())));
+        }
+    }
+    Ok(())
+}
+
+/// Every kept life comes to its end by the text; one of a cipher suite the library does not support is played in
+/// the first that it does.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn kept_lives_of_a_group() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/kept_lives.rs::kept_lives_of_a_group";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let asked = std::env::var_os(KEPT_LIVES_VARIABLE).filter(|place| !place.is_empty());
+    let is_told = asked.is_some();
+    let place = asked.map_or_else(|| PathBuf::from(KEPT_LIVES), PathBuf::from);
+    let mut player = Player::new(TEST);
+    let mut failed = Vec::new();
+    for path in files_at(&place)? {
+        let mut script = script_in(&path)?;
+        if let Some(first) = suites.first().filter(|_| !suites.contains(&script.suite)) {
+            script.suite = *first;
+        }
+        let finding = player.play(&script, Judged::FullLoad, is_told)?.finding;
+        failed.extend(finding.map(|finding| format!("{}: {finding}", path.display())));
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The random script of the life with the seed `seed`: the seed alone says it.
+fn script_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<Script> {
+    let suite = suites.get(fuzz::turn_of(0, SEED ^ seed, 1, suites.len())).copied()?;
+    Some(Script::random(&mut Random::new(seed), suite, MOST_STEPS))
+}
+
+/// Random scripts: whatever the order of the steps, the core devices do what the text says.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn fuzz_written_lives_of_a_group() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/kept_lives.rs::fuzz_written_lives_of_a_group";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let run_seed = fuzz::run_seed(SEED)?;
+    let steps = u64::try_from(MOST_STEPS).unwrap_or(1);
+    let lives = fuzz::inputs().div_ceil(steps).max(1);
+    let asked = fuzz::schedule_seed_asked()?;
+    let seeds = asked.map_or_else(|| (0..lives).map(|life| run_seed ^ life).collect(), |asked| vec![asked]);
+    let mut player = Player::new(TEST);
+    let mut failed = Vec::new();
+    for (played, seed) in (1_u64..).zip(seeds) {
+        let script = script_of(seed, &suites).ok_or("no script for the seed")?;
+        let finding = player.play(&script, Judged::FullLoad, asked.is_some())?.finding;
+        failed.extend(finding.map(|finding| format!("{}={seed}: {finding}", fuzz::SCHEDULE_SEED_VARIABLE)));
+        fuzz::progress(TEST, played.saturating_mul(steps), lives.saturating_mul(steps));
+    }
+    fail_if_any(TEST, run_seed, &failed)
+}
+
+/// What the lives played in one cipher suite came to.
+#[derive(Debug, Default)]
+struct Measured {
+    lives: u32,
+    findings: u32,
+    times: Times,
+}
+
+/// Plays random scripts of `suite` for `MEASURED_IN_A_SUITE`; gives also how long it took to make the beginnings.
+fn measure(player: &mut Player, suite: cpb_cipher_suite) -> Result<(Duration, Measured), Failure> {
+    let mut made = Duration::ZERO;
+    for beginning in Beginning::ALL {
+        let script = Script { suite, beginning, ..Script::from_bytes(&[]) };
+        made = made.saturating_add(player.play(&script, Judged::Records, false)?.times.beginning);
+    }
+    let mut measured = Measured::default();
+    let mut random = Random::new(SEED);
+    while measured.times.whole() < MEASURED_IN_A_SUITE {
+        let script = Script::random(&mut random, suite, MOST_STEPS);
+        let life = player.play(&script, Judged::FullLoad, false)?;
+        measured.lives = measured.lives.saturating_add(1);
+        measured.findings = measured.findings.saturating_add(u32::from(life.finding.is_some()));
+        measured.times.add(life.times);
+    }
+    Ok((made, measured))
+}
+
+/// How many lives of `MOST_STEPS` random steps a core plays in a second, and what takes the time.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_speed_of_written_lives() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/kept_lives.rs::long_speed_of_written_lives";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut player = Player::new(TEST);
+    for suite in suites {
+        let (made, Measured { lives, findings, times }) = measure(&mut player, suite)?;
+        let of_a_life = |time: Duration| time.checked_div(lives).unwrap_or_default();
+        let a_second = |time: Duration| f64::from(lives) / time.as_secs_f64();
+        let without_full_load = times.whole().saturating_sub(times.full_load);
+        let observed = format!(
+            "suite 0x{:04X}: {:.2} lives of {MOST_STEPS} steps in a second, {:.2} without the full load; a life \
+             takes {:.2?} to begin, {:.2?} for its steps, {:.2?} to end, {:.2?} for its records and {:.2?} for the \
+             full load; {lives} lives, {findings} of them with a finding, which ends them early; the beginnings were \
+             made in {made:.2?}",
+            suite.0,
+            a_second(times.whole()),
+            a_second(without_full_load),
+            of_a_life(times.beginning),
+            of_a_life(times.steps),
+            of_a_life(times.end),
+            of_a_life(times.records),
+            of_a_life(times.full_load),
+        );
+        fuzz::note(&format!("{TEST}: {observed}"));
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "a measure of the tests",
+            expected: "lives are played one after another; their speed is a measure and no requirement",
+            strength: Strength::Required,
+        };
+        record(&World::new(SEED), claim, &observed, true)?;
+    }
+    Ok(())
+}

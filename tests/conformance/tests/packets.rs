@@ -538,11 +538,12 @@ fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
         let participant = Participant::Device(device);
         world.isolated.push(participant);
         let before_the_updates = world.mark();
+        // The host makes no second one before the group owner has approved a group state of the epoch reached.
         for _ in 0..MISSED_UPDATES {
             update_owner_key(&mut world, TEST, &group)?;
+            next_group_state(&mut world, TEST, &group)?;
         }
         let missed = owner_key_updates_sent(&world, group.host.device, before_the_updates);
-        next_group_state(&mut world, TEST, &group)?;
         world.isolated.retain(|isolated| *isolated != participant);
         let before = state_of(&mut world, device)?;
         for (begun, reports) in [("a new session", true), ("a further session", false), ("a restart", true)] {

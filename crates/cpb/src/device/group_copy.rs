@@ -78,13 +78,21 @@ impl Core<'_> {
         length.and_then(|length| self.areas.full_group_state.get(..length)).ok_or_else(|| internal(here!()))
     }
 
-    /// Whether the core keeps every owner key update from the Group of its full group state to the Group it
-    /// holds, so that a group copy can lead from one to the other (format 11.5, check 2).
+    /// Whether a group copy made with one more owner key update can lead from the Group of the full group
+    /// state of the core to the Group that update reaches (format 11.5, check 2): the core keeps every
+    /// update between its full group state and the Group it holds, and with the new one they are no more
+    /// than a device of these limits keeps, so that such a device takes the copy. A core that keeps none
+    /// makes the first update after its full group state.
     pub(super) fn can_lead_from_full_state(&self) -> Result<bool, Failure> {
         let (_, full, _) =
             decode_full_group_state(self.full_state_record()?, &self.config).map_err(|_| internal(here!()))?;
-        let from = full.group_state.group().epoch;
-        Ok(from == self.managed_group()?.epoch || self.kept_range().has(u32::from(from)))
+        let from = u32::from(full.group_state.group().epoch);
+        let held = u32::from(self.managed_group()?.epoch);
+        if from == held {
+            return Ok(true);
+        }
+        let after_update = held.saturating_sub(from).saturating_add(1);
+        Ok(self.kept_range().has(from) && after_update <= self.config.limits().kept_owner_key_updates)
     }
 
     /// Gives each piece of the group copy to `take`, in order.

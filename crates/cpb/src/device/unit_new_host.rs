@@ -615,11 +615,11 @@ fn a_member_that_shows_its_line_in_the_group_state_of_the_host_is_owed_no_host_l
         }
         certificate_written(&mut nodes[NEW_HOST], certificate);
         let told_first = |nodes: &mut [Node<'_>]| to_device(&sent_by(&mut nodes[NEW_HOST]), first).1.len();
-        assert_eq!(told_first(&mut nodes), usize::from(behind_again));
-        // One HostLine for the session, whatever it shows after that.
+        assert_eq!(told_first(&mut nodes), 0);
+        // Whatever it shows after that: it holds the group state of the host (format 7.4).
         give_to(&mut nodes, NEW_HOST, FIRST, &current).unwrap();
         give_to(&mut nodes, NEW_HOST, FIRST, &behind).unwrap();
-        assert_eq!(told_first(&mut nodes), usize::from(!behind_again));
+        assert_eq!(told_first(&mut nodes), 0);
         // The host remembers that the member showed its line once.
         let core = &nodes[NEW_HOST].core;
         let peer = core.peer_table[slot_of(core, &first)].peer.as_ref().unwrap();

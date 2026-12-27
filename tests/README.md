@@ -285,6 +285,34 @@ model reads its relations:
 | a message a core puts in flight, by its kind and the key reference it is addressed to | `sent_setup`, `sent_d`, `hstate_packet` and the other steps that send |
 | the records of a device given to another core or put back older | `bad(D)`: the oracle checks nothing of what that device does |
 
+The properties of the model say what a device must not do, and a device that discarded everything would
+keep to them. So the oracle also holds a device to the packets it has to take
+(`tests/conformance/src/owed.rs`): a setup or data packet of an honest sender, given unchanged and for
+the first time, has to be accepted where the interface shows that every condition of
+`docs/spec/format.md`, Sections 9.5 and 9.13, holds, whatever the network delivered before it or lost.
+Where a condition does not show, such as whether a group member holds the line of another, the packet is
+not judged. The fuzzers of schedules and of lives say how many packets they judged and which condition kept
+the others out, and that of lives fails if there were none; `tests/conformance/tests/owed_packets.rs` checks that in a group that
+nothing disturbs every packet is judged.
+
+A third part (`tests/conformance/src/deliveries.rs`) looks at the message each event came from, which no
+snapshot tells: a device takes the bytes of a setup or data packet at most once, whatever began or ended
+in between (`docs/spec/format.md`, Section 9.5); a group member becomes ready only by a message of the
+host that it then shows (Section 9.6); and a device that is given an announcement of a copy of itself
+stops (Sections 7.2 and 7.3).
+
+A run that ended well is not over: when its world is dropped, the network loses nothing more and reaches
+everyone, every waiting store request is carried out and the time passes on, and then two things are
+checked of every device (`tests/conformance/src/at_rest.rs`, `full_load.rs`). Its nonvolatile memory holds
+the records of the state it is in, as `docs/spec/format.md`, Appendix C.1, and `docs/spec/api.md`, Appendix
+A.3, list them, and no other; a stopped device may also hold what it held when it stopped, but for what it had
+to delete before. And it still has the room its limits state: it is filled with transfers, the
+host with bootstrapping codes, both twice, and after new sessions of all the host and each ready group
+member hold the session of each other. No test asks for this ending and none can leave it out; a test that
+fails or whose library broke a rule of the interface has none, and of a test that builds many groups the
+first eight take the full load, of a fuzzer every one. `tests/conformance/tests/at_rest.rs` checks that in
+a quiet group the ending reaches every device.
+
 The interface does not show the memory of a device that no event, record or snapshot reports: the
 owner key update records it keeps, the rank of a packet under the receiver's limit, the sessions of
 the attacker. The properties about them are `outside` or are checked by the tests their rows name.
@@ -330,7 +358,32 @@ answer: every device has to start again from the records it holds. Requests for 
 the order in which the core made them, those for different records in any order. One of its two fuzzers also
 bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
-many of its schedules a host started from both records. Every run of the schedules of `fuzz_schedules.rs`
+many of its schedules a host started from both records. `fuzz_storage_faults.rs` lets one store request go
+wrong in each of its runs: a group goes through one act, such as an admission or a new host, some of them also
+after an owner key update, another new host or an approval whose group copy was not saved, and that write or deletion fails, or the device loses its power
+right before it, right after it, or before it while the requests that wait with it are carried out; or the
+request fails and the power is lost later, after the next request or once the device asks for none. Of requests
+that a device makes at once any may have been carried out when its power fails. The act has to come about once it
+is done again, and a device that lost a write and went on is started again before its records are looked at. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
+each way, and one for each choice among requests made at once. Both name each kind of finding once, with the number
+of its runs and the account of the first, which begins with `CPB_FUZZ_STORE_FAULT=` and the name of the run; with
+that variable `long_every_store_request_goes_wrong_once` plays that run alone. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
+removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
+the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
+number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the
+same rest at each. `fuzz_lives.rs` plays the lives of a group among the
+devices of an attacker: the host is a core device or a captured one and two more captured devices are group
+members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
+takes the revocations back, a captured device passes on in its own session what the host signed, and the
+attacker gives earlier messages again, to their receiver or to another device, brings an owner key update
+alone, cuts a device off and starts a copy of one. Each life takes about half of these kinds of steps, and at
+least one of four that are several steps in a row: a device hears what a copy of it announced, packets come
+again after a revocation was taken back, a former host passes on what a new one that nobody hears yet signed,
+and a transfer to the host overtakes the line packet of its sender. A life takes one of the four more often
+than any other step, after a move of the host to a device of the kind it needs; four lives in a row have the
+four. The last result line of a run, and each life that fails, says how often each situation came about, and a run of
+sixteen lives that all ended well fails if one of the four never came to its last step. `kept_lives.rs` plays
+lives that are written down, as the next section says. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
 be what a participant made, and a refusal has to name its check and to change nothing. The messages of
@@ -350,7 +403,9 @@ each in every part:
 | `fuzz_messages_to_a_device_in_each_state`, `fuzz_records_given_back_at_a_start`, `fuzz_group_copies` | 200 inputs | 1200 inputs of each part |
 | `fuzz_bootstrapping_codes` | 20 inputs | 120 inputs |
 | `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
-| `fuzz_schedules_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
+| `fuzz_schedules_of_a_group`, `fuzz_lives_of_a_group`, `fuzz_schedules_with_failing_storage`, `fuzz_new_devices_with_failing_storage` | two schedules of 100 inputs | 1600 inputs |
+| `fuzz_written_lives_of_a_group` | one life of 64 inputs | 384 inputs |
+| `fuzz_one_store_request_goes_wrong` | twenty acts of 25 inputs | 3000 inputs |
 
 These variables before the command change the run:
 
@@ -362,6 +417,8 @@ These variables before the command change the run:
 | `CPB_FUZZ_INPUT_SECONDS` | the longest a call on one input may take, in seconds | 5 |
 | `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
+| `CPB_FUZZ_STORE_FAULT` | the one run of `long_every_store_request_goes_wrong_once` to play again, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
+| `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as
 `CPB_FUZZ_SEED=20261224 CPB_FUZZ_INPUTS=4321`: with these two and the name of the fuzzer in
@@ -373,6 +430,34 @@ was asked, sent, took, reported and logged, each write and deletion its core ask
 the records it held at each startup, in order, and what it holds at the end. A value of a seed
 that is no number ends the run. An input whose calls have not returned within the limit ends the run with the
 result line of that input, which names the limit, as a fuzzer does with a hang.
+
+### Lives That Are Written Down
+
+A life of a group of core devices can be written down, and the same text gives the same life
+(`conformance/src/scripts.rs`): a line each for the cipher suite, how the group stands at the beginning, what the
+network does with the messages, how the life ends and the seed of the random values of the devices, and then a line
+for each step, whose name the numbers of its choices follow. A step is one of a random life that needs no captured
+device, the delivery or the loss of one message, or a store request that goes wrong:
+
+```text
+suite 0x0001
+beginning later-epoch
+network loses reorders
+end working
+seed 7
+store-fault 3 4
+new-session 1
+rest
+```
+
+A life begins from the records of a group that is made once, so that short lives are quick. The choices of a step
+stand in its own line alone: a line changed, added or taken out leaves the other steps as they were. A script
+has a form of bytes too, in which any bytes are one, for a search that changes them.
+
+`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. The finding of each test of `kept_lives.rs`
+ends with the script of its life: saved as a file of that folder, it is played from then on, and
+`CPB_KEPT_LIVES` plays a file from elsewhere. `long_speed_of_written_lives` measures how many lives a core plays
+in a second in each cipher suite and what takes the time, and writes that to the file `CPB_FUZZ_PROGRESS` names.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

@@ -40,6 +40,7 @@ SETTABLE = frozenset(
         "boot_count",
         "answer_everyone",
         "answer_announcements",
+        "answer_unknown_keys",
         "send_certificates",
         "send_host_lines",
         "send_updates",
@@ -231,7 +232,7 @@ class Server:
             self.devices[request["device"]] = device
             return {"ok": True, "result": {"key": device.public_key.hex(), "reference": device.reference.hex()}}
         if command == "new_owner":
-            owner = Owner(request["suite"], raw(request, "seed"))
+            owner = Owner(request["suite"], raw(request, "seed"), request.get("epoch", 0))
             self.owners[request["device"]] = owner
             return {"ok": True, "result": self.keys_of(owner)}
         if command == "owner_group":

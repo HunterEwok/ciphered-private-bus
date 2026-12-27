@@ -461,7 +461,8 @@ fn an_answer_to_another_session_is_discarded() {
     // To the host, which is not its addressee.
     assert_eq!(give_to(&mut nodes, HOST, SECOND, &to_first.bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Addressee);
-    // Of a key the group state does not name, or the host's own key: still no answer of any kind.
+    // Of a key the group state does not name: still no answer of any kind. Under the host's own key it
+    // would be evidence that the key is copied, if the signature were of that key (format 7.3).
     let (AnyMessage::AddressedSessionAnnouncement(addressed)
     | AnyMessage::AnnouncementWithLine(AnnouncementWithLine {
         announcement: Announcement::Addressed(addressed),
@@ -472,11 +473,11 @@ fn an_answer_to_another_session_is_discarded() {
     };
     let stranger = vec![STRANGER_BYTE; addressed.device.len()];
     let host_device = nodes[HOST].device();
-    for device in [stranger.as_slice(), host_device.as_bytes()] {
+    for (device, rule) in [(stranger.as_slice(), Rule::Addressee), (host_device.as_bytes(), Rule::Signature)] {
         let mut bytes = super::unit_group_support::Bytes::default();
         AddressedSessionAnnouncement { device, ..addressed }.write(first_suite(), &mut bytes).unwrap();
         assert_eq!(give_to(&mut nodes, HOST, SECOND, &bytes.0), Err(Status::Discarded));
-        assert_eq!(discarded_by(&nodes[HOST].core), Rule::Addressee);
+        assert_eq!(discarded_by(&nodes[HOST].core), rule);
         assert!(poll_message(&mut nodes[HOST].core).is_none(), "nothing answers it");
     }
     // To the session of the first member, but to another device.

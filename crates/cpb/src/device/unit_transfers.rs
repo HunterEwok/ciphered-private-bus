@@ -20,6 +20,7 @@ use super::events::{
     EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_ENDED, EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_TRANSFER_WRITABLE,
     Event,
 };
+use super::log::KeyReference;
 use super::names::{KeyLocation, Rule};
 use super::transfers::{Direction, EndReason, RECEIVE_LIMIT_ENTRIES, TransferId};
 use super::unit_group_support::{TEST_GROUP_STATE_NUMBER, TestGroup};
@@ -922,6 +923,37 @@ fn a_transfer_taken_whole_is_remembered_while_its_sender_is_revoked() {
 }
 
 #[test]
+fn a_transfer_not_taken_whole_is_not_taken_again_once_the_revocation_of_its_sender_is_lifted() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = ready(&mut memories);
+    let setup = setup_packet(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER, TEST_GROUP_STATE_NUMBER);
+    let data = data_packet(&mut nodes, (FIRST, SECOND, MIN_PACKET_NUMBER), FIRST_PACKET, false);
+    for packet in [&setup, &data] {
+        give_to(&mut nodes, SECOND, FIRST, packet).unwrap();
+    }
+    assert_eq!(events_of(&mut nodes, SECOND).1, [PAYLOAD]);
+    let mut revoking = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    revoking.revoked = vec![FIRST_LINE];
+    certify(&mut nodes, &group, &revoking, SECOND);
+    let (mut events, _) = events_of(&mut nodes, SECOND);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER + 2), SECOND);
+    events.append(&mut events_of(&mut nodes, SECOND).0);
+    let ended = |event: &&Event| matches!(event, Event::TransferEnded { reason: EndReason::PeerKeyRevoked, .. });
+    assert_eq!(events.iter().filter(ended).count(), 1);
+    assert_eq!(held_transfers(&nodes[SECOND].core), NONE_HELD);
+    // The revocation is lifted in the same session and group state, under the same keys of the pipe:
+    // the same packets, given again, open no transfer and bring no payload a second time.
+    for packet in [&setup, &data] {
+        assert_eq!(give_to(&mut nodes, SECOND, FIRST, packet), Err(Status::Discarded));
+        assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
+    }
+    let (events, payloads) = events_of(&mut nodes, SECOND);
+    assert!(events.is_empty() && payloads.is_empty(), "{events:?}");
+    // A transfer of a later number is taken as before.
+    give_setup(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER + 1).unwrap();
+}
+
+#[test]
 fn a_member_suspended_in_an_earlier_session_sends_to_the_host_until_a_certificate_comes() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, group) = ready(&mut memories);
@@ -965,6 +997,49 @@ fn a_member_sends_to_the_host_before_any_certificate_and_to_no_one_else() {
     assert_eq!(settle(&mut nodes), []);
     let (_, payloads) = events_of(&mut nodes, HOST);
     assert_eq!(payloads, [PAYLOAD.to_vec()]);
+}
+
+/// Whether `core` holds the line of `device` from a line packet, and whether it holds the keys of a pipe
+/// with it.
+fn holds_line_or_keys(core: &Core<'_>, device: &KeyReference) -> (bool, bool) {
+    let peer = core.peer_slot(device.as_bytes()).and_then(|slot| core.peer_table[slot].peer.as_ref());
+    peer.map_or((false, false), |peer| (peer.line_held, peer.pipe.keys.is_some()))
+}
+
+#[test]
+fn the_host_takes_the_setup_packet_of_a_member_whose_line_packet_has_not_come() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, transfer_config());
+    let (host, first) = (nodes[HOST].device(), nodes[FIRST].device());
+    // The transport loses what the first member sends to the host once the two hold the keys of their
+    // pipe: its line packet.
+    let mut rounds = Rounds::default();
+    loop {
+        rounds.begin();
+        let passed = collect(&mut nodes);
+        if passed.is_empty() {
+            break;
+        }
+        for message in &passed {
+            for to in 0..nodes.len() {
+                let is_lost = message.from == FIRST && to == HOST && holds_line_or_keys(&nodes[HOST].core, &first).1;
+                if reaches(&nodes, message, to) && !is_lost {
+                    let from = nodes[message.from].address;
+                    let _ = give(&mut nodes[to].core, &from, &message.bytes);
+                }
+            }
+        }
+    }
+    assert_eq!(holds_line_or_keys(&nodes[HOST].core, &first), (false, true));
+    // The host holds every line of the group state it hosts (format 7.5): it needs no line packet.
+    let number = open(&mut nodes, FIRST, HOST).unwrap();
+    send(&mut nodes, (FIRST, HOST, number), FIRST_PACKET, true, PAYLOAD).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    let (events, payloads) = events_of(&mut nodes, HOST);
+    assert_eq!(payloads, [PAYLOAD.to_vec()]);
+    let opened = TransferId { device: first, direction: Direction::Incoming, transfer_number: number };
+    assert!(events.iter().any(|event| matches!(event, Event::TransferOpened { transfer, .. } if *transfer == opened)));
+    assert!(nodes[HOST].core.peer_slot(host.as_bytes()).is_none());
 }
 
 #[test]

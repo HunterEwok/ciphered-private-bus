@@ -32,13 +32,8 @@ use crate::status::Status;
 const SECTION_EPOCH: &core::ffi::CStr = c"format 6.5";
 /// The section of the records and their confirmation.
 const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
-
-/// The events of the move into the next epoch: `CPB_EVENT_EPOCH_CHANGED`.
-const EPOCH_EVENTS: usize = 1;
-
-/// The events of a move that ends the session with the largest boot count: the one before and
-/// `CPB_EVENT_STOPPED`.
-const LAST_SESSION_EVENTS: usize = 2;
+/// The section of an owner key update that the group owner approved on the device.
+const SECTION_APPROVED_UPDATE: &core::ffi::CStr = c"format 11.4";
 
 /// The records the move writes before the core moves: the Group of the next epoch.
 const GROUP_RECORDS: usize = 1;
@@ -125,7 +120,12 @@ impl Core<'_> {
         } else {
             StoreQueue::has_room(self.store_table, GROUP_RECORDS)
         };
-        if self.changes_group() || !has_room || self.is_approved_update(link) {
+        // The update approved on this device fails no check: the core takes it in its order, from what
+        // was approved on it, and the same one from the network changes nothing (format 11.4).
+        if self.is_approved_update(link) {
+            return Err(discard(Rule::None, SECTION_APPROVED_UPDATE, here!()));
+        }
+        if self.changes_group() || !has_room {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let epoch = match self.follow(link, message) {
@@ -281,6 +281,15 @@ impl Core<'_> {
         })
     }
 
+    /// The epoch that the last `CPB_EVENT_EPOCH_CHANGED` reported while a group copy leads a group member
+    /// through several, which the snapshot of the state shows from that event on (`api.md` 5.3); `None`
+    /// if the device moves through no epoch now.
+    pub(super) fn epoch_reported(&self) -> Option<u16> {
+        let pending = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy)?;
+        // A bootstrapped device moves through all of them at once.
+        (!self.is_bootstrapped()).then_some(pending.reported)
+    }
+
     /// Reports each epoch a group copy leads through before the last one, as the table of events has room:
     /// a group member takes every owner key update of the copy as one that came alone (C.3, group member,
     /// `cpb_core_take_group_copy`). Whether all are reported.
@@ -311,16 +320,16 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored) else { return Ok(()) };
-        // The largest boot count has no session after it: the core stops (format 13.2).
-        let last_session = self.boot_count.checked_add(1).is_none();
-        let events = if last_session { LAST_SESSION_EVENTS } else { EPOCH_EVENTS };
         if !self.stop_hosting()? {
             return Ok(());
         }
+        // It reports `CPB_EVENT_EPOCH_CHANGED`; the largest boot count has no session after it, and the
+        // core stops (format 13.2).
         let room = self.events.room(self.event_table);
-        if room < events.min(self.event_table.len()) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
+        if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(());
         }
+        let reports = self.reports_before_session();
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
         held.hosts = false;
@@ -330,8 +339,7 @@ impl Core<'_> {
             self.drop_management();
         }
         self.missing_updates = MissingUpdates::None;
-        // A table of one event holds only that the core stopped.
-        if room >= events {
+        if reports {
             self.report_epoch(held.epoch, held.group_state_number)?;
         }
         self.forget_peers();

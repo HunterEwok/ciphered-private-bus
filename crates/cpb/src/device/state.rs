@@ -73,10 +73,6 @@ const GENERATION_RECORDS: u8 = 3;
 /// are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
 
-/// Events the commit reports when it ends the session with the largest boot count: the acceptance
-/// and `CPB_EVENT_STOPPED`.
-const LAST_ACCEPTANCE_EVENTS: usize = 2;
-
 /// The records a group state of a later epoch asks to write once it is held: the boot count of the new
 /// session, the Group, and the number of the group state certificate that came with it.
 pub(super) const EPOCH_RECORDS: usize = 3;
@@ -273,6 +269,11 @@ impl Core<'_> {
         if content.group_state_number != held.group_state_number && !self.is_bootstrapped() {
             return Err(discard(Rule::GroupStateNumber, SECTION_UPDATE, here!()));
         }
+        // Only the host of a group state sends it in this packet, with its own certificate (format 9.6,
+        // 9.7): the host of the group state held speaks for no other host.
+        if self.reference(label::KEY_REFERENCE, content.host_line.line.member_key)? != device {
+            return Err(discard(Rule::Host, SECTION_UPDATE, here!()));
+        }
         // One change of the group held is written at a time.
         if self.changes_group() {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
@@ -465,7 +466,8 @@ impl Core<'_> {
         let mut host_path: LinePath = [0; LONGEST_PATH];
         let mut own_path: LinePath = [0; LONGEST_PATH];
         let host_line = proven_line_at(crypto, &full, held.host, &mut host_path)?;
-        // The host holds a session of no device that the group state hosted does not name.
+        // An update is owed only to a device the group state hosted names: a device the host bootstrapped
+        // has no line in it and is owed none before a group state names it.
         let own_index = index.find(device.as_bytes()).map_err(|_| internal(here!()))?;
         let own_line = named_line_at(crypto, &full, own_index, &mut own_path)?;
         let content = GroupStateUpdatePacketContent {
@@ -754,9 +756,7 @@ impl Core<'_> {
         if pending.epoch != held.epoch {
             // The certificate that came is taken in no session of the epoch before (format 7.4); the
             // largest boot count has no session after it (format 13.2).
-            let last_session = self.boot_count.checked_add(1).is_none();
-            let events = if last_session { LAST_ACCEPTANCE_EVENTS } else { ACCEPTANCE_EVENTS };
-            return Ok(events.min(self.event_table.len()));
+            return Ok(self.events_before_session());
         }
         let acceptance = if pending.names_only { 0 } else { ACCEPTANCE_EVENTS };
         let certificate = pending
@@ -901,7 +901,9 @@ impl Core<'_> {
         };
         self.areas.next_certificate.zeroize();
         self.next_certificate_length = None;
-        self.report_acceptance(held)?;
+        if self.reports_before_session() {
+            self.report_acceptance(held)?;
+        }
         self.forget_peers();
         // A group state taken without names asks the host for them (format 7.4, 9.11).
         self.state_request_owed = !held.names;

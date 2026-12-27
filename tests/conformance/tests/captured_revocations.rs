@@ -16,8 +16,9 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group,
-    captured_host_with_members, device_with_held_key, join, steps_named, supported_suites,
+    Captured, CapturedDevice, Content, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group,
+    captured_host_with_members, device_with_held_key, join, join_captured_host, sealed, start_and_pair, steps_named,
+    supported_suites,
 };
 use cpb_conformance::catalog::restart;
 use cpb_conformance::group::{
@@ -28,7 +29,7 @@ use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, move_host};
 use cpb_conformance::observe::{held_announcements, holds_record, sent_kinds, suite_lengths};
 use cpb_conformance::states::message_kind;
-use cpb_conformance::states::{discard_claim, discards_naming};
+use cpb_conformance::states::{discard_claim, discards, discards_naming};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
@@ -478,4 +479,79 @@ fn revokes_by_reference(
         failed.push(observed);
     }
     Ok(())
+}
+
+/// A captured group member has opened a transfer to a core group member, which took the setup packet and a
+/// data packet that is not the last. The host revokes the key of the captured one, without evidence, and the
+/// transfer ends; its next certificate no longer revokes it. The same setup packet and the same data packet,
+/// given again, are discarded: a device takes a packet at most once (axiom 6; format 6.7, 9.5).
+///
+/// Requirement: R-047
+/// Requirement: R-049
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_dropped_revocation_lets_no_packet_be_taken_again() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_revocations.rs::a_dropped_revocation_lets_no_packet_be_taken_again";
+    /// The length of the transfer in data packets: the first is not the last.
+    const LENGTH: i128 = 2;
+    /// What `end_of_transfer` holds in a data packet that is not the last.
+    const NOT_THE_LAST: i128 = 0;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, ONE_MEMBER)?;
+        let sender = join_captured_host(&mut world, TEST, &captured, &mut group, &host, "sender")?;
+        let receiver = group.members.first().cloned().ok_or("the group has no member")?;
+        let participant = Participant::Device(receiver.device);
+        start_and_pair(&mut world, TEST, &captured, &sender, &receiver.reference)?;
+        let mut packets = Vec::new();
+        for (type_name, field, value, taken_as) in [
+            ("SetupPacketContent", "max_transfer_length", LENGTH, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED),
+            ("DataPacketContent", "end_of_transfer", NOT_THE_LAST, cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED),
+        ] {
+            let content = Content::honest(type_name, json::object([(field, Value::Number(value))]));
+            let packet = sealed(&mut world, &captured, &sender, &receiver.reference, content)?;
+            let mark = world.mark();
+            let _ = world.inject(participant, &sender.address, packet.clone())?;
+            reported_step(
+                &world,
+                TEST,
+                "format 9.5; api.md A.2",
+                "a group member takes the setup packet and then a data packet of a captured group member: \
+                 CPB_EVENT_TRANSFER_OPENED, CPB_EVENT_PACKET_ACCEPTED",
+                receiver.device,
+                mark,
+                taken_as,
+            )?;
+            packets.push((type_name, packet));
+        }
+        for (devices, reported_as) in [
+            (vec![sender.reference.as_slice()], cpb_event_kind::CPB_EVENT_TRANSFER_ENDED),
+            (Vec::new(), cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED),
+        ] {
+            let mark = world.mark();
+            certify_revoking(&mut world, TEST, &captured, &host, &devices)?;
+            reported_step(
+                &world,
+                TEST,
+                "format 6.7; api.md A.2",
+                "a certificate that revokes the key of the sender ends its transfer, CPB_EVENT_TRANSFER_ENDED; the next \
+                 one no longer revokes it, CPB_EVENT_KEY_REVOCATION_CHANGED",
+                receiver.device,
+                mark,
+                reported_as,
+            )?;
+        }
+        let expected = "once a key revocation is dropped, a group member discards the setup packet and the data packet it \
+                        took before the revocation: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-047", "R-049"], "goals, axiom 6; format 6.7, 9.5", expected);
+        for (type_name, packet) in packets {
+            if !discards(&mut world, claim, receiver.device, &sender.address, packet)? {
+                failed.push(format!("{suite:?}: {type_name} was taken again after the revocation was dropped"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

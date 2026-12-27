@@ -22,7 +22,7 @@ use super::transmit::Destination;
 use super::unit_group_support::*;
 use super::unit_packets_support::{certificate, device_private};
 use super::unit_pipes_support::*;
-use super::unit_session_support::{SESSION_LOAD_PART, START, join, keyed_core, poll_message};
+use super::unit_session_support::{SESSION_LOAD_PART, START, confirm_records, join, keyed_core, poll_message};
 use super::unit_state::{
     EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, members_behind, number_and_ready, numbered,
     sealed_between, settle_apart,
@@ -299,6 +299,63 @@ fn a_member_the_host_no_longer_names_learns_from_the_host_that_it_is_removed() {
     let host_line = the_message(&mut nodes, HOST, Destination::Reply { address: first_address });
     assert_refused(&mut nodes, HOST, FIRST, &with_state, Rule::Once);
 
+    give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+}
+
+/// Starts another session of node `of`; its announcement.
+fn announced_again(nodes: &mut [Node<'_>], of: usize) -> Vec<u8> {
+    nodes[of].core.start_session(START).unwrap();
+    confirm_records(&mut nodes[of].core);
+    the_message(nodes, of, Destination::AllDevices)
+}
+
+/// Passes the removal notice between the host and node `removed` for the session `announcement` is of, up to
+/// the `HostLine` with the proof of absence, which it gives undelivered. The host answers each of the two
+/// messages of the device once.
+fn notice_for(nodes: &mut [Node<'_>], removed: usize, announcement: &[u8]) -> Vec<u8> {
+    let (address, host_address) = (nodes[removed].address, nodes[HOST].address);
+    give_to(nodes, HOST, removed, announcement).unwrap();
+    let not_in_group = the_message(nodes, HOST, Destination::Reply { address });
+    assert_refused(nodes, HOST, removed, announcement, Rule::Once);
+    give_to(nodes, removed, HOST, &not_in_group).unwrap();
+    let with_state = the_message(nodes, removed, Destination::Reply { address: host_address });
+    give_to(nodes, HOST, removed, &with_state).unwrap();
+    let host_line = the_message(nodes, HOST, Destination::Reply { address });
+    assert_refused(nodes, HOST, removed, &with_state, Rule::Once);
+    host_line
+}
+
+#[test]
+fn the_host_answers_a_new_session_of_a_removed_device_in_both_steps_again() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let mut nodes = host_without_first(&mut memories);
+    let former = from_node(&announcements(&mut nodes), FIRST);
+    // The proof of absence does not reach the device, which begins a new session: the host, in the same
+    // session of its own, answers that one in both steps, once each.
+    notice_for(&mut nodes, FIRST, &former);
+    let current = announced_again(&mut nodes, FIRST);
+    let host_line = notice_for(&mut nodes, FIRST, &current);
+    // The announcement of the session before, given again, is still answered no more.
+    assert_refused(&mut nodes, HOST, FIRST, &former, Rule::Once);
+    give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+}
+
+#[test]
+fn a_removed_device_whose_session_changed_while_the_host_answered_learns_of_it_in_the_new_one() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let mut nodes = host_without_first(&mut memories);
+    let former = from_node(&announcements(&mut nodes), FIRST);
+    let first_address = nodes[FIRST].address;
+    // The host answers the announcement of the session the device has just left: the device, in its new
+    // session, discards a notice that names another one.
+    give_to(&mut nodes, HOST, FIRST, &former).unwrap();
+    let late = the_message(&mut nodes, HOST, Destination::Reply { address: first_address });
+    let current = announced_again(&mut nodes, FIRST);
+    assert_refused(&mut nodes, FIRST, HOST, &late, Rule::Addressee);
+    // The announcement of the new session is answered, and the device learns that it is removed.
+    let host_line = notice_for(&mut nodes, FIRST, &current);
     give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
     assert_removed(&mut nodes[FIRST]);
 }

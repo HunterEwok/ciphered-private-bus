@@ -66,6 +66,7 @@ from make_crypto_vectors import high_s
 SUITES = (0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006)
 HOST_ADDRESS = b"host"
 MEMBER_ADDRESS = b"member"
+ANYONE_ADDRESS = b"anyone"
 FIRST_STATE = 1
 NEXT_STATE_STEP = 2
 TWO_EPOCHS = 2
@@ -967,6 +968,86 @@ class NewGroupStateTest(unittest.TestCase):
             self.assertEqual(group.messages(mark, sender, removed, rules.PACKET_TYPE), [])
         self.assertTrue(self.holds_line(first, second))
         self.assertTrue(self.holds_line(second, first))
+
+    def group_with_a_removed_member(self) -> tuple[JoinedGroup, Device, Device]:
+        """A group whose first member missed the group state that removes it, and what it needs to be told."""
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        removed, member = group.members
+        group.host.answer_unknown_keys = True
+        group.network.gone.add(removed.name)
+        group.next_state([group.host, member])
+        return group, group.host, removed
+
+    def answers(self, host: Device, message: bytes) -> list[tuple[str, dict[str, Any]]]:
+        """What `host` sends back to the address `message` came from."""
+        host.take_outputs()
+        host.receive(ANYONE_ADDRESS, message)
+        return [
+            host.wire.read_any(data)
+            for destination, data in host.take_outputs()
+            if destination == {"kind": "reply", "address": ANYONE_ADDRESS}
+        ]
+
+    def check_told_once(self, host: Device, removed: Device) -> bytes:
+        """The host answers the session of `removed` once in each step; gives its HostLine."""
+        announcement = removed.with_line(removed.session_announcement())
+        ((type_name, notice),) = self.answers(host, announcement)
+        self.assertEqual(type_name, "KeyNotInGroup")
+        session = removed.require_session().reference
+        self.assertEqual((notice["device"], notice["session"]), (removed.reference, session))
+        self.assertEqual(self.answers(host, announcement), [])
+        shown = removed.announcement_with_state()
+        ((type_name, shows_absence),) = self.answers(host, shown)
+        self.assertEqual((type_name, shows_absence["own_line"]), ("HostLine", []))
+        self.assertEqual(self.answers(host, shown), [])
+        return host.wire.write("HostLine", shows_absence)
+
+    def test_the_host_answers_each_session_of_a_removed_member_once(self) -> None:
+        _, host, removed = self.group_with_a_removed_member()
+        former = removed.with_line(removed.session_announcement())
+        self.check_told_once(host, removed)
+        removed.start_session()
+        host_line = self.check_told_once(host, removed)
+        self.assertEqual(self.answers(host, former), [])
+        # In a session of its own that is new, the host answers the same session of the device once more.
+        host.start_session()
+        self.check_told_once(host, removed)
+        removed.receive(ANYONE_ADDRESS, host_line)
+        self.assertEqual(removed.state_order, host.state_order)
+        self.assertIsNone(removed.own_line)
+
+    def test_the_two_steps_of_a_removal_notice_are_counted_apart(self) -> None:
+        _, host, removed = self.group_with_a_removed_member()
+        ((type_name, _),) = self.answers(host, removed.announcement_with_state())
+        self.assertEqual(type_name, "HostLine")
+        ((type_name, _),) = self.answers(host, removed.session_announcement())
+        self.assertEqual(type_name, "KeyNotInGroup")
+
+    def test_the_host_counts_a_session_for_the_key_that_announces_it(self) -> None:
+        """A KeyNotInGroup answers an announcement nothing checked: one that names another key with the same
+        session is of another device, and one of a device the group state names gets none."""
+        group, host, removed = self.group_with_a_removed_member()
+        announcement = removed.session_announcement()
+        self.assertEqual(len(self.answers(host, announcement)), 1)
+        value = host.wire.read("SessionAnnouncement", announcement)
+        other = host.wire.write("SessionAnnouncement", merge(value, {"device": FLIP}))
+        self.assertEqual(len(self.answers(host, other)), 1)
+        self.assertEqual(self.answers(host, other), [])
+        _, member = group.members
+        self.assertEqual(self.answers(host, member.session_announcement()), [])
+
+    def test_the_host_shows_no_removal_for_what_fails_a_check(self) -> None:
+        _, host, removed = self.group_with_a_removed_member()
+        shown = host.wire.read("AnnouncementWithState", removed.announcement_with_state())
+        for changes in (
+            {"group_state": {"owner_signature": FLIP}},
+            {"line": {"proof": {"path": [FLIP] * len(shown["line"]["proof"]["path"])}}},
+            {"announcement": FLIP},
+        ):
+            with self.subTest(changes=changes):
+                changed = host.wire.write("AnnouncementWithState", merge(shown, changes))
+                self.assertEqual(self.answers(host, changed), [])
+        self.assertEqual(len(self.answers(host, removed.announcement_with_state())), 1)
 
     def test_a_new_host_brings_the_members_to_its_group_state(self) -> None:
         group = JoinedGroup((FIRST_NAME, SECOND_NAME))

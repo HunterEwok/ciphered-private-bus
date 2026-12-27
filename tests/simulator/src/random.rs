@@ -23,6 +23,25 @@ const STATE_ROTATION: u32 = 45;
 const STATE_WORDS: usize = 4;
 const BYTES_PER_WORD: usize = 8;
 
+/// Where the choices of a run come from: a generator, or something that wrote them down.
+pub trait Choices {
+    /// A number below `bound`, which is above 0.
+    fn below(&mut self, bound: u64) -> u64;
+
+    /// True `numerator` times in `denominator`.
+    fn chance(&mut self, numerator: u64, denominator: u64) -> bool;
+}
+
+impl Choices for Random {
+    fn below(&mut self, bound: u64) -> u64 {
+        Self::below(self, bound)
+    }
+
+    fn chance(&mut self, numerator: u64, denominator: u64) -> bool {
+        Self::chance(self, numerator, denominator)
+    }
+}
+
 /// A generator of choices; the same seed gives the same sequence on every machine.
 #[derive(Clone, Debug)]
 pub struct Random {

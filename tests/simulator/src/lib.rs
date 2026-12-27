@@ -26,5 +26,5 @@ pub use commands::{AdmissionRequest, IssuedCode, ShownGroupState, ShownLine};
 pub use device::{Call, Device, DeviceConfig, Layer, Outputs};
 pub use network::{Envelope, Network, Participant};
 pub use owner::{GroupOwner, OwnerAnswer, OwnerKeyPair};
-pub use random::Random;
+pub use random::{Choices, Random};
 pub use world::{Answer, Faults, Heard, QuietDelivery, RecordOrder, Start, StorePolicy, World};

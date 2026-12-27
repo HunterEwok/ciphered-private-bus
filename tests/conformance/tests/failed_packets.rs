@@ -577,9 +577,18 @@ struct Flooded {
     real: Envelope,
     /// The plaintext length of the first of the packets; the others have the shortest.
     first_plaintext: usize,
+    /// The plaintext lengths of packets longer than the sender may send the receiver, which it does not open
+    /// and does not count.
+    not_opened: &'static [usize],
     /// The checks its log may name for a packet heavier than P.
     heavier_checks: &'static [cpb_check],
 }
+
+/// The weight of a data packet with the largest payload, which any device may send (format 9.5, 9.10).
+const LARGEST_DATA_PACKET_WEIGHT: usize = 68;
+/// The plaintext length of the longest packet of the suite, a group state update packet. Only the host sends
+/// packets this long (format 9.7, 9.9): under the key of another device the receiver does not open one.
+const OF_THE_HOST_ALONE: [usize; 1] = [plaintext_of_weight(LONGEST_PACKET_WEIGHT)];
 
 /// The checks a new device may name for a packet heavier than P: that of its form, or that of the room it
 /// has for a message, which need not hold more than the longest one. The text does not say which it
@@ -598,12 +607,12 @@ fn skip_without_the_suite(test: &str) -> Result<(), Failure> {
 }
 
 /// Gives the receiver 2^21 - 1 packets that fail to open under the key, the first of the length `flooded`
-/// says and the others short, half of them with sequence numbers no sender uses, and between them those
-/// discarded for their form, which do not count: each is discarded naming its check, and nothing more
-/// happens.
+/// says and the others short, half of them with sequence numbers no sender uses, and then, one below the
+/// limit, those that do not count: packets discarded for their form and packets too long for their sender,
+/// which are not opened. Each is discarded naming its check, and nothing more happens.
 fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Flooded) -> Result<(), Failure> {
     const SHORT_REAL: &str = "the real packet is shorter than its header";
-    let Flooded { receiver, real, first_plaintext, heavier_checks, .. } = flooded;
+    let Flooded { receiver, real, first_plaintext, not_opened, heavier_checks, .. } = flooded;
     let mut first_failure = None;
     for (sequence, count) in (FLOOD_START..).zip(1..FAILED_PACKET_LIMIT_KUZNYECHIK_MGM) {
         let plaintext = if sequence == FLOOD_START { *first_plaintext } else { SHORTEST_PLAINTEXT };
@@ -617,7 +626,8 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
     }
     let heavier = HEAVIER_PLAINTEXTS.map(|plaintext| (plaintext + TAG_LENGTH, *heavier_checks));
     let too_short = SEALED_TOO_SHORT.map(|sealed| (sealed, &[cpb_check::CPB_CHECK_MALFORMED][..]));
-    for (sealed, checks) in too_short.into_iter().chain(heavier) {
+    let too_long = not_opened.iter().map(|plaintext| (plaintext + TAG_LENGTH, &[cpb_check::CPB_CHECK_PACKET_KEY][..]));
+    for (sealed, checks) in too_short.into_iter().chain(heavier).chain(too_long) {
         let bytes = packet_sealing(&real.bytes, FAILED_SEQUENCE_START, sealed).ok_or(SHORT_REAL)?;
         if let Some(observed) = quietly_discarded(world, *receiver, &real.from_address, &bytes, checks)? {
             first_failure.get_or_insert(format!("packet of {sealed} sealed bytes: {observed}"));
@@ -627,10 +637,12 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
     let expected = format!(
         "the receiver discards 2^21 - 1 failed packets under one key naming CPB_CHECK_PACKET_KEY, the first \
          with a plaintext of {first_plaintext} bytes and the others of one, the later half of them with sequence numbers from 2^42 \
-         on; three packets heavier than P = {LONGEST_PACKET_WEIGHT} blocks, the \
-         first by one byte, naming {}; and three whose sealed part is a tag or less naming CPB_CHECK_MALFORMED; it \
-         does nothing more and drops no key",
-        named.join(" or ")
+         on; then, one below the limit, three packets heavier than P = {LONGEST_PACKET_WEIGHT} blocks, the \
+         first by one byte, naming {}; three whose sealed part is a tag or less naming CPB_CHECK_MALFORMED; and {} \
+         of weight P, which its sender may not send it, naming CPB_CHECK_PACKET_KEY: none of these counts, it does \
+         nothing more and drops no key",
+        named.join(" or "),
+        not_opened.len()
     );
     check(
         world,
@@ -681,7 +693,8 @@ fn flood_of_a_pipe(world: &mut World, test: &str, sender: &Member, receiver: &Me
         receiver: receiver.device,
         sender: sender.reference.clone(),
         real,
-        first_plaintext: plaintext_of_weight(LONGEST_PACKET_WEIGHT),
+        first_plaintext: plaintext_of_weight(LARGEST_DATA_PACKET_WEIGHT),
+        not_opened: &OF_THE_HOST_ALONE,
         heavier_checks: &[cpb_check::CPB_CHECK_MALFORMED],
     };
     one_failed_packet_below_the_limit(world, test, &flooded)?;
@@ -712,7 +725,7 @@ fn flood_of_a_pipe(world: &mut World, test: &str, sender: &Member, receiver: &Me
 
 /// In suite 0x0005 a host counts the packets that fail to open under the key of a group member's
 /// pipe, one each whatever their length and their sequence number, and drops the key at 2^21 of them;
-/// packets discarded for their form do not count. A long run: `tools/run_conformance.sh` runs it only
+/// packets discarded for their form, and those longer than a group member may send, do not count. A long run: `tools/run_conformance.sh` runs it only
 /// when asked.
 ///
 /// Requirement: T-085
@@ -892,6 +905,7 @@ fn long_failed_packets_reach_the_limit_at_a_new_device() -> Result<(), Failure> 
         sender: group.host.reference.clone(),
         real,
         first_plaintext: SHORTEST_PLAINTEXT,
+        not_opened: &[],
         heavier_checks: &OUT_OF_BOUNDS,
     };
     one_failed_packet_below_the_limit(&mut world, TEST, &flooded)?;

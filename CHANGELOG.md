@@ -252,9 +252,126 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not know, and fills `Limits` and `LogRecord` starting from their defaults. New are
   `CipherSuite::is_built`, which says whether the build holds a suite, and `MessageKind::of_message`,
   which gives the kind of a message from its first bytes. The interface in C does not change.
+- Removal notice (format 7.6): a host answers each session of a key that its group state does
+  not name at most once in each of its own sessions, and no longer each such key once. A removed device
+  that begins a new session is told again.
 
 ### Fixed
 
+- A former host on which the group owner had approved a group state that it did not take did not start
+  again if it lost its power, or a record failed, while it wrote the records of the group state of the new
+  host: `cpb_core_start_session` gave `CPB_STATUS_INTERNAL`. The start read the full group state of the
+  host it had been after erasing it. Such a device now starts as a group member of the new host and has
+  its records of a host deleted.
+- A host answered a key that its group state does not name once in each of its own sessions, whatever
+  session that device was in. A removed device that missed the answer, or that began a new session
+  while the host answered the one before, was told no more and did not learn of its removal before
+  the host started again. The host now answers each session of such a key once, in both steps of the
+  removal notice, and keeps the session reference beside the key reference for that.
+- A host given back the evidence about a device that its group state no longer names deleted the
+  record of the evidence and wrote none of the key reference: it kept the key as copied until its
+  next start and no longer after it. It now writes the record of the key reference first, as a group
+  member that passed the evidence on does.
+- A new name of an approved draft was marked as salted before the generator gave its salt. If the
+  generator had served its last request at that moment, the next step took the name with a salt of
+  zeros into the group state. A name now has a salt only once the generator gave it, and the group
+  state waits.
+- A packet longer than the area for messages received was opened only under the first key that had
+  its key pointer. If the receiving key of another pipe had the pointer of the host's, a group
+  state update packet of the host was discarded. Such a packet is now opened under the key of the
+  host, and one with the pointer of another key alone is discarded with `CPB_CHECK_PACKET_KEY`
+  before any of it is opened.
+- The first line packet after a new group state from a device whose key the group state certificate
+  revokes was taken: its display name was kept and reported with `CPB_EVENT_PEER_DISPLAY_NAME`. The
+  core now takes only the place of that device from it, reports
+  `CPB_EVENT_KEY_REVOCATION_CHANGED`, and discards the packet with `CPB_CHECK_KEY_REVOKED`, as it
+  discards every later packet of that device while the revocation stands.
+- A former host did not start again from its own records: `cpb_core_start_session` returned
+  `CPB_STATUS_INVALID_RECORD` with `CPB_CHECK_RECOVERY_KEY`. It happened when the group owner had
+  approved an owner key update on the host, another device made the same update and became the host,
+  the former host took its group state, and the power was lost after a write or a deletion among the
+  records of the host it was had failed. The start took the device for a host without a group state
+  when the group state it held was under the second record index. It now starts as the group member
+  it is and deletes what is left.
+- A packet longer than the area for messages received with more text than its key opens made
+  `cpb_core_receive` return `CPB_STATUS_INTERNAL`, and the same part given again returned it too.
+  The packet is now discarded as its last part comes, with `CPB_CHECK_MALFORMED`. After any part
+  that the core fails to read it holds nothing of the message any more.
+- While a group copy moved a group member through several epochs and the table of events had no
+  room for all of them at once, `cpb_core_get_state` still gave the epoch before the first of them
+  with the `state_version` of a `CPB_EVENT_EPOCH_CHANGED` already reported. The snapshot now gives
+  the epoch of the last such event.
+- A host owed a group member a `HostLine` again when the announcement of its session came once
+  more without its line in the group state of the host, after the group member had shown that
+  line in the same session. It owes none any more once the line was shown (format 7.4).
+- A host that had made an owner key update and held the group state of the epoch before answered
+  a device of the epoch reached, which that group state does not name, with a `HostLine` of the
+  epoch before. The device could not check it over its Group, and the host answered that device
+  no more in its session. The host now discards the session announcement and the
+  `AnnouncementWithState` of such a device with `CPB_CHECK_EPOCH` until the group owner has
+  approved a group state in that epoch, and answers them then.
+- The owner key updates of a group copy that a device refused, or that never came whole, stayed in
+  its memory, and the next copy it took kept them beside its own: the device later asked to delete
+  records of owner key updates that it had never written. A copy now begins with none.
+- A device that holds a Group refused a group copy whose owner key update of its epoch was of
+  another Group with `CPB_CHECK_EPOCH`, before it checked the signature of that update, the group
+  state and the recovery key proof of the copy. The checks now follow the order of format 11.5, so
+  the log names the first one that the copy does not pass.
+- A host that lost power while the Group of one epoch made room for that of another could delete
+  the Group of an epoch whose owner key update it no longer keeps, and so serve the group members
+  of that epoch no longer, when it started again. It now has the same Group make room as it did
+  before the loss of power. One rule chooses that Group everywhere: the earliest one whose owner
+  key update is kept, or else the earliest. A Group that an update kept names no longer takes a
+  place of `max_hosted_epochs` while the Group of an earlier epoch has none, so a host with more
+  than one such place serves more earlier epochs than before.
+- An owner key update that came from the network while the same one, approved on the device, was
+  being taken was logged as discarded by `CPB_CHECK_CAPACITY` of `api 5.2`. It fails no check: the
+  log now names `CPB_CHECK_NONE` and `format 11.4`.
+- A host whose device key is held outside the library asked for the signature of a group state
+  certificate after the group closure, when it started again before it had issued its first
+  certificate, and before its first session had begun, and wrote the record of that certificate.
+  It asks for it only in a session of its own now, and never after the group closure.
+- A host that took the group closure still asked for the signature of a group closure the group
+  owner had begun on it, sent an owner key update not yet sent to all devices, and wrote the record
+  of an admission request, reported it and answered its device. It drops all three as it takes the
+  group closure; an admission request the application was already told of stays.
+- A group member that was making a pipe with a device when a group state certificate revoked the
+  key of that device still sent it its addressed session announcement, made the pipe and reported
+  `CPB_EVENT_PEER_SESSION_STARTED`. It now sends nothing to that device and makes no pipe with it
+  while the revocation stands, and goes on with the pipe once a later certificate lifts it.
+- The host discarded the setup packet of a group member with `CPB_CHECK_LINE_NOT_HELD` until the
+  line packet of that member came, though it holds every line of the group state it hosts. A
+  transfer that a member opened to the host right after their pipe was made could be lost.
+- `cpb_core_update_owner_key` made one owner key update more after a group state than the device
+  keeps, and the group copy saved then was refused with `CPB_STATUS_CAPACITY` by every device of the
+  same limits: the latest copy could restore no device. The call now returns `CPB_STATUS_CAPACITY`
+  until a group state of the epoch reached is approved. A device that keeps no update still makes
+  the first one after its group state.
+- A host that took copied key evidence while it held a pipe with a device it had bootstrapped, which
+  its group state did not name yet, returned `CPB_STATUS_INTERNAL` from every
+  `cpb_core_poll_transmit` as long as that pipe lasted. It owes such a device no evidence now.
+- `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` and `cpb_core_approve_draft` began a
+  change while another change of the group held was being written, for example while a group copy
+  taken waited for room to report its epoch. The change was then made from a Group that the device
+  left a moment later. They now return `CPB_STATUS_WRONG_STATE` until the other change is taken.
+- A group state certificate that reported more events than `max_queued_outputs` was never taken by a
+  group member, which discarded it with `CPB_CHECK_CAPACITY` each time, and never issued by the host
+  that had signed and stored it. Such a certificate now waits for an empty table of events, and what
+  it changes is reported as the application takes the events before.
+- A transfer that was being taken when a group state certificate revoked the key of its sender ended
+  and left nothing behind. Once a later certificate lifted the revocation in the same session, its
+  setup packet and its data packets, given again, were taken a second time. The threshold of the
+  sender now rises to the number of such a transfer, and they are discarded with
+  `CPB_CHECK_THRESHOLD` (format 9.5).
+- A device discarded an addressed session announcement signed with its own device key and addressed to
+  another device or session, with `CPB_CHECK_ADDRESSEE`, before it looked at the key: a copy of its key
+  that answered other devices was not found. Such an announcement is now taken as the announcement of
+  a session under the own key (format 7.2, 7.3).
+- A group member that had moved into an epoch by the owner key update alone took, from the host of the
+  group state it still held, a group state update packet with the group state, the line and the
+  certificate of another host of that epoch, and was ready without a session of that host. It now
+  discards a group state update packet whose host line is not that of its sender, with `CPB_CHECK_HOST`
+  (format 9.6, 9.7).
 - A bootstrapped device refused a group copy whose group state was later than the one it was shown and
   did not name it, with `CPB_CHECK_LINE_NOT_HELD`. No group state it held named it, so nothing removed
   it: it now takes the copy.

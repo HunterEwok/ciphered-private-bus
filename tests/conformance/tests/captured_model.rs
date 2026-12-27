@@ -29,7 +29,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, approve_draft, group_closure, last_group_copy, move_host_to_captured};
-use cpb_conformance::observe::{devices_named, required};
+use cpb_conformance::observe::{deliver_holding, devices_named, required};
 use cpb_conformance::runs::{member_at, open_run_transfer, send_run_packet, transfer_goes_through, transfers_taken};
 use cpb_conformance::states::{
     discard_claim, discards, discards_naming, discards_naming_one_of, message_kind, only_waits_for_owner_key_updates,
@@ -1363,4 +1363,51 @@ fn uncaptured_evidence_refused(
         failed.push(format!("{:?}: evidence about the uncaptured host was taken", group.suite));
     }
     Ok(())
+}
+
+/// A captured group member begins a session and makes its pipe with the host; what it seals in it, its line
+/// packet with it, is held back by the network, and a setup packet overtakes it. The host takes the setup
+/// packet: it holds every line of its group state and needs no line packet to know the permissions of the
+/// sender (format 7.5, 9.13, C.3).
+///
+/// Requirement: R-061
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_takes_a_setup_packet_that_overtakes_the_line_packet() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::a_host_takes_a_setup_packet_that_overtakes_the_line_packet";
+    const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let of_the_sender = Participant::Captured(sender.position);
+        captured.command(&mut world, &sender, "start_session", [])?;
+        let held = deliver_holding(&mut world, |envelope| {
+            envelope.from == of_the_sender && message_kind(&envelope.bytes) == Some(PACKET)
+        })?;
+        let paired = holds_pipe_with(&mut world, &captured, &sender, &group.host.reference)?;
+        step(
+            &world,
+            TEST,
+            "format 7.2, 9.13",
+            "a group member that begins a session makes its pipe with the host and sends it its line packet, which is \
+             held back",
+            &format!("pipe {paired}, packets held back {}", held.len()),
+            paired && !held.is_empty(),
+        )?;
+        let mark = world.mark();
+        let taken = setup_taken(&mut world, &captured, &sender, &group.host, FIRST_TRANSFER)?;
+        let observed =
+            format!("taken {taken}; events: {}", { event_kinds(&world, Participant::Device(group.host.device), mark) });
+        let expected = "the host takes the setup packet of a group member whose line permits it, though no line packet \
+                        of that session has come: CPB_EVENT_TRANSFER_OPENED";
+        let claim = required(TEST, &["R-061"], "format 7.5, 9.13, C.3", expected);
+        if record(&world, claim, &observed, taken)? == Outcome::Failed {
+            failed.push(format!("R-061 {suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

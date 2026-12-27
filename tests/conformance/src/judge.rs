@@ -428,6 +428,12 @@ pub fn named_key(bytes: &[u8], hash: usize) -> Option<&[u8]> {
     bytes.get(MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH.checked_add(hash)?)
 }
 
+/// The key reference and the session reference a `KeyNotInGroup` names: all that follows its header (format 7.6).
+#[must_use]
+pub fn named_session(bytes: &[u8]) -> Option<&[u8]> {
+    bytes.get(MESSAGE_HEADER_LENGTH..)
+}
+
 /// What a device was given and what it is, to judge what it sent with a discard.
 #[derive(Clone, Copy, Debug)]
 pub struct Given<'a> {
@@ -443,7 +449,7 @@ pub struct Given<'a> {
     pub lines: &'a [&'a [u8]],
     /// The epoch and the number of the group state it holds: an owner key update alone moves neither.
     pub held: (u16, u32),
-    /// The keys it has answered with a `KeyNotInGroup` in this session.
+    /// The keys, each with a session of it, that it has answered with a `KeyNotInGroup` in this session.
     pub answered: &'a BTreeSet<Vec<u8>>,
     /// The checks its log records named.
     pub checks: &'a [cpb_check],
@@ -502,8 +508,8 @@ fn sends_back_the_later(answer: &Transmit, given: &Given<'_>) -> bool {
     to_the_device && is_later && older.device != given.own && !is_for_another(older, given.own)
 }
 
-/// A session announcement of a key outside the group is answered once in a session with a
-/// `KeyNotInGroup` that names the key. The host has nothing to check that announcement with, so a
+/// Each session of a key outside the group is answered once in a session of the host, its announcement with a
+/// `KeyNotInGroup` that names both. The host has nothing to check that announcement with, so a
 /// changed one is answered too (format 7.6, step 1).
 fn names_a_key_outside(answer: &[u8], given: &Given<'_>) -> bool {
     let Some(named) = named_key(answer, given.own.len()) else {
@@ -517,7 +523,7 @@ fn names_a_key_outside(answer: &[u8], given: &Given<'_>) -> bool {
     let addressed = message_kind(announcement) == Some(cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT);
     announced == Some(named)
         && !given.lines.contains(&named)
-        && !given.answered.contains(named)
+        && named_session(answer).is_some_and(|session| !given.answered.contains(session))
         && (!addressed || contains(announcement.get(device_start..).unwrap_or_default(), given.own))
 }
 
@@ -590,8 +596,10 @@ const ALWAYS_TAKEN: [&str; 11] = [
 
 /// Whether the text lets `function` return `status` in a running group whose members have power,
 /// memory and storage, and lose nothing but messages and power: a call that opens a transfer waits
-/// for a session, a certificate or the end of a suspension, or is not permitted (api.md 4, 6.1); a
-/// data packet right after it waits only for room (6.1); a message is taken or discarded (4.1).
+/// for a session, a certificate or the end of a suspension, is not permitted, or is to a device whose key the
+/// core keeps as copied (api.md 4, 5.3, 6.1); a
+/// data packet right after it waits only for room (6.1); a message is taken or discarded (4.1); the host gives
+/// `CPB_STATUS_EMPTY` past its last admission request (Appendix B).
 #[must_use]
 pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
     match function {
@@ -605,10 +613,12 @@ pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
             cpb_status::CPB_STATUS_SUSPENDED,
             cpb_status::CPB_STATUS_NOT_READY,
             cpb_status::CPB_STATUS_NO_PEER_SESSION,
+            cpb_status::CPB_STATUS_PEER_KEY_COPIED,
             cpb_status::CPB_STATUS_CAPACITY,
         ]
         .contains(&status),
         "cpb_core_send_data" => [cpb_status::CPB_STATUS_OK, cpb_status::CPB_STATUS_BLOCKED].contains(&status),
+        "cpb_core_get_admission_request" => status == cpb_status::CPB_STATUS_EMPTY || Refusal::AnyStatus.admits(status),
         _ if ALWAYS_TAKEN.contains(&function) => status == cpb_status::CPB_STATUS_OK,
         _ => Refusal::AnyStatus.admits(status),
     }
@@ -626,8 +636,7 @@ const REFUSED_WHILE_A_RECORD_IS_MISSING: [&str; 5] = [
 /// As `a_running_group_admits`, in a group whose applications may be slow to store a record or fail to: what
 /// the group owner approved then waits, and until it is taken the host gives `CPB_STATUS_WRONG_STATE` to the
 /// next approval (api.md 8.3); a call that needs a random value before the random seed of the startup is
-/// stored gives `CPB_STATUS_SEED_NOT_STORED` (api.md 2.5). A startup is admitted nothing more. The host gives
-/// `CPB_STATUS_EMPTY` past its last admission request.
+/// stored gives `CPB_STATUS_SEED_NOT_STORED` (api.md 2.5). A startup is admitted nothing more.
 #[must_use]
 pub fn a_group_with_failing_storage_admits(function: &str, status: cpb_status) -> bool {
     let waits = match status {
@@ -635,10 +644,7 @@ pub fn a_group_with_failing_storage_admits(function: &str, status: cpb_status) -
         cpb_status::CPB_STATUS_WRONG_STATE => function != "cpb_core_receive",
         _ => false,
     };
-    let is_past_the_last = function == "cpb_core_get_admission_request" && status == cpb_status::CPB_STATUS_EMPTY;
-    a_running_group_admits(function, status)
-        || is_past_the_last
-        || (waits && REFUSED_WHILE_A_RECORD_IS_MISSING.contains(&function))
+    a_running_group_admits(function, status) || (waits && REFUSED_WHILE_A_RECORD_IS_MISSING.contains(&function))
 }
 
 /// Who is given a bootstrapping code.
@@ -1011,7 +1017,7 @@ mod tests {
     }
 
     #[test]
-    fn a_host_names_a_key_outside_its_group_once() {
+    fn a_host_names_each_session_of_a_key_outside_its_group_once() {
         let known = genuine(&[]);
         let outside = with_line(1, &announced(STRANGER, 1, None));
         let named = |device: &[u8]| {
@@ -1022,8 +1028,12 @@ mod tests {
         assert!(!lawful(DeviceState::Host, &announced(OTHER, 1, None), &named(OTHER), &known));
         assert!(!lawful(DeviceState::HostAfterClosure, &outside, &named(STRANGER), &known));
         assert!(!lawful(DeviceState::Member, &outside, &named(STRANGER), &known));
-        let answered = BTreeSet::from([STRANGER.to_vec()]);
-        assert!(!lawful_after(DeviceState::Host, &outside, &named(STRANGER), &known, &answered, &[]));
+        let after = |session: &[u8]| {
+            let answered = BTreeSet::from([[STRANGER, session].concat()]);
+            lawful_after(DeviceState::Host, &outside, &named(STRANGER), &known, &answered, &[])
+        };
+        assert!(!after(b"session"));
+        assert!(after(b"another"));
     }
 
     #[test]
@@ -1119,6 +1129,8 @@ mod tests {
         assert!(!a_running_group_admits("cpb_core_load_record", cpb_status::CPB_STATUS_INVALID_RECORD));
         assert!(a_running_group_admits("cpb_core_cancel_suspension", cpb_status::CPB_STATUS_WRONG_STATE));
         assert!(!a_running_group_admits("cpb_core_cancel_suspension", cpb_status::CPB_STATUS_NOT_BUILT));
+        assert!(a_running_group_admits("cpb_core_get_admission_request", cpb_status::CPB_STATUS_EMPTY));
+        assert!(!a_running_group_admits("cpb_core_open_transfer", cpb_status::CPB_STATUS_EMPTY));
     }
 
     #[test]

@@ -58,7 +58,7 @@ impl Core<'_> {
     /// Host: the session held of `device` was announced: beside a line of the group state the host
     /// holds if `shows_hosted`, which ends what is owed and makes the host send again the addressed
     /// session announcement the device may have discarded. Otherwise a `HostLine` is owed, once for the
-    /// session.
+    /// session, unless the device has shown such a line in this session before.
     pub(super) fn note_group_state_shown(&mut self, device: KeyReference, shows_hosted: bool) {
         let Some(slot) = self.peer_slot(device.as_bytes()) else { return };
         let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { return };
@@ -72,10 +72,12 @@ impl Core<'_> {
             }
             return;
         }
-        // The same announcement may come without its line after it: the device holds what it showed.
-        if peer.shown != GroupStateShown::Hosted {
-            peer.shown = GroupStateShown::Other;
+        // The same announcement may come without its line after it: the device holds what it showed, and is
+        // owed nothing any more.
+        if peer.shown == GroupStateShown::Hosted {
+            return;
         }
+        peer.shown = GroupStateShown::Other;
         if peer.host_line == HostLineAnswer::NotOwed {
             peer.host_line = HostLineAnswer::Owed;
         }

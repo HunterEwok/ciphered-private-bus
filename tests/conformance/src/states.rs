@@ -4,7 +4,7 @@
 //! The device states of format Appendix C.1, each reached through the interface, and the check
 //! that a device discarded an input and changed nothing (format 3.5, api.md 4.1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use cpb_simulator::interface::{Destination, Event, EventDetail};
@@ -524,7 +524,22 @@ pub fn discards_naming_one_of(
     bytes: Vec<u8>,
     allowed: &[cpb_check],
 ) -> Result<bool, Failure> {
-    discards_and_answers(world, claim, device, (from_address, bytes), allowed, None)
+    Ok(discards_and_answers(world, claim, device, (from_address, bytes), allowed, None)?.is_none())
+}
+
+/// As `discards_naming`; gives what the device did instead, for a test that says so where it fails.
+///
+/// # Errors
+///
+/// As `discards_naming`.
+pub fn done_in_place_of_a_discard(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    message: (&[u8], Vec<u8>),
+    check: cpb_check,
+) -> Result<Option<String>, Failure> {
+    discards_and_answers(world, claim, device, message, &[check], None)
 }
 
 /// The packet a device sends again when it is given again a message of a bootstrapping exchange it has
@@ -563,7 +578,7 @@ pub fn discards_and_sends_again(
     allowed: &[cpb_check],
     again: &PacketAgain<'_>,
 ) -> Result<bool, Failure> {
-    discards_and_answers(world, claim, device, message, allowed, Some(again))
+    Ok(discards_and_answers(world, claim, device, message, allowed, Some(again))?.is_none())
 }
 
 /// The kind of a message a device sent and the kind of its destination, for a result line.
@@ -578,7 +593,7 @@ fn kind_and_destination(sent: &Envelope) -> String {
 }
 
 /// Gives the device the bytes of `message` from its address and records whether it discarded them, changed
-/// nothing and sent nothing but the packet `again` tells of.
+/// nothing and sent nothing but the packet `again` tells of. Gives what was observed if not so.
 fn discards_and_answers(
     world: &mut World,
     claim: Claim<'_>,
@@ -586,7 +601,7 @@ fn discards_and_answers(
     message: (&[u8], Vec<u8>),
     allowed: &[cpb_check],
     again: Option<&PacketAgain<'_>>,
-) -> Result<bool, Failure> {
+) -> Result<Option<String>, Failure> {
     let (from_address, bytes) = message;
     let before = snapshot(world, device)?;
     let mark = world.mark();
@@ -608,10 +623,10 @@ fn discards_and_answers(
     let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after && named;
     let observed = format!(
         "{} returned {:?}; checks {checks:?}; sent {sent} {named_messages:?}; signature requests {signatures}; \
-         events: {events}; snapshot and records unchanged: {}",
+         events: {events}; {}",
         call.function,
         call.status,
-        before == after
+        changes_between(&before, &after)
     );
     let unnamed = !allowed.iter().any(|check| claim.expected.contains(check.name().unwrap_or_default()));
     let expected = if allowed.is_empty() || !unnamed {
@@ -621,7 +636,26 @@ fn discards_and_answers(
         format!("{}; the log names {}", claim.expected, listed.join(" or "))
     };
     record(world, Claim { expected: &expected, ..claim }, &observed, held)?;
-    Ok(held)
+    Ok((!held).then_some(observed))
+}
+
+/// What differs between two snapshots of a device, for a result line: a record by its name alone.
+fn changes_between(before: &Snapshot, after: &Snapshot) -> String {
+    if before == after {
+        return "snapshot and records unchanged".to_owned();
+    }
+    let mut parts = Vec::new();
+    if before.state != after.state {
+        parts.push(format!("state {:?} then {:?}", before.state, after.state));
+    }
+    if before.peers != after.peers {
+        parts.push(format!("sessions held {:?} then {:?}", before.peers, after.peers));
+    }
+    let names: BTreeSet<&RecordName> = before.records.keys().chain(after.records.keys()).collect();
+    let written: Vec<_> =
+        names.into_iter().filter(|name| before.records.get(*name) != after.records.get(*name)).collect();
+    parts.push(format!("records changed {written:?}, writes asked for {} then {}", before.writes, after.writes));
+    format!("snapshot or records changed: {}", parts.join("; "))
 }
 
 /// A message with another group state than the one the device holds, under the epoch and number of that one and
@@ -643,6 +677,7 @@ pub struct ConflictingState<'a> {
 /// `CPB_CHECK_CONFLICTING_GROUP_STATE`, and for the first of them the device reports
 /// `CPB_EVENT_CONFLICTING_GROUP_STATE` with the group state it holds, and nothing else; it sends nothing, asks for
 /// no signature and no write, and its snapshot stays as it was but for the version (format 7.4, 9.7; api.md 5.3).
+/// Gives what was observed if not so.
 ///
 /// # Errors
 ///
@@ -652,7 +687,7 @@ pub fn reports_conflicting_group_state(
     claim: Claim<'_>,
     device: usize,
     message: ConflictingState<'_>,
-) -> Result<bool, Failure> {
+) -> Result<Option<String>, Failure> {
     let held = state_of(world, device)?;
     let mut unchanged = snapshot(world, device)?;
     let mark = world.mark();
@@ -686,7 +721,7 @@ pub fn reports_conflicting_group_state(
         after == unchanged
     );
     record(world, claim, &observed, is_held)?;
-    Ok(is_held)
+    Ok((!is_held).then_some(observed))
 }
 
 /// Whether `event` is a `CPB_EVENT_CONFLICTING_GROUP_STATE` that describes the group state of the snapshot `held`,

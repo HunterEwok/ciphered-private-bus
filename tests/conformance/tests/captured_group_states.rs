@@ -151,9 +151,12 @@ fn a_group_state_that_differs_under_the_number_held_is_not_taken() -> Result<(),
             let claim = discard_claim(TEST, &["F-048", "R-029"], "goal 2; format 7.4; api.md 5.3, A.5", &expected);
             let names = Some((member.name.as_slice(), GROUP_NAME));
             let message = ConflictingState { from_address: &bearer.address, bytes: line.clone(), is_first, names };
-            if !reports_conflicting_group_state(&mut world, claim, member.device, message)? {
-                failed.push(format!("F-048 {suite:?}: another group state under the number held; {told}"));
-            }
+            let found = reports_conflicting_group_state(&mut world, claim, member.device, message)?;
+            failed.extend(
+                found.map(|found| {
+                    format!("F-048 {suite:?}: another group state under the number held; {told}: {found}")
+                }),
+            );
         }
         let full = captured.full_group_state(&mut world, &owner, &[&renamed, &member], held.saturating_add(1))?;
         let line = captured.host_line_of(&mut world, &bearer, &full, &member.reference, &[])?;

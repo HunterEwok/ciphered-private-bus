@@ -1177,8 +1177,9 @@ fn number_held_by(world: &mut World, captured: &Captured, device: &CapturedDevic
     Ok(captured.command(world, device, "state", [])?.get("group_state_number").and_then(Value::as_number))
 }
 
-/// The group owner approves a group state with `changes`; the core member and the captured one take it, and
-/// nothing the captured one sends arrives, so the core member does not hold its line in that group state.
+/// The group owner approves a group state with `changes`; the core member and the captured one take it, and of what
+/// the captured one sends only that to the host arrives, with which it asks for the group state: the core member
+/// does not hold its line in that group state.
 fn takes_a_state_without_the_line_of(
     world: &mut World,
     test: &str,
@@ -1190,7 +1191,12 @@ fn takes_a_state_without_the_line_of(
     let (member, other) = pair;
     let before = state_of(world, member.device)?.group_state_number;
     approve_in_flight(world, test, group, changes)?;
-    deliver_holding(world, |envelope| envelope.from == Participant::Captured(other.position))?;
+    let host = &group.host.reference;
+    deliver_holding(world, |envelope| {
+        let is_to_the_host =
+            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == host);
+        envelope.from == Participant::Captured(other.position) && !is_to_the_host
+    })?;
     let after = state_of(world, member.device)?.group_state_number;
     let theirs = number_held_by(world, captured, other)?;
     step(

@@ -20,8 +20,8 @@ use cpb_conformance::captured::{
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::group::{
-    admit_held_devices, begin_member_sessions, epochs_changed_to, event_kinds, new_device, reported, settle_network,
-    state_of, step, step_ok,
+    admit_held_devices, begin_member_sessions, epochs_accepted, epochs_changed_to, event_kinds, new_device, reported,
+    settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::GROUP_COPY_PART;
@@ -220,15 +220,16 @@ fn an_update_packet_does_not_lead_to_a_group_that_reuses_its_key() -> Result<(),
         let participant = Participant::Device(device);
         let mark = world.mark();
         world.inject(participant, &host.address, packet)?;
-        let epochs = epochs_changed_to(&world, participant, mark);
+        let changed = epochs_changed_to(&world, participant, mark);
+        let accepted = epochs_accepted(&world, participant, mark);
         step(
             &world,
             TEST,
             "format 9.7; api.md A.2",
-            "the group member takes the packet with an owner key update that names another recovery key: \
-             CPB_EVENT_EPOCH_CHANGED with the next epoch",
-            &format!("epoch before {}; epochs changed to {epochs:?}", held.epoch),
-            epochs == [held.epoch.saturating_add(1)],
+            "the group member takes the packet with an owner key update that names another recovery key: one \
+             CPB_EVENT_GROUP_STATE_ACCEPTED with the next epoch and no CPB_EVENT_EPOCH_CHANGED",
+            &format!("epoch before {}; accepted in epochs {accepted:?}; epochs changed to {changed:?}", held.epoch),
+            accepted == [held.epoch.saturating_add(1)] && changed.is_empty(),
         )?;
     }
     fail_if_any(TEST, SEED, &failed)

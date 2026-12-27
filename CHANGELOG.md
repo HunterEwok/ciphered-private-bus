@@ -252,6 +252,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not know, and fills `Limits` and `LogRecord` starting from their defaults. New are
   `CipherSuite::is_built`, which says whether the build holds a suite, and `MessageKind::of_message`,
   which gives the kind of a message from its first bytes. The interface in C does not change.
+- Removal notice (format 7.6): a host answers each session of a key that its group state does
+  not name at most once in each of its own sessions, and no longer each such key once. A removed device
+  that begins a new session is told again.
 
 ### Fixed
 

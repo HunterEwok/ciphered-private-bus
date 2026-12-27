@@ -237,6 +237,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - The builds of one post-quantum cipher suite with the implementation of ML-DSA for little memory have a
   limit of the deepest stack on every measured target, which CI holds them to; the builds with the default
   implementation are builds for computers and are measured without a limit.
+- Message format: a device takes no Group that names its own confirming key as its recovery key, so an owner key
+  update names a new recovery key, never the one it reveals, and a group is created with two different keys.
+  `cpb_core_update_owner_key` and `cpb_core_create_group` give `CPB_STATUS_INVALID_ARGUMENT` for the same key,
+  as does `cpb_core_start_bootstrapping` for a bootstrapping code with such a Group.
+- C interface: `CPB_EVENT_CONFLICTING_GROUP_STATE` is new. The core gives it when it discards a group state that
+  is validly signed under the number of the group state it holds and differs from it, which shows a stolen owner
+  key or an error of the group owner.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.

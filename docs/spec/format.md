@@ -964,13 +964,20 @@ struct {
   before `public_key` in RecoveryKey because it sets the key's length. In this version of the
   specification `confirming_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take
   an owner key update that names another suite.
+- The recovery key of an epoch is another key than its confirming key. A device MUST NOT take a Group,
+  whatever message it comes with, whose `recovery_key_hash` equals
+  `RefHash("CPB recovery key", recovery_key)` over the RecoveryKey of the suite of the group and the
+  `confirming_key` of that Group. A recovery key is not open before the owner key update that reveals
+  it, while a confirming key is; and a key named again after its update would sign two owner key
+  updates ([GOALS], Assumptions, 1).
 - The update is signed with `confirming_key.public_key` over the `SignatureContent` of the cipher
   suite and the Group of epoch w (Section 3.4). It does not state w + 1: the device counts it.
 - An OwnerKeyUpdate is a link. A device that holds the Group G of epoch w takes a link only if the
   link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and
   `confirming_key.cipher_suite` are the suite of its group,
-  `RefHash("CPB recovery key", confirming_key)` equals `G.recovery_key_hash`, and the signature
-  verifies with `confirming_key.public_key`. It then holds the Group of epoch w + 1, made of
+  `RefHash("CPB recovery key", confirming_key)` equals `G.recovery_key_hash`, the link's
+  `recovery_key_hash` differs from `G.recovery_key_hash`, and the signature verifies with
+  `confirming_key.public_key`. It then holds the Group of epoch w + 1, made of
   `confirming_key.public_key`, `G.epoch + 1` and the link's `recovery_key_hash`, and moves into
   that epoch. A list of OwnerKeyUpdate values is in order of epoch, each link's `group` equal to the
   Group that the link before it reached.
@@ -1390,7 +1397,9 @@ order, and discards the whole message at the first check that fails:
 2. `group_state` verifies over the Group reached by the last link, or over the Group the receiver
    holds if the list is empty. If the receiver has the owner key of that epoch, `group_state` has
    the same `owner_key` (Section 6.1).
-3. `group_state` is later than the group state the receiver holds.
+3. `group_state` is later than the group state the receiver holds. The receiver MUST NOT take
+   another group state (Section 6.1) with the epoch and number of the one it holds, and MUST report
+   it to the application, whatever the rest of the message holds.
 4. `host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to
    `group_state.root` (Section 6.2). If `group_state` is of the epoch of the group state the
    receiver holds, `host_line.member_key` is the device key of the host of that group state (Section
@@ -1405,10 +1414,13 @@ group state ([GOALS], goal 3), and if it has reached a later epoch, it begins a 
 ([GLOSSARY], Session). It takes the group state certificate, the group name and its own display name
 from the host of `group_state` (Sections 9.6 and 9.11). A HostLine whose group state is not later
 than the one the receiver holds changes nothing: the receiver keeps its group state certificate, its
-transfers and its session. A receiver whose key `own_absence` shows absent is removed, unless it is
-a new device that no group state it held has named, as Section 9.7 says. A device that `group_state`
-names as host takes that group state only by an approval of the group owner on it (Section 11.3),
-and discards a HostLine whose `group_state` names it as host. A host that takes a HostLine whose
+transfers and its session. The group owner does not approve two group states with the same number
+([GOALS], Assumptions, 1), so another group state under the number of the one the receiver holds
+shows that the owner key of that epoch is stolen or that the group owner has made an error; the next
+owner key update ends the use of that owner key (Section 11.4). A receiver whose key `own_absence`
+shows absent is removed, unless it is a new device that no group state it held has named, as Section
+9.7 says. A device that `group_state` names as host takes that group state only by an approval of the
+group owner on it (Section 11.3), and discards a HostLine whose `group_state` names it as host. A host that takes a HostLine whose
 `group_state` names another host, which check 4 lets it do only while it holds no group state of the
 epoch the message reaches, stops being the host at once and goes on as Section 11.6 says of the
 former host. With `default_kept_owner_key_updates` owner key updates, the default number the host
@@ -2243,7 +2255,9 @@ struct {
   group state: it takes `group_name` and the name in `own_line`. It takes `group_state_certificate`
   as Section 6.7 says; one it does not take is neither an error nor a second acceptance.
   If `group_state` is earlier than the one the receiver holds, it takes nothing from
-  the packet.
+  the packet. If it is another group state with the epoch and number of the one the receiver holds,
+  the receiver MUST discard the packet and MUST report it to the application, whatever the rest of
+  the packet holds (Section 7.4).
 
 The certificate packet and the group state update packet are two kinds, so that the host does not
 send a GroupState with an owner signature (32 734 bytes in suite 0x0002) in answer to every session
@@ -2607,9 +2621,10 @@ give, changes nothing.
 The group is created on the device that will be its first host ([GOALS], Group Life Cycle, step 1).
 The application gives a new device the cipher suite, the public confirming key of epoch 0 and the
 public recovery key. The confirming key of epoch 0 signs nothing but the confirmation of the owner
-key of that epoch (Section 6.10). The device makes the Group of epoch 0 from them and asks for the
-RecoveryKeyProof of that Group (Section 6.9). Once the proof verifies, the device keeps the cipher
-suite, the Group and the proof in nonvolatile memory. It is then a host without a group state
+key of that epoch (Section 6.10). If the two are one key, the device refuses to create the group
+(Section 6.5) and asks for no signature. The device makes the Group of epoch 0 from them and asks for
+the RecoveryKeyProof of that Group (Section 6.9). Once the proof verifies, the device keeps the
+cipher suite, the Group and the proof in nonvolatile memory. It is then a host without a group state
 (Appendix C): it holds no session, announces nothing and takes nothing from the network.
 
 The first group state has one line, that of the device itself, and names it as host. The group owner
@@ -2662,7 +2677,8 @@ holds it.
 ### 11.4. Owner Key Update
 
 The application gives the host, or a device that is to become the host (Section 11.6), the public
-recovery key, which the update reveals, and the public key of the new recovery key. The device
+recovery key, which the update reveals, and the public key of the new recovery key. If the two are
+one key, the device refuses the update (Section 6.5) and asks for no signature. The device
 asks for two signatures: that of the OwnerKeyUpdate with the recovery key (Section 6.5), and that
 of the RecoveryKeyProof of the Group of the new epoch with the new recovery key (Section 6.9).
 The order is that of Section 11.3: once both signatures verify, the device stores the update and the
@@ -3261,8 +3277,9 @@ The values each place assigns are kept in the registries of Section 16.
   Group it is made for (Section 3.4) and is taken in no other. A party that obtains the recovery
   key controls the group from the next epoch on, as a stolen owner key does without pre-rotation
   ([GOALS], Assumptions). A closure signed in advance reveals the recovery key of its epoch to
-  whoever holds it, before the update does; the hash hides the recovery key from everyone else. A
-  device that stays in an epoch the group has left takes the closure signed in advance for that
+  whoever holds it, before the update does; the hash hides the recovery key from everyone else, and
+  no key that an owner key update has revealed is the recovery key of the epoch it begins (Section
+  6.5). A device that stays in an epoch the group has left takes the closure signed in advance for that
   epoch, if someone delivers it, and stops; the group owner can keep such closures from being
   delivered only by keeping them to itself.
 - **Non-extractable device keys.** An implementation SHOULD keep the device key in storage from
@@ -3910,9 +3927,9 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Bootstrapped | `copied_key_evidence` | discards it without checking it: only a group member and the host take copied key evidence | the same | 7.3 |
 | Group member without a group state certificate, Group member | `copied_key_evidence` | if it is about its own key and is valid, it holds it, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); if it is about the key of the host or of a device whose session it holds and is valid, it reports `CPB_EVENT_COPIED_KEY_EVIDENCE`, sends it at once to the host, keeps the key reference in nonvolatile memory, drops that session and accepts nothing more from that device; any other it discards without checking it | Stopped, the same | 7.3 |
 | Host without a group state certificate, Host | `copied_key_evidence` | if it is about its own key and is valid, it stops (Sections 6.7 and 7.3); if it is about the key of a line of its group state and is valid, it keeps the evidence in nonvolatile memory, lists that line in `revoked` of the group state certificates it makes, and sends the evidence in evidence packets, after the certificate packet that carries the revocation, to each group member that exchanges packets with that device (Sections 6.7 and 9.14); any other it discards | Stopped, the same | 6.7, 7.3, 9.14 |
-| Bootstrapped | `host_line` | checks it as Section 7.4 says; if it passes and `own_line` names it, it moves into the epoch it reached, takes the group state, the host's line and its own line in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, begins a new session if it reached a later epoch and then drops what it holds of a group copy, and sends the host a state request packet (Section 9.11); if `own_absence` shows its key absent, it is not removed: it discards the HostLine and waits for a group state that names it (Section 9.7); a group state not later than its own changes nothing; one that fails a check it discards | Group member without a group state certificate, the same | 7.4, 9.7, 9.11, 11.5 |
-| Group member without a group state certificate, Group member | `host_line` | checks it as Section 7.4 says; if it passes and `own_line` names it, it moves into the epoch it reached, takes the group state, the host's line and its own line in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, ends its transfers, begins a new session if it reached a later epoch and then drops what it holds of a group copy, and sends the host of that group state a state request packet (Section 9.11); if `own_absence` shows its key absent, it keeps in nonvolatile memory that it was removed, reports `CPB_EVENT_STOPPED` and stops (Section 7.6); a group state not later than its own changes nothing; one that fails a check it discards | Group member without a group state certificate, Stopped, the same | 7.4, 7.6, 9.11, 11.5 |
-| Host without a group state certificate, Host | `host_line` | checks it as Section 7.4 says; one whose `group_state` names it as host it discards (Section 7.4); if it passes and names another host, it stops being the host at once, reports `CPB_EVENT_HOST_LOST`, drops what the group owner approved on it, deletes what it held as host, keeping the copied key evidence until it has sent it to the new host and the references of copied keys, and goes on as Section 11.6 says: as a group member of that group state if `own_line` names it, and otherwise, once it has deleted what it held as host, it stops as removed; a group state not later than its own changes nothing; one that fails a check it discards | Group member without a group state certificate, Stopped, the same | 7.3, 7.4, 11.6 |
+| Bootstrapped | `host_line` | checks it as Section 7.4 says; if it passes and `own_line` names it, it moves into the epoch it reached, takes the group state, the host's line and its own line in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, begins a new session if it reached a later epoch and then drops what it holds of a group copy, and sends the host a state request packet (Section 9.11); if `own_absence` shows its key absent, it is not removed: it discards the HostLine and waits for a group state that names it (Section 9.7); a group state not later than its own changes nothing; another group state with the epoch and number of its own it reports with `CPB_EVENT_CONFLICTING_GROUP_STATE` (Section 7.4); one that fails a check it discards | Group member without a group state certificate, the same | 7.4, 9.7, 9.11, 11.5 |
+| Group member without a group state certificate, Group member | `host_line` | checks it as Section 7.4 says; if it passes and `own_line` names it, it moves into the epoch it reached, takes the group state, the host's line and its own line in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, ends its transfers, begins a new session if it reached a later epoch and then drops what it holds of a group copy, and sends the host of that group state a state request packet (Section 9.11); if `own_absence` shows its key absent, it keeps in nonvolatile memory that it was removed, reports `CPB_EVENT_STOPPED` and stops (Section 7.6); a group state not later than its own changes nothing; another group state with the epoch and number of its own it reports with `CPB_EVENT_CONFLICTING_GROUP_STATE` (Section 7.4); one that fails a check it discards | Group member without a group state certificate, Stopped, the same | 7.4, 7.6, 9.11, 11.5 |
+| Host without a group state certificate, Host | `host_line` | checks it as Section 7.4 says; one whose `group_state` names it as host it discards (Section 7.4); if it passes and names another host, it stops being the host at once, reports `CPB_EVENT_HOST_LOST`, drops what the group owner approved on it, deletes what it held as host, keeping the copied key evidence until it has sent it to the new host and the references of copied keys, and goes on as Section 11.6 says: as a group member of that group state if `own_line` names it, and otherwise, once it has deleted what it held as host, it stops as removed; a group state not later than its own changes nothing; another group state with the epoch and number of its own it reports with `CPB_EVENT_CONFLICTING_GROUP_STATE` (Section 7.4); one that fails a check it discards | Group member without a group state certificate, Stopped, the same | 7.3, 7.4, 11.6 |
 | Bootstrapped | `key_not_in_group` | discards it: a new device that no group state it held has named discards a KeyNotInGroup | the same | 7.6 |
 | Group member without a group state certificate, Group member, Host without a group state certificate, Host | `key_not_in_group` | if it names its key and its current session, it answers its sender, at most once in the session, with an AnnouncementWithState: its group state, its line with the inclusion proof and its session announcement; otherwise it discards it | the same | 7.6 |
 | New device, Bootstrapped, Group member without a group state certificate, Group member | `announcement_with_state`, `new_device_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_device_announcement`, `short_code_device_confirmation` | discards it: only the host takes it | the same | 7.6, 8.2, 8.4, 8.6 |
@@ -3930,7 +3947,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | New device | `setup`, `data`, `certificate`, `group_state_update`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence` | discards it: it holds no key of a pipe under which a packet opens (Section 9.3), and nothing but the bootstrap packet is taken under the key of a bootstrapping exchange (Section 9.9) | the same | 9.3, 9.4, 9.9 |
 | New device | `bootstrap` | if it opens under the key of its bootstrapping exchange, after a valid confirmP with a short code, and passes the checks of Section 9.9, it takes the group state and the host's line, reports `CPB_EVENT_BOOTSTRAPPED`, answers with a bootstrap acknowledgement carrying its proposed display name, the window of a short code closes, and it deletes the registration of a short code and its count of failed attempts (Section 8.6); otherwise it discards it | Bootstrapped, the same | 8.6, 9.9, 9.12 |
 | Bootstrapped | `setup`, `data`, `certificate`, `update_unavailable`, `state_request`, `evidence`, `bootstrap`, `bootstrap_ack` | discards it: it is no group member, the host gives it its first group state that names it in a group state update packet, and nothing else is taken under the key of a bootstrapping exchange; to a bootstrap packet that comes again in the exchange in which it was bootstrapped it sends its bootstrap acknowledgement again (Section 9.9) | the same | 9.4, 9.5, 9.6, 9.8, 9.9, 9.12, 9.13 |
-| Bootstrapped | `group_state_update` | checks it as Section 9.7 says; if `own_line` names it, it takes the group state, the host's line, its own line and name and the group name in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, and takes the group state certificate as the first of that group state (Section 6.7); if `own_absence` shows its key absent, it discards the packet and waits for a group state that names it; any other it discards | Group member, the same | 6.7, 9.7, 9.9 |
+| Bootstrapped | `group_state_update` | checks it as Section 9.7 says; if `own_line` names it, it takes the group state, the host's line, its own line and name and the group name in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, and takes the group state certificate as the first of that group state (Section 6.7); if `own_absence` shows its key absent, it discards the packet and waits for a group state that names it; any other it discards; another group state with the epoch and number of its own it reports with `CPB_EVENT_CONFLICTING_GROUP_STATE` (Section 9.7) | Group member, the same | 6.7, 9.7, 9.9 |
 | Bootstrapped | `line` | takes the host's line and name if they pass the checks of Section 9.13; otherwise it discards it | the same | 9.13 |
 | Group member without a group state certificate | `setup`, `data` | from the host, as a group member does (below); from any other device it discards a setup packet, and so has no transfer in which to take a data packet | the same | 9.5, 9.13 |
 | Group member | `setup` | takes it if the epoch of its key and its `group_state_number` are the pair of the group state it holds, it holds the sender's line in that group state, the sender is the host or that line's `permissions` contain its line index, the transfer number is above its threshold for that sender and not taken before, and neither the sender's nor its own line is suspended, revoked or of a key it keeps as copied; it then reports `CPB_EVENT_TRANSFER_OPENED`; otherwise it discards it | the same | 6.7, 7.3, 9.5, 9.13 |
@@ -3938,7 +3955,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state certificate, Host | `setup` | takes it as a group member does: from a group member whose line it holds, whose `permissions` contain its line index, under the other checks of Section 9.5, and reports `CPB_EVENT_TRANSFER_OPENED`; otherwise it discards it | the same | 9.5, 9.13 |
 | Host without a group state certificate, Host | `data` | takes it as a group member does, under the checks of Section 9.5, and reports `CPB_EVENT_PACKET_ACCEPTED`; otherwise it discards it | the same | 9.5 |
 | Group member without a group state certificate, Group member | `certificate` | if the group state certificate names the group state it holds, and that is of its epoch, it takes it as Section 6.7 says, reports `CPB_EVENT_READY` the first time in the session and `CPB_EVENT_SUSPENSION_CHANGED` or `CPB_EVENT_KEY_REVOCATION_CHANGED` where they change, and keeps its host number and hash in nonvolatile memory; if it names a later group state or epoch, it sends the host a state request packet (Section 9.11); otherwise it keeps what it holds | Group member, the same | 6.7, 9.6, 9.11 |
-| Group member without a group state certificate, Group member | `group_state_update` | checks it as Section 9.7 says and discards the whole packet at a failed check; a later group state with `own_line` it takes with the host's line, its own line and name and the group name, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, ends its transfers and takes the group state certificate as the first of that group state; at a later epoch it begins a new session there (Section 7.1) and drops what it holds of a group copy; with `own_absence` it keeps in nonvolatile memory that it was removed, reports `CPB_EVENT_STOPPED` and stops; for the group state it holds it takes the names and the group state certificate as Section 6.7 says; for an earlier one it takes nothing | Group member, Group member without a group state certificate, Stopped, the same | 6.7, 7.1, 7.6, 9.7, 11.5 |
+| Group member without a group state certificate, Group member | `group_state_update` | checks it as Section 9.7 says and discards the whole packet at a failed check; a later group state with `own_line` it takes with the host's line, its own line and name and the group name, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, ends its transfers and takes the group state certificate as the first of that group state; at a later epoch it begins a new session there (Section 7.1) and drops what it holds of a group copy; with `own_absence` it keeps in nonvolatile memory that it was removed, reports `CPB_EVENT_STOPPED` and stops; for the group state it holds it takes the names and the group state certificate as Section 6.7 says; for an earlier one it takes nothing; another group state with the epoch and number of its own it reports with `CPB_EVENT_CONFLICTING_GROUP_STATE` (Section 9.7) | Group member, Group member without a group state certificate, Stopped, the same | 6.7, 7.1, 7.6, 9.7, 11.5 |
 | Group member without a group state certificate, Group member | `update_unavailable` | if it comes from a session of the host of the group state it holds, under the key of a pipe whose Group is the Group it holds, it waits for the missing owner key updates and reports `CPB_EVENT_UPDATE_UNAVAILABLE`, and keeps everything else it holds, its session and its transfers included; if it waits already, the packet changes nothing; otherwise it discards it | the same | 9.8 |
 | Group member without a group state certificate, Group member | `bootstrap`, `bootstrap_ack` | discards it: the kind does not belong to the pair exchange of its key | the same | 9.4 |
 | Group member without a group state certificate, Group member | `state_request` | discards it: a state request goes only from a group member to the host | the same | 9.4 |

@@ -556,7 +556,9 @@ typedef enum cpb_check {
      */
     CPB_CHECK_GROUP_STATE_NUMBER = 16,
     /**
-     * A group state differs from one accepted under the same number (goal 2).
+     * A group state differs from one accepted under the same number (goal 2, format 7.4, 9.7). If
+     * its owner signature verifies with the owner key the core holds for that epoch, the core also
+     * gives CPB_EVENT_CONFLICTING_GROUP_STATE.
      */
     CPB_CHECK_CONFLICTING_GROUP_STATE = 17,
     /**
@@ -622,7 +624,8 @@ typedef enum cpb_check {
     CPB_CHECK_ABSENCE_PROOF = 33,
     /**
      * The recovery key that an owner key update or a group closure reveals, or that the application
-     * gives, does not have the recovery key hash of the Group (format 6.5, 6.6, 6.9, 11.1).
+     * gives, does not have the recovery key hash of the Group, or a Group names its own confirming
+     * key as its recovery key (format 6.5, 6.6, 6.9, 11.1).
      */
     CPB_CHECK_RECOVERY_KEY = 34,
     /**
@@ -1316,6 +1319,14 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_EPOCH_CHANGED = 3,
     /**
+     * The core discarded a group state with the epoch, the number and the owner key of the one it
+     * holds, and with a valid owner signature, that is another group state: the owner key of the
+     * epoch is stolen or the group owner has made an error. The core keeps the group state it holds
+     * and goes on. Given at most once for each group state the core holds, until a restart (goal 2,
+     * format 7.4, 9.7).
+     */
+    CPB_EVENT_CONFLICTING_GROUP_STATE = 24,
+    /**
      * A session of a device linked by a permission, or of the host, is now held; transfers with it
      * can begin.
      */
@@ -1857,8 +1868,7 @@ typedef struct cpb_core_state {
      */
     cpb_key_reference device;
     /**
-     * Grows by one with every event that changes anything this structure or cpb_core_get_peer
-     * shows.
+     * Grows by one with every event.
      */
     uint64_t state_version;
     /**
@@ -2023,7 +2033,9 @@ typedef struct cpb_event_transfer_ended {
 } cpb_event_transfer_ended;
 
 /**
- * Detail of CPB_EVENT_GROUP_STATE_ACCEPTED and CPB_EVENT_EPOCH_CHANGED.
+ * Detail of CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and
+ * CPB_EVENT_CONFLICTING_GROUP_STATE. For the last it describes the group state the core holds, not
+ * the one it discarded.
  */
 typedef struct cpb_event_group_state {
     /**
@@ -2150,7 +2162,8 @@ typedef union cpb_event_detail {
      */
     cpb_event_transfer_ended transfer_ended;
     /**
-     * For CPB_EVENT_GROUP_STATE_ACCEPTED and CPB_EVENT_EPOCH_CHANGED.
+     * For CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and
+     * CPB_EVENT_CONFLICTING_GROUP_STATE.
      */
     cpb_event_group_state group_state;
     /**
@@ -3033,11 +3046,12 @@ cpb_status cpb_core_issue_device_bootstrapping_code(
 /**
  * New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one
  * this device issued, and sends the new device announcement (format 8.2). A code that names the key
- * of another device gives CPB_STATUS_INVALID_ARGUMENT, and a code of a later minor version (format
- * 3.3) that together with the proposed display name exceeds the space the core has for them gives
- * CPB_STATUS_CAPACITY; nothing is sent in either case. The proposed display name goes to the host
- * in the bootstrap acknowledgement. Not thread-safe: call it for one object from one thread at a
- * time.
+ * of another device gives CPB_STATUS_INVALID_ARGUMENT; so does a code whose Group names its own
+ * confirming key as its recovery key (format 6.5), with CPB_CHECK_RECOVERY_KEY in the log record. A
+ * code of a later minor version (format 3.3) that together with the proposed display name exceeds
+ * the space the core has for them gives CPB_STATUS_CAPACITY. In each of these cases nothing is sent
+ * and nothing changes. The proposed display name goes to the host in the bootstrap acknowledgement.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3150,7 +3164,9 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint
  * Creates a group on a new device, which will be its first host (format 11.2). The core makes the
  * Group of epoch 0 and asks the recovery key for the recovery key proof of that Group. Once that
  * signature is given and the records are confirmed, the core is a host without a group state: the
- * group owner begins a draft, adds this device and approves the first group state.
+ * group owner begins a draft, adds this device and approves the first group state. A recovery key
+ * that is the confirming key of epoch 0 gives CPB_STATUS_INVALID_ARGUMENT, with
+ * CPB_CHECK_RECOVERY_KEY in the log record, and asks for no signature (format 6.5).
  * CPB_STATUS_WRONG_STATE on a core that holds a group. Not thread-safe: call it for one object from
  * one thread at a time.
  *
@@ -3418,16 +3434,17 @@ cpb_status cpb_core_approve_draft(
  * codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device
  * that took a group copy then ends its session, sends nothing and becomes a host without a group
  * state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither
- * the group members nor the permissions. A recovery key that is not the one the Group names gives
- * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made
- * with the update would leave a device of the same limits no room for the update that a change of
- * the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the
- * last of those the device keeps after the group state it holds in full (kept_owner_key_updates);
- * on a device that took a group copy and has made no update on it yet, when it would be one more
- * than the device keeps. The group owner first approves a group state of the current epoch.
- * CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and
- * while something the group owner approved is not yet taken. Not thread-safe: call it for one
- * object from one thread at a time.
+ * the group members nor the permissions. A recovery key that is not the one the Group names, or a
+ * new recovery key that is that same key, gives CPB_STATUS_INVALID_ARGUMENT, with
+ * CPB_CHECK_RECOVERY_KEY in the log record, and asks for no signature. CPB_STATUS_CAPACITY, and
+ * nothing changes, when the group copy made with the update would leave a device of the same limits
+ * no room for the update that a change of the host needs (format 11.6, 13.3): on the host, when the
+ * update would be the last or beyond the last of those the device keeps after the group state it
+ * holds in full (kept_owner_key_updates); on a device that took a group copy and has made no update
+ * on it yet, when it would be one more than the device keeps. The group owner first approves a
+ * group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group,
+ * before its first group state, and while something the group owner approved is not yet taken. Not
+ * thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

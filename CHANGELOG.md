@@ -146,7 +146,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   without room for one more session forgets those of the devices that have not shown their line in
   the group state it holds, and begins a new session. A pipe ends with either of its sessions or when
   a later session or group state replaces it; a device then erases the keys of the pipe and the
-  secrets of both encapsulations, and answers a session announcement once for each pipe. A device
+  secrets of both encapsulations, and makes one answer to a session announcement for each pipe. A device
   erases its session private key whenever its session ends. A device keeps a random seed in
   nonvolatile memory and writes a new one at each startup before it makes any key or random
   value. A group state certificate that
@@ -327,6 +327,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- Two linked devices could stay without common keys: when a group state changed between a session announcement
+  and its answer, or a permission was withdrawn and given back, one of them discarded what the other sent only
+  once. A device now sends the answer it keeps again with each later group state and each time the same
+  announcement comes again, also to a new host, and begins a new session when a pipe ended because the
+  permission was withdrawn (format 7.1, 7.2 and 7.4).
 - A bootstrapped device that takes a group copy reports `CPB_EVENT_EPOCH_CHANGED` once for each owner key
   update of the copy, as a group member does; it reported one event, with the last epoch, for all of them.
 - A device that becomes a group member by a group state update packet with the group state it was shown at

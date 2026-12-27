@@ -2930,7 +2930,7 @@ next = ["group_member_without_certificate"]
 id = "T-027"
 states = ["host_without_certificate", "host"]
 inputs = ["host_line"]
-see = ["copied_key_evidence", "host_line", "former_host"]
+see = ["copied_key_evidence", "host_line", "former_host", "state_request"]
 
 [[outcomes.cases]]
 reaction = "conflicting_group_state"
@@ -2947,7 +2947,7 @@ why = "One of them is that `group_state` does not name the device itself as host
 when = "`own_line` names the device."
 first = ["stop_being_the_host"]
 does = ["Goes on as a group member of that group state."]
-then = ["end_the_transfers", "show_the_new_line"]
+then = ["end_the_transfers", "show_the_new_line", "ask_for_the_group_state"]
 events = ["CPB_EVENT_HOST_LOST", "CPB_EVENT_GROUP_STATE_ACCEPTED"]
 next = ["group_member_without_certificate"]
 

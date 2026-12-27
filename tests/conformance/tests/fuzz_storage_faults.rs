@@ -12,11 +12,12 @@
 //! the act led, and only then are the records looked at. At rest every device holds those of its state and takes
 //! its full load.
 //!
-//! `long_every_store_request_goes_wrong_once` takes every request of every act in one cipher suite. The fuzzer
-//! takes one in each of its runs, of `INPUTS_OF_A_RUN` inputs, in an act, a suite and a way that the seed of the
-//! run says; `CPB_FUZZ_SCHEDULE_SEED` plays the run of one seed. Each names a kind of finding once, with the
-//! account of its first run; `CPB_FUZZ_STORE_FAULT` makes `long_every_store_request_goes_wrong_once` play the one
-//! run that a finding names.
+//! The tests whose names begin with `long_store_faults_` take every request of the act of one scene each, in one
+//! cipher suite, so that they run side by side. The fuzzer takes one in each of its runs, of `INPUTS_OF_A_RUN`
+//! inputs, in an act, a suite and a way that the seed of the run says; `CPB_FUZZ_SCHEDULE_SEED` plays the run of
+//! one seed. Each names a kind of finding once, with the account of its first run; with `CPB_FUZZ_STORE_FAULT` the
+//! test of the scene, which a finding names too, plays the one run that the finding names, and the tests of the
+//! other scenes play none.
 //!
 //! `fuzz_one_group_lives_on` keeps one group for the whole run: as many cycles of acts as `CPB_FUZZ_INPUTS` has
 //! `INPUTS_OF_A_CYCLE`, with admissions, removals, new hosts and owner keys, and a rest after each cycle.
@@ -127,8 +128,26 @@ fn play(test: &str, (suite, seed): (cpb_cipher_suite, u64), scene: Scene) -> Res
     play_in(&mut World::new(seed), test, Subject { suite, scene, planned: None }, &mut Vec::new())
 }
 
-/// Plays `subject` and adds to `findings` what it found, under the name of the run with `prefix` before it, and
-/// with the account of the run if it is the first of its kind.
+/// What the name of the test of a scene begins with, before the acts of the scene.
+const BEFORE_THE_SCENE: &str = "long_store_faults_";
+
+/// The name of the test that takes every store request of `scene`: its acts in order, as in
+/// `long_store_faults_owner_key_update_new_host`.
+fn test_of(scene: Scene) -> String {
+    let mut name = BEFORE_THE_SCENE.to_owned();
+    for character in scene.to_string().chars() {
+        if character.is_ascii_uppercase() && !name.ends_with('_') {
+            name.push('_');
+        }
+        if character.is_ascii_alphabetic() {
+            name.push(character.to_ascii_lowercase());
+        }
+    }
+    name
+}
+
+/// Plays `subject` and adds to `findings` what it found, under the name of the run with `prefix` before it and the
+/// test that plays it again after it, and with the account of the run if it is the first of its kind.
 fn look_at(
     test: &'static str,
     seed: u64,
@@ -136,7 +155,8 @@ fn look_at(
     prefix: &str,
     findings: &mut Findings,
 ) -> Result<(), Failure> {
-    let name = format!("{prefix}{}={subject}", fuzz::STORE_FAULT_VARIABLE);
+    let again = test_of(subject.scene);
+    let name = format!("{prefix}{}={subject} (played again by {again})", fuzz::STORE_FAULT_VARIABLE);
     let (mut world, mut steps) = (World::new(seed), Vec::new());
     let (is_well, observed) = match play_in(&mut world, test, subject, &mut steps) {
         // A run without its fault would show nothing: up to the fault it is the run that counted the requests.
@@ -169,31 +189,181 @@ fn look_at(
     Ok(())
 }
 
-/// Every store request of every act goes wrong in every way, one in each run.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn long_every_store_request_goes_wrong_once() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/fuzz_storage_faults.rs::long_every_store_request_goes_wrong_once";
+/// Every store request of the act of one scene goes wrong in every way, one in each run; `test` names the scene.
+/// With `CPB_FUZZ_STORE_FAULT` it plays the run of that name alone, if it is one of its scene.
+fn every_store_request_goes_wrong_once(test: &'static str) -> Result<(), Failure> {
+    let scene = Scene::STORING
+        .into_iter()
+        .find(|scene| test.rsplit("::").next() == Some(test_of(*scene).as_str()))
+        .ok_or_else(|| format!("{test} names no scene"))?;
     let mut findings = Findings::default();
     if let Some(name) = fuzz::store_fault_asked() {
         let asked = Subject::named(&name)
             .ok_or_else(|| format!("{} is {name:?}, which names no run", fuzz::STORE_FAULT_VARIABLE))?;
-        look_at(TEST, SEED, asked, "", &mut findings)?;
-        return findings.fail_if_any(TEST, SEED);
+        if asked.scene == scene {
+            look_at(test, SEED, asked, "", &mut findings)?;
+        }
+        return findings.fail_if_any(test, SEED);
     }
     let suite = life_cycle_suite();
-    for scene in Scene::STORING {
-        let Played { requests, asked_at_once, .. } = play(TEST, (suite, SEED), scene)?;
-        let of_one = (0..requests).flat_map(|request| StoreFault::EACH_REQUEST.map(|fault| (request, fault)));
-        let of_several = asked_at_once.into_iter().flat_map(|(first, waiting)| {
-            StoreFault::choices_among(waiting).into_iter().map(move |fault| (first, fault))
-        });
-        for (request, fault) in of_one.chain(of_several) {
-            let subject = Subject { suite, scene, planned: Some(PlannedFault { request, fault }) };
-            look_at(TEST, SEED, subject, "", &mut findings)?;
-        }
+    let Played { requests, asked_at_once, .. } = play(test, (suite, SEED), scene)?;
+    let of_one = (0..requests).flat_map(|request| StoreFault::EACH_REQUEST.map(|fault| (request, fault)));
+    let of_several = asked_at_once
+        .into_iter()
+        .flat_map(|(first, waiting)| StoreFault::choices_among(waiting).into_iter().map(move |fault| (first, fault)));
+    for (request, fault) in of_one.chain(of_several) {
+        let subject = Subject { suite, scene, planned: Some(PlannedFault { request, fault }) };
+        look_at(test, SEED, subject, "", &mut findings)?;
     }
-    findings.fail_if_any(TEST, SEED)
+    findings.fail_if_any(test, SEED)
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_founding() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once("tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_founding")
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_admission() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once("tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_admission")
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_next_group_state() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_next_group_state",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_suspension() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once("tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_suspension")
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_suspension_end_of_suspension() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_suspension_end_of_suspension",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_new_sessions() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_new_sessions",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_removal() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once("tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_removal")
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_owner_key_update() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_owner_key_update",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once("tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_new_host")
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_closure() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once("tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_closure")
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_owner_key_update_owner_key_update() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_owner_key_update_owner_key_update",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_owner_key_update_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_owner_key_update_new_host",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_new_host_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_new_host_new_host",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_new_host_admission() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_new_host_admission",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_owner_key_update_new_host_closure() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_owner_key_update_new_host_closure",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_group_state_not_saved_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_group_state_not_saved_new_host",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_owner_key_update_not_saved_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_owner_key_update_not_saved_new_host",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_owner_key_update_owner_key_update_not_saved_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_owner_key_update_owner_key_update_not_saved_new_host",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_new_host_group_state_not_saved_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_new_host_group_state_not_saved_new_host",
+    )
+}
+
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_store_faults_new_host_owner_key_update_not_saved_new_host() -> Result<(), Failure> {
+    every_store_request_goes_wrong_once(
+        "tests/conformance/tests/fuzz_storage_faults.rs::long_store_faults_new_host_owner_key_update_not_saved_new_host",
+    )
 }
 
 /// What the run with the seed `seed` is about: the scenes one after another, each time around in the next suite of
@@ -295,7 +465,7 @@ fn live_a_cycle(world: &mut World, test: &str, course: &mut Course) -> Result<()
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{PlannedFault, SEED, Scene, StoreFault, Subject, subject_of};
+    use super::{PlannedFault, SEED, Scene, StoreFault, Subject, subject_of, test_of};
     use cpb_conformance::SUITES;
 
     #[test]
@@ -310,6 +480,17 @@ mod tests {
         let names =
             ["", "0x0001,NewHost", "0x0001,NewHost,x,Fails", "0x0009,NewHost,1,Fails", "0x0001,NewHost,1,Fails,2"];
         assert!(names.into_iter().all(|name| Subject::named(name).is_none()));
+    }
+
+    #[test]
+    fn every_scene_has_a_test_of_its_name() {
+        let tests = include_str!("fuzz_storage_faults.rs");
+        for scene in Scene::STORING {
+            let begin = format!("\nfn {}() ", test_of(scene));
+            assert_eq!(tests.matches(&begin).count(), 1, "{scene}");
+        }
+        let names: BTreeSet<_> = Scene::STORING.into_iter().map(test_of).collect();
+        assert_eq!(names.len(), Scene::STORING.len());
     }
 
     #[test]

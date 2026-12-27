@@ -557,9 +557,10 @@ impl Core<'_> {
     /// for one that the Group does not name; `CPB_STATUS_WRONG_STATE` on a device that created the group
     /// before its first group state, while something approved is not taken yet, while another change of the
     /// group held is being written, and after the group closure; `CPB_STATUS_NOT_HOST` and
-    /// `CPB_STATUS_STOPPED` as [`Self::draft_begin`]; `CPB_STATUS_NUMBER_EXHAUSTED` in the last epoch; `CPB_STATUS_CAPACITY` if
-    /// the core no longer keeps an owner key update since its last group state, so that no group copy could
-    /// lead from it.
+    /// `CPB_STATUS_STOPPED` as [`Self::draft_begin`]; `CPB_STATUS_NUMBER_EXHAUSTED` in the last epoch;
+    /// `CPB_STATUS_CAPACITY` for one owner key update more after the full group state held than the device
+    /// makes: as many as it keeps on a device that took a group copy and made none yet, one fewer on any
+    /// other, and none if the core no longer keeps one of them.
     pub fn update_owner_key(&mut self, now: u64, next: &[u8], new_next: &[u8]) -> Result<(), Status> {
         self.take_time(now);
         let result = self.begin_update(next, new_next);
@@ -568,7 +569,8 @@ impl Core<'_> {
 
     fn begin_update(&mut self, next: &[u8], new_next: &[u8]) -> Result<(), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_OWNER_KEY_UPDATE, location);
-        let suite = self.manager_of_change(SECTION_OWNER_KEY_UPDATE)?.suite();
+        let manager = self.manager_of_change(SECTION_OWNER_KEY_UPDATE)?;
+        let suite = manager.suite();
         let full_length = self.group_records.full_group_state;
         if self.management.has_change() || full_length.is_none() || self.lends_approved() {
             return Err(refuse(Status::WrongState, here!()));
@@ -580,7 +582,7 @@ impl Core<'_> {
         let crypto = self.check_named_key(suite, next, SECTION_OWNER_KEY_UPDATE)?;
         let epoch = self.managed_group()?.epoch;
         let reached = next_epoch(epoch).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_NUMBERS, here!()))?;
-        if !self.can_lead_from_full_state()? {
+        if !self.has_room_for_update(manager)? {
             return Err(Failure::new(Status::Capacity, SECTION_LIMITS, here!()));
         }
         let hash = recovery_key_hash(crypto, new_next)?;

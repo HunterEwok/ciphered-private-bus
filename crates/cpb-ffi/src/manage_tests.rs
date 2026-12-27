@@ -231,8 +231,8 @@ pub(crate) mod life {
 
     /// The devices a host of these tests holds lines of.
     const LINES: u32 = 2;
-    /// The owner key updates it keeps.
-    const UPDATES: u32 = 1;
+    /// The owner key updates it keeps: the fewest of a host.
+    const UPDATES: u32 = 2;
     /// The parts a group copy is given in.
     const COPY_PART: usize = 100;
     /// The byte of the randomness of the owner signatures.

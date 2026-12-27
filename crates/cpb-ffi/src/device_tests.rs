@@ -57,6 +57,8 @@ const MESSAGE_PART: u32 = 64;
 const QUEUED_OUTPUTS: u32 = 8;
 /// Transport addresses each core keeps of a peer.
 const ADDRESSES_PER_PEER: u32 = 2;
+/// The owner key updates each core keeps: the fewest of a host.
+const KEPT_UPDATES: u32 = 2;
 /// The limits of the cores: room for the whole group, its transfers and its records in parts.
 pub(crate) const GROUP_LIMITS: CoreLimits = CoreLimits {
     max_peers: GROUP_SIZE,
@@ -64,7 +66,7 @@ pub(crate) const GROUP_LIMITS: CoreLimits = CoreLimits {
     max_queued_packets: TRANSFERS,
     receive_window: WINDOW,
     max_hosted_members: GROUP_SIZE,
-    kept_owner_key_updates: 0,
+    kept_owner_key_updates: KEPT_UPDATES,
     max_hosted_epochs: 0,
     max_admission_requests: 0,
     max_bootstrapping_codes: 0,

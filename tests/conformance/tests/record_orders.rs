@@ -4,7 +4,8 @@
 //! The application gives the records back in any order (api.md 3.1, step 3) and may poll the core after each
 //! of them, as after every input (api.md 3.2): in each role a device takes them all and is, once it has
 //! started, the device it is when the records come in the order of their names and nothing is polled between
-//! them.
+//! them. A command for a new device that the application calls before it has given back all of them changes
+//! nothing of that.
 
 #![deny(
     clippy::unwrap_used,
@@ -15,15 +16,17 @@
 
 use std::collections::BTreeMap;
 
+use cpb_conformance::catalog::short_code_digits;
+use cpb_conformance::core_commands::{Arguments, Command, arguments, donor, invoke};
 use cpb_conformance::group::{application_data_hash_of, draft_first_state, state_of, step, step_ok};
 use cpb_conformance::manage::{approve_draft, give_group_copy, last_group_copy, update_owner_key_on};
 use cpb_conformance::observe::{asks_to_store, required};
-use cpb_conformance::states::{DeviceState, reach};
+use cpb_conformance::states::{DeviceState, Subject, reach};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::commands::{ShownGroupState, ShownLine};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{AfterPowerLoss, RecordName, RecordStore};
-use cpb_simulator::{Participant, RecordOrder, Start, World};
+use cpb_simulator::{Call, Participant, RecordOrder, Start, World};
 use cpb_sys::{cpb_group_state_source, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
@@ -74,6 +77,18 @@ const HOLDERS: [(DeviceState, With); 13] = [
     (DeviceState::Stopped, With::Nothing),
 ];
 
+/// The commands for a new device (api.md 4.3, 7.2, 7.3, 8.2, 8.5) and those that give a device its key.
+const FOR_A_NEW_DEVICE: [Command; 8] = [
+    Command::GenerateDeviceKey,
+    Command::SetExternalDeviceKey,
+    Command::IssueDeviceBootstrappingCode,
+    Command::StartBootstrapping,
+    Command::IssueShortCode,
+    Command::OpenShortCodeWindow,
+    Command::CreateGroup,
+    Command::TakeGroupCopy,
+];
+
 /// What a device is once it has started.
 #[derive(Debug, PartialEq, Eq)]
 struct Started {
@@ -115,6 +130,7 @@ impl Started {
 /// A device without power, with its records.
 struct Off {
     world: World,
+    subject: Subject,
     device: usize,
     records: RecordStore,
 }
@@ -150,20 +166,29 @@ fn off_after(test: &str, state: DeviceState, with: With) -> Result<Off, Failure>
     world.left_unconfirmed.clear();
     let _ = world.take_in_flight();
     let records = world.devices.get(device).ok_or("no such device")?.store.clone();
-    Ok(Off { world, device, records })
+    Ok(Off { world, subject, device, records })
 }
 
 /// The device starts from its records, given back as `start` says, and nobody hears what it sends; the
 /// application saves a group copy only after the core was told the time (api.md 8.3). Gives the first call that
 /// did not return `CPB_STATUS_OK`, or what the device then is.
 fn starts(off: &mut Off, start: Start) -> Result<Result<Started, String>, Failure> {
-    let Off { world, device, records } = off;
+    starts_after(off, |world, device| Ok(vec![world.prepare_device(device, start)?]))
+}
+
+/// As `starts`, with the records given back by `load`, which gives the calls that have to return
+/// `CPB_STATUS_OK`.
+fn starts_after(
+    off: &mut Off,
+    load: impl FnOnce(&mut World, usize) -> Result<Vec<Call>, Failure>,
+) -> Result<Result<Started, String>, Failure> {
+    let Off { world, device, records, .. } = off;
     let device = *device;
     world.left_unconfirmed.clear();
     world.lose_power_choosing(device, |_| AfterPowerLoss::Old)?;
     world.restore_records(device, records)?;
     world.left_unconfirmed.push((device, GROUP_COPY));
-    let mut calls = vec![world.prepare_device(device, start)?];
+    let mut calls = load(world, device)?;
     if calls.iter().all(|call| call.is_ok()) {
         let role = state_of(world, device)?.role;
         calls.push(if role == WITHOUT_GROUP_STATE {
@@ -285,6 +310,104 @@ fn records_given_back_with_polls_between_them_start_the_same_device() -> Result<
                  them and answers what it asks for, each cpb_core_load_record returns CPB_STATUS_OK and the device \
                  then starts as the one it is without those polls: the same role, epoch, group state, boot count and \
                  records",
+            );
+            if record(&off.world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The status of a command called while records were given back, and what the device then started as.
+type AfterACommand = (cpb_status, Result<Started, String>);
+
+/// The device gets the first `count` of its records back, then `command` is called, then it gets the others and
+/// starts.
+fn starts_with_a_command_between(
+    off: &mut Off,
+    (record_order, count): (RecordOrder, usize),
+    command: Command,
+    given: &Arguments,
+) -> Result<AfterACommand, Failure> {
+    let in_order = off.records.names();
+    let others: Vec<RecordName> = match record_order {
+        RecordOrder::Reversed => in_order.into_iter().rev().skip(count).collect(),
+        _ => in_order.into_iter().skip(count).collect(),
+    };
+    let mut answer = cpb_status::CPB_STATUS_OK;
+    let started = starts_after(off, |world, device| {
+        let first = world.prepare_device(device, Start { record_order, first_records: count, ..Start::default() })?;
+        answer = invoke(world, device, command, given)?.status;
+        Ok(vec![first, world.give_back(device, &others)?])
+    })?;
+    Ok((answer, started))
+}
+
+/// Whether the text lets the application call `command` once the first `count` records of `off` are back. A core
+/// that was not given the device key yet cannot know that the device has one, so it may make or take another.
+fn can_be_called(off: &Off, (record_order, count): (RecordOrder, usize), command: Command) -> bool {
+    let gives_a_key = matches!(command, Command::GenerateDeviceKey | Command::SetExternalDeviceKey);
+    let mut names = off.records.names();
+    if record_order == RecordOrder::Reversed {
+        names.reverse();
+    }
+    let has_a_key = names.iter().take(count).any(|name| name.kind == cpb_record_kind::CPB_RECORD_DEVICE_KEY.0);
+    (!gives_a_key || has_a_key) && (!command.needs_short_code() || short_code_digits(life_cycle_suite()) > 0)
+}
+
+/// Each device of `HOLDERS` gets some of its records back, then a command for a new device is called, then it
+/// gets the others: it takes them all and is the device it is without that command.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_command_called_before_all_records_are_back_keeps_none_from_loading() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/record_orders.rs::a_command_called_before_all_records_are_back_keeps_none_from_loading";
+    let mut failed = Vec::new();
+    for (state, with) in HOLDERS {
+        let mut off = off_after(TEST, state, with)?;
+        let codes = donor(&mut off.world, TEST, life_cycle_suite())?;
+        let given = arguments(&mut off.world, &off.subject, &codes)?;
+        let plain = Start { record_order: RecordOrder::ByName, ..Start::default() };
+        let expected = match starts(&mut off, plain)? {
+            Ok(expected) => expected,
+            Err(refused) => {
+                failed.push(format!("{}, {with:?}: records given back without a command: {refused}", state.name()));
+                continue;
+            }
+        };
+        let points = [RecordOrder::ByName, RecordOrder::Reversed]
+            .into_iter()
+            .flat_map(|order| (0..off.records.len()).map(move |count| (order, count)));
+        let runs: Vec<_> = points.flat_map(|point| FOR_A_NEW_DEVICE.map(|command| (point, command))).collect();
+        for (point, command) in runs {
+            if !can_be_called(&off, point, command) {
+                continue;
+            }
+            let came = starts_with_a_command_between(&mut off, point, command, &given);
+            let (told, held) = match &came {
+                Ok((answer, Ok(started))) => {
+                    let differs = started.differs_in(&expected);
+                    let held = differs.is_empty() && *answer != cpb_status::CPB_STATUS_INTERNAL;
+                    (format!("{answer:?}; then role {:?}; it differs in {differs:?}", started.role), held)
+                }
+                Ok((answer, Err(refused))) => (format!("{answer:?}; then {refused}"), false),
+                Err(failure) => (format!("{failure:?}"), false),
+            };
+            let (order, count) = point;
+            let observed = format!(
+                "{}, {with:?}, after {count} of {} records, {order:?}, {} returned {told}",
+                state.name(),
+                off.records.len(),
+                command.function()
+            );
+            let claim = required(
+                TEST,
+                &[],
+                "api.md 3.1, 5.2, 5.3, A.1; format C.3 startup",
+                "a command for a new device, called after some of the records are given back, whatever it returns, \
+                 keeps no other record from being given back: each cpb_core_load_record returns CPB_STATUS_OK and \
+                 the device then starts as the one it is without that command: the same role, epoch, group state, \
+                 boot count and records",
             );
             if record(&off.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);

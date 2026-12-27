@@ -1632,7 +1632,7 @@ tests = ["tests/conformance/tests/commands.rs::every_state_takes_the_limits_of_t
 id = "T-103"
 state = "New device, Host without a group state, Bootstrapped, Host after the group closure"
 input = "`cpb_core_forget_transfers`, `cpb_core_forget_packets`"
-tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+tests = ["tests/conformance/tests/commands.rs::a_threshold_raised_before_any_transfer_can_come_holds_none_back", "tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-104"

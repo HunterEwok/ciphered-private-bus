@@ -263,6 +263,8 @@ pub struct Start {
     /// Whether the application polls the core and answers what it gives after each record, as after every
     /// input (api.md 3.2), and not only once it has given back all of them.
     pub polls_between_records: bool,
+    /// How many of the records, the first in that order, are given back; `World::give_back` gives the others.
+    pub first_records: usize,
 }
 
 impl Default for Start {
@@ -273,6 +275,7 @@ impl Default for Start {
             record_part: WHOLE,
             record_order: RecordOrder::FromTheSeed,
             polls_between_records: false,
+            first_records: WHOLE,
         }
     }
 }
@@ -624,7 +627,8 @@ impl World {
         let store = &self.device(position)?.store;
         let held = store.records().map(|(name, record)| (*name, RecordMark::of(record))).collect();
         self.log(participant, Happening::RecordsHeld(held));
-        let order = self.record_order(names, start.record_order);
+        let mut order = self.record_order(names, start.record_order);
+        order.truncate(start.first_records);
         let (last, before) = if start.polls_between_records {
             order
                 .split_last()
@@ -649,6 +653,20 @@ impl World {
         if let (true, Some(suite)) = (empty, start.generate_key) {
             return self.make_device_key(position, suite);
         }
+        Ok(call)
+    }
+
+    /// Gives back the records `names` that a device holds, in that order, and answers its outputs. Returns the
+    /// first call that did not return `CPB_STATUS_OK`, or the last call made.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn give_back(&mut self, position: usize, names: &[RecordName]) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let call = self.device(position)?.load_records(WHOLE, names)?;
+        self.called(participant, call);
+        self.settle(participant)?;
         Ok(call)
     }
 

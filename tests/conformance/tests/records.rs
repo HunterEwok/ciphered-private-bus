@@ -5,7 +5,8 @@
 //! write that failed is confirmed and logged as a warning; a record refused at the start leaves the
 //! core able only to log, report its last error, give its state and be wiped; a part given out of
 //! order changes nothing; a call that cannot change the core logs nothing; what the group owner
-//! approved is taken and sent only once the group copy is saved.
+//! approved is taken and sent only once the group copy is saved; an approval waits for the random seed of the
+//! startup; a start that its records refuse leaves the snapshot of a device outside a group.
 
 #![deny(
     clippy::unwrap_used,
@@ -15,18 +16,19 @@
 )]
 
 use cpb_conformance::group::{
-    application_data_hash_of, group_with_members, hosted_group, settle_network, state_of, step_ok,
+    application_data_hash_of, draft_first_state, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
-use cpb_conformance::manage::{Change, GROUP_COPY_INDEX, approve_in_flight, last_group_copy};
+use cpb_conformance::manage::{Change, GROUP_COPY_INDEX, approve_draft, approve_in_flight, last_group_copy};
 use cpb_conformance::observe::{
-    announced_session, asked_to_write, group_states_taken, names_kind, suite_lengths, supported_suites,
+    announced_session, asked_to_write, group_states_taken, names_kind, required, suite_lengths, supported_suites,
 };
-use cpb_conformance::states::snapshot;
-use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
+use cpb_conformance::states::{DeviceState, reach, snapshot};
+use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::Call;
-use cpb_simulator::storage::{Record, RecordName};
+use cpb_simulator::results::Outcome;
+use cpb_simulator::storage::{AfterPowerLoss, Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, RecordOrder, Start, World};
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_log_level, cpb_record_kind, cpb_status, cpb_suite_lengths};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_log_level, cpb_record_kind, cpb_role, cpb_status, cpb_suite_lengths};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4543_4f52_4453;
@@ -874,4 +876,158 @@ fn a_record_given_after_the_session_started_is_refused() -> Result<(), Failure> 
     };
     let observed = format!("{:?}; snapshot unchanged {}", loaded.status, before == after);
     check(&world, claim, &observed, loaded.status == cpb_status::CPB_STATUS_WRONG_STATE && before == after)
+}
+
+/// What an approval did: its status, the writes of the random seed answered after it, and the signatures it
+/// asked for.
+type Approval = (cpb_status, Vec<bool>, usize);
+
+/// The group owner approves the draft on `device`, whose store requests wait until the call has returned.
+fn approval_with_a_seed_to_store(
+    world: &mut World,
+    group: &cpb_conformance::group::Group,
+    device: usize,
+) -> Result<Approval, Failure> {
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    world.store_policy.hold = true;
+    let approved = approve_draft(world, group, device)?;
+    world.store_policy.hold = false;
+    let signatures = world.signature_requests_since(participant, mark).len();
+    world.answer_held_stores(device)?;
+    Ok((approved.status, world.writes_since(participant, mark), signatures))
+}
+
+/// A host that starts again and has no random seed of this startup stored: a host without a group state, which
+/// starts no session, before the first call that needs a random value, and a host whose session waits for the
+/// record. The first approval gives `CPB_STATUS_SEED_NOT_STORED` and asks for no signature, again after the
+/// write of the seed failed, and once a seed is written it is made (api.md 2.5, 8.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn no_draft_is_approved_before_a_random_seed_is_written() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::no_draft_is_approved_before_a_random_seed_is_written";
+    const EVERY_WRITE_FAILS: u64 = 1;
+    const NO_WRITE_FAILS: u64 = 0;
+    let refused = cpb_status::CPB_STATUS_SEED_NOT_STORED;
+    let mut failed = Vec::new();
+    for state in [DeviceState::HostWithoutGroupState, DeviceState::Host] {
+        let mut world = World::new(SEED);
+        let subject = reach(&mut world, TEST, state, life_cycle_suite())?;
+        let (group, host) = (&subject.group, subject.device);
+        world.lose_power(host)?;
+        let prepared = world.prepare_device(host, Start::default())?;
+        step_ok(&world, TEST, "api.md 3.1", prepared)?;
+        let mut attempts = Vec::new();
+        if state == DeviceState::Host {
+            world.store_policy.hold = true;
+            let started = world.start_session(host)?;
+            world.store_policy.hold = false;
+            step_ok(&world, TEST, "api.md 3.1", started)?;
+            let begun = world.draft_begin(host)?;
+            if begun.status == refused {
+                // The core may wait for the seed before any call that ends in an approval.
+                continue;
+            }
+            step_ok(&world, TEST, "api.md 8.3", begun)?;
+        } else {
+            let told = world.tell_time(host, world.now)?;
+            step_ok(&world, TEST, "api.md 5.3", told)?;
+            draft_first_state(&mut world, TEST, host)?;
+        }
+        // A session whose record was not written is begun again by the application: only the host that starts
+        // none has a write that fails.
+        let writes_fail: &[u64] =
+            if state == DeviceState::Host { &[NO_WRITE_FAILS] } else { &[EVERY_WRITE_FAILS, NO_WRITE_FAILS] };
+        for &failure_one_in in writes_fail {
+            world.store_policy.failure_one_in = failure_one_in;
+            attempts.push(approval_with_a_seed_to_store(&mut world, group, host)?);
+        }
+        let last = approve_draft(&mut world, group, host)?;
+        settle_network(&mut world, TEST)?;
+        let role = state_of(&mut world, host)?.role;
+        let claim = required(
+            TEST,
+            &[],
+            "api.md 2.5, 5.2, 8.3, A.4",
+            "while no random seed of the startup is written, cpb_core_approve_draft on a host returns \
+             CPB_STATUS_SEED_NOT_STORED, asks for no signature, and the core asks to write a seed, also after such a \
+             write failed; once one is written the same draft is approved with CPB_STATUS_OK and the device is the \
+             host",
+        );
+        let waited = attempts.iter().zip(writes_fail).all(|((status, writes, signatures), fails)| {
+            *status == refused && writes.first() == Some(&(*fails == NO_WRITE_FAILS)) && *signatures == 0
+        });
+        let held = waited && last.is_ok() && role == cpb_role::CPB_ROLE_HOST;
+        let observed = format!(
+            "{}: statuses, writes answered and signatures asked for: {attempts:?}; then {:?}, role {role:?}",
+            state.name(),
+            last.status
+        );
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A device that has a group gets all its records back but one, whichever it is. Where the core finds only in
+/// `cpb_core_start_session` that they do not agree, and refuses them with `CPB_STATUS_INVALID_RECORD`, its
+/// snapshot is still the one before the first session (api.md 5.3): that of a device outside a group.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_start_that_its_records_refuse_shows_a_device_outside_a_group() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/records.rs::a_start_that_its_records_refuse_shows_a_device_outside_a_group";
+    let mut failed = Vec::new();
+    let mut refused = 0_usize;
+    for state in [DeviceState::Bootstrapped, DeviceState::Member, DeviceState::Host, DeviceState::HostAfterClosure] {
+        let mut world = World::new(SEED);
+        let device = reach(&mut world, TEST, state, life_cycle_suite())?.device;
+        let records = world.devices.get(device).ok_or("no such device")?.store.clone();
+        for left_out in records.names() {
+            world.lose_power_choosing(device, |_| AfterPowerLoss::Old)?;
+            world.restore_records(device, &records)?;
+            let others: Vec<RecordName> = records.names().into_iter().filter(|name| *name != left_out).collect();
+            let prepared = world.prepare_device(device, Start { first_records: 0, ..Start::default() })?;
+            step_ok(&world, TEST, "api.md 3.1", prepared)?;
+            let loaded = world.give_back(device, &others)?;
+            if !loaded.is_ok() {
+                continue;
+            }
+            let started = world.start_session(device)?.status;
+            let shown = state_of(&mut world, device)?;
+            let _ = world.take_in_flight();
+            let is_refused = started == cpb_status::CPB_STATUS_INVALID_RECORD;
+            refused = refused.saturating_add(usize::from(is_refused));
+            let is_outside =
+                shown.role == cpb_role::CPB_ROLE_OUTSIDE && shown.epoch == 0 && shown.group_state_number == 0;
+            let observed = format!(
+                "{} without the record of kind {:?} index {}: cpb_core_start_session returned {started:?}; role {:?}, \
+                 epoch {}, group state {}",
+                state.name(),
+                cpb_record_kind(left_out.kind),
+                left_out.index,
+                shown.role,
+                shown.epoch,
+                shown.group_state_number
+            );
+            let claim = required(
+                TEST,
+                &[],
+                "api.md 5.2, 5.3, A.4",
+                "a start whose records do not agree gives no CPB_STATUS_INTERNAL, and one refused with \
+                 CPB_STATUS_INVALID_RECORD leaves the snapshot of a device outside a group: CPB_ROLE_OUTSIDE, epoch 0 \
+                 and group state number 0",
+            );
+            let held = started != cpb_status::CPB_STATUS_INTERNAL && (!is_refused || is_outside);
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+        let expected = "cpb_core_start_session refuses the records of some device that lacks one of them";
+        let observed = format!("{refused} starts refused with CPB_STATUS_INVALID_RECORD up to {}", state.name());
+        let claim = Claim { strength: Strength::Unsettled, ..required(TEST, &[], "api.md 5.2, 5.3", expected) };
+        record(&world, claim, &observed, refused > 0)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

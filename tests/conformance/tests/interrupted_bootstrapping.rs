@@ -228,13 +228,11 @@ fn goes_on(ready: &mut Ready, test: &str, run: Run) -> Result<Came, Failure> {
 }
 
 /// Whether the role the device shows after the power failed is one its records can give: a host without a
-/// group state once every write is confirmed. Before that it may still be outside a group, and with a group
-/// copy a bootstrapped device: that keeps its role with a copy beside it (api.md 8.5).
-fn is_possible(run: Run, role: cpb_role, asked: bool) -> bool {
-    role == WITHOUT_GROUP_STATE
-        || (asked
-            && (role == cpb_role::CPB_ROLE_OUTSIDE
-                || (role == cpb_role::CPB_ROLE_NEW_DEVICE && run.then != Then::Creation)))
+/// group state once every write is confirmed. Before that it may still be outside a group. It was never
+/// bootstrapped, whatever is left of the records of that, so with a group copy too it has the role of a new
+/// device that took one (api.md 8.5).
+fn is_possible(role: cpb_role, asked: bool) -> bool {
+    role == WITHOUT_GROUP_STATE || (asked && role == cpb_role::CPB_ROLE_OUTSIDE)
 }
 
 /// Records what came of a run; gives whether the power had a write to fail at, and the text if it failed.
@@ -250,7 +248,7 @@ fn judged(test: &str, run: Run) -> Result<(bool, Option<String>), Failure> {
     let (told, held) = match came {
         Ok(came) => (
             format!("role after the start {:?}, at the end {:?}", came.role, came.at_the_end),
-            is_possible(run, came.role, asked) && came.at_the_end == cpb_role::CPB_ROLE_HOST,
+            is_possible(came.role, asked) && came.at_the_end == cpb_role::CPB_ROLE_HOST,
         ),
         Err(failure) => (format!("{failure:?}"), false),
     };

@@ -13,16 +13,13 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{
-    Captured, CapturedDevice, bootstrap_captured, bootstrap_captured_device, bytes_of, is_named,
-};
+use cpb_conformance::captured::{Captured, CapturedDevice, bootstrap_captured, bootstrap_captured_device, bytes_of};
 use cpb_conformance::catalog::{
     SHORT_CODE_WINDOW_SECONDS, short_code_digits, short_code_suites, skip_without_short_code,
 };
 use cpb_conformance::core_commands::short_code_of;
 use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, settle_network, step, step_ok};
 use cpb_conformance::json;
-use cpb_conformance::manage::approve_draft;
 use cpb_conformance::observe::{deliver_holding, required, sent_by_device};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
@@ -217,9 +214,8 @@ fn one_request_claim(test: &str) -> cpb_conformance::Claim<'_> {
 }
 
 /// A device comes with two codes, one after the other, so that the host holds two admission requests of it
-/// under two code numbers. The group owner adds it to a draft by one of them and refuses the other: the line
-/// stays in the draft, the host still holds the session of the device, and the group state approved from the
-/// draft reaches it.
+/// under two code numbers. The group owner adds it to a draft by one of them and refuses it by the other: that
+/// refuses the device, so its line leaves the draft (api.md A.1), and the host holds the first request still.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_refused_request_leaves_the_other_of_the_same_device() -> Result<(), Failure> {
@@ -247,29 +243,23 @@ fn a_refused_request_leaves_the_other_of_the_same_device() -> Result<(), Failure
         let refused = requests.iter().find(|request| *request != chosen).ok_or("no other request")?;
         let begun = world.draft_begin(host)?;
         step_ok(&world, TEST, "api.md 8.3", begun)?;
-        let (call, line) = world.draft_add_member(host, Some(&chosen.code_number), OTHER_NAME)?;
+        let (call, _) = world.draft_add_member(host, Some(&chosen.code_number), OTHER_NAME)?;
         step_ok(&world, TEST, "api.md 8.3", call)?;
         let dropped = world.drop_admission_request(host, &refused.code_number)?;
         step_ok(&world, TEST, "api.md 8.3", dropped)?;
-        let (found, found_at) = world.draft_find_member(host, &device.reference)?;
+        let (found, _) = world.draft_find_member(host, &device.reference)?;
         let left = world.admission_requests(host)?.1;
-        let holder = world.devices.get_mut(host).ok_or("no such device")?;
-        let holds_its_session = holder.peer_named(&device.reference)?.is_some();
-        let approved = approve_draft(&mut world, &group, host)?;
-        settle_network(&mut world, TEST)?;
         let kept = [
-            ("its line is in the draft", found.is_ok() && found_at == line),
+            ("its line is no longer in the draft", !found.is_ok()),
             ("the host holds the other request alone", left == [chosen.clone()]),
-            ("the host holds its session", holds_its_session),
-            ("the group state names it", approved.is_ok() && is_named(&captured, &mut world, &device)?),
         ];
         let claim = required(
             TEST,
             &[],
             "format 8.5; api.md 8.3, A.1",
-            "cpb_core_drop_admission_request deletes the admission request of the code number it names and no other: \
-             the line that the group owner added to the draft with another request of the same device stays, the host \
-             still holds the session of the device, and the group state approved from the draft admits it",
+            "cpb_core_drop_admission_request deletes the admission request of the code number it names and no other, \
+             and removes the line of its device from the draft, also where the group owner added it with another \
+             request of that device",
         );
         let observed = format!("added with request {added} of {TWO_REQUESTS}, the other refused: {kept:?}");
         let held = kept.iter().all(|(_, is_so)| *is_so);

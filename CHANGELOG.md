@@ -254,7 +254,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   device key takes fresh randomness, that a group member announces its session again after it takes a later
   group state and gives its display name only to devices that state names, that a host revokes a copied key
   of which it holds only the reference, when a receiver raises its threshold of transfer numbers by itself,
-  what a device keeps of a group copy, and how it takes a packet longer than other devices send. Appendix C
+  what a device keeps of a group copy, how it takes a packet longer than other devices send, how the hash
+  of a signature is read as a number in suite 0x0005, when a new device becomes a group member by the group
+  state it was shown, and which Groups of earlier epochs and which answered sessions a host forgets. Appendix C
   has the commands `cpb_core_cancel_transfer`, `cpb_core_revoke_bootstrapping_code` and
   `cpb_core_close_short_code_window`.
 - Application protocols: the specification now states that `max_transfer_length` in a device description is, for

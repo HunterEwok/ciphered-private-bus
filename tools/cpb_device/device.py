@@ -210,6 +210,8 @@ class HostState:
 class IssuedCode:
     secret: bytes
     number: bytes
+    # The kind of the code, which a new device signs its announcement for (Section 8.2).
+    kind: str = "bootstrapping_code"
 
 
 class Device:
@@ -1531,6 +1533,13 @@ class Device:
         self.issued[number] = IssuedCode(secret, number)
         return self.wire.write("BootstrappingCode", value)
 
+    def take_device_code(self, code: bytes) -> None:
+        """Holds a bootstrapping code that a new device issued, which names that device and no Group
+        (Section 8.1)."""
+        _, value = self.wire.read_any(code)
+        number = self.wire.ref(CODE_NUMBER, value["code_secret"])
+        self.issued[number] = IssuedCode(value["code_secret"], number, value["header"]["kind"])
+
     def take_new_device_announcement(self, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
         issued = self.issued.get(value["code_number"])
         if issued is None or self.session is None or self.group is None:
@@ -1539,8 +1548,10 @@ class Device:
         if binder != value["binder"]:
             self.tell("binder_refused")
             return
+        # A code that the new device issued names no Group, so its signature covers none (Section 8.2).
+        signed_group = self.group if issued.kind == IssuedCode.kind else {}
         if not self.wire.verifies(
-            "NewDeviceAnnouncement", data, value["device_key"], self.group, code_kind="bootstrapping_code"
+            "NewDeviceAnnouncement", data, value["device_key"], signed_group, code_kind=issued.kind
         ):
             self.tell("signature_refused")
             return
@@ -1922,23 +1933,29 @@ class Device:
         the group state certificate it issued for it."""
         return self.update_as_host_of(self.hosted[number], device, number)
 
-    def update_of(self, full_group_state: bytes, device: bytes, held_number: int) -> bytes:
+    def update_of(self, full_group_state: bytes, device: bytes, held_number: int, updates: list[bytes]) -> bytes:
         """Seals to `device`, which holds the group state `held_number`, the group state update packet of
-        any full group state, as if it hosted that one, under a group state certificate it issues for it."""
+        any full group state, as if it hosted that one, under a group state certificate it issues for it, with
+        the owner key updates `updates` in place of its own if there are any."""
         full = self.wire.read("FullGroupState", full_group_state)
-        return self.update_as_host_of(HostState(full, full["lines"]), device, held_number)
+        links = [self.wire.read("OwnerKeyUpdate", update) for update in updates]
+        return self.update_as_host_of(HostState(full, full["lines"]), device, held_number, links)
 
-    def update_as_host_of(self, hosted: HostState, device: bytes, held_number: int) -> bytes:
-        """Seals to `device` the group state update packet it would send were `hosted` what it hosts; it
-        issues a group state certificate if `hosted` has none."""
+    def update_as_host_of(
+        self, hosted: HostState, device: bytes, held_number: int, links: list[dict[str, Any]] | None = None
+    ) -> bytes:
+        """Seals to `device` the group state update packet it would send were `hosted` what it hosts, with the
+        owner key updates `links` if there are any; it issues a group state certificate if `hosted` has none."""
         current, current_state = self.host, self.group_state
         self.host, self.group_state = hosted, hosted.full["group_state"]
         try:
             hosted.certificate = hosted.certificate or self.make_certificate({})
-            content = self.group_state_update(device, held_number)
+            value = self.group_state_update_value(device, held_number)
         finally:
             self.host, self.group_state = current, current_state
-        return self.seal_content(self.pipe_with(device), content)
+        if links:
+            value["owner_key_updates"] = links
+        return self.seal_content(self.pipe_with(device), self.wire.write("GroupStateUpdatePacketContent", value))
 
     def key_not_in_group(self, announcement: bytes) -> bytes:
         """The KeyNotInGroup a host answers `announcement` with whose device it does not know (Section

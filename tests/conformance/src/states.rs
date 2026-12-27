@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
-use cpb_simulator::interface::{Destination, EventDetail};
+use cpb_simulator::interface::{Destination, Event, EventDetail};
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
@@ -622,6 +622,91 @@ fn discards_and_answers(
     };
     record(world, Claim { expected: &expected, ..claim }, &observed, held)?;
     Ok(held)
+}
+
+/// A message with another group state than the one the device holds, under the epoch and number of that one and
+/// right in its signatures.
+#[derive(Clone, Debug)]
+pub struct ConflictingState<'a> {
+    /// The transport address it comes from.
+    pub from_address: &'a [u8],
+    /// The message.
+    pub bytes: Vec<u8>,
+    /// Whether the device has not reported a conflict with the group state it holds since it was started.
+    pub is_first: bool,
+    /// The display names of the device and of the group in the group state it holds, if it has learned them.
+    pub names: Option<(&'a [u8], &'a [u8])>,
+}
+
+/// Gives a device a message with another group state under the number it holds, and records whether it kept what it
+/// held and told its application of it: `cpb_core_receive` returns `CPB_STATUS_DISCARDED`, the log names
+/// `CPB_CHECK_CONFLICTING_GROUP_STATE`, and for the first of them the device reports
+/// `CPB_EVENT_CONFLICTING_GROUP_STATE` with the group state it holds, and nothing else; it sends nothing, asks for
+/// no signature and no write, and its snapshot stays as it was but for the version (format 7.4, 9.7; api.md 5.3).
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn reports_conflicting_group_state(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    message: ConflictingState<'_>,
+) -> Result<bool, Failure> {
+    let held = state_of(world, device)?;
+    let mut unchanged = snapshot(world, device)?;
+    let mark = world.mark();
+    let participant = Participant::Device(device);
+    let call = world.inject(participant, message.from_address, message.bytes)?;
+    let after = snapshot(world, device)?;
+    unchanged.state.8 = unchanged.state.8.saturating_add(u64::from(message.is_first));
+    let sent = world.sent_since(participant, mark).len();
+    let signatures = world.signature_requests_since(participant, mark).len();
+    let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+    let events = world.events_since(participant, mark);
+    let told = match events.as_slice() {
+        [] => !message.is_first,
+        [event] => message.is_first && describes(event, &held, message.names),
+        _ => false,
+    };
+    let is_held = call.status == cpb_status::CPB_STATUS_DISCARDED
+        && checks.contains(&cpb_check::CPB_CHECK_CONFLICTING_GROUP_STATE)
+        && told
+        && sent == 0
+        && signatures == 0
+        && after == unchanged;
+    let observed = format!(
+        "{} returned {:?}; checks {checks:?}; sent {sent}; signature requests {signatures}; events {events:?}, beside \
+         group state {} of epoch {} as {:?}; snapshot and records unchanged but for the version: {}",
+        call.function,
+        call.status,
+        held.group_state_number,
+        held.epoch,
+        held.role,
+        after == unchanged
+    );
+    record(world, claim, &observed, is_held)?;
+    Ok(is_held)
+}
+
+/// Whether `event` is a `CPB_EVENT_CONFLICTING_GROUP_STATE` that describes the group state of the snapshot `held`,
+/// with the display names `names` of the device and of the group where they are given (api.md A.2).
+fn describes(event: &Event, held: &cpb_core_state, names: Option<(&[u8], &[u8])>) -> bool {
+    let EventDetail::GroupState {
+        epoch,
+        group_state_number,
+        role,
+        own_display_name,
+        group_display_name,
+        application_data_hash,
+    } = &event.detail
+    else {
+        return false;
+    };
+    event.kind == cpb_event_kind::CPB_EVENT_CONFLICTING_GROUP_STATE
+        && (*epoch, *group_state_number, *role) == (held.epoch, held.group_state_number, held.role.0)
+        && *application_data_hash == application_data_hash_of(held)
+        && names.is_none_or(|(own, group)| own_display_name == own && group_display_name == group)
 }
 
 /// A group copy with the public recovery key the application gives with it (api.md 8.5).

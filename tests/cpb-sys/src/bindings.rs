@@ -1240,6 +1240,7 @@ impl cpb_event_kind {
     pub const CPB_EVENT_READY: Self = Self(1);
     pub const CPB_EVENT_GROUP_STATE_ACCEPTED: Self = Self(2);
     pub const CPB_EVENT_EPOCH_CHANGED: Self = Self(3);
+    pub const CPB_EVENT_CONFLICTING_GROUP_STATE: Self = Self(24);
     pub const CPB_EVENT_PEER_SESSION_STARTED: Self = Self(4);
     pub const CPB_EVENT_PEER_DISPLAY_NAME: Self = Self(5);
     pub const CPB_EVENT_TRANSFER_OPENED: Self = Self(6);
@@ -1261,11 +1262,12 @@ impl cpb_event_kind {
     pub const CPB_EVENT_TRANSFER_WRITABLE: Self = Self(17);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::CPB_EVENT_SESSION_STARTED,
         Self::CPB_EVENT_READY,
         Self::CPB_EVENT_GROUP_STATE_ACCEPTED,
         Self::CPB_EVENT_EPOCH_CHANGED,
+        Self::CPB_EVENT_CONFLICTING_GROUP_STATE,
         Self::CPB_EVENT_PEER_SESSION_STARTED,
         Self::CPB_EVENT_PEER_DISPLAY_NAME,
         Self::CPB_EVENT_TRANSFER_OPENED,
@@ -1295,6 +1297,7 @@ impl cpb_event_kind {
             1 => Some("CPB_EVENT_READY"),
             2 => Some("CPB_EVENT_GROUP_STATE_ACCEPTED"),
             3 => Some("CPB_EVENT_EPOCH_CHANGED"),
+            24 => Some("CPB_EVENT_CONFLICTING_GROUP_STATE"),
             4 => Some("CPB_EVENT_PEER_SESSION_STARTED"),
             5 => Some("CPB_EVENT_PEER_DISPLAY_NAME"),
             6 => Some("CPB_EVENT_TRANSFER_OPENED"),

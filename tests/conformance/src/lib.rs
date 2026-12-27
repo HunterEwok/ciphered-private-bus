@@ -24,6 +24,7 @@ pub mod announcements;
 pub mod at_rest;
 pub mod captured;
 pub mod catalog;
+pub mod conflicts;
 pub mod core_commands;
 pub mod course;
 pub mod deliveries;

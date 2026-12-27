@@ -421,7 +421,9 @@ fn member_of(kind: cpb_event_kind) -> Member {
         cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED => Member::PacketAccepted,
         cpb_event_kind::CPB_EVENT_TRANSFER_WRITABLE => Member::TransferWritable,
         cpb_event_kind::CPB_EVENT_TRANSFER_ENDED => Member::TransferEnded,
-        cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED | cpb_event_kind::CPB_EVENT_EPOCH_CHANGED => Member::GroupState,
+        cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED
+        | cpb_event_kind::CPB_EVENT_EPOCH_CHANGED
+        | cpb_event_kind::CPB_EVENT_CONFLICTING_GROUP_STATE => Member::GroupState,
         cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED
         | cpb_event_kind::CPB_EVENT_PEER_DISPLAY_NAME
         | cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED

@@ -26,16 +26,16 @@ use cpb_conformance::captured::{
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
-    Member, admit_held_devices, approve_held_devices, begin_member_sessions, event_kinds, group_with_members,
-    new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+    GROUP_NAME, Member, admit_held_devices, approve_held_devices, begin_member_sessions, event_kinds,
+    group_with_members, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, approve, give_group_copy};
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::transfers_taken;
 use cpb_conformance::states::{
-    discard_claim, discards, discards_group_copy, discards_naming, discards_naming_one_of, message_kind,
-    stops_for_good, takes_nothing,
+    ConflictingState, discard_claim, discards, discards_group_copy, discards_naming, discards_naming_one_of,
+    message_kind, reports_conflicting_group_state, stops_for_good, takes_nothing,
 };
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs, Vector};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
@@ -120,8 +120,11 @@ fn a_group_copy_whose_display_names_do_not_match_is_not_taken() -> Result<(), Fa
 }
 
 /// A group member discards a `HostLine` whose group state stands under the number of the group state it
-/// holds and differs from it, naming `CPB_CHECK_CONFLICTING_GROUP_STATE`: its group state stays. The
-/// same devices under the next number it takes.
+/// holds and differs from it, naming `CPB_CHECK_CONFLICTING_GROUP_STATE`, and tells its application of it once:
+/// its group state stays. The same devices under the next number it takes.
+///
+/// Requirement: F-048
+/// Requirement: R-029
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_group_state_that_differs_under_the_number_held_is_not_taken() -> Result<(), Failure> {
@@ -136,13 +139,21 @@ fn a_group_state_that_differs_under_the_number_held_is_not_taken() -> Result<(),
         let renamed = Member { name: ANOTHER_HOST_NAME.to_vec(), ..group.host.clone() };
         let full = captured.full_group_state(&mut world, &owner, &[&renamed, &member], held)?;
         let line = captured.host_line_of(&mut world, &bearer, &full, &member.reference, &[])?;
-        let expected = "a group member discards a HostLine whose group state stands under the number of the one it \
-                        holds and differs from it: CPB_STATUS_DISCARDED, the log names \
-                        CPB_CHECK_CONFLICTING_GROUP_STATE, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["R-029"], "goal 2; format 7.4; api.md A.5", expected);
-        let check = cpb_check::CPB_CHECK_CONFLICTING_GROUP_STATE;
-        if !discards_naming(&mut world, claim, member.device, &bearer.address, line, check)? {
-            failed.push(format!("R-029 {suite:?}: another group state under the number held was not discarded"));
+        for (is_first, told) in [
+            (true, "CPB_EVENT_CONFLICTING_GROUP_STATE with the group state it holds is all it reports"),
+            (false, "the second time it reports nothing"),
+        ] {
+            let expected = format!(
+                "a group member discards a HostLine whose group state stands under the number of the one it holds and \
+                 differs from it: CPB_STATUS_DISCARDED, the log names CPB_CHECK_CONFLICTING_GROUP_STATE, nothing sent \
+                 or stored; {told}"
+            );
+            let claim = discard_claim(TEST, &["F-048", "R-029"], "goal 2; format 7.4; api.md 5.3, A.5", &expected);
+            let names = Some((member.name.as_slice(), GROUP_NAME));
+            let message = ConflictingState { from_address: &bearer.address, bytes: line.clone(), is_first, names };
+            if !reports_conflicting_group_state(&mut world, claim, member.device, message)? {
+                failed.push(format!("F-048 {suite:?}: another group state under the number held; {told}"));
+            }
         }
         let full = captured.full_group_state(&mut world, &owner, &[&renamed, &member], held.saturating_add(1))?;
         let line = captured.host_line_of(&mut world, &bearer, &full, &member.reference, &[])?;

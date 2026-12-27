@@ -69,12 +69,11 @@ type owner_key
 # The structure Group of Format 5: a group in one epoch. The key that confirms the owner key of the
 # epoch is the recovery key that began it, and in the first epoch a key made for that alone (Goals,
 # goal 10; Group Life Cycle, 1). The owner key itself is not in the Group: a signed confirmation
-# joins the two, whichever message carries it. In the names below the recovery key of an epoch is its
-# `next_owner_key`.
+# joins the two, whichever message carries it.
 type group
 function group_epoch(G:group) : epoch
 function group_confirming_key(G:group) : owner_key      # confirms the owner key of the epoch
-function group_next_owner_key(G:group) : owner_key      # named by its hash
+function group_recovery_key(G:group) : owner_key        # named by its hash
 
 # A group state with its lines (Format 6.1, 6.2).
 type group_state
@@ -158,7 +157,7 @@ relation owner_confirmed(G:group, K:owner_key)      # K is the owner key of the 
 relation first_state_approved_on(G:group, D:device)
 
 axiom [first_owner_keys_differ]
-    group_confirming_key(first_group) ~= group_next_owner_key(first_group)
+    group_confirming_key(first_group) ~= group_recovery_key(first_group)
 
 relation attacker_knows_owner_key(K:owner_key)
 
@@ -441,7 +440,7 @@ after init {
     # The attacker may hold keys of its own, and not those of the group owner (Assumption 1).
     attacker_knows_owner_key(K) := *;
     attacker_knows_owner_key(group_confirming_key(first_group)) := false;
-    attacker_knows_owner_key(group_next_owner_key(first_group)) := false;
+    attacker_knows_owner_key(group_recovery_key(first_group)) := false;
 
     state_signed(S, K) := false;
     confirmation_signed(G, K) := false;
@@ -735,8 +734,8 @@ action add_update(g:group, h:group) = {
 action check_copy(g:group, s:group_state, k:owner_key, oldest:group, owned:group) = {
     assume state_signed(s, k) & confirmation_signed(state_group(s), k);
     assume updates_lead(state_group(s), g) & updates_lead(oldest, state_group(s));
-    assume proof_signed(g) & group_next_owner_key(g) = group_next_owner_key(owned);
-    assume owner_made_group(owned) & ~attacker_knows_owner_key(group_next_owner_key(owned))
+    assume proof_signed(g) & group_recovery_key(g) = group_recovery_key(owned);
+    assume owner_made_group(owned) & ~attacker_knows_owner_key(group_recovery_key(owned))
 }
 
 # It keeps the copy, with the owner key updates in it from the oldest on.
@@ -770,7 +769,7 @@ action confirm_owner_key(d:device, g:group, k:owner_key, owned:group) = {
     require owner_made_group(owned) & group_confirming_key(g) = group_confirming_key(owned);
     require ~owner_confirmed(owned, X);
     require ~attacker_knows_owner_key(k);
-    require owner_made_group(G) -> group_confirming_key(G) ~= k & group_next_owner_key(G) ~= k;
+    require owner_made_group(G) -> group_confirming_key(G) ~= k & group_recovery_key(G) ~= k;
     require owner_confirmed(G, X) -> X ~= k;
     # goal 10: the owner confirms an owner key only for its own group.
     assert [owner_key_is_confirmed_for_a_group_of_the_owner] g = owned;
@@ -830,15 +829,15 @@ action approve_next_state(d:device, g:group, t:group_state, s:group_state, k:own
 action approve_owner_key_update(d:device, g:group, h:group, owned:group) = {
     require owner_can_sign_on(d) & held_group(d, g);
     require ~approved_state(d, S) & ~approved_update(d, H);
-    require owner_made_group(owned) & group_next_owner_key(g) = group_next_owner_key(owned);
+    require owner_made_group(owned) & group_recovery_key(g) = group_recovery_key(owned);
     require next_epoch(group_epoch(g), group_epoch(h));
-    require group_confirming_key(h) = group_next_owner_key(g);
+    require group_confirming_key(h) = group_recovery_key(g);
     require owner_updated(owned) -> owner_approved_update(owned, h);
     require ~owner_updated(owned)
-            -> ~attacker_knows_owner_key(group_next_owner_key(h))
-               & (owner_made_group(G) -> group_confirming_key(G) ~= group_next_owner_key(h)
-                                         & group_next_owner_key(G) ~= group_next_owner_key(h))
-               & (owner_confirmed(G, K) -> K ~= group_next_owner_key(h));
+            -> ~attacker_knows_owner_key(group_recovery_key(h))
+               & (owner_made_group(G) -> group_confirming_key(G) ~= group_recovery_key(h)
+                                         & group_recovery_key(G) ~= group_recovery_key(h))
+               & (owner_confirmed(G, K) -> K ~= group_recovery_key(h));
     # goal 10: the owner updates the key only of its own group, whatever copy the device took.
     assert [update_is_signed_for_a_group_of_the_owner] g = owned;
     # Assumption 1: the host asks for one owner key update from a Group (Format 11.4). A device that
@@ -921,7 +920,7 @@ action sign_group_closure(d:device, g:group, owned:group) = {
     require owner_can_sign_on(d) | role(d) = host_without_state;
     require held_group(d, g);
     require ~approved_state(d, S) & ~approved_update(d, H);
-    require owner_made_group(owned) & group_next_owner_key(g) = group_next_owner_key(owned);
+    require owner_made_group(owned) & group_recovery_key(g) = group_recovery_key(owned);
     # goal 10: the owner closes only its own group, whatever copy the device took.
     assert [closure_is_signed_for_a_group_of_the_owner] g = owned;
     owner_approved_closure(g) := true;
@@ -965,19 +964,19 @@ action attacker_approves_state(s:group_state, k:owner_key) = {
 action attacker_updates_key(g:group, h:group) = {
     require attacker_knows_owner_key(group_confirming_key(h));
     require next_epoch(group_epoch(g), group_epoch(h));
-    require group_confirming_key(h) = group_next_owner_key(g);
+    require group_confirming_key(h) = group_recovery_key(g);
     call add_update(g, h)
 }
 
 # It proves a recovery key that it has (Format 6.9).
-action attacker_proves_next_owner_key(g:group) = {
-    require attacker_knows_owner_key(group_next_owner_key(g));
+action attacker_proves_recovery_key(g:group) = {
+    require attacker_knows_owner_key(group_recovery_key(g));
     proof_signed(g) := true
 }
 
 # It closes a group whose recovery key it has (Format 6.6, 15).
 action attacker_approves_closure(g:group) = {
-    require attacker_knows_owner_key(group_next_owner_key(g));
+    require attacker_knows_owner_key(group_recovery_key(g));
     closure_signed(g) := true
 }
 
@@ -1948,7 +1947,7 @@ invariant [no_transfer_from_a_member_before_ready]
 # without that key nobody moves a device to another epoch.
 invariant [next_epoch_is_made_by_the_owner]
     update_signed(G, H) & owner_made_group(G)
-    & ~attacker_knows_owner_key(group_next_owner_key(G))
+    & ~attacker_knows_owner_key(group_recovery_key(G))
     -> owner_made_group(H)
 
 # goal 10: the owner key of an epoch approves only group states of that epoch. "The owner key of an
@@ -2049,7 +2048,7 @@ invariant [state_is_saved_before_it_spreads]
 # Assumption 5: an owner key update is in a saved copy before others have it. The exceptions are the
 # same (Format 11.4).
 invariant [update_is_saved_before_it_spreads]
-    update_signed(G, H) & ~attacker_knows_owner_key(group_next_owner_key(G))
+    update_signed(G, H) & ~attacker_knows_owner_key(group_recovery_key(G))
     -> update_saved(H) | update_obtained(H)
 
 # goal 10: a device that waits for owner key updates is a group member. "the group member reports
@@ -2062,7 +2061,7 @@ invariant [waiting_device_is_a_group_member]
 # known, signed with the recovery key"; nobody else can without the recovery key.
 invariant [closure_is_approved_by_the_owner]
     took_closure(D, G) & owner_made_group(G)
-    & ~attacker_knows_owner_key(group_next_owner_key(G))
+    & ~attacker_knows_owner_key(group_recovery_key(G))
     -> owner_approved_closure(G)
 
 # goal 10: the group closure ends the group. "A group member that takes the group closure stops, and
@@ -2088,7 +2087,7 @@ invariant [first_group_is_of_the_owner] owner_made_group(first_group)
 
 # helps host_group_is_made_by_the_owner
 invariant [proof_is_signed_by_owner_or_thief]
-    proof_signed(G) & ~attacker_knows_owner_key(group_next_owner_key(G)) -> owner_made_group(G)
+    proof_signed(G) & ~attacker_knows_owner_key(group_recovery_key(G)) -> owner_made_group(G)
 
 # helps host_group_is_made_by_the_owner
 invariant [copy_is_of_the_owner] holds_copy(D) & held_group(D, G) -> owner_made_group(G)
@@ -2098,11 +2097,11 @@ invariant [approved_update_joins_groups_of_the_owner]
     owner_approved_update(G, H)
     -> owner_updated(G) & owner_made_group(G) & owner_made_group(H)
        & next_epoch(group_epoch(G), group_epoch(H))
-       & group_confirming_key(H) = group_next_owner_key(G)
+       & group_confirming_key(H) = group_recovery_key(G)
 
 # helps update_is_signed_for_a_group_of_the_owner
-invariant [next_owner_key_is_of_one_group]
-    owner_made_group(G) & owner_made_group(H) & group_next_owner_key(G) = group_next_owner_key(H)
+invariant [recovery_key_is_of_one_group]
+    owner_made_group(G) & owner_made_group(H) & group_recovery_key(G) = group_recovery_key(H)
     -> G = H
 
 # helps owner_names_one_host_in_an_epoch
@@ -2115,12 +2114,12 @@ invariant [owner_updated_every_earlier_group]
     -> owner_updated(G)
 
 # helps next_epoch_is_made_by_the_owner
-invariant [next_owner_key_is_secret]
-    owner_made_group(G) & ~owner_updated(G) -> ~attacker_knows_owner_key(group_next_owner_key(G))
+invariant [recovery_key_is_secret]
+    owner_made_group(G) & ~owner_updated(G) -> ~attacker_knows_owner_key(group_recovery_key(G))
 
 # helps next_epoch_is_made_by_the_owner
-invariant [next_owner_key_is_unused]
-    owner_made_group(G) & owner_made_group(H) & group_confirming_key(H) = group_next_owner_key(G)
+invariant [recovery_key_is_unused]
+    owner_made_group(G) & owner_made_group(H) & group_confirming_key(H) = group_recovery_key(G)
     -> owner_updated(G)
 
 # helps next_epoch_is_made_by_the_owner
@@ -2129,7 +2128,7 @@ invariant [one_update_from_a_group]
 
 # helps owner_key_is_confirmed_for_a_group_of_the_owner
 invariant [epoch_is_begun_by_an_approved_update]
-    owner_made_group(G) & owner_made_group(H) & group_confirming_key(H) = group_next_owner_key(G)
+    owner_made_group(G) & owner_made_group(H) & group_confirming_key(H) = group_recovery_key(G)
     -> owner_approved_update(G, H)
 
 # helps owner_key_is_confirmed_for_a_group_of_the_owner
@@ -2148,9 +2147,9 @@ invariant [one_owner_key_is_confirmed_in_an_epoch]
     owner_confirmed(G, K) & owner_confirmed(G, L) -> K = L
 
 # helps next_epoch_is_made_by_the_owner
-invariant [owner_key_is_no_next_owner_key]
+invariant [owner_key_is_no_recovery_key]
     owner_confirmed(G, K) & owner_made_group(H)
-    -> group_confirming_key(H) ~= K & group_next_owner_key(H) ~= K
+    -> group_confirming_key(H) ~= K & group_recovery_key(H) ~= K
 
 # What the group owner approved, and on which device.
 
@@ -2272,11 +2271,11 @@ invariant [held_state_of_the_epoch_has_its_owner_key]
 
 # helps next_epoch_is_made_by_the_owner
 invariant [update_is_signed_by_owner_or_thief]
-    update_signed(G, H) & ~attacker_knows_owner_key(group_next_owner_key(G)) -> owner_made_group(H)
+    update_signed(G, H) & ~attacker_knows_owner_key(group_recovery_key(G)) -> owner_made_group(H)
 
 # helps closure_is_approved_by_the_owner
 invariant [closure_is_signed_by_owner_or_thief]
-    closure_signed(G) & ~attacker_knows_owner_key(group_next_owner_key(G))
+    closure_signed(G) & ~attacker_knows_owner_key(group_recovery_key(G))
     -> owner_approved_closure(G)
 
 # helps closure_is_approved_by_the_owner
@@ -2726,7 +2725,7 @@ export attacker_steals_confirming_key
 export attacker_confirms_owner_key
 export attacker_approves_state
 export attacker_updates_key
-export attacker_proves_next_owner_key
+export attacker_proves_recovery_key
 export attacker_approves_closure
 export attacker_compromises_device
 export attacker_obtains_approved_update

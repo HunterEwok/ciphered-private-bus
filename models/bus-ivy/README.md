@@ -46,8 +46,6 @@ comment above it names the place. They cover:
   key updates the host keeps, the owner key of each epoch and its confirmation by the recovery key
   that began the epoch, a group member that waits for missing updates, and group closure.
 
-In the code of the model the recovery key is named `next_owner_key`.
-
 The attacker owns the network: it delivers any message at any time, in any order, any number of
 times, or never. It may compromise any device, the host included, at any time and as often as it
 likes, and act with its keys. It may steal the owner key of any epoch once the group owner has

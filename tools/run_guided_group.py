@@ -5,8 +5,8 @@
 """Searches among the lives of a group of core devices, guided by the code of the library that they reach.
 
     CPB_LIBRARY_DIR=DIR python3 tools/run_guided_group.py SECONDS --corpus FOLDER --findings FOLDER
-        [--jobs NUMBER] [--suites SUITE,SUITE] [--known FILE] [--summary FILE] [--memory-gib NUMBER]
-        [--report-seconds NUMBER] [--without-a-group]
+        [--jobs NUMBER] [--suites SUITE,SUITE] [--random-lives] [--known FILE] [--summary FILE]
+        [--memory-gib NUMBER] [--report-seconds NUMBER] [--without-a-group]
     CPB_LIBRARY_DIR=DIR python3 tools/run_guided_group.py --merge --corpus FOLDER --findings FOLDER [...]
 
 DIR holds a library that counts what it reaches, as `CPB_LIBRARY_BUILD=instrumented sh tools/build_core_library.sh
@@ -14,14 +14,18 @@ COMMIT DIR` makes it. SECONDS is how long the search takes; it does not count th
 groups. libFuzzer plays a life, keeps it if it reached something new, and goes on from the lives it kept
 (tools/fuzz-group).
 
-  --corpus    the folder that keeps those lives, a folder in it for each cipher suite. The next run goes on from them
+  --corpus    the folder that keeps those lives, a folder in it for each cipher suite. The next run goes on from them.
+              The steps of a life do not depend on the cipher suite: a process also tries the lives kept in the others
   --findings  a new or empty folder for the lives that went wrong, by kind, as tools/run_random_tests.py keeps its
               findings: kinds.txt and kinds.json list the kinds, and kind-N/case-M has what was observed, the steps of
               the life as a file of tests/conformance/kept-lives, and the command that plays it again, in which that
               file stands without its folder. The search goes on after a finding
   --jobs      how many processes search side by side; without it, one for each processor this process may use. Each
-              is in one cipher suite. If there are fewer than suites, a process takes one suite after the other
+              is in one cipher suite at a time. A suite in which a life takes long gets a smaller share of the time
+              (SHARES); if its share is less than one turn of a process, it has a turn in some runs and none in others
   --suites    the cipher suites to search in, such as 0x0001,0x0006; without it, all that the library supports
+  --random-lives  plays random lives in place of changed ones, as the test fuzz_written_lives_of_a_group does, to
+              compare what they reach in the same time. To be given a corpus of its own
   --known     a file with the names of findings that are known, one on each line, `#` before a comment. They are
               counted and fail nothing, but a run with such a list is never a run without findings
   --merge     searches nothing: it leaves in the corpus only the lives that reach something the others do not, and then
@@ -29,8 +33,8 @@ groups. libFuzzer plays a life, keeps it if it reached something new, and goes o
               from time to time, and after a change of the library
   --summary   a file for the numbers of the run: an object of JSON with the lives played (`runs`), `runs_per_second` of
               all processes together, the lives kept (`corpus`), the places of the library that they reach (`reached`,
-              the largest number of one cipher suite), the kinds of `findings`, and the same for each suite in `suites`.
-              It is not written if no life was played
+              the largest number of one cipher suite), the kinds of `findings`, and the same for each suite in `suites`,
+              with the milliseconds that the parts of a life took. It is not written if no life was played
   --memory-gib      the memory that all processes may hold together: above it the largest one is ended, which is no
                     finding, and starts again
   --report-seconds  how often a line says how far the run is
@@ -50,6 +54,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -58,7 +63,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,7 +72,7 @@ import random_findings
 from process_groups import BYTES_OF_A_GIB, Processes, StoppedError, say
 from random_findings import Case, Findings
 from run_fuzzers import REACHED, TRIED
-from run_tests import CORE_SUITE, LIBRARY_FOLDER, ONLY_SUITE
+from run_tests import LIBRARY_FOLDER, ONLY_SUITE
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET_FOLDER = ROOT / "tools" / "fuzz-group"
@@ -80,18 +85,29 @@ LOG_VARIABLE = "CPB_GUIDED_LOG"
 FULL_LOAD_VARIABLE = "CPB_GUIDED_FULL_LOAD"
 FIRST_INPUTS_VARIABLE = "CPB_GUIDED_FIRST_INPUTS"
 TOLD_LIFE_VARIABLE = "CPB_GUIDED_TOLD_LIFE"
+OTHER_LIVES_VARIABLE = "CPB_GUIDED_OTHER_LIVES"
+RANDOM_LIVES_VARIABLE = "CPB_GUIDED_RANDOM_LIVES"
 YES = "1"
 SUITES_FILE = "suites.txt"
 BEGAN, PLAYED, MET = "began", "played", "found"
 COMMENT = "# "
 TEST = "tools/run_guided_group.py"
-# The test that plays the lives of a file, and its variable for the file.
-PLAYS_A_LIFE = "kept_lives_of_a_group"
-KEPT_LIVES = "CPB_KEPT_LIVES"
+# What plays the life of a file.
+PLAYS_A_LIFE = "python3 tools/play_life.py"
 TOLD_FINDING = re.compile(r"finding (?P<name>\w+): (?P<kind>.*)")
 # Its own messages; the others may be of the library.
 OWN_MESSAGE = "tools/run_guided_group.py: "
 
+# The share of the time that each cipher suite has, of those searched in. A life takes several times as long in 0x0002
+# to 0x0005 as in the other two, and most of the library is the same in all of them.
+SHARES = {"0x0001": 35, "0x0006": 35, "0x0003": 10, "0x0004": 10, "0x0002": 5, "0x0005": 5}
+SHARE_OF_ANOTHER_SUITE = 5
+# The least time that a process stays in a suite, if the search is not shorter: it first makes the groups that lives
+# begin with and plays the lives of the corpus.
+SECONDS_OF_A_TURN = 300
+# The numbers in a line of the log after the word PLAYED: the lives, and the time that each part of them took.
+COUNTED_LIVES = ("played", "read")
+PARTS_OF_A_LIFE = ("beginning", "steps", "end", "judging")
 # In place of a cipher suite, for a library without any.
 NO_SUITE = "none"
 # libFuzzer's exit status when it is asked to end.
@@ -123,6 +139,11 @@ class Came:
     """What the processes of one cipher suite came to."""
 
     runs: int = 0
+    # What the logs of the processes say, up to their last line: the lives played, those of them that were read from
+    # files, and the milliseconds that each part of all lives took.
+    logged: int = 0
+    read: int = 0
+    parts: Counter[str] = field(default_factory=Counter)
     seconds: float = 0
     places: int = 0
     places_in_all: int = 0
@@ -132,6 +153,9 @@ class Came:
 
     def add(self, other: Came) -> None:
         self.runs += other.runs
+        self.logged += other.logged
+        self.read += other.read
+        self.parts.update(other.parts)
         self.seconds += other.seconds
         self.places = max(self.places, other.places)
         self.places_in_all = max(self.places_in_all, other.places_in_all)
@@ -160,12 +184,31 @@ class BrokenOffError(Exception):
     """A process of the target did not do its work, for a reason that is no finding."""
 
 
-def turns_of(suites: Sequence[str], jobs: int, seconds: int) -> list[list[tuple[str, int]]]:
-    """For each job, the cipher suites it searches in, one after the other, and for how many seconds each."""
-    if jobs >= len(suites):
-        return [[(suites[job % len(suites)], seconds)] for job in range(jobs)]
-    shares = [suites[job::jobs] for job in range(jobs)]
-    return [[(suite, max(1, seconds // len(share))) for suite in share] for share in shares]
+def turns_of(suites: Sequence[str], jobs: int, seconds: int, offset: float) -> list[list[tuple[str, int]]]:
+    """For each job, the cipher suites it searches in, one after the other, and for how many seconds each.
+
+    The time of all jobs is a row of turns, and each suite has its share of the row. A turn goes to the suite in whose
+    share it lies at `offset`, a number from 0 to 1 that is another in each run: the number of turns of a suite is then
+    its share rounded up or down, and over many runs it is the share."""
+    turns_of_a_job = max(1, seconds // SECONDS_OF_A_TURN)
+    turns = jobs * turns_of_a_job
+    shares = [SHARES.get(suite, SHARE_OF_ANOTHER_SUITE) for suite in suites]
+    row = []
+    for turn in range(turns):
+        place, first = (turn + offset) / turns * sum(shares), 0
+        for suite, share in zip(suites, shares, strict=True):
+            first += share
+            if place < first:
+                row.append(suite)
+                break
+        else:
+            # The last sum may be rounded.
+            row.append(suites[-1])
+    jobs_turns = []
+    for job in range(jobs):
+        counted = Counter(row[job * turns_of_a_job : (job + 1) * turns_of_a_job])
+        jobs_turns.append([(suite, seconds * count // turns_of_a_job) for suite, count in counted.items()])
+    return jobs_turns
 
 
 @dataclass
@@ -174,6 +217,8 @@ class Log:
 
     began: float | None = None
     played: int = 0
+    read: int = 0
+    parts: Counter[str] = field(default_factory=Counter)
     found: Counter[str] = field(default_factory=Counter)
 
 
@@ -183,8 +228,12 @@ def read_log(path: Path) -> Log:
         word, _, rest = line.partition(" ")
         if word == BEGAN and log.began is None:
             log.began = float(rest)
-        elif word == PLAYED and rest.isdigit():
-            log.played = int(rest)
+        elif word == PLAYED:
+            numbers = [int(number) for number in rest.split()]
+            # The line may be half written.
+            if len(numbers) == len(COUNTED_LIVES + PARTS_OF_A_LIFE):
+                log.played, log.read, *parts = numbers
+                log.parts = Counter(dict(zip(PARTS_OF_A_LIFE, parts, strict=True)))
         elif word == MET:
             log.found[rest] += 1
     return log
@@ -199,6 +248,9 @@ def came_of(output: str, log: Log, now: float) -> Came:
         reached.append(int(merged["places"]))
     return Came(
         runs=int(tried["inputs"]) if tried else log.played,
+        logged=log.played,
+        read=log.read,
+        parts=log.parts,
         seconds=now - log.began if log.began else 0,
         places=max(reached, default=0),
         places_in_all=int(counters["places"]) if counters else 0,
@@ -228,8 +280,7 @@ def case_of(life: Path) -> tuple[str, Case]:
         "told": "\n".join(comments[1:]),
     }
     # The library of this command is a released one: only a program with libFuzzer in it loads the other.
-    play = f"python3 tools/run_tests.py --suite {CORE_SUITE} --filter {PLAYS_A_LIFE}"
-    return name, Case(TEST, check, f"{KEPT_LIVES}={life.name} {play}", text, input=life)
+    return name, Case(TEST, check, f"{PLAYS_A_LIFE} {life.name}", text, input=life)
 
 
 @dataclass
@@ -250,6 +301,7 @@ class Search:
     # The files of lives that went wrong which were already taken.
     taken: set[Path] = field(default_factory=set)
     stopped: threading.Event = field(default_factory=threading.Event)
+    has_random_lives: bool = False
 
     def first_inputs(self) -> list[str]:
         """Writes the lives that every search begins with; gives the cipher suites that the library supports."""
@@ -343,15 +395,24 @@ class Search:
             if place and place.name == random_findings.FIRST_CASE:
                 say(f"FINDING, kind {kind.number}: {name}: {case.check['observed']}")
 
+    def variables_of(self, suite: str) -> dict[str, str]:
+        """What a search in the suite is told of the lives to try."""
+        if self.has_random_lives:
+            return {RANDOM_LIVES_VARIABLE: YES}
+        others = [str(folder) for folder in sorted(self.corpus.iterdir()) if folder != self.corpus_of(suite)]
+        return {OTHER_LIVES_VARIABLE: os.pathsep.join(others)}
+
     def search(self, turns: Sequence[tuple[str, int]]) -> None:
         """The work of one job."""
         for suite, seconds in turns:
             end = time.monotonic() + seconds
-            folders = [str(self.corpus_of(suite)), str(self.work / "first")]
+            folders = [str(self.corpus_of(suite))]
+            if not self.has_random_lives:
+                folders.append(str(self.work / "first"))
             for _ in range(MOST_ENDS):
                 # Without a limit, 0 for libFuzzer, it would never end.
                 left = max(1, round(end - time.monotonic()))
-                ended = self.start(suite, [f"-max_total_time={left}", *folders], {}, self.work)
+                ended = self.start(suite, [f"-max_total_time={left}", *folders], self.variables_of(suite), self.work)
                 self.keep(suite, ended, {})
                 if ended.is_done or time.monotonic() >= end:
                     break
@@ -425,12 +486,15 @@ class Search:
         return f"alive {minutes:.0f} min: {runs} runs done, {kept} lives kept, {self.findings.count()}"
 
 
-def numbers_of(search: Search, suite: str) -> dict[str, float]:
+def numbers_of(search: Search, suite: str) -> dict[str, object]:
     came = search.came[suite]
     known = len(search.known.intersection(came.found))
     return {
         "runs": came.runs,
         "runs_per_second_of_a_process": round(came.runs / came.seconds, 2) if came.seconds > 0 else 0,
+        "read_again": came.read,
+        "milliseconds_of_a_life": {part: round(came.parts[part] / max(1, came.logged)) for part in PARTS_OF_A_LIFE},
+        "process_seconds": round(came.seconds),
         "corpus": len(list(search.corpus_of(suite).iterdir())),
         "reached": came.places,
         "places": came.places_in_all,
@@ -454,14 +518,18 @@ def summary(search: Search, seconds: float) -> dict[str, object]:
     }
 
 
-def table(suites: dict[str, dict[str, float]]) -> str:
+def table(suites: Mapping[str, Mapping[str, object]]) -> str:
     """The numbers of each cipher suite, a line for each."""
     lines = []
     for suite, numbers in suites.items():
         speed = f"{numbers['runs']} lives played, {numbers['runs_per_second_of_a_process']} in a second of a process"
         kept = f"{numbers['corpus']} kept, which reach {numbers['reached']} of {numbers['places']} places"
         held = f"at most {numbers['memory_mib_of_a_process']} MiB in a process"
-        lines.append(f"{suite}: {speed}; {kept}; {held}; findings {numbers['findings']}, known {numbers['known']}")
+        parts = ", ".join(f"{part} {taken}" for part, taken in numbers["milliseconds_of_a_life"].items())
+        time_of_it = f"{numbers['read_again']} of the lives read from files; ms of a life: {parts}"
+        lines.append(
+            f"{suite}: {speed}; {time_of_it}; {kept}; {held}; findings {numbers['findings']}, known {numbers['known']}"
+        )
     return "\n".join(lines)
 
 
@@ -490,6 +558,7 @@ def read_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--findings", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)))
     parser.add_argument("--suites", type=lambda text: text.split(","))
+    parser.add_argument("--random-lives", action="store_true")
     parser.add_argument("--known", type=Path)
     parser.add_argument("--merge", action="store_true")
     parser.add_argument("--summary", type=Path)
@@ -530,8 +599,11 @@ def run(search: Search, arguments: argparse.Namespace) -> None:
         search.corpus_of(suite).mkdir(parents=True, exist_ok=True)
     jobs = arguments.jobs
     if not arguments.merge:
-        say(f"searching for {arguments.seconds} s with {jobs} processes in {', '.join(suites)}")
-        tasks = [lambda turns=turns: search.search(turns) for turns in turns_of(suites, jobs, arguments.seconds)]
+        plan = turns_of(suites, jobs, arguments.seconds, secrets.SystemRandom().random())
+        processes = Counter(suite for turns in plan for suite, _ in turns)
+        told = ", ".join(f"{count} in {suite}" for suite, count in processes.items())
+        say(f"searching for {arguments.seconds} s with {jobs} processes at once: {told}")
+        tasks = [lambda turns=turns: search.search(turns) for turns in plan]
         search.go(tasks, arguments)
         return
     filled = [suite for suite in suites if any(search.corpus_of(suite).iterdir())]
@@ -560,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
     for folder in (corpus, findings):
         folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="guided-group-") as work:
-        search = Search(target, corpus, Findings(findings), known, Path(work))
+        search = Search(target, corpus, Findings(findings), known, Path(work), has_random_lives=arguments.random_lives)
         for number in (signal.SIGINT, signal.SIGTERM):
             signal.signal(number, lambda *_: search.stopped.set())
         begun = time.monotonic()

@@ -195,6 +195,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   before had, and measures which lines of the core the suite reaches.
 - A search among the lives of a whole group in `tools/fuzz-group/`, which goes on from those that reach new code of
   the library; `CPB_LIBRARY_BUILD=instrumented` of `tools/build_core_library.sh` builds the library that it takes.
+  `tools/play_life.py` plays a life that it found again and makes it shorter.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals

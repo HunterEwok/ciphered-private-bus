@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -41,7 +42,9 @@ if told:
     pathlib.Path(told).write_text("# the library ended the program\\nsuite {SUITE}\\nrest\\n")
     sys.exit(77)
 log = open(os.environ["CPB_GUIDED_LOG"], "a")
-log.write(f"began {{time.time() - 2}}\\nplayed 3\\n")
+told = os.environ.get("CPB_GUIDED_OTHER_LIVES", "none") + " " + os.environ.get("CPB_GUIDED_RANDOM_LIVES", "")
+pathlib.Path(os.environ["CPB_LIBRARY_DIR"], f"told-{{os.getpid()}}").write_text(told)
+log.write(f"began {{time.time() - 2}}\\nplayed 3 1 30 60 9 3\\n")
 log.flush()
 if fake == "finding":
     log.write("found {FINDING}\\n" * 2)
@@ -70,6 +73,9 @@ else:
 """
 EXECUTABLE = 0o755
 SECONDS_TO_START = 10
+JOBS_OF_A_SERVER = 32
+SECONDS_OF_A_SHORT_RUN = 60
+SECONDS_OF_A_LONG_RUN = 4800
 
 
 class SearchTest(unittest.TestCase):
@@ -115,6 +121,21 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(list(told["suites"]), [SUITE, OTHER_SUITE])
         of_a_suite = told["suites"][SUITE]
         self.assertEqual([of_a_suite[name] for name in ("runs", "places", "memory_mib_of_a_process")], [10, 500, 77])
+        parts = {"beginning": 10, "steps": 20, "end": 3, "judging": 1}
+        self.assertEqual((of_a_suite["read_again"], of_a_suite["milliseconds_of_a_life"]), (1, parts))
+
+    def told_to_the_target(self) -> set[str]:
+        return {path.read_text() for path in self.folder.glob("told-*")}
+
+    def test_a_process_is_told_of_the_lives_of_the_other_suites(self) -> None:
+        self.assertEqual(self.run_it("1", "--jobs", "2")[0], NOTHING_FOUND)
+        self.assertEqual(
+            self.told_to_the_target(), {f"{self.corpus.resolve() / suite} " for suite in (SUITE, OTHER_SUITE)}
+        )
+
+    def test_random_lives_go_on_from_nothing(self) -> None:
+        self.assertEqual(self.run_it("1", "--jobs", "1", "--suites", SUITE, "--random-lives")[0], NOTHING_FOUND)
+        self.assertEqual(self.told_to_the_target(), {"none 1"})
 
     def test_a_life_that_went_wrong_is_kept_as_a_case_with_its_command(self) -> None:
         status, printed = self.run_it("1", "--jobs", "1", "--suites", SUITE, fake="finding")
@@ -123,7 +144,7 @@ class SearchTest(unittest.TestCase):
         kinds = json.loads((self.findings / "kinds.json").read_text())
         life = f"{FINDING}.txt"
         self.assertEqual((len(kinds), kinds[0]["cases"], kinds[0]["first"]["input"]), (1, 1, life))
-        repeat = f"CPB_KEPT_LIVES={life} python3 tools/run_tests.py --suite core --filter kept_lives_of_a_group"
+        repeat = f"python3 tools/play_life.py {life}"
         self.assertEqual(kinds[0]["first"]["repeat"], repeat)
         self.assertEqual((self.findings / "kind-1" / "case-1" / life).read_text(), LIFE)
 
@@ -198,10 +219,25 @@ class SearchTest(unittest.TestCase):
 
 
 class PartsTest(unittest.TestCase):
-    def test_every_suite_has_its_turn(self) -> None:
-        suites = ["a", "b", "c"]
-        self.assertEqual(run_guided_group.turns_of(suites, 4, 60), [[("a", 60)], [("b", 60)], [("c", 60)], [("a", 60)]])
-        self.assertEqual(run_guided_group.turns_of(suites, 2, 60), [[("a", 30), ("c", 30)], [("b", 60)]])
+    def test_each_suite_has_its_share_of_the_processes(self) -> None:
+        suites = sorted(run_guided_group.SHARES)
+        for offset in (0, 0.5, 0.99):
+            plan = run_guided_group.turns_of(suites, JOBS_OF_A_SERVER, SECONDS_OF_A_SHORT_RUN, offset)
+            self.assertEqual({len(turns) for turns in plan}, {1})
+            counted = Counter(suite for turns in plan for suite, _ in turns)
+            for suite, share in run_guided_group.SHARES.items():
+                self.assertLess(abs(counted[suite] - JOBS_OF_A_SERVER * share / 100), 1, (suite, offset))
+
+    def test_a_suite_with_less_than_a_turn_has_one_in_some_runs(self) -> None:
+        suites = sorted(run_guided_group.SHARES)
+        runs = [run_guided_group.turns_of(suites, 1, SECONDS_OF_A_SHORT_RUN, offset / 100) for offset in range(100)]
+        self.assertEqual({sum(seconds for _, seconds in turns) for (turns,) in runs}, {SECONDS_OF_A_SHORT_RUN})
+        counted = Counter(suite for ((turn,),) in runs for suite in turn[:1])
+        self.assertEqual(counted, run_guided_group.SHARES)
+
+    def test_a_long_run_of_one_process_goes_through_the_suites(self) -> None:
+        (turns,) = run_guided_group.turns_of(["0x0001", "0x0003", "0x0006"], 1, SECONDS_OF_A_LONG_RUN, 0.5)
+        self.assertEqual(turns, [("0x0001", 2100), ("0x0003", 600), ("0x0006", 2100)])
 
     def test_seconds_or_a_merge_are_asked_for_and_new_findings(self) -> None:
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"CPB_LIBRARY_DIR": folder}):

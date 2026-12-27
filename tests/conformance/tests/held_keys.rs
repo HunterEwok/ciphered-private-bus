@@ -13,15 +13,17 @@
 )]
 
 use cpb_conformance::captured::{Captured, device_with_held_key, owner_held_group};
-use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, step_ok};
+use cpb_conformance::group::{
+    CODE_VALID_SECONDS, admit_held_devices, bootstrap_with_host_code, hosted_group, settle_network, state_of, step_ok,
+};
 use cpb_conformance::manage::approve_draft;
-use cpb_conformance::observe::required;
+use cpb_conformance::observe::{holds_record, required};
 use cpb_conformance::runs::run_suite;
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::SignatureRequest;
 use cpb_simulator::world::HoldingSigner;
-use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_signing_key, cpb_status};
+use cpb_simulator::{Participant, Start, World};
+use cpb_sys::{cpb_record_kind, cpb_signing_key, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4845_4c44_4b45_5953;
@@ -168,5 +170,50 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
         ),
         &format!("update {:?}; keys asked {keys:?}", updated.status),
         updated.status == cpb_status::CPB_STATUS_OK && keys.contains(&cpb_signing_key::CPB_SIGNING_KEY_RECOVERY),
+    )
+}
+
+/// A group member whose device key is held outside the library keeps the public key in a record: its power fails,
+/// and from its records it starts again as the same device, without another call that names the key. That call
+/// returns `CPB_STATUS_WRONG_STATE`. Its session is announced with a signature it asks for, and it is ready.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_group_member_whose_key_is_held_outside_starts_again() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/held_keys.rs::a_group_member_whose_key_is_held_outside_starts_again";
+    let suite = run_suite(TEST)?;
+    let mut world = World::new(SEED);
+    let captured = Captured::attach(&mut world)?;
+    let mut group = hosted_group(&mut world, TEST, suite)?;
+    let (device, holder) = device_with_held_key(&mut world, TEST, &captured, "held key device", suite)?;
+    bootstrap_with_host_code(&mut world, TEST, &group, device, PROPOSED_NAME)?;
+    admit_held_devices(&mut world, TEST, &mut group)?;
+    let is_kept = holds_record(&world, device, cpb_record_kind::CPB_RECORD_DEVICE_KEY);
+    world.lose_power(device)?;
+    let prepared = world.prepare_device(device, Start::default())?;
+    step_ok(&world, TEST, "api.md 3.1, 5.2", prepared)?;
+    let named = world.set_external_device_key(device, suite, &holder.key)?.status;
+    let started = world.start_session(device)?.status;
+    settle_network(&mut world, TEST)?;
+    let is_same = world.device_key(device)? == holder.key;
+    let is_ready = state_of(&mut world, device)?.ready;
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "api.md 3.1, 5.2, 5.4, A.3, A.4",
+            "a group member with an external device key keeps CPB_RECORD_DEVICE_KEY; given its records back it refuses \
+             cpb_core_set_external_device_key with CPB_STATUS_WRONG_STATE, cpb_core_start_session returns \
+             CPB_STATUS_OK, and the device has the same key and becomes ready with the signatures it asks for",
+        ),
+        &format!(
+            "record of the key {is_kept}; the key named again {named:?}, the start {started:?}, the same key {is_same}, \
+             ready {is_ready}"
+        ),
+        is_kept
+            && named == cpb_status::CPB_STATUS_WRONG_STATE
+            && started == cpb_status::CPB_STATUS_OK
+            && is_same
+            && is_ready,
     )
 }

@@ -289,12 +289,23 @@ fn gets_a_key(
     world.restore_records(device, records)?;
     let prepared = world.prepare_device(device, start)?;
     step_ok(world, test, "api.md 3.1, 5.2", prepared)?;
+    let given = give_a_key(world, device, suite, (location, key))?;
+    Ok((device, given))
+}
+
+/// The call that gives a device its key: made in the core, or `key` from outside.
+fn give_a_key(
+    world: &mut World,
+    device: usize,
+    suite: cpb_cipher_suite,
+    (location, key): (cpb_key_location, &[u8]),
+) -> Result<cpb_status, Failure> {
     let call = if location == cpb_key_location::CPB_KEY_EXTERNAL {
         world.set_external_device_key(device, suite, key)?
     } else {
         world.make_device_key(device, suite)?
     };
-    Ok((device, call.status))
+    Ok(call.status)
 }
 
 /// How a device starts that holds its seed for the reason `why`: without random bytes where it has no generator.
@@ -306,8 +317,8 @@ fn starts_as(why: SeedAlone) -> Start {
 }
 
 /// A device that holds its first random seed and no device key is new: once it got that record back, it makes its
-/// key, or takes the one held outside, and starts. With the key in the core it starts again from its records as the
-/// device with that key and is bootstrapped. The call that gives the key takes the records, so none is given back
+/// key, or takes the one held outside, and starts, then and again from its records, as the device with that key.
+/// With the key in the core it is bootstrapped. The call that gives the key takes the records, so none is given back
 /// after it.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -353,18 +364,25 @@ fn a_new_device_with_its_random_seed_alone_gets_its_key_and_starts() -> Result<(
             let observed = format!("{why:?}, {location:?}: the key {given:?}, a record after it {further:?}");
             check(&world, claim, &observed, given == ok && further == cpb_status::CPB_STATUS_WRONG_STATE)?;
 
+            let had = world.device_key(device)?;
+            world.lose_power(device)?;
+            let prepared = world.prepare_device(device, starts_as(why))?;
+            step_ok(&world, TEST, "api.md 3.1, 5.2", prepared)?;
+            let another = give_a_key(&mut world, device, suite, (location, &key))?;
+            let again = world.start_session(device)?.status;
+            let kept = world.device_key(device)?;
+            let claim = Claim {
+                section: "api.md 3.1, 5.2, 5.4, A.3, A.4",
+                expected: "started again from its records, one of which is that of its device key, made in the core or \
+                           held outside, the device has the same key: a call that gives it one returns \
+                           CPB_STATUS_WRONG_STATE, and cpb_core_start_session CPB_STATUS_OK",
+                ..claim
+            };
+            let is_same = kept == had;
+            let observed =
+                format!("{why:?}, {location:?}: another key {another:?}, the start {again:?}, the same key {is_same}");
+            check(&world, claim, &observed, another == cpb_status::CPB_STATUS_WRONG_STATE && again == ok && is_same)?;
             if location == cpb_key_location::CPB_KEY_IN_LIBRARY {
-                let made = world.device_key(device)?;
-                world.lose_power(device)?;
-                let again = world.start_device(device, starts_as(why))?;
-                step_ok(&world, TEST, "api.md 3.1, 5.2", again)?;
-                let kept = world.device_key(device)?;
-                let claim = Claim {
-                    section: "api.md 3.1, 5.2, A.3",
-                    expected: "started again from its records, the device has the key it made",
-                    ..claim
-                };
-                check(&world, claim, &format!("{why:?}: the same key {}", kept == made), kept == made)?;
                 let group = hosted_group(&mut world, TEST, suite)?;
                 bootstrap_with_host_code(&mut world, TEST, &group, device, b"device with its key")?;
             }

@@ -83,6 +83,29 @@ fn an_announcement_taken_before_the_seed_of_this_startup_is_stored_waits_for_it(
 }
 
 #[test]
+fn a_code_asked_for_with_too_little_room_takes_no_random_byte() {
+    for record in [SeedRecord::Waits, SeedRecord::Failed] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, _) = host_without_stored_seed(&mut memories, &mut again, record);
+        let length = nodes[HOST].core.issued_code_length(false).unwrap();
+        let mut code = vec![0; length];
+        // The room is checked before the code is made, as an application that asks for the length
+        // first expects: without a stored seed the answer is that of a core that has one.
+        for room in [0, length - 1] {
+            let issued = nodes[HOST].core.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut code[..room]);
+            assert_eq!(issued, Err(Status::BufferTooSmall), "{record:?} {room}");
+        }
+        // With room for it the code waits for the seed.
+        let issued = nodes[HOST].core.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut code);
+        assert_eq!(issued, Err(Status::SeedNotStored), "{record:?}");
+        assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed], "{record:?}");
+        let issued = nodes[HOST].core.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut code);
+        assert_eq!(issued.map(|(written, _)| written), Ok(length), "{record:?}");
+    }
+}
+
+#[test]
 fn a_session_whose_record_is_stored_after_the_seed_was_erased_is_announced_with_a_new_seed() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut again = Memory::new(&bootstrap_config(), 0);

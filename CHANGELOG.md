@@ -287,6 +287,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   of its configuration, and a message that none of them reads is discarded with the check of
   the rule it breaks: `CPB_CHECK_CIPHER_SUITE` for a cipher suite the device does not have,
   `CPB_CHECK_MALFORMED` for bytes past the last field.
+- `cpb_core_issue_bootstrapping_code` drew the random bytes of the code before it checked the room
+  for it: a call with too little room, as one that only asks for the length, gave
+  `CPB_STATUS_SEED_NOT_STORED` or `CPB_STATUS_NEEDS_ENTROPY` on a host whose random seed was not
+  stored yet. The room is checked first now, and such a call gives `CPB_STATUS_BUFFER_TOO_SMALL`
+  and the length, as `cpb_core_issue_device_bootstrapping_code` does.
 - `cpb_core_forget_transfers` raised the threshold of transfer numbers of a sender on a device that
   takes no transfer: one that is bootstrapped and that no group state names yet, and the host after
   the group closure. The function changes nothing there now, as the reactions of the format say.

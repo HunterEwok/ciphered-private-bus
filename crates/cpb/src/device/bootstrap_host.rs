@@ -156,6 +156,10 @@ impl Core<'_> {
         if !OpenCodes::has_room(self.code_table) {
             return Err(code_failure(CodeRefusal::Full, here!()));
         }
+        // The room is checked before a random byte is drawn: a call that only learns the length takes none.
+        let length = self.issued_code_length(new_device.is_some()).ok_or_else(|| internal(here!()))?;
+        let place =
+            out.get_mut(..length).ok_or_else(|| Failure::new(Status::BufferTooSmall, SECTION_ARGUMENTS, here!()))?;
         self.ready_random()?;
         let mut drawn = Zeroizing::new([0; CODE_SECRET_LENGTH]);
         self.random.fill(&mut *drawn).map_err(|not_ready| not_ready.failure(here!()))?;
@@ -163,11 +167,6 @@ impl Core<'_> {
         let host = self.device_reference().ok_or_else(|| internal(here!()))?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
         let names = CodeNames::ByHost { group, host: host.as_bytes(), new_device };
-        let mut counter = crate::codec::Counter::new();
-        write_code(suite, &secret, &names, &mut counter).map_err(|_| internal(here!()))?;
-        let length = counter.total();
-        let place =
-            out.get_mut(..length).ok_or_else(|| Failure::new(Status::BufferTooSmall, SECTION_ARGUMENTS, here!()))?;
         let form = names.form();
         write_code(suite, &secret, &names, &mut SliceWriter::new(place)).map_err(|_| internal(here!()))?;
         let number = code_number(crypto, secret.as_bytes()).map_err(|_| internal(here!()))?;

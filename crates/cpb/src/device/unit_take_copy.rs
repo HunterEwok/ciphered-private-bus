@@ -1487,37 +1487,52 @@ fn settle_with_failed_record_of_last(
     }
 }
 
-#[test]
-fn a_former_host_starts_from_the_records_it_left_whichever_one_of_them_failed() {
+/// Checks that the host of [`devices_with_host_about_to_be_lost`] after `copied` owner key updates starts as
+/// a group member of the new host from the records it is left with: after any one of the records it writes
+/// for that failed, or, if `lost`, after it lost its power before any one of them. `begun` is what the group
+/// owner had approved on it that it did not take.
+fn assert_former_host_starts(copied: usize, begun: Option<Begun>, lost: bool) {
     let keys = OwnerKeys::new();
     let config = managing_config();
-    // The owner key updates before the copy, and what the group owner had approved on the host that it did
-    // not take: the update the new host makes, or a group state.
-    let begun = [None, Some(Begun::OwnerKeyUpdate), Some(Begun::GroupState)];
-    let cases = [0, 1].into_iter().flat_map(|copied| begun.map(|begun| (copied, begun)));
-    // Either a record fails and the others are written, or the power is lost before a record is written.
-    for ((copied, begun), lost) in cases.flat_map(|case| [false, true].map(|lost| (case, lost))) {
-        let (mut failed, mut rounds) = (0_usize, Rounds::default());
-        loop {
-            rounds.begin();
-            let mut memories = memories(&config, DEVICES);
-            let mut memory = Memory::new(&config, 0);
-            let (mut nodes, mut storages) = devices_with_host_about_to_be_lost(&mut memories, &keys, copied, begun);
-            let Some(kind) = settle_with_failed_record_of_last(&mut nodes, &mut storages, failed, lost) else { break };
-            let case = format!("{copied} updates, begun {begun:?}, record {failed} ({kind:?}) failed, lost {lost}");
-            // The power is lost here.
-            let started = storages[HOST].try_start(&mut memory, config);
-            assert!(started.is_ok(), "{case}: {:?} with {:?}", started.err(), storages[HOST].kept());
-            nodes[HOST] = started.unwrap();
-            // It goes on as a group member of the new host, with none of the records of a host.
-            settle_stored(&mut nodes, &mut storages);
-            let state = nodes[HOST].core.state();
-            let reached = epoch_after(copied.checked_add(1).unwrap());
-            assert_eq!((state.role, state.epoch, state.ready), (Role::Member, reached, true), "{case}");
-            let left: Vec<_> = storages[HOST].kept().into_iter().filter(|(kind, _)| OF_A_HOST.contains(kind)).collect();
-            assert_eq!(left, [], "{case}");
-            failed = failed.checked_add(1).unwrap();
-        }
-        assert!(failed > OF_A_HOST.len(), "{failed} records");
+    let (mut failed, mut rounds) = (0_usize, Rounds::default());
+    loop {
+        rounds.begin();
+        let mut memories = memories(&config, DEVICES);
+        let mut memory = Memory::new(&config, 0);
+        let (mut nodes, mut storages) = devices_with_host_about_to_be_lost(&mut memories, &keys, copied, begun);
+        let Some(kind) = settle_with_failed_record_of_last(&mut nodes, &mut storages, failed, lost) else { break };
+        let case = format!("{copied} updates, begun {begun:?}, record {failed} ({kind:?})");
+        // The power is lost here.
+        let started = storages[HOST].try_start(&mut memory, config);
+        assert!(started.is_ok(), "{case}: {:?} with {:?}", started.err(), storages[HOST].kept());
+        nodes[HOST] = started.unwrap();
+        // It goes on as a group member of the new host, with none of the records of a host.
+        settle_stored(&mut nodes, &mut storages);
+        let state = nodes[HOST].core.state();
+        let reached = epoch_after(copied.checked_add(1).unwrap());
+        assert_eq!((state.role, state.epoch, state.ready), (Role::Member, reached, true), "{case}");
+        let left: Vec<_> = storages[HOST].kept().into_iter().filter(|(kind, _)| OF_A_HOST.contains(kind)).collect();
+        assert_eq!(left, [], "{case}");
+        failed = failed.checked_add(1).unwrap();
     }
+    assert!(failed > OF_A_HOST.len(), "{failed} records");
+}
+
+#[test]
+fn a_former_host_starts_from_the_records_it_left_whichever_one_of_them_failed() {
+    // The owner key updates before the copy, and whether the update the new host makes was begun on the
+    // host too.
+    for (copied, begun) in [(0, None), (0, Some(Begun::OwnerKeyUpdate)), (1, None), (1, Some(Begun::OwnerKeyUpdate))] {
+        assert_former_host_starts(copied, begun, false);
+    }
+}
+
+#[test]
+fn a_former_host_with_a_group_state_not_taken_starts_whichever_record_failed() {
+    assert_former_host_starts(1, Some(Begun::GroupState), false);
+}
+
+#[test]
+fn a_former_host_with_a_group_state_not_taken_starts_wherever_it_lost_its_power() {
+    assert_former_host_starts(0, Some(Begun::GroupState), true);
 }

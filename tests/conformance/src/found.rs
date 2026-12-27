@@ -9,6 +9,8 @@ use crate::Failure;
 
 /// What stands in a kind for a number, which says where a run failed and not how.
 const ANY_NUMBER: char = '#';
+/// So many hexadecimal digits in a row are a value, such as a part of a key, and no word.
+const DIGITS_OF_A_VALUE: usize = 8;
 /// Where the description of the store request that a planned fault met begins, and its last field.
 const MET_FAULT: (&str, &str) = ("MetFault {", "is_deletion: ");
 /// What ends the description of a value with fields.
@@ -81,17 +83,35 @@ pub fn without_history(failure: &Failure) -> String {
     text.split(BEFORE_THE_HISTORY).next().unwrap_or_default().to_owned()
 }
 
-/// `found` without its numbers and without the store request that went wrong.
-fn kind_of(found: &str) -> String {
+/// `found` without its numbers and its values in hexadecimal digits, and without the store request that went wrong.
+#[must_use]
+pub fn kind_of(found: &str) -> String {
     let mut kind = String::new();
-    for character in without_met_faults(found).chars() {
-        if !character.is_ascii_digit() {
-            kind.push(character);
-        } else if !kind.ends_with(ANY_NUMBER) {
+    for word in without_met_faults(found).split_inclusive(|character: char| !character.is_ascii_alphanumeric()) {
+        let value = word.trim_end_matches(|character: char| !character.is_ascii_alphanumeric());
+        if value.len() >= DIGITS_OF_A_VALUE && value.chars().all(|character| character.is_ascii_hexdigit()) {
             kind.push(ANY_NUMBER);
+            kind.extend(word.chars().skip(value.len()));
+            continue;
+        }
+        for character in word.chars() {
+            if !character.is_ascii_digit() {
+                kind.push(character);
+            } else if !kind.ends_with(ANY_NUMBER) {
+                kind.push(ANY_NUMBER);
+            }
         }
     }
     kind
+}
+
+/// A short name of a kind of finding, the same in every run: the 64-bit FNV-1a hash of its text.
+#[must_use]
+pub fn name_of(kind: &str) -> String {
+    const OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01B3;
+    let hash = kind.bytes().fold(OFFSET_BASIS, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(PRIME));
+    format!("{hash:016x}")
 }
 
 fn without_met_faults(found: &str) -> String {
@@ -110,7 +130,7 @@ mod tests {
     use cpb_simulator::storage::RecordName;
     use cpb_simulator::world::MetFault;
 
-    use super::{Findings, without_history};
+    use super::{Findings, kind_of, name_of, without_history};
     use crate::Failure;
 
     const TEST: &str = "a test";
@@ -141,6 +161,18 @@ mod tests {
             assert!(text.contains(part), "{part:?} is not in {text}");
         }
         assert!(!text.contains("store request 10: device 0 did not start: INTERNAL"));
+    }
+
+    #[test]
+    fn values_and_numbers_are_not_of_a_kind_and_words_are() {
+        let kind = kind_of("member 12: the address 0a1bC2d3, not deadbeef01, in epoch 3 of decade 0x0002");
+        assert_eq!(kind, "member #: the address #, not #, in epoch # of decade #x#");
+    }
+
+    /// The published value of the hash.
+    #[test]
+    fn the_name_of_a_kind_is_the_hash_of_its_text() {
+        assert_eq!(name_of("a"), "af63dc4c8601ec8c");
     }
 
     #[test]

@@ -828,6 +828,32 @@ impl TakenGroup {
     }
 }
 
+/// Which records were given back since the core was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum GivenRecords {
+    /// None.
+    #[default]
+    None,
+    /// Only what a device without a device key holds: the record of the boot count and the random seed,
+    /// which it writes before it makes its key (`api.md` 2.5), and the registration of a short
+    /// bootstrapping code that is printed, which it gets at manufacture (`api.md` 7.3).
+    OfNoKey,
+    /// Another one, alone or with others.
+    Others,
+}
+
+impl GivenRecords {
+    /// With a part of a record of `kind` given back too.
+    const fn with(self, kind: RecordKind) -> Self {
+        match (self, kind) {
+            (Self::None | Self::OfNoKey, RecordKind::BootCountAndSeed | RecordKind::ShortCodeRegistration) => {
+                Self::OfNoKey
+            }
+            _ => Self::Others,
+        }
+    }
+}
+
 /// The device key the core holds: its suite, where its private key is, and whether its record is
 /// stored. Its bytes are in the areas of the core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -979,6 +1005,8 @@ pub struct Core<'m> {
     /// start that is tried again after a failure the application can remedy: the records are
     /// taken once.
     group_taken: TakenGroup,
+    /// Which records were given back since the core was made.
+    records_given: GivenRecords,
     group: Option<HeldGroup>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
@@ -1088,6 +1116,7 @@ impl<'m> Core<'m> {
             management: manage::Management::default(),
             held_index: ONLY_INDEX,
             group_taken: TakenGroup::NOT_YET,
+            records_given: GivenRecords::None,
             group: None,
             hosted: None,
             session: None,
@@ -1193,10 +1222,31 @@ impl<'m> Core<'m> {
         Ok(())
     }
 
+    /// Whether records were given back that the core has not taken yet: it takes them with its first
+    /// session, or with the time it is told next if they make it a host without a group state (`api.md`
+    /// 5.3). Until then more of them may come, in any order (`api.md` 3.1).
+    const fn holds_records_not_taken(&self) -> bool {
+        matches!(self.phase, Phase::Loading)
+            && !matches!(self.records_given, GivenRecords::None)
+            && !self.group_taken.taken
+    }
+
+    /// Refuses a command that changes the device, its group, its codes or its records on a core that goes
+    /// no further, as [`Self::check_not_ended`] does, and with `CPB_STATUS_WRONG_STATE` on one that holds
+    /// records not taken yet: it would act on a part of what the device has stored, and nothing is queued
+    /// for it, the random seed neither, whose record may be among those still to come.
+    fn check_going(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
+        self.check_not_ended(section)?;
+        if self.holds_records_not_taken() {
+            return Err(Failure::new(Status::WrongState, section, here!()));
+        }
+        Ok(())
+    }
+
     /// Refuses a command on a core that goes no further: `CPB_STATUS_STOPPED` on a stopped core,
     /// `CPB_STATUS_WRONG_STATE` on a wiped core or one that refused a record (`api.md` 3.3, 9.2). A former
     /// host that only deletes its records before it stops goes no further either.
-    fn check_going(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
+    fn check_not_ended(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
         match self.phase {
             Phase::Loading | Phase::Started if self.ends_after_deletions() => {
                 Err(Failure::new(Status::Stopped, section, here!()))
@@ -1235,7 +1285,7 @@ impl<'m> Core<'m> {
     /// has served its last request.
     pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), Status> {
         let result = self
-            .check_going(SECTION_RANDOMNESS)
+            .check_not_ended(SECTION_RANDOMNESS)
             .and_then(|()| self.random.add_entropy(bytes).map_err(|not_ready| not_ready.failure(here!())));
         self.finish(result)?;
         self.step(SECTION_RANDOMNESS, here!());
@@ -1282,13 +1332,18 @@ impl<'m> Core<'m> {
     // Records given back (`api.md` 5.2).
 
     /// Takes one part of a record the core asked to store before (`cpb_core_load_record`), after
-    /// [`Self::new`] and before [`Self::start_session`], parts in order.
+    /// [`Self::new`] and before [`Self::start_session`], parts in order. The core takes the records
+    /// with its first session, or with the next [`Self::handle_timeout`] if they make the device a host
+    /// without a group state; until then a call that changes the device, its group, its codes or its
+    /// records gives `CPB_STATUS_WRONG_STATE` and changes nothing. A device that was given no record of
+    /// a device key takes them as it makes or names its key ([`Self::generate_device_key`],
+    /// [`Self::set_external_device_key`]).
     ///
     /// # Errors
     ///
-    /// - `CPB_STATUS_WRONG_STATE` after the session started or a start of a session took the
-    ///   records given back, after a refused record, after [`Self::wipe`], or for the record of the
-    ///   random seed once the seed of this startup is made.
+    /// - `CPB_STATUS_WRONG_STATE` after the session started or the core took the records given
+    ///   back, after a refused record, after [`Self::wipe`], or for the record of the random seed
+    ///   once the seed of this startup is made.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order, past the length of the record or
     ///   of another record begun before, and for `CPB_RECORD_GROUP_COPY`, which is not given back;
     ///   the call changes nothing.
@@ -1305,6 +1360,9 @@ impl<'m> Core<'m> {
         bytes: &[u8],
     ) -> Result<(), Status> {
         let result = self.load_part(record_kind, record_index, record_length, offset, bytes);
+        if let (Ok(()), Some(kind)) = (&result, RecordKind::from_value(record_kind)) {
+            self.records_given = self.records_given.with(kind);
+        }
         if let Err(failure) = &result
             && matches!(failure.status, Status::InvalidRecord | Status::RecordTooNew | Status::UnsupportedCipherSuite)
         {
@@ -1313,7 +1371,7 @@ impl<'m> Core<'m> {
             if let Some(kind) = RecordKind::from_value(record_kind) {
                 self.areas.loading_area(kind, record_index).zeroize();
             }
-            self.phase = Phase::RecordRefused;
+            self.refuse_records();
         }
         self.finish(result)
     }
@@ -1579,8 +1637,8 @@ impl<'m> Core<'m> {
         taken
     }
 
-    /// The records given back do not agree with each other: the core goes no further and holds nothing
-    /// of the group they gave (`api.md` 5.2).
+    /// A record given back is refused, or the records do not agree with each other: the core goes no
+    /// further and holds nothing of the group they gave (`api.md` 5.2).
     fn refuse_records(&mut self) {
         self.phase = Phase::RecordRefused;
         self.areas.erase_group();
@@ -1645,9 +1703,12 @@ impl<'m> Core<'m> {
             // The next certificate starts from the sets of the one issued.
             self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
             if taken.hosted.issued.is_none() {
-                // The lines of the keys the host keeps as copied are found in the group held.
+                // The lines of the keys the host keeps as copied are found in the group held. The core
+                // holds it only from the session on (`api.md` 5.3).
                 self.group = Some(taken.held);
-                self.draft_first_certificate()?;
+                let drafted = self.draft_first_certificate();
+                self.group = None;
+                drafted?;
             }
             return Ok(Some(taken.held));
         }
@@ -1849,7 +1910,9 @@ impl<'m> Core<'m> {
     }
 
     /// Checks that a device key may be made or named now: the core is not wiped, stopped or
-    /// refused, holds no device key, and keeps it at `location`.
+    /// refused, holds no device key, none of whose record is being given back, and keeps it at
+    /// `location`. Records given back before do not stand in the way: a device that was given no
+    /// record of a device key is a new one (`api.md` 3.1).
     fn check_new_device_key(&self, location: KeyLocation) -> Result<(), Failure> {
         self.check_not_wiped()?;
         match self.phase {
@@ -1865,6 +1928,23 @@ impl<'m> Core<'m> {
         Ok(())
     }
 
+    /// Takes the records given back to a device that holds no device key, as it makes or names one: that
+    /// is when such a device takes them, as another does with its first session, and none comes after it
+    /// (`api.md` 3.1). A device without a device key holds no record but that of the boot count and the
+    /// random seed and the registration of a printed short bootstrapping code (`api.md` 2.5, 7.3): any
+    /// other set is refused, and the core goes no further.
+    fn take_records_without_a_key(&mut self) -> Result<(), Failure> {
+        if !self.holds_records_not_taken() {
+            return Ok(());
+        }
+        if self.records_given != GivenRecords::OfNoKey {
+            self.refuse_records();
+            return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()));
+        }
+        self.group_taken = TakenGroup::holding(None);
+        Ok(())
+    }
+
     /// Makes the key pair of the device for `cipher_suite` and queues it as a record
     /// (`cpb_core_generate_device_key`).
     ///
@@ -1873,6 +1953,10 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_WRONG_STATE` if the configuration keeps the key outside, the core holds a
     ///   device key, a record is being given back, a record was refused, or after [`Self::wipe`].
     /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
+    /// - `CPB_STATUS_INVALID_RECORD` if records were given back, no device key among them, and one
+    ///   of them is neither the record of the boot count and the random seed nor the registration
+    ///   of a short bootstrapping code; the core then takes no further step. Otherwise the call
+    ///   takes the records given back, and none is given back after it.
     /// - `CPB_STATUS_NEEDS_ENTROPY`, or `CPB_STATUS_SEED_NOT_STORED` until the record of the seed
     ///   of this startup is confirmed: the call then queued that record, if it was not queued yet.
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
@@ -1884,6 +1968,7 @@ impl<'m> Core<'m> {
     fn make_device_key(&mut self, cipher_suite: u32) -> Result<(), Failure> {
         self.check_new_device_key(KeyLocation::InLibrary)?;
         let suite = self.configured_suite(cipher_suite)?;
+        self.take_records_without_a_key()?;
         self.ready_random()?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
@@ -1929,6 +2014,7 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_WRONG_STATE` if the configuration keeps the key in the core, the core holds a
     ///   device key, a record is being given back, a record was refused, or after [`Self::wipe`].
     /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
+    /// - `CPB_STATUS_INVALID_RECORD` as for [`Self::generate_device_key`].
     /// - `CPB_STATUS_INVALID_ARGUMENT` if the key is not Nkd bytes; its bytes have no check of form
     ///   (a key that is not one fails every signature check).
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
@@ -1943,6 +2029,7 @@ impl<'m> Core<'m> {
         if public_key.len() != suite.lengths().device_key {
             return Err(Failure::new(Status::InvalidArgument, SECTION_START, here!()));
         }
+        self.take_records_without_a_key()?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
@@ -2078,6 +2165,8 @@ impl<'m> Core<'m> {
         };
         // The session that was on ends here, once nothing can fail (format 7.1).
         self.end_own_session();
+        // Records that failed are tried again in the new session.
+        self.retry_managed_records();
         self.retry_kept_records();
         self.transmit = None;
         self.boot_count = boot_count;
@@ -2148,8 +2237,6 @@ impl<'m> Core<'m> {
     pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
         let result = self
             .check_not_wiped()
-            // Such a host may have a change to go on with; records may still be given back to any other.
-            .and_then(|()| if self.is_given_without_state() { self.take_records_without_state() } else { Ok(()) })
             .map(|()| {
                 if !matches!(self.phase, Phase::Stopped(_)) {
                     let advanced = self.advance_management();
@@ -2176,21 +2263,7 @@ impl<'m> Core<'m> {
                 };
                 let part = part.ok_or(Status::Internal)?;
                 let (record_kind, record_version, secret) = self.record_form(content)?;
-                let record_index = match content {
-                    StoreContent::Generation { .. } => self.next_index(),
-                    StoreContent::CopiedEvidence { slot }
-                    | StoreContent::CopiedReference { slot }
-                    | StoreContent::DeleteCopiedEvidence { slot }
-                    | StoreContent::AdmissionRequest { slot }
-                    | StoreContent::DeleteAdmissionRequest { slot } => {
-                        u32::try_from(slot).map_err(|_| Status::Internal)?
-                    }
-                    StoreContent::HostedGroup { epoch }
-                    | StoreContent::DeleteKeptUpdate { epoch }
-                    | StoreContent::DeleteHostedGroup { epoch } => u32::from(epoch),
-                    StoreContent::Managed(record) => record.index(),
-                    _ => ONLY_INDEX,
-                };
+                let record_index = self.record_index(content)?;
                 let operation = match content {
                     StoreContent::DeleteCopiedEvidence { .. }
                     | StoreContent::DeleteKeptUpdate { .. }
@@ -2219,6 +2292,29 @@ impl<'m> Core<'m> {
                 }))
             }
         }
+    }
+
+    /// The index of the record of `content`.
+    fn record_index(&self, content: StoreContent) -> Result<u32, Status> {
+        Ok(match content {
+            StoreContent::Generation { .. } => self.next_index(),
+            StoreContent::CopiedEvidence { slot }
+            | StoreContent::CopiedReference { slot }
+            | StoreContent::DeleteCopiedEvidence { slot }
+            | StoreContent::AdmissionRequest { slot }
+            | StoreContent::DeleteAdmissionRequest { slot } => u32::try_from(slot).map_err(|_| Status::Internal)?,
+            StoreContent::HostedGroup { epoch }
+            | StoreContent::DeleteKeptUpdate { epoch }
+            | StoreContent::DeleteHostedGroup { epoch } => u32::from(epoch),
+            StoreContent::Managed(record) => record.index(),
+            _ => ONLY_INDEX,
+        })
+    }
+
+    /// Whether the records of `one` and `other` have one place in nonvolatile memory: one kind and one index.
+    fn have_one_place(&self, one: StoreContent, other: StoreContent) -> bool {
+        let place = |content| Some((self.record_form(content).ok()?.0, self.record_index(content).ok()?));
+        place(one).is_some_and(|of_one| place(other) == Some(of_one))
     }
 
     /// The kind and the version of the record of `content`, and whether it holds a secret.
@@ -2285,7 +2381,8 @@ impl<'m> Core<'m> {
         self.check_not_wiped()?;
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         if self.store.lending().is_none() {
-            let Some((slot, content)) = StoreQueue::next_queued(self.store_table) else {
+            let next = StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other));
+            let Some((slot, content)) = next else {
                 return Ok(None);
             };
             // Nothing of a record lent before stays beside the next one.
@@ -2467,6 +2564,10 @@ impl<'m> Core<'m> {
             {
                 if let StoreContent::Generation { kind, .. } = content {
                     self.note_member_record(kind, self.next_index(), written);
+                }
+                // Its bootstrapping ended while the record was being written.
+                if self.bootstrapping.is_none() {
+                    self.delete_shown_records();
                 }
             }
             (StoreContent::AdmissionRequest { slot }, written) => self.request_record_stored(slot, written),

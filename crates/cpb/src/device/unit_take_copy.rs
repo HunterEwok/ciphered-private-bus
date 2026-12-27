@@ -1302,8 +1302,9 @@ fn devices_with_new_host<'m>(
     if !is_member {
         new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     }
-    // A device started again stores its boot count before it asks for the signature.
-    new_host.core.approve_draft(START, &keys.owner_of(&new_host.core)).unwrap();
+    // A device started again stores its random seed before the approval is taken.
+    let owner = keys.owner_of(&new_host.core);
+    approve_with_seed(&mut new_host, &mut storage, &owner);
     storage.store_all(&mut new_host);
     // The first group state of the epoch of the new host: its owner key is confirmed first.
     assert_eq!(keys.answer(&mut new_host.core), [CONFIRMATION_SIGNED, (MessageKind::GroupState, SIGNING_KEY_OWNER)]);
@@ -1518,13 +1519,27 @@ fn assert_former_host_starts(copied: usize, begun: Option<Begun>, lost: bool) {
     assert!(failed > OF_A_HOST.len(), "{failed} records");
 }
 
+// The owner key updates before the copy, and whether the update the new host makes was begun on the host
+// too: a test for each, so that they run side by side.
+
 #[test]
 fn a_former_host_starts_from_the_records_it_left_whichever_one_of_them_failed() {
-    // The owner key updates before the copy, and whether the update the new host makes was begun on the
-    // host too.
-    for (copied, begun) in [(0, None), (0, Some(Begun::OwnerKeyUpdate)), (1, None), (1, Some(Begun::OwnerKeyUpdate))] {
-        assert_former_host_starts(copied, begun, false);
-    }
+    assert_former_host_starts(0, None, false);
+}
+
+#[test]
+fn a_former_host_that_had_begun_the_update_starts_whichever_record_failed() {
+    assert_former_host_starts(0, Some(Begun::OwnerKeyUpdate), false);
+}
+
+#[test]
+fn a_former_host_starts_after_a_copy_with_an_update_whichever_record_failed() {
+    assert_former_host_starts(1, None, false);
+}
+
+#[test]
+fn a_former_host_that_had_begun_the_update_after_one_before_starts_whichever_record_failed() {
+    assert_former_host_starts(1, Some(Begun::OwnerKeyUpdate), false);
 }
 
 #[test]

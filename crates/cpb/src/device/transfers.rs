@@ -519,7 +519,7 @@ impl Core<'_> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.check_going(SECTION_SENDING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_SENDING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
             let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
@@ -548,7 +548,7 @@ impl Core<'_> {
     /// limit; `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
     pub fn set_receive_limit(&mut self, application_protocol: u16, max_packets: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
             let limits = &mut self.transfers.limits;
             let held =
                 limits.iter().position(|limit| limit.is_some_and(|l| l.application_protocol == application_protocol));
@@ -570,7 +570,9 @@ impl Core<'_> {
     }
 
     /// Raises the threshold of transfer numbers of `sender` to `threshold` and ends its
-    /// transfers at or below it (`cpb_core_forget_transfers`).
+    /// transfers at or below it (`cpb_core_forget_transfers`). A device that takes no transfer has
+    /// none to forget, and nothing changes: one that no group state names, and the host after the
+    /// group closure (format 6.6, 9.5).
     ///
     /// # Errors
     ///
@@ -579,14 +581,18 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
     pub fn forget_transfers(&mut self, sender: &[u8], threshold: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+            let takes_transfers = self.group.is_some() && !self.is_bootstrapped() && !self.is_closed();
             let peer = self
                 .peer_slot(device.as_bytes())
                 .and_then(|slot| self.peer_table.get_mut(slot))
                 .and_then(|entry| entry.peer.as_mut())
                 .ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
+            if !takes_transfers {
+                return Ok(());
+            }
             peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(threshold);
             for slot in 0..self.transfer_table.len() {
                 let Some(transfer) = self.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut()) else {
@@ -624,7 +630,7 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
     pub fn forget_packets(&mut self, sender: &[u8], transfer_number: u32, threshold: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self

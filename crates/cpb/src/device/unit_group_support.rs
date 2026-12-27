@@ -174,6 +174,8 @@ pub(super) struct TestGroup {
     pub(super) key_root_override: Option<Vec<u8>>,
     /// A `line_count` signed in place of the number of the lines, to test the proofs against it.
     pub(super) line_count_override: Option<u16>,
+    /// The fields of a later minor version at the end of the owner key confirmation it signs.
+    pub(super) confirmation_tail: Vec<u8>,
     /// The signed `GroupState`, whole.
     pub(super) state: Vec<u8>,
 }
@@ -224,6 +226,7 @@ impl TestGroup {
             group_state_number: TEST_GROUP_STATE_NUMBER,
             key_root_override: None,
             line_count_override: None,
+            confirmation_tail: Vec::new(),
             state: Vec::new(),
         };
         group.sign();
@@ -288,12 +291,14 @@ impl TestGroup {
     fn owner_key_confirmation<'a>(&'a self, signature: &'a mut Vec<u8>) -> OwnerKeyConfirmation<'a> {
         signature.resize(self.suite.lengths().owner_signature, 0);
         let placeholder = signature.clone();
+        let later = OWN_MINOR_VERSION.checked_add(1).unwrap();
+        let minor_version = if self.confirmation_tail.is_empty() { OWN_MINOR_VERSION } else { later };
         let unsigned = OwnerKeyConfirmation {
-            minor_version: OWN_MINOR_VERSION,
+            minor_version,
             cipher_suite: self.suite,
             group: self.group(),
             owner_key: &self.owner_public,
-            tail: &[],
+            tail: &self.confirmation_tail,
             confirming_signature: &placeholder,
         };
         let mut whole = Bytes::default();
@@ -304,11 +309,11 @@ impl TestGroup {
             None => self.owner_signature(&self.confirming_private, to_be_signed),
         };
         OwnerKeyConfirmation {
-            minor_version: OWN_MINOR_VERSION,
+            minor_version,
             cipher_suite: self.suite,
             group: self.group(),
             owner_key: &self.owner_public,
-            tail: &[],
+            tail: &self.confirmation_tail,
             confirming_signature: signature,
         }
     }

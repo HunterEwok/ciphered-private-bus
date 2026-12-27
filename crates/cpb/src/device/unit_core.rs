@@ -288,6 +288,36 @@ fn the_seed_record_is_not_taken_once_this_startup_made_its_seed() {
     assert_eq!(load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART), Err(Status::WrongState));
 }
 
+/// The boot counts of the first two sessions of a device.
+const FIRST_TWO_BOOT_COUNTS: (u32, u32) = (1, 2);
+
+#[test]
+fn a_record_is_not_lent_before_the_earlier_one_of_its_kind_and_index_is_confirmed() {
+    for result in [Status::Ok, Status::StorageFailed] {
+        let config = test_config();
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let suite = u32::from(first_suite().value());
+        core.add_entropy(&ENTROPY).unwrap();
+        assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+        store_next(&mut core);
+        core.generate_device_key(suite).unwrap();
+        store_next(&mut core);
+
+        // Two sessions started one after the other queue two records of the boot count: written in
+        // the other order, they would leave the smaller boot count in nonvolatile memory.
+        core.start_session(NOW).unwrap();
+        let first = poll_record(&mut core).unwrap();
+        core.start_session(NOW).unwrap();
+        assert!(poll_record(&mut core).is_none(), "the first is not confirmed");
+        core.confirm_store(first.store_id, result.value(), PLATFORM_CODE).unwrap();
+        let second = poll_record(&mut core).unwrap();
+        assert_eq!((first.kind, first.index), (second.kind, second.index));
+        assert_eq!((boot_count_of(&first), boot_count_of(&second)), FIRST_TWO_BOOT_COUNTS, "{result:?}");
+        assert!(poll_record(&mut core).is_none());
+    }
+}
+
 #[test]
 fn a_failed_write_leaves_nothing_that_depended_on_it() {
     let config = test_config();
@@ -458,6 +488,81 @@ fn at_the_largest_boot_count_the_device_stops() {
     load(&mut core, RecordKind::BootCountAndSeed, &with_boot_count(u32::MAX), LOAD_PART).unwrap();
     assert_eq!(core.start_session(NOW), Err(Status::Stopped), "a restart after that session stops too");
     assert!(poll_record(&mut core).is_none());
+}
+
+/// The record of the first random seed of a new device, which holds no device key yet: the one a device
+/// is made with, or the one it wrote before it lost power and wrote no device key.
+fn first_seed_record() -> Polled {
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    core.add_entropy(&ENTROPY).unwrap();
+    assert_eq!(core.generate_device_key(u32::from(first_suite().value())), Err(Status::SeedNotStored));
+    store_next(&mut core)
+}
+
+/// The number of the group state in the record of a removal of the tests.
+const REMOVING_STATE: u32 = 2;
+
+#[test]
+fn a_device_given_the_record_of_its_seed_alone_makes_its_key_with_that_seed() {
+    let seed = first_seed_record();
+    for location in [KeyLocation::InLibrary, KeyLocation::External] {
+        let config = config_with(test_limits(), location);
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let suite = first_suite();
+        let number = u32::from(suite.value());
+        load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART).unwrap();
+        // No random bytes are added: the seed given back is enough. The first call takes the records given
+        // back, as a start does, and none comes after it.
+        if location == KeyLocation::InLibrary {
+            assert_eq!(core.generate_device_key(number), Err(Status::SeedNotStored));
+            let late = load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART);
+            assert_eq!(late, Err(Status::WrongState));
+            let next_seed = store_next(&mut core);
+            assert_eq!((next_seed.kind, boot_count_of(&next_seed)), (RecordKind::BootCountAndSeed, 0));
+            assert_ne!(next_seed.bytes, seed.bytes);
+            assert_eq!(core.generate_device_key(number), Ok(()));
+        } else {
+            let public = vec![ENTROPY_BYTE; suite.lengths().device_key];
+            assert_eq!(core.set_external_device_key(number, &public), Ok(()));
+        }
+        let key = store_next(&mut core);
+        assert_eq!(key.kind, RecordKind::DeviceKey);
+        assert_eq!(load(&mut core, RecordKind::DeviceKey, &key.bytes, LOAD_PART), Err(Status::WrongState));
+        core.start_session(NOW).unwrap();
+        let session = store_next(&mut core);
+        assert_eq!((session.kind, boot_count_of(&session)), (RecordKind::BootCountAndSeed, 1), "{location:?}");
+    }
+}
+
+#[test]
+fn a_device_given_other_records_and_no_device_key_makes_no_key() {
+    let seed = first_seed_record();
+    let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
+    let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
+    removed.truncate(length);
+    for location in [KeyLocation::InLibrary, KeyLocation::External] {
+        let config = config_with(test_limits(), location);
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let suite = first_suite();
+        let number = u32::from(suite.value());
+        let public = vec![ENTROPY_BYTE; suite.lengths().device_key];
+        load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART).unwrap();
+        load(&mut core, RecordKind::Removed, &removed, LOAD_PART).unwrap();
+        // Without the record of its device key a device wrote the record of its seed alone: the set is
+        // refused, and the core goes no further.
+        let make = |core: &mut Core<'_>| match location {
+            KeyLocation::InLibrary => core.generate_device_key(number),
+            KeyLocation::External => core.set_external_device_key(number, &public),
+        };
+        assert_eq!(make(&mut core), Err(Status::InvalidRecord), "{location:?}");
+        assert_eq!(make(&mut core), Err(Status::WrongState));
+        assert_eq!(load(&mut core, RecordKind::DeviceKey, &seed.bytes, LOAD_PART), Err(Status::WrongState));
+        assert!(poll_record(&mut core).is_none());
+    }
 }
 
 #[test]

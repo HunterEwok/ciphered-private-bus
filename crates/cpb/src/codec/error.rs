@@ -3,9 +3,10 @@
 
 //! Why a message is discarded or a value cannot be written, with the place of the text.
 
-/// The rule of the message format that a discarded message breaks (format 3.5). The interface
-/// gives the same rules as `cpb_check` (api.md A.6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The rule of the message format that a discarded message breaks (format 3.5), in the order in
+/// which Section 3.5 lists them: a later rule is one that a reading reaches after the earlier
+/// ones. The interface gives the same rules as `cpb_check` (api.md A.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Check {
     /// The major version differs from the receiver's own (format 3.2, 3.6).
     MajorVersion,

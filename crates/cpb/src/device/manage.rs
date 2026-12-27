@@ -7,7 +7,7 @@
 //! One change is made at a time, and each stage begins once what the one before it stores is
 //! confirmed (format 11.3, 11.4):
 //!
-//! 1. [`Step::Salting`]: a draft that is approved waits for random bytes for the salts of its new names.
+//! 1. [`Step::Salting`]: the names a draft that is approved adds get their salts.
 //! 2. [`Step::Signing`]: the group owner is asked for the owner signatures of what is to be approved,
 //!    which lies in its area with room for them.
 //! 3. [`Step::Approving`]: `CPB_RECORD_APPROVED_CHANGE` is written.
@@ -19,7 +19,7 @@
 //! The creation of a group and a group copy taken on this device ([`super::take_copy`]) have no copy
 //! to give: they go from the signature, or from the checks, to the last stage. The record of what was
 //! approved is deleted last. A failed write of it undoes the approval; every later record is written
-//! again at the next `cpb_core_handle_timeout` or after a restart.
+//! again at the next `cpb_core_handle_timeout`, when a session begins, or after a restart.
 
 use super::approved::{
     ApprovedChange, ApprovedUpdate, decode_approved_change, decode_recovery_key_proof, encode_recovery_key_proof,
@@ -227,7 +227,8 @@ pub(super) struct Management {
     pub(super) member_records: MemberRecords,
     /// The group copy whose parts come.
     pub(super) incoming: Option<IncomingCopy>,
-    /// A record failed: the next is written at the next `cpb_core_handle_timeout`.
+    /// A record failed: the next is written at the next `cpb_core_handle_timeout`, or when a session
+    /// begins.
     pub(super) waits: bool,
 }
 
@@ -358,7 +359,6 @@ impl Core<'_> {
     /// Who manages the group on this device, for a call of the group owner.
     pub(super) fn manager(&mut self, section: &'static core::ffi::CStr) -> Result<Manager, Failure> {
         self.check_going(section)?;
-        self.take_records_without_state()?;
         self.manager_now(section)
     }
 
@@ -471,8 +471,7 @@ impl Core<'_> {
     }
 
     /// Refuses a call for a device outside any group on one that holds a group, or is getting one.
-    fn check_outside_group(&mut self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
-        self.take_records_without_state()?;
+    fn check_outside_group(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
         let given = self.phase == Phase::Loading && self.group_records.group.is_some();
         let held = self.group.is_some() || self.management.without_state.is_some() || self.management.has_change();
         if held || given || self.removed_by.is_some() || self.loading.is_some() {
@@ -495,7 +494,9 @@ impl Core<'_> {
     /// the display name of the group, while something approved is not taken yet, and on a host that lacks
     /// the recovery key proof of its Group, without which there is no group copy, or whose group is
     /// closed, and while another change of the group held is being written; `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
-    /// [`Self::draft_begin`]; `CPB_STATUS_NEEDS_ENTROPY` without a random seed for the salts of new names;
+    /// [`Self::draft_begin`]; `CPB_STATUS_NEEDS_ENTROPY` without a random seed for the salts of new names, and
+    /// `CPB_STATUS_SEED_NOT_STORED` until the record of the random seed of this startup is confirmed: nothing
+    /// is begun then, and the same draft is approved by a later call;
     /// `CPB_STATUS_NUMBER_EXHAUSTED` once the epoch has no group state number left.
     pub fn approve_draft(&mut self, now: u64, owner_key: &[u8]) -> Result<(), Status> {
         self.take_time(now);
@@ -510,10 +511,9 @@ impl Core<'_> {
             return Err(Failure::new(Status::WrongState, SECTION_MANAGEMENT, here!()));
         }
         self.check_approving_key(owner_key)?;
-        match self.ready_random() {
-            Err(failure) if failure.status != Status::SeedNotStored => return Err(failure),
-            _ => {}
-        }
+        // The salts of the new names are random values: none is made before the record of the random seed
+        // of this startup is confirmed (`api.md` 2.5), and nothing is begun until then.
+        self.ready_random()?;
         let given = self.areas.given_key.get_mut(..owner_key.len()).ok_or_else(|| internal(here!()))?;
         given.copy_from_slice(owner_key);
         self.management.change = Some(Change::at(Subject::GroupState, Step::Salting, 0));

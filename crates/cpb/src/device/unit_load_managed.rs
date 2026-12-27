@@ -13,6 +13,7 @@
     feature = "suite-0x0006"
 ))]
 
+use super::Core;
 use super::names::{RecordKind, Role, StopReason};
 use super::records::encode_removed;
 use super::unit_copied::reference_record;
@@ -21,7 +22,7 @@ use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::*;
-use crate::codec::{MessageKind, read_message_header};
+use crate::codec::{FIRST_EPOCH, MIN_PBKDF_ITERATIONS, MessageKind, read_message_header};
 use crate::status::Status;
 
 /// The position of a new device in a test.
@@ -119,6 +120,7 @@ fn a_host_without_a_group_state_takes_its_records_once_and_not_if_it_is_removed(
         storage.load_into(&mut core);
         let before = core.state();
         if takes {
+            core.handle_timeout(START).unwrap();
             assert!(poll_record(&mut core).is_none());
             // What it is does not depend on whether the core has taken them.
             assert_eq!(core.state().role, before.role);
@@ -225,7 +227,8 @@ fn a_new_host_that_lost_power_before_its_certificate_tells_the_group_members_of_
         member.take_events();
         storage.store_next(&mut member.core).unwrap();
     }
-    assert!(!storage.has(RecordKind::GroupStateCertificate));
+    // It lost its power before the record of the certificate.
+    storage.remove(RecordKind::GroupStateCertificate, 0);
     let told = |storage: &mut Storage| {
         let mut memory = Memory::new(&config, 0);
         let mut node = storage.start(&mut memory, config);
@@ -259,7 +262,204 @@ fn a_host_without_a_group_state_stops_if_its_records_say_that_its_key_is_copied(
     let mut memory = Memory::new(&config, 0);
     let mut core = memory.core(config);
     storage.load_into(&mut core);
-    let _ = core.poll_store();
+    core.handle_timeout(START).unwrap();
     let state = core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+}
+
+/// Bytes of no code, no key and no group copy: a call refused for what the core is reads none of them.
+const NOT_READ: [u8; 4] = [0x20; 4];
+/// Room for a code that is not made.
+const CODE_ROOM: usize = 64;
+/// The seconds of a window for a short code that is not opened.
+const WINDOW_SECONDS: u32 = 60;
+
+/// What is stored on a new device with its device key, on a host without a group state, on a host and on a
+/// group member, with what each is after its start.
+fn stored_devices(keys: &OwnerKeys) -> [(Storage, Role); 4] {
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    let new = storage.clone();
+    create(&mut node, keys);
+    storage.store_all(&mut node);
+    let [host, member] = working_host(keys);
+    [(new, Role::Outside), (storage, Role::HostWithoutGroupState), (host, Role::Host), (member, Role::Member)]
+}
+
+/// Gives the record `of` of `storage` back to `core`, whole.
+fn give_back(core: &mut Core<'_>, storage: &Storage, of: (RecordKind, u32)) -> Result<(), Status> {
+    let bytes = storage.bytes_of(of.0, of.1);
+    load_at(core, of.0, of.1, &bytes, bytes.len())
+}
+
+/// Whether `core` has no record to write, no message to send, no event and no signature request.
+fn has_nothing_queued(core: &mut Core<'_>) -> bool {
+    poll_record(core).is_none()
+        && poll_message(core).is_none()
+        && core.poll_event().unwrap().is_none()
+        && core.poll_signature_request().unwrap().is_none()
+}
+
+/// Each call that changes the device, its group, its codes or its records, with the status `core` gives it.
+/// A device key is made only on a core that was given the record of one: without it the device is a new
+/// one, which takes what it was given as it makes its key.
+fn calls_that_change(core: &mut Core<'_>, keys: &OwnerKeys) -> Vec<(&'static str, Result<(), Status>)> {
+    let suite = u32::from(first_suite().value());
+    let length = u64::try_from(NOT_READ.len()).unwrap();
+    let mut out = [0; CODE_ROOM];
+    let key = core.device_public_key().is_some().then(|| ("generate_device_key", core.generate_device_key(suite)));
+    let others = [
+        ("create_group", core.create_group(suite, keys.public(0), keys.public(1))),
+        ("take_group_copy", core.take_group_copy(START, length, 0, &NOT_READ, keys.public(1))),
+        ("start_bootstrapping", core.start_bootstrapping(START, &NOT_READ, &NOT_READ)),
+        ("issue_device_bootstrapping_code", core.issue_device_bootstrapping_code(&mut out).map(|_| ())),
+        ("issue_short_code", core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut out).map(|_| ())),
+        ("open_short_code_window", core.open_short_code_window(START, WINDOW_SECONDS, &NOT_READ)),
+        ("draft_begin", core.draft_begin()),
+        ("approve_draft", core.approve_draft(START, keys.public(2))),
+        ("update_owner_key", core.update_owner_key(START, keys.public(1), keys.public(2))),
+    ];
+    key.into_iter().chain(others).collect()
+}
+
+#[test]
+fn records_are_given_back_in_any_order_whatever_is_polled_between_them() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    for (storage, role) in stored_devices(&keys) {
+        let records = storage.kept();
+        for first in 0..records.len() {
+            let mut memory = Memory::new(&config, 0);
+            let mut core = memory.core(config);
+            core.add_entropy(&entropy(1)).unwrap();
+            for record in records.iter().cycle().skip(first).take(records.len()) {
+                assert_eq!(give_back(&mut core, &storage, *record), Ok(()), "{role:?} {first} {record:?}");
+                assert!(has_nothing_queued(&mut core), "{role:?} {first} {record:?}");
+            }
+            // The core takes them with the next time it is told, or with its first session.
+            core.handle_timeout(START).unwrap();
+            let without_state = core.state().role == Role::HostWithoutGroupState;
+            assert!(without_state || core.start_session(START).is_ok(), "{role:?} {first}");
+            assert_eq!(core.state().role, role, "{first}");
+        }
+    }
+}
+
+#[test]
+fn a_call_that_changes_the_device_between_its_records_is_refused_and_changes_nothing() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    for (storage, role) in stored_devices(&keys) {
+        let records = storage.kept();
+        for first in 0..records.len() {
+            let mut memory = Memory::new(&config, 0);
+            let mut core = memory.core(config);
+            core.add_entropy(&entropy(1)).unwrap();
+            for record in records.iter().cycle().skip(first).take(records.len()) {
+                assert_eq!(give_back(&mut core, &storage, *record), Ok(()), "{role:?} {first} {record:?}");
+                let before = core.state();
+                for (call, given) in calls_that_change(&mut core, &keys) {
+                    assert_eq!(given, Err(Status::WrongState), "{role:?} {first} {record:?} {call}");
+                }
+                assert!(has_nothing_queued(&mut core), "{role:?} {first} {record:?}");
+                assert_eq!(core.state(), before, "{role:?} {first} {record:?}");
+            }
+            core.handle_timeout(START).unwrap();
+            let without_state = core.state().role == Role::HostWithoutGroupState;
+            assert!(without_state || core.start_session(START).is_ok(), "{role:?} {first}");
+            assert_eq!(core.state().role, role, "{first}");
+        }
+    }
+}
+
+#[test]
+fn a_host_without_a_group_state_shows_its_epoch_once_it_is_told_the_time() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let [_, (storage, role), ..] = stored_devices(&keys);
+    let mut memory = Memory::new(&config, 0);
+    let mut core = memory.core(config);
+    storage.load_into(&mut core);
+    assert!(has_nothing_queued(&mut core));
+    assert_eq!((core.state().role, core.state().epoch), (role, 0));
+    core.handle_timeout(START).unwrap();
+    assert_eq!((core.state().role, core.state().epoch), (role, FIRST_EPOCH));
+    // From then on it takes no record more.
+    let record = storage.kept()[0];
+    assert_eq!(give_back(&mut core, &storage, record), Err(Status::WrongState));
+}
+
+/// What is stored on a host that has approved its first group state and has no record of a group state
+/// certificate yet, on a host and on a group member, with what each is after its start.
+fn stored_group_devices(keys: &OwnerKeys) -> [(Storage, Role); 3] {
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    create(&mut node, keys);
+    storage.store_all(&mut node);
+    draft_first(&mut node.core);
+    approve_drafted(&mut node, &mut storage, keys);
+    // It lost its power before the record of the certificate.
+    storage.remove(RecordKind::GroupStateCertificate, 0);
+    let [host, member] = working_host(keys);
+    [(storage, Role::Host), (host, Role::Host), (member, Role::Member)]
+}
+
+#[test]
+fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let devices = stored_group_devices(&keys);
+    for (position, (stored, role)) in devices.iter().enumerate() {
+        // Without its random seed and without bytes of the application, the core makes no seed for the session.
+        let mut storage = stored.clone();
+        storage.remove(RecordKind::BootCountAndSeed, 0);
+        let mut memory = Memory::new(&config, 0);
+        let mut core = memory.core(config);
+        storage.load_into(&mut core);
+        assert_eq!(core.start_session(START), Err(Status::NeedsEntropy), "{position}");
+        let state = core.state();
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, 0), "{position}");
+        core.add_entropy(&entropy(1)).unwrap();
+        core.start_session(START).unwrap();
+        assert_eq!(core.state().role, *role, "{position}");
+        // With the device key of another device, its records do not agree with each other.
+        let mut storage = stored.clone();
+        let (other, _) = &devices[position.checked_add(1).unwrap().checked_rem(devices.len()).unwrap()];
+        storage.put(RecordKind::DeviceKey, 0, other.bytes_of(RecordKind::DeviceKey, 0));
+        let mut memory = Memory::new(&config, 0);
+        let mut core = memory.core(config);
+        storage.load_into(&mut core);
+        assert_eq!(core.start_session(START), Err(Status::InvalidRecord), "{position}");
+        let state = core.state();
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, 0), "{position}");
+    }
+}
+
+/// Where the cipher suite stands in the record of a key reference, after its kind and its form.
+const SUITE_OF_REFERENCE: core::ops::Range<usize> = 4..6;
+
+#[test]
+fn a_host_without_a_group_state_whose_records_are_refused_shows_no_group() {
+    // A key reference of another suite, whose references are as long, does not go with the group.
+    let own = first_suite();
+    let same_length = |suite: &crate::codec::CipherSuite| suite.lengths().hash == own.lengths().hash;
+    let Some(other) = built_suites().into_iter().find(|suite| *suite != own && same_length(suite)) else { return };
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    let mut reference = reference_record(&node);
+    reference[SUITE_OF_REFERENCE].copy_from_slice(&other.value().to_be_bytes());
+    storage.put(RecordKind::CopiedKeyReference, 0, reference);
+    let mut memory = Memory::new(&config, 0);
+    let mut core = memory.core(config);
+    storage.load_into(&mut core);
+    assert_eq!(core.handle_timeout(START), Err(Status::InvalidRecord));
+    let state = core.state();
+    assert_eq!((state.role, state.epoch), (Role::Outside, 0));
+    assert_eq!(core.handle_timeout(START), Err(Status::WrongState));
 }

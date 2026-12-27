@@ -739,7 +739,7 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Core::wipe`] or a refused record.
     pub fn set_session_lifetime(&mut self, seconds: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_SESSION).and_then(|()| {
+        let result = self.check_not_ended(SECTION_SESSION).and_then(|()| {
             if seconds < crate::codec::MIN_SESSION_LIFETIME {
                 return Err(Failure::new(Status::InvalidArgument, SECTION_SESSION, here!()));
             }
@@ -783,7 +783,7 @@ impl Core<'_> {
     /// [`Core::wipe`] or a refused record, and the errors of [`Core::start_session`]
     /// when the new session cannot begin; the old one has ended then.
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
-        let result = self.check_going(SECTION_TIME).and_then(|()| {
+        let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
             self.time = now;
             // Records that failed are tried again now.
             self.retry_managed_records();

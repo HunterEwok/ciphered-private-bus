@@ -21,7 +21,10 @@ use super::bootstrap_exchange::OWN_EXCHANGE;
 use super::names::{Role, Rule};
 use super::short_code_device::WindowCloseReason;
 use super::short_code_host::ABANDONED_AFTER;
-use super::short_code_records::{MAX_SHORT_CODE_DIGITS, ShortCodeFailures, counts_in_a_row};
+use super::short_code_records::{
+    MAX_SHORT_CODE_DIGITS, ShortCodeFailures, ShortCodeRegistration, counts_in_a_row, decode_short_code_registration,
+    encode_short_code_registration, short_code_registration_length,
+};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{TestGroup, key_pair_from};
@@ -273,6 +276,74 @@ fn an_attempt_with_the_code_of_another_device_leads_to_the_next_code() {
         assert_eq!(pair[NEW].core.state().role, Role::NewDevice);
         assert_eq!(closed_codes(&mut pair[HOST]), [(of_new, CodeCloseReason::Used)]);
         assert_eq!(counts_of(&pair[HOST]), [all_in_a_row(suite, 1)]);
+    }
+}
+
+/// Gives the short code of node `to`, whose digits are `digits`, the salt of that of node `from`: a new
+/// device chooses its salt and sends it in the clear, so another one can take it (format 8.6).
+fn take_salt_of(nodes: &mut [Node<'_>], suite: CipherSuite, to: usize, from: usize, digits: &[u8]) {
+    let length = short_code_registration_length(suite);
+    let held = nodes[from].core.areas.own_short_code[..length].to_vec();
+    let read = decode_short_code_registration(&held, &bootstrap_config()).unwrap();
+    let short_code = suite_crypto(suite).unwrap().short_code().unwrap();
+    let mut registration = vec![0; short_code.lengths().registration];
+    short_code.register(digits, read.salt, read.iterations, &mut registration).unwrap();
+    let record = ShortCodeRegistration { registration: &registration, ..read };
+    assert_eq!(encode_short_code_registration(&record, nodes[to].core.areas.own_short_code), Ok(length));
+}
+
+/// The admission requests the host holds, by their code numbers.
+fn requested_numbers(nodes: &[Node<'_>]) -> Vec<Vec<u8>> {
+    (0..TEST_REQUESTS)
+        .map_while(|position| nodes[HOST].core.admission_request(position).ok())
+        .map(|request| request.code_number.to_vec())
+        .collect()
+}
+
+#[test]
+fn a_short_code_announcement_with_the_code_number_of_an_admission_request_held_is_discarded() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), THREE);
+        let (mut nodes, digits) = several(suite, &mut memories);
+        take_salt_of(&mut nodes, suite, OTHER, NEW, &digits[1]);
+        let codes = [type_code(&mut nodes[HOST], &digits[0]), type_code(&mut nodes[HOST], &digits[1])];
+        let announcement = announcement_of(&mut nodes, NEW, START);
+        assert_eq!(give(&mut nodes, &announcement, HOST, START), Ok(()));
+        assert_eq!(settle_all(&mut nodes).1, []);
+        assert_eq!(closed_codes(&mut nodes[HOST]), [(codes[0], CodeCloseReason::Used)]);
+        let requested = requested_numbers(&nodes);
+        assert_eq!(requested.len(), 1);
+        // The other device announces itself with the same salt: its request would have the same code number.
+        let announcement = announcement_of(&mut nodes, OTHER, START);
+        assert_eq!(give(&mut nodes, &announcement, HOST, START), Err(Rule::Once));
+        assert!(collect(&mut nodes).iter().all(|message| message.from != HOST));
+        // Its code stays open, and the request of the first device is the one the host holds.
+        assert_eq!(closed_codes(&mut nodes[HOST]), []);
+        assert_eq!(requested_numbers(&nodes), requested);
+        assert_eq!(nodes[HOST].core.revoke_bootstrapping_code(START, codes[1]), Ok(()));
+    }
+}
+
+#[test]
+fn of_two_devices_that_come_to_one_code_number_the_host_holds_the_admission_request_of_the_first() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), THREE);
+        let (mut nodes, digits) = several(suite, &mut memories);
+        take_salt_of(&mut nodes, suite, OTHER, NEW, &digits[1]);
+        let codes = [type_code(&mut nodes[HOST], &digits[0]), type_code(&mut nodes[HOST], &digits[1])];
+        // Both attempts go on side by side, until the bootstrap acknowledgement of each.
+        let announcements = [NEW, OTHER].map(|new| announcement_of(&mut nodes, new, START));
+        for announcement in announcements {
+            assert_eq!(give(&mut nodes, &announcement, HOST, START), Ok(()));
+        }
+        let (_, discarded) = settle_all(&mut nodes);
+        assert_eq!(discarded, [(HOST, Rule::Once)], "the acknowledgement that came second");
+        assert_eq!(requested_numbers(&nodes).len(), 1);
+        let first = nodes[HOST].core.admission_request(0).unwrap().device;
+        assert_eq!(first, nodes[NEW].device());
+        // The code of the second device stays open.
+        assert_eq!(closed_codes(&mut nodes[HOST]), [(codes[0], CodeCloseReason::Used)]);
+        assert_eq!(nodes[HOST].core.revoke_bootstrapping_code(START, codes[1]), Ok(()));
     }
 }
 

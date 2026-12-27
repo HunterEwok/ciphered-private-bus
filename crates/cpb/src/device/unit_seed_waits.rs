@@ -90,13 +90,14 @@ fn a_session_whose_record_is_stored_after_the_seed_was_erased_is_announced_with_
     bootstrap_on(&mut nodes, &mut disks);
     nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
     // Two sessions begin before the record of the first is confirmed: both records hold the seed of this
-    // startup, and the write of the first fails.
+    // startup, and the write of the first fails. The second is lent once the first is confirmed.
     nodes[HOST].core.start_session(START).unwrap();
     nodes[HOST].core.start_session(START).unwrap();
     let first = poll_record(&mut nodes[HOST].core).unwrap();
+    assert!(poll_record(&mut nodes[HOST].core).is_none());
+    nodes[HOST].core.confirm_store(first.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
     let second = poll_record(&mut nodes[HOST].core).unwrap();
     assert_eq!([first.kind, second.kind], [RecordKind::BootCountAndSeed; 2]);
-    nodes[HOST].core.confirm_store(first.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
     nodes[HOST].core.confirm_store(second.store_id, Status::Ok.value(), 0).unwrap();
     disks[HOST].apply(second);
     // The session is not announced with a seed that is not stored: a new one is made and written first.

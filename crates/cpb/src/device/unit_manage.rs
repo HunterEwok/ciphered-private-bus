@@ -200,14 +200,11 @@ fn a_loss_of_power_at_any_record_of_the_first_group_state_leaves_it_approved_or_
     storage.store_all(&mut node);
     let created = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
     let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
-    let approve = |node: &mut Node<'_>| {
-        draft_first(&mut node.core);
-        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
-    };
+    let approve = |node: &mut Node<'_>| approve_first(node, &keys);
     let reached = lose_power_at_every_record(&config, &keys, &storage, &approve);
     write_every_part_of_every_set(&config, &keys, &storage, &approve, &reached);
-    // From the record of what was approved on, the third with that of the seed, the group state is taken.
-    let (before, after) = reached.split_at(2);
+    // From the record of what was approved on, the group state is taken.
+    let (before, after) = reached.split_at(1);
     assert!(before.iter().all(|held| *held == created));
     assert!(after.len() > HOSTING.len() && after.iter().all(|held| *held == hosting));
 }
@@ -220,17 +217,13 @@ fn a_record_that_fails_undoes_the_approval_or_is_written_again_at_a_later_time()
     let (mut node, mut storage) = new_device(&mut memory, config, 0);
     create(&mut node, &keys);
     storage.store_all(&mut node);
-    let reached = fail_every_record(&config, &keys, &storage, &|node| {
-        draft_first(&mut node.core);
-        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
-    });
+    let reached = fail_every_record(&config, &keys, &storage, &|node| approve_first(node, &keys));
     let undone = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
     let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
     // The host issues the certificate again only when it is asked to (`cpb_core_certify_group_state`).
     let mut uncertified = hosting.clone();
     uncertified.3.retain(|(kind, _)| *kind != RecordKind::GroupStateCertificate);
     let expected = [
-        (RecordKind::BootCountAndSeed, &hosting),
         (RecordKind::ApprovedChange, &undone),
         (RecordKind::GroupCopy, &hosting),
         (RecordKind::FullGroupState, &hosting),
@@ -240,6 +233,64 @@ fn a_record_that_fails_undoes_the_approval_or_is_written_again_at_a_later_time()
         (RecordKind::ApprovedChange, &hosting),
     ];
     assert_eq!(reached.iter().map(|(kind, held)| (*kind, held)).collect::<Vec<_>>(), expected);
+}
+
+#[test]
+fn a_session_begun_has_a_deletion_that_failed_tried_again() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, 0);
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    draft_first(&mut node.core);
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
+    keys.answer(&mut node.core);
+    storage.fail_deletion_of(&mut node, RecordKind::ApprovedChange);
+    storage.store_all(&mut node);
+    assert_eq!(node.core.state().role, Role::Host);
+    assert!(storage.has(RecordKind::ApprovedChange));
+    node.core.start_session(START).unwrap();
+    storage.store_all(&mut node);
+    assert!(!storage.has(RecordKind::ApprovedChange));
+}
+
+#[test]
+fn an_approval_waits_for_the_record_of_the_random_seed_of_this_start() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, 0);
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    // A host without a group state, which has no session, then the host of its first group state.
+    for role in [Role::HostWithoutGroupState, Role::Host] {
+        let mut memory = Memory::new(&config, u8::MAX);
+        let mut node = storage.start(&mut memory, config);
+        assert_eq!(node.core.state().role, role);
+        if role == Role::Host {
+            node.core.draft_begin().unwrap();
+        } else {
+            draft_first(&mut node.core);
+        }
+        let owner = keys.owner_of(&node.core);
+        assert_eq!(node.core.approve_draft(START, &owner), Err(Status::SeedNotStored), "{role:?}");
+        assert!(node.core.poll_signature_request().unwrap().is_none(), "{role:?}");
+        // A record of the seed that fails leaves nothing begun either: the next call asks for it again.
+        if role == Role::HostWithoutGroupState {
+            assert_eq!(Storage::fail_next(&mut node.core), Some(RecordKind::BootCountAndSeed));
+            assert!(poll_record(&mut node.core).is_none());
+            assert_eq!(node.core.approve_draft(START, &owner), Err(Status::SeedNotStored));
+        }
+        let seed = storage.store_next(&mut node.core).map(|written| written.0);
+        assert_eq!(seed, Some(RecordKind::BootCountAndSeed), "{role:?}");
+        assert!(node.core.poll_signature_request().unwrap().is_none(), "{role:?}");
+        // The same draft is approved once the record is confirmed.
+        node.core.approve_draft(START, &owner).unwrap();
+        assert!(!keys.answer(&mut node.core).is_empty(), "{role:?}");
+        storage.store_all(&mut node);
+        assert_eq!(node.core.state().role, Role::Host, "{role:?}");
+    }
 }
 
 #[test]

@@ -169,7 +169,7 @@ pub(super) fn reaches(nodes: &[Node<'_>], message: &Passed, to: usize) -> bool {
 /// Writes the record of the number of the group state certificate `core` took last, if that is its next
 /// record: what the certificate says is then applied.
 pub(super) fn write_certificate_number(core: &mut Core<'_>) {
-    let next = StoreQueue::next_queued(core.store_table).map(|(_, content)| content);
+    let next = StoreQueue::next_queued(core.store_table, |_, _| false).map(|(_, content)| content);
     if core.certificate.taken.is_some() && next == Some(super::store::StoreContent::CertificateNumber) {
         store_next(core);
     }

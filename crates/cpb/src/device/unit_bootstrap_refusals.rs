@@ -366,17 +366,19 @@ fn a_code_of_a_later_minor_version_that_is_too_long_for_its_place_begins_nothing
 fn a_device_whose_records_name_a_group_is_no_new_device_before_its_session() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut again = [HOST, NEW].map(|_| Memory::new(&bootstrap_config(), 0));
-    let (nodes, disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let (nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
     let [host_memory, new_memory] = &mut again;
     let mut host = disks[HOST].restart(host_memory, &nodes[HOST]);
     let mut out = vec![0; host.core.device_code_length().unwrap()];
-    // When the group is taken from the records, and after that.
-    for _ in 0..PAIR {
-        assert_eq!(host.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
-    }
-    // The records of the other device are of no group.
+    // Before the group is taken from the records, and after that.
+    assert_eq!(host.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    start_on(&mut host, &mut disks[HOST]).unwrap();
+    assert_eq!(host.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    // The records of the other device are of no group: it is a new device once they are taken.
     let mut new = disks[NEW].restart(new_memory, &nodes[NEW]);
-    assert_ne!(new.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    assert_eq!(new.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    start_on(&mut new, &mut disks[NEW]).unwrap();
+    assert_eq!(new.core.issue_device_bootstrapping_code(&mut out), Ok(out.len()));
 }
 
 #[test]
@@ -420,6 +422,30 @@ fn only_the_side_of_a_function_calls_it() {
     }
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
     assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, PROPOSED_NAME), Err(Status::WrongState));
+}
+
+#[test]
+fn a_code_of_a_new_device_with_the_code_number_of_an_admission_request_held_is_not_accepted() {
+    let mut memories = memories(&bootstrap_config(), THREE);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let own = issue_own(&mut nodes[NEW]);
+    nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &own).unwrap();
+    start(&mut nodes[NEW], &own);
+    assert_eq!(settle_all(&mut nodes).1, []);
+    let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
+    // The code of another device with the same secret has the same code number.
+    let secret = CodeSecret::new(read_code(&own, first_suite()).unwrap().secret).unwrap();
+    let other = nodes[OTHER].device();
+    let mut of_other = Bytes::default();
+    write_code(first_suite(), &secret, &CodeNames::ByDevice { new_device: other.as_bytes() }, &mut of_other).unwrap();
+    let host = &mut nodes[HOST].core;
+    for code in [&own, &of_other.0] {
+        assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, code), Err(Status::InvalidArgument));
+        assert_eq!(host.last_error().unwrap().rule, Rule::Once);
+    }
+    // Once the group owner has refused the device, the number is that of no request.
+    host.drop_admission_request(&number).unwrap();
+    assert!(host.accept_bootstrapping_code(START, VALID_SECONDS, &of_other.0).is_ok());
 }
 
 #[test]
@@ -552,6 +578,7 @@ fn a_device_whose_exchange_ends_before_its_request_is_forgotten() {
             nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
         } else {
             nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+            start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
             start(&mut nodes[NEW], &code);
             let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
             assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
@@ -616,4 +643,25 @@ fn a_code_that_names_the_group_of_another_epoch_is_not_answered() {
     start(&mut nodes[NEW], &code);
     assert_eq!(settle_all(&mut nodes).1, []);
     assert!(nodes[HOST].core.admission_request(0).is_ok());
+}
+
+/// A threshold of transfer numbers above every transfer of the tests.
+const FORGOTTEN_TRANSFERS: u32 = 5;
+
+#[test]
+fn a_device_that_is_bootstrapped_raises_no_threshold_of_transfer_numbers() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    settle_all(&mut nodes);
+    assert!(nodes[NEW].core.is_bootstrapped());
+    // It takes no transfer, so it has none to forget: the function changes nothing.
+    let host = nodes[HOST].device();
+    let new = &mut nodes[NEW].core;
+    let slot = new.peer_slot(host.as_bytes()).unwrap();
+    assert_eq!(new.forget_transfers(host.as_bytes(), FORGOTTEN_TRANSFERS), Ok(()));
+    assert_eq!(new.peer_table[slot].peer.as_ref().unwrap().pipe.transfer_threshold, 0);
+    let unknown = Err(Status::UnknownTransfer);
+    assert_eq!(new.forget_packets(host.as_bytes(), FORGOTTEN_TRANSFERS, FORGOTTEN_TRANSFERS), unknown);
 }

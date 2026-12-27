@@ -94,12 +94,10 @@ pub(crate) struct Frame<'a> {
 }
 
 /// Where the `cipher_suite` field of a message of `kind` starts, counted from the first byte after
-/// the header, for a kind that has one; every field before it has a length that does not depend
-/// on the cipher suite (format 7.1, 7.3, 8.1, 8.4, 8.6).
+/// the header, for a kind that has one of its own; every field before it has a length that does
+/// not depend on the cipher suite (format 7.1, 7.3, 8.1, 8.4, 8.6).
 const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
     match kind {
-        // A group state begins with its owner key confirmation, whose header comes first (format 6.1).
-        MessageKind::GroupState => Some(MESSAGE_HEADER_LENGTH),
         MessageKind::GroupClosure
         | MessageKind::OwnerKeyUpdate
         | MessageKind::GroupStateCertificate
@@ -110,7 +108,8 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
         | MessageKind::RecoveryKeyProof
         | MessageKind::OwnerKeyConfirmation => Some(0),
         MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice => Some(CODE_SECRET_LENGTH),
-        MessageKind::FullGroupState
+        MessageKind::GroupState
+        | MessageKind::FullGroupState
         | MessageKind::DisplayNames
         | MessageKind::SessionAnnouncement
         | MessageKind::AddressedSessionAnnouncement
@@ -129,14 +128,46 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
     }
 }
 
+/// The bytes from the `cipher_suite` field on of the message of `kind` that starts with `start`
+/// and whose `length` is `length`, for a kind that names its suite before any field whose length
+/// depends on the suite; never bytes past the end of the message.
+///
+/// A group state names its suite in the owner key confirmation it begins with (format 6.1): the
+/// field is read only behind a header of that kind and within the length that header gives.
+/// Behind a header of another kind, or one cut off, a group state names no suite here, and the
+/// reading of the message names the rule it breaks.
+///
+/// # Errors
+///
+/// A group state whose owner key confirmation has another major version or a kind this library
+/// does not know: Section 3.5 lists both before the cipher suite.
+fn suite_field(start: &[u8], kind: MessageKind, length: Option<u32>) -> Result<Option<&[u8]>, DecodeError> {
+    let own = own_bytes(start, length);
+    let from_field = |kind| suite_field_offset(kind).and_then(|offset| MESSAGE_HEADER_LENGTH.checked_add(offset));
+    if kind != MessageKind::GroupState {
+        return Ok(from_field(kind).and_then(|from| own.get(from..)));
+    }
+    let Some(confirmation) = own.get(MESSAGE_HEADER_LENGTH..) else {
+        return Ok(None);
+    };
+    let header = match read_message_header(confirmation) {
+        Ok(header) => header,
+        Err(error) if error.check == Check::Length => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if header.kind != MessageKind::OwnerKeyConfirmation {
+        return Ok(None);
+    }
+    Ok(from_field(header.kind).and_then(|from| own_bytes(confirmation, header.length).get(from..)))
+}
+
 /// The cipher suite the message `bytes` names in its own `cipher_suite` field, for a kind that
 /// has one before any field whose length depends on the suite (format 7.1, 7.3, 8.1, 8.4,
 /// 8.6); `None` for another kind, a value that names no suite, or bytes that end before it.
 #[must_use]
 pub(crate) fn named_cipher_suite(bytes: &[u8]) -> Option<CipherSuite> {
     let header = read_message_header(bytes).ok()?;
-    let from = MESSAGE_HEADER_LENGTH.checked_add(suite_field_offset(header.kind)?)?;
-    let mut field = Reader::new(own_bytes(bytes, header.length).get(from..)?);
+    let mut field = Reader::new(suite_field(bytes, header.kind, header.length).ok()??);
     CipherSuite::from_value(field.u16(SUITE_PLACE).ok()?)
 }
 
@@ -160,11 +191,7 @@ fn check_suite_before_length(
     length: Option<u32>,
     suite: CipherSuite,
 ) -> Result<(), DecodeError> {
-    let Some(offset) = suite_field_offset(kind) else {
-        return Ok(());
-    };
-    let own = own_bytes(start, length);
-    let Some(field) = MESSAGE_HEADER_LENGTH.checked_add(offset).and_then(|from| own.get(from..)) else {
+    let Some(field) = suite_field(start, kind, length)? else {
         return Ok(());
     };
     let mut field = Reader::new(field);

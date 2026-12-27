@@ -239,6 +239,32 @@ fn a_member_of_the_last_epoch_that_makes_its_pipe_after_the_closure_is_sent_no_p
     assert_sends(&sent_by(&mut nodes[HOST]), false, &[]);
 }
 
+/// A threshold of transfer numbers above every transfer of the tests.
+const FORGOTTEN_TRANSFERS: u32 = 5;
+
+#[test]
+fn the_host_after_the_closure_raises_no_threshold_of_transfer_numbers() {
+    let mut memories = memories(&closing_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, closing_config());
+    let groups = epochs(&nodes, LINKS);
+    host_starts_closed(&mut nodes[HOST], &groups, 1);
+    join(&mut nodes[FIRST].core, &groups[LINKS], 0);
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    let answer = sent_by(&mut nodes[HOST]);
+    give_to(&mut nodes, FIRST, HOST, &answer[0].bytes).unwrap();
+    let theirs = sent_by(&mut nodes[FIRST]);
+    give_to(&mut nodes, HOST, FIRST, &theirs[0].bytes).unwrap();
+    // It takes no transfer, so it has none to forget: the function changes nothing.
+    let first = nodes[FIRST].device();
+    let host = &mut nodes[HOST].core;
+    let slot = slot_of(host, &first);
+    assert_eq!(host.forget_transfers(first.as_bytes(), FORGOTTEN_TRANSFERS), Ok(()));
+    assert_eq!(host.peer_table[slot].peer.as_ref().unwrap().pipe.transfer_threshold, 0);
+    let unknown = Err(Status::UnknownTransfer);
+    assert_eq!(host.forget_packets(first.as_bytes(), FORGOTTEN_TRANSFERS, FORGOTTEN_TRANSFERS), unknown);
+}
+
 /// Checks that the host after the closure discards `bytes` from the first member by `rule`, and sends
 /// and writes nothing for it.
 fn assert_discards(nodes: &mut [Node<'_>], bytes: &[u8], rule: Rule) {

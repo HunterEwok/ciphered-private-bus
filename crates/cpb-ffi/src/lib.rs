@@ -252,6 +252,8 @@ mod tests;
 #[cfg(test)]
 mod bootstrap_tests;
 #[cfg(test)]
+mod core_input_tests;
+#[cfg(test)]
 mod core_overlap_tests;
 #[cfg(test)]
 mod core_tests;

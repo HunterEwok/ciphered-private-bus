@@ -15,6 +15,7 @@ use cpb::device::log::MAX_HASH_LENGTH;
 use cpb::device::transmit::MAX_TRANSPORT_ADDRESS_LENGTH;
 
 use crate::core_api::{ApplicationDataHashFields, KeyReferenceFields, LentBytes, TransportAddressFields};
+use crate::spans::Span;
 
 /// A type with no padding: written whole, each byte it covers is a byte of its value.
 pub(crate) trait NoPadding: Copy {}
@@ -73,14 +74,15 @@ unsafe fn used_bytes<'a>(length: *const u8, bytes: *const u8, capacity: usize) -
 }
 
 /// The bytes of the key reference `place` points to: its `length` first, then only that many of
-/// its `bytes`; `None` for a null or misaligned pointer or a length past the bytes it has.
+/// its `bytes`; `None` for a null or misaligned pointer, for one into `memory`, that of the core
+/// the call is made on, or for a length past the bytes it has.
 ///
 /// # Safety
 ///
 /// `place` is null or points to a `cpb_key_reference` that stays unchanged during the call.
 #[allow(unsafe_code, reason = "reads a structure the caller passes")]
-pub(crate) unsafe fn given_reference<'a>(place: *const KeyReferenceFields) -> Option<&'a [u8]> {
-    if place.is_null() || !place.is_aligned() {
+pub(crate) unsafe fn given_reference<'a>(memory: Span, place: *const KeyReferenceFields) -> Option<&'a [u8]> {
+    if place.is_null() || !place.is_aligned() || Span::value(place).overlaps(memory) {
         return None;
     }
     // SAFETY: not null and aligned; the caller keeps the rest of the contract of `# Safety`.
@@ -93,8 +95,8 @@ pub(crate) unsafe fn given_reference<'a>(place: *const KeyReferenceFields) -> Op
 ///
 /// `place` is null or points to a `cpb_transport_address` that stays unchanged during the call.
 #[allow(unsafe_code, reason = "reads a structure the caller passes")]
-pub(crate) unsafe fn given_address<'a>(place: *const TransportAddressFields) -> Option<&'a [u8]> {
-    if place.is_null() || !place.is_aligned() {
+pub(crate) unsafe fn given_address<'a>(memory: Span, place: *const TransportAddressFields) -> Option<&'a [u8]> {
+    if place.is_null() || !place.is_aligned() || Span::value(place).overlaps(memory) {
         return None;
     }
     // SAFETY: as in `given_reference`.

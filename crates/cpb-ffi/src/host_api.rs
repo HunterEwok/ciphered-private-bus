@@ -10,7 +10,7 @@ use cpb::device::Core;
 use cpb::device::failure::Failure;
 use cpb::status::Status;
 
-use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, left_out, with_core};
+use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, left_out, memory_of, with_core};
 use crate::fields::given_reference;
 
 /// The place in this file, as `cpb` names its own.
@@ -46,8 +46,9 @@ unsafe fn on_member(
         if !cfg!(feature = "host") {
             return left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_HOST, here!()));
         }
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let device = given_reference(member)
+            let device = given_reference(memory, member)
                 .ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             function(core, device)
         })

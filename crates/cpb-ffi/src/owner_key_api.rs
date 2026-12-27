@@ -155,7 +155,7 @@ unsafe fn make(
         return Err(Status::InvalidArgument);
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
-    let given = unsafe { given_bytes(given, given_length) }?;
+    let given = unsafe { given_bytes(Span::NONE, given, given_length) }?;
     let lengths = owner_key_pair_lengths(cipher_suite)?;
     // SAFETY: both are valid, and the caller keeps the contract of `# Safety`.
     unsafe {
@@ -220,9 +220,9 @@ unsafe fn sign(cipher_suite: u32, given: [Given; 3], output: Output) -> Result<(
     // SAFETY: the caller keeps the contract of `# Safety`.
     let (private_key, random, content) = unsafe {
         (
-            given_bytes(private_key.0, private_key.1)?,
-            given_bytes(random.0, random.1)?,
-            given_bytes(content.0, content.1)?,
+            given_bytes(Span::NONE, private_key.0, private_key.1)?,
+            given_bytes(Span::NONE, random.0, random.1)?,
+            given_bytes(Span::NONE, content.0, content.1)?,
         )
     };
     let length = owner_signature_length(cipher_suite)?;

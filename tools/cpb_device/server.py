@@ -268,10 +268,14 @@ class Server:
                 in_context_alone=request["in_context_alone"],
             )
             return {"ok": True, "result": {"bytes": signature.hex()}}
-        if command == "owner_bootstrap_with_tails":
+        if command in {"owner_bootstrap_with_tails", "owner_update_with_tails"}:
             holder = self.devices[request["holder"]]
-            content = self.owners[request["device"]].bootstrap_with_tails(
-                holder.bootstrap_packet(), holder.group_state, raw(request, "tail"), raw(request, "inner_tail")
+            if command == "owner_bootstrap_with_tails":
+                honest = holder.bootstrap_packet()
+            else:
+                honest = holder.group_state_update(raw(request, "peer"), request["held_number"])
+            content = self.owners[request["device"]].content_with_tails(
+                honest, holder.group_state, raw(request, "tail"), raw(request, "inner_tail")
             )
             return {"ok": True, "result": {"bytes": content.hex()}}
         if command in OWNER_COMMANDS:
@@ -424,10 +428,6 @@ class Server:
         return {"type": type_name, "value": to_json(value)}
 
     @staticmethod
-    def resign(device: Device, request: dict[str, Any]) -> dict[str, Any]:
-        """The message `bytes` with `changes` laid over it, signed again with the device key over the
-        SignatureContent of `group` (Section 3.4): a message whose fields differ from what was sent
-    @staticmethod
     def reading_check(device: Device, data: bytes) -> str | None:
         """The check a message fails as the second reader of the format reads it, whatever the state of its
         receiver (Section 3.5); None for one that reads without an error."""
@@ -437,6 +437,10 @@ class Server:
             return error.check
         return None
 
+    @staticmethod
+    def resign(device: Device, request: dict[str, Any]) -> dict[str, Any]:
+        """The message `bytes` with `changes` laid over it, signed again with the device key over the
+        SignatureContent of `group` (Section 3.4): a message whose fields differ from what was sent
         and whose signature verifies."""
         type_name, value = device.wire.read_any(raw(request, "bytes"))
         changed = merge(value, from_changes(request.get("changes", {})))

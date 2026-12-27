@@ -97,6 +97,21 @@ pub struct Answer {
     pub outputs: CapturedOutputs,
 }
 
+/// The byte the tails of a later minor version are filled with.
+const TAIL_BYTE: u8 = 0x5a;
+/// The bytes a later minor version adds: the fewest, and more than one byte can count.
+const SHORT_TAIL: usize = 1;
+const LONG_TAIL: usize = 289;
+/// The tails of a group state in a packet of its host and of the owner key confirmation in it.
+pub const TAILS: [(usize, usize); 6] = [
+    (SHORT_TAIL, 0),
+    (LONG_TAIL, 0),
+    (0, SHORT_TAIL),
+    (0, LONG_TAIL),
+    (SHORT_TAIL, SHORT_TAIL),
+    (LONG_TAIL, LONG_TAIL),
+];
+
 /// The captured devices of one test.
 #[derive(Clone, Debug)]
 pub struct Captured {
@@ -118,21 +133,6 @@ pub struct CapturedDevice {
     pub address: Vec<u8>,
 }
 
-impl Captured {
-    /// Starts the process and gives it to `world`, which hands it every message for a captured
-    /// device.
-    ///
-    /// # Errors
-    ///
-    /// The process cannot be started.
-    pub fn attach(world: &mut World) -> Result<Self, Failure> {
-        let (python, chosen) = std::env::var(PYTHON_VARIABLE).map_or_else(
-            |_| (DEFAULT_PYTHON.to_owned(), format!("{DEFAULT_PYTHON}, since {PYTHON_VARIABLE} is not set")),
-            |python| (python.clone(), format!("{python}, named by {PYTHON_VARIABLE}")),
-        );
-        let mut child = Command::new(&python)
-            .arg(SCRIPT)
-            .stdin(Stdio::piped())
 /// The second reader of the format (`tools/cpb_format`) in every cipher suite a test asks for, beside the worlds
 /// of the test.
 #[derive(Debug)]
@@ -173,6 +173,21 @@ impl FormatReaders {
     }
 }
 
+impl Captured {
+    /// Starts the process and gives it to `world`, which hands it every message for a captured
+    /// device.
+    ///
+    /// # Errors
+    ///
+    /// The process cannot be started.
+    pub fn attach(world: &mut World) -> Result<Self, Failure> {
+        let (python, chosen) = std::env::var(PYTHON_VARIABLE).map_or_else(
+            |_| (DEFAULT_PYTHON.to_owned(), format!("{DEFAULT_PYTHON}, since {PYTHON_VARIABLE} is not set")),
+            |python| (python.clone(), format!("{python}, named by {PYTHON_VARIABLE}")),
+        );
+        let mut child = Command::new(&python)
+            .arg(SCRIPT)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -294,21 +309,6 @@ impl FormatReaders {
         Ok(ReadMessage { type_name, value })
     }
 
-    /// What the captured device `reader` finds in a group copy given with the public `recovery_key`. The
-    /// device takes nothing of the copy.
-    ///
-    /// # Errors
-    ///
-    /// The process failed.
-    pub fn check_group_copy(
-        &self,
-        world: &mut World,
-        reader: &CapturedDevice,
-        (copy, recovery_key): (&[u8], &[u8]),
-    ) -> Result<CheckedCopy, Failure> {
-        let fields = [("bytes", json::hex(copy)), ("recovery_key", json::hex(recovery_key))];
-        let result = self.command(world, reader, "group_copy_check", fields)?;
-        Ok(CheckedCopy {
     /// The check of api.md A.5 that a message fails as the second reader of the format reads it, whatever the
     /// state of its receiver (format 3.5); none for one that reads without an error.
     ///
@@ -325,6 +325,21 @@ impl FormatReaders {
         Ok(result.get("check").and_then(Value::as_text).map(str::to_owned))
     }
 
+    /// What the captured device `reader` finds in a group copy given with the public `recovery_key`. The
+    /// device takes nothing of the copy.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn check_group_copy(
+        &self,
+        world: &mut World,
+        reader: &CapturedDevice,
+        (copy, recovery_key): (&[u8], &[u8]),
+    ) -> Result<CheckedCopy, Failure> {
+        let fields = [("bytes", json::hex(copy)), ("recovery_key", json::hex(recovery_key))];
+        let result = self.command(world, reader, "group_copy_check", fields)?;
+        Ok(CheckedCopy {
             failed: result.get("failed").and_then(Value::as_text).map(str::to_owned),
             lines: result.get("lines").and_then(Value::as_number),
             holds_a_later_tail: result.get("holds_a_later_tail") == Some(&Value::Bool(true)),
@@ -1109,14 +1124,34 @@ impl Captured {
         host: &CapturedDevice,
         (tail, inner_tail): (usize, usize),
     ) -> Result<Vec<u8>, Failure> {
-        /// The byte the tails are filled with.
-        const TAIL_BYTE: u8 = 0x5a;
+        let [tail, inner_tail] = [tail, inner_tail].map(|length| json::hex(&vec![TAIL_BYTE; length]));
+        let holder = Value::Text(host.name.clone());
+        let fields = [("holder", holder), ("tail", tail), ("inner_tail", inner_tail)];
+        self.owner_message(owner, "owner_bootstrap_with_tails", fields)
+    }
+
+    /// As `bootstrap_with_tails`, of the group state update packet for the group member `peer`, which holds the
+    /// group state with the number `held` (format 9.7).
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn update_with_tails(
+        &self,
+        owner: &OwnerKeys,
+        host: &CapturedDevice,
+        (peer, held): (&[u8], u32),
+        (tail, inner_tail): (usize, usize),
+    ) -> Result<Vec<u8>, Failure> {
+        let [tail, inner_tail] = [tail, inner_tail].map(|length| json::hex(&vec![TAIL_BYTE; length]));
         let fields = [
             ("holder", Value::Text(host.name.clone())),
-            ("tail", json::hex(&vec![TAIL_BYTE; tail])),
-            ("inner_tail", json::hex(&vec![TAIL_BYTE; inner_tail])),
+            ("peer", json::hex(peer)),
+            ("held_number", Value::Number(i128::from(held))),
+            ("tail", tail),
+            ("inner_tail", inner_tail),
         ];
-        self.owner_message(owner, "owner_bootstrap_with_tails", fields)
+        self.owner_message(owner, "owner_update_with_tails", fields)
     }
 
     /// The signature of the group owner over the group state the captured device `holder` holds, were

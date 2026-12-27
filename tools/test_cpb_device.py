@@ -247,7 +247,7 @@ class GroupLifeTest(unittest.TestCase):
                 network.run()
                 self.assertNotIn("bootstrapped", kinds(device))
                 honest = host.bootstrap_packet()
-                content = owner.bootstrap_with_tails(honest, host.group_state, tail, inner_tail)
+                content = owner.content_with_tails(honest, host.group_state, tail, inner_tail)
                 self.assertEqual(len(content), len(honest) + len(tail) + len(inner_tail))
                 read = device.wire.read("BootstrapPacketContent", content)["group_state"]
                 confirmation = read["owner_key_confirmation"]
@@ -1014,6 +1014,23 @@ class NewGroupStateTest(unittest.TestCase):
             member.receive(HOST_ADDRESS, host.update_of(full, member.reference, held))
             self.assertIn(told, kinds(member))
         self.assertEqual((member.state_order, host.state_order), ((0, later), (0, held)))
+
+    def test_an_update_packet_with_later_tails_is_signed_over_them(self) -> None:
+        """As a bootstrap packet with them (Section 3.3): the group state in it reads with the same fields as
+        without the tails, and the owner signature covers them."""
+        for tail, inner_tail in ((b"tail", b""), (b"", b"tail"), (b"tail", b"t")):
+            with self.subTest(tail=tail, inner_tail=inner_tail):
+                group = JoinedGroup((FIRST_NAME,))
+                host, (member,), owner = group.host, group.members, group.owner
+                honest = host.group_state_update(member.reference, group.number)
+                content = owner.content_with_tails(honest, host.group_state, tail, inner_tail)
+                self.assertEqual(len(content), len(honest) + len(tail) + len(inner_tail))
+                read = member.wire.read("GroupStateUpdatePacketContent", content)["group_state"]
+                self.assertEqual(read["root"], host.group_state["root"])
+                state = content[honest.index(member.wire.write("GroupState", host.group_state)) :]
+                state = state[: length_of(state)]
+                key = read["owner_key_confirmation"]["owner_key"]
+                self.assertTrue(member.wire.verifies("GroupState", state, key, owner.group, by_owner=True))
 
     def moved_by_the_update_alone(self) -> JoinedGroup:
         """A host and one member in an epoch of which neither holds a group state."""

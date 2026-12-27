@@ -16,7 +16,7 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, bytes_of, captured_host_group, flip,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, TAILS, bytes_of, captured_host_group, flip,
     owner_held_group_of_a_captured_host, sealed, sealed_bytes_under, steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits, skip_without_short_code};
@@ -45,19 +45,6 @@ const CODE_SECRET_OFFSET: usize = 7;
 const FLIPPED_BIT: u8 = 1;
 /// The address copied key evidence comes from in the clear: anyone may deliver it.
 const ANYONE_ADDRESS: &[u8] = b"anyone";
-
-/// The bytes a later minor version adds: the fewest, and more than one byte can count.
-const SHORT_TAIL: usize = 1;
-const LONG_TAIL: usize = 289;
-/// The tails of the group state in a bootstrap packet and of the owner key confirmation in it.
-const TAILS: [(usize, usize); 6] = [
-    (SHORT_TAIL, 0),
-    (LONG_TAIL, 0),
-    (0, SHORT_TAIL),
-    (0, LONG_TAIL),
-    (SHORT_TAIL, SHORT_TAIL),
-    (LONG_TAIL, LONG_TAIL),
-];
 
 /// The changes a captured device makes to one message of bootstrapping it signs (`message_changes`).
 fn message_changes(type_name: &str, when: &str, changes: Value) -> Value {

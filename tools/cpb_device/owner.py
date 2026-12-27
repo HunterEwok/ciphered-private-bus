@@ -455,8 +455,8 @@ class Owner:
             raise ValueError("the group owner did not make that key")
         return unsigned + signature
 
-    def bootstrap_with_tails(self, content: bytes, state: dict[str, Any], tail: bytes, inner_tail: bytes) -> bytes:
-        """The content of a bootstrap packet with the GroupState `state` in it made by a later minor version: with
+    def content_with_tails(self, content: bytes, state: dict[str, Any], tail: bytes, inner_tail: bytes) -> bytes:
+        """The packet content `content` with the GroupState `state` in it made by a later minor version: with
         `tail`, and with `inner_tail` in its owner key confirmation (Sections 3.3, 6.1 and 6.10)."""
         group, confirmation = group_of(state), state["owner_key_confirmation"]
         written = self.wire.write("GroupState", state)

@@ -563,6 +563,9 @@ impl Core<'_> {
         if self.hosted.is_some() {
             let shows_hosted = self.is_line_of_hosted(message)?;
             self.take_hosted_announcement(from, &message.announcement, device)?;
+            if shows_hosted {
+                self.note_session_announced(device, &message.announcement)?;
+            }
             if self.hosted_line_of(device.as_bytes()).is_some() {
                 self.note_group_state_shown(device, shows_hosted);
             }
@@ -654,7 +657,9 @@ impl Core<'_> {
             MemberKey::Given(line.line.member_key),
             facts,
             device,
-        )
+        )?;
+        self.note_session_announced(device, &message.announcement)?;
+        Ok(())
     }
 
     /// Takes an announcement whose line checked: the epoch, the addressee and the signature, then

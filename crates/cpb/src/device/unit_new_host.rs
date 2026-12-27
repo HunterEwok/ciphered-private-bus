@@ -22,7 +22,7 @@ use super::events::EVENT_KIND_TRANSFER_OPENED;
 use super::host::FIRST_HOST_NUMBER;
 use super::log::KeyReference;
 use super::names::{RecordKind, Rule};
-use super::peers::{GroupStateShown, kept_signature};
+use super::peers::{GroupStateShown, answer_signature};
 use super::transmit::Destination;
 use super::unit_copied::{copied_host_config, reference_record, second_session};
 use super::unit_group_support::{Bytes, TestGroup, key_pair_from};
@@ -398,14 +398,18 @@ fn a_session_announced_beside_an_earlier_line_gets_a_host_line_and_later_the_sam
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
     assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (addressed.clone(), vec![]), "the same bytes");
-    // Sent again once, and nothing of it is kept.
+    // Sent again once in that group state, and kept until a packet of the member opens.
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
     assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (vec![], vec![]));
     let slot = slot_of(&nodes[NEW_HOST].core, &first);
-    let kept = kept_signature(nodes[NEW_HOST].core.areas.kept_signatures, first_suite(), slot).unwrap();
-    assert!(kept.iter().all(|byte| *byte == 0));
+    let is_kept = |nodes: &mut [Node<'_>]| {
+        let kept = answer_signature(nodes[NEW_HOST].core.areas.answer_signatures, first_suite(), slot).unwrap();
+        kept.iter().any(|byte| *byte != 0)
+    };
+    assert!(is_kept(&mut nodes));
     give_to(&mut nodes, FIRST, NEW_HOST, &addressed[0]).unwrap();
     first_comes_to_the_new_host(&mut nodes);
+    assert!(!is_kept(&mut nodes));
     assert_exchange_with_new_host(&mut nodes);
 }
 
@@ -422,7 +426,7 @@ fn what_the_host_keeps_of_an_answer_is_erased_with_its_session() {
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
     sent_by(&mut nodes[NEW_HOST]);
     let kept =
-        |node: &Node<'_>| node.core.areas.kept_signatures.iter().any(|byte| *byte != PIPE_FILL_BYTE && *byte != 0);
+        |node: &Node<'_>| node.core.areas.answer_signatures.iter().any(|byte| *byte != PIPE_FILL_BYTE && *byte != 0);
     assert!(kept(&nodes[NEW_HOST]));
     nodes[NEW_HOST].core.start_session(START).unwrap();
     assert!(!kept(&nodes[NEW_HOST]));
@@ -455,7 +459,7 @@ fn a_session_announced_before_the_certificate_is_written_is_told_with_the_other_
 }
 
 #[test]
-fn a_member_that_comes_to_the_new_host_before_it_is_answered_is_answered_once() {
+fn a_member_that_comes_to_the_new_host_before_it_is_answered_gets_one_answer() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, state_config());
     let earlier = with_former_host(&nodes);
@@ -474,9 +478,13 @@ fn a_member_that_comes_to_the_new_host_before_it_is_answered_is_answered_once() 
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
-    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first).0.len(), 1);
-    give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
-    assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (vec![], vec![]));
+    let answer = to_device(&sent_by(&mut nodes[NEW_HOST]), first).0;
+    assert_eq!(answer.len(), 1);
+    // The same announcement again has the same bytes sent once more, however often it comes.
+    for again in [answer, vec![]] {
+        give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
+        assert_eq!(to_device(&sent_by(&mut nodes[NEW_HOST]), first), (again, vec![]));
+    }
 }
 
 #[test]

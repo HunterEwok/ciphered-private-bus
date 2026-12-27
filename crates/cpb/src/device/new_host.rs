@@ -15,7 +15,7 @@
 //!    both, unless the member shows its line in the host's group state before.
 //!    The member may discard the addressed announcement, as it does not know its host yet; once it
 //!    announces the same session beside its line in the host's group state, the host sends it the
-//!    same bytes again.
+//!    same bytes again, as every device does (see `pipes`).
 //!
 //! What is owed is kept in memory alone. A member owed or sent a `HostLine` for its session is not
 //! told a second time as one of the other group members of a new host. A device whose key the host
@@ -26,7 +26,7 @@ use super::Core;
 use super::failure::{Failure, here};
 use super::host::{LONGEST_PATH, LinePath, decode_full_group_state, proven_line_at};
 use super::log::KeyReference;
-use super::peers::{GroupStateShown, HostLineAnswer, KeptAnswer, Peer};
+use super::peers::{GroupStateShown, HostLineAnswer, Peer};
 use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{AnnouncementWithLine, HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, SliceWriter};
 use crate::status::Status;
@@ -56,8 +56,7 @@ impl Core<'_> {
     }
 
     /// Host: the session held of `device` was announced: beside a line of the group state the host
-    /// holds if `shows_hosted`, which ends what is owed and makes the host send again the addressed
-    /// session announcement the device may have discarded. Otherwise a `HostLine` is owed, once for the
+    /// holds if `shows_hosted`, which ends what is owed. Otherwise a `HostLine` is owed, once for the
     /// session, unless the device has shown such a line in this session before.
     pub(super) fn note_group_state_shown(&mut self, device: KeyReference, shows_hosted: bool) {
         let Some(slot) = self.peer_slot(device.as_bytes()) else { return };
@@ -66,9 +65,6 @@ impl Core<'_> {
             peer.shown = GroupStateShown::Hosted;
             if peer.host_line == HostLineAnswer::Owed {
                 peer.host_line = HostLineAnswer::NotOwed;
-            }
-            if peer.pipe.kept_answer == KeptAnswer::Kept {
-                peer.pipe.kept_answer = KeptAnswer::Again;
             }
             return;
         }

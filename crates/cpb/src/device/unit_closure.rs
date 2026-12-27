@@ -176,8 +176,12 @@ fn a_member_behind_is_sent_the_updates_from_its_epoch_and_then_the_closure_once_
         let first = nodes[FIRST].device();
         let address = nodes[FIRST].address;
         assert!(sent.iter().all(|sent| sent.destination == Destination::Device { device: first, address }));
-        give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
-        assert_sends(&sent_by(&mut nodes[HOST]), false, &[]);
+        // The same announcement again: beside its line in the group state of the host it has the answer
+        // sent once more.
+        for repeats in [behind == LINKS, false] {
+            give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+            assert_sends(&sent_by(&mut nodes[HOST]), repeats, &[]);
+        }
         join(&mut nodes[SECOND].core, last, 1);
         // The member passes one epoch in each of its sessions, and then takes the closure.
         for message in &sent {

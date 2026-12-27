@@ -996,6 +996,7 @@ impl Core<'_> {
                 peer.place_unknown = true;
             }
         }
+        self.answer_again_in_new_state();
         Ok(())
     }
 

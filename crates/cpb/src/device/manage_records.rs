@@ -10,8 +10,8 @@
 //! deleted last, so that a start of the device after a loss of power at any point finds either a change
 //! still to be taken or one that is taken.
 //!
-//! A record that failed is written again at the next `cpb_core_handle_timeout`; but if what was approved
-//! could not be written, the approval is undone and the draft stays.
+//! A record that failed is written again at the next `cpb_core_handle_timeout` or when a session begins;
+//! but if what was approved could not be written, the approval is undone and the draft stays.
 
 use super::Core;
 use super::approved::{encode_recovery_key_proof, proof_place};

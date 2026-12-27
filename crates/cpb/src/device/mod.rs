@@ -2078,6 +2078,8 @@ impl<'m> Core<'m> {
         };
         // The session that was on ends here, once nothing can fail (format 7.1).
         self.end_own_session();
+        // Records that failed are tried again in the new session.
+        self.management.waits = false;
         self.retry_kept_records();
         self.transmit = None;
         self.boot_count = boot_count;

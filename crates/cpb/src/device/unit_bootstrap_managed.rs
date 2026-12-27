@@ -999,11 +999,10 @@ fn a_bootstrapping_after_one_that_lost_its_power_keeps_the_records_it_writes() {
         let (mut nodes, mut storages) = created_group(&mut memories, &keys);
         write_some_of_the_group_shown(&mut nodes, &mut storages, written);
         nodes[NEW] = storages[NEW].start(&mut restarted, configuration);
-        assert_eq!(storages[NEW].store_next(&mut nodes[NEW].core).unwrap().0, RecordKind::BootCountAndSeed);
-        // The deletion of what was left fails: it is tried again later, and the next group state shown waits.
-        assert_eq!(Storage::fail_next(&mut nodes[NEW].core), Some(RecordKind::HostLine));
         let (code, _) = issue(&mut nodes[HOST], None);
         start(&mut nodes[NEW], &code);
+        // The deletion of what was left fails: it is tried again later, and the next group state shown waits.
+        storages[NEW].fail_deletion_of(&mut nodes[NEW], RecordKind::HostLine);
         settle(&mut nodes, &mut storages);
         assert!(!nodes[NEW].core.is_bootstrapped(), "after {written} records");
         nodes[NEW].core.handle_timeout(RETRY_TIME).unwrap();

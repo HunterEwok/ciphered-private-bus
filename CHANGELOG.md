@@ -262,6 +262,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   `CPB_STATUS_INVALID_RECORD` from then on. The device now has what is left of them deleted, before
   the first record of the group or of the group copy and before the records of the next group state
   it is shown.
+- A record of what the group owner makes on a device, or the deletion of one, that the application
+  reported as failed was asked for again only at the next `cpb_core_handle_timeout` or after a
+  restart. `cpb_core_start_session` now has it asked for again too, as it does for the other records.
 - A former host on which the group owner had approved a group state that it did not take did not start
   again if it lost its power, or a record failed, while it wrote the records of the group state of the new
   host: `cpb_core_start_session` gave `CPB_STATUS_INTERNAL`. The start read the full group state of the

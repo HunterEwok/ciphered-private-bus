@@ -243,6 +243,26 @@ fn a_record_that_fails_undoes_the_approval_or_is_written_again_at_a_later_time()
 }
 
 #[test]
+fn a_session_begun_has_a_deletion_that_failed_tried_again() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, 0);
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    draft_first(&mut node.core);
+    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
+    keys.answer(&mut node.core);
+    storage.fail_deletion_of(&mut node, RecordKind::ApprovedChange);
+    storage.store_all(&mut node);
+    assert_eq!(node.core.state().role, Role::Host);
+    assert!(storage.has(RecordKind::ApprovedChange));
+    node.core.start_session(START).unwrap();
+    storage.store_all(&mut node);
+    assert!(!storage.has(RecordKind::ApprovedChange));
+}
+
+#[test]
 fn an_approval_that_is_undone_leaves_the_draft_to_be_approved_again() {
     let keys = OwnerKeys::new();
     let config = managing_config();

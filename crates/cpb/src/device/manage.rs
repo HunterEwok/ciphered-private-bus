@@ -19,7 +19,7 @@
 //! The creation of a group and a group copy taken on this device ([`super::take_copy`]) have no copy
 //! to give: they go from the signature, or from the checks, to the last stage. The record of what was
 //! approved is deleted last. A failed write of it undoes the approval; every later record is written
-//! again at the next `cpb_core_handle_timeout` or after a restart.
+//! again at the next `cpb_core_handle_timeout`, when a session begins, or after a restart.
 
 use super::approved::{
     ApprovedChange, ApprovedUpdate, decode_approved_change, decode_recovery_key_proof, encode_recovery_key_proof,
@@ -227,7 +227,8 @@ pub(super) struct Management {
     pub(super) member_records: MemberRecords,
     /// The group copy whose parts come.
     pub(super) incoming: Option<IncomingCopy>,
-    /// A record failed: the next is written at the next `cpb_core_handle_timeout`.
+    /// A record failed: the next is written at the next `cpb_core_handle_timeout`, or when a session
+    /// begins.
     pub(super) waits: bool,
 }
 

@@ -177,6 +177,20 @@ impl Storage {
         Some(polled.kind)
     }
 
+    /// Writes the records of `node` until the deletion of the record of `kind` waits, and lets that one fail.
+    pub(super) fn fail_deletion_of(&mut self, node: &mut Node<'_>, kind: RecordKind) {
+        for _ in 0..MOST_RECORDS {
+            node.take_events();
+            let polled = poll_record(&mut node.core).unwrap();
+            if (polled.kind, polled.operation) == (kind, StoreOperation::Delete) {
+                node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+                return;
+            }
+            self.confirm(&mut node.core, polled);
+        }
+        panic!("the record is never deleted");
+    }
+
     /// Writes and confirms every record of `core`, with its events polled between them.
     pub(super) fn store_all(&mut self, node: &mut Node<'_>) -> Vec<Written> {
         core::iter::from_fn(|| {

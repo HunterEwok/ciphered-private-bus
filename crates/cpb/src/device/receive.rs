@@ -411,9 +411,11 @@ impl Core<'_> {
         }
     }
 
-    /// Reads `bytes` by the rules of format 3.5 without taking it: in the suite of the group held,
-    /// or, outside a group, in the suite the message names, if the configuration has it. The
-    /// rules that need a suite are left out when there is none.
+    /// Reads `bytes` by the rules of format 3.5 without taking it: in the suite of the group held
+    /// or of the bootstrapping begun. A device with neither reads it in the suite the message
+    /// names, if the configuration has it, and else in every suite of the configuration: a
+    /// message that none of them reads breaks the rule of the reading that went furthest in the
+    /// order of format 3.5.
     pub(super) fn read_without_taking(&self, bytes: &[u8]) -> Result<(), Discard> {
         let reading = |rule, location| Discard::new(rule, SECTION_READING, location);
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -425,9 +427,18 @@ impl Core<'_> {
             .or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
             .or_else(|| named_cipher_suite(bytes).filter(|suite| self.config.supports(*suite)));
         if let Some(suite) = suite {
-            AnyMessage::decode(bytes, suite).map_err(|error| reading(rule_of(&error), here!()))?;
+            return AnyMessage::decode(bytes, suite).map(|_| ()).map_err(|error| reading(rule_of(&error), here!()));
         }
-        Ok(())
+        let mut furthest: Option<DecodeError> = None;
+        for suite in self.config.suites() {
+            let Err(error) = AnyMessage::decode(bytes, suite) else {
+                return Ok(());
+            };
+            if furthest.is_none_or(|held| held.check < error.check) {
+                furthest = Some(error);
+            }
+        }
+        furthest.map_or(Ok(()), |error| Err(reading(rule_of(&error), here!())))
     }
 
     /// Whether `device_key` is the own device key.

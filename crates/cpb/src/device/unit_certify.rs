@@ -16,7 +16,7 @@
 ))]
 
 use super::Core;
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
 use super::host::{self, FIRST_HOST_NUMBER};
 use super::log::KeyReference;
@@ -30,8 +30,9 @@ use super::unit_session_support::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    CipherSuite, GroupStateCertificate, LineSet, MAX_MEMBERS, MIN_PACKET_NUMBER, MessageKind, OWN_MINOR_VERSION,
-    PacketContent, Reader, StateRequestPacketContent, bitmap_length, encode_line_set, label, split_signature,
+    CipherSuite, DataPacketContent, GroupStateCertificate, LineSet, MAX_MEMBERS, MIN_PACKET_NUMBER, MessageKind,
+    OWN_MINOR_VERSION, PacketContent, Reader, SetupPacketContent, StateRequestPacketContent, bitmap_length,
+    encode_line_set, label, split_signature,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::verify_signed;
@@ -243,6 +244,93 @@ fn the_host_suspends_a_member_and_lifts_the_suspension_in_new_certificates() {
     assert_eq!(settle(&mut nodes), []);
     assert!(members_ready(&nodes, THIRD_HOST_NUMBER));
     assert!(!nodes[FIRST].core.state().suspended);
+}
+
+#[test]
+fn a_member_suspended_in_an_earlier_session_sends_nothing_until_a_later_certificate_and_the_host_takes_nothing() {
+    let limits = Limits {
+        max_open_transfers: OPEN_TRANSFERS,
+        max_queued_packets: OPEN_TRANSFERS,
+        receive_window: RECEIVE_WINDOW,
+        ..*host_config().limits()
+    };
+    let config = Config::new(&built_suites(), limits, KeyLocation::InLibrary, TRANSFER_LENGTH).unwrap();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = host_with_record_waiting_of(&mut memories, config);
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(settle(&mut nodes), []);
+    let (first, host) = (nodes[FIRST].device(), nodes[HOST].device());
+    nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(settle(&mut nodes), []);
+    assert!(nodes[FIRST].core.state().suspended);
+
+    // The member begins a new session and takes that of the host, and no group state certificate in it yet.
+    nodes[FIRST].core.start_session(LATER).unwrap();
+    confirm_records(&mut nodes[FIRST].core);
+    for announced in collect(&mut nodes) {
+        if announced.from == FIRST && reaches(&nodes, &announced, HOST) {
+            give_to(&mut nodes, HOST, FIRST, &announced.bytes).unwrap();
+        }
+    }
+    let answers = collect(&mut nodes);
+    let announcement = answers.first().unwrap();
+    assert!(announcement.from == HOST && reaches(&nodes, announcement, FIRST));
+    assert_eq!(MessageKind::of_message(&announcement.bytes), Some(MessageKind::AddressedSessionAnnouncement));
+    give_to(&mut nodes, FIRST, HOST, &announcement.bytes).unwrap();
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.ready, state.suspended), (false, true));
+
+    // The host takes no setup or data packet of the member it suspended, whatever the member holds: the
+    // suspensions in force are its own.
+    assert!(host_holds_suspended(&nodes, &first));
+    let setup = PacketContent::Setup(SetupPacketContent {
+        group_state_number: TEST_GROUP_STATE_NUMBER,
+        transfer_number: MIN_PACKET_NUMBER,
+        max_transfer_length: TRANSFER_LENGTH,
+        application_protocol: PROTOCOL,
+    });
+    let data = PacketContent::Data(DataPacketContent {
+        group_state_number: TEST_GROUP_STATE_NUMBER,
+        transfer_number: MIN_PACKET_NUMBER,
+        packet_number: MIN_PACKET_NUMBER,
+        end_of_transfer: true,
+        payload: PAYLOAD,
+    });
+    for content in [setup, data] {
+        let packet = sealed_by(&mut nodes[FIRST].core, &host, &content);
+        assert_eq!(give_to(&mut nodes, HOST, FIRST, &packet), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[HOST].core), Rule::Suspension);
+    }
+    // Nor does the member send one: the certificate it holds, taken in the session before, names its line.
+    let member = &mut nodes[FIRST].core;
+    assert_eq!(member.open_transfer(LATER, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL), Err(Status::Suspended));
+    let sent = member.send_data(LATER, host.as_bytes(), MIN_PACKET_NUMBER, MIN_PACKET_NUMBER, true, PAYLOAD);
+    assert_eq!(sent, Err(Status::Suspended));
+
+    // The same certificate, which the host gave again with its announcement, changes nothing once the member
+    // takes it in the new session; a later one ends it.
+    for answer in answers.iter().skip(1).filter(|answer| answer.from == HOST) {
+        nodes[FIRST].take_events();
+        confirm_records(&mut nodes[FIRST].core);
+        give_to(&mut nodes, FIRST, HOST, &answer.bytes).unwrap();
+    }
+    nodes[HOST].event_kinds();
+    assert_eq!(settle(&mut nodes), []);
+    assert!(!nodes[HOST].event_kinds().contains(&EVENT_KIND_TRANSFER_OPENED), "the host opens no transfer of it");
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.ready, state.suspended), (true, true));
+    let member = &mut nodes[FIRST].core;
+    assert_eq!(member.open_transfer(LATER, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL), Err(Status::Suspended));
+    nodes[HOST].core.cancel_suspension(LATER, first.as_bytes()).unwrap();
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(settle(&mut nodes), []);
+    let member = &mut nodes[FIRST].core;
+    let number = member.open_transfer(LATER, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+    member.send_data(LATER, host.as_bytes(), number, MIN_PACKET_NUMBER, true, PAYLOAD).unwrap();
+    nodes[HOST].event_kinds();
+    assert_eq!(settle(&mut nodes), []);
+    assert_eq!(nodes[HOST].event_kinds(), [EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_PACKET_ACCEPTED]);
 }
 
 /// Whether the host holds the session of `device` as suspended.
@@ -886,14 +974,15 @@ fn a_certificate_is_issued_once_the_table_of_events_has_room_for_what_it_changes
     assert!(nodes[HOST].events.contains(&Event::SuspensionChanged { device: first, suspended: true }));
 }
 
-/// Fewer events than a certificate that suspends both group members reports.
-const ONE_QUEUED_OUTPUT: u32 = 1;
+/// Devices of a group whose host reports more events than the smallest table holds when it suspends
+/// every group member at once.
+const DEVICES_OF_A_LARGER_GROUP: usize = 5;
 
 #[test]
 fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_its_events_are_taken() {
-    let limits = Limits { max_queued_outputs: ONE_QUEUED_OUTPUT, ..*host_config().limits() };
+    let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..*host_config().limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
-    let mut memories = memories(&config, DEVICES);
+    let mut memories = memories(&config, DEVICES_OF_A_LARGER_GROUP);
     let mut nodes = nodes_in(&mut memories, config);
     let group = group_of(&nodes, HOST_LINE);
     host_starts(&mut nodes[HOST].core, &group);
@@ -901,18 +990,26 @@ fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_i
     nodes[HOST].take_events();
     assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
     nodes[HOST].events.clear();
-    // One certificate suspends both group members: the second is asked for before the record of the
-    // first is lent.
-    let members = [FIRST_LINE, SECOND_LINE].map(|line| member_of(&group, line));
-    for member in members {
+    // One certificate suspends every group member: the table of events is full while they are asked for,
+    // so that none is issued before the last is asked for, and each takes the next host number.
+    let lines: Vec<u16> = (0..group.line_count()).filter(|line| *line != HOST_LINE).collect();
+    let members: Vec<KeyReference> = lines.iter().map(|line| member_of(&group, *line)).collect();
+    assert!(members.len() > usize::try_from(MIN_QUEUED_OUTPUTS).unwrap());
+    fill_events(&mut nodes[HOST].core);
+    let waiting = nodes[HOST].core.event_table.len();
+    for member in &members {
         nodes[HOST].core.suspend_member(LATER, member.as_bytes()).unwrap();
     }
     records_with(&mut nodes[HOST].core, Status::Ok);
-    // Its suspensions come in force one by one as the application takes the events, and then it is issued.
+    assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
+    // Its suspensions come in force as the application takes the events, and then it is issued.
     nodes[HOST].take_events();
-    assert_eq!(nodes[HOST].events, members.map(|device| Event::SuspensionChanged { device, suspended: true }));
-    assert_eq!(nodes[HOST].core.state().host_number, THIRD_HOST_NUMBER);
-    for line in [FIRST_LINE, SECOND_LINE] {
+    let suspended: Vec<Event> =
+        members.iter().map(|device| Event::SuspensionChanged { device: *device, suspended: true }).collect();
+    assert_eq!(nodes[HOST].events.split_off(waiting), suspended);
+    let last_asked = FIRST_HOST_NUMBER.checked_add(u32::try_from(members.len()).unwrap()).unwrap();
+    assert_eq!(nodes[HOST].core.state().host_number, last_asked);
+    for line in lines {
         assert_eq!(nodes[HOST].core.hosted_marks_of(line), (true, false));
     }
 }

@@ -389,10 +389,16 @@ impl Device {
     }
 
     /// Lets the group owner approve the draft with the owner key; the signatures follow in [`Self::work`].
-    /// A refusal has `phrase`.
+    /// A refusal has `phrase`. The first random value of a start waits until the random seed is stored
+    /// (`api.md` 2.5): the refused call asks for the record and leaves the draft, and the next one passes.
     pub(crate) fn approve_draft(&mut self, phrase: &str) -> Result<(), Failure> {
         let owner_key = self.group_owner()?.owner_key()?;
-        self.call(phrase, |core, now| core.approve_draft(now, &owner_key)).map_err(|failure| match failure.cause {
+        let mut approved = self.call(phrase, |core, now| core.approve_draft(now, &owner_key));
+        if matches!(&approved, Err(Failure { cause: Cause::LogicalDevice { status: Status::SeedNotStored, .. }, .. })) {
+            self.work()?;
+            approved = self.call(phrase, |core, now| core.approve_draft(now, &owner_key));
+        }
+        approved.map_err(|failure| match failure.cause {
             // The one argument is the key (`api.md` 8.3).
             Cause::LogicalDevice { status: Status::InvalidArgument, .. } => {
                 Failure { phrase: OTHER_GROUP_PHRASE.to_owned(), ..failure }

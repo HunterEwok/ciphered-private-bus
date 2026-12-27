@@ -239,13 +239,27 @@ jobs:
           "$RUNNER_TEMP/protocols_link_check_sanitized" crates/cpb-ffi/testdata/group-of-four.bin
 
   miri:
-    name: Miri on the C boundary (${{ matrix.package }})
+    name: Miri on the C boundary (${{ matrix.package }}, ${{ matrix.tests }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        package: [cpb-ffi, cpb-application-protocols-ffi]
+        # The tests that give the calls of a core buffers in its memory make a core for each call, which
+        # takes Miri long, so they run beside the others.
+        include:
+          - package: cpb-ffi
+            tests: buffers a call reads
+            filter: core_input_tests
+          - package: cpb-ffi
+            tests: buffers a call writes
+            filter: core_overlap_tests
+          - package: cpb-ffi
+            tests: the others
+            filter: --skip core_input_tests --skip core_overlap_tests
+          - package: cpb-application-protocols-ffi
+            tests: all
+            filter: ""
     env:
       # Miri needs a nightly toolchain; a dated one keeps the result reproducible.
       MIRI_TOOLCHAIN: nightly-2026-12-18
@@ -258,7 +272,11 @@ jobs:
       - name: Run the tests of the C interface under Miri
         env:
           PACKAGE: ${{ matrix.package }}
-        run: cargo "+$MIRI_TOOLCHAIN" miri test -p "$PACKAGE" --locked
+          FILTER: ${{ matrix.filter }}
+        run: |
+          # The filter is several words.
+          # shellcheck disable=SC2086
+          cargo "+$MIRI_TOOLCHAIN" miri test -p "$PACKAGE" --locked -- $FILTER
 
   published-vectors:
     name: published vectors of the algorithms
@@ -283,7 +301,7 @@ jobs:
   mldsa-native:
     name: ML-DSA for little memory
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       # The implementation of ML-DSA in C (crates/cpb/README.md).
       RUSTFLAGS: --cfg cpb_mldsa_backend="mldsa_native"

@@ -19,16 +19,19 @@ use serde_json::Value;
 use super::Core;
 use super::bootstrap_codes::CodeCloseReason;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
+use super::group::TAIL_ALLOWANCE;
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::seal_into;
 use super::unit_bootstrap_support::*;
 use super::unit_copied::evidence_of;
-use super::unit_packets_support::{device_private, sealed_by};
+use super::unit_group_support::TestGroup;
+use super::unit_packets_support::{LATER_MINOR_VERSION, device_private, sealed_by};
 use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, signed_with};
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{
-    Element, LinePacketContent, MessageKind, NamedLine, PACKET_HEADER_LENGTH, PacketContent, PacketKind, Reader,
+    AnyMessage, BootstrapPacketContent, Element, LinePacketContent, MESSAGE_HEADER_LENGTH, MessageKind, NamedLine,
+    PACKET_HEADER_LENGTH, PacketContent, PacketKind, ProvenLine, Reader,
 };
 use crate::crypto::suite_crypto;
 use crate::limits::FailedOpenCounter;
@@ -52,6 +55,13 @@ const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-c4c
 /// Hexadecimal digits of a byte, and the base.
 const DIGITS: usize = 2;
 const RADIX: u32 = 16;
+/// The bytes of `length` in the header of a message, and those of `cipher_suite` in a group
+/// closure, its first field (format 3.1, 6.6).
+const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
+const SUITE_OF_A_GROUP_CLOSURE: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + 2;
+/// A value of `cipher_suite` that no suite has, and a byte added after the last field of a message.
+const UNREGISTERED_SUITE: u16 = 0x0007;
+const BYTE_PAST_THE_LAST_FIELD: u8 = 0xA5;
 /// The kinds of packets of a pair exchange and of an exchange of bootstrapping.
 const PACKET_KINDS: usize = 10;
 
@@ -117,6 +127,31 @@ fn a_new_device_takes_nothing_but_the_messages_of_its_bootstrapping() {
 }
 
 #[test]
+fn a_new_device_that_bootstraps_with_no_code_names_the_rule_of_reading_a_message_breaks() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+    let messages = well_formed("message");
+    let of = |name: &str| messages.iter().find(|(given, _)| given == name).unwrap().1.clone();
+    // A message of a kind that names no cipher suite, with a byte past its last field that its
+    // length counts: no cipher suite of the device reads it.
+    let whole = of("BootstrappingCodeFromDevice");
+    let mut longer = whole.clone();
+    longer.push(BYTE_PAST_THE_LAST_FIELD);
+    let length = u32::try_from(longer.len() - MESSAGE_HEADER_LENGTH).unwrap();
+    longer[LENGTH_FIELD].copy_from_slice(&length.to_be_bytes());
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &longer), Err(Rule::Malformed));
+    // A message that names a cipher suite the device does not have.
+    let mut of_another_suite = of("GroupClosure");
+    of_another_suite[SUITE_OF_A_GROUP_CLOSURE].copy_from_slice(&UNREGISTERED_SUITE.to_be_bytes());
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of_another_suite), Err(Rule::CipherSuite));
+    // The same messages as the vectors have them break no rule of reading: the device takes
+    // neither.
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &whole), Err(Rule::None));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of("GroupClosure")), Err(Rule::None));
+}
+
+#[test]
 fn a_bootstrapped_device_discards_every_message_but_those_of_its_group_and_its_host() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
@@ -170,6 +205,66 @@ fn sealed_in_exchange(core: &mut Core<'_>, content: &PacketContent<'_>) -> Vec<u
     let length = seal_into(suite_crypto(suite).unwrap(), suite, keys, content, &mut out).unwrap().unwrap();
     out.truncate(length);
     out
+}
+
+/// More log records than a device queues for one message.
+const MOST_LOG_RECORDS: usize = 64;
+/// The fields of a later minor version at the end of a message: one byte more than the core holds
+/// (`group::TAIL_ALLOWANCE`).
+const ONE_BYTE_TAIL: &[u8] = &[0];
+
+/// The group state of `group` signed again with a field of a later minor version: in the group state itself
+/// or, if `in_confirmation`, in its owner key confirmation.
+fn group_state_with_a_tail(group: &TestGroup, in_confirmation: bool) -> TestGroup {
+    let mut longer = group.clone();
+    if in_confirmation {
+        longer.confirmation_tail = ONE_BYTE_TAIL.to_vec();
+        longer.sign();
+    } else {
+        longer.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
+    }
+    longer
+}
+
+#[test]
+fn a_group_state_shown_that_is_longer_than_the_device_holds_is_discarded_and_nothing_of_it_written() {
+    assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
+    for in_confirmation in [false, true] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+        let longer = group_state_with_a_tail(&group, in_confirmation);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        let shown = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+        let Ok(AnyMessage::GroupState(group_state)) = AnyMessage::decode(&longer.state, first_suite()) else {
+            panic!("the group state with a tail is well formed")
+        };
+        let line = longer.proven_line(HOST_LINE);
+        let line = ProvenLine::read(&mut Reader::new(&line), first_suite()).unwrap();
+        let content = PacketContent::Bootstrap(BootstrapPacketContent {
+            group_state,
+            host_line: line.line,
+            host_line_proof: line.proof,
+        });
+        let packet = sealed_in_exchange(&mut nodes[HOST].core, &content);
+        // The device holds no group state that long: it writes no record of it, and reports no error of
+        // its own.
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &packet), Err(Rule::Capacity));
+        assert_eq!(store_on(&mut nodes[NEW], &mut disks[NEW]), []);
+        let logged: Vec<_> =
+            core::iter::from_fn(|| nodes[NEW].core.poll_log().unwrap()).take(MOST_LOG_RECORDS).collect();
+        assert!(logged.len() < MOST_LOG_RECORDS, "log records without end");
+        assert!(logged.iter().all(|record| record.status != Status::Internal), "{logged:?}");
+        // It starts from what it wrote, outside any group.
+        let mut memory = Memory::new(&bootstrap_config(), 0);
+        let mut restarted = disks[NEW].restart(&mut memory, &nodes[NEW]);
+        assert_eq!(start_on(&mut restarted, &mut disks[NEW]), Ok(()));
+        assert_eq!(restarted.core.state().role, Role::Outside);
+        // Without a restart its bootstrapping goes on: it takes the group state that its host holds.
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &shown.bytes), Ok(()));
+        settle_on(&mut nodes, &mut disks);
+        assert_eq!(nodes[NEW].core.state().group_state_number, SHOWN);
+    }
 }
 
 #[test]

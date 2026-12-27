@@ -271,21 +271,25 @@ fn a_device_is_not_refused_between_the_approval_that_adds_it_and_its_group_state
 }
 
 #[test]
-fn a_device_is_not_refused_while_the_approval_that_adds_it_waits_for_random_bytes() {
+fn an_approval_refused_before_the_random_seed_is_stored_leaves_the_draft_and_the_request() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), PAIR);
     let mut again = Memory::new(&config(), 0);
     let (mut nodes, mut storages) = created_group(&mut memories, &keys);
     bootstrap(&mut nodes, &mut storages, NEW);
     let number = request_number(&nodes, NEW);
-    // The seed of the next startup is not stored yet, so the names have no salts.
+    // The seed of the next startup is not stored yet, so the names get no salts.
     let mut host = storages[HOST].start(&mut again, config());
     host.core.draft_begin().unwrap();
     host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
+    let owner = keys.owner_of(&host.core);
+    assert_eq!(host.core.approve_draft(START, &owner), Err(Status::SeedNotStored));
     assert!(host.core.poll_signature_request().unwrap().is_none());
-    assert_not_refused(&mut host, &number);
+    // Nothing is being approved: the group owner may still refuse the device, and the draft has its line.
+    assert_eq!(host.core.draft_find_member(nodes[NEW].device().as_bytes()), Ok(NEW_LINE));
     storages[HOST].store_all(&mut host);
+    host.core.approve_draft(START, &owner).unwrap();
+    assert_not_refused(&mut host, &number);
     assert_eq!(keys.answer(&mut host.core).len(), 1);
     storages[HOST].store_all(&mut host);
     assert_eq!(host.core.group.unwrap().line_count, NEW_LINE + 1);
@@ -891,6 +895,155 @@ fn a_group_created_on_a_device_ends_its_bootstrapping() {
         draft_first(&mut nodes[NEW].core);
         approve_drafted(&mut nodes[NEW], &mut storages[NEW], &keys);
         assert_eq!(nodes[NEW].core.state().role, Role::Host);
+    }
+}
+
+/// The records of a group state shown, in the order in which a new device writes them.
+const SHOWN_KINDS: [RecordKind; 4] =
+    [RecordKind::ShownGroupState, RecordKind::HostLine, RecordKind::GroupState, RecordKind::Group];
+/// The records that only a device with a group state shown, or a group member, has.
+const OF_A_GROUP_STATE: [RecordKind; 4] =
+    [RecordKind::ShownGroupState, RecordKind::HostLine, RecordKind::GroupState, RecordKind::OwnLine];
+
+/// Bootstraps the new device of [`created_group`] until the records of the group state it is shown wait on
+/// it, and writes `written` of them.
+fn write_some_of_the_group_shown(nodes: &mut [Node<'_>], storages: &mut [Storage], written: usize) {
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    for _ in 0..PAIR {
+        for (node, storage) in nodes.iter_mut().zip(storages.iter_mut()) {
+            storage.store_all(node);
+        }
+        let messages = sent(nodes);
+        deliver_all(nodes, &messages);
+    }
+    for _ in 0..PAIR {
+        storages[HOST].store_all(&mut nodes[HOST]);
+        let messages = super::unit_pipes_support::collect(nodes);
+        deliver_all(nodes, &messages);
+    }
+    let kinds: Vec<_> = (0..written).map(|_| storages[NEW].store_next(&mut nodes[NEW].core).unwrap().0).collect();
+    assert_eq!(kinds, SHOWN_KINDS[..written]);
+}
+
+/// What a new device has stored when it loses its power after `written` records of the group state it is
+/// shown, and a group copy of the host that bootstrapped it.
+fn interrupted_bootstrapping(keys: &OwnerKeys, written: usize) -> (Storage, Vec<u8>) {
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, keys);
+    write_some_of_the_group_shown(&mut nodes, &mut storages, written);
+    (storages[NEW].clone(), copy_of(&storages[HOST]))
+}
+
+/// Checks that nothing of a group state shown is left among the records of `held`.
+fn assert_nothing_shown_is_left(held: &Held, case: usize) {
+    let left: Vec<_> = held.3.iter().filter(|(kind, _)| OF_A_GROUP_STATE.contains(kind)).collect();
+    assert_eq!(left, Vec::<&(RecordKind, u32)>::new(), "after {case} records");
+}
+
+#[test]
+fn a_group_created_after_a_bootstrapping_that_lost_its_power_is_held_over_every_start() {
+    let keys = OwnerKeys::new();
+    let configuration = config();
+    let suite = u32::from(first_suite().value());
+    let create = |node: &mut Node<'_>| node.core.create_group(suite, keys.public(1), keys.public(2)).unwrap();
+    for written in 1..SHOWN_KINDS.len() {
+        let (storage, _) = interrupted_bootstrapping(&keys, written);
+        let reached = lose_power_at_every_record(&configuration, &keys, &storage, &create);
+        write_every_part_of_every_set(&configuration, &keys, &storage, &create, &reached);
+        let last = reached.last().unwrap();
+        assert_eq!((last.0, last.1), (Role::HostWithoutGroupState, FIRST_EPOCH), "after {written} records");
+        assert!(reached.iter().all(|held| [Role::Outside, last.0].contains(&held.0)), "{reached:?}");
+        assert_nothing_shown_is_left(last, written);
+    }
+}
+
+/// A group is created on the new device of [`created_group`] after `written` records of the group state it is
+/// shown, the next of which failed if `fails`; what the device holds then, and after it is started again.
+fn create_after_some_of_the_group_shown(keys: &OwnerKeys, written: usize, fails: bool) -> [Held; PAIR] {
+    let configuration = config();
+    let mut memories = memories(&configuration, PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, keys);
+    write_some_of_the_group_shown(&mut nodes, &mut storages, written);
+    if fails {
+        assert_eq!(Storage::fail_next(&mut nodes[NEW].core), Some(SHOWN_KINDS[written]));
+    }
+    let suite = u32::from(first_suite().value());
+    nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)).unwrap();
+    assert_eq!(keys.answer(&mut nodes[NEW].core).len(), 1);
+    storages[NEW].store_all(&mut nodes[NEW]);
+    let before = held(&nodes[NEW].core, &storages[NEW]);
+    let mut memory = Memory::new(&configuration, u8::MAX);
+    let mut node = storages[NEW].start(&mut memory, configuration);
+    storages[NEW].store_all(&mut node);
+    [before, held(&node.core, &storages[NEW])]
+}
+
+#[test]
+fn a_group_created_while_the_records_of_a_group_state_shown_are_written_is_held_over_a_start() {
+    let keys = OwnerKeys::new();
+    for written in 1..SHOWN_KINDS.len() {
+        for fails in [false, true] {
+            let [before, after] = create_after_some_of_the_group_shown(&keys, written, fails);
+            assert_eq!((before.0, before.1), (Role::HostWithoutGroupState, FIRST_EPOCH), "{written} {fails}");
+            assert_nothing_shown_is_left(&before, written);
+            assert_eq!(after, before, "{written} {fails}");
+        }
+    }
+}
+
+#[test]
+fn a_bootstrapping_after_one_that_lost_its_power_keeps_the_records_it_writes() {
+    let keys = OwnerKeys::new();
+    let configuration = config();
+    // At least one record of the group state shown is left to delete.
+    for written in PAIR..SHOWN_KINDS.len() {
+        let mut memories = memories(&configuration, PAIR);
+        let mut restarted = Memory::new(&configuration, u8::MAX);
+        let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+        write_some_of_the_group_shown(&mut nodes, &mut storages, written);
+        nodes[NEW] = storages[NEW].start(&mut restarted, configuration);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        // The deletion of what was left fails: it is tried again later, and the next group state shown waits.
+        storages[NEW].fail_deletion_of(&mut nodes[NEW], RecordKind::HostLine);
+        settle(&mut nodes, &mut storages);
+        assert!(!nodes[NEW].core.is_bootstrapped(), "after {written} records");
+        nodes[NEW].core.handle_timeout(RETRY_TIME).unwrap();
+        settle(&mut nodes, &mut storages);
+        assert!(nodes[NEW].core.is_bootstrapped(), "after {written} records");
+        let before = held(&nodes[NEW].core, &storages[NEW]);
+        assert!(SHOWN_KINDS.iter().all(|kind| storages[NEW].has(*kind)), "{before:?}");
+        let mut memory = Memory::new(&configuration, u8::MAX);
+        let node = storages[NEW].start(&mut memory, configuration);
+        assert!(node.core.is_bootstrapped(), "after {written} records");
+        assert_eq!(held(&node.core, &storages[NEW]), before, "after {written} records");
+    }
+}
+
+#[test]
+fn a_copy_taken_after_a_bootstrapping_that_lost_its_power_is_held_over_every_start() {
+    let keys = OwnerKeys::new();
+    let configuration = config();
+    for written in 1..SHOWN_KINDS.len() {
+        let (mut storage, copy) = interrupted_bootstrapping(&keys, written);
+        let take = |node: &mut Node<'_>| give_copy(&mut node.core, &copy, keys.public(1), COPY_PART).unwrap();
+        let reached = lose_power_at_every_record(&configuration, &keys, &storage, &take);
+        write_every_part_of_every_set(&configuration, &keys, &storage, &take, &reached);
+        let last = reached.last().unwrap();
+        assert!(last.3.contains(&(RecordKind::RecoveryKeyProof, ONLY_INDEX)), "after {written} records");
+        assert_nothing_shown_is_left(last, written);
+        // With the copy, the owner key update.
+        let mut memory = Memory::new(&configuration, 0);
+        let mut node = storage.start(&mut memory, configuration);
+        storage.store_all(&mut node);
+        take(&mut node);
+        storage.store_all(&mut node);
+        let update = |node: &mut Node<'_>| update(node, &keys, 0);
+        let reached = lose_power_at_every_record(&configuration, &keys, &storage, &update);
+        let last = reached.last().unwrap();
+        assert_eq!((last.0, last.1), (Role::HostWithoutGroupState, NEXT_EPOCH), "after {written} records");
+        assert_nothing_shown_is_left(last, written);
     }
 }
 

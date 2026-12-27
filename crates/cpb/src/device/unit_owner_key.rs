@@ -288,7 +288,7 @@ fn a_loss_of_power_between_the_two_signatures_leaves_no_owner_key_of_the_epoch()
     assert!(started.core.poll_signature_request().unwrap().is_none());
     assert_eq!(started.core.whole_group_state(GroupStateSource::Draft).map(|_| ()), Err(Status::WrongState));
     draft_first(&mut started.core);
-    started.core.approve_draft(START, keys.owner(NEXT)).unwrap();
+    approve_with_seed(&mut started, &mut storage, keys.owner(NEXT));
     storage.store_all(&mut started);
     assert_eq!(keys.answer(&mut started.core), FIRST_APPROVAL);
     storage.store_all(&mut started);

@@ -267,7 +267,7 @@ values = [
   { name = "CPB_STATUS_OK", class = "CPB_ERROR_CLASS_NONE", value = 0, description = "Done." },
   { name = "CPB_STATUS_EMPTY", class = "CPB_ERROR_CLASS_NONE", value = 1, description = "A poll function has nothing to give now. Not an error." },
   { name = "CPB_STATUS_DISCARDED", class = "CPB_ERROR_CLASS_EXPECTED", value = 2, description = "The core discarded the message it was given (format 3.5) and sends nothing in answer, except as api.md 4.1 says. Not an error of the caller: the log record names the check that failed." },
-  { name = "CPB_STATUS_INVALID_ARGUMENT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 3, description = "An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of the first minor version (api.md 2.3)." },
+  { name = "CPB_STATUS_INVALID_ARGUMENT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 3, description = "An argument is out of its range, a pointer that must not be NULL is NULL, a struct_size is smaller than the structure of the first minor version (api.md 2.3), or an output of the call overlaps another pointer of it or a buffer of the call lies in the memory of its object (api.md 2.2)." },
   { name = "CPB_STATUS_BUFFER_TOO_SMALL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 4, description = "An output buffer is too small; the length it needs is returned." },
   { name = "CPB_STATUS_MEMORY_TOO_SMALL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 5, description = "The memory given to init is smaller than the size the memory_size function returned for the same configuration." },
   { name = "CPB_STATUS_MISALIGNED_MEMORY", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 6, description = "The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT." },
@@ -769,14 +769,14 @@ fields = [
   { name = "max_open_transfers", type = "uint32_t", description = "Transfers open at once, sent and received together." },
   { name = "max_queued_packets", type = "uint32_t", description = "Outgoing data packets the core holds before the application polls them; past it cpb_core_send_data returns CPB_STATUS_BLOCKED." },
   { name = "receive_window", type = "uint32_t", description = "Packet numbers per received transfer the core remembers above its threshold; past them it raises the threshold (goal 4)." },
-  { name = "max_hosted_members", type = "uint32_t", description = "The most group members of a group the core can host; 0 if the device never hosts." },
-  { name = "kept_owner_key_updates", type = "uint32_t", description = "Host: owner key updates it keeps (format 13.3); CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES unless the build chooses otherwise." },
+  { name = "max_hosted_members", type = "uint32_t", description = "The most group members of a group the core can host, at most 65535; 0 if the device never hosts. A larger value gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and cpb_core_init." },
+  { name = "kept_owner_key_updates", type = "uint32_t", description = "Host: owner key updates it keeps (format 13.3), at least 2 on a core that can host (max_hosted_members above 0): a smaller value there gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and cpb_core_init. CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES unless the build chooses otherwise." },
   { name = "max_hosted_epochs", type = "uint32_t", description = "Host: Groups of earlier epochs it keeps, to serve members of those epochs (format 13.3)." },
   { name = "max_admission_requests", type = "uint32_t", description = "Host: admission requests it holds until the group owner decides on them (format 8.5)." },
   { name = "max_bootstrapping_codes", type = "uint32_t", description = "Bootstrapping codes open at once." },
   { name = "max_copied_keys", type = "uint32_t", description = "Copied key evidence or references the core holds." },
   { name = "max_message_part", type = "uint32_t", description = "The longest part of a message or record the core lends at once." },
-  { name = "max_queued_outputs", type = "uint32_t", description = "Messages, records and events waiting to be polled." },
+  { name = "max_queued_outputs", type = "uint32_t", description = "Messages, records and events waiting to be polled, at least 3: the core queues the three records of a group state it takes at once. A smaller value gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and cpb_core_init." },
   { name = "max_log_records", type = "uint32_t", description = "Log records waiting to be polled; the oldest are dropped first, and the next record says how many." },
   { name = "max_addresses_per_peer", type = "uint32_t", description = "Transport addresses the core remembers per device, most recent first; at least 1." },
 ]
@@ -975,7 +975,7 @@ fields = [
   { name = "device", type = "cpb_key_reference", description = "The key reference of the new device." },
   { name = "device_key", type = "cpb_bytes", description = "Its public key." },
   { name = "proposed_display_name", type = "cpb_bytes", description = "The name it proposed; it decides nothing." },
-  { name = "code_number", type = "cpb_bytes", description = "The code number of its bootstrapping code (format 8.2), which names the request for cpb_core_draft_add_member and cpb_core_drop_admission_request." },
+  { name = "code_number", type = "cpb_bytes", description = "The code number of its bootstrapping code (format 8.2), which names the request for cpb_core_draft_add_member and cpb_core_drop_admission_request; the application gives them a copy of it (api.md 2.6)." },
 ]
 
 [[struct]]
@@ -1137,6 +1137,7 @@ parameters = [
 [[function]]
 name = "cpb_core_memory_size"
 group = "core"
+thread_safe = true
 returns = "cpb_status"
 description = "Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core."
 parameters = [
@@ -1823,7 +1824,7 @@ parameters = [
 name = "cpb_core_update_owner_key"
 group = "core"
 returns = "cpb_status"
-description = "The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the update is not the first one after the group state the device holds in full and would be one more after it than the device keeps (kept_owner_key_updates, format 13.3): no device of the same limits could take the group copy made with it (format 11.5). The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken."
+description = "The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made with the update would leave a device of the same limits no room for the update that a change of the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the last of those the device keeps after the group state it holds in full (kept_owner_key_updates); on a device that took a group copy and has made no update on it yet, when it would be one more than the device keeps. The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },

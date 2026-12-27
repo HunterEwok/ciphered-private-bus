@@ -226,7 +226,7 @@ impl Core<'_> {
         // Evidence that the own key is copied stops the device again (format 7.3).
         let copied = self.check_copied_records(Some(suite));
         if copied.as_ref().is_err_and(|failure| failure.status != Status::Internal) {
-            self.phase = Phase::RecordRefused;
+            self.refuse_records();
         }
         if copied? {
             return self.stop(StopReason::OwnKeyCopied);

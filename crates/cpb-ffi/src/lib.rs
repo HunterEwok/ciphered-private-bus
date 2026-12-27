@@ -52,6 +52,7 @@ pub mod owner_key_api;
 pub mod peer_api;
 pub mod session_api;
 pub mod short_code_api;
+mod spans;
 pub mod transfer_api;
 
 /// `CPB_API_VERSION_MAJOR`.
@@ -251,6 +252,10 @@ mod tests;
 #[cfg(test)]
 mod bootstrap_tests;
 #[cfg(test)]
+mod core_input_tests;
+#[cfg(test)]
+mod core_overlap_tests;
+#[cfg(test)]
 mod core_tests;
 #[cfg(test)]
 mod device_tests;
@@ -264,6 +269,8 @@ mod layout_tests;
 mod made_group_tests;
 #[cfg(test)]
 mod manage_tests;
+#[cfg(test)]
+mod overlap_tests;
 #[cfg(test)]
 mod owner_key_tests;
 #[cfg(test)]

@@ -70,16 +70,9 @@ impl Core<'_> {
     /// `begins_session`.
     fn has_room_for_change(&self, begins_session: bool) -> bool {
         // The largest boot count has no session after it: the core stops (format 13.2).
-        let events =
-            if begins_session { self.events_before_session() } else { CHANGE_EVENTS.min(self.event_table.len()) };
+        let events = if begins_session { self.events_before_session() } else { CHANGE_EVENTS };
         self.events.room(self.event_table) >= events
             && (!begins_session || StoreQueue::has_room(self.store_table, SESSION_RECORDS))
-    }
-
-    /// Whether an event beside `CPB_EVENT_STOPPED` fits: a table of one event holds only that the core
-    /// stopped.
-    fn can_report_change(&self, begins_session: bool) -> bool {
-        !begins_session || self.reports_before_session()
     }
 
     /// Ends the change being made: what was approved is deleted if `approved`.
@@ -156,9 +149,7 @@ impl Core<'_> {
         self.end_transfers(None, EndReason::GroupStateChanged);
         self.restart_transfer_numbers();
         self.draft_first_certificate()?;
-        if self.can_report_change(first) {
-            self.report_acceptance(held)?;
-        }
+        self.report_acceptance(held)?;
         self.step(SECTION_GROUP_STATE, here!());
         if first {
             return self.begin_session_of_change();
@@ -308,17 +299,15 @@ impl Core<'_> {
         let held = *held;
         self.host_epoch(held.suite, epoch)?;
         self.missing_updates = MissingUpdates::None;
-        if self.can_report_change(true) {
-            let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
-            self.report(Event::EpochChanged {
-                epoch,
-                group_state_number: held.group_state_number,
-                role: Role::Host,
-                own_name,
-                group_name,
-                application_data_hash,
-            })?;
-        }
+        let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
+        self.report(Event::EpochChanged {
+            epoch,
+            group_state_number: held.group_state_number,
+            role: Role::Host,
+            own_name,
+            group_name,
+            application_data_hash,
+        })?;
         self.forget_peers();
         self.close_codes_of_ended_epoch();
         // Those before it that were not sent yet go first.

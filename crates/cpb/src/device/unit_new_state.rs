@@ -18,13 +18,16 @@
 ))]
 
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
+use super::group::TAIL_ALLOWANCE;
 use super::host::FIRST_HOST_NUMBER;
 use super::names::{RecordKind, Rule};
 use super::peers::{Peer, PeerLink, PeerPart, peer_part};
 use super::transmit::TransportAddress;
 use super::unit_group_support::Bytes;
 use super::unit_group_support::TestGroup;
-use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
+use super::unit_packets_support::{
+    CertificateFields, LATER_MINOR_VERSION, certificate, certificate_packet, device_private, sealed_by,
+};
 use super::unit_pipes_support::*;
 use super::unit_session_support::join;
 use super::unit_state::{
@@ -202,6 +205,27 @@ fn a_new_group_state_restarts_the_transfer_numbers_of_both_sides() {
     assert_eq!(opened, Ok(FIRST_TRANSFER));
     let setup = setup_packet(&mut nodes, HOST);
     give_to(&mut nodes, FIRST, HOST, &setup).unwrap();
+}
+
+/// The fields of a later minor version at the end of a group state: one byte more than the core holds
+/// (`group::TAIL_ALLOWANCE`).
+const ONE_BYTE_TAIL: &[u8] = &[0];
+
+#[test]
+fn a_group_state_offered_that_is_longer_than_the_device_holds_is_discarded_for_its_length() {
+    assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    let mut later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    later.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
+    let host_private = device_private(&nodes[HOST].core);
+    let update = update_with(&host_private, &later, FIRST, |parts| parts.number = EARLIER);
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    // The message is well formed; the device has no room for it.
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
+    assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, Rule::Capacity);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
 }
 
 /// Events the first member has room for when the later group state is written: fewer than the

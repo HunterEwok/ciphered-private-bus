@@ -329,7 +329,6 @@ impl Core<'_> {
         if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(());
         }
-        let reports = self.reports_before_session();
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
         held.hosts = false;
@@ -339,9 +338,7 @@ impl Core<'_> {
             self.drop_management();
         }
         self.missing_updates = MissingUpdates::None;
-        if reports {
-            self.report_epoch(held.epoch, held.group_state_number)?;
-        }
+        self.report_epoch(held.epoch, held.group_state_number)?;
         self.forget_peers();
         self.go_on_as_member(held);
         self.state_request_owed = false;

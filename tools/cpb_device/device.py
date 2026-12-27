@@ -18,6 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
+from cpb_crypto.signatures import key_pair_of, signature_of
 from cpb_format import rules, samples
 from cpb_format.errors import FormatError
 
@@ -220,7 +221,7 @@ class Device:
         self.name = name
         self.address = b""
         scheme = self.wire.suite.device_signature
-        self.private_key, self.public_key = scheme.key_pair(self.random.take("device key", scheme.seed_length))
+        self.private_key, self.public_key = key_pair_of(scheme, self.random.take("device key", scheme.seed_length))
         self.reference = self.wire.key_reference(self.public_key)
         self.boot_count = 0
         self.session: OwnSession | None = None
@@ -1151,10 +1152,12 @@ class Device:
 
     # The short bootstrapping code, as the new device (Section 8.6).
 
-    def announce_short_code(self, digits: bytes, proposed_name: bytes) -> None:
-        """Issues the short code `digits` with a new salt and announces its session under it."""
+    def announce_short_code(self, digits: bytes, proposed_name: bytes, salt: bytes | None = None) -> None:
+        """Issues the short code `digits` with a new salt, or with the `salt` a test gives, and announces its
+        session under it."""
         self.proposed_name = proposed_name
-        self.short_code_digits, self.short_code_salt = digits, short_code.new_salt(self.wire, self.random)
+        self.short_code_digits = digits
+        self.short_code_salt = salt or short_code.new_salt(self.wire, self.random)
         session = self.new_session()
         announcement = {
             "header": {},
@@ -2022,7 +2025,7 @@ class Device:
     def sign(self, content: bytes) -> bytes:
         """A signature with the device key over `content`, for a core that holds this key outside
         itself (api.md 5.4)."""
-        return self.wire.suite.device_signature.sign(self.private_key, content)
+        return signature_of(self.wire.suite.device_signature, self.private_key, content)
 
     def certify_with(self, changes: dict[str, Any]) -> dict[str, Any]:
         """Issues the next group state certificate of the group state it hosts with `changes`, signed

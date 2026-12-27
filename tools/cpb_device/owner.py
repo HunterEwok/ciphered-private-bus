@@ -12,7 +12,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from cpb_crypto.signatures import key_pair_of, signature_of
 from cpb_format import rules
+from cpb_format.codec import (
+    BYTE_ORDER,
+    HEADER_LENGTH,
+    KIND_OFFSET,
+    LENGTH_FIELD_WIDTH,
+    MINOR_VERSION,
+)
 
 from cpb_device import tree
 from cpb_device.device import group_of, merge
@@ -131,7 +139,7 @@ class Owner:
     def new_key(self) -> bytes:
         """A new key pair of the owner signature algorithm; gives its public key."""
         scheme = self.wire.suite.owner_signature
-        private_key, public_key = scheme.key_pair(self.random.take("owner key", scheme.seed_length))
+        private_key, public_key = key_pair_of(scheme, self.random.take("owner key", scheme.seed_length))
         self.private_keys[public_key] = private_key
         return public_key
 
@@ -140,7 +148,7 @@ class Owner:
         private_key = self.private_keys.get(public_key)
         if private_key is None:
             return None
-        return self.wire.suite.owner_signature.sign(private_key, content)
+        return signature_of(self.wire.suite.owner_signature, private_key, content)
 
     def owner_key(self, which: str) -> bytes:
         """The public key that `which` names: NAMED_KEY, CONFIRMING_KEY, CURRENT_KEY, PREVIOUS_KEY or
@@ -430,6 +438,36 @@ class Owner:
         named = state if in_context_alone else self.of_group(state, group)
         signed = self.wire.signed("GroupState", named, self.private_key, group, by_owner=True)
         return self.wire.read("GroupState", signed)["owner_signature"]
+
+    def signed_with_tail(
+        self, type_name: str, message: bytes, public_key: bytes, group: dict[str, Any], tail: bytes
+    ) -> bytes:
+        """`message` with `tail` before its signature, as the next minor version may add it (Section 3.3), signed
+        again over all of it with the key of `public_key`; without a tail it stays in this minor version."""
+        after_header = self.wire.to_be_signed(type_name, message)[HEADER_LENGTH:] + tail
+        length = len(after_header) + self.wire.signature_length(type_name)
+        minor_version = MINOR_VERSION + 1 if tail else MINOR_VERSION
+        header = bytes([message[0], minor_version, message[KIND_OFFSET]]) + length.to_bytes(
+            LENGTH_FIELD_WIDTH, BYTE_ORDER
+        )
+        unsigned = header + after_header
+        whole = unsigned + bytes(self.wire.signature_length(type_name))
+        signature = self.sign(public_key, self.wire.signature_content(type_name, whole, group))
+        if signature is None:
+            raise ValueError("the group owner did not make that key")
+        return unsigned + signature
+
+    def content_with_tails(self, content: bytes, state: dict[str, Any], tail: bytes, inner_tail: bytes) -> bytes:
+        """The packet content `content` with the GroupState `state` in it made by a later minor version: with
+        `tail`, and with `inner_tail` in its owner key confirmation (Sections 3.3, 6.1 and 6.10)."""
+        group, confirmation = group_of(state), state["owner_key_confirmation"]
+        written = self.wire.write("GroupState", state)
+        inner = self.wire.write("OwnerKeyConfirmation", confirmation)
+        later_inner = self.signed_with_tail("OwnerKeyConfirmation", inner, group["confirming_key"], group, inner_tail)
+        longer = written.replace(inner, later_inner, 1)
+        return content.replace(
+            written, self.signed_with_tail("GroupState", longer, confirmation["owner_key"], group, tail), 1
+        )
 
     def of_group(self, state: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
         """The GroupState `state` with the confirmation of the same owner key for the Group `group`."""

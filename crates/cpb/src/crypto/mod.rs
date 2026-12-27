@@ -100,6 +100,8 @@ mod unit_mldsa;
 #[cfg(test)]
 mod unit_public_keys;
 #[cfg(test)]
+mod unit_signature_draws;
+#[cfg(test)]
 mod unit_sources;
 #[cfg(test)]
 mod unit_sources_0x0002;
@@ -456,7 +458,8 @@ pub trait LibrarySigner: Sync {
     ///
     /// [`CryptoError::Length`] for a wrong length or more than [`MAX_SIGNED_PARTS`] parts,
     /// [`CryptoError::Encoding`] if the private key is not one, [`CryptoError::Sign`] if ML-DSA
-    /// finds no signature within the bound of its loop.
+    /// finds no signature within the bound of its loop, or if `k`, `r` or `s` of GOST R 34.10-2012
+    /// or SM2 is zero: the caller signs again with new bytes.
     fn sign_as_device(
         &self,
         private: &[u8],
@@ -493,6 +496,36 @@ pub fn library_signer(crypto: &dyn SuiteCrypto) -> Option<&'static dyn LibrarySi
 #[must_use]
 pub const fn library_signer(_crypto: &dyn SuiteCrypto) -> Option<&'static dyn LibrarySigner> {
     None
+}
+
+/// The most random values drawn for one signature. GOST R 34.10-2012 (RFC 7091, Section 6.1, steps 3
+/// to 5) and SM2 (GB/T 32918.2, Section 6.1, steps A3 to A6) have the signer draw a new `k` when `k`,
+/// `r` or `s` is zero, which one draw gives with a probability of about `1 / q`. The loop has a bound,
+/// as every loop of the core: a second draw fails after the first with a probability of about
+/// `1 / q^2`, so that a signer whose third draw fails has a generator that gives no random bytes.
+pub(crate) const MAX_SIGNATURE_DRAWS: u32 = 3;
+
+/// Makes one signature with `sign`, which takes the random bytes of the signature: draws them into
+/// `randomness` with `draw`, and draws again while the signature asks for a new random value
+/// ([`CryptoError::Sign`]), at most [`MAX_SIGNATURE_DRAWS`] times in all.
+///
+/// # Errors
+///
+/// What `draw` gives when it fails. Inside, what `sign` gave last.
+pub(crate) fn sign_with_new_draws<E>(
+    randomness: &mut [u8],
+    draw: &mut dyn FnMut(&mut [u8]) -> Result<(), E>,
+    sign: &mut dyn FnMut(&[u8]) -> Result<(), CryptoError>,
+) -> Result<Result<(), CryptoError>, E> {
+    let mut signed = Err(CryptoError::Sign);
+    for _ in 0..MAX_SIGNATURE_DRAWS {
+        draw(randomness)?;
+        signed = sign(randomness);
+        if signed != Err(CryptoError::Sign) {
+            break;
+        }
+    }
+    Ok(signed)
 }
 
 /// The provider of `suite`, or `None` if this build does not have the suite.

@@ -342,9 +342,28 @@ function; the rest, those with a captured host among them, check a group member 
 of its own, as many at once as `CPB_CONFORMANCE_JOBS` says or, without it, one for each processor.
 A test that crashes ends no other.
 
+`long-tests.toml` names the tests that take long, with their seconds. `tools/run_tests.py` starts the longest
+first, and one that goes through every cipher suite gets a process for each suite of the library; with
+`CPB_CONFORMANCE_ONLY_SUITE=0x0002` before a command the tests of every suite go through that one alone. At the end
+it prints a table of the longest tests: the seconds each took, those in which it waited for the library and for
+the captured devices, and the same for each cipher suite. The numbers of `long-tests.toml` come from that table.
+
 The long tests, whose names begin with `long_`, such as the one that brings a key of suite 0x0005
 to its limit of 2^21 failed packets, are left out of that run and are run with
 `CPB_CONFORMANCE_LONG=1` before the command.
+
+A core that gives outputs without end, such as one log record again and again, breaks a rule of the interface:
+the simulator stops polling it after 65536 outputs or 256 MiB of messages and records, and the result line tells
+how many of each kind it gave and its first log records.
+
+With `CPB_CHECK_ONE_STORE_REQUEST=1` before the command, the simulator checks in every test that a core asks
+to write or delete a record only once its earlier request for that record is confirmed; a core that asks before
+fails each check made after it in that run, and the result line names the record.
+
+What a test reads from the log is the same in debug and in release mode ([api.md](../docs/spec/api.md), Section
+9.3): the simulator keeps the records of level `CPB_LOG_DEBUG` apart. With `CPB_CHECK_DIAGNOSTICS_MODE=debug` or
+`=release` before the command, it puts every core in that mode as soon as it is made; without it a core keeps the
+mode that follows the build of the library.
 
 The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records,
 bootstrapping codes and group copies a run of the bus gave and give them to the implementation through
@@ -364,10 +383,11 @@ after an owner key update, another new host or an approval whose group copy was 
 right before it, right after it, or before it while the requests that wait with it are carried out; or the
 request fails and the power is lost later, after the next request or once the device asks for none. Of requests
 that a device makes at once any may have been carried out when its power fails. The act has to come about once it
-is done again, and a device that lost a write and went on is started again before its records are looked at. `long_every_store_request_goes_wrong_once` takes every request of every act, one run for
+is done again, and a device that lost a write and went on is started again before its records are looked at. The tests whose names begin with
+`long_store_faults_`, one for each act and what went before it, take every request of the act, one run for
 each way, and one for each choice among requests made at once. Both name each kind of finding once, with the number
 of its runs and the account of the first, which begins with `CPB_FUZZ_STORE_FAULT=` and the name of the run; with
-that variable `long_every_store_request_goes_wrong_once` plays that run alone. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
+that variable the test that the account names plays that run alone, and the tests of the other acts play none. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
 removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
 the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
 number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the
@@ -417,7 +437,7 @@ These variables before the command change the run:
 | `CPB_FUZZ_INPUT_SECONDS` | the longest a call on one input may take, in seconds | 5 |
 | `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
-| `CPB_FUZZ_STORE_FAULT` | the one run of `long_every_store_request_goes_wrong_once` to play again, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
+| `CPB_FUZZ_STORE_FAULT` | the one run of the tests `long_store_faults_` to play again, by the test that the finding names, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
 | `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as

@@ -171,10 +171,10 @@ fn a_device_in_a_group_begins_no_session_before_the_record_of_its_device_key_is_
     core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
     let (_, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
     let group = group_with(&public, MEMBER_INDEX);
+    core.set_external_device_key(u32::from(first_suite().value()), &public).unwrap();
     for (kind, bytes) in group.member_records(MEMBER_INDEX) {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
-    core.set_external_device_key(u32::from(first_suite().value()), &public).unwrap();
     assert_eq!(core.start_session(START), Err(Status::WrongState));
     // Once it is confirmed, the session begins, with the group taken the first time.
     store_next(&mut core);

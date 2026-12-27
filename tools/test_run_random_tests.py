@@ -247,12 +247,44 @@ class MainTest(unittest.TestCase):
 
 
 class FindingsTest(unittest.TestCase):
-    def kind(self, observed: str) -> tuple[str, str, str]:
-        return Case("fuzz_a", {"observed": observed}, "", "").kind()
+    def kind(self, observed: str, expected: str = "") -> tuple[str, ...]:
+        return Case("fuzz_a", {"expected": expected, "observed": observed}, "", "").kind()
 
     def test_findings_that_differ_in_numbers_are_one_kind(self) -> None:
         self.assertEqual(self.kind("suite 0x0001, step 5: lost"), self.kind("suite 0x000A, step 17: lost"))
         self.assertNotEqual(self.kind("step 5: lost"), self.kind("step 5: found"))
+
+    def test_the_changes_of_an_input_and_the_state_do_not_make_a_kind(self) -> None:
+        first = "CPB_FUZZ_SEED=7 CPB_FUZZ_INPUTS=2: suite 0x0001, "
+        other = "CPB_FUZZ_SEED=9 CPB_FUZZ_INPUTS=5: suite 0x0002, "
+        in_one_state = self.kind(f"{first}Host, input 1 (message 3 changed by [FlipBit]): OK")
+        self.assertEqual(
+            self.kind(f"{other}New device, input 4 (message 8 changed by [Splice, Insert]): OK"), in_one_state
+        )
+        self.assertNotEqual(self.kind(f"{first}Host, input 1 (message 3 changed by [FlipBit]): lost"), in_one_state)
+        self.assertNotEqual(self.kind(f"{first}Host, input 1 (the answer changed by [FlipBit]): OK"), in_one_state)
+        self.assertEqual(
+            self.kind(f"{first}Host, input 1 (record of kind 2, 9 bytes, changed by [Remove]): OK"),
+            self.kind(f"{other}Group member, input 4 (record of kind 5, 0 bytes, changed by []): OK"),
+        )
+
+    def test_the_moves_of_a_life_do_not_make_a_kind(self) -> None:
+        life = "CPB_FUZZ_SCHEDULE_SEED=7: life in suite 0x0001 with a {} host and the moves [{}], step 4 (Send): lost"
+        self.assertEqual(self.kind(life.format("core", "Send, Close")), self.kind(life.format("captured", "Copy")))
+
+    def test_what_was_expected_tells_kinds_apart(self) -> None:
+        self.assertNotEqual(self.kind("lost", "it arrives"), self.kind("lost", "it is kept"))
+        self.assertEqual(self.kind("lost", "within 5 seconds"), self.kind("lost", "within 9 seconds"))
+
+    def test_a_check_that_another_line_tells_too_is_counted_once(self) -> None:
+        alone = {"observed": 'device 1 has "a"\nand no more; rules of the interface broken: one'}
+        found = '["step 2: observed: device 1 has \\"a\\"\\nand no more"]'
+        schedule = {"observed": f"CPB_FUZZ_SCHEDULE_SEED=5: 9 steps; findings: {found}"}
+        self.assertEqual(random_findings.without_repeats([alone, schedule]), [schedule])
+        self.assertEqual(random_findings.without_repeats([alone]), [alone])
+        other = {"observed": "device 2 is lost"}
+        self.assertEqual(random_findings.without_repeats([other, schedule]), [other, schedule])
+        self.assertEqual(random_findings.without_repeats([schedule, schedule]), [schedule, schedule])
 
     def test_the_place_of_a_panic_is_its_kind(self) -> None:
         self.assertEqual(

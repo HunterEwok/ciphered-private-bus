@@ -362,7 +362,7 @@ enum CodeEntry {
 }
 
 /// The codes one entry of the table holds at most: one open or closed, and one that closed before it.
-const CODES_OF_A_SLOT: usize = 2;
+pub(crate) const CODES_OF_A_SLOT: usize = 2;
 
 /// One entry of the table of codes.
 #[derive(Debug, Default)]

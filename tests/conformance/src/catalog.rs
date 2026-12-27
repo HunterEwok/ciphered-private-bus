@@ -72,7 +72,23 @@ pub fn bootstrap_with_short_code(
 ) -> Result<(), Failure> {
     let (issued, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
     step_ok(world, test, "api.md 7.3, format 8.6", issued)?;
-    let (entered, _) = world.enter_short_code(group.host.device, CODE_VALID_SECONDS, &digits)?;
+    bootstrap_with_registered_code(world, test, group, (device, &digits), proposed_name)
+}
+
+/// Bootstraps a new device that holds the registration of the short code `digits`, made on it or by its maker
+/// (format 8.6, api.md 7.3): a person types the code on the host, then opens the window on the device.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn bootstrap_with_registered_code(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    (device, digits): (usize, &str),
+    proposed_name: &[u8],
+) -> Result<(), Failure> {
+    let (entered, _) = world.enter_short_code(group.host.device, CODE_VALID_SECONDS, digits)?;
     step_ok(world, test, "api.md 7.3, format 8.6", entered)?;
     let mark = world.mark();
     let opened = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, proposed_name)?;

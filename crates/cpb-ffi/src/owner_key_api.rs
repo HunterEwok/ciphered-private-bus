@@ -11,6 +11,7 @@ use cpb::owner_key::{
 use cpb::status::Status;
 
 use crate::core_api::given_bytes;
+use crate::spans::{Span, outputs_overlap};
 
 /// Refuses the call in a build without the part.
 const fn check_built() -> Result<(), Status> {
@@ -33,6 +34,11 @@ impl Output {
     /// Whether the pointers are ones the call takes.
     pub(crate) fn is_valid(self) -> bool {
         !self.length.is_null() && self.length.is_aligned() && (!self.bytes.is_null() || self.capacity == 0)
+    }
+
+    /// The memory it names: the buffer and the length.
+    pub(crate) fn spans(self) -> [Span; 2] {
+        [Span::bytes(self.bytes.cast_const(), self.capacity), Span::value(self.length.cast_const())]
     }
 
     /// Writes `length`, that of the output or the one it needs.
@@ -142,8 +148,14 @@ unsafe fn make(
     if !private.is_valid() || !public.is_valid() {
         return Err(Status::InvalidArgument);
     }
+    let [private_key, private_length] = private.spans();
+    let [public_key, public_length] = public.spans();
+    let outputs = [private_key, private_length, public_key, public_length];
+    if outputs_overlap(&outputs, &[Span::bytes(given, given_length)]) {
+        return Err(Status::InvalidArgument);
+    }
     // SAFETY: the caller keeps the contract of `# Safety`.
-    let given = unsafe { given_bytes(given, given_length) }?;
+    let given = unsafe { given_bytes(Span::NONE, given, given_length) }?;
     let lengths = owner_key_pair_lengths(cipher_suite)?;
     // SAFETY: both are valid, and the caller keeps the contract of `# Safety`.
     unsafe {
@@ -183,20 +195,13 @@ pub unsafe extern "C" fn cpb_sign_with_owner_key(
     signature_length: *mut usize,
 ) -> u32 {
     let output = Output { bytes: signature, capacity: signature_capacity, length: signature_length };
-    // SAFETY: the caller keeps the contract of `# Safety`.
-    let given = unsafe {
-        (
-            given_bytes(private_key, private_key_length),
-            given_bytes(random_bytes, random_length),
-            given_bytes(content, content_length),
-        )
-    };
+    let given = [(private_key, private_key_length), (random_bytes, random_length), (content, content_length)];
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe { sign(cipher_suite, given, output) }.map_or_else(Status::value, |()| Status::Ok.value())
 }
 
-/// Bytes the caller gave, or why the call does not take them.
-type Given<'a> = Result<&'a [u8], Status>;
+/// Bytes the caller gives: where they are and how many.
+type Given = (*const u8, usize);
 
 /// The work of [`cpb_sign_with_owner_key`], with the private key, the random bytes and the content.
 ///
@@ -204,12 +209,22 @@ type Given<'a> = Result<&'a [u8], Status>;
 ///
 /// As [`cpb_sign_with_owner_key`].
 #[allow(unsafe_code, reason = "writes the memory the caller passes")]
-unsafe fn sign(cipher_suite: u32, given: (Given<'_>, Given<'_>, Given<'_>), output: Output) -> Result<(), Status> {
+unsafe fn sign(cipher_suite: u32, given: [Given; 3], output: Output) -> Result<(), Status> {
     check_built()?;
-    let (private_key, random, content) = (given.0?, given.1?, given.2?);
-    if !output.is_valid() {
+    let [private_key, random, content] = given;
+    // The signature is written nowhere that the call also reads, nor over its own length.
+    let read = given.map(|(bytes, length)| Span::bytes(bytes, length));
+    if !output.is_valid() || outputs_overlap(&output.spans(), &read) {
         return Err(Status::InvalidArgument);
     }
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    let (private_key, random, content) = unsafe {
+        (
+            given_bytes(Span::NONE, private_key.0, private_key.1)?,
+            given_bytes(Span::NONE, random.0, random.1)?,
+            given_bytes(Span::NONE, content.0, content.1)?,
+        )
+    };
     let length = owner_signature_length(cipher_suite)?;
     // SAFETY: the output is valid, and the caller keeps the contract of `# Safety`.
     unsafe { output.give_length(length) };

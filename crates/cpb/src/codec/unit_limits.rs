@@ -20,6 +20,20 @@ const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
 /// The bytes of the `cipher_suite` field of a group state: the first field of its owner key confirmation,
 /// which is the first field of the group state (format 6.1, 6.10).
 const FIRST_SUITE_FIELD: core::ops::Range<usize> = 2 * MESSAGE_HEADER_LENGTH..2 * MESSAGE_HEADER_LENGTH + 2;
+/// Where the header of the owner key confirmation of a group state has its `major_version`, its
+/// `kind` and its `length` (format 3.1, 6.1).
+const NESTED_MAJOR_VERSION_AT: usize = MESSAGE_HEADER_LENGTH;
+const NESTED_KIND_AT: usize = MESSAGE_HEADER_LENGTH + 2;
+const NESTED_LENGTH_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH + 3..2 * MESSAGE_HEADER_LENGTH;
+/// A `length` that leaves a message one byte after its header.
+const ONE_BYTE_OF_CONTENT: u32 = 1;
+/// The number of the pass that counts the bytes of the fields of a message.
+const FIRST_PASS: u8 = 0;
+/// Bitmaps of the lines a line may send to: none, the first line and the second (format 5: bit 0 is
+/// the highest bit of the first byte).
+const NO_LINE_BITS: &[u8] = &[];
+const FIRST_LINE_BITS: &[u8] = &[0x80];
+const SECOND_LINE_BITS: &[u8] = &[0x40];
 /// A value of `cipher_suite` that no suite has.
 const UNREGISTERED_SUITE: u16 = 0x0007;
 /// Message kinds that format 3.1 reserves, and two that it does not assign: the first past the
@@ -228,6 +242,45 @@ fn the_cipher_suite_of_a_nested_message_is_read_only_within_its_length() {
     let mut cut = header(MessageKind::GroupState, 0);
     cut.extend_from_slice(&CHACHA.value().to_be_bytes());
     assert_eq!(named_cipher_suite(&cut), None);
+}
+
+#[test]
+fn the_cipher_suite_of_a_group_state_is_read_only_behind_the_header_of_its_confirmation() {
+    let samples = Samples::new(CHACHA);
+    let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(samples.group_state(1)));
+    let with = |at: usize, value: u8| {
+        let mut changed = bytes.clone();
+        changed[at] = value;
+        changed
+    };
+    // The header of the owner key confirmation, which the bytes of the cipher suite follow, is
+    // of another major version, of a kind no message has, and of the kind of another message.
+    let other_major = with(NESTED_MAJOR_VERSION_AT, OWN_MAJOR_VERSION + 1);
+    let unknown_kind = with(NESTED_KIND_AT, UNASSIGNED_MESSAGE_KINDS[0]);
+    let other_kind = with(NESTED_KIND_AT, MessageKind::GroupClosure.value());
+    // The confirmation ends before its cipher suite does: the second byte is not its own.
+    let mut cut = bytes.clone();
+    cut[NESTED_LENGTH_FIELD].copy_from_slice(&ONE_BYTE_OF_CONTENT.to_be_bytes());
+    for changed in [&other_major, &unknown_kind, &other_kind, &cut] {
+        assert_eq!(named_cipher_suite(changed), None);
+    }
+    // In the suite of the message and in one whose signature is longer than the message, the rule
+    // is the one the header breaks, never the cipher suite those bytes would name.
+    for suite in [CHACHA, ML_DSA_87] {
+        assert_refused(&other_major, suite, Check::MajorVersion, "major_version");
+        assert_refused(&unknown_kind, suite, Check::UnknownKind, "kind");
+        assert_eq!(refused(&other_kind, suite).check, Check::Malformed);
+        assert_eq!(refused(&cut, suite).check, Check::Malformed);
+    }
+    // A confirmation whose length runs past the group state still names its suite, checked
+    // before that length.
+    let mut beyond = bytes.clone();
+    let length = u32::from_be_bytes(beyond[NESTED_LENGTH_FIELD].try_into().unwrap());
+    let whole = u32::try_from(bytes.len()).unwrap();
+    beyond[NESTED_LENGTH_FIELD].copy_from_slice(&(length + whole).to_be_bytes());
+    assert_eq!(named_cipher_suite(&beyond), Some(CHACHA));
+    assert_refused(&beyond, ML_DSA_87, Check::CipherSuite, "cipher_suite");
+    assert_eq!(refused(&beyond, CHACHA).check, Check::Length);
 }
 
 // Format 3.3, 3.5: the tail of a later minor version.
@@ -933,6 +986,52 @@ fn line_set(indexes: &[u16], line_count: u16) -> LineSet<'static> {
     let mut sink = VecSink::default();
     encode_line_set(&mut sink, indexes, line_count).unwrap();
     LineSet::read(&mut Reader::new(keep(sink.0))).unwrap()
+}
+
+#[test]
+fn a_message_whose_fields_change_between_the_count_and_the_writing_is_not_written() {
+    // The fields are written twice: once to count the length the header says, once into the sink.
+    // Fields that have another length the second time would leave a message with a wrong length.
+    let passes = core::cell::Cell::new(FIRST_PASS);
+    let fields = |sink: &mut dyn Sink| {
+        let pass = passes.get();
+        passes.set(pass + 1);
+        let longer = pass != FIRST_PASS;
+        sink.put(&WRITTEN_VALUE[..WRITTEN_VALUE.len() - usize::from(!longer)], Place::new("t", "t", "t"))
+    };
+    let mut sink = VecSink::default();
+    let written = write_message(&mut sink, MessageKind::HostLine, OWN_MINOR_VERSION, &[], None, Extent::Whole, &fields);
+    assert_eq!(written.unwrap_err().problem, EncodeProblem::FieldLength);
+    // The same for a list that is written behind its length in bytes.
+    passes.set(FIRST_PASS);
+    let mut sink = VecSink::default();
+    let written = group_state::write_counted(&mut sink, Place::new("t", "t", "t"), &fields);
+    assert_eq!(written.unwrap_err().problem, EncodeProblem::FieldLength);
+}
+
+#[test]
+fn a_full_group_state_with_a_line_that_may_send_to_itself_or_a_host_that_may_send_is_not_written() {
+    let samples = Samples::new(CHACHA);
+    let state = samples.group_state(u16::try_from(TWO_LINES).unwrap());
+    let name = Samples::salted_name(1);
+    let keys = DISTINCT_KEY_BYTES.map(|byte| keep(vec![byte; CHACHA.lengths().device_key]));
+    let hash = samples.hash();
+    let name_hash = |_: &SaltedName<'_>, sink: &mut dyn Sink| sink.put(hash, Place::new("t", "t", "t"));
+    let written = |permissions: [&'static [u8]; TWO_LINES]| {
+        let line = |index: u16| {
+            let index = usize::from(index);
+            Some(NewLine { member_key: keys.get(index)?, permissions: permissions.get(index)?, name })
+        };
+        let mut sink = VecSink::default();
+        write_new_full_group_state(&mut sink, &state, &name, &line, &name_hash).map(|()| sink.0)
+    };
+    // The host, at the first line, sends to no line, and the other line may send to it.
+    let bytes = written([NO_LINE_BITS, FIRST_LINE_BITS]).unwrap();
+    assert!(matches!(AnyMessage::decode(&bytes, CHACHA), Ok(AnyMessage::FullGroupState(_))));
+    // A line that names itself and a host with a permission have no encoding a reader takes (format 6.2).
+    for permissions in [[NO_LINE_BITS, SECOND_LINE_BITS], [SECOND_LINE_BITS, NO_LINE_BITS]] {
+        assert_eq!(written(permissions).unwrap_err().problem, EncodeProblem::ValueOutOfRange);
+    }
 }
 
 /// The bytes of `message` as its fields stand, without the checks of its writer.

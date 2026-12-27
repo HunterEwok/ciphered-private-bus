@@ -238,7 +238,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
 
     /// The affine coordinates of `point`, or [`CryptoError::Encoding`] for the point at infinity.
     fn affine(point: &Point<LIMBS>) -> Result<(Uint<LIMBS>, Uint<LIMBS>), CryptoError> {
-        let inverse = point.z.invert().into_option().ok_or(CryptoError::Encoding)?;
+        let inverse = Zeroizing::new(point.z.invert().into_option().ok_or(CryptoError::Encoding)?);
         Ok((point.x.mul(&inverse).retrieve(), point.y.mul(&inverse).retrieve()))
     }
 
@@ -280,10 +280,13 @@ impl<const LIMBS: usize> Curve<LIMBS> {
         if out.len() != Self::POINT_BYTES {
             return Err(CryptoError::Length);
         }
+        // A point may be a secret, as the one a key of a short code is made from: every copy of its
+        // coordinates here is erased when dropped.
         let (x, y) = Self::affine(point)?;
+        let (x, y) = (Zeroizing::new(x), Zeroizing::new(y));
         let (x_out, y_out) = out.split_at_mut(Self::BYTES);
-        x_out.copy_from_slice(x.to_le_bytes().as_slice());
-        y_out.copy_from_slice(y.to_le_bytes().as_slice());
+        x_out.copy_from_slice(Zeroizing::new(x.to_le_bytes()).as_slice());
+        y_out.copy_from_slice(Zeroizing::new(y.to_le_bytes()).as_slice());
         Ok(())
     }
 
@@ -313,7 +316,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
         let shared = Zeroizing::new(self.multiply(&peer, private));
         let (x, y) = Self::affine(&shared)?;
         let (x, _) = (Zeroizing::new(x), Zeroizing::new(y));
-        out.copy_from_slice(x.to_le_bytes().as_slice());
+        out.copy_from_slice(Zeroizing::new(x.to_le_bytes()).as_slice());
         Ok(())
     }
 

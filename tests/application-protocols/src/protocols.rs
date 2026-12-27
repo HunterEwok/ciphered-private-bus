@@ -18,6 +18,7 @@ use cpb_application_protocols_sys::{
     cpb_request_execution, cpb_request_mode, cpb_transfer_receipt,
 };
 use cpb_simulator::device::{Device, Layer, struct_size};
+use cpb_simulator::flow::MOST_OUTPUTS_BEFORE_QUIET;
 use cpb_simulator::interface::{Violation, copy_bytes, key_reference_bytes};
 use cpb_simulator::memory::Memory;
 use cpb_sys::{cpb_core, cpb_core_limits, cpb_diagnostics_mode, cpb_event, cpb_status, cpb_transfer_end_reason};
@@ -726,6 +727,16 @@ pub fn describe(record: &cpb_protocols_log_record) -> Result<String, Violation> 
     Ok(line)
 }
 
+/// Ends a run in which `function` never gives that nothing is left: `lines` tells what was polled so far.
+fn check_that_it_ends(function: &'static str, lines: &[String]) -> Result<(), Violation> {
+    const LINES_TOLD: usize = 3;
+    if lines.len() <= MOST_OUTPUTS_BEFORE_QUIET {
+        return Ok(());
+    }
+    let first = lines.get(..LINES_TOLD).unwrap_or_default().join("; ");
+    Err(Violation { function, detail: format!("{} outputs and more to come, the first: {first}", lines.len()) })
+}
+
 impl Layer for Protocols {
     fn take_event(&mut self, _core: *mut cpb_core, now: u64, event: &cpb_event) -> Result<(), Violation> {
         let mut taken = false;
@@ -750,10 +761,13 @@ impl Layer for Protocols {
             let mut inner = self.0.borrow_mut();
             inner.every_event.push(event.clone());
             inner.events.push_back(event);
+            drop(inner);
+            check_that_it_ends(POLL_EVENT, &lines)?;
         }
         while let Some(record) = self.poll_log()? {
             lines.push(format!("{record:?}"));
             self.0.borrow_mut().logs.push(record);
+            check_that_it_ends("cpb_protocols_poll_log", &lines)?;
         }
         Ok(lines)
     }

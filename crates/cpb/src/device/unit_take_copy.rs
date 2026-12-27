@@ -15,7 +15,7 @@
 ))]
 
 use super::Core;
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_KEPT_OWNER_KEY_UPDATES};
 use super::events::{EVENT_KIND_EPOCH_CHANGED, Event};
 use super::names::{GroupStateSource, KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
@@ -698,12 +698,8 @@ fn a_copy_beyond_the_limits_of_the_device_or_without_its_line_is_refused() {
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 1]);
     let copy = copy_of(&storages[HOST]);
-    let fewer = [
-        Limits { max_hosted_members: 0, ..managing_limits() },
-        Limits { max_hosted_members: 2, ..managing_limits() },
-        // The update after the group state of the copy is not kept, so nothing would lead on from it.
-        Limits { kept_owner_key_updates: 0, ..managing_limits() },
-    ];
+    let fewer =
+        [Limits { max_hosted_members: 0, ..managing_limits() }, Limits { max_hosted_members: 2, ..managing_limits() }];
     for limits in fewer {
         let config = config_with(limits, KeyLocation::InLibrary);
         let mut memory = Memory::new(&config, 0);
@@ -1210,18 +1206,112 @@ fn a_copy_moves_a_group_member_only_by_updates_from_its_epoch_on() {
 }
 
 #[test]
-fn a_device_that_keeps_one_update_takes_a_copy_with_one_after_its_group_state() {
+fn a_device_that_made_its_update_after_a_copy_leaves_the_room_that_a_host_leaves() {
     let keys = OwnerKeys::new();
+    let config = managing_config();
+    let kept = usize::try_from(KEPT_UPDATES).unwrap();
+    let of_a_host = kept.checked_sub(1).unwrap();
+    // Also after a loss of power: the records say that the device has made its own.
+    for restarts in [false, true] {
+        let mut memories = memories(&config, DEVICES);
+        let (_, storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+        let copy = copy_of(&storages[HOST]);
+        let mut memory = Memory::new(&config, 0);
+        let mut restarted = Memory::new(&config, 0);
+        let (mut new_host, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+        give_copy(&mut new_host.core, &copy, keys.next(0), copy.len()).unwrap();
+        storage.store_all(&mut new_host);
+        for after in 0..of_a_host {
+            update(&mut new_host, &keys, after);
+            storage.store_all(&mut new_host);
+        }
+        if restarts {
+            new_host = storage.start(&mut restarted, config);
+            storage.store_all(&mut new_host);
+        }
+        let one_more = new_host.core.update_owner_key(START, keys.next(of_a_host), keys.next(kept));
+        assert_eq!(one_more, Err(Status::Capacity), "restarts: {restarts}");
+        assert!(poll_record(&mut new_host.core).is_none());
+        assert_eq!(new_host.core.state().epoch, epoch_after(of_a_host));
+    }
+}
+
+/// The limits of a device that keeps the fewest owner key updates of a host.
+fn limits_keeping_fewest() -> Limits {
+    Limits { kept_owner_key_updates: MIN_KEPT_OWNER_KEY_UPDATES, ..managing_limits() }
+}
+
+#[test]
+fn a_device_that_keeps_the_fewest_updates_of_a_host_takes_a_copy_with_as_many_after_its_group_state() {
+    let keys = OwnerKeys::new();
+    let fewest = usize::try_from(MIN_KEPT_OWNER_KEY_UPDATES).unwrap();
     let mut memories = memories(&managing_config(), DEVICES);
-    let (_, storages, _) = devices_with_copy(&mut memories, managing_config(), &keys, [0, 1]);
+    let (_, storages, _) = devices_with_copy(&mut memories, managing_config(), &keys, [0, fewest]);
     let copy = copy_of(&storages[HOST]);
-    let limits = Limits { kept_owner_key_updates: 1, ..managing_limits() };
-    let config = config_with(limits, KeyLocation::InLibrary);
+    let config = config_with(limits_keeping_fewest(), KeyLocation::InLibrary);
     let mut memory = Memory::new(&config, 0);
     let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
-    give_copy(&mut node.core, &copy, keys.next(1), copy.len()).unwrap();
+    give_copy(&mut node.core, &copy, keys.next(fewest), copy.len()).unwrap();
     storage.store_all(&mut node);
-    assert_eq!((node.core.state().role, node.core.state().epoch), (Role::HostWithoutGroupState, NEXT_EPOCH));
+    assert_eq!((node.core.state().role, node.core.state().epoch), (Role::HostWithoutGroupState, epoch_after(fewest)));
+}
+
+/// Another new device of a test.
+const OTHER_NEW_DEVICE: usize = 4;
+
+#[test]
+fn a_host_leaves_room_in_its_copy_for_the_update_that_a_device_with_the_copy_makes() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let kept = usize::try_from(KEPT_UPDATES).unwrap();
+    let of_the_host = kept.checked_sub(1).unwrap();
+    let one_more = |core: &mut Core<'_>, after: usize| {
+        let refused = core.update_owner_key(START, keys.next(after), keys.next(after.checked_add(1).unwrap()));
+        assert!(poll_record(core).is_none());
+        refused
+    };
+    // The host makes one update fewer in a row than a device keeps, and nothing of one more.
+    let host = &mut nodes[HOST];
+    for after in 0..of_the_host {
+        update(host, &keys, after);
+        storages[HOST].store_all(host);
+    }
+    assert_eq!(one_more(&mut host.core, of_the_host), Err(Status::Capacity));
+    assert_eq!(host.core.state().epoch, TEST_EPOCH.checked_add(u16::try_from(of_the_host).unwrap()).unwrap());
+    // A device that takes its copy makes the next one, as many after the group state as a device keeps, and
+    // no further one before a group state is approved on it.
+    let copy = copy_of(&storages[HOST]);
+    let mut memory = Memory::new(&config, 0);
+    let (mut new_host, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new_host.core, &copy, keys.next(of_the_host), copy.len()).unwrap();
+    storage.store_all(&mut new_host);
+    update(&mut new_host, &keys, of_the_host);
+    storage.store_all(&mut new_host);
+    assert_eq!(one_more(&mut new_host.core, kept), Err(Status::Capacity));
+    // Its copy is taken by a device of the same limits, which makes no update after so many, and not by
+    // one that keeps fewer: nothing would lead it on from the group state.
+    let copy = copy_of(&storage);
+    let fewer = config_with(limits_keeping_fewest(), KeyLocation::InLibrary);
+    let mut fewer_memory = Memory::new(&fewer, 0);
+    let (mut keeping_fewer, _) = new_device(&mut fewer_memory, fewer, OTHER_NEW_DEVICE);
+    assert_eq!(give_copy(&mut keeping_fewer.core, &copy, keys.next(kept), copy.len()), Err(Status::Capacity));
+    assert!(poll_record(&mut keeping_fewer.core).is_none());
+    let mut other_memory = Memory::new(&config, 0);
+    let (mut other, mut other_storage) = new_device(&mut other_memory, config, OTHER_NEW_DEVICE);
+    give_copy(&mut other.core, &copy, keys.next(kept), copy.len()).unwrap();
+    other_storage.store_all(&mut other);
+    assert_eq!(other.core.state().role, Role::HostWithoutGroupState);
+    assert_eq!(one_more(&mut other.core, kept), Err(Status::Capacity));
+    // With the group state of the epoch reached approved the count begins again, on either device.
+    new_host.core.draft_begin().unwrap();
+    new_host.core.draft_add_member(None, NEW_NAME).unwrap();
+    approve_drafted(&mut new_host, &mut storage, &keys);
+    update(&mut new_host, &keys, kept);
+    let host = &mut nodes[HOST];
+    approve_state(host, &mut storages[HOST], &keys);
+    update(host, &keys, of_the_host);
 }
 
 #[test]
@@ -1269,8 +1359,8 @@ fn a_copy_taken_between_the_parts_of_a_long_message_keeps_its_group() {
 }
 
 /// The owner key updates made in a row on the device that becomes the host, each number of them that it
-/// keeps.
-const UPDATES_ON_NEW_HOST: [usize; 3] = [1, 2, 3];
+/// makes from one group state.
+const UPDATES_ON_NEW_HOST: [usize; 2] = [1, 2];
 
 /// The device that took the copy of a group whose host approved a group state after `copied` owner key
 /// updates, with `made` more updates made on it and the first group state after them approved: a group
@@ -1302,8 +1392,9 @@ fn devices_with_new_host<'m>(
     if !is_member {
         new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     }
-    // A device started again stores its boot count before it asks for the signature.
-    new_host.core.approve_draft(START, &keys.owner_of(&new_host.core)).unwrap();
+    // A device started again stores its random seed before the approval is taken.
+    let owner = keys.owner_of(&new_host.core);
+    approve_with_seed(&mut new_host, &mut storage, &owner);
     storage.store_all(&mut new_host);
     // The first group state of the epoch of the new host: its owner key is confirmed first.
     assert_eq!(keys.answer(&mut new_host.core), [CONFIRMATION_SIGNED, (MessageKind::GroupState, SIGNING_KEY_OWNER)]);
@@ -1341,42 +1432,13 @@ fn every_device_follows_a_host_that_made_several_owner_key_updates_after_its_cop
 }
 
 #[test]
-fn the_group_owner_makes_no_more_updates_in_a_row_than_a_copy_may_lead_through() {
-    let keys = OwnerKeys::new();
-    let config = managing_config();
-    let kept = usize::try_from(KEPT_UPDATES).unwrap();
-    let mut memory = Memory::new(&config, 0);
-    let mut memories = memories(&config, DEVICES);
-    let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
-    host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
-    let host = &mut nodes[HOST];
-    for after in 0..kept {
-        update(host, &keys, after);
-        storages[HOST].store_all(host);
-    }
-    // One more, and the copy would lead through more updates after its group state than a device of
-    // these limits keeps: no such device could take it.
-    let one_more = host.core.update_owner_key(START, keys.next(kept), keys.next(kept + 1));
-    assert_eq!(one_more, Err(Status::Capacity));
-    let copy = copy_of(&storages[HOST]);
-    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
-    give_copy(&mut new.core, &copy, keys.next(kept), copy.len()).unwrap();
-    storage.store_all(&mut new);
-    assert_eq!((new.core.state().role, new.core.state().epoch), (Role::HostWithoutGroupState, epoch_after(kept)));
-    // Nor does the device that took the copy make one more from the same group state.
-    let one_more = new.core.update_owner_key(START, keys.next(kept), keys.next(kept + 1));
-    assert_eq!(one_more, Err(Status::Capacity));
-    // Once a group state of the epoch reached is approved, the next update is made.
-    approve_state(host, &mut storages[HOST], &keys);
-    update(host, &keys, kept);
-}
-
-#[test]
 fn a_host_whose_updates_were_made_again_on_another_device_follows_it_past_them() {
     /// The updates the host made of which nothing was heard.
     const LOST: usize = 2;
+    /// The updates the devices keep: one more than those, for the update the new device makes past them.
+    const KEPT: u32 = KEPT_UPDATES + 1;
     let keys = OwnerKeys::new();
-    let config = managing_config();
+    let config = config_with(Limits { kept_owner_key_updates: KEPT, ..managing_limits() }, KeyLocation::InLibrary);
     let mut memory = Memory::new(&config, 0);
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
@@ -1518,13 +1580,27 @@ fn assert_former_host_starts(copied: usize, begun: Option<Begun>, lost: bool) {
     assert!(failed > OF_A_HOST.len(), "{failed} records");
 }
 
+// The owner key updates before the copy, and whether the update the new host makes was begun on the host
+// too: a test for each, so that they run side by side.
+
 #[test]
 fn a_former_host_starts_from_the_records_it_left_whichever_one_of_them_failed() {
-    // The owner key updates before the copy, and whether the update the new host makes was begun on the
-    // host too.
-    for (copied, begun) in [(0, None), (0, Some(Begun::OwnerKeyUpdate)), (1, None), (1, Some(Begun::OwnerKeyUpdate))] {
-        assert_former_host_starts(copied, begun, false);
-    }
+    assert_former_host_starts(0, None, false);
+}
+
+#[test]
+fn a_former_host_that_had_begun_the_update_starts_whichever_record_failed() {
+    assert_former_host_starts(0, Some(Begun::OwnerKeyUpdate), false);
+}
+
+#[test]
+fn a_former_host_starts_after_a_copy_with_an_update_whichever_record_failed() {
+    assert_former_host_starts(1, None, false);
+}
+
+#[test]
+fn a_former_host_that_had_begun_the_update_after_one_before_starts_whichever_record_failed() {
+    assert_former_host_starts(1, Some(Begun::OwnerKeyUpdate), false);
 }
 
 #[test]

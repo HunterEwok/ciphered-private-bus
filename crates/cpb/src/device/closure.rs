@@ -77,11 +77,8 @@ impl Core<'_> {
         if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(false);
         }
-        let reports = self.reports_before_session();
         self.take_closure_as_host();
-        if reports {
-            self.report(Event::GroupClosed)?;
-        }
+        self.report(Event::GroupClosed)?;
         for slot in 0..self.peer_table.len() {
             let from = self.peer_epoch(slot).and_then(|epoch| self.closing_from(epoch));
             if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {

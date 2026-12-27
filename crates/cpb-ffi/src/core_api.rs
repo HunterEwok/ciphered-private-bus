@@ -29,6 +29,7 @@ use cpb::device::group::ApplicationDataHash;
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 
 use crate::fields::{given_reference, lent, write_fields};
+use crate::spans::{Span, outputs_overlap};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
 use cpb::device::short_code_records::ShortCodeFailures;
 use cpb::device::transfers::TransferId;
@@ -486,18 +487,20 @@ macro_rules! here {
     };
 }
 
-/// The bytes of a pointer and a length the caller gives: null only with length 0.
+/// The bytes of a pointer and a length the caller gives: null only with length 0, and none of them
+/// in `memory`, that of the core the call is made on, where a call that changes the core may change
+/// them while they are read.
 ///
 /// # Safety
 ///
 /// `bytes` is null or points to `length` bytes that stay valid and unchanged during the call.
 #[allow(unsafe_code, reason = "makes a slice of the bytes the caller passes")]
-pub(crate) unsafe fn given_bytes<'a>(bytes: *const u8, length: usize) -> Result<&'a [u8], Status> {
+pub(crate) unsafe fn given_bytes<'a>(memory: Span, bytes: *const u8, length: usize) -> Result<&'a [u8], Status> {
     if bytes.is_null() {
         return if length == 0 { Ok(&[]) } else { Err(Status::InvalidArgument) };
     }
     // No object spans more bytes, so such a length is no argument.
-    if length > MAX_OBJECT_SIZE {
+    if length > MAX_OBJECT_SIZE || Span::bytes(bytes, length).overlaps(memory) {
         return Err(Status::InvalidArgument);
     }
     // SAFETY: the caller keeps the contract above; a `u8` has no alignment to check.
@@ -589,6 +592,29 @@ unsafe fn read_config(config: *const CoreConfig) -> Result<Config, Failure> {
     Config::new(suites.get(..count).unwrap_or(&[]), limits, location, given.default_receive_limit)
 }
 
+/// The memory a configuration names: the structure and the cipher suites it points to. Nothing for
+/// a pointer that [`read_config`] refuses, and only the structure if that is too small.
+///
+/// # Safety
+///
+/// As [`read_config`].
+#[allow(unsafe_code, reason = "reads the configuration the caller passes")]
+unsafe fn config_spans(config: *const CoreConfig) -> [Span; 2] {
+    if config.is_null() || !config.is_aligned() {
+        return [Span::NONE; 2];
+    }
+    // SAFETY: not null and aligned; its first field is a `uint32_t` in every version.
+    let struct_size = unsafe { config.cast::<u32>().read() };
+    if usize::try_from(struct_size).is_ok_and(|size| size < size_of::<CoreConfig>()) {
+        return [Span::value(config), Span::NONE];
+    }
+    // SAFETY: the caller states by `struct_size` that the structure has at least these bytes; each
+    // field is read by itself.
+    let (suites, count) =
+        unsafe { ((&raw const (*config).cipher_suites).read(), (&raw const (*config).cipher_suite_count).read()) };
+    [Span::value(config), Span::values(suites, usize::try_from(count).unwrap_or(usize::MAX))]
+}
+
 /// `cpb_core_memory_size`: the memory a core with this configuration needs.
 ///
 /// # Safety
@@ -599,6 +625,10 @@ unsafe fn read_config(config: *const CoreConfig) -> Result<Config, Failure> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cpb_core_memory_size(config: *const CoreConfig, size: *mut usize) -> u32 {
     if size.is_null() || !size.is_aligned() {
+        return Status::InvalidArgument.value();
+    }
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    if outputs_overlap(&[Span::value(size.cast_const())], &unsafe { config_spans(config) }) {
         return Status::InvalidArgument.value();
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
@@ -623,6 +653,9 @@ pub unsafe extern "C" fn cpb_core_memory_size(config: *const CoreConfig, size: *
 /// memory, which no one else uses for the life of the core.
 #[allow(unsafe_code, reason = "places a table of the core in the memory the caller gives")]
 unsafe fn place_table<T: Default>(memory: *mut c_void, offset: usize, count: usize) -> &'static mut [T] {
+    // The build fails for an entry that needs more than the alignment of the memory, at whose
+    // multiples the layout places the tables.
+    const { assert!(align_of::<T>() <= MEMORY_ALIGNMENT, "the alignment of the memory is enough for the entry") };
     // SAFETY: the caller states that `memory + offset` lies in the memory and is aligned for `T`.
     let first = unsafe { memory.byte_add(offset) }.cast::<MaybeUninit<T>>();
     // SAFETY: `count` entries from `first` lie in the memory, aligned, used by nothing else.
@@ -654,6 +687,13 @@ pub unsafe extern "C" fn cpb_core_init(
     }
     if memory.cast::<u8>().align_offset(MEMORY_ALIGNMENT) != 0 {
         return Status::MisalignedMemory.value();
+    }
+    // Neither the handle nor the configuration lies in the memory of the core, nor the handle in the
+    // configuration.
+    let outputs = [Span::value(core.cast_const()), Span::bytes(memory.cast_const(), memory_size)];
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    if outputs_overlap(&outputs, &unsafe { config_spans(config) }) {
+        return Status::InvalidArgument.value();
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     let config = match unsafe { read_config(config) } {
@@ -726,6 +766,36 @@ unsafe fn live_object(handle: *const CoreHandle) -> Result<*mut CoreObject, Stat
         WIPED_MARK => Err(Status::WrongState),
         _ => Err(Status::InvalidArgument),
     }
+}
+
+/// The memory of the core behind `handle`, as long as `cpb_core_init` was told; none without a live
+/// core, whose handle refuses the call by itself.
+///
+/// # Safety
+///
+/// As [`live_object`].
+#[allow(unsafe_code, reason = "reads the length of the memory of the object behind a handle")]
+pub(crate) unsafe fn memory_of(handle: *const CoreHandle) -> Span {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    match unsafe { live_object(handle) } {
+        // SAFETY: a live object, whose length is read without a reference to the rest of it.
+        Ok(object) => Span::bytes(object.cast_const(), unsafe { core::ptr::addr_of!((*object).memory_length).read() }),
+        Err(_) => Span::NONE,
+    }
+}
+
+/// Whether an output of a call on the core behind `handle` is given memory that the call uses
+/// otherwise: another of its `outputs`, something it only reads (`read`), or the memory of the
+/// core. Such a call is refused before it writes anything.
+///
+/// # Safety
+///
+/// As [`live_object`].
+#[allow(unsafe_code, reason = "asks for the memory of the core behind a handle")]
+pub(crate) unsafe fn outputs_given_twice(handle: *const CoreHandle, outputs: &[Span], read: &[Span]) -> bool {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    let memory = unsafe { memory_of(handle) };
+    outputs_overlap(outputs, read) || outputs_overlap(outputs, &[memory])
 }
 
 /// Runs `work` on the core behind `handle` and gives its status as the header's value.
@@ -838,7 +908,8 @@ pub unsafe extern "C" fn cpb_core_set_diagnostics_mode(core: *mut CoreHandle, mo
 pub unsafe extern "C" fn cpb_core_add_entropy(core: *mut CoreHandle, bytes: *const u8, length: usize) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
-        with_core(core, |core| match given_bytes(bytes, length) {
+        let memory = memory_of(core);
+        with_core(core, |core| match given_bytes(memory, bytes, length) {
             Ok(bytes) => core.add_entropy(bytes),
             Err(status) => Err(core.refuse(boundary(status, here!()))),
         })
@@ -864,11 +935,12 @@ pub unsafe extern "C" fn cpb_core_load_record(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
             if !cfg!(feature = "host") && HOST_RECORDS.iter().any(|kind| kind.value() == record_kind) {
                 return Err(core.refuse(Failure::new(Status::NotBuilt, SECTION_BUILDS, here!())));
             }
-            match given_bytes(bytes, length) {
+            match given_bytes(memory, bytes, length) {
                 Ok(bytes) => core.load_record(record_kind, record_index, record_length, offset, bytes),
                 Err(status) => Err(core.refuse(boundary(status, here!()))),
             }
@@ -926,7 +998,8 @@ pub unsafe extern "C" fn cpb_core_set_external_device_key(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
-        with_core(core, |core| match given_bytes(public_key, length) {
+        let memory = memory_of(core);
+        with_core(core, |core| match given_bytes(memory, public_key, length) {
             Ok(public_key) => core.set_external_device_key(cipher_suite, public_key),
             Err(status) => Err(core.refuse(boundary(status, here!()))),
         })
@@ -950,8 +1023,10 @@ pub unsafe extern "C" fn cpb_core_get_device_key(
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         // A wiped core answers WRONG_STATE whatever the other arguments (`api.md` 3.4).
+        let outputs = [Span::bytes(buffer.cast_const(), capacity), Span::value(length.cast_const())];
+        let given_twice = outputs_given_twice(core, &outputs, &[]);
         with_core_read(core, |core| {
-            if length.is_null() || !length.is_aligned() || buffer.is_null() && capacity != 0 {
+            if length.is_null() || !length.is_aligned() || buffer.is_null() && capacity != 0 || given_twice {
                 return Err(Status::InvalidArgument);
             }
             let key = core.device_public_key().ok_or(Status::WrongState)?;
@@ -1015,7 +1090,11 @@ pub(crate) unsafe fn write_store(out: *mut Store, part: &StorePart<'_>, struct_s
 pub unsafe extern "C" fn cpb_core_poll_store(core: *mut CoreHandle, store: *mut Store) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(store.cast_const())], &[]);
         with_core(core, |core| {
+            if given_twice {
+                return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
+            }
             let struct_size = struct_size_of(store).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let part = core.poll_store()?.ok_or(Status::Empty)?;
             write_store(store, &part, struct_size);
@@ -1230,7 +1309,11 @@ pub(crate) unsafe fn write_event(
 pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut EventFields) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(event.cast_const())], &[]);
         with_core(core, |core| {
+            if given_twice {
+                return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
+            }
             let struct_size = struct_size_of(event).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let (polled, state_version) = core.poll_event()?.ok_or(Status::Empty)?;
             // The name and the payload lie in the core until the next call into it, as every byte
@@ -1305,7 +1388,11 @@ pub(crate) unsafe fn write_log_record(out: *mut LogRecordFields, record: &LogRec
 pub unsafe extern "C" fn cpb_core_poll_log(core: *mut CoreHandle, record: *mut LogRecordFields) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(record.cast_const())], &[]);
         with_core(core, |core| {
+            if given_twice {
+                return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
+            }
             let struct_size = struct_size_of(record).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let polled = core.poll_log()?.ok_or(Status::Empty)?;
             write_log_record(record, &polled, struct_size);
@@ -1324,7 +1411,11 @@ pub unsafe extern "C" fn cpb_core_poll_log(core: *mut CoreHandle, record: *mut L
 pub unsafe extern "C" fn cpb_core_last_error(core: *const CoreHandle, record: *mut LogRecordFields) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(record.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(record)?;
             let last = core.last_error().ok_or(Status::Empty)?;
             write_log_record(record, last, struct_size);
@@ -1344,7 +1435,11 @@ pub unsafe extern "C" fn cpb_core_last_error(core: *const CoreHandle, record: *m
 pub unsafe extern "C" fn cpb_core_get_state(core: *const CoreHandle, state: *mut CoreStateFields) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(state.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(state)?;
             write_state(state, &core.state(), struct_size);
             Ok(())
@@ -1434,6 +1529,11 @@ unsafe fn describe(
     if length.is_null() || !length.is_aligned() || text.is_null() && capacity != 0 {
         return Err(Status::InvalidArgument);
     }
+    // The text is written neither over the record it describes nor over its own length.
+    let outputs = [Span::bytes(text.cast_const(), capacity), Span::value(length.cast_const())];
+    if outputs_overlap(&outputs, &[Span::value(record)]) {
+        return Err(Status::InvalidArgument);
+    }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe { struct_size_of(record.cast_mut())? };
     // Each field by itself, and of the key reference only the bytes it uses: a record the caller
@@ -1446,7 +1546,7 @@ unsafe fn describe(
     }
     let invalid = Status::InvalidArgument;
     // SAFETY: as for each field; the key reference lies inside the record.
-    let device = unsafe { given_reference(&raw const (*record).device) }.ok_or(invalid)?;
+    let device = unsafe { given_reference(Span::NONE, &raw const (*record).device) }.ok_or(invalid)?;
     // The crate may give a record more fields: one this file does not know keeps its default.
     let mut described = LogRecord::default();
     described.level = LogLevel::from_value(field!(level)).ok_or(invalid)?;

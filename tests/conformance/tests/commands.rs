@@ -19,8 +19,9 @@ use cpb_conformance::core_commands::{
 };
 use cpb_conformance::group::Member as GroupMember;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, SETTLE_STEPS, approve_first_state, begin_member_sessions, created_group, event_kinds,
-    group_with_members, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, Group, SETTLE_STEPS, admit_held_devices, approve_first_state, begin_member_sessions,
+    bootstrap_with_host_code, created_group, event_kinds, group_with_members, hosted_group, new_device,
+    next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::observe::{
     CERTIFICATE, deliver_holding, holds_record, require_suites, required, sent_kinds, supported_suites,
@@ -28,6 +29,7 @@ use cpb_conformance::observe::{
 use cpb_conformance::states::{DeviceState, expect_state, message_kind, reach};
 use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
+use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
     CPB_MILLISECONDS_PER_SECOND, CPB_MIN_ENTROPY_LENGTH, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
@@ -1378,4 +1380,83 @@ fn short_code_bootstraps(
         reported(world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED),
     )?;
     Ok(())
+}
+
+/// Raises both thresholds of `device` for the transfers of `sender` as far as they go.
+fn raises_every_threshold(world: &mut World, device: usize, sender: &[u8]) -> Result<Vec<cpb_status>, Failure> {
+    let forgotten = world.forget_transfers(device, sender, u32::MAX)?;
+    let mut statuses = vec![forgotten.status];
+    for transfer in 1..=THREE_PACKETS {
+        statuses.push(world.forget_packets(device, sender, transfer, u32::MAX)?.status);
+    }
+    Ok(statuses)
+}
+
+/// A new device, a bootstrapped device and a host without a group state take no transfer, so a threshold
+/// raised on them changes nothing (format C.3): once the device is a group member, or the host, it takes the
+/// first transfer of the sender the threshold named, with every data packet.
+///
+/// Requirement: T-103
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_threshold_raised_before_any_transfer_can_come_holds_none_back() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/commands.rs::a_threshold_raised_before_any_transfer_can_come_holds_none_back";
+    const NAME: &str = "new device";
+    let mut failed = Vec::new();
+    for state in [NewDevice, HostWithoutGroupState, Bootstrapped] {
+        let mut world = World::new(SEED);
+        let suite = life_cycle_suite();
+        let is_host = state == HostWithoutGroupState;
+        let mut group =
+            if is_host { created_group(&mut world, TEST, suite)? } else { hosted_group(&mut world, TEST, suite)? };
+        let device = new_device(&mut world, TEST, NAME, suite)?;
+        let (host, of_the_host) = (group.host.device, group.host.reference.clone());
+        let of_the_device = world.key_reference_of(device)?;
+        let (receiver, sender) = if is_host { (host, device) } else { (device, host) };
+        let (of_the_receiver, of_the_sender) =
+            if is_host { (of_the_host, of_the_device) } else { (of_the_device, of_the_host) };
+        let mut raised = Vec::new();
+        if state != Bootstrapped {
+            raised = raises_every_threshold(&mut world, receiver, &of_the_sender)?;
+        }
+        if is_host {
+            approve_first_state(&mut world, TEST, &group)?;
+        }
+        bootstrap_with_host_code(&mut world, TEST, &group, device, NAME.as_bytes())?;
+        if state == Bootstrapped {
+            raised = raises_every_threshold(&mut world, receiver, &of_the_sender)?;
+        }
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let mark = world.mark();
+        let (call, transfer) = world.open_transfer(sender, &of_the_receiver, THREE_PACKETS, UNLIMITED_PROTOCOL)?;
+        step_ok(&world, TEST, "api.md 6", call)?;
+        for packet in FIRST_PACKET..=THREE_PACKETS {
+            let is_last = packet == THREE_PACKETS;
+            let call = world.send_data(sender, &of_the_receiver, transfer, packet, is_last, PAYLOAD)?;
+            step_ok(&world, TEST, "api.md 6", call)?;
+        }
+        settle_network(&mut world, TEST)?;
+        let mut accepted = accepted_packets(&world, receiver, mark, transfer);
+        accepted.sort_unstable();
+        let is_opened = opened(&world, receiver, mark, transfer);
+        let claim = required(
+            TEST,
+            &["T-103"],
+            "format C.3, 6.6, 9.5; api.md 6",
+            "cpb_core_forget_transfers and cpb_core_forget_packets change nothing on a device whose state takes no \
+             transfer: once it is a group member or the host, it takes the first transfer of the device they named, \
+             with every data packet",
+        );
+        let observed = format!(
+            "{}: the thresholds raised with {raised:?}; then transfer {transfer} opened: {is_opened}, data packets \
+             accepted {accepted:?}",
+            state.name()
+        );
+        let held = is_opened && accepted.iter().copied().eq((FIRST_PACKET..=THREE_PACKETS).map(u64::from));
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

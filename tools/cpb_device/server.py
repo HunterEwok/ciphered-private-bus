@@ -18,6 +18,8 @@ import sys
 from collections.abc import Callable
 from typing import Any, TextIO
 
+from cpb_format.errors import FormatError
+
 from cpb_device import group_copy, invalid
 from cpb_device.device import PAIR, Device, HostState, merge
 from cpb_device.owner import NAMED_KEY, Owner
@@ -111,7 +113,7 @@ class Server:
                 raw(request, "code"), raw(request, "proposed_name")
             ),
             "announce_short_code": lambda device, request: device.announce_short_code(
-                raw(request, "digits"), raw(request, "proposed_name")
+                raw(request, "digits"), raw(request, "proposed_name"), optional_raw(request, "pbkdf_salt")
             ),
             "enter_short_code": lambda device, request: device.enter_short_code(raw(request, "digits")),
             "issue_code": lambda device, _request: {"code": device.issue_code().hex()},
@@ -201,6 +203,7 @@ class Server:
             "rejected_session_key": self.rejected_session_key,
             "rejected_encapsulation": self.rejected_encapsulation,
             "read": lambda device, request: self.read(device, raw(request, "bytes")),
+            "reading_check": lambda device, request: {"check": self.reading_check(device, raw(request, "bytes"))},
             "take_from_owner": lambda device, request: device.take_from_owner(
                 [bytes.fromhex(message) for message in request["messages"]]
             ),
@@ -266,6 +269,16 @@ class Server:
                 in_context_alone=request["in_context_alone"],
             )
             return {"ok": True, "result": {"bytes": signature.hex()}}
+        if command in {"owner_bootstrap_with_tails", "owner_update_with_tails"}:
+            holder = self.devices[request["holder"]]
+            if command == "owner_bootstrap_with_tails":
+                honest = holder.bootstrap_packet()
+            else:
+                honest = holder.group_state_update(raw(request, "peer"), request["held_number"])
+            content = self.owners[request["device"]].content_with_tails(
+                honest, holder.group_state, raw(request, "tail"), raw(request, "inner_tail")
+            )
+            return {"ok": True, "result": {"bytes": content.hex()}}
         if command in OWNER_COMMANDS:
             owner = self.owners[request["device"]]
             return {"ok": True, "result": {"bytes": self.owner_command(owner, command, request).hex()}}
@@ -414,6 +427,16 @@ class Server:
         """A message as the second reader of the format reads it: its type and its fields."""
         type_name, value = device.wire.read_any(data)
         return {"type": type_name, "value": to_json(value)}
+
+    @staticmethod
+    def reading_check(device: Device, data: bytes) -> str | None:
+        """The check a message fails as the second reader of the format reads it, whatever the state of its
+        receiver (Section 3.5); None for one that reads without an error."""
+        try:
+            device.wire.read_any(data)
+        except FormatError as error:
+            return error.check
+        return None
 
     @staticmethod
     def resign(device: Device, request: dict[str, Any]) -> dict[str, Any]:

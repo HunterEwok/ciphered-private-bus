@@ -95,7 +95,7 @@ impl World {
     ) -> Result<Call, String> {
         let participant = Participant::Device(position);
         let core = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?.core()?;
-        let call = Call { function, status: command(core) };
+        let call = Call { function, status: crate::times::of_library(|| command(core)) };
         self.record_call(participant, call);
         self.settle(participant)?;
         Ok(call)
@@ -660,7 +660,9 @@ impl World {
         let mut request =
             cpb_admission_request { struct_size: struct_size::<cpb_admission_request>(), ..Default::default() };
         // SAFETY: the core is live; the structure is valid for writing.
-        let status = unsafe { cpb_sys::cpb_core_get_admission_request(core, place, &raw mut request) };
+        let status = crate::times::of_library(|| unsafe {
+            cpb_sys::cpb_core_get_admission_request(core, place, &raw mut request)
+        });
         let call = Call { function: FUNCTION, status };
         // What the core lends is copied before any other call into it.
         // SAFETY: filled by the call that just returned.
@@ -680,8 +682,9 @@ impl World {
     pub fn admission_requests(&mut self, position: usize) -> Result<(Call, Vec<AdmissionRequest>), String> {
         let mut requests = Vec::new();
         loop {
-            let place = u32::try_from(requests.len()).map_err(|_| "more admission requests than positions")?;
-            match self.admission_request(position, place)? {
+            // Far more than the limits of any test let a host hold.
+            let place = u16::try_from(requests.len()).map_err(|_| "a host gives admission requests without end")?;
+            match self.admission_request(position, u32::from(place))? {
                 (_, Some(request)) => requests.push(request),
                 (call, None) => return Ok((call, requests)),
             }
@@ -703,7 +706,8 @@ impl World {
         let core = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?.core()?;
         let mut state = cpb_group_state { struct_size: struct_size::<cpb_group_state>(), ..Default::default() };
         // SAFETY: the core is live; the structure is valid for writing.
-        let status = unsafe { cpb_sys::cpb_core_get_group_state(core, source, &raw mut state) };
+        let status =
+            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_get_group_state(core, source, &raw mut state) });
         let call = Call { function: FUNCTION, status };
         // What the core lends is copied before any other call into it.
         // SAFETY: filled by the call that just returned.
@@ -732,7 +736,9 @@ impl World {
         let mut line =
             cpb_group_state_line { struct_size: struct_size::<cpb_group_state_line>(), ..Default::default() };
         // SAFETY: the core is live; the structure is valid for writing.
-        let status = unsafe { cpb_sys::cpb_core_get_group_state_line(core, source, line_index, &raw mut line) };
+        let status = crate::times::of_library(|| unsafe {
+            cpb_sys::cpb_core_get_group_state_line(core, source, line_index, &raw mut line)
+        });
         let call = Call { function: FUNCTION, status };
         // What the core lends is copied before any other call into it.
         // SAFETY: filled by the call that just returned.

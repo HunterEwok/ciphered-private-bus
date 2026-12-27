@@ -10,9 +10,12 @@ use core::ffi::CStr;
 use cpb::device::failure::Failure;
 use cpb::status::Status;
 
-use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, given_bytes, left_out, with_core};
+use crate::core_api::{
+    CoreHandle, KeyReferenceFields, boundary, given_bytes, left_out, memory_of, outputs_given_twice, with_core,
+};
 use crate::fields::given_reference;
 use crate::owner_key_api::Output;
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -37,6 +40,11 @@ impl CodeIdOutput {
     /// Whether the pointer is one the call takes: null or aligned.
     pub(crate) fn is_valid(self) -> bool {
         self.0.is_null() || self.0.is_aligned()
+    }
+
+    /// The memory the number is written to, for the comparison with the rest of the call.
+    pub(crate) fn span(self) -> Span {
+        Span::value(self.0.cast_const())
     }
 
     /// Writes `code_id`, unless the caller asks for none.
@@ -106,9 +114,16 @@ pub unsafe extern "C" fn cpb_core_issue_bootstrapping_code(
         if !cfg!(feature = "host") {
             return left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_BOOTSTRAPPING, here!()));
         }
+        let [buffer, buffer_length] = output.spans();
+        let outputs = [buffer, buffer_length, number.span()];
+        let memory = memory_of(core);
+        let given_twice = outputs_given_twice(core, &outputs, &[Span::value(new_device)]);
         with_core(core, |core| {
-            let named = given_reference(new_device);
-            if !output.is_valid() || !number.is_valid() || named.is_none() && !new_device.is_null() {
+            if !output.is_valid() || !number.is_valid() || given_twice {
+                return Err(core.refuse_at(now, boundary(Status::InvalidArgument, here!())));
+            }
+            let named = given_reference(memory, new_device);
+            if named.is_none() && !new_device.is_null() {
                 return Err(core.refuse_at(now, boundary(Status::InvalidArgument, here!())));
             }
             let needed = core.issued_code_length(named.is_some());
@@ -142,12 +157,14 @@ pub unsafe extern "C" fn cpb_core_accept_bootstrapping_code(
         if !cfg!(feature = "host") {
             return left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_BOOTSTRAPPING, here!()));
         }
+        let memory = memory_of(core);
+        let given_twice = outputs_given_twice(core, &[number.span()], &[Span::bytes(code_bytes, length)]);
         with_core(core, |core| {
-            if !number.is_valid() {
+            if !number.is_valid() || given_twice {
                 return Err(core.refuse_at(now, boundary(Status::InvalidArgument, here!())));
             }
-            let given =
-                given_bytes(code_bytes, length).map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
+            let given = given_bytes(memory, code_bytes, length)
+                .map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
             number.give(core.accept_bootstrapping_code(now, valid_seconds, given)?);
             Ok(())
         })
@@ -172,8 +189,9 @@ pub unsafe extern "C" fn cpb_core_issue_device_bootstrapping_code(
     let output = Output { bytes: code_bytes, capacity, length };
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &output.spans(), &[]);
         with_core(core, |core| {
-            if !output.is_valid() {
+            if !output.is_valid() || given_twice {
                 return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
             }
             let needed = core.device_code_length();
@@ -201,9 +219,10 @@ pub unsafe extern "C" fn cpb_core_start_bootstrapping(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let given = given_bytes(code_bytes, code_length)
-                .and_then(|taken| Ok((taken, given_bytes(proposed_display_name, name_length)?)));
+            let given = given_bytes(memory, code_bytes, code_length)
+                .and_then(|taken| Ok((taken, given_bytes(memory, proposed_display_name, name_length)?)));
             let (taken, name) = given.map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
             core.start_bootstrapping(now, taken, name)
         })

@@ -15,7 +15,7 @@
 //! The secrets are erased with the exchange. The shared key is given only by the check of the tag of the
 //! other side ([`ShortCodeKeys`]), and the keys of the bootstrap packets are derived with it then.
 
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::bootstrap_checks::{ExchangeSide, Refused, key_reference, unnamed_content_start};
 use super::group::group_length;
@@ -168,19 +168,19 @@ impl<const N: usize> Value<N> {
 
 /// A secret of a length that depends on the suite, erased when dropped. No `Copy` and no `Clone`; its
 /// `Debug` shows only its name.
-pub(super) struct SecretValue<const N: usize> {
+pub(crate) struct SecretValue<const N: usize> {
     bytes: Zeroizing<[u8; N]>,
     length: usize,
 }
 
 impl<const N: usize> SecretValue<N> {
     /// No bytes.
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { bytes: Zeroizing::new([0; N]), length: 0 }
     }
 
     /// Its first `length` bytes, to write; `None` if it has fewer.
-    pub(super) fn of_length(&mut self, length: usize) -> Option<&mut [u8]> {
+    pub(crate) fn of_length(&mut self, length: usize) -> Option<&mut [u8]> {
         let bytes = self.bytes.get_mut(..length)?;
         self.length = length;
         Some(bytes)
@@ -209,6 +209,9 @@ impl<const N: usize> core::fmt::Debug for SecretValue<N> {
         formatter.write_str("SecretValue")
     }
 }
+
+// Its bytes erase themselves.
+impl<const N: usize> ZeroizeOnDrop for SecretValue<N> {}
 
 /// What an exchange with a short code holds of SPAKE2+ or SESPAKE. Its `Debug` shows no secret.
 #[derive(Debug)]

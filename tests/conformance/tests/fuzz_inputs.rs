@@ -14,7 +14,8 @@
 //! simulator's checks of the interface hold; and the oracle of the bus model holds after it.
 //!
 //! A message is judged both ways (`cpb_conformance::judge`). One that `cpb_core_receive` discards
-//! has its check named in the log and changes nothing: no write, event or signature request, the
+//! has its check named in the log, but for one that the second reader of the format (`tools/cpb_format`) reads
+//! without an error and the state of the device does not take, and changes nothing: no write, event or signature request, the
 //! same state snapshot, and no message but one of the three answers the format gives to a message
 //! the device does not take. One that it takes is a message the text lets it take: its header is
 //! right, and what a signature or a tag covers is byte for byte what a participant made; a stopped
@@ -48,7 +49,7 @@
 
 use std::collections::BTreeSet;
 
-use cpb_conformance::captured::{Captured, CapturedDevice, CheckedCopy};
+use cpb_conformance::captured::{Captured, CapturedDevice, CheckedCopy, FormatReaders};
 use cpb_conformance::catalog::{
     SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code, update_owner_key,
 };
@@ -272,6 +273,7 @@ fn changed_input(random: &mut Random, seeds: &[Vec<u8>], input: u64) -> (Vec<u8>
 /// A device brought into a state, for the inputs until one changes it.
 struct FuzzedDevice {
     world: World,
+    suite: cpb_cipher_suite,
     subject: Subject,
     own: Vec<u8>,
     seeds: Vec<Vec<u8>>,
@@ -297,11 +299,11 @@ impl FuzzedDevice {
         let mut seeds = carried(&world);
         seeds.extend(subject.held.iter().map(|envelope| envelope.bytes.clone()));
         let genuine = Genuine::of(&world, lengths);
-        Ok(Self { world, subject, own, seeds, genuine, answered: BTreeSet::new() })
+        Ok(Self { world, suite, subject, own, seeds, genuine, answered: BTreeSet::new() })
     }
 
     /// Gives the device one input and judges what it did with it.
-    fn judge(&mut self, bytes: &[u8]) -> Result<Judged, Failure> {
+    fn judge(&mut self, bytes: &[u8], readers: &mut FormatReaders) -> Result<Judged, Failure> {
         let device = self.subject.device;
         let mut judged = Judged::default();
         let before = snapshot(&mut self.world, device)?;
@@ -335,6 +337,10 @@ impl FuzzedDevice {
             }
             cpb_status::CPB_STATUS_DISCARDED => {
                 self.judge_discard(&mut judged, bytes, (&before, &after), &delivery);
+                if !names_a_check(&delivery.checks) {
+                    let failed = readers.reading_check(self.suite, bytes)?;
+                    self.judge_unnamed_discard(&mut judged, bytes, &delivery.checks, failed.as_deref());
+                }
             }
             cpb_status::CPB_STATUS_CAPACITY => {
                 let fault = header_fault(bytes);
@@ -432,14 +438,24 @@ impl FuzzedDevice {
                 ),
             );
         }
-        if owes_a_check(bytes, self.subject.state) && !names_a_check(&delivery.checks) {
+        self.keep_answered_sessions(delivery);
+    }
+
+    /// Judges a discard whose log record names no check; `failed` is the check of the reading the message fails.
+    fn judge_unnamed_discard(&self, judged: &mut Judged, bytes: &[u8], checks: &[cpb_check], failed: Option<&str>) {
+        if failed.is_some() || owes_a_check(bytes, self.subject.state) {
+            let reading = failed.map_or("reads without an error".to_owned(), |check| format!("fails {check}"));
             judged.breaks(
-                "api.md 4.1, 9.2, A.5",
-                "the log record of a discarded message names the check that failed",
-                format!("discarded, checks {:?}; {:?} of {} bytes", delivery.checks, message_kind(bytes), bytes.len()),
+                "api.md 4.1, 9.2, A.5; format 3.3, 3.5, C.3",
+                "the log record of a discarded message names the check that failed: CPB_CHECK_NONE is only for a \
+                 message that reads without an error and that the state of the device does not take",
+                format!(
+                    "discarded, checks {checks:?}; {:?} of {} bytes, which {reading}",
+                    message_kind(bytes),
+                    bytes.len()
+                ),
             );
         }
-        self.keep_answered_sessions(delivery);
     }
 
     fn wipe(&mut self) -> Judged {
@@ -489,6 +505,7 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
     const SECTION: &str = "api.md 4.1; format 3.5";
     let suites = run_suites(TEST)?;
     let seed = fuzz::run_seed(SEED)?;
+    let mut readers = FormatReaders::start(seed)?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
     let inputs = fuzz::inputs();
@@ -501,7 +518,7 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
             let (bytes, name) = changed_input(&mut random, &fuzzed.seeds, input);
             let label = label(seed, input, suite.0, &format!("{}, {name}", state.name()));
             let watched = watchdog.too_long(TEST, SECTION, seed, &label);
-            let judged = watchdog.watch(watched.clone(), || fuzzed.judge(&bytes))?;
+            let judged = watchdog.watch(watched.clone(), || fuzzed.judge(&bytes, &mut readers))?;
             failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
             if judged.is_spent {
                 let next = reach(suite)?;
@@ -1091,7 +1108,8 @@ impl FuzzedHost {
         let own = group.host.reference.clone();
         let subject = Subject { group, device: host, state: DeviceState::Host, held: Vec::new() };
         let genuine = Genuine::of(&world, suite.1);
-        let side = FuzzedDevice { world, subject, own, seeds: Vec::new(), genuine, answered: BTreeSet::new() };
+        let side =
+            FuzzedDevice { world, suite: suite.0, subject, own, seeds: Vec::new(), genuine, answered: BTreeSet::new() };
         Ok(Self { side, suite, host })
     }
 
@@ -1182,7 +1200,7 @@ impl FuzzedHost {
     /// Gives the side one changed message and judges what it did with it; `is_spent` says that the exchange is
     /// over. A `ShortCodeDeviceConfirmation` that fails a check of the host ends the exchange, since each
     /// attempt tests one guess; the text does not say which check comes first (format 8.6).
-    fn judge(&mut self, bytes: &[u8]) -> Result<Judged, Failure> {
+    fn judge(&mut self, bytes: &[u8], readers: &mut FormatReaders) -> Result<Judged, Failure> {
         if self.side.genuine.confirmation(bytes) == Confirmation::Wrong && self.side.subject.device != self.host {
             if let [.., awaited] = self.side.seeds.as_slice() {
                 if message_kind(awaited) == Some(cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION) {
@@ -1190,7 +1208,7 @@ impl FuzzedHost {
                 }
             }
         }
-        let mut judged = self.side.judge(bytes)?;
+        let mut judged = self.side.judge(bytes, readers)?;
         judged.is_spent |= header_fault(bytes).is_none()
             && message_kind(bytes) == Some(cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION);
         Ok(judged)
@@ -1310,6 +1328,7 @@ fn fuzz_short_code_messages() -> Result<(), Failure> {
     if suites.is_empty() {
         return skip_without_short_code(seed, TEST);
     }
+    let mut readers = FormatReaders::start(seed)?;
     let watchdog = Watchdog::start();
     let steps = exchange_steps(&suites);
     let mut hosts: Vec<(u64, Option<FuzzedHost>)> = suites.iter().map(|_| (0, None)).collect();
@@ -1334,7 +1353,7 @@ fn fuzz_short_code_messages() -> Result<(), Failure> {
             let (bytes, name) = host.changed(&mut random, input);
             last = label(seed, input, suite.0, &format!("awaiting the {}, {name}", until.name));
             let watched = watchdog.too_long(TEST, EXCHANGE_SECTION, seed, &last);
-            let judged = watchdog.watch(watched, || host.judge(&bytes))?;
+            let judged = watchdog.watch(watched, || host.judge(&bytes, &mut readers))?;
             failed.extend(findings(&host.side.world, TEST, &last, judged.broken)?);
             input = input.saturating_add(1);
             *given = given.saturating_add(1);

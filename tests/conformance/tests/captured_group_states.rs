@@ -19,7 +19,7 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED,
+    BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED, TAILS,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members,
     confirmation_changes, flip, join, join_captured_host, owner_held_group_of_a_captured_host,
     owner_held_group_with_a_member, sealed, sealed_bytes, start_and_pair, supported_suites,
@@ -42,7 +42,7 @@ use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
-    cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
+    cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
 };
 
 /// The seed of every run in this file.
@@ -894,6 +894,106 @@ fn takes_only_from_its_host(
         numbers(&after) > numbers(&before),
     )?;
     Ok(discarded)
+}
+
+/// What a group member does with a group state update packet, and when it starts again.
+#[derive(Debug)]
+struct Updated {
+    /// What `cpb_core_receive` returns for the packet.
+    status: cpb_status,
+    /// Whether its log names `CPB_CHECK_CAPACITY` for the packet.
+    names_capacity: bool,
+    /// The number of the group state it then holds.
+    held: u32,
+    /// What its start returns after its power failed with every record written that it asked for.
+    start: cpb_status,
+    /// The number of the group state it holds after that start.
+    held_after_the_start: u32,
+    /// Whether a call or a log record in all this gives `CPB_STATUS_INTERNAL`.
+    fails_internally: bool,
+}
+
+impl Updated {
+    /// The group member takes the packet, whose group state has the number `later`, or has no room for it, and
+    /// starts again as what it then is.
+    fn is_allowed(&self, later: u32) -> bool {
+        let taken = self.status == cpb_status::CPB_STATUS_OK && self.held == later;
+        let no_room = self.status == cpb_status::CPB_STATUS_DISCARDED && self.names_capacity && self.held < later;
+        (taken || no_room)
+            && self.start == cpb_status::CPB_STATUS_OK
+            && self.held_after_the_start == self.held
+            && !self.fails_internally
+    }
+}
+
+/// Gives the group member `device` the group state update packet `packet` of `host`, takes its power away and
+/// starts it from its records.
+fn takes_the_update_and_starts_again(
+    world: &mut World,
+    device: usize,
+    (host, packet): (&CapturedDevice, Vec<u8>),
+) -> Result<Updated, Failure> {
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    let status = world.inject(participant, &host.address, packet)?.status;
+    let names_capacity =
+        world.logs_since(participant, mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_CAPACITY);
+    let held = state_of(world, device)?.group_state_number;
+    // What the device sends for the packet or at its start would have the host send the group state again.
+    let _ = world.take_in_flight();
+    world.lose_power(device)?;
+    let start = world.start_device(device, Start::default())?.status;
+    let _ = world.take_in_flight();
+    let held_after_the_start = state_of(world, device)?.group_state_number;
+    let internal = cpb_status::CPB_STATUS_INTERNAL;
+    let fails_internally = world.calls_since(participant, mark).iter().any(|call| call.status == internal)
+        || world.logs_since(participant, mark).iter().any(|log| log.status == internal);
+    Ok(Updated { status, names_capacity, held, start, held_after_the_start, fails_internally })
+}
+
+/// A host of a later minor version sends a group member the next group state: the group state in its update
+/// packet, the owner key confirmation in that, or both have a tail, short or long, and the group owner signed
+/// each over its tail. The group member skips the tails, or has no room for them and discards the packet; it
+/// starts again from the records it asked for with the group state it then held (format 3.3, 6.1, 9.7).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_update_packet_of_a_later_minor_version_is_taken_or_has_no_room() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::an_update_packet_of_a_later_minor_version_is_taken_or_has_no_room";
+    const ONE_MEMBER: usize = 1;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        for (tail, inner_tail) in TAILS {
+            let mut world = World::new(SEED);
+            let captured = Captured::attach(&mut world)?;
+            let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, ONE_MEMBER)?;
+            let owner = group.store.as_ref().ok_or("the group has no key store")?.keys.clone();
+            let member = group.members.first().ok_or("the group has no member")?.clone();
+            let held = state_of(&mut world, member.device)?.group_state_number;
+            let participant = Participant::Device(member.device);
+            world.isolated.push(participant);
+            next_group_state(&mut world, TEST, &group)?;
+            world.isolated.retain(|isolated| *isolated != participant);
+            let content = captured.update_with_tails(&owner, &host, (&member.reference, held), (tail, inner_tail))?;
+            let packet = sealed_bytes(&mut world, &captured, &host, &member.reference, &content)?;
+            let later = held.saturating_add(1);
+            let updated = takes_the_update_and_starts_again(&mut world, member.device, (&host, packet));
+            let is_allowed = updated.as_ref().is_ok_and(|updated| updated.is_allowed(later));
+            let expected = "a group member given a group state update packet whose GroupState or its \
+                            OwnerKeyConfirmation is of a later minor version, with a tail that its signature covers, \
+                            takes the group state, or discards the packet with CPB_CHECK_CAPACITY in the log and \
+                            keeps the one it holds; no call and no log record gives CPB_STATUS_INTERNAL, and after a \
+                            power loss it starts with CPB_STATUS_OK and the group state it then held";
+            let observed = format!(
+                "{suite:?}, {tail} bytes after the fields of the GroupState, {inner_tail} after those of its \
+                 OwnerKeyConfirmation; the group state {later} for a member that held {held}: {updated:?}"
+            );
+            let claim = required(TEST, &[], "format 3.3, 6.1, 6.10, 9.7; api.md 3.1, 5.2, A.5", expected);
+            if record(&world, claim, &observed, is_allowed)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// A group member discards a packet of its host's session, from the host's address, that only its

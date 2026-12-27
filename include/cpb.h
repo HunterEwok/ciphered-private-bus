@@ -230,8 +230,10 @@ typedef enum cpb_status {
      */
     CPB_STATUS_DISCARDED = 2,
     /**
-     * An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is
-     * smaller than the structure of the first minor version (api.md 2.3).
+     * An argument is out of its range, a pointer that must not be NULL is NULL, a struct_size is
+     * smaller than the structure of the first minor version (api.md 2.3), or an output of the call
+     * overlaps another pointer of it or a buffer of the call lies in the memory of its object
+     * (api.md 2.2).
      */
     CPB_STATUS_INVALID_ARGUMENT = 3,
     /**
@@ -1720,12 +1722,16 @@ typedef struct cpb_core_limits {
      */
     uint32_t receive_window;
     /**
-     * The most group members of a group the core can host; 0 if the device never hosts.
+     * The most group members of a group the core can host, at most 65535; 0 if the device never
+     * hosts. A larger value gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and
+     * cpb_core_init.
      */
     uint32_t max_hosted_members;
     /**
-     * Host: owner key updates it keeps (format 13.3); CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES unless the
-     * build chooses otherwise.
+     * Host: owner key updates it keeps (format 13.3), at least 2 on a core that can host
+     * (max_hosted_members above 0): a smaller value there gives CPB_STATUS_INVALID_ARGUMENT from
+     * cpb_core_memory_size and cpb_core_init. CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES unless the build
+     * chooses otherwise.
      */
     uint32_t kept_owner_key_updates;
     /**
@@ -1749,7 +1755,9 @@ typedef struct cpb_core_limits {
      */
     uint32_t max_message_part;
     /**
-     * Messages, records and events waiting to be polled.
+     * Messages, records and events waiting to be polled, at least 3: the core queues the three
+     * records of a group state it takes at once. A smaller value gives CPB_STATUS_INVALID_ARGUMENT
+     * from cpb_core_memory_size and cpb_core_init.
      */
     uint32_t max_queued_outputs;
     /**
@@ -2209,7 +2217,8 @@ typedef struct cpb_admission_request {
     cpb_bytes proposed_display_name;
     /**
      * The code number of its bootstrapping code (format 8.2), which names the request for
-     * cpb_core_draft_add_member and cpb_core_drop_admission_request.
+     * cpb_core_draft_add_member and cpb_core_drop_admission_request; the application gives them a
+     * copy of it (api.md 2.6).
      */
     cpb_bytes code_number;
 } cpb_admission_request;
@@ -2483,8 +2492,8 @@ cpb_status cpb_sign_with_owner_key(
 
 /**
  * Computes the memory a core with this configuration needs. The application allocates it, aligned
- * to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. Not thread-safe: call it for one
- * object from one thread at a time.
+ * to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. Thread-safe: may be called from
+ * any thread at any time.
  *
  * @param config The configuration.
  * @param size Receives the size in bytes.
@@ -3410,13 +3419,15 @@ cpb_status cpb_core_approve_draft(
  * that took a group copy then ends its session, sends nothing and becomes a host without a group
  * state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither
  * the group members nor the permissions. A recovery key that is not the one the Group names gives
- * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the update is not the
- * first one after the group state the device holds in full and would be one more after it than the
- * device keeps (kept_owner_key_updates, format 13.3): no device of the same limits could take the
- * group copy made with it (format 11.5). The group owner first approves a group state of the
- * current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group
- * state, and while something the group owner approved is not yet taken. Not thread-safe: call it
- * for one object from one thread at a time.
+ * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made
+ * with the update would leave a device of the same limits no room for the update that a change of
+ * the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the
+ * last of those the device keeps after the group state it holds in full (kept_owner_key_updates);
+ * on a device that took a group copy and has made no update on it yet, when it would be one more
+ * than the device keeps. The group owner first approves a group state of the current epoch.
+ * CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and
+ * while something the group owner approved is not yet taken. Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

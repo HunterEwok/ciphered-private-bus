@@ -17,7 +17,7 @@ use crate::core_api::{
 };
 use crate::device_tests::{Device, GROUP_LIMITS, SUITE, device_outside, same_device, settle, state_of, store_all};
 use crate::group_tests::{HOST, LATER_TIME, device_of_group};
-use crate::manage_api::AdmissionRequestFields;
+use crate::manage_api::{AdmissionRequestFields, cpb_core_draft_add_member, cpb_core_draft_begin};
 
 /// More bytes than a bootstrapping code has.
 const ROOM: usize = 1_024;
@@ -27,6 +27,9 @@ const UNWRITTEN: usize = usize::MAX;
 const NAME: &[u8] = b"kitchen lamp";
 /// One code and one admission request.
 const ONE_AT_A_TIME: CoreLimits = CoreLimits { max_admission_requests: 1, max_bootstrapping_codes: 1, ..GROUP_LIMITS };
+/// The same, with room for the line of one more device in a draft.
+const ONE_LINE_MORE: CoreLimits =
+    CoreLimits { max_hosted_members: GROUP_LIMITS.max_hosted_members + 1, ..ONE_AT_A_TIME };
 /// The time by which a code issued at [`TIME`] is closed.
 const PAST_THE_CODE: u64 = TIME + 60_000;
 
@@ -238,6 +241,43 @@ fn a_new_device_is_bootstrapped_through_the_interface_with_a_code_of_either_side
         assert_eq!(no_request_at(host, 0), Some(Status::Empty));
         assert_eq!(drop_request(host, &number), Status::InvalidArgument);
     }
+}
+
+/// The core lends the code number and the name of a request from its own memory, so the application
+/// copies them before it gives them back.
+#[test]
+#[cfg_attr(miri, ignore = "two cores sign and check signatures")]
+fn what_the_core_lends_of_a_request_is_copied_before_it_is_given_back() {
+    let devices = [device_of_group(HOST, ONE_LINE_MORE), device_outside(ONE_AT_A_TIME)];
+    let [host, new] = &devices;
+    let issued = issue(host, VALID_SECONDS, &raw const new.reference, ROOM);
+    assert_eq!((issued.status, start(new, issued.code(), NAME)), (Status::Ok, Status::Ok));
+    store_all(new.core);
+    settle(&devices, TIME);
+    let mut request = empty_request();
+    // SAFETY: the core is live and the structure is the test's, here and below.
+    assert_eq!(status(unsafe { cpb_core_get_admission_request(host.core, 0, &raw mut request) }), Status::Ok);
+    // SAFETY: as above.
+    assert_eq!(status(unsafe { cpb_core_draft_begin(host.core) }), Status::Ok);
+    // SAFETY: as above.
+    assert_eq!(status(unsafe { cpb_core_get_admission_request(host.core, 0, &raw mut request) }), Status::Ok);
+    let (number, name) = (request.code_number, request.proposed_display_name);
+    let (own_number, own_name) = (copied(number), copied(name));
+    let own = |bytes: &[u8]| LentBytes { bytes: bytes.as_ptr(), length: bytes.len() };
+    let mut line = u16::MAX;
+    let mut add = |number: LentBytes, name: LentBytes| {
+        // SAFETY: the core is live, and the bytes are the test's or lent by the core.
+        status(unsafe {
+            cpb_core_draft_add_member(host.core, number.bytes, number.length, name.bytes, name.length, &raw mut line)
+        })
+    };
+    assert_eq!(add(number, own(&own_name)), Status::InvalidArgument);
+    assert_eq!(add(own(&own_number), name), Status::InvalidArgument);
+    assert_eq!(add(own(&own_number), own(&own_name)), Status::Ok);
+    // SAFETY: as above.
+    let dropped = unsafe { cpb_core_drop_admission_request(host.core, number.bytes, number.length) };
+    assert_eq!(status(dropped), Status::InvalidArgument);
+    assert_eq!(drop_request(host, &own_number), Status::Ok);
 }
 
 #[test]

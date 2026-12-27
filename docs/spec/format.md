@@ -2135,10 +2135,11 @@ has stored the first group state certificate of the group state it hosts (Sectio
 transfer either, but takes one that a group member opens to it: the suspensions and key revocations
 in force are its own.
 
-A group member MUST NOT send a setup or data packet while the group state certificate it holds names
-its own line in `suspended`, and MUST discard a setup or data packet from a sender whose line that
-group state certificate names in `suspended` (Section 6.7); a suspension that a later group state
-certificate lifts no longer holds it back.
+A group member MUST NOT send a setup or data packet, to the host too, while the group state
+certificate it holds names its own line in `suspended`, whichever session it took that certificate
+in, and MUST discard a setup or data packet from a sender whose line that group state certificate
+names in `suspended` (Section 6.7); a suspension that a later group state certificate lifts no
+longer holds it back.
 
 A receiver takes a data packet only after the setup packet of its transfer, at most once for each
 `packet_number`, only if `packet_number` is not above `max_transfer_length` of that setup packet or
@@ -2922,9 +2923,14 @@ epoch of the oldest update it holds in nonvolatile memory; as long as the device
 epoch only rises, and an update once dropped is not taken back, while a device that becomes the host
 again with a group copy begins from the oldest update of that copy; in suite 0x0002 an update is 16
 397 bytes, so 255 updates are 4 181 235 bytes. A group copy leads from its group state through the owner key
-updates made after it (Section 11.5), so the host makes no more of them after the group state it
-holds in full than it keeps, and always the first one: it refuses a further one until the group
-owner approves a group state of the epoch reached. A group member whose epoch is older than the oldest
+updates made after it (Section 11.5), and a device that takes it makes one more before it is the
+host (Section 11.6). The host therefore makes one fewer of them after the group state it holds in
+full than it keeps, and a device that took a group copy makes its one update unless that is more
+than it keeps: each refuses a further one until the group owner approves a group state of the
+epoch reached, and a device that can be the host keeps at least two. If a device that became the
+host this way is lost after its update and before that approval, its copy holds as many updates
+after its group state as such a device keeps; a device takes that copy, and only one that keeps
+more makes the update on it. A group member whose epoch is older than the oldest
 update the host holds cannot be brought to the current epoch by the host: the host answers it with
 an update unavailable packet (Section 9.8), the member reports this to the application and waits for
 the missing updates, which anyone who holds them may deliver, and without them it returns to the

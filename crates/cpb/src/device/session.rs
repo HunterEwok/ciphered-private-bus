@@ -25,7 +25,7 @@ use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
 };
-use crate::crypto::{Signer, SuiteCrypto, library_signer, suite_crypto};
+use crate::crypto::{Signer, SuiteCrypto, library_signer, sign_with_new_draws, suite_crypto};
 use crate::status::Status;
 
 /// The most bytes the core draws from its generator at once: the input of a session key pair or
@@ -195,7 +195,7 @@ pub(super) fn write_signature_content(
 }
 
 /// Signs `content` with the device key `private` held in the library into `signature`, with random
-/// input of the generator `random`.
+/// input of the generator `random`: new input while the signature asks for a new random value.
 pub(super) fn sign_in_library(
     crypto: &dyn SuiteCrypto,
     private: &[u8],
@@ -209,10 +209,13 @@ pub(super) fn sign_in_library(
     let randomness = drawn
         .get_mut(..lengths.randomness)
         .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
-    random.fill(randomness).map_err(|not_ready| not_ready.failure(here!()))?;
-    signer
-        .sign_as_device(private, &[content], randomness, signature)
-        .map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
+    // A signature that asks for a new random value gets the next bytes of the generator.
+    let made = sign_with_new_draws(
+        randomness,
+        &mut |bytes| random.fill(bytes).map_err(|not_ready| not_ready.failure(here!())),
+        &mut |bytes| signer.sign_as_device(private, &[content], bytes, signature),
+    )?;
+    made.map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
 }
 
 /// The event a step reports before it begins a new session: that of the group state, the epoch, the
@@ -220,7 +223,7 @@ pub(super) fn sign_in_library(
 const EVENT_BEFORE_SESSION: usize = 1;
 /// The events of such a step in the session with the largest boot count: the one before and
 /// `CPB_EVENT_STOPPED` (format 13.2).
-const LAST_SESSION_EVENTS: usize = 2;
+pub(super) const LAST_SESSION_EVENTS: usize = 2;
 
 impl Core<'_> {
     /// The provider of the suite of the group the core holds, or of the one a new device is bootstrapped
@@ -449,16 +452,9 @@ impl Core<'_> {
     }
 
     /// The events a step needs room for that reports one event and then begins a new session: in the
-    /// last session `CPB_EVENT_STOPPED` as well, and never more than the table of events holds.
-    pub(super) fn events_before_session(&self) -> usize {
-        let events = if self.is_last_session() { LAST_SESSION_EVENTS } else { EVENT_BEFORE_SESSION };
-        events.min(self.event_table.len())
-    }
-
-    /// Whether a step that begins a new session reports its one event: a table of one event holds
-    /// only that the core stopped, in the last session.
-    pub(super) fn reports_before_session(&self) -> bool {
-        !self.is_last_session() || self.events.room(self.event_table) >= LAST_SESSION_EVENTS
+    /// last session `CPB_EVENT_STOPPED` as well.
+    pub(super) const fn events_before_session(&self) -> usize {
+        if self.is_last_session() { LAST_SESSION_EVENTS } else { EVENT_BEFORE_SESSION }
     }
 
     /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
@@ -739,7 +735,7 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Core::wipe`] or a refused record.
     pub fn set_session_lifetime(&mut self, seconds: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_SESSION).and_then(|()| {
+        let result = self.check_not_ended(SECTION_SESSION).and_then(|()| {
             if seconds < crate::codec::MIN_SESSION_LIFETIME {
                 return Err(Failure::new(Status::InvalidArgument, SECTION_SESSION, here!()));
             }
@@ -783,7 +779,7 @@ impl Core<'_> {
     /// [`Core::wipe`] or a refused record, and the errors of [`Core::start_session`]
     /// when the new session cannot begin; the old one has ended then.
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
-        let result = self.check_going(SECTION_TIME).and_then(|()| {
+        let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
             self.time = now;
             // Records that failed are tried again now.
             self.retry_managed_records();

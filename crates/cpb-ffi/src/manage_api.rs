@@ -12,10 +12,11 @@ use cpb::device::names::GroupStateSource;
 use cpb::status::Status;
 
 use crate::core_api::{
-    ApplicationDataHashFields, CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out,
-    struct_size_of, with_core, with_core_read,
+    ApplicationDataHashFields, CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out, memory_of,
+    outputs_given_twice, struct_size_of, with_core, with_core_read,
 };
 use crate::fields::{given_reference, lent, write_fields};
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -133,9 +134,10 @@ pub unsafe extern "C" fn cpb_core_create_group(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, None, |core| {
-            let keys = given_bytes(confirming_key, confirming_key_length)
-                .and_then(|confirming| Ok((confirming, given_bytes(recovery_key, recovery_key_length)?)));
+            let keys = given_bytes(memory, confirming_key, confirming_key_length)
+                .and_then(|confirming| Ok((confirming, given_bytes(memory, recovery_key, recovery_key_length)?)));
             let (confirming, recovery) = keys.map_err(|status| refused(core, None, status, here!()))?;
             core.create_group(cipher_suite, confirming, recovery)
         })
@@ -163,9 +165,10 @@ pub unsafe extern "C" fn cpb_core_take_group_copy(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, Some(now), |core| {
-            let given =
-                given_bytes(bytes, length).and_then(|part| Ok((part, given_bytes(recovery_key, recovery_key_length)?)));
+            let given = given_bytes(memory, bytes, length)
+                .and_then(|part| Ok((part, given_bytes(memory, recovery_key, recovery_key_length)?)));
             let (part, next) = given.map_err(|status| refused(core, Some(now), status, here!()))?;
             core.take_group_copy(now, copy_length, offset, part, next)
         })
@@ -190,7 +193,11 @@ pub unsafe extern "C" fn cpb_core_get_admission_request(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(request.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(request)?;
             let held = core.admission_request(position)?;
             write_fields!(
@@ -223,8 +230,9 @@ pub unsafe extern "C" fn cpb_core_drop_admission_request(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, None, |core| {
-            let number = given_bytes(code_number, length);
+            let number = given_bytes(memory, code_number, length);
             let number = number.map_err(|status| refused(core, None, status, here!()))?;
             core.drop_admission_request(number)
         })
@@ -262,12 +270,15 @@ pub unsafe extern "C" fn cpb_core_draft_add_member(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let read = [Span::bytes(code_number, code_number_length), Span::bytes(display_name, name_length)];
+        let memory = memory_of(core);
+        let given_twice = outputs_given_twice(core, &[Span::value(line_index.cast_const())], &read);
         manage(core, None, |core| {
-            if !takes_index(line_index) {
+            if !takes_index(line_index) || given_twice {
                 return Err(refused(core, None, Status::InvalidArgument, here!()));
             }
-            let given = given_bytes(code_number, code_number_length)
-                .and_then(|number| Ok((number, given_bytes(display_name, name_length)?)));
+            let given = given_bytes(memory, code_number, code_number_length)
+                .and_then(|number| Ok((number, given_bytes(memory, display_name, name_length)?)));
             let (number, name) = given.map_err(|status| refused(core, None, status, here!()))?;
             // NULL names this device itself.
             let line = core.draft_add_member((!code_number.is_null()).then_some(number), name)?;
@@ -288,8 +299,9 @@ pub unsafe extern "C" fn cpb_core_draft_add_member(
 pub unsafe extern "C" fn cpb_core_draft_remove_member(core: *mut CoreHandle, device: *const KeyReferenceFields) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, None, |core| {
-            let given = given_reference(device);
+            let given = given_reference(memory, device);
             let device = given.ok_or_else(|| refused(core, None, Status::InvalidArgument, here!()))?;
             core.draft_remove_member(device)
         })
@@ -314,7 +326,11 @@ pub unsafe extern "C" fn cpb_core_get_group_state(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(group_state.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(group_state)?;
             let source = GroupStateSource::from_value(source).ok_or(Status::InvalidArgument)?;
             let held = core.whole_group_state(source)?;
@@ -353,7 +369,11 @@ pub unsafe extern "C" fn cpb_core_get_group_state_line(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(line.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(line)?;
             let source = GroupStateSource::from_value(source).ok_or(Status::InvalidArgument)?;
             let held = core.whole_group_state_line(source, line_index)?;
@@ -389,8 +409,12 @@ pub unsafe extern "C" fn cpb_core_draft_find_member(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let index = Span::value(line_index.cast_const());
+        let memory = memory_of(core);
+        let given_twice = outputs_given_twice(core, &[index], &[Span::value(device)]);
         with_core_read(core, |core| {
-            let device = given_reference(device).filter(|_| takes_index(line_index)).ok_or(Status::InvalidArgument)?;
+            let taken = takes_index(line_index) && !given_twice;
+            let device = taken.then(|| given_reference(memory, device)).flatten().ok_or(Status::InvalidArgument)?;
             line_index.write(core.draft_find_member(device)?);
             Ok(())
         })
@@ -444,8 +468,9 @@ pub unsafe extern "C" fn cpb_core_draft_set_group_name(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, None, |core| {
-            let name = given_bytes(display_name, name_length);
+            let name = given_bytes(memory, display_name, name_length);
             let name = name.map_err(|status| refused(core, None, status, here!()))?;
             core.draft_set_group_name(name)
         })
@@ -467,8 +492,9 @@ pub unsafe extern "C" fn cpb_core_draft_set_application_data_hash(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, None, |core| {
-            let hash = given_bytes(hash, hash_length);
+            let hash = given_bytes(memory, hash, hash_length);
             let hash = hash.map_err(|status| refused(core, None, status, here!()))?;
             core.draft_set_application_data_hash(hash)
         })
@@ -491,8 +517,9 @@ pub unsafe extern "C" fn cpb_core_approve_draft(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, Some(now), |core| {
-            let key = given_bytes(owner_key, owner_key_length);
+            let key = given_bytes(memory, owner_key, owner_key_length);
             let key = key.map_err(|status| refused(core, Some(now), status, here!()))?;
             core.approve_draft(now, key)
         })
@@ -517,9 +544,10 @@ pub unsafe extern "C" fn cpb_core_update_owner_key(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, Some(now), |core| {
-            let keys = given_bytes(recovery_key, recovery_key_length)
-                .and_then(|recovery| Ok((recovery, given_bytes(new_recovery_key, new_recovery_key_length)?)));
+            let keys = given_bytes(memory, recovery_key, recovery_key_length)
+                .and_then(|recovery| Ok((recovery, given_bytes(memory, new_recovery_key, new_recovery_key_length)?)));
             let (recovery, new_recovery) = keys.map_err(|status| refused(core, Some(now), status, here!()))?;
             core.update_owner_key(now, recovery, new_recovery)
         })
@@ -541,8 +569,9 @@ pub unsafe extern "C" fn cpb_core_sign_group_closure(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         manage(core, None, |core| {
-            let next = given_bytes(recovery_key, recovery_key_length);
+            let next = given_bytes(memory, recovery_key, recovery_key_length);
             let next = next.map_err(|status| refused(core, None, status, here!()))?;
             core.sign_group_closure(next)
         })

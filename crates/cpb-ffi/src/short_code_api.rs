@@ -11,8 +11,9 @@ use cpb::device::failure::Failure;
 use cpb::status::Status;
 
 use crate::bootstrap_api::{CodeIdOutput, fill_code};
-use crate::core_api::{CoreHandle, boundary, given_bytes, left_out, with_core};
+use crate::core_api::{CoreHandle, boundary, given_bytes, left_out, memory_of, outputs_given_twice, with_core};
 use crate::owner_key_api::Output;
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -47,8 +48,9 @@ pub unsafe extern "C" fn cpb_core_issue_short_code(
     let output = Output { bytes: digits.cast(), capacity, length };
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &output.spans(), &[]);
         with_core(core, |core| {
-            if !output.is_valid() {
+            if !output.is_valid() || given_twice {
                 return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
             }
             let needed = core.short_code_length();
@@ -74,8 +76,9 @@ pub unsafe extern "C" fn cpb_core_open_short_code_window(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let name = given_bytes(proposed_display_name, name_length)
+            let name = given_bytes(memory, proposed_display_name, name_length)
                 .map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
             core.open_short_code_window(now, window_seconds, name)
         })
@@ -116,12 +119,14 @@ pub unsafe extern "C" fn cpb_core_enter_short_code(
         if !cfg!(feature = "host") {
             return left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_SHORT_CODE, here!()));
         }
+        let memory = memory_of(core);
+        let given_twice = outputs_given_twice(core, &[number.span()], &[Span::bytes(digits, length)]);
         with_core(core, |core| {
-            if !number.is_valid() {
+            if !number.is_valid() || given_twice {
                 return Err(core.refuse_at(now, boundary(Status::InvalidArgument, here!())));
             }
-            let typed =
-                given_bytes(digits.cast(), length).map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
+            let typed = given_bytes(memory, digits.cast(), length)
+                .map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
             number.give(core.enter_short_code(now, valid_seconds, typed)?);
             Ok(())
         })

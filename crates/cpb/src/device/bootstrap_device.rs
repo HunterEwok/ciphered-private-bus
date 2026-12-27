@@ -37,6 +37,7 @@ use super::events::Event;
 use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS, SECTION_START, here};
 use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
+use super::manage_records::Leftover;
 use super::names::{RecordKind, Rule};
 use super::packets::seal_into;
 use super::peers::PeerLink;
@@ -156,8 +157,6 @@ impl Core<'_> {
     /// device key and no group, also none in the records given back.
     pub(super) fn check_new_device_state(&mut self) -> Result<(CipherSuite, KeyReference), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
-        self.check_going(SECTION_FUNCTIONS)?;
-        self.take_records_without_state()?;
         self.check_going(SECTION_FUNCTIONS)?;
         let Some(key) = self.device_key.filter(|_| self.loading.is_none()) else {
             return Err(refuse(Status::WrongState, here!()));
@@ -283,12 +282,14 @@ impl Core<'_> {
             self.end_exchange(OWN_EXCHANGE);
             self.end_own_bootstrapping();
         }
-        !StoreQueue::holds(self.store_table, |content| {
+        let writes = StoreQueue::holds(self.store_table, |content| {
             matches!(
                 content,
                 StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
             )
-        })
+        });
+        // The records written of the group state shown are deleted before the first record of the change.
+        !writes && !self.management.leftovers.has(Leftover::Member)
     }
 
     /// Ends the bootstrapping the device began, if any: the code and what was not written whole of the
@@ -313,6 +314,16 @@ impl Core<'_> {
         self.group_records.next_group_state = None;
         self.group_records.next_host_line = None;
         self.drop_next_group();
+        self.delete_shown_records();
+    }
+
+    /// Has the records deleted that were written of a group state shown which the device did not come to
+    /// hold: beside the records of a group created on it later, or of a group copy given to it, a start
+    /// of the device would read them as those of a group member.
+    pub(super) fn delete_shown_records(&mut self) {
+        if self.group.is_none() {
+            self.management.leftovers.add(Leftover::Member, self.management.has_member_records());
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -541,6 +552,11 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(mut shown) = bootstrapping.shown else { return Ok(()) };
+        // The records of this group state take the place of those of one shown before: the deletion
+        // of what is left of that one would delete them.
+        if self.management.leftovers.has(Leftover::Member) {
+            return Ok(());
+        }
         if !shown.mark_queued && StoreQueue::has_room(self.store_table, 1) {
             let group_state_number = shown.group_state_number;
             self.queue_record(StoreContent::ShownGroupState { group_state_number })?;

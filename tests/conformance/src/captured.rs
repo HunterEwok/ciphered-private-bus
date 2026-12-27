@@ -20,7 +20,7 @@ use std::thread::{self, JoinHandle};
 use cpb_simulator::interface::{Destination, SignatureRequest};
 use cpb_simulator::owner::GroupStateOrder;
 use cpb_simulator::world::{Answer as SignerAnswer, Signer};
-use cpb_simulator::{CapturedDevices, CapturedOutputs, World};
+use cpb_simulator::{CapturedDevices, CapturedOutputs, World, times};
 use cpb_sys::cpb_cipher_suite;
 
 use cpb_simulator::{AdmissionRequest, DeviceConfig, Participant, Start};
@@ -97,6 +97,21 @@ pub struct Answer {
     pub outputs: CapturedOutputs,
 }
 
+/// The byte the tails of a later minor version are filled with.
+const TAIL_BYTE: u8 = 0x5a;
+/// The bytes a later minor version adds: the fewest, and more than one byte can count.
+const SHORT_TAIL: usize = 1;
+const LONG_TAIL: usize = 289;
+/// The tails of a group state in a packet of its host and of the owner key confirmation in it.
+pub const TAILS: [(usize, usize); 6] = [
+    (SHORT_TAIL, 0),
+    (LONG_TAIL, 0),
+    (0, SHORT_TAIL),
+    (0, LONG_TAIL),
+    (SHORT_TAIL, SHORT_TAIL),
+    (LONG_TAIL, LONG_TAIL),
+];
+
 /// The captured devices of one test.
 #[derive(Clone, Debug)]
 pub struct Captured {
@@ -116,6 +131,46 @@ pub struct CapturedDevice {
     pub reference: Vec<u8>,
     /// The transport address its messages come from.
     pub address: Vec<u8>,
+}
+
+/// The second reader of the format (`tools/cpb_format`) in every cipher suite a test asks for, beside the worlds
+/// of the test.
+#[derive(Debug)]
+pub struct FormatReaders {
+    world: World,
+    captured: Captured,
+    of_suites: Vec<(cpb_cipher_suite, CapturedDevice)>,
+}
+
+impl FormatReaders {
+    /// Starts the readers.
+    ///
+    /// # Errors
+    ///
+    /// The process cannot be started.
+    pub fn start(seed: u64) -> Result<Self, Failure> {
+        let mut world = World::new(seed);
+        let captured = Captured::attach(&mut world)?;
+        Ok(Self { world, captured, of_suites: Vec::new() })
+    }
+
+    /// As `Captured::reading_check`, for a receiver of `suite`.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn reading_check(&mut self, suite: cpb_cipher_suite, bytes: &[u8]) -> Result<Option<String>, Failure> {
+        let known = self.of_suites.iter().find(|(of, _)| *of == suite).map(|(_, reader)| reader.clone());
+        let reader = if let Some(reader) = known {
+            reader
+        } else {
+            let name = format!("reader of suite {:#06x}", suite.0);
+            let reader = self.captured.add_detached(&mut self.world, &name, suite)?;
+            self.of_suites.push((suite, reader.clone()));
+            reader
+        };
+        self.captured.reading_check(&mut self.world, &reader, bytes)
+    }
 }
 
 impl Captured {
@@ -160,6 +215,7 @@ impl Captured {
     pub fn add(&self, world: &mut World, name: &str, suite: cpb_cipher_suite) -> Result<CapturedDevice, Failure> {
         let mut seed = world.seed.to_be_bytes().to_vec();
         seed.extend_from_slice(name.as_bytes());
+        times::suite_begins(suite);
         let answer = self.request(&json::object([
             ("command", Value::Text("new".to_owned())),
             ("device", Value::Text(name.to_owned())),
@@ -252,6 +308,22 @@ impl Captured {
         let type_name = result.get("type").and_then(Value::as_text).ok_or("the reader named no type")?.to_owned();
         let value = result.get("value").cloned().ok_or("the reader gave no value")?;
         Ok(ReadMessage { type_name, value })
+    }
+
+    /// The check of api.md A.5 that a message fails as the second reader of the format reads it, whatever the
+    /// state of its receiver (format 3.5); none for one that reads without an error.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn reading_check(
+        &self,
+        world: &mut World,
+        reader: &CapturedDevice,
+        bytes: &[u8],
+    ) -> Result<Option<String>, Failure> {
+        let result = self.command(world, reader, "reading_check", [("bytes", json::hex(bytes))])?;
+        Ok(result.get("check").and_then(Value::as_text).map(str::to_owned))
     }
 
     /// What the captured device `reader` finds in a group copy given with the public `recovery_key`. The
@@ -582,6 +654,10 @@ impl Captured {
 
     /// Sends one request and reads its answer.
     fn request(&self, request: &Value) -> Result<Answer, String> {
+        times::of(times::Worker::CapturedDevices, || self.answer_of(request))
+    }
+
+    fn answer_of(&self, request: &Value) -> Result<Answer, String> {
         let mut process = self.process.borrow_mut();
         let line = request.to_text();
         let written = writeln!(process.input, "{line}").and_then(|()| process.input.flush());
@@ -723,8 +799,7 @@ pub fn confirmation_changes(field: &str, change: Value) -> Value {
 /// The cipher suites the library supports, or a failure in `failed` if it supports none.
 #[must_use]
 pub fn supported_suites(test: &str, failed: &mut Vec<String>) -> Vec<cpb_cipher_suite> {
-    let suites: Vec<cpb_cipher_suite> =
-        crate::SUITES.iter().copied().filter(|suite| crate::supports(*suite).0).collect();
+    let suites = crate::observe::supported_suites();
     if suites.is_empty() {
         failed.push(format!("{test}: the library supports no cipher suite (format 4.11)"));
     }
@@ -1062,6 +1137,49 @@ impl Captured {
         Ok(bytes_of(&self.quietly(world, bearer, "host_line_of", request)?.0, "bytes")?)
     }
 
+    /// The content of the bootstrap packet the captured host `host` sends, made by the next minor version: the
+    /// group state in it with `tail` bytes before the owner signature, and the owner key confirmation in that
+    /// with `inner_tail` bytes before the confirming signature, each signed over its tail (format 3.3).
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn bootstrap_with_tails(
+        &self,
+        owner: &OwnerKeys,
+        host: &CapturedDevice,
+        (tail, inner_tail): (usize, usize),
+    ) -> Result<Vec<u8>, Failure> {
+        let [tail, inner_tail] = [tail, inner_tail].map(|length| json::hex(&vec![TAIL_BYTE; length]));
+        let holder = Value::Text(host.name.clone());
+        let fields = [("holder", holder), ("tail", tail), ("inner_tail", inner_tail)];
+        self.owner_message(owner, "owner_bootstrap_with_tails", fields)
+    }
+
+    /// As `bootstrap_with_tails`, of the group state update packet for the group member `peer`, which holds the
+    /// group state with the number `held` (format 9.7).
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn update_with_tails(
+        &self,
+        owner: &OwnerKeys,
+        host: &CapturedDevice,
+        (peer, held): (&[u8], u32),
+        (tail, inner_tail): (usize, usize),
+    ) -> Result<Vec<u8>, Failure> {
+        let [tail, inner_tail] = [tail, inner_tail].map(|length| json::hex(&vec![TAIL_BYTE; length]));
+        let fields = [
+            ("holder", Value::Text(host.name.clone())),
+            ("peer", json::hex(peer)),
+            ("held_number", Value::Number(i128::from(held))),
+            ("tail", tail),
+            ("inner_tail", inner_tail),
+        ];
+        self.owner_message(owner, "owner_update_with_tails", fields)
+    }
+
     /// The signature of the group owner over the group state the captured device `holder` holds, were
     /// its Group another one with `group_changes`: in the signature content, and unless
     /// `in_context_alone` in the group state too (`owner_signature_of_state` of
@@ -1158,11 +1276,26 @@ pub fn sealed_bytes(
     peer: &[u8],
     content: &[u8],
 ) -> Result<Vec<u8>, Failure> {
+    sealed_bytes_under(world, captured, (sender, PAIR), peer, content)
+}
+
+/// As `sealed_bytes`, under the key that the first member of `from` holds of the exchange its second names.
+///
+/// # Errors
+///
+/// As `sealed_bytes`.
+pub fn sealed_bytes_under(
+    world: &mut World,
+    captured: &Captured,
+    (sender, exchange): (&CapturedDevice, &str),
+    peer: &[u8],
+    content: &[u8],
+) -> Result<Vec<u8>, Failure> {
     let (result, _) = captured.quietly(
         world,
         sender,
         "send_content",
-        [("peer", json::hex(peer)), ("exchange", Value::Text(PAIR.to_owned())), ("raw", json::hex(content))],
+        [("peer", json::hex(peer)), ("exchange", Value::Text(exchange.to_owned())), ("raw", json::hex(content))],
     )?;
     Ok(bytes_of(&result, "packet")?)
 }

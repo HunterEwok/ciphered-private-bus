@@ -255,9 +255,135 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Removal notice (format 7.6): a host answers each session of a key that its group state does
   not name at most once in each of its own sessions, and no longer each such key once. A removed device
   that begins a new session is told again.
+- C interface: `cpb_core_memory_size` and `cpb_core_init` give `CPB_STATUS_INVALID_ARGUMENT` for a
+  `max_queued_outputs` below 3 and for a `max_hosted_members` above 65535. Before, a core was made with a
+  table of one or two outputs, which has no room for the records of a group state it takes, and a larger
+  `max_hosted_members` counted as 65535.
+- C interface: `cpb_core_update_owner_key` leaves room in the group copy for the owner key update with which
+  another device becomes the host. Of the owner key updates after the full group state a device holds, a
+  device that took a group copy and made none on itself yet makes one while they are no more than
+  `kept_owner_key_updates` with it, and any other device while they are fewer; one more gives
+  `CPB_STATUS_CAPACITY` until a group state of the epoch reached is approved. Before, a host made as many
+  as it keeps, and no device that took the group copy saved then could make its own.
+  `cpb_core_memory_size` and `cpb_core_init` give `CPB_STATUS_INVALID_ARGUMENT` for a
+  `kept_owner_key_updates` below 2 with a `max_hosted_members` above 0.
+- C interface: a call whose output shares a byte with another pointer of the same call gives
+  `CPB_STATUS_INVALID_ARGUMENT` and writes nothing. An output is a buffer over its whole capacity, the place
+  of a length or a number, or a structure the call fills; the other pointer is anything the call reads,
+  another output, or the memory of the core the call is made on. Before, such a call wrote the output over
+  what it had not read yet, or over the core.
+- C interface: a call on a core that is given something to read in the memory of that core gives
+  `CPB_STATUS_INVALID_ARGUMENT`. Before, the core read it while it changed the memory it lies in. A buffer of
+  length 0 lies nowhere.
+- C interface: bytes the core lends in a `cpb_bytes` are copied before they are given back to the same core,
+  since they lie in its memory. The `code_number` and the `proposed_display_name` of an admission request, from
+  `cpb_core_get_admission_request` or from the event, were taken as they were lent by
+  `cpb_core_draft_add_member` and `cpb_core_drop_admission_request`, which now give
+  `CPB_STATUS_INVALID_ARGUMENT` for them.
 
 ### Fixed
 
+- A core of the Rust crate that is dropped without `Core::wipe` erases its tables too, with the keys of its
+  pipes and the secrets of its codes, not only its areas: they stayed in the memory of the caller. The copies
+  of secrets on the stack that the core made while it read the record of the random seed and while it
+  encoded a point of suite 0x0005 are erased, and the random bytes waiting for the generator are erased
+  with writes the compiler may not remove. `cpb_core_wipe` erased the whole memory before and still does.
+- Suites 0x0005 and 0x0006: a signature whose random value `k`, or whose `r` or `s`, is zero is made again
+  with the next random bytes, as GOST R 34.10-2012 and SM2 have it, with at most three draws for one
+  signature. Before, such a draw, which has a probability of about `1 / q`, ended the call with
+  `CPB_STATUS_INTERNAL`. This holds for a signature with the device key held in the library and for
+  `cpb_sign_with_owner_key`.
+- `cpb_core_poll_store` took the records given back as soon as they made the device a host without
+  a group state: a record given back after it was refused with `CPB_STATUS_WRONG_STATE`, so the
+  records could not be given back in any order by an application that polls after every input. A
+  command called between two records did the same, and acted on the part of the records given so
+  far: a group could be created over records not read yet. The core now takes the records only with
+  the first `cpb_core_start_session`, or with the next `cpb_core_handle_timeout` when they make the
+  device a host without a group state. From the first record given back until then,
+  `cpb_core_load_record` is accepted whatever is polled in between, and a call that changes the
+  device, its group, its codes or its records gives `CPB_STATUS_WRONG_STATE`, changes nothing and
+  queues nothing, the record of the random seed neither. A new device that was given back its
+  records therefore calls `cpb_core_start_session` before it issues a code or begins its
+  bootstrapping. A device that was given no record of a device key takes what it was given with
+  `cpb_core_generate_device_key` or `cpb_core_set_external_device_key` instead: the record of the
+  boot count and the random seed, which it wrote before its key, and the registration of a printed
+  short bootstrapping code. Any other record without a device key gives
+  `CPB_STATUS_INVALID_RECORD` there.
+- After a `cpb_core_start_session` that failed, for want of random bytes or because the core could
+  not go on yet, the state snapshot of a host that had issued no group state certificate showed
+  the group of its records. A host without a group state whose records of copied keys were refused
+  kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- A `GroupState` whose `OwnerKeyConfirmation` had a header of another major version, of an unknown
+  kind or of another kind, or a length that ended it before its cipher suite, was discarded with
+  `CPB_CHECK_CIPHER_SUITE` when the two bytes after that header named another cipher suite. Those
+  bytes are now read as the cipher suite only behind the header of an `OwnerKeyConfirmation` and
+  within its length, and the message is discarded with the check its header breaks.
+- A device outside a group that had begun no bootstrapping read a message only by its header when
+  the message named no cipher suite the device has: a message that broke a rule of reading was
+  discarded with `CPB_CHECK_NONE`, or with the check of a code that is not open, as one the
+  device does not take in its state. Such a device now reads the message in every cipher suite
+  of its configuration, and a message that none of them reads is discarded with the check of
+  the rule it breaks: `CPB_CHECK_CIPHER_SUITE` for a cipher suite the device does not have,
+  `CPB_CHECK_MALFORMED` for bytes past the last field.
+- `cpb_core_issue_bootstrapping_code` drew the random bytes of the code before it checked the room
+  for it: a call with too little room, as one that only asks for the length, gave
+  `CPB_STATUS_SEED_NOT_STORED` or `CPB_STATUS_NEEDS_ENTROPY` on a host whose random seed was not
+  stored yet. The room is checked first now, and such a call gives `CPB_STATUS_BUFFER_TOO_SMALL`
+  and the length, as `cpb_core_issue_device_bootstrapping_code` does.
+- `cpb_core_forget_transfers` raised the threshold of transfer numbers of a sender on a device that
+  takes no transfer: one that is bootstrapped and that no group state names yet, and the host after
+  the group closure. The function changes nothing there now, as the reactions of the format say.
+- `cpb_core_open_short_code_window` opened a window over an open one while the table of events was
+  full; when the new window closed before the application polled an event, the report of its end
+  took the place of the report of the first, and `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` of the first
+  window was never given. The function now gives `CPB_STATUS_CAPACITY` and leaves the open window as
+  it is when the table of events has no room for what the end of that window reports.
+- A new device kept its count of failed attempts with a short bootstrapping code raised after the
+  record of that count could not be written, although the attempt ended with nothing sent and
+  nonvolatile memory held the count before it. In the suite with SESPAKE the twentieth such attempt
+  was reported with `CPB_SHORT_CODE_SPENT` and no window opened any more, while the registration
+  stayed and the code worked again after a restart. After a failed write the device now holds the
+  counts that nonvolatile memory holds: `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` gives the counts
+  before the attempt, and the window stays open. Counts lowered after the tag of the host verified
+  go back to the raised ones in the same way when their record cannot be written.
+- The core gave the request for a record while an earlier request for the record of the same kind
+  and index was not confirmed: two records of the boot count of sessions started one after the
+  other, two records of the count of failed attempts with a short bootstrapping code, or of the
+  registration of two such codes issued one after the other. An application that carried the two
+  requests out in the other order kept the earlier bytes: a boot count the device had passed, after
+  which the next startup announces a boot count again and the device is stopped as copied, or a
+  short code the device no longer takes. `cpb_core_poll_store` now gives the later request only
+  after `cpb_core_confirm_store` for the earlier one; requests for other records are not held back.
+- A host could hold two admission requests with one code number, which is how the application names
+  a request: the code number of a short code comes from the salt that the new device chooses and
+  sends in the clear, and a code issued by a new device could be accepted again after it was used.
+  `cpb_core_draft_add_member` and `cpb_core_drop_admission_request` then took the first of the two.
+  The host now discards with `CPB_CHECK_ONCE` a short code announcement and a bootstrap
+  acknowledgement whose admission request would have the code number of one it holds, and the code
+  stays open; `cpb_core_accept_bootstrapping_code` gives `CPB_STATUS_INVALID_ARGUMENT` for such a
+  code.
+- A new device took a group state shown to it in a bootstrap packet that was longer than the core
+  holds, one of a later minor version with more fields, when the record had room for it without the
+  display name of the group. The core then could not read its own record: it queued log records with
+  `CPB_STATUS_INTERNAL` at every call, and after a restart refused the record with
+  `CPB_STATUS_INVALID_RECORD`. Such a packet is now discarded with `CPB_CHECK_CAPACITY` and nothing of
+  it is written. A group state that long offered to a group member is discarded with
+  `CPB_CHECK_CAPACITY` too, where the log record named `CPB_CHECK_MALFORMED`.
+- `cpb_core_approve_draft` gave `CPB_STATUS_OK` while the record of the random seed of this startup
+  was not confirmed, and the approval then waited for it without telling the application; if that
+  record failed, a host without a group state stayed there until it was told the time. It now gives
+  `CPB_STATUS_SEED_NOT_STORED`, begins nothing and asks for no owner signature; the same draft is
+  approved by the next call after the record is confirmed.
+- A new device whose bootstrapping ended after it had written some of the records of the group state
+  shown, by a loss of power, a record that failed, or a group created on it or a group copy given to
+  it meanwhile, kept those records. Once a group was created on it or it took a group copy, the next
+  start read them as the records of a group member and `cpb_core_start_session` gave
+  `CPB_STATUS_INVALID_RECORD` from then on. The device now has what is left of them deleted, before
+  the first record of the group or of the group copy and before the records of the next group state
+  it is shown.
+- A record of what the group owner makes on a device, or the deletion of one, that the application
+  reported as failed was asked for again only at the next `cpb_core_handle_timeout` or after a
+  restart. `cpb_core_start_session` now has it asked for again too, as it does for the other records.
 - A former host on which the group owner had approved a group state that it did not take did not start
   again if it lost its power, or a record failed, while it wrote the records of the group state of the new
   host: `cpb_core_start_session` gave `CPB_STATUS_INTERNAL`. The start read the full group state of the
@@ -345,8 +471,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - `cpb_core_update_owner_key` made one owner key update more after a group state than the device
   keeps, and the group copy saved then was refused with `CPB_STATUS_CAPACITY` by every device of the
   same limits: the latest copy could restore no device. The call now returns `CPB_STATUS_CAPACITY`
-  until a group state of the epoch reached is approved. A device that keeps no update still makes
-  the first one after its group state.
+  until a group state of the epoch reached is approved.
+- A suspended group member that began a new session sent setup and data packets to the host until it took
+  a group state certificate in that session: `cpb_core_open_transfer` and `cpb_core_send_data` returned
+  `CPB_STATUS_OK`, though `cpb_core_state` showed the device as suspended, and the host discarded the
+  packets. They now return `CPB_STATUS_SUSPENDED` while the group state certificate the device holds
+  names its line as suspended, whichever session it was taken in, until a later certificate or a new group
+  state.
 - A host that took copied key evidence while it held a pipe with a device it had bootstrapped, which
   its group state did not name yet, returned `CPB_STATUS_INTERNAL` from every
   `cpb_core_poll_transmit` as long as that pipe lasted. It owes such a device no evidence now.

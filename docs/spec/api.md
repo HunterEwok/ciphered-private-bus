@@ -177,6 +177,14 @@ to perform necessary allocations" [BEARSSL].
 A structure that the application passes to the library stays the application's; the library copies
 what it keeps before the function returns.
 
+The buffers of one call are apart. An output of a call shares no byte with another pointer of the
+same call, and no buffer of a call, read or written, lies in the memory of the object the call is
+made on. An output is a buffer over the whole capacity stated for it, the place of a length
+or a number, or a structure the call fills. A call that breaks this returns
+`CPB_STATUS_INVALID_ARGUMENT` and writes nothing. The library compares the addresses as the call
+states them, so a capacity stated larger than the buffer is may reach another pointer of the call;
+a pointer to no bytes overlaps nothing.
+
 ### 2.3. Versions and Structure Sizes
 
 `CPB_API_VERSION_MAJOR`, `CPB_API_VERSION_MINOR` and `CPB_API_VERSION_PATCH` give the version of the
@@ -219,7 +227,8 @@ different threads, as long as they use distinct context structures and buffers" 
 Every function states in the header which of the two it is. The functions that take no object
 (`cpb_api_version`, `cpb_build_features`, `cpb_get_suite_lengths`, `cpb_status_class`,
 `cpb_status_text`, `cpb_describe_log_record`, `cpb_make_owner_key_pair`,
-`cpb_make_owner_key_pair_from_seed`, `cpb_sign_with_owner_key`) are thread-safe.
+`cpb_make_owner_key_pair_from_seed`, `cpb_sign_with_owner_key`, `cpb_core_memory_size`) are
+thread-safe.
 
 The usual ways to own a core are a single-threaded event loop (`poll`, `epoll`, `kqueue`, a loop of
 a user interface framework, the main loop of firmware), an actor or a single-threaded dispatcher
@@ -282,8 +291,13 @@ time gets the same outputs, so a failed run can be repeated from its seed (Secti
 
 A poll function that gives bytes (a message, a record, an event payload, content to sign) lends
 them in a `cpb_bytes`. The bytes stay valid until the next call into the same object. An
-application that needs them longer copies them. Nothing that the library lends is freed by the
-application.
+application that needs them longer copies them, also to give them to that call: lent bytes lie in
+the memory of the object, so a call into the object that is given them returns
+`CPB_STATUS_INVALID_ARGUMENT` (Section 2.2). A code number that names an admission request for a
+later call is such a copy. `cpb_protocols_handle_event` of `cpb_application_protocols.h` is not a
+call into the core: it is made on the object of the application protocols, takes the core beside it
+and is given an event with the bytes that this core lent, which it reads before it calls the core.
+Nothing that the library lends is freed by the application.
 
 A message or record longer than `max_message_part` is lent in parts, each with the offset of its
 first byte and the length of the whole; the parts come in order. In the other direction, the
@@ -298,8 +312,9 @@ the C interface is one static library with one header. A build MAY leave out par
 does not need: hosting a group, with which the group owner manages it (Section 8), and private keys
 held in the library, with which the functions for owner keys kept as bytes go (Section 8.1).
 `cpb_build_features` returns the parts the build has as a set of `cpb_build_feature` bits; a
-function of a part left out returns `CPB_STATUS_NOT_BUILT`. A build for a microcontroller that never
-hosts contains only the group member, bootstrapping as a new device, and the external signer.
+function of a part left out returns `CPB_STATUS_NOT_BUILT`, whatever its arguments and the state of
+its object. A build for a microcontroller that never hosts contains only the group member,
+bootstrapping as a new device, and the external signer.
 
 No panic or other failure of the library crosses the interface: a defect of the library gives
 `CPB_STATUS_INTERNAL` with a log record. The interface uses only fixed-width integers, `size_t`,
@@ -319,14 +334,26 @@ fails when a call exceeds it. A device whose stack is small chooses the build ac
    that holds no random seed needs them for its first one (Section 2.5). Optionally, it chooses the
    diagnostics mode (Section 9.3).
 3. It gives back every record it holds with `cpb_core_load_record`, in any order of records and in
-   order of the parts of each (Section 5.2). A device that holds no records is new: it makes its
-   device key with `cpb_core_generate_device_key`, or names a key held outside with
-   `cpb_core_set_external_device_key`.
+   order of the parts of each (Section 5.2). A device that holds no record of a device key is new:
+   after its records it makes its device key with `cpb_core_generate_device_key`, or names a key
+   held outside with `cpb_core_set_external_device_key`. Such a device can hold only the record of
+   the boot count and the random seed, which it wrote before its key, and the registration of a
+   printed short bootstrapping code (Section 7.3): the call takes them, any other record gives
+   `CPB_STATUS_INVALID_RECORD`, and no record is given back after it. A device whose key is held
+   outside keeps a record of the public key and gives it back at the next start as any record; it
+   does not name the key again.
 4. It calls `cpb_core_start_session`. The core raises the boot count, makes a new random seed and
    asks to store both in one record; once the application confirms the record, the core announces
    the session ([FORMAT], Section 7.1). A host without a group state starts no session: it goes on
    with what the group owner does on it (Section 8). The state snapshot shows that role before the
    first session (Section 5.3).
+
+The core takes the records given back with the first `cpb_core_start_session`, or, when they make
+the device a host without a group state, with the next `cpb_core_handle_timeout`. From the first
+record given back until then, more records may come whatever is polled in between, and a call that
+changes the device, its group, its codes or its records gives `CPB_STATUS_WRONG_STATE`, changes
+nothing and queues nothing. A new device that was given back its records therefore starts its
+session before it issues a code or begins its bootstrapping.
 
 ### 3.2. The Loop
 
@@ -367,7 +394,8 @@ Before it frees the memory of a core, the application calls `cpb_core_wipe`. The
 with zeros everything the object holds in that memory: its keys, its secrets, its sessions and the
 state of its random generator, with writes the compiler may not remove, as the `zeroize` crate does
 [ZEROIZE]. It leaves only a mark, by which every later call on the object returns
-`CPB_STATUS_WRONG_STATE`; a new object is made with `cpb_core_init`. Freed memory that was not wiped
+`CPB_STATUS_WRONG_STATE`, except a function of a part the build left out (Section 2.7); a new object
+is made with `cpb_core_init`. Freed memory that was not wiped
 still holds the keys of the device until it is written over.
 
 The records in nonvolatile memory are the application's (Section 5.2); wiping the object does not
@@ -1216,7 +1244,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_make_owner_key_pair` | Common definitions | any | Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key as bytes: an owner key, a recovery key or the confirming key of epoch 0. The library keeps neither key and wipes its working memory before it returns. The private key is in the form of the library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |
 | `cpb_make_owner_key_pair_from_seed` | Common definitions | any | Makes the owner key pair that a seed determines (api.md 8.1), for a group owner who keeps the seed in place of the private key. The same seed gives the same key pair in every version and every build of the library. The library keeps neither the seed nor a key and wipes its working memory before it returns; the form of the keys and a buffer that is too small are as for cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher suite sets, or one that is outside the range of its private keys: the application takes another seed. The seed comes from a random source suited for keys and is kept as a private key is (FIPS 204, 3.6.3); FIPS 204 and FIPS 205 leave making a key pair from a given seed to testing, so a build that needs validation against them leaves this function out, with its part of the library (CPB_BUILD_FEATURE_KEY_IN_LIBRARY). |
 | `cpb_sign_with_owner_key` | Common definitions | any | Signs the content of a signature request with a private key of the group owner that the application gives as bytes. The key is in the memory of the library only during the call, and the library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |
-| `cpb_core_memory_size` | The CPB logical device | one | Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. |
+| `cpb_core_memory_size` | The CPB logical device | any | Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. |
 | `cpb_core_init` | The CPB logical device | one | Makes a core in the given memory. The core holds nothing of a group yet; the application loads its records and starts a session. |
 | `cpb_core_wipe` | The CPB logical device | one | Overwrites with zeros everything the core holds in the memory given to cpb_core_init: keys, secrets, sessions and the state of its random generator, with writes the compiler may not remove. It leaves only a mark, by which every later call on the core returns CPB_STATUS_WRONG_STATE; the application may then free or reuse the memory. The records in nonvolatile memory are the application's, which deletes them itself. |
 | `cpb_core_set_diagnostics_mode` | The CPB logical device | one | Chooses how much of the cause an error description shows. The default follows the build of the library; this call is the one way to override it, at any time. |
@@ -1275,7 +1303,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_draft_set_group_name` | The CPB logical device | one | Sets the display name of the group (goal 2). |
 | `cpb_core_draft_set_application_data_hash` | The CPB logical device | one | Sets the application data hash of the group state (format 5, 6.1). The core takes any value; Nh zero bytes mean that there is no such data. CPB_STATUS_INVALID_ARGUMENT for a length other than Nh of the cipher suite of the group. |
 | `cpb_core_approve_draft` | The CPB logical device | one | The group owner approves the draft (format 11.3). The core gives the group state its number (format 6.1). In the first approval of an epoch it asks the confirming key for the signature of the owner key confirmation (format 6.10); it then asks the owner key for the signature of the group state. Then it asks to store CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the group copy, CPB_RECORD_GROUP_COPY; and once the copy is confirmed it takes the group state as its host, with the first group state certificate at once. It sends nothing of the group state before that. CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_OWNER_KEY in the log record, for an owner key that format 11.3 excludes. CPB_STATUS_WRONG_STATE without a draft that holds a line of this device, a session lifetime and the display name of the group. |
-| `cpb_core_update_owner_key` | The CPB logical device | one | The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the update is not the first one after the group state the device holds in full and would be one more after it than the device keeps (kept_owner_key_updates, format 13.3): no device of the same limits could take the group copy made with it (format 11.5). The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken. |
+| `cpb_core_update_owner_key` | The CPB logical device | one | The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made with the update would leave a device of the same limits no room for the update that a change of the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the last of those the device keeps after the group state it holds in full (kept_owner_key_updates); on a device that took a group copy and has made no update on it yet, when it would be one more than the device keeps. The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken. |
 | `cpb_core_sign_group_closure` | The CPB logical device | one | Makes the group closure of the current epoch, to close the group or in advance (goal 10, format 6.6). The core asks the recovery key for the signature and gives the finished message with cpb_core_poll_transmit to CPB_DESTINATION_APPLICATION; it does not keep it and does not take it. The group closes when the application gives the message to the host or to any group member, as a message from the transport. A group member or a bootstrapped device makes it only after it took a group copy (format 11.6), and gives CPB_STATUS_NOT_HOST otherwise. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT; CPB_STATUS_WRONG_STATE while something the group owner approved is not yet taken. |
 
 ### A.2. Events of the Core
@@ -1341,7 +1369,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_OK` | 0 | `CPB_ERROR_CLASS_NONE` | Done. |
 | `CPB_STATUS_EMPTY` | 1 | `CPB_ERROR_CLASS_NONE` | A poll function has nothing to give now. Not an error. |
 | `CPB_STATUS_DISCARDED` | 2 | `CPB_ERROR_CLASS_EXPECTED` | The core discarded the message it was given (format 3.5) and sends nothing in answer, except as api.md 4.1 says. Not an error of the caller: the log record names the check that failed. |
-| `CPB_STATUS_INVALID_ARGUMENT` | 3 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of the first minor version (api.md 2.3). |
+| `CPB_STATUS_INVALID_ARGUMENT` | 3 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An argument is out of its range, a pointer that must not be NULL is NULL, a struct_size is smaller than the structure of the first minor version (api.md 2.3), or an output of the call overlaps another pointer of it or a buffer of the call lies in the memory of its object (api.md 2.2). |
 | `CPB_STATUS_BUFFER_TOO_SMALL` | 4 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An output buffer is too small; the length it needs is returned. |
 | `CPB_STATUS_MEMORY_TOO_SMALL` | 5 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is smaller than the size the memory_size function returned for the same configuration. |
 | `CPB_STATUS_MISALIGNED_MEMORY` | 6 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |

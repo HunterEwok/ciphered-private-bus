@@ -51,7 +51,7 @@ pub(super) const START_TIME: u64 = 1_000;
 /// The time between two calls of a test that reads the time of each.
 const TIME_STEP: u64 = 250;
 /// The value of a store that names no record.
-const NO_SUCH_STORE: u32 = 0xFFFF;
+pub(super) const NO_SUCH_STORE: u32 = 0xFFFF;
 /// A byte of a public key held outside the core: the core checks only its length.
 const EXTERNAL_KEY_BYTE: u8 = 0x04;
 /// Bytes of `boot_count` in the record of the boot count and the seed, after its header.
@@ -77,18 +77,25 @@ pub(super) struct Memory {
 impl Memory {
     const FILL: u8 = 0xA5;
 
-    fn new(size: usize) -> Self {
+    pub(super) fn new(size: usize) -> Self {
         Self { blocks: vec![Block([Self::FILL; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)], length: size }
     }
 
-    fn start(&mut self) -> *mut c_void {
+    pub(super) fn start(&mut self) -> *mut c_void {
         self.blocks.as_mut_ptr().cast()
     }
 
     /// The `length` bytes asked for, without the rest of the last block.
-    fn bytes(&self) -> &[u8] {
+    pub(super) fn bytes(&self) -> &[u8] {
         // SAFETY: the blocks are plain bytes, at least `length` of them, read while nothing writes them.
         unsafe { core::slice::from_raw_parts(self.blocks.as_ptr().cast::<u8>(), self.length) }
+    }
+
+    /// The last `count` of those bytes. The rest is not read, so a core that lies there stays live.
+    pub(super) fn last_bytes(&self, count: usize) -> Vec<u8> {
+        let before = self.length.checked_sub(count).unwrap();
+        // SAFETY: the `count` bytes behind the first `before` of `length`, read while nothing writes them.
+        unsafe { core::slice::from_raw_parts(self.blocks.as_ptr().cast::<u8>().add(before), count) }.to_vec()
     }
 }
 
@@ -706,7 +713,7 @@ fn a_structure_of_a_later_version_keeps_the_bytes_it_adds() {
 }
 
 /// The last error of a live core.
-fn last_error(handle: *mut CoreHandle) -> LogRecordFields {
+pub(super) fn last_error(handle: *mut CoreHandle) -> LogRecordFields {
     let mut record = empty_log_record();
     // SAFETY: a live core and a structure of the test.
     assert_eq!(unsafe { cpb_core_last_error(handle, &raw mut record) }, Status::Ok.value());
@@ -1328,6 +1335,14 @@ fn a_reference_an_address_and_a_record_are_read_only_up_to_their_length() {
 #[test]
 fn no_length_or_size_passes_the_largest_object_of_the_platform() {
     use cpb::device::config::{ByteAreas, MAX_OBJECT_SIZE, MemoryPlan};
+    /// A record, the length of its description and the description. The text lies behind the other
+    /// two, so that a capacity claimed past its end reaches neither.
+    #[repr(C)]
+    struct Described {
+        record: LogRecordFields,
+        length: usize,
+        text: [c_char; DESCRIPTION_CAPACITY],
+    }
     let plan = |bytes| MemoryPlan {
         store_slots: 0,
         event_slots: 0,
@@ -1366,15 +1381,16 @@ fn no_length_or_size_passes_the_largest_object_of_the_platform() {
     // SAFETY: a live core; the store names no record.
     let status = unsafe { cpb_core_confirm_store(handle, NO_SUCH_STORE, Status::Ok.value(), 0) };
     assert_eq!(status, Status::InvalidArgument.value());
-    let record = last_error(handle);
-    let mut text = [c_char::default(); DESCRIPTION_CAPACITY];
-    let mut length = 0;
+    let mut described =
+        Described { record: last_error(handle), length: 0, text: [c_char::default(); DESCRIPTION_CAPACITY] };
+    let (record, text, length) =
+        (&raw const described.record, (&raw mut described.text).cast(), &raw mut described.length);
     // SAFETY: a record the library filled; the capacity claimed is past the buffer, of which the
     // library writes only the bytes of the description.
-    let status = unsafe { cpb_describe_log_record(&raw const record, text.as_mut_ptr(), usize::MAX, &raw mut length) };
+    let status = unsafe { cpb_describe_log_record(record, text, usize::MAX, length) };
     assert_eq!(status, Status::Ok.value());
     // SAFETY: the library wrote a NUL-terminated text into the buffer.
-    assert_eq!(unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().unwrap(), describe(&record));
+    assert_eq!(unsafe { CStr::from_ptr(described.text.as_ptr()) }.to_str().unwrap(), describe(&described.record));
     // SAFETY: a live core.
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);

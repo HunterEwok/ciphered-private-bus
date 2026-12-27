@@ -14,7 +14,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::{EVENT_KIND_GROUP_CLOSED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_STOPPED, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
@@ -23,7 +23,7 @@ use super::unit_behind::{KEPT, UNAVAILABLE_LENGTH, load_kept, sent_by};
 use super::unit_certify::{group_with_host, sign};
 use super::unit_chain::{epochs, host_line_with, links_of, write_records};
 use super::unit_copied::{TEST_COPIED_KEYS, evidence_of, second_session, settle_first_round};
-use super::unit_epoch::{ONE, ONE_OUTPUT, TWO_OUTPUTS};
+use super::unit_epoch::{NO_ROOM, NONE, ONE, ROOM_FOR_ONE};
 use super::unit_group_support::{TestGroup, key_pair};
 use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
@@ -239,6 +239,32 @@ fn a_member_of_the_last_epoch_that_makes_its_pipe_after_the_closure_is_sent_no_p
     assert_sends(&sent_by(&mut nodes[HOST]), false, &[]);
 }
 
+/// A threshold of transfer numbers above every transfer of the tests.
+const FORGOTTEN_TRANSFERS: u32 = 5;
+
+#[test]
+fn the_host_after_the_closure_raises_no_threshold_of_transfer_numbers() {
+    let mut memories = memories(&closing_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, closing_config());
+    let groups = epochs(&nodes, LINKS);
+    host_starts_closed(&mut nodes[HOST], &groups, 1);
+    join(&mut nodes[FIRST].core, &groups[LINKS], 0);
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    let answer = sent_by(&mut nodes[HOST]);
+    give_to(&mut nodes, FIRST, HOST, &answer[0].bytes).unwrap();
+    let theirs = sent_by(&mut nodes[FIRST]);
+    give_to(&mut nodes, HOST, FIRST, &theirs[0].bytes).unwrap();
+    // It takes no transfer, so it has none to forget: the function changes nothing.
+    let first = nodes[FIRST].device();
+    let host = &mut nodes[HOST].core;
+    let slot = slot_of(host, &first);
+    assert_eq!(host.forget_transfers(first.as_bytes(), FORGOTTEN_TRANSFERS), Ok(()));
+    assert_eq!(host.peer_table[slot].peer.as_ref().unwrap().pipe.transfer_threshold, 0);
+    let unknown = Err(Status::UnknownTransfer);
+    assert_eq!(host.forget_packets(first.as_bytes(), FORGOTTEN_TRANSFERS, FORGOTTEN_TRANSFERS), unknown);
+}
+
 /// Checks that the host after the closure discards `bytes` from the first member by `rule`, and sends
 /// and writes nothing for it.
 fn assert_discards(nodes: &mut [Node<'_>], bytes: &[u8], rule: Rule) {
@@ -348,12 +374,12 @@ fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was() {
     host_closes(host, &group);
 }
 
-/// The events the host reports of the group closure with room for `outputs` of them, in the session
-/// with the largest boot count if `last`, with `waiting` events in the table as its record is
-/// confirmed.
-fn events_of_the_closure(outputs: u32, last: bool, waiting: usize) -> Vec<u32> {
-    let config =
-        config_with(Limits { max_queued_outputs: outputs, ..*closing_config().limits() }, KeyLocation::InLibrary);
+/// The events the host reports of the group closure, after those that waited, in the session with the
+/// largest boot count if `last`: `waiting` events are in its smallest table of events as the record is
+/// confirmed, and `polled` of them are taken.
+fn events_of_the_closure(last: bool, waiting: usize, polled: usize) -> Vec<u32> {
+    let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..*closing_config().limits() };
+    let config = config_with(limits, KeyLocation::InLibrary);
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
     let group = one_epoch(&nodes);
@@ -374,11 +400,11 @@ fn events_of_the_closure(outputs: u32, last: bool, waiting: usize) -> Vec<u32> {
         host.core.report(Event::Ready).unwrap();
     }
     assert_eq!(confirm_with(&mut host.core, Status::Ok)[0], (RecordKind::GroupClosure, ONLY_INDEX));
-    for _ in 0..waiting {
+    for _ in 0..polled {
         assert_eq!(host.core.state().role, Role::Host, "the end of the session waits for room");
         host.core.poll_event().unwrap().unwrap();
     }
-    let kinds = host.event_kinds();
+    let kinds = host.event_kinds().split_off(waiting.checked_sub(polled).unwrap());
     let role = if last { Role::Stopped } else { Role::HostAfterClosure };
     assert_eq!(host.core.state().role, role);
     kinds
@@ -386,11 +412,10 @@ fn events_of_the_closure(outputs: u32, last: bool, waiting: usize) -> Vec<u32> {
 
 #[test]
 fn the_closure_waits_for_room_for_what_it_reports() {
-    assert_eq!(events_of_the_closure(ONE_OUTPUT, false, ONE)[..ONE], [EVENT_KIND_GROUP_CLOSED]);
-    assert_eq!(events_of_the_closure(TWO_OUTPUTS, true, 0), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
-    assert_eq!(events_of_the_closure(TWO_OUTPUTS, true, ONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
-    // A table of one event holds only that the core stopped.
-    assert_eq!(events_of_the_closure(ONE_OUTPUT, true, 0), [EVENT_KIND_STOPPED]);
+    assert_eq!(events_of_the_closure(false, NO_ROOM, ONE)[..ONE], [EVENT_KIND_GROUP_CLOSED]);
+    // The session with the largest boot count ends with two events: with room for one the closure waits.
+    assert_eq!(events_of_the_closure(true, NONE, NONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
+    assert_eq!(events_of_the_closure(true, ROOM_FOR_ONE, ONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
 }
 
 #[test]

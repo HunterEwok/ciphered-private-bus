@@ -18,17 +18,17 @@ use cpb_conformance::captured::{
     Captured, bootstrap_captured, holds_pipe_with, steps_since, supported_suites, took_step,
 };
 use cpb_conformance::group::{
-    event_kinds, group_with_members, hosted_group, reported, settle_network, state_of, step, step_ok,
+    Member, event_kinds, group_with_members, hosted_group, reported, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::observe::{deliver_holding, step_until_new_session};
+use cpb_conformance::observe::{deliver_holding, required, step_until_new_session};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
 };
-use cpb_conformance::states::{discard_claim, discards, message_kind};
-use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind};
+use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5345_5353_494f_4e53;
@@ -93,6 +93,160 @@ fn a_session_that_runs_out_is_followed_by_one_that_sends_again() -> Result<(), F
 /// Whether a message is a packet (format 9.4), not an announcement.
 fn is_packet(envelope: &Envelope) -> bool {
     message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+}
+
+/// How a group member comes to a session in which it has taken no group state certificate yet.
+#[derive(Clone, Copy, Debug)]
+enum NewSession {
+    /// Its session lifetime runs out.
+    LifetimeEnded,
+    /// Its power fails, and it starts again from its records.
+    PowerCameBack,
+}
+
+/// The group member begins a new session, and the two exchange their announcements; every packet of the host to it
+/// is held and given back, so that it has taken no group state certificate in the session.
+fn begins_a_session_without_a_certificate(
+    world: &mut World,
+    test: &str,
+    member: &Member,
+    host: usize,
+    how: NewSession,
+) -> Result<Vec<Envelope>, Failure> {
+    let before = state_of(world, member.device)?.boot_count;
+    match how {
+        NewSession::LifetimeEnded => {
+            let call = world.set_session_lifetime(member.device, SHORT_SESSION_LIFETIME)?;
+            step_ok(world, test, "api.md 3.1, format 7.1", call)?;
+            let _ = step_until_new_session(world, member.device)?;
+        }
+        NewSession::PowerCameBack => {
+            world.lose_power(member.device)?;
+            let call = world.start_device(member.device, Start::default())?;
+            step_ok(world, test, "api.md 3.1", call)?;
+        }
+    }
+    let from_host = Participant::Device(host);
+    let packets = deliver_holding(world, |envelope| envelope.from == from_host && is_packet(envelope))?;
+    let state = state_of(world, member.device)?;
+    step(
+        world,
+        test,
+        "format 7.1, 7.5, 9.6",
+        "the group member begins a new session and the host sends it a certificate packet, without which it is not ready",
+        &format!(
+            "{how:?}: boot count {before} then {}; ready {}; {} packets of the host held",
+            state.boot_count,
+            state.ready,
+            packets.len()
+        ),
+        state.boot_count > before && !state.ready && !packets.is_empty(),
+    )?;
+    Ok(packets)
+}
+
+/// The host suspends a group member, which takes the certificate. In the new session it begins once its session
+/// lifetime runs out, before it takes a certificate in it, that suspension still holds it back, from the host
+/// too: it opens no transfer. After a power failure, of which only the number and the hash of the certificate are
+/// left (format 6.7), it is held back or the host takes nothing of what it sends. With the certificate packet of
+/// the session it is suspended as before, and sends again once the host ends the suspension.
+///
+/// Requirement: F-026
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_suspended_member_stays_so_in_a_new_session_before_its_certificate() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_sessions.rs::a_suspended_member_stays_so_in_a_new_session_before_its_certificate";
+    for how in [NewSession::LifetimeEnded, NewSession::PowerCameBack] {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
+        let member = member_at(&group, 0)?;
+        let host = group.host.device;
+        let call = world.suspend_member(host, &member.reference)?;
+        step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        settle_network(&mut world, TEST)?;
+        let packets = begins_a_session_without_a_certificate(&mut world, TEST, &member, host, how)?;
+        let mark = world.mark();
+        let (opened, _) = open_run_transfer(&mut world, &member, &group.host, RUN_TRANSFER_LENGTH)?;
+        let _ = deliver_holding(&mut world, |envelope| envelope.from == Participant::Device(host))?;
+        let (taken, _) = transfers_taken(&world, host, mark, &member.reference);
+        let held_back = opened == cpb_status::CPB_STATUS_SUSPENDED;
+        let (expected, is_right) = match how {
+            NewSession::LifetimeEnded => (
+                "a group member whose certificate suspends it opens no transfer to the host in its next session \
+                 before it takes a certificate in it: CPB_STATUS_SUSPENDED, and the host opens none",
+                held_back,
+            ),
+            NewSession::PowerCameBack => (
+                "a suspended group member that starts again opens no transfer to the host before it takes a \
+                 certificate: CPB_STATUS_SUSPENDED, or the host discards its setup packet",
+                held_back || opened == cpb_status::CPB_STATUS_OK,
+            ),
+        };
+        let claim = required(TEST, &["F-026"], "goal 9; format 6.7, 9.5; api.md 4", expected);
+        let observed = format!("{how:?}: open {opened:?}; the host took {taken:?}");
+        check(&world, claim, &observed, is_right && taken.is_empty())?;
+
+        for packet in &packets {
+            world.deliver_to(packet, Participant::Device(member.device))?;
+        }
+        settle_network(&mut world, TEST)?;
+        let ready = state_of(&mut world, member.device)?.ready;
+        let (opened, _) = open_run_transfer(&mut world, &member, &group.host, RUN_TRANSFER_LENGTH)?;
+        let expected = "with the certificate packet of the session the group member is ready and still suspended: \
+                        CPB_STATUS_SUSPENDED";
+        let claim = required(TEST, &["F-026"], "goal 9; format 6.7, 9.5; api.md 4", expected);
+        let observed = format!("{how:?}: ready {ready}; open {opened:?}");
+        check(&world, claim, &observed, ready && opened == cpb_status::CPB_STATUS_SUSPENDED)?;
+        let call = world.cancel_suspension(host, &member.reference)?;
+        step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        settle_network(&mut world, TEST)?;
+        transfer_goes_through(&mut world, TEST, "goal 9; format 6.7, 9.5", &member, &group.host)?;
+    }
+    Ok(())
+}
+
+/// The host suspends a group member, and no certificate that says so reaches it: it begins a new session, takes no
+/// certificate in it and, not knowing of the suspension, opens a transfer to the host. The host knows its own
+/// suspensions and discards the setup packet.
+///
+/// Requirement: F-026
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_takes_nothing_of_a_member_that_has_not_heard_it_is_suspended() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_sessions.rs::a_host_takes_nothing_of_a_member_that_has_not_heard_it_is_suspended";
+    let mut failed = Vec::new();
+    for how in [NewSession::LifetimeEnded, NewSession::PowerCameBack] {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
+        let member = member_at(&group, 0)?;
+        let host = group.host.device;
+        let call = world.suspend_member(host, &member.reference)?;
+        step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        let _ = deliver_holding(&mut world, |envelope| envelope.from == Participant::Device(host))?;
+        let _ = begins_a_session_without_a_certificate(&mut world, TEST, &member, host, how)?;
+        let (opened, _) = open_run_transfer(&mut world, &member, &group.host, RUN_TRANSFER_LENGTH)?;
+        let sent: Vec<Envelope> = world.take_in_flight().into_iter().filter(is_packet).collect();
+        step(
+            &world,
+            TEST,
+            "goal 9; format 6.7, 9.5",
+            "a group member that holds no certificate with its suspension opens a transfer to the host before it takes \
+             a certificate in its session: CPB_STATUS_OK and a setup packet",
+            &format!("{how:?}: open {opened:?}; {} packets sent", sent.len()),
+            opened == cpb_status::CPB_STATUS_OK && !sent.is_empty(),
+        )?;
+        let expected = "the host discards the setup packet of a group member it suspended, before that member takes a \
+                        certificate in its session: CPB_STATUS_DISCARDED, the log names CPB_CHECK_SUSPENSION, nothing \
+                        sent, stored or reported";
+        let claim = discard_claim(TEST, &["F-026"], "goal 9; format 6.7, 9.5; api.md A.5", expected);
+        for packet in sent {
+            let named = cpb_check::CPB_CHECK_SUSPENSION;
+            if !discards_naming(&mut world, claim, host, &packet.from_address, packet.bytes.clone(), named)? {
+                failed.push(format!("F-026 {how:?}: a setup packet of the suspended member was taken"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The host certifies twice more (a suspension of the member and its end), and the group member

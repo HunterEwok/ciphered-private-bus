@@ -526,10 +526,8 @@ impl Holding {
         }
     }
 
-    /// The updates a host keeps are the latest, and the Groups are of epochs it reached. The first update after
-    /// its group state it makes also if it keeps none, and its group copy leads on by it.
+    /// The updates a host keeps are the latest, and the Groups are of epochs it reached.
     fn compare_the_epochs(&mut self, kept_updates: u32, hosted_epochs: u32) {
-        const ALWAYS_MADE: u32 = 1;
         if self.state.role != cpb_role::CPB_ROLE_HOST && self.state.role != cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE {
             return;
         }
@@ -542,7 +540,7 @@ impl Holding {
         {
             return;
         }
-        if count > kept_updates.max(ALWAYS_MADE) || updates != latest {
+        if count > kept_updates || updates != latest {
             let text = format!("in epoch {epoch} keeps the owner key updates {updates:?}, at most {kept_updates}");
             self.find("format 13.3", &text);
         }

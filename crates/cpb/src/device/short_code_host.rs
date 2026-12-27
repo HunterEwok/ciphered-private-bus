@@ -165,12 +165,17 @@ impl Core<'_> {
         }
         check_announcement_signature(crypto, announcement, message)
             .map_err(|refused| refusal(refused, SECTION_SHORT_CODE, here!()))?;
+        // The new device chooses the salt, and with it the code number: one that an admission request held
+        // has would give the host two requests of one number.
+        let number = code_number(crypto, announcement.pbkdf_salt).map_err(|_| internal(here!()))?;
+        if self.holds_request_with_number(number.as_bytes()) {
+            return Err(discard(Rule::Once, here!()));
+        }
         // The exchange needs random values: nothing changes before one can be made (`api.md` 2.5).
         self.require_stored_seed()?;
         if let Some(failed) = found.failed {
             self.end_exchange(failed);
         }
-        let number = code_number(crypto, announcement.pbkdf_salt).map_err(|_| internal(here!()))?;
         let other = OtherSide {
             device,
             device_key: announcement.device_key,

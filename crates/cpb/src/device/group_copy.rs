@@ -10,11 +10,12 @@
 
 use super::Core;
 use super::approved::{ApprovedChange, decode_recovery_key_proof};
+use super::config::Limits;
 use super::failure::{Failure, here};
 use super::group::with_header;
 use super::host::decode_full_group_state;
 use super::kept::Epochs;
-use super::manage::{Change, Subject};
+use super::manage::{Change, Manager, Subject};
 use crate::codec::{Group, MESSAGE_HEADER_LENGTH, MessageKind, message_header_bytes};
 use crate::limits::next_epoch;
 use crate::status::Status;
@@ -43,6 +44,23 @@ struct CopyMessages<'a> {
     full_group_state: &'a [u8],
     recovery_key_proof: &'a [u8],
 }
+
+/// The most owner key updates after the full group state a device holds, the next one counted, with which
+/// `manager` still makes that next one. A device that took a group copy and made no update yet makes the
+/// one that begins its own epoch up to the number a device of these limits keeps; any other device stops
+/// one short of it, which leaves that update its place in the group copy (format 11.6).
+fn most_updates_after_state(manager: Manager, limits: &Limits) -> u32 {
+    let kept = limits.kept_owner_key_updates;
+    match manager {
+        Manager::MemberWithCopy { .. } | Manager::WithoutState { own_epoch: false, .. } => kept,
+        Manager::Host { .. } | Manager::WithoutState { own_epoch: true, .. } => {
+            kept.saturating_sub(UPDATE_OF_A_NEW_HOST)
+        }
+    }
+}
+
+/// The owner key update a device that takes a group copy makes to become the host.
+const UPDATE_OF_A_NEW_HOST: u32 = 1;
 
 impl Core<'_> {
     /// The messages of the group copy of the change being made.
@@ -78,21 +96,18 @@ impl Core<'_> {
         length.and_then(|length| self.areas.full_group_state.get(..length)).ok_or_else(|| internal(here!()))
     }
 
-    /// Whether a group copy made with one more owner key update can lead from the Group of the full group
-    /// state of the core to the Group that update reaches (format 11.5, check 2): the core keeps every
-    /// update between its full group state and the Group it holds, and with the new one they are no more
-    /// than a device of these limits keeps, so that such a device takes the copy. A core that keeps none
-    /// makes the first update after its full group state.
-    pub(super) fn can_lead_from_full_state(&self) -> Result<bool, Failure> {
+    /// Whether the device makes one more owner key update (format 11.6, 13.3). The core keeps every update
+    /// between its full group state and the Group it holds, and with the new one they are no more than
+    /// `most_updates_after_state` allows, so that a device of these limits takes the group copy made with it
+    /// and can lead from that group state to the Group the update reaches (format 11.5, check 2).
+    pub(super) fn has_room_for_update(&self, manager: Manager) -> Result<bool, Failure> {
         let (_, full, _) =
             decode_full_group_state(self.full_state_record()?, &self.config).map_err(|_| internal(here!()))?;
         let from = u32::from(full.group_state.group().epoch);
         let held = u32::from(self.managed_group()?.epoch);
-        if from == held {
-            return Ok(true);
-        }
         let after_update = held.saturating_sub(from).saturating_add(1);
-        Ok(self.kept_range().has(from) && after_update <= self.config.limits().kept_owner_key_updates)
+        let all_kept = from == held || self.kept_range().has(from);
+        Ok(all_kept && after_update <= most_updates_after_state(manager, self.config.limits()))
     }
 
     /// Gives each piece of the group copy to `take`, in order.

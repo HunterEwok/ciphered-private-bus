@@ -14,15 +14,15 @@
     feature = "suite-0x0006"
 ))]
 
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::Event;
 use super::log::LogRecord;
-use super::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason};
+use super::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, Rule, StopReason};
 use super::random::MIN_ENTROPY_LENGTH;
 use super::records::{BOOT_COUNT_AND_SEED_LENGTH, RECORD_HEADER_LENGTH};
-use super::store::StoreSlot;
+use super::store::{StoreContent, StoreQueue, StoreSlot};
 use super::unit_support::*;
-use super::{Core, Tables};
+use super::{Core, GivenRecords, Tables, TakenGroup};
 use crate::codec::CipherSuite;
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -288,6 +288,36 @@ fn the_seed_record_is_not_taken_once_this_startup_made_its_seed() {
     assert_eq!(load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART), Err(Status::WrongState));
 }
 
+/// The boot counts of the first two sessions of a device.
+const FIRST_TWO_BOOT_COUNTS: (u32, u32) = (1, 2);
+
+#[test]
+fn a_record_is_not_lent_before_the_earlier_one_of_its_kind_and_index_is_confirmed() {
+    for result in [Status::Ok, Status::StorageFailed] {
+        let config = test_config();
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let suite = u32::from(first_suite().value());
+        core.add_entropy(&ENTROPY).unwrap();
+        assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+        store_next(&mut core);
+        core.generate_device_key(suite).unwrap();
+        store_next(&mut core);
+
+        // Two sessions started one after the other queue two records of the boot count: written in
+        // the other order, they would leave the smaller boot count in nonvolatile memory.
+        core.start_session(NOW).unwrap();
+        let first = poll_record(&mut core).unwrap();
+        core.start_session(NOW).unwrap();
+        assert!(poll_record(&mut core).is_none(), "the first is not confirmed");
+        core.confirm_store(first.store_id, result.value(), PLATFORM_CODE).unwrap();
+        let second = poll_record(&mut core).unwrap();
+        assert_eq!((first.kind, first.index), (second.kind, second.index));
+        assert_eq!((boot_count_of(&first), boot_count_of(&second)), FIRST_TWO_BOOT_COUNTS, "{result:?}");
+        assert!(poll_record(&mut core).is_none());
+    }
+}
+
 #[test]
 fn a_failed_write_leaves_nothing_that_depended_on_it() {
     let config = test_config();
@@ -354,8 +384,21 @@ fn confirmations_name_a_record_polled_whole() {
 }
 
 #[test]
+fn the_smallest_tables_hold_what_a_step_of_the_core_puts_in_them_together() {
+    let least = usize::try_from(MIN_QUEUED_OUTPUTS).unwrap();
+    let records = [
+        usize::from(super::state::GENERATION_RECORDS),
+        super::state::EPOCH_RECORDS,
+        super::former_host::MEMBER_RECORDS.len(),
+    ];
+    // A smaller table would never have room for them, and one of them fills the smallest.
+    assert_eq!(records.into_iter().max(), Some(least));
+    assert!(super::session::LAST_SESSION_EVENTS <= least);
+}
+
+#[test]
 fn a_full_table_of_records_refuses_and_changes_nothing() {
-    let limits = Limits { max_queued_outputs: u32::try_from(ONE).unwrap(), ..test_limits() };
+    let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..test_limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
     let mut memory = Memory::new(&config, FILL_BYTE);
     let mut core = memory.core(config);
@@ -364,7 +407,13 @@ fn a_full_table_of_records_refuses_and_changes_nothing() {
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     let seed = store_next(&mut core);
     core.generate_device_key(suite).unwrap();
-    assert_eq!(core.start_session(NOW), Err(Status::Capacity), "the key record waits");
+    // The key record waits, and records of another kind take the rest of the table.
+    let other = |content: &StoreContent| *content == StoreContent::CertificateNumber;
+    while StoreQueue::has_room(core.store_table, ONE) {
+        core.queue_record(StoreContent::CertificateNumber).unwrap();
+    }
+    assert_eq!(core.start_session(NOW), Err(Status::Capacity), "the table of records is full");
+    StoreQueue::unqueue(core.store_table, other);
     let key = store_next(&mut core);
     core.start_session(NOW).unwrap();
     assert_eq!(boot_count_of(&store_next(&mut core)), 1, "the refused call raised nothing");
@@ -460,6 +509,81 @@ fn at_the_largest_boot_count_the_device_stops() {
     assert!(poll_record(&mut core).is_none());
 }
 
+/// The record of the first random seed of a new device, which holds no device key yet: the one a device
+/// is made with, or the one it wrote before it lost power and wrote no device key.
+fn first_seed_record() -> Polled {
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    core.add_entropy(&ENTROPY).unwrap();
+    assert_eq!(core.generate_device_key(u32::from(first_suite().value())), Err(Status::SeedNotStored));
+    store_next(&mut core)
+}
+
+/// The number of the group state in the record of a removal of the tests.
+const REMOVING_STATE: u32 = 2;
+
+#[test]
+fn a_device_given_the_record_of_its_seed_alone_makes_its_key_with_that_seed() {
+    let seed = first_seed_record();
+    for location in [KeyLocation::InLibrary, KeyLocation::External] {
+        let config = config_with(test_limits(), location);
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let suite = first_suite();
+        let number = u32::from(suite.value());
+        load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART).unwrap();
+        // No random bytes are added: the seed given back is enough. The first call takes the records given
+        // back, as a start does, and none comes after it.
+        if location == KeyLocation::InLibrary {
+            assert_eq!(core.generate_device_key(number), Err(Status::SeedNotStored));
+            let late = load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART);
+            assert_eq!(late, Err(Status::WrongState));
+            let next_seed = store_next(&mut core);
+            assert_eq!((next_seed.kind, boot_count_of(&next_seed)), (RecordKind::BootCountAndSeed, 0));
+            assert_ne!(next_seed.bytes, seed.bytes);
+            assert_eq!(core.generate_device_key(number), Ok(()));
+        } else {
+            let public = vec![ENTROPY_BYTE; suite.lengths().device_key];
+            assert_eq!(core.set_external_device_key(number, &public), Ok(()));
+        }
+        let key = store_next(&mut core);
+        assert_eq!(key.kind, RecordKind::DeviceKey);
+        assert_eq!(load(&mut core, RecordKind::DeviceKey, &key.bytes, LOAD_PART), Err(Status::WrongState));
+        core.start_session(NOW).unwrap();
+        let session = store_next(&mut core);
+        assert_eq!((session.kind, boot_count_of(&session)), (RecordKind::BootCountAndSeed, 1), "{location:?}");
+    }
+}
+
+#[test]
+fn a_device_given_other_records_and_no_device_key_makes_no_key() {
+    let seed = first_seed_record();
+    let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
+    let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
+    removed.truncate(length);
+    for location in [KeyLocation::InLibrary, KeyLocation::External] {
+        let config = config_with(test_limits(), location);
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let suite = first_suite();
+        let number = u32::from(suite.value());
+        let public = vec![ENTROPY_BYTE; suite.lengths().device_key];
+        load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART).unwrap();
+        load(&mut core, RecordKind::Removed, &removed, LOAD_PART).unwrap();
+        // Without the record of its device key a device wrote the record of its seed alone: the set is
+        // refused, and the core goes no further.
+        let make = |core: &mut Core<'_>| match location {
+            KeyLocation::InLibrary => core.generate_device_key(number),
+            KeyLocation::External => core.set_external_device_key(number, &public),
+        };
+        assert_eq!(make(&mut core), Err(Status::InvalidRecord), "{location:?}");
+        assert_eq!(make(&mut core), Err(Status::WrongState));
+        assert_eq!(load(&mut core, RecordKind::DeviceKey, &seed.bytes, LOAD_PART), Err(Status::WrongState));
+        assert!(poll_record(&mut core).is_none());
+    }
+}
+
 #[test]
 fn a_key_held_outside_is_named_once_and_kept_as_a_public_record() {
     let config = config_with(test_limits(), KeyLocation::External);
@@ -549,6 +673,25 @@ fn the_wipe_leaves_only_zeros_and_every_later_call_is_refused() {
     assert!(memory.bytes.iter().all(|byte| *byte == 0), "every area is zero");
     assert!(memory.store.iter().all(|slot| *slot == StoreSlot::default()));
     assert!(memory.log.iter().all(|record| *record == LogRecord::default()));
+}
+
+#[test]
+fn the_wipe_forgets_what_the_core_noted_of_its_records_and_of_a_message() {
+    let seed = first_seed_record();
+    let config = config_with(test_limits(), KeyLocation::External);
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    let suite = first_suite();
+    // A record is given back and taken as the device names its key.
+    load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART).unwrap();
+    let public = vec![ENTROPY_BYTE; suite.lengths().device_key];
+    core.set_external_device_key(u32::from(suite.value()), &public).unwrap();
+    assert_ne!((core.records_given, core.group_taken), (GivenRecords::None, TakenGroup::NOT_YET));
+    // The check an owner key update failed in a message that came in parts, kept until that message ends.
+    core.failed_link = Some(Rule::Signature);
+    core.wipe().unwrap();
+    assert_eq!((core.records_given, core.group_taken), (GivenRecords::None, TakenGroup::NOT_YET));
+    assert_eq!(core.failed_link, None);
 }
 
 #[test]

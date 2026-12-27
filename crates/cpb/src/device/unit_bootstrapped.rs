@@ -100,6 +100,7 @@ fn a_bootstrapping_whose_records_are_not_all_written_begins_again() {
         assert_eq!(records.iter().map(|record| record.kind).collect::<Vec<_>>(), SHOWN_KINDS);
         records.into_iter().take(written).for_each(|record| disks[NEW].apply(record));
         nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+        start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
         nodes[NEW].core.start_bootstrapping(START, &code, PROPOSED_NAME).unwrap();
         assert_eq!(nodes[NEW].core.state().role, Role::Outside);
         assert_eq!(settle_on(&mut nodes, &mut disks).1, [], "after {written} records");
@@ -210,6 +211,7 @@ fn records_of_different_bootstrappings_are_no_group() {
             *disk.bytes_mut(kind) = bytes;
         }
         let mut node = disk.restart(&mut again, &nodes[NEW]);
+        start_on(&mut node, &mut disk).unwrap();
         node.core.start_bootstrapping(START, &code, PROPOSED_NAME).unwrap();
         let new = &node.core;
         assert_eq!(new.state().role, Role::Outside);

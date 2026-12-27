@@ -100,6 +100,11 @@ impl WindowCloseReason {
     }
 }
 
+/// The events the end of a window gives: `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`.
+const WINDOW_END_REPORTS: usize = 1;
+/// The events an attempt that fails gives: `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`.
+const FAILED_ATTEMPT_REPORTS: usize = 1;
+
 /// The record of the registration in its area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HeldRegistration {
@@ -136,6 +141,11 @@ pub(super) struct OwnShortCode {
     record_owed: bool,
     /// The version of the counts in nonvolatile memory, as far as this startup wrote it.
     stored_version: u32,
+    /// The counts before the first change that no record written holds yet, if there is one: the device
+    /// goes back to them if the record of those it holds cannot be written.
+    settled: Option<ShortCodeFailures>,
+    /// The counts in the record of them that was lent last.
+    lent: ShortCodeFailures,
     /// The time at which the open window closes, in milliseconds.
     window: Option<u64>,
     /// Whether an attempt is in progress: it is counted, and the bootstrap packet did not come yet, with
@@ -150,6 +160,9 @@ pub(super) struct OwnShortCode {
 impl OwnShortCode {
     /// Sets the counts, whose record is to be written.
     const fn set_failures(&mut self, failures: ShortCodeFailures) {
+        if self.settled.is_none() {
+            self.settled = Some(self.failures);
+        }
         self.failures = failures;
         self.version = self.version.wrapping_add(1);
         self.record_owed = true;
@@ -162,6 +175,16 @@ impl OwnShortCode {
             && self.failures.is_spent(suite)
             && self.stored_version == self.version
             && !self.attempts
+    }
+
+    /// How many events the end of the window reports if it closes now without the device being
+    /// bootstrapped: none if no window is open.
+    fn reports_of_an_end(&self) -> usize {
+        match (self.window, self.attempts) {
+            (None, _) => 0,
+            (Some(_), false) => WINDOW_END_REPORTS,
+            (Some(_), true) => WINDOW_END_REPORTS.saturating_add(FAILED_ATTEMPT_REPORTS),
+        }
     }
 
     /// Closes the window for `reason`, if one is open: an attempt in progress fails with it unless the device
@@ -337,7 +360,13 @@ impl Core<'_> {
         if self.short_code.closed.is_some() || self.short_code.failed.is_some() {
             return Err(refuse(Status::Capacity, here!()));
         }
+        // A window that is open closes for the new one. What its end reports needs room now: the end of the
+        // new window would take its place.
+        if self.events.room(self.event_table) < self.short_code.reports_of_an_end() {
+            return Err(refuse(Status::Capacity, here!()));
+        }
         self.begin_session()?;
+        self.report_short_code()?;
         self.areas.own_code.get_mut(..name.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(name);
         self.bootstrapping = Some(Bootstrapping::with_short_code(suite, name.len()));
         self.short_code.failures = failures;
@@ -775,6 +804,7 @@ impl Core<'_> {
         if matches!(content, StoreContent::ShortCodeFailures { .. }) {
             let length = encode_short_code_failures(self.short_code.failures, self.areas.record_out)?;
             self.short_code.record_owed = false;
+            self.short_code.lent = self.short_code.failures;
             return Ok((StoreContent::ShortCodeFailures { version: self.short_code.version }, length));
         }
         let length = self.short_code.registration.ok_or(Status::Internal)?.length;
@@ -803,16 +833,27 @@ impl Core<'_> {
         }
     }
 
-    /// Takes the confirmation of the record of the counts of `version`: an attempt whose count could not be
-    /// written ends, and nothing of it is sent (format 8.6).
+    /// Takes the confirmation of the record of the counts of `version`. If it could not be written and the
+    /// counts did not change since, nonvolatile memory holds the counts before the change, and so does the
+    /// device from then on: an attempt that waits for the record ends without an answer, and it is not what
+    /// spends the code.
     pub(super) fn short_code_failures_stored(&mut self, version: u32, written: bool) {
+        let is_latest = version == self.short_code.version;
         if written {
             self.short_code.stored_version = version;
             self.short_code.records.failures = RecordPlace::Held;
+            self.short_code.settled = (!is_latest).then_some(self.short_code.lent);
+            return;
+        }
+        if !is_latest {
             return;
         }
         let waits = self.exchange(OWN_EXCHANGE).is_some_and(|exchange| exchange.answer == OwnAnswer::Counted);
-        if waits && version == self.short_code.version {
+        if let Some(settled) = self.short_code.settled.take() {
+            self.short_code.failures = settled;
+        }
+        self.short_code.stored_version = version;
+        if waits {
             self.end_own_attempt();
         }
     }

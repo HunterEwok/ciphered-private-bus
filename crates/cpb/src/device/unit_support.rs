@@ -18,7 +18,7 @@ use core::cell::Cell;
 use super::bootstrap_admission::RequestSlot;
 use super::bootstrap_codes::CodeSlot;
 use super::bootstrap_exchange::ExchangeSlot;
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_KEPT_OWNER_KEY_UPDATES};
 use super::copied::CopiedSlot;
 use super::events::EventSlot;
 use super::log::LogRecord;
@@ -60,6 +60,8 @@ pub(super) const TEST_PEERS: u32 = 4;
 
 /// The most lines of a group a host of the tests holds.
 pub(super) const TEST_HOSTED_MEMBERS: u32 = 8;
+/// The owner key updates a core of the tests keeps: the fewest of a host.
+pub(super) const TEST_KEPT_UPDATES: u32 = MIN_KEPT_OWNER_KEY_UPDATES;
 
 /// The suites of this build.
 pub(super) fn built_suites() -> Vec<CipherSuite> {
@@ -80,6 +82,7 @@ pub(super) fn test_limits() -> Limits {
         max_addresses_per_peer: TEST_ADDRESSES_PER_PEER,
         max_peers: TEST_PEERS,
         max_hosted_members: TEST_HOSTED_MEMBERS,
+        kept_owner_key_updates: TEST_KEPT_UPDATES,
         ..Limits::default()
     }
 }

@@ -1,13 +1,23 @@
 # Guided Search among the Lives of a Group
 
 A search that plays lives of a group of core devices, in the simulator of the conformance suite and through
-`include/cpb.h`, and goes on from the lives that reached new code of the library. libFuzzer chooses the lives and keeps
-them. A random life forgets a sequence of steps that led somewhere new; this search changes it further.
+`include/cpb.h`, and goes on from the lives that reached something new. libFuzzer chooses the lives and keeps them. A
+random life forgets a sequence of steps that led somewhere new; this search changes it further.
+
+Two things count as new:
+
+- a place in the code of the library that no life reached before;
+- a mark (`tests/conformance/src/scripts/marks.rs`): a way in which a device stands, a message, a call, an event, a
+  check or a loss of power that met a device standing so, a set of records that it holds or asked to write or to delete,
+  or a way in which all devices of the group stand together. A device stands by its role, why it stopped, whether it is
+  ready, suspended or waiting for owner key updates, how many sessions it holds, and whether its epoch and its group
+  state are those of the host, earlier or later. The numbers themselves make no mark.
 
 A life is the script of [`tests/README.md`](../../tests/README.md#lives-that-are-written-down): the header and up to
-64 steps, eight bytes each. The search changes, repeats, moves and takes out whole steps and joins the beginning of one
-life to the end of another, so that the steps it leaves alone stay as they were
-(`tests/conformance/src/scripts/changes.rs`). All devices are cores; none is captured.
+64 steps, eight bytes each. The search changes, repeats, moves and takes out whole steps, lets a life go on in another
+way from one of its steps, and joins the beginning of one life to the end of another, so that the steps it leaves alone
+stay as they were (`tests/conformance/src/scripts/changes.rs`). A life that it changed has all 64 steps, as a random one
+has: the last ones are random where the change left fewer. All devices are cores; none is captured.
 
 ## Running It
 
@@ -25,18 +35,23 @@ something the others do not, and puts them to the full load.
 
 A life takes several times as long in some cipher suites as in others, and most of the library is the same in all of
 them. So each suite has a share of the time: 35 % each for `0x0001` and `0x0006`, 10 % each for `0x0003` and `0x0004`,
-and 5 % each for `0x0002` and `0x0005`. The steps of a life do not depend on the suite: a process in one suite also
-tries the lives that were kept in the others, one in four of those it makes, until it has tried them all.
+and 5 % each for `0x0002` and `0x0005`.
 
-At its end the search says for each suite how many lives it played, how many of them it read from files (those of the
-corpus at the beginning, and later those that the other processes of the suite kept), and how long the parts of a life
-took on average: the devices start from their records, the steps, the end, and what is judged at the end.
+At its beginning a process plays the lives that the corpus has in its suite. Later it plays no life again that another
+process kept: one in four of the lives it makes is a changed one of those, of any suite, since the steps of a life do not
+depend on it, until it has taken each of them once.
+
+At its end the search says for each suite how many lives it played, how many of them it read from files, how many steps
+a life had, how many marks they met, and how long the parts of a life took on average: the devices start from their
+records, the steps, the end, and what is judged at the end. Then it lists the findings, the one met first before the
+others, each with the seconds from the beginning of the search and the number of processes that met it.
 
 ### Does It Help?
 
 `--random-lives` plays random lives in place of changed ones, in the same program and with the same count of what they
-reach. Give both the same time, processors, suites and library, and a corpus of its own to each, and compare the places
-that they reached:
+reach; `--without-marks` goes on only from lives that reached new code. Give each the same time, processors, suites and
+library, and a corpus of its own, and compare first which findings they met and when, then the marks and the places that
+they reached. One fault may have several findings, such as one for each set of records that a device holds by mistake:
 
 ```sh
 python3 tools/run_guided_group.py 600 --jobs 4 --suites 0x0001 --corpus target/lives --findings target/found &

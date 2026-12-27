@@ -22,7 +22,13 @@ from run_guided_group import BROKEN, FOUND, NOTHING_FOUND, ONLY_KNOWN
 
 SUITE, OTHER_SUITE = "0x0001", "0x0006"
 FINDING = "00000000000000aa"
-LIFE = f"# finding {FINDING}: transfer: cpb_core_poll returned INTERNAL\n# step 3 failed\nsuite {SUITE}\nrest\n"
+OTHER_FINDING = "00000000000000bb"
+# Two findings whose kinds are the same for as long as the beginning of a kind goes.
+KIND = "after the steps: " + "a device holds a record that it has no use for; " * 10
+LIFE = f"# finding {FINDING}: {KIND}\n# step 3 failed\nsuite {SUITE}\nrest\n"
+OTHER_LIFE = f"# finding {OTHER_FINDING}: {KIND}another one\n# step 5 failed\nsuite {SUITE}\nrest\n"
+# After so many seconds the target says that it met each of the two; the lines come in another order.
+FIRST_AFTER, OTHER_FIRST_AFTER = 50, 20
 # Imitates what the runner reads of the target. FAKE says what goes wrong. It takes as little time as it can.
 TARGET = f"""#!/usr/bin/env python3
 import os, pathlib, signal, sys, time
@@ -42,13 +48,18 @@ if told:
     pathlib.Path(told).write_text("# the library ended the program\\nsuite {SUITE}\\nrest\\n")
     sys.exit(77)
 log = open(os.environ["CPB_GUIDED_LOG"], "a")
-told = os.environ.get("CPB_GUIDED_OTHER_LIVES", "none") + " " + os.environ.get("CPB_GUIDED_RANDOM_LIVES", "")
+asked = ("OTHER_LIVES", "SHARED_LIVES", "RANDOM_LIVES", "WITHOUT_MARKS")
+told = " ".join(os.environ.get("CPB_GUIDED_" + name, "no") for name in asked)
+assert "-merge=1" in sys.argv or "-reload=0" in sys.argv or os.environ.get("CPB_GUIDED_FULL_LOAD")
 pathlib.Path(os.environ["CPB_LIBRARY_DIR"], f"told-{{os.getpid()}}").write_text(told)
-log.write(f"began {{time.time() - 2}}\\nplayed 3 1 30 60 9 3\\n")
+log.write(f"began {{time.time() - 2}}\\nplayed 3 1 192 30 60 9 3\\nmarks 5 6\\nmarks 7\\n")
 log.flush()
 if fake == "finding":
-    log.write("found {FINDING}\\n" * 2)
+    met = [("{FINDING}", {FIRST_AFTER}), ("{FINDING}", {FIRST_AFTER} + 1), ("{OTHER_FINDING}", {OTHER_FIRST_AFTER})]
+    for name, after in met:
+        log.write(f"found {{name}} {{time.time() + after}}\\n")
     pathlib.Path(os.environ["CPB_GUIDED_FINDINGS"], "{FINDING}.txt").write_text({LIFE!r})
+    pathlib.Path(os.environ["CPB_GUIDED_FINDINGS"], "{OTHER_FINDING}.txt").write_text({OTHER_LIFE!r})
 if fake == "crash":
     pathlib.Path(prefix, "crash-0123").write_bytes(b"0")
     sys.exit(77)
@@ -123,37 +134,61 @@ class SearchTest(unittest.TestCase):
         self.assertEqual([of_a_suite[name] for name in ("runs", "places", "memory_mib_of_a_process")], [10, 500, 77])
         parts = {"beginning": 10, "steps": 20, "end": 3, "judging": 1}
         self.assertEqual((of_a_suite["read_again"], of_a_suite["milliseconds_of_a_life"]), (1, parts))
+        self.assertEqual((of_a_suite["steps_of_a_life"], of_a_suite["marks"]), (64, 3))
 
     def told_to_the_target(self) -> set[str]:
         return {path.read_text() for path in self.folder.glob("told-*")}
 
     def test_a_process_is_told_of_the_lives_of_the_other_suites(self) -> None:
         self.assertEqual(self.run_it("1", "--jobs", "2")[0], NOTHING_FOUND)
-        self.assertEqual(
-            self.told_to_the_target(), {f"{self.corpus.resolve() / suite} " for suite in (SUITE, OTHER_SUITE)}
-        )
+        own, other = (self.corpus.resolve() / suite for suite in (SUITE, OTHER_SUITE))
+        self.assertEqual(self.told_to_the_target(), {f"{other} {own} no no", f"{own} {other} no no"})
+
+    def test_a_search_may_leave_the_marks_out(self) -> None:
+        self.assertEqual(self.run_it("1", "--jobs", "1", "--suites", SUITE, "--without-marks")[0], NOTHING_FOUND)
+        self.assertEqual({told.split()[-1] for told in self.told_to_the_target()}, {"1"})
 
     def test_random_lives_go_on_from_nothing(self) -> None:
         self.assertEqual(self.run_it("1", "--jobs", "1", "--suites", SUITE, "--random-lives")[0], NOTHING_FOUND)
-        self.assertEqual(self.told_to_the_target(), {"none 1"})
+        self.assertEqual(self.told_to_the_target(), {"no no 1 no"})
 
     def test_a_life_that_went_wrong_is_kept_as_a_case_with_its_command(self) -> None:
         status, printed = self.run_it("1", "--jobs", "1", "--suites", SUITE, fake="finding")
         self.assertEqual(status, FOUND)
-        self.assertIn(f"FINDING, kind 1: {FINDING}: transfer: cpb_core_poll returned INTERNAL", printed)
+        self.assertIn(f"FINDING, kind 1: {FINDING}: after the steps: a device holds a record", printed)
         kinds = json.loads((self.findings / "kinds.json").read_text())
         life = f"{FINDING}.txt"
-        self.assertEqual((len(kinds), kinds[0]["cases"], kinds[0]["first"]["input"]), (1, 1, life))
+        self.assertEqual((len(kinds), kinds[0]["cases"], kinds[0]["first"]["input"]), (2, 1, life))
         repeat = f"python3 tools/play_life.py {life}"
         self.assertEqual(kinds[0]["first"]["repeat"], repeat)
         self.assertEqual((self.findings / "kind-1" / "case-1" / life).read_text(), LIFE)
 
+    def test_two_findings_that_begin_alike_are_two(self) -> None:
+        numbers = self.folder / "summary.json"
+        arguments = ("1", "--jobs", "3", "--suites", SUITE, "--summary", str(numbers))
+        status, printed = self.run_it(*arguments, fake="finding")
+        self.assertEqual(status, FOUND)
+        kinds = json.loads((self.findings / "kinds.json").read_text())
+        self.assertEqual(
+            [(kind["first"]["section"], kind["cases"]) for kind in kinds],
+            [(f"finding {FINDING}", 3), (f"finding {OTHER_FINDING}", 3)],
+        )
+        self.assertEqual(len({kind["name"] for kind in kinds}), 2)
+        told = json.loads(numbers.read_text())
+        self.assertEqual(told["findings"], 2)
+        found = [(each["name"], each["lives"], each["processes"], each["kind"]) for each in told["found"]]
+        self.assertEqual(found, [(OTHER_FINDING, 3, 3, f"{KIND}another one"), (FINDING, 6, 3, KIND)])
+        first, second = (each["first_after_seconds"] for each in told["found"])
+        self.assertTrue(OTHER_FIRST_AFTER <= first < FIRST_AFTER <= second, told["found"])
+        self.assertIn(f"finding {OTHER_FINDING}: first after {first} s, 3 lives in 3 processes: {KIND}another", printed)
+
     def test_a_known_finding_fails_nothing_but_is_still_there(self) -> None:
         known = self.folder / "known.txt"
-        known.write_text(f"# a comment\n{FINDING}  # why\n")
+        known.write_text(f"# a comment\n{FINDING}  # why\n{OTHER_FINDING}\n")
         status, printed = self.run_it("1", "--jobs", "2", "--known", str(known), fake="finding")
         self.assertEqual(status, ONLY_KNOWN)
-        self.assertIn("findings 0, known 1", printed)
+        self.assertIn("findings 0, known 2", printed)
+        self.assertIn(f"finding {FINDING} (known): first after", printed)
         self.assertEqual(list(self.findings.iterdir()), [])
 
     def test_a_life_at_which_the_program_ended_is_a_finding(self) -> None:

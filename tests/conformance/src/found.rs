@@ -105,13 +105,17 @@ pub fn kind_of(found: &str) -> String {
     kind
 }
 
-/// A short name of a kind of finding, the same in every run: the 64-bit FNV-1a hash of its text.
-#[must_use]
-pub fn name_of(kind: &str) -> String {
+/// The 64-bit FNV-1a hash of `bytes`, the same in every run.
+pub fn hash_of(bytes: impl IntoIterator<Item = u8>) -> u64 {
     const OFFSET_BASIS: u64 = 0xCBF2_9CE4_8422_2325;
     const PRIME: u64 = 0x0100_0000_01B3;
-    let hash = kind.bytes().fold(OFFSET_BASIS, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(PRIME));
-    format!("{hash:016x}")
+    bytes.into_iter().fold(OFFSET_BASIS, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(PRIME))
+}
+
+/// A short name of a kind of finding, the same in every run: the hash of its text.
+#[must_use]
+pub fn name_of(kind: &str) -> String {
+    format!("{:016x}", hash_of(kind.bytes()))
 }
 
 fn without_met_faults(found: &str) -> String {

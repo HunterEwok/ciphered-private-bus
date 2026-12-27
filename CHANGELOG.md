@@ -194,7 +194,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   a stored record. CI runs them every night, gives the fuzzers of the conformance suite inputs that no run
   before had, and measures which lines of the core the suite reaches.
 - A search among the lives of a whole group in `tools/fuzz-group/`, which goes on from those that reach new code of
-  the library; `CPB_LIBRARY_BUILD=instrumented` of `tools/build_core_library.sh` builds the library that it takes.
+  the library or bring its devices into a new situation; `CPB_LIBRARY_BUILD=instrumented` of
+  `tools/build_core_library.sh` builds the library that it takes.
 - `tools/play_life.py`: plays one life of a group of devices from its file again, and takes out of it the steps that
   its failure does not need.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and

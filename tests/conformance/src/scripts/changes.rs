@@ -3,7 +3,8 @@
 
 //! Changes of scripts in the form of bytes, for a search that keeps the lives which reach something new and goes on
 //! from them. Every change goes by whole records, so that the steps it leaves alone stay as they were, and none
-//! touches the cipher suite: a search is in one.
+//! touches the cipher suite: a search is in one. A script that is changed goes on with random steps until it has
+//! `MOST_STEPS`, as random scripts have: what goes wrong only late in a life is not met by short ones.
 
 use cpb_simulator::Random;
 
@@ -40,6 +41,8 @@ enum Change {
     Repeat,
     /// Some steps go to another place.
     Relocate,
+    /// All steps from one on go, so that the life goes on from there with others.
+    GoOnFrom,
     /// A choice of a step is another.
     Choice,
     /// A step is another, with the same choices.
@@ -50,12 +53,14 @@ enum Change {
 
 impl Change {
     /// Every change; one that stands here twice comes twice as often.
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Insert,
         Self::Insert,
         Self::TakeOut,
         Self::Repeat,
         Self::Relocate,
+        Self::GoOnFrom,
+        Self::GoOnFrom,
         Self::Choice,
         Self::Choice,
         Self::Number,
@@ -150,6 +155,7 @@ fn apply(random: &mut Random, change: Change, header: &mut Record, steps: &mut V
             let moved = steps.drain(some).collect();
             put_in(random, steps, moved);
         }
+        Change::GoOnFrom => steps.truncate(pick(random, steps.len())),
         Change::Choice => {
             let place = pick(random, CHOICES_OF_A_STEP).saturating_add(1);
             let step = pick(random, steps.len());
@@ -169,22 +175,26 @@ fn apply(random: &mut Random, change: Change, header: &mut Record, steps: &mut V
     }
 }
 
-/// The script `bytes` with a few changes. Without a step it gets one.
+/// `steps`, and random ones after them up to `MOST_STEPS`.
+fn filled(random: &mut Random, mut steps: Vec<Record>) -> Vec<Record> {
+    let missing = MOST_STEPS.saturating_sub(steps.len());
+    steps.extend((0..missing).map(|_| Step::random(random).to_record()));
+    steps
+}
+
+/// The script `bytes` with a few changes, and as long as scripts get.
 #[must_use]
 pub fn changed(bytes: &[u8], random: &mut Random) -> Vec<u8> {
     let (mut header, mut steps) = records_of(bytes);
-    if steps.is_empty() {
-        apply(random, Change::Insert, &mut header, &mut steps);
-        return bytes_of(header, &steps);
-    }
     for _ in 0..=random.below(MOST_CHANGES) {
         let change = Change::ALL.get(pick(random, Change::ALL.len())).copied().unwrap_or(Change::Insert);
         apply(random, change, &mut header, &mut steps);
     }
-    bytes_of(header, &steps)
+    bytes_of(header, &filled(random, steps))
 }
 
-/// A script that begins as `first` does, up to one of its steps, and goes on as `second` does from one of its own.
+/// A script that begins as `first` does, up to one of its steps, and goes on as `second` does from one of its own;
+/// it is as long as scripts get.
 #[must_use]
 pub fn joined(first: &[u8], second: &[u8], random: &mut Random) -> Vec<u8> {
     let (header, mut steps) = records_of(first);
@@ -192,7 +202,7 @@ pub fn joined(first: &[u8], second: &[u8], random: &mut Random) -> Vec<u8> {
     steps.truncate(pick(random, steps.len().saturating_add(1)));
     let from = pick(random, others.len().saturating_add(1));
     steps.extend(others.into_iter().skip(from));
-    bytes_of(header, &steps)
+    bytes_of(header, &filled(random, steps))
 }
 
 /// Short scripts that a search begins with: at each beginning, each step alone, after which the network comes to
@@ -234,16 +244,13 @@ mod tests {
     fn a_changed_script_is_one_of_the_same_suite_and_within_the_length() {
         let mut random = Random::new(SEED_OF_THE_TESTS);
         let mut bytes = script(&mut random, 1);
-        let mut lengths = BTreeSet::new();
         for _ in 0..ROUNDS {
             bytes = changed(&bytes, &mut random);
             let read = Script::from_bytes(&bytes);
             assert_eq!(read.suite, SUITES[1]);
             assert!(bytes.len() <= LONGEST && bytes.len() % RECORD_LENGTH == 0);
-            assert_eq!(read.steps.len(), bytes.len() / RECORD_LENGTH - 1, "a step has a number that no step has");
-            lengths.insert(read.steps.len());
+            assert_eq!(read.steps.len(), MOST_STEPS, "a step is missing or has a number that no step has");
         }
-        assert!(lengths.len() > MOST_STEPS / 2, "{lengths:?}");
     }
 
     /// All but the steps that a change is about stay as they were, in their order.
@@ -258,7 +265,7 @@ mod tests {
                 let same_first = old.iter().zip(&new).take_while(|(one, other)| one == other).count();
                 let same_last = old.iter().rev().zip(new.iter().rev()).take_while(|(one, other)| one == other).count();
                 match change {
-                    Change::Insert | Change::TakeOut | Change::Repeat => {
+                    Change::Insert | Change::TakeOut | Change::Repeat | Change::GoOnFrom => {
                         assert!(same_first + same_last >= old.len().min(new.len()), "{change:?}");
                     }
                     Change::Choice | Change::Number => assert!(same_first + same_last + 1 >= old.len(), "{change:?}"),
@@ -277,26 +284,30 @@ mod tests {
     }
 
     #[test]
-    fn a_script_without_steps_or_of_no_bytes_gets_a_step() {
+    fn a_script_without_steps_or_of_no_bytes_gets_all_of_them() {
         let mut random = Random::new(SEED_OF_THE_TESTS);
         for bytes in [&[][..], &[1, 2], &[1; RECORD_LENGTH]] {
-            assert_eq!(Script::from_bytes(&changed(bytes, &mut random)).steps.len(), 1);
+            assert_eq!(Script::from_bytes(&changed(bytes, &mut random)).steps.len(), MOST_STEPS);
         }
     }
 
     #[test]
-    fn a_joined_script_begins_as_the_first_and_ends_as_the_second() {
+    fn a_joined_script_begins_as_the_first_and_goes_on_as_the_second() {
         let mut random = Random::new(SEED_OF_THE_TESTS);
+        let mut going_on = 0;
         for _ in 0..ROUNDS {
             let [first, second] = [(); 2].map(|()| script(&mut random, MOST_STEPS));
             let result = joined(&first, &second, &mut random);
-            assert!(result.len() <= LONGEST);
+            assert_eq!(result.len(), LONGEST);
             assert_eq!(result.get(..RECORD_LENGTH), first.get(..RECORD_LENGTH));
+            let [first, second, result] = [first, second, result].map(|bytes| records_of(&bytes).1);
             let of_the_first = result.iter().zip(&first).take_while(|(one, other)| one == other).count();
-            let whole_steps = of_the_first / RECORD_LENGTH * RECORD_LENGTH;
-            let rest = result.get(whole_steps..).unwrap_or_default();
-            assert!(rest.is_empty() || second.windows(rest.len()).any(|part| part == rest));
+            let rest = result.get(of_the_first..).unwrap_or_default();
+            let Some(from) = second.iter().position(|step| Some(step) == rest.first()) else { continue };
+            assert!(second.iter().skip(from).zip(rest).all(|(one, other)| one == other));
+            going_on += 1;
         }
+        assert!(going_on > ROUNDS / 2, "{going_on}");
     }
 
     #[test]

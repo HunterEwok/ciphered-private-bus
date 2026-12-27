@@ -16,9 +16,10 @@
 //! `Player` plays scripts. It makes the group of each beginning once, whose devices then lose their power, and
 //! every life goes on from the records they hold.
 
-use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cpb_simulator::world::{PlannedFault, StoreFault};
@@ -34,8 +35,10 @@ use crate::judge::{a_group_with_failing_storage_admits, a_running_group_admits};
 use crate::lives::{CORE_MEMBERS, FAULT_ONE_IN, Life, Move, unlawful_calls};
 use crate::schedules::{pick, tell_the_run};
 use crate::{Claim, Failure, Outcome, SUITES, Strength, record};
+use marks::{Marking, Marks};
 
 pub mod changes;
+pub mod marks;
 
 /// The bytes of the header and of each step.
 pub const RECORD_LENGTH: usize = 8;
@@ -310,8 +313,7 @@ impl Script {
         ];
         bytes.extend(self.seed.to_be_bytes());
         for step in &self.steps {
-            bytes.push(step.number());
-            bytes.extend(step.choices);
+            bytes.extend(step.to_record());
         }
         bytes
     }
@@ -370,35 +372,38 @@ impl Script {
         Some(())
     }
 
-    /// A script with the choices of `random`, of `steps` steps in the cipher suite `suite`: half of them deliver.
+    /// A script with the choices of `random`, of `steps` steps in the cipher suite `suite`.
     pub fn random(random: &mut Random, suite: cpb_cipher_suite, steps: usize) -> Self {
-        /// Of `TURNS` steps, those that deliver some messages and those after which the network is at rest.
-        const TURNS: u64 = 10;
-        const DELIVERING: u64 = 4;
-        const RESTING: u64 = 5;
         let bytes = random.bytes(RECORD_LENGTH);
         let mut script = Self { suite, ..Self::from_bytes(&bytes) };
-        for _ in 0..steps.min(MOST_STEPS) {
-            let act = match random.below(TURNS) {
-                turn if turn < DELIVERING => Act::Move(Move::Deliver),
-                turn if turn < RESTING => Act::Move(Move::Rest),
-                _ => {
-                    let place = random.below(u64::try_from(Act::NUMBERED.len()).unwrap_or(1));
-                    let chosen = usize::try_from(place).ok().and_then(|place| Act::NUMBERED.get(place));
-                    chosen.map_or(Act::Move(Move::Deliver), |(_, _, act)| *act)
-                }
-            };
-            let mut choices = [0; CHOICES_OF_A_STEP];
-            for (choice, byte) in choices.iter_mut().zip(random.bytes(CHOICES_OF_A_STEP)) {
-                *choice = byte;
-            }
-            script.steps.push(Step { act, choices });
-        }
+        script.steps.extend((0..steps.min(MOST_STEPS)).map(|_| Step::random(random)));
         script
     }
 }
 
 impl Step {
+    /// A step with the choices of `random`: half of such steps deliver.
+    pub fn random(random: &mut Random) -> Self {
+        /// Of `TURNS` steps, those that deliver some messages and those after which the network is at rest.
+        const TURNS: u64 = 10;
+        const DELIVERING: u64 = 4;
+        const RESTING: u64 = 5;
+        let act = match random.below(TURNS) {
+            turn if turn < DELIVERING => Act::Move(Move::Deliver),
+            turn if turn < RESTING => Act::Move(Move::Rest),
+            _ => {
+                let place = random.below(u64::try_from(Act::NUMBERED.len()).unwrap_or(1));
+                let chosen = usize::try_from(place).ok().and_then(|place| Act::NUMBERED.get(place));
+                chosen.map_or(Act::Move(Move::Deliver), |(_, _, act)| *act)
+            }
+        };
+        let mut choices = [0; CHOICES_OF_A_STEP];
+        for (choice, byte) in choices.iter_mut().zip(random.bytes(CHOICES_OF_A_STEP)) {
+            *choice = byte;
+        }
+        Self { act, choices }
+    }
+
     /// The step of a record; none if no step has its number.
     fn from_record(record: &[u8]) -> Option<Self> {
         let (number, bytes) = record.split_first()?;
@@ -415,10 +420,18 @@ impl Step {
         Act::NUMBERED.iter().find(|(_, _, act)| *act == self.act).map_or(0, |(number, _, _)| *number)
     }
 
+    /// The record of the step: `from_record` gives it again.
+    fn to_record(self) -> [u8; RECORD_LENGTH] {
+        let mut record = [0; RECORD_LENGTH];
+        for (place, byte) in record.iter_mut().zip([self.number()].into_iter().chain(self.choices)) {
+            *place = byte;
+        }
+        record
+    }
+
     /// The seed of what the network chooses in the step, from its own record alone.
     fn seed(self) -> u64 {
-        let record = [self.number()].into_iter().chain(self.choices);
-        record.fold(0, |seed, byte| (seed ^ u64::from(byte)).wrapping_mul(MIXING_PRIME))
+        self.to_record().into_iter().fold(0, |seed, byte| (seed ^ u64::from(byte)).wrapping_mul(MIXING_PRIME))
     }
 }
 
@@ -508,6 +521,8 @@ pub struct Played {
     pub times: Times,
     /// How often each situation came about (`Life::met`).
     pub met: BTreeMap<&'static str, usize>,
+    /// What the devices went through (`marks`), if the player notes it.
+    pub marks: BTreeSet<u16>,
 }
 
 /// Plays scripts, one after another.
@@ -516,13 +531,21 @@ pub struct Player {
     test: &'static str,
     watchdog: Watchdog,
     kept: BTreeMap<(u32, Beginning), (World, Life)>,
+    notes_marks: bool,
 }
 
 impl Player {
     /// A player for `test`.
     #[must_use]
     pub fn new(test: &'static str) -> Self {
-        Self { test, watchdog: Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP), kept: BTreeMap::new() }
+        let watchdog = Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP);
+        Self { test, watchdog, kept: BTreeMap::new(), notes_marks: false }
+    }
+
+    /// The player, which also notes the marks of each life (`Played::marks`).
+    #[must_use]
+    pub fn noting_marks(self) -> Self {
+        Self { notes_marks: true, ..self }
     }
 
     /// The group that `script` begins with, whose devices have started from their records: their random values
@@ -549,9 +572,13 @@ impl Player {
     /// The group could not be brought to its beginning, or the result line cannot be written.
     pub fn play(&mut self, name: &str, script: &Script, judged: Judged, is_told: bool) -> Result<Played, Failure> {
         let began = Instant::now();
-        let (world, life) = self.begin(script)?;
+        let (mut world, life) = self.begin(script)?;
         let times = Times { beginning: began.elapsed(), ..Times::default() };
         let mark = world.mark();
+        let marks = Marks::default();
+        if self.notes_marks {
+            Marking::begin(&mut world, Rc::clone(&marks));
+        }
         let mut run = Run { world, life, due: None, has_met_a_fault: false, times, steps: Vec::new(), doing: "" };
         let outcome = run
             .take_the_steps(self.test, &self.watchdog, script)
@@ -579,7 +606,7 @@ impl Player {
         }
         // The run was put to as much of it as was asked for.
         run.world.leave_out_the_ending();
-        Ok(Played { finding, kind, times: run.times, met })
+        Ok(Played { finding, kind, times: run.times, met, marks: marks.take() })
     }
 }
 
@@ -637,7 +664,9 @@ impl Run {
         let told = failure.map_or_else(|| self.world.violations().join("; "), without_history);
         let label = self.steps.last().map_or("", |(_, label)| label);
         let said = told.strip_prefix(label).unwrap_or(&told).trim_start_matches(": ");
-        format!("{}: {}", self.doing, kind_of(said))
+        // One line, so that a list has one for each kind.
+        let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+        format!("{}: {}", self.doing, kind_of(&said))
     }
 
     fn take_the_steps(&mut self, test: &str, watchdog: &Watchdog, script: &Script) -> Result<(), Failure> {

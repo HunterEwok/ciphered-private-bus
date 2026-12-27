@@ -28,6 +28,7 @@ import tarfile
 import tempfile
 import time
 import tomllib
+import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +57,8 @@ READABLE = 0o644
 # The bits of the mode of a file in the external attributes of a zip archive.
 MODE_SHIFT = 16
 RULE = "=" * 100
+# The field of a list in the format CycloneDX that tells it from every other list.
+SERIAL_NUMBER = "serialNumber"
 # What each library of the kit is, by the name of its package.
 DESCRIPTIONS = {
     "cpb_ffi": "The library of `include/cpb.h`",
@@ -284,6 +287,20 @@ def pack_source(folder: Path) -> Path:
     return output
 
 
+def with_serial_number(text: str) -> str:
+    """The list of dependencies with a serial number, which the attestation of a list asks for.
+
+    cargo-cyclonedx leaves the number out when it is given the time of the build. This one is made from the list, so
+    the same commit gives the same bytes, and another list has another number.
+    """
+    listed = json.loads(text)
+    if SERIAL_NUMBER in listed:
+        raise KitError("the list of dependencies already has a serial number")
+    number = uuid.uuid5(uuid.NAMESPACE_URL, text).urn
+    head = {name: listed.pop(name) for name in ("bomFormat", "specVersion")}
+    return json.dumps({**head, SERIAL_NUMBER: number, **listed}, indent=2, ensure_ascii=False) + "\n"
+
+
 def write_dependencies(folder: Path) -> Path:
     """Writes the list of what is built into the library of both headers, for every target together."""
     manifest = Path("crates", LIBRARY_PACKAGE, "Cargo.toml")
@@ -303,7 +320,7 @@ def write_dependencies(folder: Path) -> Path:
         raise KitError("the list of dependencies names a folder of its build")
     folder.mkdir(parents=True, exist_ok=True)
     output = folder / f"{PROJECT}-{release_notes.release_version()}.cdx.json"
-    output.write_text(text, encoding="utf-8")
+    output.write_text(with_serial_number(text), encoding="utf-8")
     return output
 
 

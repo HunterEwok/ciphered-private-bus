@@ -108,6 +108,17 @@ class Archives(unittest.TestCase):
         # The digest of "abc", FIPS 180-4.
         self.assertEqual(text, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  file\n")
 
+    def test_serial_number(self):
+        """The list of dependencies has the fields that its attestation asks for, and the same list the same number."""
+        first, second = (json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5", "version": v}) for v in (1, 2))
+        listed = json.loads(k.with_serial_number(first))
+        self.assertEqual(list(listed), ["bomFormat", "specVersion", "serialNumber", "version"])
+        self.assertRegex(listed["serialNumber"], r"^urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+        self.assertEqual(k.with_serial_number(first), k.with_serial_number(first))
+        self.assertNotEqual(listed["serialNumber"], json.loads(k.with_serial_number(second))["serialNumber"])
+        with self.assertRaises(k.KitError):
+            k.with_serial_number(json.dumps(listed))
+
     def test_licenses(self):
         """A crate without the text of its license stops the release."""
         package = {"name": "some", "version": "1.0.0", "manifest_path": str(self.folder / "Cargo.toml")}

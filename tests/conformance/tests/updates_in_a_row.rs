@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! How many owner key updates a device makes with no group state between them (format 13.3): as many as it
-//! keeps, and always the first one. One more gives `CPB_STATUS_CAPACITY` and changes nothing until the group
-//! owner approves a group state of the epoch reached, so that every group copy the device makes is one that a
-//! device of the same limits takes (format 11.5).
+//! How many owner key updates a device makes with no group state between them (format 13.3). Counted from the
+//! group state that the device holds in full, a host makes one fewer than it keeps, so that a device that becomes
+//! the host with its last group copy has room for the update of its own (format 11.6). One more gives
+//! `CPB_STATUS_CAPACITY` and changes nothing until the group owner approves a group state of the epoch reached.
 
 #![deny(
     clippy::unwrap_used,
@@ -13,6 +13,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::restart;
 use cpb_conformance::group::{
     Group, Member, event_kinds, hosted_group_with, new_device_with, next_group_state, settle_network, state_of, step,
 };
@@ -28,10 +29,10 @@ use cpb_sys::{cpb_role, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4B45_5054_5550_4454;
-/// The owner key updates that the devices of a run keep.
-const LIMITS: [u32; 2] = [1, 2];
-/// The owner key updates that every device makes after a group state, whatever it keeps.
-const ALWAYS_MADE: u32 = 1;
+/// The owner key updates that the devices of a run keep: the fewest a host can be made with, and one more.
+const LIMITS: [u32; 2] = [2, 3];
+/// The update of a device that becomes the host with a group copy, for which every other device leaves room.
+const OF_A_NEW_HOST: u32 = 1;
 /// The display name of the device that becomes the host.
 const NEW_HOST_NAME: &[u8] = b"new host";
 
@@ -51,9 +52,9 @@ impl Run {
         Ok(Self { world, group, config })
     }
 
-    /// The owner key updates a device of this run makes with no group state between them.
-    fn made_in_a_row(&self) -> u32 {
-        self.config.limits.kept_owner_key_updates.max(ALWAYS_MADE)
+    /// The owner key updates a host of this run makes with no group state between them.
+    const fn made_by_a_host(&self) -> u32 {
+        self.config.limits.kept_owner_key_updates.saturating_sub(OF_A_NEW_HOST)
     }
 
     /// A new device takes the group copy that `device` gave last and is a host without a group state in the epoch
@@ -80,22 +81,22 @@ impl Run {
         Ok(taker)
     }
 
-    /// The group owner updates the owner key on `device` as many times as it makes in a row, and once more: the
-    /// last one is refused.
-    fn updates_up_to_the_limit(&mut self, test: &str, device: usize) -> Result<(), Failure> {
-        for number in 1..=self.made_in_a_row() {
+    /// The group owner updates the owner key on `device` `count` times with no group state between, and once more,
+    /// which is refused.
+    fn updates_until_refused(&mut self, test: &str, device: usize, count: u32) -> Result<(), Failure> {
+        for number in 1..=count {
             update_owner_key_on(&mut self.world, test, &self.group, device)?;
             settle_network(&mut self.world, test)?;
             let taker = self.copy_is_taken(test, device, &format!("owner key update {number} in a row"))?;
             self.world.lose_power(taker)?;
         }
-        self.one_more_is_refused(test, device)
+        self.one_more_is_refused(test, device, &format!("after {count} on it"))
     }
 
-    fn one_more_is_refused(&mut self, test: &str, device: usize) -> Result<(), Failure> {
+    fn one_more_is_refused(&mut self, test: &str, device: usize, when: &str) -> Result<(), Failure> {
         let (next, after_next) = recovery_keys(&mut self.world, &self.group)?;
         let participant = Participant::Device(device);
-        let copy = saved_group_copy(&self.world, device)?;
+        let copy = saved_group_copy(&self.world, device).ok();
         let before = snapshot(&mut self.world, device)?;
         let mark = self.world.mark();
         let call = self.world.update_owner_key(device, &next, &after_next)?;
@@ -103,7 +104,7 @@ impl Run {
         let world = &self.world;
         let sent = world.sent_since(participant, mark).len();
         let asked = world.signature_requests_since(participant, mark).len();
-        let is_same = before == after && saved_group_copy(world, device)? == copy;
+        let is_same = before == after && saved_group_copy(world, device).ok() == copy;
         let is_quiet = world.events_since(participant, mark).is_empty() && sent == 0 && asked == 0;
         check(
             world,
@@ -111,15 +112,15 @@ impl Run {
                 test,
                 &[],
                 "format 13.3; api.md A.1, cpb_core_update_owner_key",
-                "an owner key update that is not the first after the group state the device holds in full, and one more \
-                 after it than the device keeps, gives CPB_STATUS_CAPACITY: no signature asked for, nothing written or \
-                 sent, no event, the snapshot, the records and the group copy unchanged",
+                "after the group state the device holds in full, an owner key update past those the device keeps, on a \
+                 device that has made none since it took a group copy, or past one fewer, on any other device, gives \
+                 CPB_STATUS_CAPACITY: no signature asked for, nothing written or sent, no event, the snapshot, the \
+                 records and the group copy unchanged",
             ),
             &format!(
-                "keeps {}, update {} in a row on device {device}: {:?}; signatures asked for {asked}; sent {sent}; \
+                "keeps {}, one more on device {device} {when}: {:?}; signatures asked for {asked}; sent {sent}; \
                  events: {}; snapshot, records and group copy unchanged: {is_same}",
                 self.config.limits.kept_owner_key_updates,
-                self.made_in_a_row().saturating_add(1),
                 call.status,
                 event_kinds(world, participant, mark)
             ),
@@ -132,47 +133,82 @@ impl Run {
         let (key, reference) = (self.world.device_key(device)?, self.world.key_reference_of(device)?);
         Ok(Member { device, key, reference, line: 0, name: NEW_HOST_NAME.to_vec() })
     }
+
+    /// The group owner approves a group state on `new_host`, which is then the host of the group.
+    fn becomes_the_host(&mut self, test: &str, new_host: usize) -> Result<(), Failure> {
+        let member = self.as_member(new_host)?;
+        approve_on_new_host(&mut self.world, test, &mut self.group, &member, FormerHost::Stays)?;
+        settle_network(&mut self.world, test)?;
+        let state = state_of(&mut self.world, new_host)?;
+        step(
+            &self.world,
+            test,
+            "format 11.6, 13.3",
+            "the device on which the group owner approves a group state of the epoch reached is the host",
+            &format!("role {:?}, epoch {}", state.role, state.epoch),
+            state.role == cpb_role::CPB_ROLE_HOST,
+        )
+    }
 }
 
-/// Devices that keep one owner key update or two. The host makes as many in a row as it keeps; the next is
-/// refused and changes nothing. Once the group owner has approved a group state of the epoch reached the host
-/// makes them again. A new device takes the group copy after each step, and the one that becomes the host with
-/// it goes by the same rule.
+/// A host makes one owner key update fewer in a row than it keeps; the next is refused and changes nothing. Once
+/// the group owner has approved a group state of the epoch reached it makes as many again. A new device takes the
+/// group copy after each of them. One that becomes the host with the copy of a group state alone makes as many as
+/// the host.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn owner_key_updates_in_a_row_end_where_no_copy_would_be_taken() -> Result<(), Failure> {
+fn owner_key_updates_in_a_row_leave_room_for_one_on_a_new_host() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/updates_in_a_row.rs::owner_key_updates_in_a_row_end_where_no_copy_would_be_taken";
-    const AFTER_AN_APPROVAL: &str = "the approval of a group state";
+        "tests/conformance/tests/updates_in_a_row.rs::owner_key_updates_in_a_row_leave_room_for_one_on_a_new_host";
     for limit in LIMITS {
         let mut run = Run::begin(TEST, limit)?;
         let host = run.group.host.device;
-        run.updates_up_to_the_limit(TEST, host)?;
+        let count = run.made_by_a_host();
+        run.updates_until_refused(TEST, host, count)?;
         next_group_state(&mut run.world, TEST, &run.group)?;
-        let taker = run.copy_is_taken(TEST, host, AFTER_AN_APPROVAL)?;
-        run.world.lose_power(taker)?;
-        run.updates_up_to_the_limit(TEST, host)?;
+        run.updates_until_refused(TEST, host, count)?;
         next_group_state(&mut run.world, TEST, &run.group)?;
 
-        let new_host = run.copy_is_taken(TEST, host, AFTER_AN_APPROVAL)?;
-        run.updates_up_to_the_limit(TEST, new_host)?;
-        let member = run.as_member(new_host)?;
-        approve_on_new_host(&mut run.world, TEST, &mut run.group, &member, FormerHost::Stays)?;
-        settle_network(&mut run.world, TEST)?;
-        let taker = run.copy_is_taken(TEST, new_host, AFTER_AN_APPROVAL)?;
-        run.world.lose_power(taker)?;
+        let new_host = run.copy_is_taken(TEST, host, "the approval of a group state")?;
+        run.updates_until_refused(TEST, new_host, count)?;
+        run.becomes_the_host(TEST, new_host)?;
+        run.updates_until_refused(TEST, new_host, count)?;
+    }
+    Ok(())
+}
+
+/// A host is lost after as many owner key updates in a row as it makes. A new device takes its last group copy,
+/// makes the update of its own, for which the host left room, also after a restart, and no other, before and after
+/// another restart; with a group state approved on it, it is the host and makes as many as the lost one.
+///
+/// The group copy it gives before that group state has as many updates as a device keeps: another new device takes
+/// it, but makes no update.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_group_whose_host_is_lost_after_its_last_update_gets_a_new_one() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/updates_in_a_row.rs::a_group_whose_host_is_lost_after_its_last_update_gets_a_new_one";
+    for limit in LIMITS {
+        let mut run = Run::begin(TEST, limit)?;
+        let host = run.group.host.device;
+        let count = run.made_by_a_host();
+        run.updates_until_refused(TEST, host, count)?;
+        let new_host = run.copy_is_taken(TEST, host, "the last owner key update of the host")?;
+        run.world.lose_power(host)?;
+
+        restart(&mut run.world, TEST, new_host)?;
         update_owner_key_on(&mut run.world, TEST, &run.group, new_host)?;
         settle_network(&mut run.world, TEST)?;
-        let state = state_of(&mut run.world, new_host)?;
-        step(
-            &run.world,
-            TEST,
-            "format 11.6, 13.3",
-            "the new host, whose group state of the epoch reached the group owner has approved, makes the next owner \
-             key update",
-            &format!("keeps {limit}: role {:?}, epoch {}", state.role, state.epoch),
-            state.role == cpb_role::CPB_ROLE_HOST,
-        )?;
+        run.one_more_is_refused(TEST, new_host, "after the update of its own")?;
+        restart(&mut run.world, TEST, new_host)?;
+        run.one_more_is_refused(TEST, new_host, "after the update of its own and a restart")?;
+
+        let another = run.copy_is_taken(TEST, new_host, "the update on the new host")?;
+        run.one_more_is_refused(TEST, another, "with a group copy that has as many updates as it keeps")?;
+        run.world.lose_power(another)?;
+
+        run.becomes_the_host(TEST, new_host)?;
+        run.updates_until_refused(TEST, new_host, count)?;
     }
     Ok(())
 }

@@ -60,6 +60,10 @@ const FEW_OUTPUTS: u32 = 32;
 /// The fewest outputs a core is made to hold, and the most group members one is made to host.
 const FEWEST_QUEUED_OUTPUTS: u32 = 3;
 const MOST_HOSTED_MEMBERS: u32 = 65_535;
+/// The fewest owner key updates that a core that can be a host is made to keep.
+const FEWEST_KEPT_UPDATES: u32 = 2;
+/// `max_hosted_members` of a device that never hosts.
+const NEVER_HOSTS: u32 = 0;
 /// The data packets given to it between two polls: more than it can report, fewer than its limit of
 /// packets of one transfer.
 const PACKETS_GIVEN: u32 = 48;
@@ -745,4 +749,45 @@ fn a_group_works_with_the_fewest_queued_outputs() -> Result<(), Failure> {
         &format!("the host is in epoch {epoch}; epochs reported by the host and the group member {changed:?}"),
         changed.iter().all(|epochs| *epochs == [epoch]),
     )
+}
+
+/// A core that can be a host keeps at least `FEWEST_KEPT_UPDATES` owner key updates, one of them that of a new host
+/// (format 11.6, 13.3): with fewer the application gets no core and `CPB_STATUS_INVALID_ARGUMENT`. For a device that
+/// never hosts the number says nothing, and the core is made with any.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_core_that_can_host_keeps_two_owner_key_updates() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/limits.rs::a_core_that_can_host_keeps_two_owner_key_updates";
+    const ONE_HOSTED_MEMBER: u32 = 1;
+    let mut world = World::new(SEED);
+    let mut failed = Vec::new();
+    let suite = run_suite(TEST)?;
+    let hosted = [NEVER_HOSTS, ONE_HOSTED_MEMBER, DeviceConfig::new(suite).limits.max_hosted_members];
+    for (members, kept) in
+        hosted.into_iter().flat_map(|members| (0..=FEWEST_KEPT_UPDATES).map(move |kept| (members, kept)))
+    {
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_hosted_members = members;
+        config.limits.kept_owner_key_updates = kept;
+        let position = world.add_device("device that keeps few owner key updates", config);
+        let call = world.devices.get_mut(position).ok_or("no such device")?.power_on()?;
+        let observed = format!(
+            "max_hosted_members {members}, kept_owner_key_updates {kept}: {} returned {:?}",
+            call.function, call.status
+        );
+        let claim = required(
+            TEST,
+            &[],
+            "format 13.3; api.md 2.2, 10, A.4; cpb_core_limits.kept_owner_key_updates",
+            "with max_hosted_members above 0 and kept_owner_key_updates below 2 no core is made: cpb_core_memory_size \
+             or cpb_core_init returns CPB_STATUS_INVALID_ARGUMENT; with 2, or with max_hosted_members of 0 and any \
+             kept_owner_key_updates, cpb_core_init returns CPB_STATUS_OK",
+        );
+        let is_made = members == NEVER_HOSTS || kept >= FEWEST_KEPT_UPDATES;
+        let due = if is_made { cpb_status::CPB_STATUS_OK } else { cpb_status::CPB_STATUS_INVALID_ARGUMENT };
+        if record(&world, claim, &observed, call.status == due)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

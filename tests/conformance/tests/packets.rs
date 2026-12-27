@@ -48,11 +48,11 @@ const PAYLOAD: &[u8] = b"packet";
 /// The number of the first data packet; the setup packet is number 0 (format 9.5).
 const FIRST_DATA_PACKET: u32 = 1;
 /// The owner key updates a host that keeps the fewest keeps (format 13.3).
-const ONE_KEPT_UPDATE: u32 = 1;
+const FEWEST_KEPT_UPDATES: u32 = 2;
 /// An address no device of these tests uses: anyone may deliver a message (format 3.5).
 const ANYONE_ADDRESS: &[u8] = b"anyone";
 /// Owner key updates a group member misses while it is out of reach: more than the host keeps.
-const MISSED_UPDATES: usize = 2;
+const MISSED_UPDATES: usize = 3;
 /// Group members of the evidence test: the receiver of the evidence and the device whose key is
 /// copied.
 const MEMBERS_FOR_EVIDENCE: usize = 2;
@@ -513,10 +513,10 @@ fn a_removed_member_gets_no_packet_and_learns_it_in_its_next_session() -> Result
     Ok(())
 }
 
-/// A host that keeps one owner key update; a group member misses two while it is out of reach and
+/// A host that keeps two owner key updates; a group member misses three while it is out of reach and
 /// then announces a new session in its old epoch: the host answers with an update unavailable
 /// packet, and the member waits in its epoch. A further session gives no further event, one after a
-/// restart does. The missing owner key update, whoever gives it, ends the wait, and from there the
+/// restart does. The first missing owner key update, whoever gives it, ends the wait, and from there the
 /// host brings the member to the current epoch.
 ///
 /// Requirement: T-063
@@ -529,7 +529,7 @@ fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
     for suite in suites {
         let mut world = World::new(SEED);
         let mut config = DeviceConfig::new(suite);
-        config.limits.kept_owner_key_updates = ONE_KEPT_UPDATE;
+        config.limits.kept_owner_key_updates = FEWEST_KEPT_UPDATES;
         let mut group = hosted_group_with(&mut world, TEST, config)?;
         let device = new_device(&mut world, TEST, "member", suite)?;
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
@@ -538,7 +538,7 @@ fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
         let participant = Participant::Device(device);
         world.isolated.push(participant);
         let before_the_updates = world.mark();
-        // The host makes no second one before the group owner has approved a group state of the epoch reached.
+        // The host makes no other before the group owner has approved a group state of the epoch reached.
         for _ in 0..MISSED_UPDATES {
             update_owner_key(&mut world, TEST, &group)?;
             next_group_state(&mut world, TEST, &group)?;
@@ -572,7 +572,7 @@ fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
                 &["T-063"],
                 "format 6.5, 9.7, 9.8, 13.3",
                 "the first missing owner key update, given from any address, ends the wait: the group member moves \
-                 into the next epoch, and its host, which keeps the update from there on, brings it to the current \
+                 into the next epoch, and its host, which keeps the updates from there on, brings it to the current \
                  epoch and group state, where it is ready",
             ),
             &format!(

@@ -23,6 +23,11 @@ license = "MPL-2.0"
 authors = ["HunterEwok"]
 publish = false
 
+# The simulator fills the memory of every core byte by byte and goes through it again after the core is wiped, which
+# takes about twenty times as long without optimization.
+[profile.dev.package.cpb-simulator]
+opt-level = 2
+
 [workspace.lints.rust]
 missing_docs = "warn"
 missing_debug_implementations = "warn"

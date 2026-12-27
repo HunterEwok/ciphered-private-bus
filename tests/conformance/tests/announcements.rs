@@ -606,8 +606,8 @@ fn host_answers_the_sessions_of_group_members() -> Result<(), Failure> {
 }
 
 /// The host answers the announcement of a device no line of its group state names with a
-/// `KeyNotInGroup`, once for each key in each of its sessions, so once more in its next session; it discards an addressed session
-/// announcement addressed to a session it has ended.
+/// `KeyNotInGroup`, once for each session of the key in each of its own sessions, so the same announcement once
+/// more in its next session; it discards an addressed session announcement addressed to a session it has ended.
 ///
 /// Requirement: T-018
 /// Requirement: T-019

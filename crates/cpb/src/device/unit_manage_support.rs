@@ -427,6 +427,33 @@ pub(super) fn held(core: &Core<'_>, storage: &Storage) -> Held {
     (state.role, state.epoch, state.group_state_number, storage.kept())
 }
 
+/// Begins on `node` what `act` begins. An approval on a device that made no random value in this startup
+/// is refused until the record of its random seed is written: that record is written, and `act` begins again.
+fn begin(act: &dyn Fn(&mut Node<'_>), node: &mut Node<'_>, storage: &mut Storage) {
+    act(node);
+    if !node.core.management.has_change() && !node.core.random.can_fill() {
+        storage.store_all(node);
+        act(node);
+    }
+}
+
+/// Drafts the first group state of a group created on `node` and approves it with the owner key of `keys`,
+/// unless the approval waits for the record of the random seed of this startup.
+pub(super) fn approve_first(node: &mut Node<'_>, keys: &OwnerKeys) {
+    draft_first(&mut node.core);
+    let approved = node.core.approve_draft(START, &keys.owner_of(&node.core));
+    assert!(matches!(approved, Ok(()) | Err(Status::SeedNotStored)), "{approved:?}");
+}
+
+/// Approves the draft of `node` with `owner_key` as an application does: an approval refused until the
+/// record of the random seed of this startup is written is made again once it is.
+pub(super) fn approve_with_seed(node: &mut Node<'_>, storage: &mut Storage, owner_key: &[u8]) {
+    if node.core.approve_draft(START, owner_key) == Err(Status::SeedNotStored) {
+        storage.store_all(node);
+        node.core.approve_draft(START, owner_key).unwrap();
+    }
+}
+
 /// Has the power lost after each record of what `act` begins on the device of `before`, with the owner
 /// signatures it asks for given, starts it again and lets it go on; what it holds each time, that after no
 /// record first, that of a whole run last.
@@ -442,7 +469,7 @@ pub(super) fn lose_power_at_every_record(
         let mut memory = Memory::new(config, 0);
         let mut node = storage.start(&mut memory, *config);
         storage.store_all(&mut node);
-        act(&mut node);
+        begin(act, &mut node, &mut storage);
         let written = (0..records)
             .take_while(|_| {
                 keys.answer(&mut node.core);
@@ -481,7 +508,7 @@ pub(super) fn fail_every_record(
         let mut memory = Memory::new(config, 0);
         let mut node = storage.start(&mut memory, *config);
         storage.store_all(&mut node);
-        act(&mut node);
+        begin(act, &mut node, &mut storage);
         for _ in 0..records {
             keys.answer(&mut node.core);
             node.take_events();
@@ -516,7 +543,7 @@ fn before_set<'m>(scenario: &Scenario<'_>, memory: &'m mut Memory, sets: usize) 
     let mut storage = scenario.before.clone();
     let mut node = storage.start(memory, *scenario.config);
     storage.store_all(&mut node);
-    (scenario.act)(&mut node);
+    begin(scenario.act, &mut node, &mut storage);
     let mut waiting = Vec::new();
     for _ in 0..=sets {
         for polled in waiting.drain(..) {

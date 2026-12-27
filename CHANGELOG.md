@@ -271,6 +271,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- `cpb_core_approve_draft` gave `CPB_STATUS_OK` while the record of the random seed of this startup
+  was not confirmed, and the approval then waited for it without telling the application; if that
+  record failed, a host without a group state stayed there until it was told the time. It now gives
+  `CPB_STATUS_SEED_NOT_STORED`, begins nothing and asks for no owner signature; the same draft is
+  approved by the next call after the record is confirmed.
 - A new device whose bootstrapping ended after it had written some of the records of the group state
   shown, by a loss of power, a record that failed, or a group created on it or a group copy given to
   it meanwhile, kept those records. Once a group was created on it or it took a group copy, the next

@@ -226,16 +226,10 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Has a record of the management that failed written again, and the random seed that the salts of a
-    /// draft wait for (`cpb_core_handle_timeout`).
-    pub(super) fn retry_managed_records(&mut self) {
+    /// Has a record of the management that failed written again (`cpb_core_handle_timeout`, and when a
+    /// session begins).
+    pub(super) const fn retry_managed_records(&mut self) {
         self.management.waits = false;
-        if self.management.change.is_some_and(|change| change.step == Step::Salting)
-            && let Err(failure) = self.ready_random()
-            && failure.status != Status::SeedNotStored
-        {
-            self.log_failed_advance(Err(failure));
-        }
     }
 
     /// Whether the records of a change may be written now: no other change of the group held is being

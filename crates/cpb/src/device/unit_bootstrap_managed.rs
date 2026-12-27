@@ -271,21 +271,25 @@ fn a_device_is_not_refused_between_the_approval_that_adds_it_and_its_group_state
 }
 
 #[test]
-fn a_device_is_not_refused_while_the_approval_that_adds_it_waits_for_random_bytes() {
+fn an_approval_refused_before_the_random_seed_is_stored_leaves_the_draft_and_the_request() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), PAIR);
     let mut again = Memory::new(&config(), 0);
     let (mut nodes, mut storages) = created_group(&mut memories, &keys);
     bootstrap(&mut nodes, &mut storages, NEW);
     let number = request_number(&nodes, NEW);
-    // The seed of the next startup is not stored yet, so the names have no salts.
+    // The seed of the next startup is not stored yet, so the names get no salts.
     let mut host = storages[HOST].start(&mut again, config());
     host.core.draft_begin().unwrap();
     host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
+    let owner = keys.owner_of(&host.core);
+    assert_eq!(host.core.approve_draft(START, &owner), Err(Status::SeedNotStored));
     assert!(host.core.poll_signature_request().unwrap().is_none());
-    assert_not_refused(&mut host, &number);
+    // Nothing is being approved: the group owner may still refuse the device, and the draft has its line.
+    assert_eq!(host.core.draft_find_member(nodes[NEW].device().as_bytes()), Ok(NEW_LINE));
     storages[HOST].store_all(&mut host);
+    host.core.approve_draft(START, &owner).unwrap();
+    assert_not_refused(&mut host, &number);
     assert_eq!(keys.answer(&mut host.core).len(), 1);
     storages[HOST].store_all(&mut host);
     assert_eq!(host.core.group.unwrap().line_count, NEW_LINE + 1);

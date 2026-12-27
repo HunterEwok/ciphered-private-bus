@@ -1302,8 +1302,9 @@ fn devices_with_new_host<'m>(
     if !is_member {
         new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     }
-    // A device started again stores its boot count before it asks for the signature.
-    new_host.core.approve_draft(START, &keys.owner_of(&new_host.core)).unwrap();
+    // A device started again stores its random seed before the approval is taken.
+    let owner = keys.owner_of(&new_host.core);
+    approve_with_seed(&mut new_host, &mut storage, &owner);
     storage.store_all(&mut new_host);
     // The first group state of the epoch of the new host: its owner key is confirmed first.
     assert_eq!(keys.answer(&mut new_host.core), [CONFIRMATION_SIGNED, (MessageKind::GroupState, SIGNING_KEY_OWNER)]);

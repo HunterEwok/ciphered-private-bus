@@ -304,6 +304,13 @@ impl LogRecord {
             diagnostics: record.diagnostics,
         })
     }
+
+    /// Whether it tells a step, as a core in debug mode does at level `CPB_LOG_DEBUG` (api.md 9.3), and not
+    /// what a call returned.
+    #[must_use]
+    pub fn is_step(&self) -> bool {
+        self.level == cpb_log_level::CPB_LOG_DEBUG
+    }
 }
 
 /// An event of the core (api.md 5.3, Appendix A.2), with the member of its detail that its kind

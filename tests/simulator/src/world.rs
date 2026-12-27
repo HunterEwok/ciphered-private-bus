@@ -65,6 +65,8 @@ pub enum Happening {
     Event(Event),
     /// A log record.
     Log(LogRecord),
+    /// A core in debug mode gave the log record of a step.
+    Step(LogRecord),
     /// What the layer above a core did (`crate::device::Layer`), or a call into it, as it tells it.
     Layer(String),
     /// A message put in flight.
@@ -826,6 +828,9 @@ impl World {
         for record in outputs.logs {
             self.log(participant, Happening::Log(record));
         }
+        for record in outputs.steps {
+            self.log(participant, Happening::Step(record));
+        }
         for line in outputs.layer {
             self.log(participant, Happening::Layer(line));
         }
@@ -1424,6 +1429,7 @@ impl World {
                 *slot = outputs.deadline;
             }
             delivery.checks.extend(outputs.logs.drain(..).map(|record| record.check));
+            outputs.steps.clear();
             delivery.changed |=
                 !outputs.events.is_empty() || !outputs.stores.is_empty() || !outputs.signature_requests.is_empty();
             delivery.more |= delivery.changed || !outputs.transmits.is_empty();
@@ -1682,7 +1688,8 @@ impl World {
             .collect()
     }
 
-    /// The log records of a participant since `mark`, in order.
+    /// The log records of a participant since `mark`, in order, those of steps apart: what a test reads from the
+    /// log is the same in debug and in release mode.
     #[must_use]
     pub fn logs_since(&self, participant: Participant, mark: usize) -> Vec<&LogRecord> {
         self.history
@@ -1691,6 +1698,20 @@ impl World {
             .filter(|entry| entry.participant == participant)
             .filter_map(|entry| match &entry.happening {
                 Happening::Log(record) => Some(record),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log records of the steps of a participant since `mark`, in order (api.md 9.3).
+    #[must_use]
+    pub fn steps_since(&self, participant: Participant, mark: usize) -> Vec<&LogRecord> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Step(record) => Some(record),
                 _ => None,
             })
             .collect()

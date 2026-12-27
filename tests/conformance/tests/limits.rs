@@ -31,7 +31,7 @@ use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::LogRecord;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{CPB_MAX_EPOCH, cpb_check, cpb_cipher_suite, cpb_message_kind, cpb_status};
+use cpb_sys::{CPB_MAX_EPOCH, cpb_check, cpb_cipher_suite, cpb_diagnostics_mode, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4c49_4d49_5453;
@@ -88,6 +88,10 @@ fn logged_after_discards(test: &str, max_log_records: Option<u32>) -> Result<(Wo
     let mut config = DeviceConfig::new(run_suite(test)?);
     config.limits.max_log_records = max_log_records.unwrap_or(config.limits.max_log_records);
     let device = new_device_with(&mut world, test, "new device", config)?;
+    // In debug mode the records of steps take room in the log too.
+    let core = world.devices.get_mut(device).ok_or("no such device")?;
+    let call = core.set_diagnostics_mode(cpb_diagnostics_mode::CPB_DIAGNOSTICS_RELEASE)?;
+    step_ok(&world, test, "api.md 9.3", call)?;
     let participant = Participant::Device(device);
     let mark = world.mark();
     world.unpolled.push(participant);

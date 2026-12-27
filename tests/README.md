@@ -326,6 +326,11 @@ With `CPB_CHECK_ONE_STORE_REQUEST=1` before the command, the simulator checks in
 to write or delete a record only once its earlier request for that record is confirmed; a core that asks before
 fails each check made after it in that run, and the result line names the record.
 
+What a test reads from the log is the same in debug and in release mode ([api.md](../docs/spec/api.md), Section
+9.3): the simulator keeps the records of level `CPB_LOG_DEBUG` apart. With `CPB_CHECK_DIAGNOSTICS_MODE=debug` or
+`=release` before the command, it puts every core in that mode as soon as it is made; without it a core keeps the
+mode that follows the build of the library.
+
 The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records,
 bootstrapping codes and group copies a run of the bus gave and give them to the implementation through
 every path by which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2, 7.2, 7.3 and 8.5), and play

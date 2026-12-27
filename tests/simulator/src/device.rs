@@ -45,6 +45,19 @@ pub const DEFAULT_MAX_MESSAGE_PART: u32 = 512;
 pub const DEFAULT_MAX_QUEUED_OUTPUTS: u32 = 256;
 /// Log records waiting to be polled.
 pub const DEFAULT_MAX_LOG_RECORDS: u32 = 256;
+/// The diagnostics mode every device is put in once its core is made: `debug` or `release`. Without it a core
+/// keeps the mode that follows the build of the library (api.md 9.3).
+pub const DIAGNOSTICS_MODE_VARIABLE: &str = "CPB_CHECK_DIAGNOSTICS_MODE";
+
+/// The mode that `DIAGNOSTICS_MODE_VARIABLE` with the value `named` puts every device in.
+fn diagnostics_mode_named(named: Option<&str>) -> Result<Option<cpb_diagnostics_mode>, String> {
+    match named {
+        None | Some("") => Ok(None),
+        Some("release") => Ok(Some(cpb_diagnostics_mode::CPB_DIAGNOSTICS_RELEASE)),
+        Some("debug") => Ok(Some(cpb_diagnostics_mode::CPB_DIAGNOSTICS_DEBUG)),
+        Some(other) => Err(format!("{DIAGNOSTICS_MODE_VARIABLE} is {other:?}, neither debug nor release")),
+    }
+}
 /// Addresses remembered per device.
 pub const DEFAULT_MAX_ADDRESSES_PER_PEER: u32 = 2;
 /// Data packets accepted in a transfer of a protocol without its own limit.
@@ -234,8 +247,10 @@ pub struct Outputs {
     pub events: Vec<Event>,
     /// Signatures asked of a key held outside the library.
     pub signature_requests: Vec<SignatureRequest>,
-    /// Log records.
+    /// Log records, those of steps apart.
     pub logs: Vec<LogRecord>,
+    /// The log records of steps, which only a core in debug mode gives (api.md 9.3).
+    pub steps: Vec<LogRecord>,
     /// What the layer above the core did (`Layer::poll`).
     pub layer: Vec<String>,
     /// The next time the core needs to be told the time, if any.
@@ -249,6 +264,7 @@ impl Outputs {
         self.events.append(&mut other.events);
         self.signature_requests.append(&mut other.signature_requests);
         self.logs.append(&mut other.logs);
+        self.steps.append(&mut other.steps);
         self.layer.append(&mut other.layer);
         self.deadline = other.deadline;
     }
@@ -261,6 +277,7 @@ impl Outputs {
             && self.events.is_empty()
             && self.signature_requests.is_empty()
             && self.logs.is_empty()
+            && self.steps.is_empty()
             && self.layer.is_empty()
     }
 }
@@ -421,6 +438,13 @@ impl Device {
                 store_parts: Parts::default(),
                 event_version: None,
             });
+            let named = std::env::var(DIAGNOSTICS_MODE_VARIABLE).ok();
+            if let Some(mode) = diagnostics_mode_named(named.as_deref())? {
+                let set = self.set_diagnostics_mode(mode)?;
+                if !set.is_ok() {
+                    return Ok(set);
+                }
+            }
         }
         Ok(call("cpb_core_init", status))
     }
@@ -777,7 +801,8 @@ impl Device {
             })?
         {
             self.flow.note(&record);
-            outputs.logs.push(record);
+            let kept = if record.is_step() { &mut outputs.steps } else { &mut outputs.logs };
+            kept.push(record);
         }
         outputs.deadline = self.poll_deadline()?;
         Ok(outputs)
@@ -1022,7 +1047,7 @@ impl Device {
         }
     }
 
-    /// The log records the core queued, taken with `cpb_core_poll_log` alone, without the other
+    /// The log records the core queued, those of steps apart, taken with `cpb_core_poll_log` alone, without the other
     /// poll functions: what a core that goes no further still gives (api.md 9.2).
     ///
     /// # Errors
@@ -1038,7 +1063,9 @@ impl Device {
             })?
         {
             self.flow.note(&record);
-            records.push(record);
+            if !record.is_step() {
+                records.push(record);
+            }
         }
         self.is_quiet_now();
         Ok(records)
@@ -1271,13 +1298,24 @@ struct_size_first!(cpb_event, cpb_signature_request, cpb_log_record, cpb_admissi
 
 #[cfg(test)]
 mod tests {
-    use cpb_sys::cpb_event_kind;
+    use cpb_sys::{cpb_diagnostics_mode, cpb_event_kind};
 
-    use super::{EVENTS_CHANGING_A_SHOWN_DEVICE, SNAPSHOT_CHANGING_EVENTS, Shown, changes_the_snapshot, follows};
+    use super::{
+        EVENTS_CHANGING_A_SHOWN_DEVICE, SNAPSHOT_CHANGING_EVENTS, Shown, changes_the_snapshot, diagnostics_mode_named,
+        follows,
+    };
 
     /// The version of the event before.
     const LAST: u64 = 7;
     const NOTHING_SHOWN: Shown = Shown { is_host: false, names_a_shown_device: false };
+
+    #[test]
+    fn only_the_two_diagnostics_modes_can_be_named() {
+        assert_eq!(diagnostics_mode_named(None), Ok(None));
+        assert_eq!(diagnostics_mode_named(Some("debug")), Ok(Some(cpb_diagnostics_mode::CPB_DIAGNOSTICS_DEBUG)));
+        assert_eq!(diagnostics_mode_named(Some("release")), Ok(Some(cpb_diagnostics_mode::CPB_DIAGNOSTICS_RELEASE)));
+        assert!(diagnostics_mode_named(Some("1")).is_err());
+    }
 
     #[test]
     fn an_event_that_changes_the_snapshot_adds_one() {

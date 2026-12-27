@@ -26,7 +26,7 @@ use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::commands::AdmissionRequest;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_message_kind};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4144_4d49_5353_494f;
@@ -163,11 +163,14 @@ fn a_host_holds_no_two_admission_requests_under_one_code_number() -> Result<(), 
             &format!("{} admission requests, {} messages held back", before.len(), held.len()),
             if repeats == Repeats::OnceTheRequestWaits { before.len() == 1 } else { !held.is_empty() },
         )?;
+        let mark = world.mark();
         repeats_the_salt(&mut world, &captured, TEST, (host, first), suite)?;
         for envelope in &held {
             let _ = world.inject(Participant::Device(host), &envelope.from_address, envelope.bytes.clone())?;
         }
         settle_network(&mut world, TEST)?;
+        let names_the_number =
+            world.logs_since(Participant::Device(host), mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_ONCE);
         let requests = world.admission_requests(host)?.1;
         let of_the_first = requests.iter().filter(|request| request.device_key == first_key).count();
         let [request] = requests.as_slice() else {
@@ -183,9 +186,11 @@ fn a_host_holds_no_two_admission_requests_under_one_code_number() -> Result<(), 
         };
         let decided = decide(&mut world, TEST, host, request)?;
         let held_first = repeats == Repeats::BeforeTheAcknowledgment || (of_the_first == 1 && before == requests);
-        let held = held_first && decided.adds_that_device && decided.refuses && decided.line_is_gone;
-        let observed =
-            format!("{suite:?}, {repeats:?}: one admission request, of the first device {of_the_first}; {decided:?}");
+        let held =
+            held_first && names_the_number && decided.adds_that_device && decided.refuses && decided.line_is_gone;
+        let observed = format!(
+            "{suite:?}, {repeats:?}: one admission request, of the first device {of_the_first}, CPB_CHECK_ONCE in the log {names_the_number}; {decided:?}"
+        );
         if record(&world, one_request_claim(TEST), &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }
@@ -208,9 +213,60 @@ fn one_request_claim(test: &str) -> cpb_conformance::Claim<'_> {
         &[],
         "format 8.5, 8.6; api.md 8.3, A.1",
         "a host that holds the admission request of a device that came with a short code, or is about to, holds no \
-         second one for another device that announces itself with the same pbkdf_salt: the request it held stays, and \
+         second one for another device that announces itself with the same pbkdf_salt: it discards the message that \
+         would make one, with CPB_CHECK_ONCE in the log, the request it held stays, and \
          cpb_core_draft_add_member and cpb_core_drop_admission_request with the code number act on its device alone",
     )
+}
+
+/// A new device was bootstrapped with a code it issued itself, and the host holds its admission request under
+/// the number of that code. A person gives the host the same code again: the host accepts it no more, since a
+/// second device that came with it would have a request under the same number.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_code_whose_number_a_request_holds_is_not_accepted_again() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/admission_requests.rs::a_code_whose_number_a_request_holds_is_not_accepted_again";
+    let mut world = World::new(SEED);
+    let host = hosted_group(&mut world, TEST, life_cycle_suite())?.host.device;
+    let device = new_device(&mut world, TEST, "device with its own code", life_cycle_suite())?;
+    let (issued, code) = world.issue_device_bootstrapping_code(device)?;
+    step_ok(&world, TEST, "api.md 7.2, format 8.1", issued)?;
+    let (accepted, _) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &code)?;
+    step_ok(&world, TEST, "api.md 7.2, format 8.1", accepted)?;
+    let begun = world.start_bootstrapping(device, &code, FIRST_NAME)?;
+    step_ok(&world, TEST, "api.md 7.2, format 8.2", begun)?;
+    settle_network(&mut world, TEST)?;
+    let before = world.admission_requests(host)?.1;
+    step(
+        &world,
+        TEST,
+        "format 8.5",
+        "the host holds the admission request of the device that came with its own code",
+        &format!("{} admission requests", before.len()),
+        before.len() == 1,
+    )?;
+    let mark = world.mark();
+    let (again, _) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &code)?;
+    settle_network(&mut world, TEST)?;
+    let participant = Participant::Device(host);
+    let is_quiet = world.stores_asked_since(participant, mark).is_empty()
+        && world.events_since(participant, mark).is_empty()
+        && world.sent_since(participant, mark).is_empty();
+    let is_kept = world.admission_requests(host)?.1 == before;
+    let claim = required(
+        TEST,
+        &[],
+        "format 8.5; api.md 7.2, 8.3, A.4",
+        "cpb_core_accept_bootstrapping_code returns CPB_STATUS_INVALID_ARGUMENT for a code whose code number an \
+         admission request of the host has, and changes nothing: no store request, event or message, and the host \
+         holds the same request",
+    );
+    let observed = format!("{:?}, gave nothing {is_quiet}, holds the same request {is_kept}", again.status);
+    let held = again.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT && is_quiet && is_kept;
+    let outcome = record(&world, claim, &observed, held)?;
+    let failed: Vec<String> = (outcome == Outcome::Failed).then_some(observed).into_iter().collect();
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// A device comes with two codes, one after the other, so that the host holds two admission requests of it

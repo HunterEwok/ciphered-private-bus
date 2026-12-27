@@ -19,7 +19,9 @@ use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Group, Member, group_with_members, next_group_state_in_flight, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::manage::{FormerHost, move_host_in_flight};
+use cpb_conformance::manage::{
+    FormerHost, epoch_of_owner, last_group_copy, move_host_with_copy, owner_goes_back_to, update_owner_key_in_flight,
+};
 use cpb_conformance::observe::{
     announcement_of, deliver_holding, devices_named, group_state_of_line, require_suites, required, supported_suites,
 };
@@ -90,6 +92,18 @@ impl Late {
         ]
     }
 
+    /// The `HostLine`s for the member among `messages`.
+    fn host_lines_to_the_member(&mut self, messages: &[Envelope]) -> Vec<Envelope> {
+        let mut host_lines = Vec::new();
+        for envelope in messages {
+            let is_host_line = message_kind(&envelope.bytes) == Some(HOST_LINE);
+            if is_host_line && self.world.recipients(envelope).contains(&self.member.participant) {
+                host_lines.push(envelope.clone());
+            }
+        }
+        host_lines
+    }
+
     /// How often each of the two, the host first, reported the session of the other since `mark`.
     fn told_of_keys(&self, mark: usize) -> [usize; 2] {
         [(&self.host, &self.member), (&self.member, &self.host)].map(|(own, other)| {
@@ -98,11 +112,6 @@ impl Late {
             started.iter().filter(|(reference, _)| *reference == other.reference).count()
         })
     }
-}
-
-/// Those of `messages` of that kind.
-fn of_kind(messages: &[Envelope], kind: cpb_message_kind) -> Vec<Envelope> {
-    messages.iter().filter(|envelope| message_kind(&envelope.bytes) == Some(kind)).cloned().collect()
 }
 
 /// A group member begins a session with its line of an earlier group state. It takes the answer of the host and
@@ -164,7 +173,7 @@ fn answers_of_a_host_and_a_late_member(test: &str, suite: cpb_cipher_suite) -> R
         late.give(host, announcements, &[PLAIN])?;
     }
     let [sent_by_the_host, _] = late.between()?;
-    let host_lines = of_kind(&sent_by_the_host, HOST_LINE).len();
+    let host_lines = late.host_lines_to_the_member(&sent_by_the_host).len();
     let [again, of_the_member_again] = late.answers_since(mark);
     let same = again.iter().all(|envelope| first_of_the_host.iter().all(|first| first.bytes == envelope.bytes));
     let claim = required(
@@ -211,10 +220,11 @@ fn answers_of_a_host_and_a_late_member(test: &str, suite: cpb_cipher_suite) -> R
     check(&late.world, claim, &observed, on_a_group_state == [0, 0] && in_an_open_pipe == [0, 0] && is_together)
 }
 
-/// A group member learns of a new host from a `HostLine` in a group state that this host has already replaced. The
-/// member moved to the epoch by the owner key update and announced its session before it knew the host, so it discarded
-/// the answer. It announces the session again with its line in the replaced group state: the host sends the same answer
-/// again, the two have common keys, and the later group state comes over the pipe (format 7.2, 7.4).
+/// A group member moved to the epoch by the owner key update that the former host sent before it was lost, and announces
+/// its session. The new host answers it with a `HostLine`, and with an answer that arrives first: the member does not know
+/// the host yet and discards it. When the `HostLine` arrives, the host has replaced the group state in it. The member
+/// announces the session again with its line in the replaced group state: the host sends the same answer again, the two
+/// have common keys, and the later group state comes over the pipe (format 7.2, 7.4).
 ///
 /// Requirement: R-072
 /// Requirement: R-105
@@ -230,34 +240,60 @@ fn a_new_host_answers_again_a_member_with_an_earlier_line() -> Result<(), Failur
     Ok(())
 }
 
+/// An owner key update made on a host that was lost before the group copy with it was saved.
+struct LostUpdate {
+    /// The update as the host sent it.
+    message: Envelope,
+    /// The last group copy before it.
+    copy_before: Vec<u8>,
+}
+
+/// The group owner updates the owner key on the host, which sends the update and is lost. Nobody has heard it yet, and
+/// the group owner is to make the same update on another device, from the group copy before it (format 11.6, step 2).
+fn lose_the_host_after_an_update(world: &mut World, test: &str, group: &Group) -> Result<LostUpdate, Failure> {
+    let (copy_before, epoch) = (last_group_copy(world, group)?, epoch_of_owner(world, group)?);
+    let host = group.host.device;
+    update_owner_key_in_flight(world, test, group)?;
+    let is_update = |envelope: &Envelope| {
+        envelope.from == Participant::Device(host) && message_kind(&envelope.bytes) == Some(OWNER_KEY_UPDATE)
+    };
+    let sent = world.take_in_flight();
+    let message = sent.into_iter().find(is_update).ok_or("the host sent no owner key update")?;
+    world.lose_power(host)?;
+    world.isolated.push(Participant::Device(host));
+    owner_goes_back_to(world, group, epoch)?;
+    Ok(LostUpdate { message, copy_before })
+}
+
 fn a_member_behind_a_new_host(test: &str, suite: cpb_cipher_suite) -> Result<(), Failure> {
     let mut world = World::new(SEED);
     let mut group = group_with_members(&mut world, test, suite, TWO_DEVICES)?;
     let (member, new_host) = (member_at(&group, FIRST)?, member_at(&group, SECOND)?);
-    // The former host hears nothing of all this.
-    world.isolated.push(Participant::Device(group.host.device));
+    let update = lose_the_host_after_an_update(&mut world, test, &group)?;
     let mark = world.mark();
-    move_host_in_flight(&mut world, test, &mut group, &new_host, FormerHost::Stays)?;
+    move_host_with_copy(&mut world, test, &mut group, &new_host, FormerHost::Stays, &update.copy_before)?;
     let mut late = Late::new(world, group, &member);
     let (host, late_member) = (late.host.participant, late.member.participant);
-    let [of_the_first_group_state, _] = late.between()?;
-    let first_host_line = of_kind(&of_the_first_group_state, HOST_LINE);
-    late.give(late_member, &of_the_first_group_state, &[OWNER_KEY_UPDATE])?;
+    // The HostLine that the new host sends by itself begins with the update that the member has taken: it is lost.
+    let _lost = late.between()?;
+    let call = late.world.deliver_to(&update.message, late_member)?;
+    step_ok(&late.world, test, "format 6.5", call)?;
     let [_, announced] = late.between()?;
+    late.give(host, &announced, &[PLAIN])?;
+    let [of_the_host, _] = late.between()?;
+    let first_host_line = late.host_lines_to_the_member(&of_the_host);
     next_group_state_in_flight(&mut late.world, test, &late.group)?;
     let _lost = late.between()?;
 
-    late.give(host, &announced, &[PLAIN])?;
-    let [of_the_host, _] = late.between()?;
     late.give(late_member, &of_the_host, &[ADDRESSED])?;
     let [answers, _] = late.answers_since(mark);
     let told = late.told_of_keys(mark);
     step(
         &late.world,
         test,
-        "format 7.2, 7.4, 11.6",
-        "a new host sends each group member a HostLine and answers the session announcement of one that has not taken \
-         it; that group member discards the answer, since it holds no line of the host",
+        "format 7.2, 7.4, 7.5",
+        "a new host sends a group member of its epoch that announces its session with a line in the group state before \
+         a HostLine and answers it; the group member discards the answer, since it holds no line of the host yet",
         &format!("{suite:?}: HostLines {}, answers {}, keys told {told:?}", first_host_line.len(), answers.len()),
         first_host_line.len() == ONCE && answers.len() == ONCE && told == [0, 0],
     )?;
@@ -271,7 +307,7 @@ fn a_member_behind_a_new_host(test: &str, suite: cpb_cipher_suite) -> Result<(),
     let [sent_again, _] = late.between()?;
     let [again, _] = late.answers_since(again_from);
     let same = again.iter().map(|envelope| &envelope.bytes).eq(answers.iter().map(|answer| &answer.bytes));
-    let host_lines = of_kind(&sent_again, HOST_LINE).len();
+    let host_lines = late.host_lines_to_the_member(&sent_again).len();
     let claim = required(
         test,
         &["R-072", "R-105"],

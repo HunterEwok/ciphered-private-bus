@@ -417,7 +417,7 @@ immutable constant g_suite: suite   # the suite of the group
 # the owner key the group owner confirms for an epoch, which signs its group states, and the recovery key, whose hash
 # the epoch holds and which signs its owner key update record and its group closure
 immutable function ekey(epoch): okey
-immutable function nkey(epoch): okey
+immutable function recovery_key(epoch): okey
 # the key that confirms the owner key of an epoch: the recovery key that began the epoch, or, for the first one, a key
 # made for that alone
 immutable function ckey(epoch): okey
@@ -427,7 +427,7 @@ immutable function s_key(gstate): okey
 immutable relation next_e(epoch, epoch)
 axiom next_e(X, Y) -> le_e(X, Y) & X != Y
 axiom next_e(X, Y) & le_e(X, Z) & le_e(Z, Y) -> Z = X | Z = Y
-axiom next_e(X, Y) -> nkey(X) = ckey(Y)
+axiom next_e(X, Y) -> recovery_key(X) = ckey(Y)
 # Every two adjacent epochs are linked so (goal 10 of the goals: the recovery key that made the owner key update
 # confirms the owner key of the epoch it began). That is an axiom of the reachable runs only
 # (bus_traces_axioms.pyv.part): the proof and the forbidden runs do without it, so they hold also where two adjacent
@@ -875,13 +875,13 @@ transition adv_confirm(w: epoch, k: okey)
 # the owner key update record of the epoch and its group closure.
 transition adv_update(w: epoch, u: suite)
   modifies updated, upd_suite
-  stolen(nkey(w)) & !updated(w) &
+  stolen(recovery_key(w)) & !updated(w) &
   (new(updated(W)) <-> updated(W) | W = w) &
   (new(upd_suite(W)) = if W = w then u else upd_suite(W))
 
 transition adv_close(e: gstate)
   modifies issued, closed_at
-  is_top(e) & stolen(nkey(g_epoch(e))) &
+  is_top(e) & stolen(recovery_key(g_epoch(e))) &
   (new(issued(E)) <-> issued(E) | E = e) &
   (new(closed_at(E)) <-> closed_at(E) | E = e)
 
@@ -1924,11 +1924,11 @@ safety [missed_epochs_are_passed_one_by_one_in_order] moved(D, W1, W2) & le_e(W1
 # goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the recovery key of
 #   this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next epoch;
 #   and group closure, which the group owner may sign with it in advance."
-safety [epoch_begins_only_by_the_group_owner_or_a_stolen_next_key] moved(D, W1, W2) & le_e(W1, W) & W != W2 & le_e(W, W2) -> own_upd(W) | stolen(nkey(W))
+safety [epoch_begins_only_by_the_group_owner_or_a_stolen_recovery_key] moved(D, W1, W2) & le_e(W1, W) & W != W2 & le_e(W, W2) -> own_upd(W) | stolen(recovery_key(W))
 # goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the recovery key of
 #   this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next epoch;
 #   and group closure, which the group owner may sign with it in advance."
-safety [group_is_closed_only_by_the_group_owner_or_a_stolen_next_key] ended(D) -> own_closed(known(D)) | stolen(nkey(g_epoch(known(D))))
+safety [group_is_closed_only_by_the_group_owner_or_a_stolen_recovery_key] ended(D) -> own_closed(known(D)) | stolen(recovery_key(g_epoch(known(D))))
 # An uncaptured host bootstrapped a new device only as the host of an approved group state it held, which was
 # no group closure (D-Bus: only the present owner of a name receives what is sent to the name; the earlier owner is told
 # with `NameLost`). A device holds only a group state later than the one it was shown, and the state it was shown is of
@@ -2373,13 +2373,13 @@ invariant [accepted_data_belongs_to_a_transfer_with_a_length] acc_d(K, Q, C) -> 
 invariant [absence_of_a_group_state_is_never_approved] !issued(zero)
 # helps `group_closure_is_the_last_group_state_of_its_epoch`
 invariant [group_closure_is_approved_under_the_last_number] closed_at(E) -> issued(E) & is_top(E)
-# helps `epoch_begins_only_by_the_group_owner_or_a_stolen_next_key`
-invariant [owner_key_update_is_signed_with_the_next_owner_key] updated(W) -> own_upd(W) | stolen(nkey(W))
-# helps `group_is_closed_only_by_the_group_owner_or_a_stolen_next_key`
-invariant [group_closure_is_signed_with_the_next_owner_key] closed_at(E) -> own_closed(E) | stolen(nkey(g_epoch(E)))
-# helps `epoch_begins_only_by_the_group_owner_or_a_stolen_next_key`
+# helps `epoch_begins_only_by_the_group_owner_or_a_stolen_recovery_key`
+invariant [owner_key_update_is_signed_with_the_recovery_key] updated(W) -> own_upd(W) | stolen(recovery_key(W))
+# helps `group_is_closed_only_by_the_group_owner_or_a_stolen_recovery_key`
+invariant [group_closure_is_signed_with_the_recovery_key] closed_at(E) -> own_closed(E) | stolen(recovery_key(g_epoch(E)))
+# helps `epoch_begins_only_by_the_group_owner_or_a_stolen_recovery_key`
 invariant [update_signed_with_the_current_key_needs_that_key_stolen] cur_upd(W) -> stolen(ekey(W))
-# helps `group_is_closed_only_by_the_group_owner_or_a_stolen_next_key`
+# helps `group_is_closed_only_by_the_group_owner_or_a_stolen_recovery_key`
 invariant [closure_signed_with_the_current_key_needs_that_key_stolen] cur_closed(E) -> is_top(E) & stolen(ekey(g_epoch(E)))
 # helps `group_state_is_of_the_group_owner_or_a_thief_of_its_epoch`
 invariant [key_confirmed_by_the_attacker_needs_a_stolen_key] adv_conf(W, K) -> stolen(ckey(W))

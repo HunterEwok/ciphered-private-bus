@@ -1337,7 +1337,8 @@ names the secret of a bootstrapping code `code_secret` and labels its number `'c
 that the model keeps in a packet header or a tree leaf and that the format leaves to the key or to
 the signed group state are listed in the last column. The state request packet is in neither model,
 as the table says; the state model ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) has the steps
-named in the table. In the code of the models the recovery key is named `next_owner_key`.
+named in the table. In the code of the models of the keys the recovery key is named
+`next_owner_key`.
 
 | Model label | Format | Difference |
 | --- | --- | --- |

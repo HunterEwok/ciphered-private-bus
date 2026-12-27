@@ -33,7 +33,7 @@ The texts of the models use the terms of the specification, and so do the names 
 the variants of `keys.spthy`. The other names inside `bus.pyv` and `keys.spthy`, and the comments in
 those two files, keep shorter or older words, so that the proved files stay as they were checked:
 
-The recovery key is named `next_owner_key` in the code of all the models.
+The recovery key is named `next_owner_key` in the code of the models of the keys.
 
 | Term | `bus.pyv` | `keys.spthy` |
 |---|---|---|

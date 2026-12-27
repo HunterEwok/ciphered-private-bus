@@ -1537,7 +1537,7 @@ sat trace {
   assert exists D, H, E, F. hev_sent(D, H, E, F) & copied(D, F) & D != H & known(D) = E & member(E, D) & member(E, F) &
     !bad(D) & !bad(H)
 }
-# attacker_with_the_next_owner_key_begins_an_epoch
+# attacker_with_the_recovery_key_begins_an_epoch
 #   Residual risk: "A stolen recovery key controls the entire group."
 #   the recovery key of an epoch is stolen; the adversary approves the owner key update record with it, and a member
 #   moves to the next epoch by that record
@@ -1549,9 +1549,9 @@ sat trace {
   adv_update
   owner_decide
   take_state
-  assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(nkey(W1)) & !bad(D)
+  assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(recovery_key(W1)) & !bad(D)
 }
-# attacker_with_the_next_owner_key_closes_the_group
+# attacker_with_the_recovery_key_closes_the_group
 #   Residual risk: "A stolen recovery key controls the entire group."
 #   the recovery key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
 #   device takes it
@@ -1564,7 +1564,7 @@ sat trace {
   take_state
   assert exists D. ended(D) & !own_closed(known(D)) & !bad(D)
 }
-# used_next_owner_key_stolen_closes_the_group_for_a_late_member
+# used_recovery_key_stolen_closes_the_group_for_a_late_member
 #   Residual risk: "A stolen recovery key that has already made its owner key update, including one taken from a
 #   copy kept outside the bus, can lead the group members that have not yet accepted that update into a branch of the
 #   group of its own, naming any key as host there, or close the group for them."
@@ -2230,7 +2230,7 @@ sat trace {
   adv_steal(ekey(g_epoch(approved_state)))
   adv_decide(next_state, the_host)
   take_state(the_member, next_state)
-  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) = ekey(W) & !stolen(ckey(W)) & !stolen(nkey(W)) & !bad(D)
+  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) = ekey(W) & !stolen(ckey(W)) & !stolen(recovery_key(W)) & !bad(D)
 }
 # owner_key_update_cures_a_stolen_owner_key
 #   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update
@@ -2260,7 +2260,7 @@ sat trace {
   adv_steal(key_of_the_attacker)
   adv_decide(approved_state, the_host)
   take_state(the_member, approved_state)
-  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) != ekey(W) & !stolen(ekey(W)) & !stolen(nkey(W)) & !bad(D)
+  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) != ekey(W) & !stolen(ekey(W)) & !stolen(recovery_key(W)) & !bad(D)
 }
 # owner_key_update_cures_a_stolen_confirming_key
 #   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update

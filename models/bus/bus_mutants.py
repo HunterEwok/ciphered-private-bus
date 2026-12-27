@@ -88,7 +88,7 @@ MUTS = {
   'every_device_goes_on_after_group_closure': ('only_the_host_goes_on_after_group_closure', ts(("  (new(closing(D)) <-> closing(D) | D = d & closed_at(e) & hosting(d) & g_epoch(e) = oepoch(d)) &\n", "  (new(closing(D)) <-> closing(D) | D = d & closed_at(e)) &\n"))),
   'a_group_state_brings_a_device_to_a_later_epoch_by_itself': ('device_enters_an_epoch_only_with_its_owner_key_update', ts((" & chained(oepoch(d), g_epoch(e)) &", " &"))),
   'the_session_key_outlives_a_new_group_state_of_a_later_epoch': ('session_ends_with_its_epoch_its_lifetime_or_a_stop', ts(("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & (!member(e, d) | g_epoch(e) != oepoch(d)) & !bad(d)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n"))),
-  'the_current_owner_key_closes_the_group': ('group_is_closed_only_by_the_group_owner_or_a_stolen_next_key device_holds_only_group_states_the_group_owner_approved', [(TS, TS.replace("issued(e)", "(issued(e) | cur_closed(e))").replace("closed_at(e)", "(closed_at(e) | cur_closed(e))"), 1)]),
+  'the_current_owner_key_closes_the_group': ('group_is_closed_only_by_the_group_owner_or_a_stolen_recovery_key device_holds_only_group_states_the_group_owner_approved', [(TS, TS.replace("issued(e)", "(issued(e) | cur_closed(e))").replace("closed_at(e)", "(closed_at(e) | cur_closed(e))"), 1)]),
   'a_new_device_forgets_the_group_state_it_was_shown': ('new_device_accepts_only_a_group_state_later_than_the_one_shown', ts(("  !le_g(e, shown(d)) &\n", ""))),
   'a_device_does_not_store_the_group_state_it_took': ('device_never_returns_to_an_earlier_group_state', ts(mod('known'), ("  (new(known(D)) = if D = d & (closed_at(e) | member(e, d)) then e else known(D)) &\n", ""))),
   'the_certificate_outlives_a_new_group_state': ('held_certificate_is_signed_by_the_host_of_the_held_group_state replaced_host_certifies_nothing_a_member_holds', ts(mod('has_l'), ("  (new(has_l(D)) <-> has_l(D) & D != d) &\n", ""))),
@@ -128,7 +128,7 @@ MUTS = {
   'a_stopped_device_answers_an_announcement': ('stopped_device_takes_no_step_in_the_group', step('answer', ("  !stopped(m) &\n", ""))),
   'a_device_does_not_compare_epochs': ('device_never_returns_to_an_epoch_it_left device_takes_no_group_state_of_an_epoch_it_left', [(CHAINED, CHAINED.replace("  le_e(a, b) & (", "  ("), 1)]),
   # an owner key update record or a group closure taken signed with the owner key of the epoch, not its recovery key
-  'the_current_owner_key_signs_an_owner_key_update': ('epoch_begins_only_by_the_group_owner_or_a_stolen_next_key', [(CHAINED, CHAINED.replace("updated(W) & upd_suite(W) = g_suite", "(updated(W) & upd_suite(W) = g_suite | cur_upd(W))"), 1)]),
+  'the_current_owner_key_signs_an_owner_key_update': ('epoch_begins_only_by_the_group_owner_or_a_stolen_recovery_key', [(CHAINED, CHAINED.replace("updated(W) & upd_suite(W) = g_suite", "(updated(W) & upd_suite(W) = g_suite | cur_upd(W))"), 1)]),
   'a_device_checks_only_the_first_owner_key_update': ('missed_epochs_are_passed_one_by_one_in_order', [(CHAINED, "  le_e(a, b) & (a != b -> updated(a) & upd_suite(a) = g_suite)\n", 1)]),
   'a_device_opens_a_transfer_before_it_begins_a_session': ('device_without_a_session_takes_no_step packet_is_sent_in_a_session_of_the_epoch_of_its_group_state', step('setup', ("  !pending(k_from(k)) &\n", ""))),
   'a_device_accepts_a_transfer_before_it_begins_a_session': ('device_without_a_session_takes_no_step packet_is_accepted_in_a_session_of_the_epoch_of_its_state', step('recv_setup', ("  !pending(k_to(k)) &\n", ""))),

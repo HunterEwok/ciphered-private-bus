@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""Checks docs/spec/format.md and format.toml and builds docs/spec/format-schema.json.
+"""Checks docs/spec/format.md, format.toml and format-rules.toml and builds docs/spec/format-schema.json.
 
-format.toml is the source of the bytes of the format; format_data.py reads and checks it. The
-document gives the same declarations for people. The program reads its `struct` and `enum` blocks (the notation
-of Section 2), the lengths of Section 4.2 and the tables of Sections 9.4, 13.1, 13.4, 16 and
-Appendix A, and checks that:
+format.toml is the source of the bytes of the format; format_data.py reads and checks it.
+format-rules.toml is the source of what a device does with them; format_rules.py reads and checks it,
+and compares the document with it. The document gives the same declarations and rules for people.
+The program reads its `struct` and `enum` blocks (the notation of Section 2), the lengths of
+Section 4.2 and the tables of Sections 9.4, 13.1, 13.4, 16 and Appendix A, and checks that:
 
   * every type a field names is defined once, in the document or among the base types of
     Section 2.2, and every field has one of the four kinds of Section 2.2;
@@ -31,7 +32,8 @@ Appendix A, and checks that:
 Four things the document says in words and the sizes need (a LineSet has one non-empty field, the
 payload is at most 1024 bytes, the elements of an inclusion proof are hashes, an announced session
 is read by its own header) are held in this program, each with a phrase the document must still
-contain; so is the sentence of Section 2 that gives format.toml precedence.
+contain; so are the sentences of Section 2 that give format.toml and
+format-rules.toml precedence.
 
 It then compares the document with format.toml: every declaration with its sizes, the named numbers,
 the lengths and limits of the cipher suites, who signs a message and how it travels, who sends a
@@ -56,8 +58,10 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import format_data
+import format_rules
 from format_model import (
     BASE_TYPES,
     MAX_NAME_LENGTH,
@@ -80,6 +84,8 @@ from format_model import (
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "spec" / "format.md"
 DATA = ROOT / "docs" / "spec" / "format.toml"
+RULES = ROOT / "docs" / "spec" / "format-rules.toml"
+API = ROOT / "docs" / "spec" / "api.toml"
 SCHEMA = ROOT / "docs" / "spec" / "format-schema.json"
 BUS_MODEL = ROOT / "models" / "bus" / "bus.pyv"
 
@@ -447,7 +453,8 @@ REST_MAX_FACT = Fact("at most `max_payload_length` bytes in every group")
 # The elements of the `path` of an inclusion proof are hashes of Nh bytes (Section 6.2).
 # The document says that the data takes precedence over it (Section 2).
 DATA_FACT = Fact("where this document and format.toml differ, format.toml takes precedence")
-FACTS = (EXCLUSIVE_FACT, SELF_DELIMITED_FACT, REST_MAX_FACT, DATA_FACT)
+RULES_FACT = Fact("where this document and format-rules.toml differ, format-rules.toml takes precedence")
+FACTS = (EXCLUSIVE_FACT, SELF_DELIMITED_FACT, REST_MAX_FACT, DATA_FACT, RULES_FACT)
 
 
 # --------------------------------------------------------------------------- model
@@ -1925,17 +1932,29 @@ def schema_errors(path: Path, data: Model) -> list[str]:
     return []
 
 
+def rules_errors(path: Path, data: dict[str, Any], document: str) -> list[str]:
+    """What is wrong in the rules, or else where the document says something other than they do."""
+    try:
+        rules = format_rules.read(path, data, tomllib.loads(API.read_text(encoding="utf-8")))
+    except (FormatError, tomllib.TOMLDecodeError) as exc:
+        return [f"{path.name}: {exc}"]
+    problems = [f"{path.name}: {problem}" for problem in format_rules.errors(rules)]
+    return problems or format_rules.compare(rules, document)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--write", action="store_true", help="write docs/spec/format-schema.json")
     parser.add_argument("--unchecked", action="store_true", help="list sizes in the text that no check covers")
     parser.add_argument("--doc", type=Path, default=DOC)
     parser.add_argument("--data", type=Path, default=DATA)
+    parser.add_argument("--rules", type=Path, default=RULES)
     parser.add_argument("--schema", type=Path, default=SCHEMA)
     parser.add_argument("--bus", type=Path, default=BUS_MODEL, help="the state model whose steps Appendix B.2 names")
     args = parser.parse_args(argv)
 
-    model, errors = check(args.doc.read_text(encoding="utf-8"), bus=args.bus)
+    document = args.doc.read_text(encoding="utf-8")
+    model, errors = check(document, bus=args.bus)
     if model is not None and args.unchecked:
         for line in unchecked_sizes(model):
             print(f"unchecked: ...{line}")
@@ -1948,6 +1967,8 @@ def main(argv: list[str] | None = None) -> int:
             errors.extend(write_schema(args.schema, data) if args.write else schema_errors(args.schema, data))
     except (FormatError, tomllib.TOMLDecodeError) as exc:
         errors.append(f"{args.data.name}: {exc}")
+    else:
+        errors.extend(rules_errors(args.rules, data.raw, document))
     if errors:
         print("Format check failed:", file=sys.stderr)
         for e in errors:

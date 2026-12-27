@@ -36,20 +36,14 @@ from typing import Any
 
 from check_requirements import (
     CITATION,
-    KEY_WORDS,
     OUTSIDE_PARTIES,
     ROOT,
     Result,
-    Unit,
     check_coverage,
     citing_files,
-    keyword_units,
-    normalize_space,
-    sections_of,
-    table_cells,
     toml_text,
-    units,
 )
+from document_text import KEY_WORDS, Unit, keyword_units, normalize_space, sections_of, table_cells, units
 
 TABLE = ROOT / "tests" / "application-protocols.toml"
 DOCUMENT = ROOT / "docs" / "spec" / "application-protocols.md"

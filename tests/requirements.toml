@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# Every requirement of the message format (docs/spec/format.md) and of the C interface
+# Every requirement of the message format (docs/spec/format-rules.toml) and of the C interface
 # (docs/spec/api.md), and the tests that check it. .github/scripts/check_requirements.py checks
-# that every requirement has exactly one row, that the place of each row is in the text, and that
+# that every requirement has exactly one row, that each row says the words of its requirement, and that
 # each row names tests that exist or says in `outside` why no test can check it through
 # include/cpb.h; `awaits` says instead what the test of a row still needs, a debt rather than a
 # limit of the interface; `not_reached` says of a row with tests what of its requirement they do not
@@ -11,8 +11,9 @@
 # a new one takes the next free number of its kind.
 #
 #   [[keyword]]         a sentence with a key word of BCP 14; `party` says whom it binds
-#   [[receiver_check]]  a sentence of format Sections 3 to 13 on what a device discards or takes
-#   [[transition]]      a row of format Appendix C.3, by its state and input cells
+#   [[receiver_check]]  any other statement of the rules of the format that has an identifier: what a
+#                       device discards or takes
+#   [[transition]]      an outcome of the rules of the format, by its states and inputs
 
 [[keyword]]
 id = "F-001"
@@ -968,7 +969,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 [[receiver_check]]
 id = "R-054"
 section = "9.7"
-phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
+phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks of a HostLine (Section 7.4), except that `group_state` need not be later than the group state it holds, and discards the whole packet otherwise."
 tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed_hash_and_no_changed_one", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch", "tests/conformance/tests/reused_recovery_keys.rs::an_update_packet_does_not_lead_to_a_group_that_reuses_its_key"]
 
 [[receiver_check]]
@@ -1119,7 +1120,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 [[receiver_check]]
 id = "R-083"
 section = "11.5"
-phrase = "Without one the group owner has removed the device, which returns to the group only with a new device key (Section 7.6)."
+phrase = "If that later group state has no such line, the group owner has removed the device, which returns to the group only with a new device key (Section 7.6)."
 tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]

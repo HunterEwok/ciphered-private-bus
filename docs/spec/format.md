@@ -14,7 +14,8 @@ registries of the numbers it assigns.
 
 This document is part of specification version 1.0.0 of the Ciphered Private Bus
 ([GLOSSARY], Specification version). Its normative parts are Sections 1 to 17, Appendices A and C
-and the file [format.toml](format.toml) (Section 2); Appendix B is informative.
+and the files [format.toml](format.toml) and [format-rules.toml](format-rules.toml) (Section 2);
+Appendix B is informative.
 
 ## Contents
 
@@ -235,6 +236,10 @@ this section lists is used. The declarations, numbers, cipher suites, labels and
 document are also given in machine-readable form in [format.toml](format.toml), a normative part of
 this specification; where this document and format.toml differ, format.toml takes precedence.
 [format-schema.json](format-schema.json), which adds the size of every structure, is built from it.
+
+What a device checks, takes, keeps, sends and reports (Sections 3 to 13 and Appendix C) is given in
+machine-readable form in [format-rules.toml](format-rules.toml), also a normative part of this
+specification; where this document and format-rules.toml differ, format-rules.toml takes precedence.
 
 ### 2.1. Byte Order
 
@@ -2308,9 +2313,8 @@ struct {
   `group_state` and `display_name_hash` of the line (Section 6.3); otherwise it discards the
   packet.
 - The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line`
-  and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole
-  packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is
-  not later than the group state it holds.
+  and `own_absence` pass the checks of a HostLine (Section 7.4), except that `group_state` need not
+  be later than the group state it holds, and discards the whole packet otherwise.
 - `group_state_certificate` is the host's group state certificate for `group_state`. A receiver that
   the packet takes to a later epoch begins a new session there (Section 7.1), in which it waits for
   a certificate packet as after a startup (Section 9.5).
@@ -2819,8 +2823,9 @@ A device checks a group copy in this order and takes nothing of it at the first 
 5. If the device holds a Group, that Group is the latest Group of the copy, or the links lead from
    it to that one.
 6. If a group state that the device has held named it, and the group state of the copy is later than
-   the one it holds, `lines` has a line of its device key. Without one the group owner has removed
-   the device, which returns to the group only with a new device key (Section 7.6).
+   the one it holds, `lines` has a line of its device key. If that later group state has no such line,
+   the group owner has removed the device, which returns to the group only with a new device key
+   (Section 7.6).
 
 The device then holds in nonvolatile memory the latest Group of the copy and its proof, the full
 group state, from which it makes its draft, and the owner key updates. A new device is then a host
@@ -3868,7 +3873,7 @@ The state model of the bus ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) ta
 | `take_evidence` | Group member without a group state certificate, Group member: `copied_key_evidence`, `evidence` | a group member that keeps evidence of its own key stops; the model gives that stop no step of its own |
 | `host_evidence` | Host without a group state certificate, Host: `copied_key_evidence` | the model certifies the group state anew in the same step |
 | `host_send_evidence` | Host: `cpb_core_certify_group_state`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension` | only the evidence packets that follow a group state certificate |
-| `host_suspend` | Host without a group state certificate, Host: `cpb_core_suspend_member` | |
+| `host_suspend` | Host without a group state certificate, Host: `cpb_core_suspend_member` | a host that has not stored the first group state certificate of its group state issues that one first, with no line suspended |
 | `host_cancel` | Host without a group state certificate, Host: `cpb_core_cancel_suspension` | |
 | `host_certify` | Host without a group state certificate, Host: `cpb_core_certify_group_state` | |
 | `adv_certify` | none | a step of the adversary |
@@ -3892,7 +3897,7 @@ The state model of the bus ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) ta
 
 ## Appendix C. Device States (normative)
 
-This appendix gives the device as a Mealy machine ([GOALS], goal 6), as USB 2.0 gives its visible device states ([USB2], Section 9.1): C.1 lists the states, C.2 the inputs, and C.3, for each pair of a state and an input, the outcome and the next state. A row reads: in this state, on this input, the device does this and enters that state. Each row cites the sections it follows and adds no rule of its own. Where a row and a section it cites differ, the section governs.
+This appendix gives the device as a Mealy machine ([GOALS], goal 6), as USB 2.0 gives its visible device states ([USB2], Section 9.1): C.1 lists the states, C.2 the inputs, and C.3, for each pair of a state and an input, the outcome and the next state. A row reads: in this state, on this input, the device does this and enters that state. Each row cites the sections it follows and adds no rule of its own. Where a row and a section it cites differ, the section governs. The outcomes of [format-rules.toml](format-rules.toml) (Section 2) are the same rows, with the cases of each outcome in the order in which a device tries them.
 
 ### C.1. States
 
@@ -4081,9 +4086,9 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Stopped | `cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_cancel_transfer`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_revoke_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`, `cpb_core_close_short_code_window` | refuses it: it takes no further step of the bus in that group | the same | 6.6, 7.3, 7.6, 13.2 |
 | New device | `cpb_core_create_group` | makes the Group of epoch 0 from the cipher suite and the two public keys, asks for the signature of the recovery key proof and, once it verifies, keeps the cipher suite, the Group and the proof in nonvolatile memory, ends a session it has and deletes the registration of a short code and its count of failed attempts (Section 8.6); without that signature it keeps nothing | Host without a group state, the same | 6.9, 8.6, 11.1, 11.2 |
 | New device | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public recovery key given with it; if every check passes, it keeps in nonvolatile memory the latest Group of the copy with its recovery key proof, the full group state and the owner key updates, ends a session it has and deletes the registration of a short code and its count of failed attempts (Section 8.6); otherwise it refuses it | Host without a group state, the same | 6.9, 8.6, 11.5, 11.6 |
-| New device | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` | refuses it: it holds no group | the same | 11 |
+| New device | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` | refuses it: it holds no group | the same | 6.6, 8.5, 11.3, 11.4 |
 | Host without a group state, Host without a group state certificate, Host, Host after the group closure | `cpb_core_take_group_copy` | refuses it: it already continues a group or is the host, or its group is closed | the same | 6.6, 11.5 |
-| Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public recovery key given with it; if every check passes, it takes the owner key updates that lead from its Group as the row of `owner_key_update` says, and keeps in nonvolatile memory the full group state of the copy, its recovery key proof and its owner key updates; otherwise it refuses it. A device that holds something approved and not yet taken refuses it (Section 11.5) | Group member without a group state certificate, the same | 6.5, 6.9, 7.1, 11.5, 11.6 |
+| Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public recovery key given with it; if every check passes, it takes the owner key updates that lead from its Group as the row of `owner_key_update` says, reports `CPB_EVENT_EPOCH_CHANGED` for each of them, and keeps in nonvolatile memory the full group state of the copy, its recovery key proof and its owner key updates; otherwise it refuses it. A device that holds something approved and not yet taken refuses it (Section 11.5) | Group member without a group state certificate, the same | 6.5, 6.9, 7.1, 11.5, 11.6 |
 | Host without a group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash` | changes its draft of the group state it is to host; one that holds the full group state of a group copy refuses it until it has updated the owner key (Section 11.6); it refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 11.2, 11.3, 11.6 |
 | Host without a group state certificate, Host | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash` | begins a draft from the group state it hosts, or changes the draft it has begun; it adds only a device whose admission request it holds, and refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 8.5, 11.3 |
 | Host without a group state | `cpb_core_approve_draft` | asks for the signature of the owner key confirmation and for the owner signature, stores the group state as approved, gives the application the group copy and, once it is saved, takes the group state as its host: it begins a session, issues the first group state certificate at once (Section 6.7), reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and sends each other group member a HostLine (Section 7.4); a draft that has no line of it it refuses, and an owner key that Section 11.3 excludes too; without both signatures or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.7, 6.10, 7.1, 7.4, 11.2, 11.3, 11.5, 11.6 |
@@ -4114,7 +4119,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Group member without a group state certificate, Group member, Host without a group state certificate, Host | `cpb_core_cancel_transfer` | forgets a transfer it opened and has not ended, with its data packets not yet sent, and sends nothing: the receiver keeps the transfer until it forgets it or the transfer ends; one it does not hold it refuses | the same | 9.5 |
 | Group member without a group state certificate, Group member, Host without a group state certificate, Host | `cpb_core_forget_transfers` | raises its threshold of transfer numbers of that sender and drops the transfers at or below it | the same | 9.5 |
 | Group member without a group state certificate, Group member, Host without a group state certificate, Host | `cpb_core_forget_packets` | raises its threshold of packet numbers of that transfer and drops what it remembers at or below it | the same | 9.5 |
-| Host without a group state certificate, Host | `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state` | issues a group state certificate of the group state it hosts under the next host number, with the suspension added or lifted and the key revocations in force, writes it in nonvolatile memory, and sends it in certificate packets to the sessions it holds, followed by the evidence packets of its revocations; at the largest host number it certifies nothing more until a new group state (Section 13.2); it suspends only other group members; a host that has not stored the first group state certificate of its group state issues that one first, with no line suspended (Section 6.7) | Host | 6.7, 9.6, 9.14, 13.2 |
+| Host without a group state certificate, Host | `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state` | issues a group state certificate of the group state it hosts under the next host number, with the suspension added or lifted and the key revocations in force, writes it in nonvolatile memory, and sends it in certificate packets to the sessions it holds, followed by the evidence packets of its revocations; at the largest host number it certifies nothing more until a new group state (Section 13.2); it suspends only other group members, and refuses a command about its own line; a host that has not stored the first group state certificate of its group state issues that one first, with no line suspended (Section 6.7) | Host, the same | 6.7, 9.6, 9.14, 13.2 |
 | New device, Host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host after the group closure | `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state` | refuses it: only the host certifies a group state, and the host after the group closure certifies none | the same | 6.6, 6.7 |
 | Host without a group state certificate, Host | `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code` | keeps the code and its time limit, for one bootstrapping, in volatile memory for a short code | the same | 8.1, 8.6 |
 | New device, Host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host after the group closure | `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_revoke_bootstrapping_code`, `cpb_core_enter_short_code` | refuses it: only the host bootstraps a device, and the host after the group closure bootstraps none | the same | 6.6, 8.1 |
@@ -4123,5 +4128,5 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | New device | `cpb_core_start_bootstrapping` | begins a session and sends a NewDeviceAnnouncement for the code | the same | 8.2 |
 | New device | `cpb_core_issue_short_code` | makes a code at random and keeps only its registration in nonvolatile memory | the same | 8.6 |
 | New device | `cpb_core_open_short_code_window` | with a registration, opens a window for at most `max_short_code_window` seconds, sets back the count the format lets a person set back and sends a ShortCodeAnnouncement; without one it refuses it | the same | 8.6 |
-| New device | `cpb_core_close_short_code_window` | closes the open window at once, as the row of `short_code_window_end` says, and leaves the counts of failed attempts as they are; without an open window it refuses it | the same | 8.6 |
+| New device | `cpb_core_close_short_code_window` | closes the open window at once, as the row of `short_code_window_end` says, leaves the counts of failed attempts as they are and reports `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`; without an open window it refuses it | the same | 8.6 |
 | Host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure | `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`, `cpb_core_close_short_code_window` | refuses it: only a new device is bootstrapped | the same | 8.1, 8.6 |

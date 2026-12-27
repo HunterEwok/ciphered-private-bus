@@ -12,6 +12,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   labels, key derivation and registries. It is a normative part of the specification and takes
   precedence over the text of `docs/spec/format.md`; `docs/spec/format-schema.json` is built from it and
   now gives the largest size of an AnnouncementWithState.
+- The rules of the message format as data, `docs/spec/format-rules.toml`: what a device checks, takes, keeps,
+  sends and reports, with one outcome for each pair of a state and an input. It is a normative part of the
+  specification and takes precedence over the text of `docs/spec/format.md`.
 - The core confirms the owner key of each epoch: every group state it writes carries the owner key
   confirmation, the first approval of an epoch asks for two signatures in turn, and a device takes no
   group state of an epoch signed with another owner key than the one it holds for that epoch.

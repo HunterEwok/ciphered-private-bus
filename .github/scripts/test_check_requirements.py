@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""Tests of check_requirements.py on a small format and interface."""
+"""Tests of check_requirements.py on small rules of a format and a small interface."""
 
 from __future__ import annotations
 
@@ -12,43 +12,45 @@ import check_requirements as r
 
 FORMAT = """# Format
 
-### 1.1. Requirements Language
-
-The key words "MUST" and "MAY" are those of BCP 14.
-
 ### 3.5. Reading a Message
-
-A device MUST discard a message that:
-
-- has a `kind` it does not know;
-- has a signature that does not verify.
-
-The bus has no error messages: a device that discards a message sends nothing.
-
-```
-struct { uint8 kind; } Header;  /* a device discards an unknown kind */
-```
 
 ### 7.4. Host Line
 
-The receiver checks it in this order, and discards it at the first check that fails:
-
-1. The signature verifies.
-2. The line leads to the root.
-
-### 15. Security Considerations
-
-A device discards nothing here, since the section states no rule of a message.
-
-## Appendix C. Device States (normative)
-
 ### C.3. Transitions
-
-| State | Input | Outcome | Next state | Section |
-| --- | --- | --- | --- | --- |
-| New device | `group_closure` | discards it | the same | 6.6 |
-| Stopped | `startup` | keeps that it stopped | the same | 9.8 |
 """
+
+RULES = {
+    "topics": {
+        "reading_a_message": {
+            "section": "3.5",
+            "faults": [
+                {"id": "R-001", "says": "A `kind` it does not know."},
+                {"id": "R-002", "says": "A signature that does not verify (`host_line`)."},
+            ],
+            "rules": [
+                {"id": "F-001", "says": "A device MUST discard a message that:", "any": ["It cannot read."]},
+                {
+                    "id": "R-003",
+                    "says": "The bus has no error messages: a device that discards a message sends nothing.",
+                },
+                {"says": "A message has a header."},
+            ],
+        },
+        "host_line": {
+            "section": "7.4",
+            "before_checks": {"id": "R-004", "says": "The receiver checks it in this order:"},
+            "checks": [
+                {"id": "R-005", "says": "The signature verifies."},
+                {"id": "R-006", "says": "The line leads to the root."},
+            ],
+        },
+    },
+    "states": {"new_device": {"name": "New device"}, "stopped": {"name": "Stopped"}},
+    "outcomes": [
+        {"id": "T-001", "states": ["new_device", "stopped"], "inputs": ["group_closure", "host_line"]},
+        {"id": "T-002", "states": ["stopped"], "inputs": ["startup"]},
+    ],
+}
 
 API = """# Interface
 
@@ -79,14 +81,14 @@ TABLE = {
     ],
     "receiver_check": [
         {"id": "R-001", "section": "3.5", "phrase": "a `kind` it does not know", "tests": []},
-        {"id": "R-002", "section": "3.5", "phrase": "signature that does not verify", "tests": []},
+        {"id": "R-002", "section": "3.5", "phrase": "signature that does not verify (Section 7.4)", "tests": []},
         {"id": "R-003", "section": "3.5", "phrase": "The bus has no error messages", "tests": []},
         {"id": "R-004", "section": "7.4", "phrase": "The receiver checks it in this order", "tests": []},
         {"id": "R-005", "section": "7.4", "phrase": "The signature verifies.", "tests": []},
         {"id": "R-006", "section": "7.4", "phrase": "leads to the root", "tests": []},
     ],
     "transition": [
-        {"id": "T-001", "state": "New device", "input": "`group_closure`", "tests": []},
+        {"id": "T-001", "state": "New device, Stopped", "input": "`group_closure`, `host_line`", "tests": []},
         {"id": "T-002", "state": "Stopped", "input": "`startup`", "tests": []},
     ],
 }
@@ -96,25 +98,16 @@ FILES = {"tests/reading.rs": "/// Requirement: F-001\n#[test]\nfn discards_unkno
 
 def run(table: dict, files: dict[str, str] | None = None) -> r.Result:
     files = FILES if files is None else files
-    return r.check(table, r.load_sources(FORMAT, API), files, r.citations_in(files))
+    return r.check(table, r.load_sources(RULES, FORMAT, API), files, r.citations_in(files))
 
 
 class SourceTest(unittest.TestCase):
     def test_finds_the_requirements_of_each_kind(self) -> None:
-        sources = r.load_sources(FORMAT, API)
-        self.assertEqual([unit.section for unit in sources.keywords["format"]], ["3.5"])
-        self.assertEqual(len(sources.keywords["api"]), 1)
-        self.assertEqual(len(sources.receiver_checks), len(TABLE["receiver_check"]))
-        self.assertEqual(sources.transitions, [("New device", "`group_closure`"), ("Stopped", "`startup`")])
-
-    def test_skips_code_and_sections_outside_the_rules(self) -> None:
-        texts = [unit.text for unit in r.load_sources(FORMAT, API).receiver_checks]
-        self.assertFalse(any("Header" in text or "nothing here" in text for text in texts))
-
-    def test_section_numbers(self) -> None:
-        self.assertEqual(r.section_number("3.5. Reading a Message"), "3.5")
-        self.assertEqual(r.section_number("C.3. Transitions"), "C.3")
-        self.assertEqual(r.section_number("15. Security Considerations"), "15")
+        sources = r.load_sources(RULES, FORMAT, API)
+        self.assertEqual(sorted(sources.rules), ["F-001", "R-001", "R-002", "R-003", "R-004", "R-005", "R-006"])
+        self.assertEqual(sources.rules["R-005"].section, "7.4")
+        self.assertEqual(len(sources.interface), 1)
+        self.assertEqual(sources.outcomes["T-001"], ("New device, Stopped", "`group_closure`, `host_line`"))
 
 
 class TableTest(unittest.TestCase):
@@ -127,22 +120,47 @@ class TableTest(unittest.TestCase):
         table = copy.deepcopy(TABLE)
         del table["transition"][1]
         result = run(table)
-        self.assertTrue(any("no transition row for C.3: Stopped" in error for error in result.errors))
+        self.assertTrue(any("no transition row for T-002: Stopped" in error for error in result.errors))
         self.assertTrue(any('state = "Stopped"' in row for row in result.missing))
 
-    def test_phrase_not_in_text(self) -> None:
+    def test_missing_statement_is_printed_with_its_identifier(self) -> None:
+        table = copy.deepcopy(TABLE)
+        del table["receiver_check"][4]
+        result = run(table)
+        self.assertTrue(any("no receiver_check row for R-005" in error for error in result.errors))
+        self.assertTrue(any('id = "R-005"\nsection = "7.4"' in row for row in result.missing))
+
+    def test_phrase_that_the_statement_does_not_say(self) -> None:
         table = copy.deepcopy(TABLE)
         table["receiver_check"][0]["phrase"] = "a kind nobody wrote"
-        self.assertTrue(any("0 requirements of section 3.5" in error for error in run(table).errors))
+        self.assertTrue(any("R-001 says other words" in error for error in run(table).errors))
 
-    def test_section_that_does_not_hold_the_phrase(self) -> None:
+    def test_phrase_that_the_interface_does_not_hold(self) -> None:
+        table = copy.deepcopy(TABLE)
+        table["keyword"][1]["phrase"] = "from three threads"
+        self.assertTrue(any("0 requirements of section 2.4" in error for error in run(table).errors))
+
+    def test_section_that_does_not_hold_the_statement(self) -> None:
         table = copy.deepcopy(TABLE)
         table["receiver_check"][4]["section"] = "3.5"
-        self.assertTrue(any("0 requirements of section 3.5" in error for error in run(table).errors))
+        self.assertTrue(any("R-005 is of section 7.4, not 3.5" in error for error in run(table).errors))
 
-    def test_second_row_for_one_requirement(self) -> None:
+    def test_row_of_no_statement_and_of_no_outcome(self) -> None:
         table = copy.deepcopy(TABLE)
         table["receiver_check"].append(dict(table["receiver_check"][0], id="R-007"))
+        table["transition"].append(dict(table["transition"][0], id="T-003"))
+        errors = run(table).errors
+        self.assertTrue(any("format-rules.toml has no statement R-007" in error for error in errors))
+        self.assertTrue(any("format-rules.toml has no outcome T-003" in error for error in errors))
+
+    def test_transition_of_other_states(self) -> None:
+        table = copy.deepcopy(TABLE)
+        table["transition"][0]["state"] = "New device"
+        self.assertTrue(any("T-001 is of the state 'New device, Stopped'" in error for error in run(table).errors))
+
+    def test_second_row_for_one_requirement_of_the_interface(self) -> None:
+        table = copy.deepcopy(TABLE)
+        table["keyword"].append(dict(table["keyword"][1], id="A-002"))
         self.assertTrue(any("has a second row" in error for error in run(table).errors))
 
     def test_duplicate_and_wrong_identifiers(self) -> None:
@@ -216,7 +234,7 @@ class TableTest(unittest.TestCase):
 
     def test_citation_of_a_section_that_does_not_exist(self) -> None:
         source = 'step("api.md 2.4, 2.9, format 3.5 to 7.4 and 7.5"); // `api.md` C.3; format C.3, 3.5'
-        sections = r.load_sources(FORMAT, API).sections
+        sections = r.load_sources(RULES, FORMAT, API).sections
         errors = r.unknown_sections({"tests/reading.rs": source}, sections)
         self.assertEqual(
             [error.split(", a section")[0] for error in errors],

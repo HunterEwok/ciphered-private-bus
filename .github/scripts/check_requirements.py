@@ -4,23 +4,26 @@
 
 """Checks the table that ties every requirement of the message format and the interface to its tests.
 
-tests/requirements.toml has one row for each requirement of the texts, in three kinds:
+tests/requirements.toml has one row for each requirement, in three kinds:
 
-  * [[keyword]]: each sentence of docs/spec/format.md and docs/spec/api.md that holds a key word of
-    BCP 14 in capitals (MUST, MUST NOT, SHALL, SHOULD, MAY and the others of their Section 1.1);
-  * [[receiver_check]]: each sentence of Sections 3 to 13 of the format that says what a device
-    discards, rejects or takes only under a condition, and each item of a list that such a
-    sentence introduces, unless the sentence already has a [[keyword]] row;
-  * [[transition]]: each row of the table of Appendix C.3 of the format, by its state and input
-    cells.
+  * [[keyword]]: each statement of docs/spec/format-rules.toml and each sentence of docs/spec/api.md
+    that holds a key word of BCP 14 in capitals (MUST, MUST NOT, SHALL, SHOULD, MAY and the others of
+    their Section 1.1);
+  * [[receiver_check]]: each other statement of docs/spec/format-rules.toml that has an identifier; it
+    says what a device discards, rejects or takes only under a condition;
+  * [[transition]]: each outcome of docs/spec/format-rules.toml, by its states and inputs.
 
-Each row has a permanent identifier, the place of its requirement in the text and the tests that
-check it. The program checks that:
+Each row has a permanent identifier, the place of its requirement and the tests that check it. The
+program checks that:
 
   * every identifier is unique and has the prefix of its kind;
-  * every row names a section that exists, and its phrase is in exactly one requirement of that
-    section; every requirement of the texts has exactly one row, so a requirement that changes
-    leaves its row behind and the check fails;
+  * every row of the format has the identifier of one statement or outcome of the rules, names the
+    section of that statement and says its words; a section number in the row stands for the name that
+    the rules give that section;
+  * every row of the interface names a section that exists, and its phrase is in exactly one
+    requirement of that section;
+  * every requirement has exactly one row, so a requirement that changes leaves its row behind and the
+    check fails;
   * every row either names at least one test or says in `outside` why the tests cannot check it
     through the interface (include/cpb.h); a requirement on the application, on whoever defines a
     private-use suite, or a quotation of another document, has `outside`;
@@ -44,34 +47,22 @@ import argparse
 import re
 import sys
 import tomllib
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import format_rules
+from document_text import Unit, keyword_units, normalize_space, sections_of
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "tests" / "requirements.toml"
 FORMAT = ROOT / "docs" / "spec" / "format.md"
 API = ROOT / "docs" / "spec" / "api.md"
+RULES = ROOT / "docs" / "spec" / "format-rules.toml"
 CITING_FOLDERS = ("tests", "tools")
 # The tests of the application protocols cite the rows of their own table, tests/application-protocols.toml.
 OTHER_TABLE_FOLDER = "tests/application-protocols/"
 CITING_SUFFIXES = (".rs", ".py", ".sh", ".toml", ".json", ".md")
-
-KEY_WORDS = re.compile(
-    r"\b(MUST NOT|MUST|REQUIRED|SHALL NOT|SHALL|SHOULD NOT|SHOULD|NOT RECOMMENDED|RECOMMENDED|MAY|OPTIONAL)\b"
-)
-# The section that defines the key words holds them without stating a requirement.
-KEY_WORD_DEFINITION = "1.1"
-RECEIVER = re.compile(
-    r"\b(?:discard\w*|malformed|reject\w*|only if|not take|does not accept|takes? nothing)\b", re.IGNORECASE
-)
-CHECK_LIST_INTRO = re.compile(r"\b(?:check\w*|only if|discard\w*)\b[^.]*:$", re.IGNORECASE)
-# The sections of the format that state the rules of messages: from Message Framing to Limits.
-FIRST_RULE_SECTION = 3
-LAST_RULE_SECTION = 13
-TRANSITIONS = "C.3"
-TRANSITION_CELLS = 5
 
 PREFIXES = {"keyword": ("F-", "A-"), "receiver_check": ("R-",), "transition": ("T-",)}
 DOCUMENT_PREFIX = {"format": "F-", "api": "A-"}
@@ -92,146 +83,56 @@ CITED_SECTIONS = re.compile(
     r"(?P<sections>(?:[A-C]|\d+)(?:\.\d+)+(?:(?:, | and | to )(?:[A-C]|\d+)(?:\.\d+)+)*)\b"
 )
 CITED_DOCUMENTS = {"api.md": "api", "format": "format"}
-SENTENCE_END = re.compile(r"(?<=[.])\s+(?=[A-Z`*\[])")
-LIST_ITEM = re.compile(r"^(?:- |(\d+)\. )")
-HEADING = re.compile(r"^#+ (.+)$")
-SECTION_NUMBER = re.compile(r"^(?:Appendix )?([A-Z]|\d+)((?:\.\d+)*)\.? ")
-
-
-@dataclass(frozen=True)
-class Unit:
-    """One sentence, list item or table row of a document, in its section."""
-
-    section: str
-    text: str
-    list_item: bool = False
-    intro: str = ""
-    table_row: bool = False
-
-
-def normalize_space(text: str) -> str:
-    return " ".join(text.split())
-
-
-def section_number(heading: str) -> str:
-    """The number of a heading: "3.5" for "3.5. Reading a Message", "C.3" for "C.3. Transitions"."""
-    match = SECTION_NUMBER.match(heading)
-    if not match:
-        return heading
-    return match.group(1) + match.group(2)
-
-
-def paragraph_units(section: str, lines: list[str], intro: str) -> Iterator[Unit]:
-    text = normalize_space(" ".join(lines))
-    item = LIST_ITEM.match(text)
-    if item:
-        text = text[item.end() :]
-    for sentence in SENTENCE_END.split(text):
-        yield Unit(section, sentence, list_item=bool(item), intro=intro if item else "")
-
-
-def units(document: str) -> list[Unit]:
-    """The sentences, list items and table rows of a document, each under its section number."""
-    found: list[Unit] = []
-    section, lines, in_code, intro = "", [], False, ""
-
-    def flush() -> None:
-        nonlocal intro
-        if lines:
-            produced = list(paragraph_units(section, lines, intro))
-            found.extend(produced)
-            if not produced[-1].list_item:
-                intro = produced[-1].text
-            lines.clear()
-
-    for line in document.splitlines():
-        if line.startswith("```"):
-            flush()
-            in_code = not in_code
-            continue
-        if in_code:
-            continue
-        heading = HEADING.match(line)
-        if heading:
-            flush()
-            section, intro = section_number(heading.group(1)), ""
-        elif not line.strip():
-            flush()
-        elif line.startswith("|"):
-            flush()
-            if not line.startswith("| ---"):
-                found.append(Unit(section, normalize_space(line), table_row=True))
-        else:
-            if LIST_ITEM.match(line):
-                flush()
-            lines.append(line)
-    flush()
-    return found
-
-
-def table_cells(row: str) -> list[str]:
-    return [cell.strip() for cell in row.strip().strip("|").split("|")]
-
-
-def keyword_units(document: str) -> list[Unit]:
-    return [
-        unit
-        for unit in units(document)
-        if KEY_WORDS.search(unit.text) and unit.section != KEY_WORD_DEFINITION and not unit.table_row
-    ]
-
-
-def in_rule_sections(section: str) -> bool:
-    top = section.split(".")[0]
-    return top.isdigit() and FIRST_RULE_SECTION <= int(top) <= LAST_RULE_SECTION
-
-
-def receiver_check_units(document: str) -> list[Unit]:
-    found = []
-    for unit in units(document):
-        if unit.table_row or not in_rule_sections(unit.section) or KEY_WORDS.search(unit.text):
-            continue
-        in_check_list = unit.list_item and CHECK_LIST_INTRO.search(unit.intro)
-        if RECEIVER.search(unit.text) or in_check_list:
-            found.append(unit)
-    return found
-
-
-def transition_rows(document: str) -> list[tuple[str, str]]:
-    rows = []
-    for unit in units(document):
-        if unit.section == TRANSITIONS and unit.table_row:
-            cells = table_cells(unit.text)
-            if len(cells) == TRANSITION_CELLS and cells[0] != "State":
-                rows.append((cells[0], cells[1]))
-    return rows
 
 
 @dataclass
 class Sources:
-    """The requirements of the texts, by kind."""
+    """The requirements of the format, by identifier, and those of the interface."""
 
-    keywords: dict[str, list[Unit]]
-    receiver_checks: list[Unit]
-    transitions: list[tuple[str, str]]
+    rules: dict[str, Unit]
+    outcomes: dict[str, tuple[str, str]]
+    topics: set[str]
+    interface: list[Unit]
     sections: dict[str, set[str]]
 
 
-def sections_of(document: str) -> set[str]:
-    headings = (HEADING.match(line) for line in document.splitlines())
-    return {section_number(heading.group(1)) for heading in headings if heading}
-
-
-def load_sources(format_text: str, api_text: str) -> Sources:
+def load_sources(rules: dict[str, Any], format_text: str, api_text: str) -> Sources:
+    topics, states = rules["topics"], rules["states"]
     return Sources(
-        keywords={"format": keyword_units(format_text), "api": keyword_units(api_text)},
-        receiver_checks=receiver_check_units(format_text),
-        transitions=transition_rows(format_text),
+        rules={
+            statement.entry["id"]: Unit(topics[statement.topic]["section"], statement.entry["says"])
+            for statement in format_rules.statements(rules)
+            if "id" in statement.entry
+        },
+        outcomes={
+            outcome["id"]: (
+                ", ".join(states[state]["name"] for state in outcome["states"]),
+                ", ".join(f"`{given}`" for given in outcome["inputs"]),
+            )
+            for outcome in rules["outcomes"]
+        },
+        topics=set(topics),
+        interface=keyword_units(api_text),
         sections={
             "format": sections_of(format_text),
             "api": sections_of(api_text),
         },
     )
+
+
+def check_statement(where: str, row: dict[str, Any], sources: Sources, errors: list[str]) -> None:
+    """The row of a requirement of the format says the words of the statement with its identifier."""
+    identifier, phrase = str(row.get("id", "")), normalize_space(str(row.get("phrase", "")))
+    statement = sources.rules.get(identifier)
+    if statement is None:
+        errors.append(f"{where}: format-rules.toml has no statement {identifier}")
+        return
+    if not phrase:
+        errors.append(f"{where}: no phrase")
+    elif format_rules.plain(phrase, sources.topics) not in format_rules.plain(statement.text, sources.topics):
+        errors.append(f"{where}: {identifier} says other words: {statement.text}")
+    if row.get("section") != statement.section:
+        errors.append(f"{where}: {identifier} is of section {statement.section}, not {row.get('section')}")
 
 
 def match_phrase(where: str, row: dict[str, Any], candidates: list[Unit], errors: list[str]) -> int | None:
@@ -312,8 +213,9 @@ def check_coverage(where: str, row: dict[str, Any], files: dict[str, str], resul
         result.untested.append(f"{row.get('id')} ({where})")
 
 
-def check_keywords(table: dict[str, Any], sources: Sources, files: dict[str, str], result: Result) -> set[str]:
-    covered: set[str] = set()
+def check_keywords(table: dict[str, Any], sources: Sources, files: dict[str, str], result: Result) -> set[int]:
+    """Checks the rows of the key words; the requirements of the interface that have one."""
+    covered: set[int] = set()
     seen: dict[str, str] = {}
     for number, row in enumerate(table.get("keyword", []), 1):
         where = f"requirements.toml keyword row {number} ({row.get('id', '')})"
@@ -326,84 +228,87 @@ def check_keywords(table: dict[str, Any], sources: Sources, files: dict[str, str
             result.errors.append(f"{where}: a row of {document} has the prefix {DOCUMENT_PREFIX[document]}")
         if row.get("party") not in PARTIES:
             result.errors.append(f"{where}: the party {row.get('party')!r} is none of {', '.join(PARTIES)}")
-        candidates = sources.keywords[document]
-        index = match_phrase(where, row, candidates, result.errors)
-        if index is not None:
-            key = f"{document}:{index}"
-            if key in covered:
+        if document == "format":
+            check_statement(where, row, sources, result.errors)
+        else:
+            index = match_phrase(where, row, sources.interface, result.errors)
+            if index in covered:
                 result.errors.append(f"{where}: its requirement has a second row")
-            covered.add(key)
+            if index is not None:
+                covered.add(index)
         check_coverage(where, row, files, result)
     return covered
 
 
 def check_receiver_checks(
     table: dict[str, Any], sources: Sources, files: dict[str, str], result: Result, seen: dict[str, str]
-) -> set[int]:
-    covered: set[int] = set()
+) -> None:
     for number, row in enumerate(table.get("receiver_check", []), 1):
         where = f"requirements.toml receiver_check row {number} ({row.get('id', '')})"
         check_row_shape("receiver_check", where, row, seen, result.errors)
-        index = match_phrase(where, row, sources.receiver_checks, result.errors)
-        if index is not None:
-            if index in covered:
-                result.errors.append(f"{where}: its requirement has a second row")
-            covered.add(index)
+        check_statement(where, row, sources, result.errors)
         check_coverage(where, row, files, result)
-    return covered
 
 
 def check_transitions(
     table: dict[str, Any], sources: Sources, files: dict[str, str], result: Result, seen: dict[str, str]
-) -> set[tuple[str, str]]:
-    covered: set[tuple[str, str]] = set()
+) -> None:
     for number, row in enumerate(table.get("transition", []), 1):
         where = f"requirements.toml transition row {number} ({row.get('id', '')})"
         check_row_shape("transition", where, row, seen, result.errors)
         key = (normalize_space(str(row.get("state", ""))), normalize_space(str(row.get("input", ""))))
-        if key not in sources.transitions:
-            result.errors.append(f"{where}: Appendix C.3 has no row with the state {key[0]!r} and the input {key[1]!r}")
-        elif key in covered:
-            result.errors.append(f"{where}: its row of Appendix C.3 has a second row")
-        covered.add(key)
+        outcome = sources.outcomes.get(str(row.get("id")))
+        if outcome is None:
+            result.errors.append(f"{where}: format-rules.toml has no outcome {row.get('id')}")
+        elif key != outcome:
+            result.errors.append(
+                f"{where}: {row.get('id')} is of the state {outcome[0]!r} and the input {outcome[1]!r}"
+            )
         check_coverage(where, row, files, result)
-    return covered
 
 
 def toml_text(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def rows_without(table: dict[str, Any], sources: Sources, covered: set[int], result: Result) -> None:
+    """An error, and a row to copy, for each requirement that has no row."""
+    named = {str(row.get("id")) for kind in FIELDS for row in table.get(kind, [])}
+    for identifier, unit in sources.rules.items():
+        if identifier in named:
+            continue
+        kind = "keyword" if identifier.startswith(DOCUMENT_PREFIX["format"]) else "receiver_check"
+        document, party = ('document = "format"\n', 'party = "core"\n') if kind == "keyword" else ("", "")
+        result.errors.append(f"requirements.toml: no {kind} row for {identifier}: {unit.text}")
+        result.missing.append(
+            f"[[{kind}]]\nid = {toml_text(identifier)}\n{document}section = {toml_text(unit.section)}\n"
+            f"phrase = {toml_text(unit.text)}\n{party}tests = []\n"
+        )
+    for index, unit in enumerate(sources.interface):
+        if index not in covered:
+            result.errors.append(f"requirements.toml: no keyword row for api {unit.section}: {unit.text}")
+            result.missing.append(
+                f'[[keyword]]\nid = "A-"\ndocument = "api"\nsection = {toml_text(unit.section)}\n'
+                f'phrase = {toml_text(unit.text)}\nparty = "core"\ntests = []\n'
+            )
+    for identifier, (state, given) in sources.outcomes.items():
+        if identifier not in named:
+            result.errors.append(f"requirements.toml: no transition row for {identifier}: {state} | {given}")
+            result.missing.append(
+                f"[[transition]]\nid = {toml_text(identifier)}\nstate = {toml_text(state)}\n"
+                f"input = {toml_text(given)}\ntests = []\n"
+            )
+
+
 def check(table: dict[str, Any], sources: Sources, files: dict[str, str], citations: dict[str, list[str]]) -> Result:
     result = Result(errors=[], untested=[], missing=[])
     unknown = set(table) - set(FIELDS)
     result.errors.extend(f"requirements.toml: unknown kind of row [[{kind}]]" for kind in sorted(unknown))
-    covered_keywords = check_keywords(table, sources, files, result)
+    covered = check_keywords(table, sources, files, result)
     seen = {str(row.get("id")): "a keyword row" for row in table.get("keyword", [])}
-    covered_checks = check_receiver_checks(table, sources, files, result, seen)
-    covered_transitions = check_transitions(table, sources, files, result, seen)
-    for document, candidates in sources.keywords.items():
-        for index, unit in enumerate(candidates):
-            if f"{document}:{index}" not in covered_keywords:
-                result.errors.append(f"requirements.toml: no keyword row for {document} {unit.section}: {unit.text}")
-                result.missing.append(
-                    f"[[keyword]]\nid = {toml_text(DOCUMENT_PREFIX[document])}\ndocument = {toml_text(document)}\n"
-                    f'section = {toml_text(unit.section)}\nphrase = {toml_text(unit.text)}\nparty = "core"\n'
-                    "tests = []\n"
-                )
-    for index, unit in enumerate(sources.receiver_checks):
-        if index not in covered_checks:
-            result.errors.append(f"requirements.toml: no receiver_check row for format {unit.section}: {unit.text}")
-            result.missing.append(
-                f'[[receiver_check]]\nid = "R-"\nsection = {toml_text(unit.section)}\n'
-                f"phrase = {toml_text(unit.text)}\ntests = []\n"
-            )
-    for state, given in sources.transitions:
-        if (state, given) not in covered_transitions:
-            result.errors.append(f"requirements.toml: no transition row for C.3: {state} | {given}")
-            result.missing.append(
-                f'[[transition]]\nid = "T-"\nstate = {toml_text(state)}\ninput = {toml_text(given)}\ntests = []\n'
-            )
+    check_receiver_checks(table, sources, files, result, seen)
+    check_transitions(table, sources, files, result, seen)
+    rows_without(table, sources, covered, result)
     identifiers = {str(row.get("id")) for kind in FIELDS for row in table.get(kind, [])}
     for identifier, places in sorted(citations.items()):
         if identifier not in identifiers:
@@ -454,7 +359,8 @@ def main(argv: list[str]) -> int:
     arguments = parser.parse_args(argv)
     with TABLE.open("rb") as handle:
         table = tomllib.load(handle)
-    sources = load_sources(FORMAT.read_text(encoding="utf-8"), API.read_text(encoding="utf-8"))
+    rules = tomllib.loads(RULES.read_text(encoding="utf-8"))
+    sources = load_sources(rules, FORMAT.read_text(encoding="utf-8"), API.read_text(encoding="utf-8"))
     files = citing_files()
     result = check(table, sources, files, citations_in(files))
     result.errors.extend(unknown_sections(files, sources.sections))

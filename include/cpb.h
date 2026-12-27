@@ -1720,7 +1720,9 @@ typedef struct cpb_core_limits {
      */
     uint32_t receive_window;
     /**
-     * The most group members of a group the core can host; 0 if the device never hosts.
+     * The most group members of a group the core can host, at most 65535; 0 if the device never
+     * hosts. A larger value gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and
+     * cpb_core_init.
      */
     uint32_t max_hosted_members;
     /**
@@ -1749,7 +1751,9 @@ typedef struct cpb_core_limits {
      */
     uint32_t max_message_part;
     /**
-     * Messages, records and events waiting to be polled.
+     * Messages, records and events waiting to be polled, at least 3: the core queues the three
+     * records of a group state it takes at once. A smaller value gives CPB_STATUS_INVALID_ARGUMENT
+     * from cpb_core_memory_size and cpb_core_init.
      */
     uint32_t max_queued_outputs;
     /**

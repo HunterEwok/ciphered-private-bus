@@ -2217,7 +2217,8 @@ typedef struct cpb_admission_request {
     cpb_bytes proposed_display_name;
     /**
      * The code number of its bootstrapping code (format 8.2), which names the request for
-     * cpb_core_draft_add_member and cpb_core_drop_admission_request.
+     * cpb_core_draft_add_member and cpb_core_drop_admission_request; the application gives them a
+     * copy of it (api.md 2.6).
      */
     cpb_bytes code_number;
 } cpb_admission_request;

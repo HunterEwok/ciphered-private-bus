@@ -975,7 +975,7 @@ fields = [
   { name = "device", type = "cpb_key_reference", description = "The key reference of the new device." },
   { name = "device_key", type = "cpb_bytes", description = "Its public key." },
   { name = "proposed_display_name", type = "cpb_bytes", description = "The name it proposed; it decides nothing." },
-  { name = "code_number", type = "cpb_bytes", description = "The code number of its bootstrapping code (format 8.2), which names the request for cpb_core_draft_add_member and cpb_core_drop_admission_request." },
+  { name = "code_number", type = "cpb_bytes", description = "The code number of its bootstrapping code (format 8.2), which names the request for cpb_core_draft_add_member and cpb_core_drop_admission_request; the application gives them a copy of it (api.md 2.6)." },
 ]
 
 [[struct]]

@@ -51,7 +51,7 @@ const NAME_IN_THE_NEW_EPOCH: &[u8] = b"group of the new epoch";
 /// The owner key updates a member misses when it passes two epochs at once.
 const TWO_UPDATES: usize = 2;
 /// The owner key updates the host keeps when it is to drop the one a member needs (format 13.3).
-const ONE_KEPT_UPDATE: u32 = 1;
+const FEWEST_KEPT_UPDATES: u32 = 2;
 /// How far above the group state the host holds the key store numbers the next one it signs.
 const LATER_GROUP_STATE: u32 = 2;
 /// The host number a group member shows until it has taken a group state certificate in the epoch it is in
@@ -437,8 +437,8 @@ fn accepted_once_then_ready(world: &World, participant: Participant, mark: usize
     reported == moving
 }
 
-/// A host that keeps one owner key update; a group member is cut off while the group owner updates the
-/// owner key twice, with a group state between, and closes the group. The host takes the group closure and goes on, restarts, and
+/// A host that keeps two owner key updates; a group member is cut off while the group owner updates the
+/// owner key three times, with a group state between, and closes the group. The host takes the group closure and goes on, restarts, and
 /// answers the member's session in the old epoch with an update unavailable packet; the member takes it
 /// from its host, reports it and waits in its epoch (run
 /// `host_after_group_closure_answers_a_member_that_fell_behind`).
@@ -450,7 +450,7 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
     let suite = run_suite(TEST)?;
     let mut world = World::new(SEED);
     let mut config = DeviceConfig::new(suite);
-    config.limits.kept_owner_key_updates = ONE_KEPT_UPDATE;
+    config.limits.kept_owner_key_updates = FEWEST_KEPT_UPDATES;
     let mut group = hosted_group_with(&mut world, TEST, config)?;
     let device = new_device(&mut world, TEST, "member", suite)?;
     bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
@@ -458,9 +458,11 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
     let participant = Participant::Device(device);
     let host = group.host.device;
     world.isolated.push(participant);
-    // The host makes no second update before the group owner has approved a group state of the epoch reached.
-    update_owner_key(&mut world, TEST, &group)?;
-    next_group_state(&mut world, TEST, &group)?;
+    // The host makes no other update before the group owner has approved a group state of the epoch reached.
+    for _ in 0..FEWEST_KEPT_UPDATES {
+        update_owner_key(&mut world, TEST, &group)?;
+        next_group_state(&mut world, TEST, &group)?;
+    }
     update_owner_key(&mut world, TEST, &group)?;
     let mark = world.mark();
     close_group(&mut world, TEST, &group)?;

@@ -286,7 +286,8 @@ mod with_host {
         assert_eq!(taken, Status::Ok);
         assert_ne!(code_id, NO_CODE);
 
-        // An attempt whose count is not written ends, and nothing of it is sent.
+        // An attempt whose count is not written ends, nothing of it is sent, and the counts stay those
+        // that are written.
         assert_eq!(open(new, VALID_SECONDS, NAME), Status::Ok);
         store_all(new.core);
         assert_eq!(carry(new, host), Status::Ok);
@@ -294,10 +295,10 @@ mod with_host {
         assert_eq!(carry(host, new), Status::Ok);
         assert_eq!(store_without_failures(new.core), 1);
         assert_eq!(carry(new, host), Status::Empty);
-        assert_eq!(events(new), [(EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED, [1, 0], 0)]);
+        assert_eq!(events(new), [(EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED, [0, 0], 0)]);
         assert_eq!(close(new), Status::Ok);
         let reason = WindowCloseReason::ClosedEarly.value();
-        assert_eq!(events(new), [(EVENT_KIND_SHORT_CODE_WINDOW_CLOSED, [1, 0], reason)]);
+        assert_eq!(events(new), [(EVENT_KIND_SHORT_CODE_WINDOW_CLOSED, [0, 0], reason)]);
 
         assert_eq!(open(new, VALID_SECONDS, NAME), Status::Ok);
         store_all(new.core);

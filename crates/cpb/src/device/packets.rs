@@ -186,9 +186,14 @@ impl Core<'_> {
         self.events.room(self.event_table) >= keys.saturating_add(exchanges)
     }
 
-    /// The slot of the first pipe whose receiving key has `pointer`.
-    pub(super) fn slot_with_pointer(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> Option<usize> {
-        (0..self.peer_table.len()).find(|slot| self.receive_pointer(*slot) == Some(pointer))
+    /// The slot of the pipe with the host if its receiving key has `pointer`. A packet longer than the area
+    /// for messages is tried under that key alone: only the host sends one (format 9.7), and a packet in
+    /// parts is opened once.
+    pub(super) fn host_slot_with_pointer(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> Option<usize> {
+        let is_host = |slot: &usize| {
+            self.peer_table.get(*slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| peer.link.is_host)
+        };
+        (0..self.peer_table.len()).filter(is_host).find(|slot| self.receive_pointer(*slot) == Some(pointer))
     }
 
     /// The key pointer of the receiving key of the pipe of slot `slot`, if it holds one.
@@ -472,7 +477,8 @@ impl Core<'_> {
             Some(taken) => (taken.accepted == accepted).then_some(taken.store_id),
             None => (held.certificate == Some(accepted)).then_some(None),
         };
-        let events = self.certificate_events(certificate, held.own_index);
+        // More events than the table holds are reported in parts, from an empty table on.
+        let events = self.certificate_events(certificate, held.own_index).min(self.event_table.len());
         let has_room = recorded.is_some()
             || StoreQueue::queued(self.store_table, number)
             || StoreQueue::has_room(self.store_table, 1);
@@ -666,9 +672,18 @@ impl Core<'_> {
         if line.line.display_name_hash.get(..lengths.hash) != Some(name_hash.as_bytes()) {
             return Err(discard(Rule::Malformed, c"format 6.3", here!()));
         }
-        if !line_was_held && !self.take_place(slot, their_index, place_link, DISPLAY_NAME_EVENTS)? {
-            self.step(SECTION_LINE, here!());
-            return Ok(());
+        if !line_was_held {
+            // While the group state certificate revokes the key of the sender, its place is all that its
+            // line gives: the name is not taken, as no later packet of it is (format 6.7).
+            let (_, key_revoked) = self.certificate_marks(their_index);
+            let more_events = if key_revoked { 0 } else { DISPLAY_NAME_EVENTS };
+            if !self.take_place(slot, their_index, place_link, more_events)? {
+                self.step(SECTION_LINE, here!());
+                return Ok(());
+            }
+            if key_revoked {
+                return Err(discard(Rule::KeyRevoked, SECTION_CERTIFICATE, here!()));
+            }
         }
         let name = named.name.name.0;
         let bytes = peer_bytes(self.areas.peer_bytes, suite, slot).ok_or_else(|| internal(here!()))?;

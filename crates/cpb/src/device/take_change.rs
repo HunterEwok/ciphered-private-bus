@@ -39,9 +39,6 @@ const SECTION_COPY: &core::ffi::CStr = c"format 11.5";
 
 /// The events of a change taken: `CPB_EVENT_GROUP_STATE_ACCEPTED` or `CPB_EVENT_EPOCH_CHANGED`.
 const CHANGE_EVENTS: usize = 1;
-/// The events of one that ends the session with the largest boot count: the one before and
-/// `CPB_EVENT_STOPPED`.
-const LAST_SESSION_EVENTS: usize = 2;
 /// The records of the session a change begins: the boot count.
 const SESSION_RECORDS: usize = 1;
 /// The group state number of a host that held no group state before: that of none.
@@ -73,17 +70,16 @@ impl Core<'_> {
     /// `begins_session`.
     fn has_room_for_change(&self, begins_session: bool) -> bool {
         // The largest boot count has no session after it: the core stops (format 13.2).
-        let last_session = begins_session && self.boot_count.checked_add(1).is_none();
-        let events = if last_session { LAST_SESSION_EVENTS } else { CHANGE_EVENTS };
-        self.events.room(self.event_table) >= events.min(self.event_table.len())
+        let events =
+            if begins_session { self.events_before_session() } else { CHANGE_EVENTS.min(self.event_table.len()) };
+        self.events.room(self.event_table) >= events
             && (!begins_session || StoreQueue::has_room(self.store_table, SESSION_RECORDS))
     }
 
     /// Whether an event beside `CPB_EVENT_STOPPED` fits: a table of one event holds only that the core
     /// stopped.
     fn can_report_change(&self, begins_session: bool) -> bool {
-        let last_session = begins_session && self.boot_count.checked_add(1).is_none();
-        !last_session || self.events.room(self.event_table) >= LAST_SESSION_EVENTS
+        !begins_session || self.reports_before_session()
     }
 
     /// Ends the change being made: what was approved is deleted if `approved`.

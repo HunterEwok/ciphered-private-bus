@@ -29,7 +29,7 @@ use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_removal::{REMOVING, without_first};
 use super::unit_session_support::external_core;
-use super::unit_session_support::{SESSION_LOAD_PART, START, Sent, join, poll_message};
+use super::unit_session_support::{SESSION_ENTROPY_BYTE, SESSION_LOAD_PART, START, Sent, join, poll_message};
 use super::unit_state::{EARLIER, LATER, anyone, confirm_with, host_joins, host_line_message, numbered, state_limits};
 use super::unit_support::*;
 use crate::codec::{AnyMessage, MessageKind, PacketContent, SessionAnnouncement, StateRequestPacketContent};
@@ -436,6 +436,51 @@ fn a_signature_asked_for_before_the_closure_issues_no_certificate() {
     assert_eq!(core.state().role, Role::HostAfterClosure);
     assert_eq!(core.supply_signature(id, &signature), Err(Status::InvalidArgument));
     assert!(poll_record(&mut core).is_none());
+}
+
+#[test]
+fn a_host_that_starts_after_the_closure_before_its_first_certificate_asks_for_no_certificate() {
+    let config = config_with(*closing_config().limits(), KeyLocation::External);
+    let mut memory = Memory::new(&config, 0);
+    let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
+    let mut core = external_core(&mut memory, config, &public);
+    let group = group_with_host(&public).naming_recovery_key();
+    for (kind, bytes) in group.host_records() {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    let closure = group.group_closure_record(&group.group_closure());
+    load(&mut core, RecordKind::GroupClosure, &closure, SESSION_LOAD_PART).unwrap();
+    core.start_session(START).unwrap();
+    write_records(&mut core);
+    assert_eq!(core.state().role, Role::HostAfterClosure);
+    // It signs the announcement of its session and nothing else: no certificate is issued after the
+    // group closure (format 6.6).
+    let mut asked = Vec::new();
+    while let Some(request) = core.poll_signature_request().unwrap() {
+        asked.push(request.message_kind);
+        let (id, content) = (request.request_id, request.signed_content.to_vec());
+        core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+    }
+    assert_eq!(asked, [MessageKind::SessionAnnouncement]);
+    assert!(poll_record(&mut core).is_none());
+    assert_eq!(core.state().role, Role::HostAfterClosure);
+}
+
+#[test]
+fn a_host_whose_first_session_did_not_begin_asks_for_no_certificate() {
+    let config = config_with(*closing_config().limits(), KeyLocation::External);
+    let mut memory = Memory::new(&config, 0);
+    let (_, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
+    let mut core = memory.core(config);
+    core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
+    core.set_external_device_key(u32::from(first_suite().value()), &public).unwrap();
+    let group = group_with_host(&public).naming_recovery_key();
+    for (kind, bytes) in group.host_records() {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    // The record of the device key is not confirmed: no session begins (`api.md` 5.2).
+    assert_eq!(core.start_session(START), Err(Status::WrongState));
+    assert!(core.poll_signature_request().unwrap().is_none());
 }
 
 #[test]

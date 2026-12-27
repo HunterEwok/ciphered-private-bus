@@ -109,8 +109,12 @@ impl Core<'_> {
         Ok(update.update.group == self.given_group()? && self.given_proof()?.is_some_and(reaches))
     }
 
-    /// The message of the full group state given back and its Group.
+    /// The message of the full group state given back and its Group. A former host holds none: what it held
+    /// of the group state it hosted is erased, and the record is deleted with its other records of a host.
     fn given_full_state(&self) -> Result<Option<(&[u8], Group<'_>)>, Failure> {
+        if self.former_host.deletes() {
+            return Ok(None);
+        }
         let Some(length) = self.group_records.full_group_state else { return Ok(None) };
         let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
         let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
@@ -140,12 +144,23 @@ impl Core<'_> {
         })
     }
 
-    /// The epoch of the group state of the records of a group member given back.
-    fn given_member_epoch(&self) -> Result<Option<u16>, Failure> {
-        let Some(length) = self.group_records.group_state else { return Ok(None) };
-        let record = self.areas.group_state.get(..length).ok_or_else(|| internal(here!()))?;
-        let state = decode_group_state(record, &self.config).map_err(|_| internal(here!()))?;
-        Ok(Some(state.state.group().epoch))
+    /// Whether a group state of `epoch` is among the records of a group member given back, under either index: the
+    /// one the device holds is under the second index as often as under the first.
+    fn has_given_state_of(&self, epoch: u16) -> Result<bool, Failure> {
+        let lengths = self.group_records;
+        let given = [
+            (lengths.group_state, &*self.areas.group_state),
+            (lengths.next_group_state, &*self.areas.next_group_state),
+        ];
+        for (length, area) in given {
+            let Some(length) = length else { continue };
+            let record = area.get(..length).ok_or_else(|| internal(here!()))?;
+            let state = decode_group_state(record, &self.config).map_err(|_| internal(here!()))?;
+            if state.state.group().epoch == epoch {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// What the records of the group given back make of the device.
@@ -167,7 +182,7 @@ impl Core<'_> {
                 return Ok(if hosts { GivenRole::Other } else { GivenRole::NewHost });
             }
             // A group state of the epoch reached was taken after the update.
-            Some(GivenChange::Taken(Subject::OwnerKeyUpdate)) if self.given_member_epoch()? != Some(epoch) => {
+            Some(GivenChange::Taken(Subject::OwnerKeyUpdate)) if !self.has_given_state_of(epoch)? => {
                 let was_host = lengths.full_group_state.is_some()
                     && epoch.checked_sub(1).is_some_and(|left| self.hosts_epoch(left) && self.left_as_host(left));
                 return Ok(if hosts {
@@ -226,6 +241,7 @@ impl Core<'_> {
     /// it is one. The device that is a host by its last change is made one by its records first.
     pub(super) fn take_owner_records(&mut self, key: DeviceKey) -> Result<bool, Failure> {
         self.note_given_member_records();
+        self.place_group_aside()?;
         match self.given_role()? {
             GivenRole::NewDevice => {
                 self.drop_given_copy();
@@ -239,7 +255,7 @@ impl Core<'_> {
                 let (suite, group) = super::group::decode_group(group.ok_or_else(|| internal(here!()))?, &self.config)
                     .map_err(|_| internal(here!()))?;
                 let epoch = group.epoch;
-                self.host_epoch(suite, epoch)?;
+                self.host_given_epoch(suite, epoch)?;
                 Ok(false)
             }
             GivenRole::Other => Ok(false),

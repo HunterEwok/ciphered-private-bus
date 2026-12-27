@@ -190,14 +190,17 @@ pub(super) fn name_in(room: &[u8]) -> Option<SaltedName<'_>> {
     Some(SaltedName { salt, name: DisplayName(bytes.get(..usize::from(*length))?) })
 }
 
-/// The room of the salt of the name in `room`, if the name waits for one, which it has then.
-fn salt_wanted(room: &mut [u8]) -> Option<&mut [u8]> {
-    let (mark, rest) = room.split_first_mut()?;
+/// Gives the name in `room` its salt from `random`, if the name waits for one: it has one only once the
+/// generator gave it.
+fn salt_name(room: &mut [u8], random: &mut super::random::RandomSource) -> Result<(), super::random::NotReady> {
+    let Some((mark, rest)) = room.split_first_mut() else { return Ok(()) };
     if *mark != UNSALTED_NAME {
-        return None;
+        return Ok(());
     }
+    let Some(salt) = rest.get_mut(..SALT_LENGTH) else { return Ok(()) };
+    random.fill(salt)?;
     *mark = SALTED_NAME;
-    rest.get_mut(..SALT_LENGTH)
+    Ok(())
 }
 
 /// Whether `name` is a display name: UTF-8, of a length a display name has (format 5).
@@ -621,14 +624,10 @@ impl Core<'_> {
         let areas = &mut self.areas;
         let (group_name, mut entries) = Entries::split(areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
         let not_made = |not_ready: super::random::NotReady| not_ready.failure(here!());
-        if let Some(salt) = salt_wanted(group_name) {
-            self.random.fill(salt).map_err(not_made)?;
-        }
+        salt_name(group_name, &mut self.random).map_err(not_made)?;
         for line in 0..draft.line_count {
             let entry = entries.entry(line).ok_or_else(|| internal(here!()))?;
-            if let Some(salt) = salt_wanted(entry.name) {
-                self.random.fill(salt).map_err(not_made)?;
-            }
+            salt_name(entry.name, &mut self.random).map_err(not_made)?;
             if line == host {
                 entry.receivers.fill(0);
             }

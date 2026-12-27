@@ -286,6 +286,59 @@ fn a_long_packet_that_does_not_open_counts_against_its_key() {
     give_in_parts(&mut nodes[FIRST].core, &packet, PART).unwrap();
 }
 
+/// The receiving key of the pipe of slot `slot`.
+fn receiving_key<'a>(core: &'a mut Core<'_>, slot: usize) -> &'a mut super::peers::ReceiveKey {
+    let keys = core.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
+    keys.receive.as_mut().unwrap()
+}
+
+#[test]
+fn a_long_packet_opens_under_the_key_of_the_host_whichever_other_key_has_its_pointer() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let content = long_update(&nodes, &groups);
+    let packet = sealed_long(&mut nodes, &content);
+    let [host, other] = [HOST, SECOND].map(|node| nodes[node].device());
+    let member = &mut nodes[FIRST].core;
+    let [of_host, of_other] = [host, other].map(|device| member.peer_slot(device.as_bytes()).unwrap());
+    // The pipe with the other group member stands before that with the host and has its pointer.
+    assert!(of_other < of_host);
+    let pointer = *receiving_key(member, of_host).keys.key_pointer();
+    receiving_key(member, of_other).keys.set_key_pointer_for_tests(pointer);
+    let failed =
+        |core: &mut Core<'_>| [of_other, of_host].map(|slot| format!("{:?}", receiving_key(core, slot).failed));
+    let before = failed(member);
+    give_in_parts(member, &packet, PART).unwrap();
+    assert_eq!(failed(member), before, "it counts against neither key");
+    write_records(member);
+    assert_moved(&mut nodes[FIRST], groups.last().unwrap());
+}
+
+#[test]
+fn a_long_packet_with_more_text_than_its_key_opens_is_discarded_as_its_last_part_comes() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let content = long_update(&nodes, &groups);
+    let packet = sealed_long(&mut nodes, &content);
+    let length = u64::try_from(packet.len()).unwrap();
+    let core = &mut nodes[FIRST].core;
+    let mut parts = (0..).step_by(PART).zip(packet.chunks(PART));
+    let (offset, first) = parts.next().unwrap();
+    core.receive(MESSAGE_TIME, &anyone(), length, offset, first).unwrap();
+    core.end_text_of_long_packet();
+    // No part before the last one has an outcome, and the last one says that the packet is malformed, as
+    // one longer than any packet of its suite is (format 9.2).
+    let outcomes: Vec<_> =
+        parts.map(|(offset, part)| core.receive(MESSAGE_TIME, &anyone(), length, offset, part)).collect();
+    let (last, before) = outcomes.split_last().unwrap();
+    assert!(before.iter().all(|outcome| *outcome == Ok(())), "{before:?}");
+    assert_eq!((*last, discarded_by(core)), (Err(Status::Discarded), Rule::Malformed));
+    assert!(core.areas.message_in.iter().all(|byte| *byte == 0) && core.long_message.is_none());
+    assert_unmoved(&mut nodes);
+    // The packet itself still opens.
+    give_in_parts(&mut nodes[FIRST].core, &packet, PART).unwrap();
+}
+
 /// What node `node` logs, sends, writes and reports now, in the form a test compares.
 fn left_by(nodes: &mut [Node<'_>], node: usize) -> String {
     let core = &mut nodes[node].core;

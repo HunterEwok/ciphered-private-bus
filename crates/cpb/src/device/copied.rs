@@ -767,20 +767,26 @@ impl Core<'_> {
     /// transfers with that device and revokes its line, and owes the evidence to the sessions it
     /// holds: those that have the certificate that revokes the line already get it at once, the
     /// others after that certificate (format 9.14); the record of a device the group state no longer
-    /// names is deleted.
+    /// names is deleted once the record of its key reference is written, as on a group member that
+    /// passed the evidence on, so that the key stays copied after the next start too.
     fn host_keeps(&mut self, slot: usize, device: KeyReference, length: usize) -> Result<(), Failure> {
+        if self.hosted_line_of(device.as_bytes()).is_none() && !StoreQueue::has_room(self.store_table, 1) {
+            return Ok(());
+        }
         self.drop_copied_session(device);
         // The host keeps the evidence while the device is in the group (`api.md` A.4).
         let state = if let Some(line) = self.hosted_line_of(device.as_bytes()) {
             self.revoke_copied_line(line)?;
             for entry in self.peer_table.iter_mut() {
-                if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.pipe.keys.is_some()) {
+                // A device it bootstrapped exchanges packets with no group member before a group state names it.
+                if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.is_named_with_keys()) {
                     peer.evidence_from = Some(peer.evidence_from.map_or(slot, |from| from.min(slot)));
                 }
             }
             CopiedState::HostKept { length }
         } else {
-            CopiedState::StaleEvidence { length }
+            self.queue_record(StoreContent::CopiedReference { slot })?;
+            CopiedState::Passing { length }
         };
         if let Some(entry) = self.copied_table.get_mut(slot) {
             entry.state = state;
@@ -801,10 +807,13 @@ impl Core<'_> {
             let peer = self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref());
             let (start, receiver) =
                 peer.and_then(|peer| Some((peer.evidence_from?, peer.device))).ok_or_else(|| internal(here!()))?;
-            // The receiver's line is the one of its key in the group state hosted, which names every
-            // device whose session the host holds.
-            let receiver_line = self.hosted_line_of(receiver.as_bytes()).ok_or_else(|| internal(here!()))?;
-            let next = self.next_evidence_for(start, receiver_line, held.host, issued.record_length, suite)?;
+            // The receiver's line is the one of its key in the group state hosted. A device the host
+            // bootstrapped, which that group state does not name, is owed no evidence: it exchanges packets
+            // with no group member (format 9.4, 9.14).
+            let next = match self.hosted_line_of(receiver.as_bytes()) {
+                Some(line) => self.next_evidence_for(start, line, held.host, issued.record_length, suite)?,
+                None => None,
+            };
             let peer = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut());
             let peer = peer.ok_or_else(|| internal(here!()))?;
             let Some((slot, length)) = next else {

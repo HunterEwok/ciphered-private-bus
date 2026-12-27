@@ -13,8 +13,10 @@
     feature = "suite-0x0006"
 ))]
 
+use std::collections::HashMap;
+
 use super::*;
-use crate::codec::REGISTERED_SUITES;
+use crate::codec::{MAX_MEMBERS, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
 
 /// The largest tree the tests build: past 16, so that trees of 1, 2, 4, 8 and 16 leaves and every
@@ -238,5 +240,92 @@ fn hashes_of_another_length_than_the_suite_prove_nothing() {
         assert_eq!(node_hash(crypto, &short, &leaf), Err(CryptoError::Length));
         assert_eq!(node_hash(crypto, &leaf, &short), Err(CryptoError::Length));
         assert!(node_hash(crypto, &leaf, &leaf).is_ok());
+    }
+}
+
+/// The parts the largest number of leaves is divided into for a tree of whole halves.
+const HALVES: u64 = 2;
+
+/// The largest trees of a group state: of as many leaves as a group has members at most, of one leaf
+/// fewer, and of half of 2^16 leaves, the only one of the three whose halves are whole (format 5).
+fn largest_trees() -> [u64; 3] {
+    let most = u64::from(MAX_MEMBERS);
+    [most.div_ceil(HALVES), most.checked_sub(1).unwrap(), most]
+}
+
+/// `MTH` and `PATH` of RFC 9162, Section 2.1, over one set of leaves, each `MTH` computed once: the
+/// paths of a large tree ask for the same subtrees again and again.
+struct Remembered<'a> {
+    crypto: &'a dyn SuiteCrypto,
+    leaves: Vec<TreeHash>,
+    /// `MTH` of the leaves from the first of the pair on, as many as the second says.
+    roots: HashMap<(usize, usize), TreeHash>,
+}
+
+impl Remembered<'_> {
+    fn mth(&mut self, first: usize, count: usize) -> TreeHash {
+        if count == 1 {
+            return self.leaves[first];
+        }
+        if let Some(root) = self.roots.get(&(first, count)) {
+            return *root;
+        }
+        let k = split(count);
+        let left = self.mth(first, k);
+        let right = self.mth(first.checked_add(k).unwrap(), count.checked_sub(k).unwrap());
+        let root = node_hash(self.crypto, &left, &right).unwrap();
+        self.roots.insert((first, count), root);
+        root
+    }
+
+    /// `PATH(m, D[n])` for the leaves from `first` on, `count` of them.
+    fn path(&mut self, m: usize, first: usize, count: usize) -> Vec<u8> {
+        if count == 1 {
+            return Vec::new();
+        }
+        let k = split(count);
+        let right = first.checked_add(k).unwrap();
+        let rest = count.checked_sub(k).unwrap();
+        if m < k {
+            let mut proof = self.path(m, first, k);
+            proof.extend_from_slice(self.mth(right, rest).as_bytes());
+            proof
+        } else {
+            let mut proof = self.path(m.checked_sub(k).unwrap(), right, rest);
+            proof.extend_from_slice(self.mth(first, k).as_bytes());
+            proof
+        }
+    }
+}
+
+#[test]
+fn the_largest_trees_have_the_root_and_the_paths_of_rfc_9162() {
+    for crypto in every_crypto() {
+        for size in largest_trees() {
+            let count = usize::try_from(size).unwrap();
+            let mut tree = Remembered { crypto, leaves: leaves(crypto, size), roots: HashMap::new() };
+            let root = tree.mth(0, count);
+            let all = tree.leaves.clone();
+            let leaf_at = |index: u64| Ok(all[usize::try_from(index).unwrap()]);
+            assert_eq!(root_of(crypto, size, leaf_at).unwrap(), Some(root), "size {size}");
+            // The ends of the tree and of its left half, where the shape of the right half shows.
+            let half = split(count);
+            let last = count.checked_sub(1).unwrap();
+            for at in [0, 1, half.checked_sub(1).unwrap(), half, last.checked_sub(1).unwrap(), last] {
+                let index = u64::try_from(at).unwrap();
+                let mut out = [0; PATH_BUFFER];
+                let length = inclusion_path(crypto, index, size, leaf_at, &mut out).unwrap();
+                let proof = tree.path(at, 0, count);
+                assert_eq!(&out[..length], proof.as_slice(), "{index} of {size}");
+                let leaf = &all[at];
+                assert!(
+                    proves_inclusion(crypto, leaf, index, size, &proof, root.as_bytes()).unwrap(),
+                    "{index} of {size}"
+                );
+                let other = index.checked_add(1).unwrap().checked_rem(size).unwrap();
+                assert!(!proves_inclusion(crypto, leaf, other, size, &proof, root.as_bytes()).unwrap());
+                assert!(!proves_inclusion(crypto, leaf, size, size, &proof, root.as_bytes()).unwrap());
+            }
+        }
     }
 }

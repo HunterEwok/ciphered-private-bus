@@ -322,8 +322,13 @@ fn a_device_gets_the_marks_of_its_line_in_the_new_group_state_once_its_line_pack
     let mut nodes = on_earlier(&mut memories);
     let later = places_changed(&mut nodes, Mark::Revoked);
     let line = line_packet(&mut nodes, &later, SECOND, FIRST_LINE);
-    give_to(&mut nodes, FIRST, SECOND, &line).unwrap();
+    // Its place is all that is taken of the line of a device whose key the certificate revokes.
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &line), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::KeyRevoked);
     assert_placed_and_marked(&mut nodes, Mark::Revoked);
+    assert!(!peer_of(&nodes, SECOND).line_held);
+    let named = |event: &Event| matches!(event, Event::PeerDisplayName { .. });
+    assert!(!nodes[FIRST].events.iter().any(named), "{:?}", nodes[FIRST].events);
 }
 
 #[test]

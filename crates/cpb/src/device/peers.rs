@@ -294,6 +294,14 @@ pub struct PeerMarks {
     pub key_copied: bool,
 }
 
+impl PeerMarks {
+    /// Whether the core exchanges nothing with the device: it keeps its key as copied (format 7.3), or the
+    /// group state certificate held revokes it (format 6.7).
+    pub(super) const fn keep_away(self) -> bool {
+        self.key_copied || self.key_revoked
+    }
+}
+
 /// What the core holds of one other device.
 #[derive(Debug)]
 pub(super) struct Peer {

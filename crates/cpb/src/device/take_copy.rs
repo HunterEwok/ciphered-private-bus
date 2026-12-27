@@ -231,6 +231,8 @@ impl Core<'_> {
         let key = self.areas.given_key.get_mut(..recovery_key.len()).ok_or_else(|| internal(here!()))?;
         let mut copy = if offset == 0 {
             key.copy_from_slice(recovery_key);
+            // No update of a copy before, which was refused or never came whole, is kept with this one.
+            self.areas.copy_updates.fill(0);
             IncomingCopy::new(copy_length)
         } else {
             let same = |copy: &IncomingCopy| copy.length == copy_length && copy.received == offset;
@@ -446,13 +448,13 @@ impl Core<'_> {
             copy.links.from = epoch;
         }
         copy.links.end = epoch.saturating_add(1);
-        copy.leads_from_held |= self.group.is_some_and(|held| held.epoch == link.group.epoch);
+        // The links lead from the Group held if one of them is of it (format 11.5, check 5).
+        copy.leads_from_held |= self.group.is_some() && self.managed_group()? == link.group;
         put_update(self.areas.copy_updates, epoch, (suite, Origin::Copy, message), &self.config)?;
         Ok(Ok(()))
     }
 
-    /// Checks that `link`, whose bytes are `message`, leads on from the update of `copy` before it, and is
-    /// of the Group the core holds if it is of its epoch.
+    /// Checks that `link`, whose bytes are `message`, leads on from the update of `copy` before it.
     fn follow_copied(
         &self,
         copy: &IncomingCopy,
@@ -461,9 +463,6 @@ impl Core<'_> {
         suite: CipherSuite,
     ) -> Result<Result<(), Rule>, Failure> {
         if !copy.links.is_empty() && self.reached_by_copy(copy)? != Some(link.group) {
-            return Ok(Err(Rule::Epoch));
-        }
-        if self.group.is_some_and(|held| held.epoch == link.group.epoch) && self.managed_group()? != link.group {
             return Ok(Err(Rule::Epoch));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;

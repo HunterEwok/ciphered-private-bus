@@ -95,11 +95,12 @@ fn opened(world: &World, device: usize, mark: usize, transfer_number: u32) -> bo
 /// names, and the reason the row gives. None where the row takes the command.
 fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Refusal, &'static str)> {
     use Command::{
-        AcceptBootstrappingCode, ApproveDraft, CancelSuspension, CertifyGroupState, CreateGroup, DraftAddMember,
-        DraftBegin, DraftRemoveMember, DraftSetApplicationDataHash, DraftSetGroupName, DraftSetPermissions,
-        DraftSetSessionLifetime, DropAdmissionRequest, EnterShortCode, ForgetPackets, ForgetTransfers,
-        IssueBootstrappingCode, IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow, OpenTransfer,
-        SendData, SignGroupClosure, StartBootstrapping, StartSession, SuspendMember, TakeGroupCopy, UpdateOwnerKey,
+        AcceptBootstrappingCode, ApproveDraft, CancelSuspension, CancelTransfer, CertifyGroupState,
+        CloseShortCodeWindow, CreateGroup, DraftAddMember, DraftBegin, DraftRemoveMember, DraftSetApplicationDataHash,
+        DraftSetGroupName, DraftSetPermissions, DraftSetSessionLifetime, DropAdmissionRequest, EnterShortCode,
+        ForgetPackets, ForgetTransfers, IssueBootstrappingCode, IssueDeviceBootstrappingCode, IssueShortCode,
+        OpenShortCodeWindow, OpenTransfer, RevokeBootstrappingCode, SendData, SignGroupClosure, StartBootstrapping,
+        StartSession, SuspendMember, TakeGroupCopy, UpdateOwnerKey,
     };
     if state == Stopped {
         // api.md 3.3: once stopped, every command gives CPB_STATUS_STOPPED.
@@ -169,6 +170,7 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
             )),
             _ => None,
         },
+        CancelTransfer => cancel_refusal(state),
         ForgetTransfers | ForgetPackets => match state {
             NewDevice | HostWithoutGroupState | Bootstrapped | HostAfterClosure => {
                 Some(("T-103", Refusal::AnyStatus, "it takes no transfer, so nothing changes"))
@@ -180,17 +182,66 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
             state,
             "only the host certifies a group state, and the host after the group closure certifies none",
         ),
-        IssueBootstrappingCode | AcceptBootstrappingCode | EnterShortCode => host_only(
+        IssueBootstrappingCode
+        | AcceptBootstrappingCode
+        | RevokeBootstrappingCode
+        | EnterShortCode
+        | IssueDeviceBootstrappingCode
+        | StartBootstrapping
+        | IssueShortCode
+        | OpenShortCodeWindow
+        | CloseShortCodeWindow => code_refusal(state, command),
+        _ => None,
+    }
+}
+
+/// The refusal of a command about a bootstrapping code or a short code, or its window.
+fn code_refusal(state: DeviceState, command: Command) -> Option<(&'static str, Refusal, &'static str)> {
+    use Command::{
+        AcceptBootstrappingCode, CloseShortCodeWindow, EnterShortCode, IssueBootstrappingCode,
+        IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow, RevokeBootstrappingCode, StartBootstrapping,
+    };
+    match command {
+        RevokeBootstrappingCode if matches!(state, HostWithoutCertificate | Host) => Some((
+            "T-142",
+            Refusal::Status(cpb_status::CPB_STATUS_INVALID_ARGUMENT),
+            "the host holds no open code of that number",
+        )),
+        IssueBootstrappingCode | AcceptBootstrappingCode | RevokeBootstrappingCode | EnterShortCode => host_only(
             "T-109",
             state,
             "only the host bootstraps a device, and the host after the group closure bootstraps none",
         ),
-        IssueDeviceBootstrappingCode | StartBootstrapping | IssueShortCode | OpenShortCodeWindow
+        CloseShortCodeWindow if state == NewDevice => {
+            Some(("T-143", Refusal::Status(cpb_status::CPB_STATUS_SHORT_CODE_WINDOW_CLOSED), "it has no open window"))
+        }
+        IssueDeviceBootstrappingCode
+        | StartBootstrapping
+        | IssueShortCode
+        | OpenShortCodeWindow
+        | CloseShortCodeWindow
             if state != NewDevice =>
         {
             Some(("T-114", Refusal::AnyRefusal, "only a new device is bootstrapped"))
         }
         _ => None,
+    }
+}
+
+/// The refusal of `cpb_core_cancel_transfer` for a transfer the device does not hold: a device that may have
+/// opened transfers names `CPB_STATUS_UNKNOWN_TRANSFER` once it holds its group state certificate.
+fn cancel_refusal(state: DeviceState) -> Option<(&'static str, Refusal, &'static str)> {
+    match state {
+        NewDevice | HostWithoutGroupState | Bootstrapped | HostAfterClosure => {
+            Some(("T-140", Refusal::AnyRefusal, "it has opened no transfer"))
+        }
+        MemberWithoutCertificate | HostWithoutCertificate => {
+            Some(("T-141", Refusal::AnyRefusal, "it holds no such transfer"))
+        }
+        Member | Host => {
+            Some(("T-141", Refusal::Status(cpb_status::CPB_STATUS_UNKNOWN_TRANSFER), "it holds no such transfer"))
+        }
+        Stopped => None,
     }
 }
 
@@ -298,6 +349,10 @@ fn refusals_in_state(
 /// Requirement: T-136
 /// Requirement: T-137
 /// Requirement: T-138
+/// Requirement: T-140
+/// Requirement: T-141
+/// Requirement: T-142
+/// Requirement: T-143
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_refuse_commands_their_state_does_not_take() -> Result<(), Failure> {
@@ -315,29 +370,8 @@ fn devices_refuse_commands_their_state_does_not_take() -> Result<(), Failure> {
 
 /// What a device refuses of a command that no row of C.3 names, by the text of the header: the
 /// status the text names, and the reason. None where the text leaves the answer open.
-fn refusal_beside_the_table(state: DeviceState, command: Command) -> Option<(Refusal, &'static str)> {
-    let acts_in_the_group =
-        matches!(command, Command::CancelTransfer | Command::RevokeBootstrappingCode | Command::CloseShortCodeWindow);
-    if state == Stopped && acts_in_the_group {
-        return Some((
-            Refusal::Status(cpb_status::CPB_STATUS_STOPPED),
-            "a stopped device takes no further step of the bus in that group",
-        ));
-    }
+const fn refusal_beside_the_table(command: Command) -> Option<(Refusal, &'static str)> {
     match command {
-        Command::CancelTransfer if matches!(state, Member | Host) => {
-            Some((Refusal::Status(cpb_status::CPB_STATUS_UNKNOWN_TRANSFER), "the core opened no such transfer"))
-        }
-        Command::CancelTransfer => Some((Refusal::AnyRefusal, "the core opened no such transfer")),
-        Command::RevokeBootstrappingCode if matches!(state, HostWithoutCertificate | Host) => Some((
-            Refusal::Status(cpb_status::CPB_STATUS_INVALID_ARGUMENT),
-            "the host holds no open code of that number",
-        )),
-        Command::RevokeBootstrappingCode => Some((Refusal::AnyRefusal, "the core holds no open code of that number")),
-        // Whether a window that is not open may be closed again is not said.
-        Command::CloseShortCodeWindow => {
-            Some((Refusal::AnyStatus, "the core holds no open window, so nothing changes"))
-        }
         Command::GenerateDeviceKey | Command::SetExternalDeviceKey => {
             Some((Refusal::AnyRefusal, "the device has a device key, which stays for its life"))
         }
@@ -349,9 +383,7 @@ fn refusal_beside_the_table(state: DeviceState, command: Command) -> Option<(Ref
 }
 
 /// The commands that no row of C.3 names change nothing in any state where what they are about is
-/// not there: a transfer never opened, a code never issued, a window not open, a signature never
-/// asked for, a device key where the device has one; and a stopped device gives
-/// `CPB_STATUS_STOPPED` for those by which it would act in its group.
+/// not there: a signature never asked for, a device key where the device has one.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn commands_about_what_is_not_there_change_nothing() -> Result<(), Failure> {
@@ -360,14 +392,13 @@ fn commands_about_what_is_not_there_change_nothing() -> Result<(), Failure> {
     require_suites(TEST, &suites)?;
     let mut failed = Vec::new();
     for suite in suites {
-        let short_code = short_code_digits(suite) > 0;
         for state in DeviceState::ALL {
             let mut world = World::new(SEED);
             let codes = donor(&mut world, TEST, suite)?;
             let subject = reach(&mut world, TEST, state, suite)?;
             let given = arguments(&mut world, &subject, &codes)?;
-            for command in Command::BESIDE_THE_TABLE.into_iter().filter(|each| short_code || !each.needs_short_code()) {
-                let Some((refusal, reason)) = refusal_beside_the_table(state, command) else {
+            for command in Command::BESIDE_THE_TABLE {
+                let Some((refusal, reason)) = refusal_beside_the_table(command) else {
                     continue;
                 };
                 let expected = format!(

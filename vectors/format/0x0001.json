@@ -9335,7 +9335,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_MALFORMED",
    "section": "9.1",
-   "requirements": [],
+   "requirements": [
+    "R-102"
+   ],
    "description": "sealed of 16 bytes, Nt: no plaintext before the tag, while the plaintext of a packet is at least 1 byte; malformed before any key is looked up, and not counted under Section 9.10"
   },
   {
@@ -10199,7 +10201,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "a ShortCodeDeviceConfirmation as suite 0x0005 writes it, which suite 0x0001 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted"
   },
   {
@@ -10211,7 +10215,9 @@
    "outcome": "discard",
    "check": null,
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "the same ShortCodeDeviceConfirmation with a length one above the bytes delivered: CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted"
   },
   {
@@ -11428,7 +11434,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11442,7 +11449,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11456,7 +11464,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11470,7 +11479,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11484,7 +11494,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11498,7 +11509,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11512,7 +11524,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11526,7 +11539,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11540,7 +11554,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11554,7 +11569,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11568,7 +11584,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11582,7 +11599,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11596,7 +11614,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11610,7 +11629,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11624,7 +11644,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
@@ -11638,7 +11659,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
    "requirements": [
-    "R-006"
+    "R-006",
+    "R-098"
    ],
    "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
@@ -11792,7 +11814,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet list with index max_members"
   },
@@ -11806,7 +11829,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet bitmap of every second line, index max_members with them"
   },
@@ -11820,7 +11844,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet run that reaches index max_members"
   },
@@ -11834,7 +11859,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "an empty LineSet written as a bitmap of one byte"
   },
@@ -11848,7 +11874,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet list of consecutive lines, which runs are shorter than at any line_count"
   },
@@ -11862,7 +11889,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet run of one line, which a list is no longer than at any line_count"
   },
@@ -11876,7 +11904,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet bitmap of one run, which runs are shorter than"
   },
@@ -11890,7 +11919,8 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet bitmap of one line, which a list is no longer than"
   },
@@ -11938,7 +11968,8 @@
    "signature_content": "00010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a010007000000bf00010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a0000000100000000000100000004fff5000a0000000000000000",
    "section": "5",
    "requirements": [
-    "R-012"
+    "R-012",
+    "R-099"
    ],
    "description": "a LineSet run that ends at index max_members - 1, the last line of a group state"
   },
@@ -15611,7 +15642,7 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "6.2",
    "requirements": [
-    "F-011"
+    "R-100"
    ],
    "description": "the permissions of the group member's line hold its own index, proof.line_index"
   },
@@ -15709,7 +15740,7 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "6.2",
    "requirements": [
-    "F-011"
+    "R-100"
    ],
    "description": "the permissions of the group member's line hold its own index, proof.line_index"
   },
@@ -15884,7 +15915,7 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "6.2",
    "requirements": [
-    "F-011"
+    "R-100"
    ],
    "description": "the permissions of the group member's line hold its own index, proof.line_index"
   },
@@ -15912,7 +15943,7 @@
    "check": "CPB_CHECK_MALFORMED",
    "section": "6.2",
    "requirements": [
-    "F-011"
+    "R-100"
    ],
    "description": "the permissions of line 1 hold its own index"
   },

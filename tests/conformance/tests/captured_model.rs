@@ -16,7 +16,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::announcements::encapsulations_to;
+use cpb_conformance::announcements::{encapsulations_to, held_boot_count};
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, HEADER_OPEN, OTHER_GROUP, SENDER_ONLY,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip,
@@ -28,7 +28,9 @@ use cpb_conformance::group::{
     step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{FormerHost, approve_draft, group_closure, last_group_copy, move_host_to_captured};
+use cpb_conformance::manage::{
+    Change, FormerHost, approve_draft, approve_in_flight, group_closure, last_group_copy, move_host_to_captured,
+};
 use cpb_conformance::observe::{deliver_holding, devices_named, required};
 use cpb_conformance::runs::{member_at, open_run_transfer, send_run_packet, transfer_goes_through, transfers_taken};
 use cpb_conformance::states::{
@@ -36,7 +38,7 @@ use cpb_conformance::states::{
     snapshot, takes_nothing,
 };
 use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, life_cycle_suite, record};
-use cpb_simulator::interface::EventDetail;
+use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_end_reason};
@@ -60,6 +62,8 @@ const TRANSFER_LENGTH: u32 = 1;
 const TRANSFER_PROTOCOL: u16 = 7;
 /// The payload of a data packet of the tests.
 const PAYLOAD: &[u8] = b"model";
+/// The display name of the group in the group state after the one two group members made their pipe in.
+const NEXT_GROUP_NAME: &[u8] = b"next group state";
 /// The first data packet of a transfer.
 const FIRST_DATA_PACKET: u32 = 1;
 /// Where the end-of-transfer flag is among the numbers of a `CPB_EVENT_PACKET_ACCEPTED`.
@@ -1166,6 +1170,157 @@ fn member_pair(
     let reference = world.key_reference_of(device)?;
     start_and_pair(world, test, captured, &sender, &reference)?;
     Ok((group, sender, device, reference))
+}
+
+/// The number of the group state a captured device holds.
+fn number_held_by(world: &mut World, captured: &Captured, device: &CapturedDevice) -> Result<Option<i128>, Failure> {
+    Ok(captured.command(world, device, "state", [])?.get("group_state_number").and_then(Value::as_number))
+}
+
+/// The group owner approves a group state with `changes`; the core member and the captured one take it, and
+/// nothing the captured one sends arrives, so the core member does not hold its line in that group state.
+fn takes_a_state_without_the_line_of(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    group: &Group,
+    pair: (&Member, &CapturedDevice),
+    changes: &[Change<'_>],
+) -> Result<(), Failure> {
+    let (member, other) = pair;
+    let before = state_of(world, member.device)?.group_state_number;
+    approve_in_flight(world, test, group, changes)?;
+    deliver_holding(world, |envelope| envelope.from == Participant::Captured(other.position))?;
+    let after = state_of(world, member.device)?.group_state_number;
+    let theirs = number_held_by(world, captured, other)?;
+    step(
+        world,
+        test,
+        "format 9.7",
+        "both group members take the next group state",
+        &format!("the core member from {before} to {after}, the captured one {theirs:?}"),
+        after > before && theirs == Some(i128::from(after)),
+    )
+}
+
+/// A setup packet of the captured member under the keys of its pipe with `peer`.
+fn setup_packet(
+    world: &mut World,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    peer: &[u8],
+    transfer: u32,
+) -> Result<Vec<u8>, Failure> {
+    let changes = json::object([("transfer_number", Value::Number(i128::from(transfer)))]);
+    sealed(world, captured, sender, peer, Content::honest("SetupPacketContent", changes))
+}
+
+/// Two group members hold a pipe and take the next group state, but the line of the one in it does not reach
+/// the other. The other sends nothing in the pipe, not even a transfer it is told to open, and discards a setup
+/// packet; the line packet it takes, and then a setup packet. In the group state after it no permission links the
+/// two: the pipe goes on until the line of the one arrives, which ends it, and a packet sealed in it before opens
+/// no more.
+///
+/// Requirement: R-101
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_pipe_waits_for_the_line_of_the_other_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_model.rs::a_pipe_waits_for_the_line_of_the_other_device";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, other, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let participant = Participant::Device(device);
+        let mark = world.mark();
+        let renamed = [Change::GroupName(NEXT_GROUP_NAME)];
+        takes_a_state_without_the_line_of(&mut world, TEST, &captured, &group, (&member, &other), &renamed)?;
+        let claim = discard_claim(
+            TEST,
+            &["R-101"],
+            "format 7.2, 9.13",
+            "a group member that holds no line of another in the group state it holds discards its setup packet of \
+             that group state: CPB_STATUS_DISCARDED, nothing sent, stored or reported",
+        );
+        let early = setup_packet(&mut world, &captured, &other, &reference, FIRST_TRANSFER)?;
+        if !discards(&mut world, claim, device, &other.address, early)? {
+            failed.push(format!("{suite:?}: a setup packet before the line was taken, or something changed"));
+        }
+        let (open, _) = world.open_transfer(device, &other.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+        let sent = packets_for(&world, participant, mark, &other.reference);
+        let claim = required(
+            TEST,
+            &["R-101"],
+            "format 7.2, 9.13",
+            "a group member that holds no line of another in the group state it holds sends that device no packet, \
+             also when the application opens a transfer to it",
+        );
+        let observed = format!("cpb_core_open_transfer returned {:?}; packets sent to that device {sent}", open.status);
+        if record(&world, claim, &observed, sent == 0)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+
+        let (line, _) = captured.quietly(&mut world, &other, "line_packet_to", [("peer", json::hex(&reference))])?;
+        let call = world.inject(participant, &other.address, bytes_of(&line, "packet")?)?;
+        let taken = setup_taken(&mut world, &captured, &other, &member, SECOND_TRANSFER)?;
+        let claim = required(
+            TEST,
+            &["R-101", "R-061"],
+            "format 7.2, 9.13",
+            "the group member takes the line packet of the other device in the same pipe, and then its setup packet: \
+             CPB_EVENT_TRANSFER_OPENED",
+        );
+        let observed = format!("the line packet returned {:?}; setup packet after it taken {taken}", call.status);
+        if record(&world, claim, &observed, call.is_ok() && taken)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+
+        let sealed_before = setup_packet(&mut world, &captured, &other, &reference, THIRD_TRANSFER)?;
+        let parted = [(&reference, &other.reference), (&other.reference, &reference)]
+            .map(|(sender, receiver)| Change::Permission { sender, receiver, allowed: false });
+        takes_a_state_without_the_line_of(&mut world, TEST, &captured, &group, (&member, &other), &parted)?;
+        let without_line = held_boot_count(&mut world, device, &other.reference)?;
+        let announcement = bytes_of(&captured.command(&mut world, &other, "announcement", [])?, "bytes")?;
+        world.inject(participant, &other.address, announcement)?;
+        let with_line = held_boot_count(&mut world, device, &other.reference)?;
+        let claim = required(
+            TEST,
+            &["R-101"],
+            "format 7.2, 7.5; api.md cpb_peer_state",
+            "in a group state that links the two with no permission the group member holds the session of the other \
+             device until it is shown the line of that device, and then holds it no more",
+        );
+        let observed =
+            format!("boot count of the session held without the line {without_line:?}, with it {with_line:?}");
+        if record(&world, claim, &observed, without_line.is_some() && with_line.is_none())? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+        let claim = discard_claim(
+            TEST,
+            &["R-101"],
+            "format 7.2, 9.3",
+            "a packet sealed in the pipe before it ended opens under no key: CPB_STATUS_DISCARDED, the log names \
+             CPB_CHECK_PACKET_KEY, nothing sent, stored or reported",
+        );
+        let named = cpb_check::CPB_CHECK_PACKET_KEY;
+        if !discards_naming(&mut world, claim, device, &other.address, sealed_before, named)? {
+            failed.push(format!("{suite:?}: a packet of the pipe that ended was not discarded naming {named:?}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// How many packets `sender` sent since `mark` to the device with `reference`.
+fn packets_for(world: &World, sender: Participant, mark: usize, reference: &[u8]) -> usize {
+    world
+        .sent_since(sender, mark)
+        .iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))
+        .filter(|envelope| {
+            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
+        })
+        .count()
 }
 
 /// Copied key evidence that the attacker who holds a group member makes about it counts only when

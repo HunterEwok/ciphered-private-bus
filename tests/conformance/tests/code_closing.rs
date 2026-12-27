@@ -54,38 +54,45 @@ const PROPOSED_NAME: &[u8] = b"new device";
 /// The host revokes a bootstrapping code it issued: `cpb_core_revoke_bootstrapping_code` returns
 /// `CPB_STATUS_OK` and the host reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` once, naming the code
 /// by the number it gave it and `CPB_CODE_REVOKED`. The code has closed, so to revoke it again returns
-/// `CPB_STATUS_INVALID_ARGUMENT` and reports nothing.
+/// `CPB_STATUS_INVALID_ARGUMENT` and reports nothing. So does a host whose first group state certificate is not
+/// stored yet.
+///
+/// Requirement: T-142
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/code_closing.rs::the_host_revokes_a_code_and_says_which_and_why";
-    let mut world = World::new(SEED);
-    let group = hosted_group(&mut world, TEST, run_suite(TEST)?)?;
-    let host = group.host.device;
-    let (issued, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
-    step_ok(&world, TEST, "api.md 7.2", issued)?;
-    let mark = world.mark();
-    let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
-    let again = world.revoke_bootstrapping_code(host, code.code_id)?.status;
-    let closed = closed_codes(&world, host, mark);
-    check(
-        &world,
-        required(
-            TEST,
-            &[],
-            "api.md 7.2, A.1, A.2",
-            "cpb_core_revoke_bootstrapping_code returns CPB_STATUS_OK and the host reports \
-             CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once, with the code_id it gave the code and CPB_CODE_REVOKED; to \
-             revoke the closed code again returns CPB_STATUS_INVALID_ARGUMENT and reports nothing",
-        ),
-        &format!(
-            "code_id {}; revoke {:?}, again {again:?}; closed (code_id, reason) {closed:?}",
-            code.code_id, revoked.status
-        ),
-        revoked.is_ok()
-            && again == cpb_status::CPB_STATUS_INVALID_ARGUMENT
-            && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)],
-    )
+    for state in [DeviceState::Host, DeviceState::HostWithoutCertificate] {
+        let mut world = World::new(SEED);
+        let host = reach(&mut world, TEST, state, run_suite(TEST)?)?.device;
+        let (issued, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2", issued)?;
+        let mark = world.mark();
+        let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
+        let again = world.revoke_bootstrapping_code(host, code.code_id)?.status;
+        let closed = closed_codes(&world, host, mark);
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-142"],
+                "format C.3, 8.1; api.md 7.2, A.1, A.2",
+                "cpb_core_revoke_bootstrapping_code returns CPB_STATUS_OK and the host reports \
+                 CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once, with the code_id it gave the code and CPB_CODE_REVOKED; to \
+                 revoke the closed code again returns CPB_STATUS_INVALID_ARGUMENT and reports nothing",
+            ),
+            &format!(
+                "{}: code_id {}; revoke {:?}, again {again:?}; closed (code_id, reason) {closed:?}",
+                state.name(),
+                code.code_id,
+                revoked.status
+            ),
+            revoked.is_ok()
+                && again == cpb_status::CPB_STATUS_INVALID_ARGUMENT
+                && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)],
+        )?;
+    }
+    Ok(())
 }
 
 /// The most messages delivered one by one before the new device sends its bootstrap device
@@ -734,6 +741,8 @@ enum ClosedBy {
 /// confirmation, which lowered its counts again, and the bootstrap packet did not come. The window is closed: given the host's answer, or the right
 /// confirmation or the bootstrap packet of the attempt that was in progress, the device discards it (api.md
 /// 7.3, A.1).
+///
+/// Requirement: T-143
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_device_closes_its_short_code_window_early() -> Result<(), Failure> {
@@ -845,8 +854,8 @@ fn window_closed(
         failed_all.last().map_or((NO_ATTEMPTS, NO_ATTEMPTS), |(failures, in_a_row, _)| (*failures, *in_a_row));
     let claim = required(
         test,
-        &[],
-        "format 8.6; api.md 7.3, A.1, A.2",
+        &["T-143"],
+        "format C.3, 8.6; api.md 7.3, A.1, A.2",
         "a window closed by cpb_core_close_short_code_window, which returns CPB_STATUS_OK, or by the end of its time \
          gives CPB_EVENT_SHORT_CODE_WINDOW_CLOSED once with CPB_SHORT_CODE_CLOSED_EARLY or \
          CPB_SHORT_CODE_TIME_PASSED and the counts of failed attempts as they stand: none before any attempt; after \

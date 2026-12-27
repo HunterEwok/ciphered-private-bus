@@ -3086,7 +3086,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_MALFORMED",
    "section": "9.1",
-   "requirements": [],
+   "requirements": [
+    "R-102"
+   ],
    "description": "sealed of 16 bytes, Nt: no plaintext before the tag, while the plaintext of a packet is at least 1 byte; malformed before any key is looked up, and not counted under Section 9.10"
   },
   {

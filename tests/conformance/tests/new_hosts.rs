@@ -65,6 +65,10 @@ const HOSTED_GROUP: cpb_record_kind = cpb_record_kind::CPB_RECORD_HOSTED_GROUP;
 const RECOVERY_KEY_PROOF: cpb_record_kind = cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF;
 const OWNER_KEY_UPDATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE;
 
+/// The states of `TAKERS` in which a device holds an epoch before it takes the copy.
+const TAKERS_IN_AN_EPOCH: [DeviceState; 3] =
+    [DeviceState::Bootstrapped, DeviceState::MemberWithoutCertificate, DeviceState::Member];
+
 /// The states in which a device takes a group copy (format C.3).
 const TAKERS: [DeviceState; 4] =
     [DeviceState::NewDevice, DeviceState::Bootstrapped, DeviceState::MemberWithoutCertificate, DeviceState::Member];
@@ -239,6 +243,57 @@ fn a_device_that_takes_a_group_copy_becomes_the_host() -> Result<(), Failure> {
                         of its epoch; every other group member and the former host are ready in that group state";
         let observed = format!("{}, owner key update in the copy {linked}: {seen}", state.name());
         let claim = required(TEST, &["T-119", "T-122"], "format 7.4, 11.3, 11.6, C.3; api.md 8.5", expected);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A bootstrapped device and a group member, with a group state certificate or without, miss several owner key
+/// updates and take a group copy that holds them all: each device takes them in their order and reports
+/// `CPB_EVENT_EPOCH_CHANGED` once for each, with the epoch it leads to, is in the last of these epochs and
+/// keeps its role (format 6.5, 11.5, C.3).
+///
+/// Requirement: T-122
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_device_reports_every_epoch_that_a_group_copy_leads_it_through() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_hosts.rs::a_device_reports_every_epoch_that_a_group_copy_leads_it_through";
+    let mut failed = Vec::new();
+    let cases = TAKERS_IN_AN_EPOCH.into_iter().flat_map(|state| UPDATES_IN_A_ROW.map(|updates| (state, updates)));
+    for (state, updates) in cases {
+        let mut world = World::new(SEED);
+        let subject = reach(&mut world, TEST, state, life_cycle_suite())?;
+        let participant = Participant::Device(subject.device);
+        world.isolated.push(participant);
+        for _ in 0..updates {
+            update_owner_key(&mut world, TEST, &subject.group)?;
+        }
+        let copy = last_group_copy(&world, &subject.group)?;
+        let before = state_of(&mut world, subject.device)?;
+        let mark = world.mark();
+        give_group_copy(&mut world, TEST, &subject.group, subject.device, &copy)?;
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, subject.device)?;
+        let changes = epochs_changed_to(&world, participant, mark);
+        let passed: Vec<u16> = (before.epoch..).skip(1).take(usize::from(updates)).collect();
+        let expected = "a device that takes a group copy with several owner key updates it has not taken reports \
+                        CPB_EVENT_EPOCH_CHANGED once for each of them, in their order, each with the epoch that update \
+                        leads to; it is in the last of these epochs and keeps its role";
+        let observed = format!(
+            "{}, {updates} owner key updates: role {:?} then {:?}, epoch {} then {}; changes reported {changes:?} \
+             (due {passed:?}); events: {}",
+            state.name(),
+            before.role,
+            after.role,
+            before.epoch,
+            after.epoch,
+            event_kinds(&world, participant, mark)
+        );
+        let held = changes == passed && passed.last() == Some(&after.epoch) && after.role == before.role;
+        let claim = required(TEST, &["T-122"], "format 6.5, 11.5, C.3; api.md 8.5, A.2", expected);
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }

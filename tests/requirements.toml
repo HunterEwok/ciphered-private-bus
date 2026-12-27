@@ -173,7 +173,7 @@ not_reached = "that the keys and shared secrets of an ended pipe leave the memor
 id = "F-017"
 document = "format"
 section = "7.3"
-phrase = "A group member that receives a session announcement of a device with a lower `boot_count` than an announcement of that device it already holds MUST send the announcement it holds, as it is, to that device ([GOALS], goal 8), unless it keeps that device's key as copied, in which case it sends the device nothing: the announcement keeps the device's own signature, and nothing new is signed."
+phrase = "A group member that receives a session announcement of the host, or one of another device in an AnnouncementWithLine, with a lower `boot_count` than an announcement of that device it already holds MUST send the announcement it holds, as it is, to that device ([GOALS], goal 8), unless it keeps that device's key as copied, in which case it sends the device nothing: the announcement keeps the device's own signature, and nothing new is signed."
 party = "core"
 tests = ["tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
 
@@ -262,7 +262,7 @@ tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_
 id = "F-049"
 document = "format"
 section = "9.7"
-phrase = "If it is another group state with the epoch and number of the one the receiver holds, the receiver MUST discard the packet and MUST report it to the application, whatever `host_line`, `own_line` and `own_absence` hold (Section 7.4)."
+phrase = "If it is another group state with the epoch and number of the one the receiver holds, the receiver MUST discard the packet and MUST report it to the application, whatever `own_line` and `own_absence` hold."
 party = "core"
 tests = ["tests/conformance/tests/conflicting_group_states.rs::a_bootstrapped_device_reports_another_group_state", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_in_an_update_packet"]
 
@@ -824,7 +824,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_l
 [[receiver_check]]
 id = "R-033"
 section = "7.5"
-phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; with the same `boot_count` and another `session_key` the two are copied key evidence, and with a lower `boot_count` the device sends back the one it holds (Section 7.3)."
+phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; if it took the announcement of that session from a message and not from a bootstrapping exchange, one with the same `boot_count` and another `session_key` makes the two copied key evidence, and for one with a lower `boot_count` the device sends back the one it holds."
 tests = ["tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence", "tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
 
 [[receiver_check]]
@@ -975,7 +975,7 @@ tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed
 [[receiver_check]]
 id = "R-055"
 section = "9.7"
-phrase = "It takes `group_state_certificate` as Section 6.7 says; one it does not take is neither an error nor a second acceptance."
+phrase = "It takes `group_state_certificate` as Section 6.7 says: with one that names another group state or another host, or whose signature does not verify, it discards the whole packet, and one it does not take only because of its `host_number` is neither an error nor a second acceptance."
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number", "tests/conformance/tests/former_hosts.rs::a_member_takes_no_certificate_of_the_new_host_from_the_former_one"]
 
 [[receiver_check]]

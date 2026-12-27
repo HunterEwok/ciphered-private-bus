@@ -26,6 +26,7 @@ use cpb_sys::{
 };
 
 use crate::at_rest::end_at_rest;
+use crate::conflicts::Conflicts;
 use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown};
@@ -222,6 +223,8 @@ pub struct Oracle {
     /// What devices do with a packet they took before, with the certificate of a device that is not their host
     /// and with an announcement of a copy of themselves.
     deliveries: Deliveries,
+    /// The group states signed with one number, and the devices that reported them.
+    conflicts: Conflicts,
 }
 
 impl Oracle {
@@ -238,6 +241,7 @@ impl Oracle {
             announced: BTreeMap::new(),
             owed: Owed::default(),
             deliveries: Deliveries::default(),
+            conflicts: Conflicts::default(),
         }
     }
 
@@ -1185,6 +1189,7 @@ impl Observer for Oracle {
         // A device whose key an adversary holds too still runs a core of its own, unless its records were replaced.
         let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
         let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
+        let finding = finding.or(self.conflicts.after_step(entries));
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };

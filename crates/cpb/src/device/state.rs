@@ -325,6 +325,9 @@ impl Core<'_> {
             Offer::Same | Offer::Later => {
                 let own = own_line.ok_or_else(|| Failure::new(Status::Internal, SECTION_UPDATE, here!()))?;
                 let certificate = self.next_certificate_length;
+                // A bootstrapped device takes the group state it was shown as its first one if that names it: it
+                // becomes a group member (C.3, bootstrapped device).
+                let names_only = offer == Offer::Same && !self.is_bootstrapped();
                 self.write_offered_lines(&own.line, Some(&own.name), &content.host_line, state_length)
                     .map_err(|rule| discard(rule, SECTION_STORE, here!()))?;
                 let pending = self
@@ -333,7 +336,7 @@ impl Core<'_> {
                     .ok_or_else(|| Failure::new(Status::Internal, SECTION_UPDATE, here!()))?;
                 pending.certificate = certificate;
                 pending.from = device;
-                pending.names_only = offer == Offer::Same;
+                pending.names_only = names_only;
                 self.step(SECTION_UPDATE, here!());
                 Ok(())
             }

@@ -598,8 +598,9 @@ class Device:
 
     def bring_forward(self, pipe: Pipe, epoch: int, line_state: StateOrder | None) -> None:
         """As the host that has issued its certificate: brings a group member that announces itself
-        with its line in an earlier group state, or without a line in an earlier epoch, to the latest
-        one with a HostLine, once for each of its sessions, before it answers. When the member then
+        with its line in an earlier group state, or without a line, to the latest one with a HostLine,
+        once for each of its sessions, before it answers. A new device that this host bootstrapped gets
+        its first group state in an update packet instead (Section 9.9). When the member then
         announces the same session with its line in the latest group state, sends it the same addressed
         announcement again: it may have discarded the first one, not knowing yet that this device is
         the host."""
@@ -612,7 +613,10 @@ class Device:
             or self.keeps_from(peer.device)
         ):
             return
-        behind = epoch < self.epoch if line_state is None else line_state < held
+        if line_state is not None:
+            behind = line_state < held
+        else:
+            behind = epoch < self.epoch or not (peer.device in self.new_devices or self.is_held_host(peer.device))
         if not behind:
             peer.host_line_owed_from = None
         if behind and not peer.host_line_sent:

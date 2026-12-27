@@ -1349,6 +1349,29 @@ class NewGroupStateTest(unittest.TestCase):
         self.assertEqual(len(group.messages(mark, host, member, "HostLine")), 1)
         self.check_member_of(member, host)
 
+    def test_a_named_device_without_a_line_is_shown_the_host(self) -> None:
+        """A device that the host bootstrapped announces itself without a line. The host sends it no
+        HostLine while no group state names it; once one does whose update packet was lost, the
+        HostLine brings it (Sections 7.4 and 9.9)."""
+        group = JoinedGroup((FIRST_NAME,))
+        host, new = group.host, Device(STATE_SUITE, SECOND_NAME, SECOND_NAME)
+        group.devices.append(new)
+        group.network.devices[new.name] = new
+        new.bind_group(group.owner.group)
+        new.accept_code(host.issue_code(), new.name)
+        group.network.run()
+        for is_named in (False, True):
+            if is_named:
+                group.network.gone.add(new.name)
+                group.next_state()
+                group.network.gone.remove(new.name)
+            mark = group.marked()
+            new.start_session()
+            group.network.run()
+            self.assertEqual(len(group.messages(mark, host, new, "HostLine")), int(is_named))
+            self.assertEqual(new.own_line is not None, is_named)
+        self.check_member_of(new, host)
+
     def test_a_host_line_waits_for_a_group_state_the_member_can_check(self) -> None:
         """The host holds a group state of the epoch before that of the member's announcement: it owes the
         HostLine until the group owner gives it one of that epoch (Section 7.4)."""

@@ -2922,9 +2922,14 @@ epoch of the oldest update it holds in nonvolatile memory; as long as the device
 epoch only rises, and an update once dropped is not taken back, while a device that becomes the host
 again with a group copy begins from the oldest update of that copy; in suite 0x0002 an update is 16
 397 bytes, so 255 updates are 4 181 235 bytes. A group copy leads from its group state through the owner key
-updates made after it (Section 11.5), so the host makes no more of them after the group state it
-holds in full than it keeps, and always the first one: it refuses a further one until the group
-owner approves a group state of the epoch reached. A group member whose epoch is older than the oldest
+updates made after it (Section 11.5), and a device that takes it makes one more before it is the
+host (Section 11.6). The host therefore makes one fewer of them after the group state it holds in
+full than it keeps, and a device that took a group copy makes its one update unless that is more
+than it keeps: each refuses a further one until the group owner approves a group state of the
+epoch reached, and a device that can be the host keeps at least two. If a device that became the
+host this way is lost after its update and before that approval, its copy holds as many updates
+after its group state as such a device keeps; a device takes that copy, and only one that keeps
+more makes the update on it. A group member whose epoch is older than the oldest
 update the host holds cannot be brought to the current epoch by the host: the host answers it with
 an update unavailable packet (Section 9.8), the member reports this to the application and waits for
 the missing updates, which anyone who holds them may deliver, and without them it returns to the

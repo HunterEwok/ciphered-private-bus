@@ -74,6 +74,7 @@ LARGEST_TREE_TRIED = 11
 # Changes every bit of the first byte of a key reference: a key the group does not hold.
 FIRST_BYTE_FLIP = 0xFF
 CIPHER_SUITE_LENGTH = 2
+CODE_SECRET_LENGTH = 32
 # The cipher suite whose groups go through the steps between group states, and the names of its members.
 STATE_SUITE = 0x0001
 FIRST_NAME = b"first"
@@ -469,6 +470,26 @@ class GroupLifeTest(unittest.TestCase):
         answers = [json.loads(line) for line in sink.getvalue().splitlines()]
         self.assertEqual([answer["ok"] for answer in answers], [True, True, False])
         self.assertEqual(answers[1]["result"]["boot_count"], 0)
+
+    def test_the_server_names_the_check_a_message_fails_in_the_reading(self) -> None:
+        reader = Device(STATE_SUITE, b"reader", b"reader")
+        server = Server()
+        server.devices = {"reader": reader}
+
+        def check(message: bytes) -> str | None:
+            request = {"command": "reading_check", "device": "reader", "bytes": message.hex()}
+            return server.answer(request)["result"]["check"]
+
+        fields = {"code_secret": bytes(CODE_SECRET_LENGTH), "new_device": reader.reference}
+        code = reader.wire.write("BootstrappingCodeFromDevice", fields)
+        body = code[HEADER_LENGTH:] + b"\x00"
+        with_a_tail = code[:HEADER_PREFIX_LENGTH] + len(body).to_bytes(LENGTH_FIELD_WIDTH, BYTE_ORDER) + body
+        of_a_later_minor = with_a_tail[:1] + bytes([LATER_MINOR]) + with_a_tail[KIND_OFFSET:]
+        self.assertIsNone(check(code))
+        self.assertIsNone(check(of_a_later_minor))
+        self.assertEqual(check(with_a_tail), rules.CHECK_MALFORMED)
+        self.assertEqual(check(code + b"\x00"), rules.CHECK_LENGTH)
+        self.assertEqual(check(bytes([FIRST_BYTE_FLIP]) + code[1:]), rules.CHECK_MAJOR_VERSION)
 
 
 class OwnerKeyMessagesTest(unittest.TestCase):

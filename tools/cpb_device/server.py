@@ -18,6 +18,8 @@ import sys
 from collections.abc import Callable
 from typing import Any, TextIO
 
+from cpb_format.errors import FormatError
+
 from cpb_device import group_copy, invalid
 from cpb_device.device import PAIR, Device, HostState, merge
 from cpb_device.owner import NAMED_KEY, Owner
@@ -200,6 +202,7 @@ class Server:
             "rejected_session_key": self.rejected_session_key,
             "rejected_encapsulation": self.rejected_encapsulation,
             "read": lambda device, request: self.read(device, raw(request, "bytes")),
+            "reading_check": lambda device, request: {"check": self.reading_check(device, raw(request, "bytes"))},
             "take_from_owner": lambda device, request: device.take_from_owner(
                 [bytes.fromhex(message) for message in request["messages"]]
             ),
@@ -424,6 +427,16 @@ class Server:
     def resign(device: Device, request: dict[str, Any]) -> dict[str, Any]:
         """The message `bytes` with `changes` laid over it, signed again with the device key over the
         SignatureContent of `group` (Section 3.4): a message whose fields differ from what was sent
+    @staticmethod
+    def reading_check(device: Device, data: bytes) -> str | None:
+        """The check a message fails as the second reader of the format reads it, whatever the state of its
+        receiver (Section 3.5); None for one that reads without an error."""
+        try:
+            device.wire.read_any(data)
+        except FormatError as error:
+            return error.check
+        return None
+
         and whose signature verifies."""
         type_name, value = device.wire.read_any(raw(request, "bytes"))
         changed = merge(value, from_changes(request.get("changes", {})))

@@ -69,6 +69,13 @@ const FOR_A_NEW_DEVICE: [cpb_message_kind; 3] = [
     cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
     cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION,
 ];
+/// The bootstrapping codes: a person or the application carries them, and the device takes one from the
+/// application alone (format 8.1).
+const BOOTSTRAPPING_CODES: [cpb_message_kind; 3] = [
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAPPING_CODE,
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAPPING_CODE_NAMED_DEVICE,
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAPPING_CODE_FROM_DEVICE,
+];
 
 /// The message kinds whose every byte a signature or an authentication tag covers.
 const WHOLLY_AUTHENTICATED: [cpb_message_kind; 14] = [
@@ -540,11 +547,12 @@ fn asks_the_host_for_a_later_state(answer: &Transmit, given: &Given<'_>) -> bool
     to_the_host && names_a_later_state && given.checks.iter().any(|check| of_another_state.contains(check))
 }
 
-/// Whether the text has a check for the log to name when a device in `state` discards `bytes`. The checks
-/// of its header hold in every state (format 3.5). After them a device without a group, a bootstrapped
-/// device or one that is not bootstrapping may discard a message for its state alone, since it is not one
-/// to take its kind (format C.3), and A.5 of api.md has no name for that: the log may give
-/// `CPB_CHECK_NONE`.
+/// Whether the text has a check for the log to name when a device in `state` discards `bytes`, a message that
+/// reads without an error: one that breaks a rule of the reading names that rule in every state (format 3.5),
+/// and of those rules this function sees only the ones of the header. A message a device discards only because
+/// its state does not take it (format C.3), such as one for the host at a group member or a bootstrapping code
+/// from the network, has no name in A.5 of api.md: the log may give `CPB_CHECK_NONE`. A stopped device has a
+/// name for all of them, `CPB_CHECK_STOPPED`.
 #[must_use]
 pub fn owes_a_check(bytes: &[u8], state: DeviceState) -> bool {
     if header_fault(bytes).is_some() {
@@ -553,17 +561,21 @@ pub fn owes_a_check(bytes: &[u8], state: DeviceState) -> bool {
     let Some(kind) = message_kind(bytes) else {
         return true;
     };
-    match state {
+    let is_taken_from_the_network = !NEVER_ON_THE_NETWORK.contains(&kind) && !BOOTSTRAPPING_CODES.contains(&kind);
+    let is_taken_by_the_state = match state {
+        DeviceState::Stopped => return true,
         DeviceState::NewDevice | DeviceState::HostWithoutGroupState => false,
-        DeviceState::Stopped | DeviceState::HostAfterClosure => true,
         DeviceState::Bootstrapped => {
             !(FOR_A_GROUP_MEMBER.contains(&kind) || FOR_THE_HOST.contains(&kind) || FOR_A_NEW_DEVICE.contains(&kind))
         }
         DeviceState::MemberWithoutCertificate | DeviceState::Member => {
             !(FOR_THE_HOST.contains(&kind) || FOR_A_NEW_DEVICE.contains(&kind))
         }
-        DeviceState::HostWithoutCertificate | DeviceState::Host => !FOR_A_NEW_DEVICE.contains(&kind),
-    }
+        DeviceState::HostWithoutCertificate | DeviceState::Host | DeviceState::HostAfterClosure => {
+            !FOR_A_NEW_DEVICE.contains(&kind)
+        }
+    };
+    is_taken_from_the_network && is_taken_by_the_state
 }
 
 /// Whether the log records of a discard name the check that failed (api.md 4.1, 9.2).
@@ -1101,6 +1113,14 @@ mod tests {
         let for_the_host = message(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE, &[]);
         assert!(!owes_a_check(&for_the_host, DeviceState::Member));
         assert!(owes_a_check(&for_the_host, DeviceState::Host));
+        for never_from_the_network in
+            [cpb_message_kind::CPB_MESSAGE_BOOTSTRAPPING_CODE_FROM_DEVICE, cpb_message_kind::CPB_MESSAGE_GROUP_COPY]
+        {
+            let message = message(never_from_the_network, &[]);
+            for state in DeviceState::ALL {
+                assert_eq!(owes_a_check(&message, state), state == DeviceState::Stopped);
+            }
+        }
     }
 
     #[test]

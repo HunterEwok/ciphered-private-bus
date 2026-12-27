@@ -133,6 +133,46 @@ impl Captured {
         let mut child = Command::new(&python)
             .arg(SCRIPT)
             .stdin(Stdio::piped())
+/// The second reader of the format (`tools/cpb_format`) in every cipher suite a test asks for, beside the worlds
+/// of the test.
+#[derive(Debug)]
+pub struct FormatReaders {
+    world: World,
+    captured: Captured,
+    of_suites: Vec<(cpb_cipher_suite, CapturedDevice)>,
+}
+
+impl FormatReaders {
+    /// Starts the readers.
+    ///
+    /// # Errors
+    ///
+    /// The process cannot be started.
+    pub fn start(seed: u64) -> Result<Self, Failure> {
+        let mut world = World::new(seed);
+        let captured = Captured::attach(&mut world)?;
+        Ok(Self { world, captured, of_suites: Vec::new() })
+    }
+
+    /// As `Captured::reading_check`, for a receiver of `suite`.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn reading_check(&mut self, suite: cpb_cipher_suite, bytes: &[u8]) -> Result<Option<String>, Failure> {
+        let known = self.of_suites.iter().find(|(of, _)| *of == suite).map(|(_, reader)| reader.clone());
+        let reader = if let Some(reader) = known {
+            reader
+        } else {
+            let name = format!("reader of suite {:#06x}", suite.0);
+            let reader = self.captured.add_detached(&mut self.world, &name, suite)?;
+            self.of_suites.push((suite, reader.clone()));
+            reader
+        };
+        self.captured.reading_check(&mut self.world, &reader, bytes)
+    }
+}
+
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -269,6 +309,22 @@ impl Captured {
         let fields = [("bytes", json::hex(copy)), ("recovery_key", json::hex(recovery_key))];
         let result = self.command(world, reader, "group_copy_check", fields)?;
         Ok(CheckedCopy {
+    /// The check of api.md A.5 that a message fails as the second reader of the format reads it, whatever the
+    /// state of its receiver (format 3.5); none for one that reads without an error.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn reading_check(
+        &self,
+        world: &mut World,
+        reader: &CapturedDevice,
+        bytes: &[u8],
+    ) -> Result<Option<String>, Failure> {
+        let result = self.command(world, reader, "reading_check", [("bytes", json::hex(bytes))])?;
+        Ok(result.get("check").and_then(Value::as_text).map(str::to_owned))
+    }
+
             failed: result.get("failed").and_then(Value::as_text).map(str::to_owned),
             lines: result.get("lines").and_then(Value::as_number),
             holds_a_later_tail: result.get("holds_a_later_tail") == Some(&Value::Bool(true)),

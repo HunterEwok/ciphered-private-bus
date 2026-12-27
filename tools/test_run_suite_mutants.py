@@ -235,7 +235,13 @@ class RunTest(unittest.TestCase):
         self.trials.add(mutant("earlier"), CAUGHT, "slow", SUITE)
         tests = [self.shell_test(name, "exit 0", seconds) for name, seconds in (("slow", 9), ("long", 3), ("quick", 1))]
         run = Run(self.trials, tests, SUITE, [])
-        self.assertEqual([test.name for test in run.ordered(mutant())], ["slow", "quick", "long"])
+        self.assertEqual([test.name for test in run.ordered(mutant(), jobs=1)], ["slow", "quick", "long"])
+
+    def test_a_long_test_starts_before_it_would_run_alone(self) -> None:
+        tests = [self.shell_test(f"takes-{seconds}", "exit 0", seconds) for seconds in (1, 2, 3, 4, 10)]
+        run = Run(self.trials, tests, SUITE, [])
+        self.assertEqual([test.seconds for test in run.ordered(mutant(), jobs=1)], [1, 2, 3, 4, 10])
+        self.assertEqual([test.seconds for test in run.ordered(mutant(), jobs=2)], [10, 1, 2, 4, 3])
 
     def test_a_mutant_that_no_test_reaches_is_not_tried(self) -> None:
         run = Run(self.trials, [], SUITE, [mutant("dead"), mutant("alive", first=4, last=4)])
@@ -301,7 +307,18 @@ class RunTest(unittest.TestCase):
         again = KnownTimes(path, SUITE)
         again.add("another", 2)
         self.assertEqual(KnownTimes(path, SUITE).seconds, {"a test": 1, "another": 2})
-        self.assertEqual(KnownTimes(path, OTHER_SUITE).seconds, {})
+        other = KnownTimes(path, OTHER_SUITE)
+        self.assertEqual((other.seconds, other.earlier), ({}, {"a test": 1, "another": 2}))
+
+    def test_a_first_pass_starts_with_the_tests_once_long(self) -> None:
+        runs = self.folder / "runs"
+        tests = [self.shell_test(name, f"echo {name} >> {runs}") for name in ("quick", "long", "new")]
+        earlier = KnownTimes(self.folder / "times.jsonl", OTHER_SUITE)
+        for test, seconds in zip(tests, (1, 100), strict=False):
+            earlier.add(test.key, seconds)
+        with mock.patch(f"{__name__}.JOBS", 1):
+            self.first_pass(*tests)
+        self.assertEqual(runs.read_text().split(), ["new", "long", "quick"])
 
 
 if __name__ == "__main__":

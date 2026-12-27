@@ -19,7 +19,6 @@ use cpb_conformance::captured::{
     owner_held_group_with_a_member, supported_suites,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
-use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     admit_held_devices, begin_member_sessions, epochs_changed_to, event_kinds, new_device, reported, settle_network,
     state_of, step, step_ok,
@@ -388,8 +387,8 @@ impl Hosts {
 }
 
 /// A new device does not begin with a bootstrapping code whose Group names its confirming key as its recovery key:
-/// `cpb_core_start_bootstrapping` refuses it, the log names `CPB_CHECK_RECOVERY_KEY`, and the device sends and changes
-/// nothing. With the code of a right Group it is then bootstrapped.
+/// `cpb_core_start_bootstrapping` returns `CPB_STATUS_INVALID_ARGUMENT`, the log names `CPB_CHECK_RECOVERY_KEY`,
+/// and the device sends and changes nothing. With the code of a right Group it is then bootstrapped.
 ///
 /// Requirement: F-047
 #[test]
@@ -412,14 +411,12 @@ fn a_new_device_refuses_the_code_of_a_group_that_reuses_its_key() -> Result<(), 
             && hosts.world.sent_since(participant, mark).is_empty()
             && hosts.world.events_since(participant, mark).is_empty();
         let checks: Vec<cpb_check> = hosts.world.logs_since(participant, mark).iter().map(|log| log.check).collect();
-        // A code is a message (format 8.1), so a refusal can say CPB_STATUS_DISCARDED.
-        let refused = Refusal::AnyRefusal.admits(call.status) || call.status == cpb_status::CPB_STATUS_DISCARDED;
         let expected = "cpb_core_start_bootstrapping refuses a bootstrapping code whose Group names its confirming key \
-                        as its recovery key: a status other than CPB_STATUS_OK, the log names CPB_CHECK_RECOVERY_KEY, \
+                        as its recovery key: CPB_STATUS_INVALID_ARGUMENT, the log names CPB_CHECK_RECOVERY_KEY, \
                         nothing sent, stored or reported";
         let observed = format!("{suite:?}: {:?}, checks {checks:?}, nothing changed or sent {quiet}", call.status);
-        let held = refused && quiet && checks.contains(&RECOVERY_KEY);
-        let claim = required(TEST, &["F-047"], "format 6.5, 8.1; api.md 7.2, A.5", expected);
+        let held = call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT && quiet && checks.contains(&RECOVERY_KEY);
+        let claim = required(TEST, &["F-047"], "format 6.5; api.md A.1, 7.2, A.5", expected);
         if record(&hosts.world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }

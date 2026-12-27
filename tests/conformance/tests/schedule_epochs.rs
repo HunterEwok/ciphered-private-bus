@@ -438,7 +438,7 @@ fn accepted_once_then_ready(world: &World, participant: Participant, mark: usize
 }
 
 /// A host that keeps one owner key update; a group member is cut off while the group owner updates the
-/// owner key twice and closes the group. The host takes the group closure and goes on, restarts, and
+/// owner key twice, with a group state between, and closes the group. The host takes the group closure and goes on, restarts, and
 /// answers the member's session in the old epoch with an update unavailable packet; the member takes it
 /// from its host, reports it and waits in its epoch (run
 /// `host_after_group_closure_answers_a_member_that_fell_behind`).
@@ -458,9 +458,10 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
     let participant = Participant::Device(device);
     let host = group.host.device;
     world.isolated.push(participant);
-    for _ in 0..TWO_UPDATES {
-        update_owner_key(&mut world, TEST, &group)?;
-    }
+    // The host makes no second update before the group owner has approved a group state of the epoch reached.
+    update_owner_key(&mut world, TEST, &group)?;
+    next_group_state(&mut world, TEST, &group)?;
+    update_owner_key(&mut world, TEST, &group)?;
     let mark = world.mark();
     close_group(&mut world, TEST, &group)?;
     let closed = state_of(&mut world, host)?;

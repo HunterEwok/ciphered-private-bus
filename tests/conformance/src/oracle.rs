@@ -18,14 +18,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::owner::GroupStateOrder;
-use cpb_simulator::world::{Happening, Observer};
+use cpb_simulator::world::{Ending, Happening, Observer};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
     cpb_transfer_direction,
 };
 
+use crate::at_rest::end_at_rest;
+use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
+use crate::owed::{Finding, Owed, PeerShown, Shown};
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
@@ -191,7 +194,7 @@ struct Broken {
 }
 
 /// The oracle of one test.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Oracle {
     test: String,
     position: usize,
@@ -205,6 +208,11 @@ pub struct Oracle {
     sealed: BTreeMap<Vec<u8>, u64>,
     /// The session public key an honest device announced under each boot count, by its key reference.
     announced: BTreeMap<(Vec<u8>, u32), Vec<u8>>,
+    /// The packets that devices have to take.
+    owed: Owed,
+    /// What devices do with a packet they took before, with the certificate of a device that is not their host
+    /// and with an announcement of a copy of themselves.
+    deliveries: Deliveries,
 }
 
 impl Oracle {
@@ -219,7 +227,22 @@ impl Oracle {
             captured_keys: BTreeSet::new(),
             sealed: BTreeMap::new(),
             announced: BTreeMap::new(),
+            owed: Owed::default(),
+            deliveries: Deliveries::default(),
         }
+    }
+
+    /// The result of a message that a device dealt with otherwise than the text says.
+    fn dealt_otherwise(&self, world: &World, finding: &Finding) -> Result<(), String> {
+        let claim = Claim {
+            test: &self.test,
+            requirements: &[],
+            section: finding.section,
+            expected: finding.expected,
+            strength: Strength::Required,
+        };
+        record(world, claim, &finding.observed, false).map_err(|failure| failure.0)?;
+        Err(format!("{}: {}, {}: {}", self.test, finding.section, finding.expected, finding.observed))
     }
 
     fn view(&mut self, device: usize) -> &mut View {
@@ -509,6 +532,7 @@ impl Oracle {
     /// (api.md 5.3), and is returned as the error of the step.
     fn snapshots(&mut self, world: &mut World) -> Result<Vec<Broken>, String> {
         let mut broken = Vec::new();
+        self.owed.begin_snapshots();
         for device in 0..world.devices.len() {
             let Some(holder) = world.devices.get_mut(device) else {
                 continue;
@@ -530,12 +554,24 @@ impl Oracle {
             if self.shows_nothing_yet(device, state.role, kept) {
                 continue;
             }
+            let mut shown = shown_state(&state);
+            shown.is_held_up = state.suspended
+                || !holder.store.pending().is_empty()
+                || holder.layer.is_some()
+                || holder.leaves_events
+                || world.unpolled.contains(&Participant::Device(device));
+            shown.places = usize::try_from(holder.config.limits.max_open_transfers).unwrap_or(0);
+            shown.window = u64::from(holder.config.limits.receive_window);
+            shown.deadline = world.deadlines.get(device).copied().flatten();
             let mut host = None;
             let mut shown_uncopied = Vec::new();
             let mut shown_copied = Vec::new();
             let mut shown_sessions = Vec::new();
             for position in 0..state.peer_count {
                 if let Ok((call, peer)) = holder.peer(position) {
+                    if call.is_ok() {
+                        shown.peers.insert(reference(&peer.device), shown_peer(&peer));
+                    }
                     if call.is_ok() && peer.is_host {
                         host = Some(reference(&peer.device));
                     }
@@ -547,6 +583,9 @@ impl Oracle {
                         shown_copied.push(SessionFields::of(&peer));
                     }
                 }
+            }
+            if [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST].contains(&state.role) {
+                self.owed.shows(device, shown);
             }
             let view = self.view(device);
             view.snapshot_given = true;
@@ -577,6 +616,27 @@ impl Oracle {
             }
         }
         Ok(broken)
+    }
+}
+
+/// What `Owed` reads of the state of a device.
+fn shown_state(state: &cpb_core_state) -> Shown {
+    Shown {
+        reference: reference(&state.device),
+        boot_count: state.boot_count,
+        is_host: state.role == cpb_role::CPB_ROLE_HOST,
+        group_state: (state.epoch, state.group_state_number),
+        is_ready: state.ready,
+        ..Shown::default()
+    }
+}
+
+/// What `Owed` reads of another device in the state of a device.
+fn shown_peer(peer: &cpb_peer_state) -> PeerShown {
+    PeerShown {
+        boot_count: peer.boot_count,
+        is_host: peer.is_host,
+        is_held_back: peer.suspended || peer.key_revoked || peer.key_copied,
     }
 }
 
@@ -1059,13 +1119,33 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
 }
 
 impl Observer for Oracle {
+    fn packets_owed(&self) -> usize {
+        self.owed.count()
+    }
+
+    fn packets_not_owed(&self) -> BTreeMap<&'static str, usize> {
+        self.owed.not_owed().clone()
+    }
+
+    fn again(&self) -> Option<Box<dyn Observer>> {
+        Some(Box::new(self.clone()))
+    }
+
     fn after_step(&mut self, world: &mut World) -> Result<(), String> {
+        let position = self.position;
         // What happened comes first: a wipe ends the snapshots of a device, restored records make it
         // a captured one, and the state it shows is the one its last events led to.
         let mut broken = self.read_history(world);
         broken.extend(self.snapshots(world)?);
+        let entries = world.history.get(position..).unwrap_or_default();
+        let honest: BTreeSet<usize> = (0..world.devices.len()).filter(|device| self.honest(*device)).collect();
+        let is_honest = |device: usize| honest.contains(&device);
+        let not_taken = self.owed.after_step(world, entries, is_honest);
+        // A device whose key an adversary holds too still runs a core of its own, unless its records were replaced.
+        let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
+        let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
         let Some(first) = broken.into_iter().next() else {
-            return Ok(());
+            return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };
         let section = format!("models/bus/bus.pyv, safety [{}]", first.property);
         let claim = Claim {
@@ -1077,6 +1157,11 @@ impl Observer for Oracle {
         };
         record(world, claim, &first.observed, false).map_err(|failure| failure.0)?;
         Err(format!("{}: the property {} of the bus does not hold: {}", self.test, first.property, first.observed))
+    }
+
+    fn ending(&self) -> Option<Ending> {
+        let test = self.test.clone();
+        Some(Box::new(move |world| end_at_rest(world, &test).map_err(|failure| failure.0)))
     }
 }
 

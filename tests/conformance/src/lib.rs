@@ -21,20 +21,28 @@
 
 pub mod account;
 pub mod announcements;
+pub mod at_rest;
 pub mod captured;
 pub mod catalog;
 pub mod core_commands;
+pub mod course;
+pub mod deliveries;
+pub mod found;
+pub mod full_load;
 pub mod fuzz;
 pub mod group;
 pub mod json;
 pub mod judge;
+pub mod lives;
 pub mod manage;
 pub mod observe;
 pub mod open_codes;
 pub mod oracle;
+pub mod owed;
 pub mod repeats;
 pub mod runs;
 pub mod schedules;
+pub mod scripts;
 pub mod short_codes;
 pub mod states;
 pub mod vectors;
@@ -192,6 +200,9 @@ pub fn record(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Re
         outcome,
     };
     result.log().map_err(|error| Failure(format!("cannot write the result line: {error}")))?;
+    if outcome == Outcome::Failed {
+        world.note_a_failure();
+    }
     Ok(outcome)
 }
 

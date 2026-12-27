@@ -5,7 +5,8 @@
 //! (api.md 11.3). A test drives it step by step or lets it run; every input and output goes into
 //! the history, from which a failed run is told and repeated.
 
-use std::collections::BTreeSet;
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
@@ -197,6 +198,138 @@ impl Default for StorePolicy {
     }
 }
 
+/// What goes wrong with one store request, a write or a deletion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StoreFault {
+    /// It fails and is confirmed with `CPB_STATUS_STORAGE_FAILED`.
+    Fails,
+    /// The power of the device fails before it is carried out; the device starts again from its records.
+    PowerLostBefore,
+    /// The power of the device fails once it is carried out and before the core learns of it; the device starts
+    /// again from its records.
+    PowerLostAfter,
+    /// The power of the device fails once every other request that waits with it is carried out, and it is not:
+    /// the application may take them in any order. The device starts again from its records.
+    PowerLostBeforeItAlone,
+    /// It fails, and the power of the device fails once that many of the requests it makes after it are carried
+    /// out and confirmed, or once it makes none; the device starts again from its records.
+    FailsAndPowerIsLost {
+        /// How many requests it still makes.
+        after: u64,
+    },
+    /// The power of the device fails once some of the requests that wait with it, and it if that is one of them,
+    /// are carried out: the application may take them in any order. The device starts again from its records.
+    PowerLostWith {
+        /// A bit for each request that is carried out: the lowest for this one, the next for the one after it.
+        carried_out: u8,
+    },
+}
+
+/// One word, by which `StoreFault::named` finds it.
+impl std::fmt::Display for StoreFault {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FailsAndPowerIsLost { after: u64::MAX } => formatter.write_str("FailsAndPowerIsLostAtRest"),
+            Self::FailsAndPowerIsLost { after } => write!(formatter, "FailsAndPowerIsLostAfter{after}"),
+            Self::PowerLostWith { carried_out } => write!(formatter, "PowerLostWith{carried_out:#b}"),
+            Self::Fails | Self::PowerLostBefore | Self::PowerLostAfter | Self::PowerLostBeforeItAlone => {
+                write!(formatter, "{self:?}")
+            }
+        }
+    }
+}
+
+impl StoreFault {
+    /// The way of the name that `Display` gives it, if one of those at a store request has it.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        let with_others = (0..=u8::MAX).map(|carried_out| Self::PowerLostWith { carried_out });
+        Self::EACH_REQUEST.into_iter().chain(with_others).find(|fault| fault.to_string() == name)
+    }
+
+    /// The ways in which any one store request goes wrong. After one that failed the device goes on with those it
+    /// does not need it for, so that its power may fail when some of them are done; it asks for none before
+    /// `u64::MAX` of them.
+    pub const EACH_REQUEST: [Self; 6] = [
+        Self::Fails,
+        Self::PowerLostBefore,
+        Self::PowerLostAfter,
+        Self::PowerLostBeforeItAlone,
+        Self::FailsAndPowerIsLost { after: 1 },
+        Self::FailsAndPowerIsLost { after: u64::MAX },
+    ];
+
+    /// Those, and the ones in which one of the next three requests alone is carried out.
+    pub const WAYS: [Self; 9] = [
+        Self::Fails,
+        Self::PowerLostBefore,
+        Self::PowerLostAfter,
+        Self::PowerLostBeforeItAlone,
+        Self::FailsAndPowerIsLost { after: 1 },
+        Self::FailsAndPowerIsLost { after: u64::MAX },
+        Self::PowerLostWith { carried_out: 0b10 },
+        Self::PowerLostWith { carried_out: 0b100 },
+        Self::PowerLostWith { carried_out: 0b1000 },
+    ];
+
+    /// The faults at the first of `waiting` requests asked for at once that, with `EACH_REQUEST` at each of
+    /// them, leave every choice among them carried out: those leave the first few, and all but one.
+    #[must_use]
+    pub fn choices_among(waiting: usize) -> Vec<Self> {
+        let waiting = u32::try_from(waiting).unwrap_or(u32::MAX).min(u8::BITS);
+        let is_left_out = |carried_out: u8| {
+            let are_the_first = carried_out.trailing_ones() == carried_out.count_ones();
+            are_the_first || carried_out.count_ones().saturating_add(1) == waiting
+        };
+        (0..=u8::MAX)
+            .take_while(|carried_out| u8::BITS.saturating_sub(carried_out.leading_zeros()) <= waiting)
+            .filter(|carried_out| !is_left_out(*carried_out))
+            .map(|carried_out| Self::PowerLostWith { carried_out })
+            .collect()
+    }
+
+    /// What the power leaves of a request that waits when it fails, of the one the fault meets and of the one
+    /// `after` places after it; none if the power does not fail at the request.
+    fn left_by_the_power(self, after: u32) -> Option<AfterPowerLoss> {
+        let is_carried_out = match self {
+            Self::PowerLostBefore => false,
+            Self::PowerLostAfter => after == 0,
+            Self::PowerLostBeforeItAlone => after != 0,
+            Self::PowerLostWith { carried_out } => carried_out.checked_shr(after).unwrap_or(0) & 1 == 1,
+            Self::Fails | Self::FailsAndPowerIsLost { .. } => return None,
+        };
+        Some(if is_carried_out { AfterPowerLoss::New } else { AfterPowerLoss::Old })
+    }
+}
+
+/// The power of a device fails after more of its requests, because one failed before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PowerCutDue {
+    device: usize,
+    after: u64,
+}
+
+/// A fault of one store request of a run, and what it met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlannedFault {
+    /// The number of the request among all that the devices of the run make and the application answers, from 0
+    /// where the count was last set (`World::stores_answered`).
+    pub request: u64,
+    /// What goes wrong with it.
+    pub fault: StoreFault,
+}
+
+/// A store request that a planned fault met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetFault {
+    /// The device that made it.
+    pub device: usize,
+    /// The record it names.
+    pub name: RecordName,
+    /// Whether it is a deletion.
+    pub is_deletion: bool,
+}
+
 /// What the network does to the messages a run delivers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Faults {
@@ -282,13 +415,56 @@ pub enum RecordOrder {
 /// A check run after every step of a run, with the world as it is then: what a test holds to of
 /// the whole run, beside what it checks itself.
 pub trait Observer: std::fmt::Debug {
+    /// How many packets it held a device to take so far: a run that gave none that a device has to take shows
+    /// nothing about that.
+    fn packets_owed(&self) -> usize {
+        0
+    }
+
+    /// How many of the other packets given to a device each condition kept from being owed, by a name of it.
+    fn packets_not_owed(&self) -> BTreeMap<&'static str, usize> {
+        BTreeMap::new()
+    }
+
+    /// An observer that goes on from here in another run (`World::begun_again`); none if it cannot.
+    fn again(&self) -> Option<Box<dyn Observer>> {
+        None
+    }
+
     /// Looks at the world after a step; an error ends the run.
     ///
     /// # Errors
     ///
     /// What the observer holds to does not hold.
     fn after_step(&mut self, world: &mut World) -> Result<(), String>;
+
+    /// What a run that ended well is still put to when its world is dropped, if anything; an error fails the
+    /// test (`World`, `Drop`).
+    fn ending(&self) -> Option<Ending> {
+        None
+    }
 }
+
+/// The last checks of a run, with its observer in place.
+pub type Ending = Box<dyn FnOnce(&mut World) -> Result<(), String>>;
+
+/// A setup packet or a data packet of a transfer that a device sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransferPacket {
+    /// The position of the sender.
+    pub sender: usize,
+    /// The key reference of the receiver.
+    pub receiver: Vec<u8>,
+    /// The number of the transfer.
+    pub transfer_number: u32,
+    /// The number of the data packet, or `SETUP_PACKET_NUMBER`.
+    pub packet_number: u32,
+    /// Whether it carries the end-of-transfer flag.
+    pub is_last: bool,
+}
+
+/// The number of the setup packet of a transfer (format 9.5).
+pub const SETUP_PACKET_NUMBER: u32 = 0;
 
 /// The simulation.
 #[derive(Debug)]
@@ -313,6 +489,8 @@ pub struct World {
     /// The kinds of record whose deletions fail, each with its device: the record stays, and the deletion is
     /// confirmed with `CPB_STATUS_STORAGE_FAILED`.
     pub kept_at_deletion: Vec<(usize, cpb_record_kind)>,
+    /// The kinds of records of which each write of a device fails.
+    pub fails_at_write: Vec<(usize, cpb_record_kind)>,
     /// How many deletions have failed because of `kept_at_deletion`.
     pub kept_deletions: usize,
     /// How many store requests failed since the device that asked was last quiet.
@@ -333,6 +511,10 @@ pub struct World {
     /// Every message put in flight, in order, as the attacker who owns the network saw it, to
     /// repeat it later or deliver it elsewhere.
     pub seen: Vec<Envelope>,
+    /// The packets that `open_transfer` and `send_data` put in flight, by the number of the message.
+    pub transfer_packets: BTreeMap<u64, TransferPacket>,
+    /// The messages, by number, that someone was given with other bytes than those put in flight.
+    pub changed: BTreeSet<u64>,
     /// Participants the network does not reach: a message for them is not delivered to them,
     /// though the attacker may still give it to them with `deliver_to` or `inject`.
     pub isolated: Vec<Participant>,
@@ -345,9 +527,33 @@ pub struct World {
     /// Participants whose outputs the application does not poll until the test lets it: their
     /// queues fill (api.md 6.1). `settle` leaves them as they are.
     pub unpolled: Vec<Participant>,
+    /// How many messages `inject_quietly` gave, none of which the history shows.
+    pub quiet_deliveries: u64,
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
+    /// What the network does with the messages in `step`, if a test gives it choices of their own: `random` then
+    /// has no part in it.
+    pub network_random: Option<Random>,
+    /// The one store request that is to go wrong, until it is made.
+    pub planned_fault: Option<PlannedFault>,
+    /// The request that the last planned fault met.
+    pub met_fault: Option<MetFault>,
+    /// What a planned fault still brings.
+    power_cut_due: Option<PowerCutDue>,
+    /// How many store requests the application answered; a test may set it back to 0.
+    pub stores_answered: u64,
+    /// How often a planned fault took the power of a device: what its core asked for before is gone.
+    power_cuts: u64,
+    /// The devices that lost a write or a deletion since they started.
+    failed_since_a_start: BTreeSet<usize>,
+    /// The number of the first of the store requests that a device made at once, as `stores_answered` counts, and
+    /// how many they were; a test may empty it.
+    pub asked_at_once: Vec<(u64, usize)>,
+    /// Whether a check of the run failed (`note_a_failure`).
+    has_failed: Cell<bool>,
+    /// Whether the run was put to the ending of its observer.
+    has_ended: bool,
     /// The random values of owner keys and of their confirmations. They have a generator of their own, so
     /// that the group owner takes nothing for them from the choices a seed gives a run.
     owner_key_random: Random,
@@ -357,6 +563,19 @@ pub struct World {
 fn key_at(keys: &[OwnerKeyPair], epoch: u16) -> Result<Vec<u8>, String> {
     let pair = keys.get(usize::from(epoch)).ok_or_else(|| format!("no key of epoch {epoch}"))?;
     Ok(pair.public_key.clone())
+}
+
+/// A run that ended well is put to the ending of its observer: a test need not ask for it, and no test
+/// leaves it out. A run in which a check failed or a rule of the interface was broken has none.
+impl Drop for World {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            return;
+        }
+        if let Err(failure) = self.end() {
+            std::panic::panic_any(failure);
+        }
+    }
 }
 
 impl World {
@@ -373,6 +592,7 @@ impl World {
             store_policy: StorePolicy::default(),
             left_unconfirmed: Vec::new(),
             kept_at_deletion: Vec::new(),
+            fails_at_write: Vec::new(),
             kept_deletions: 0,
             failures_without_quiet: 0,
             faults: Faults::default(),
@@ -387,10 +607,134 @@ impl World {
             captured: Vec::new(),
             heard: BTreeSet::new(),
             unpolled: Vec::new(),
+            transfer_packets: BTreeMap::new(),
+            changed: BTreeSet::new(),
+            quiet_deliveries: 0,
             captured_devices: None,
             random: Random::new(seed),
+            network_random: None,
+            planned_fault: None,
+            met_fault: None,
+            power_cut_due: None,
+            stores_answered: 0,
+            power_cuts: 0,
+            failed_since_a_start: BTreeSet::new(),
+            asked_at_once: Vec::new(),
+            has_failed: Cell::new(false),
+            has_ended: false,
             owner_key_random: Random::new(!seed),
         }
+    }
+
+    /// Another run that goes on from this one, whose devices all have no power: the same devices with the records
+    /// they hold, the same group owners, messages and history, and an observer that knows what this one does. Its
+    /// choices follow from `seed`; no key or random value of this run comes again.
+    ///
+    /// # Errors
+    ///
+    /// A device has power, the world has captured devices or a key store of a test, or its observer cannot go on
+    /// in another run.
+    pub fn begun_again(&self, seed: u64) -> Result<Self, String> {
+        if !self.captured.is_empty() || self.captured_devices.is_some() || !self.held_signatures.is_empty() {
+            return Err("a world with captured devices or signatures that wait does not begin again".to_owned());
+        }
+        let devices = self.devices.iter().map(Device::without_power).collect::<Result<Vec<Device>, String>>()?;
+        let observer = match &self.observer {
+            Some(observer) => Some(observer.again().ok_or("the observer cannot go on in another run")?),
+            None => None,
+        };
+        let mut begun = Self::new(seed);
+        begun.now = self.now;
+        begun.devices = devices;
+        begun.owners.clone_from(&self.owners);
+        begun.network.clone_from(&self.network);
+        begun.history.clone_from(&self.history);
+        begun.store_policy = self.store_policy;
+        begun.left_unconfirmed.clone_from(&self.left_unconfirmed);
+        begun.kept_at_deletion.clone_from(&self.kept_at_deletion);
+        begun.fails_at_write.clone_from(&self.fails_at_write);
+        begun.kept_deletions = self.kept_deletions;
+        begun.faults = self.faults;
+        begun.given_to_application.clone_from(&self.given_to_application);
+        begun.group_states_to_sign.clone_from(&self.group_states_to_sign);
+        begun.deadlines.clone_from(&self.deadlines);
+        begun.seen.clone_from(&self.seen);
+        begun.isolated.clone_from(&self.isolated);
+        begun.observer = observer;
+        begun.heard.clone_from(&self.heard);
+        begun.unpolled.clone_from(&self.unpolled);
+        begun.transfer_packets.clone_from(&self.transfer_packets);
+        begun.changed.clone_from(&self.changed);
+        begun.quiet_deliveries = self.quiet_deliveries;
+        begun.random = Random::new(self.random.clone().next_u64() ^ seed);
+        begun.owner_key_random = Random::new(self.owner_key_random.clone().next_u64() ^ seed);
+        Ok(begun)
+    }
+
+    /// Leaves out the ending of the observer: the run had what a test wants of it.
+    pub fn leave_out_the_ending(&mut self) {
+        self.has_ended = true;
+    }
+
+    /// Puts the run to the ending of its observer, once: a world that goes away does so by itself, and a test of
+    /// many runs calls it to go on after a failure.
+    ///
+    /// # Errors
+    ///
+    /// The ending found a failure.
+    pub fn end(&mut self) -> Result<(), String> {
+        if self.has_ended || self.has_failed.get() || !self.violations().is_empty() {
+            return Ok(());
+        }
+        self.has_ended = true;
+        let ending = self.observer.as_ref().and_then(|observer| observer.ending());
+        ending.map_or(Ok(()), |ending| ending(self))
+    }
+
+    /// Notes that a check of the run failed: the run has no ending then.
+    pub fn note_a_failure(&self) {
+        self.has_failed.set(true);
+    }
+
+    /// Ends every disturbance the test set up: from now on the network loses nothing and reaches everyone,
+    /// every store request is answered and carried out, those that wait included, the application polls every
+    /// device, and the signatures that wait for the test are cancelled. A core that gives no state, as one that was
+    /// wiped, is taken away.
+    ///
+    /// # Errors
+    ///
+    /// A device broke a rule of the interface.
+    pub fn calm(&mut self) -> Result<(), String> {
+        self.faults = Faults::default();
+        self.store_policy = StorePolicy::default();
+        self.planned_fault = None;
+        self.power_cut_due = None;
+        self.isolated.clear();
+        self.left_unconfirmed.clear();
+        self.kept_at_deletion.clear();
+        self.fails_at_write.clear();
+        self.unpolled.clear();
+        for (position, device) in self.devices.iter_mut().enumerate() {
+            device.leaves_events = false;
+            if !device.gives_a_state() {
+                device.power_off();
+                if let Some(deadline) = self.deadlines.get_mut(position) {
+                    *deadline = None;
+                }
+            }
+        }
+        let powered: Vec<usize> = (0..self.devices.len())
+            .filter(|position| self.devices.get(*position).is_some_and(Device::is_powered))
+            .collect();
+        for position in &powered {
+            self.answer_held_stores(*position)?;
+        }
+        for (participant, request) in std::mem::take(&mut self.held_signatures) {
+            if powered.iter().any(|position| Participant::Device(*position) == participant) {
+                self.cancel_signature(participant, request.request_id)?;
+            }
+        }
+        Ok(())
     }
 
     /// Runs the observer, if there is one, on the world as it is now. The simulator runs it after
@@ -591,6 +935,7 @@ impl World {
     /// The device does not exist or already has power, or its outputs broke a rule of the interface.
     pub fn prepare_device(&mut self, position: usize, start: Start) -> Result<Call, String> {
         let participant = Participant::Device(position);
+        self.failed_since_a_start.remove(&position);
         let call = self.device(position)?.power_on()?;
         if !self.called(participant, call).is_ok() {
             return Ok(call);
@@ -674,7 +1019,15 @@ impl World {
         let now = self.now;
         let device = self.device(position)?;
         device.now = now;
-        device.poll()
+        let polled = device.poll();
+        if let Some((call, logs)) = device.take_refused() {
+            let participant = Participant::Device(position);
+            self.log(participant, Happening::Call(call));
+            for record in logs {
+                self.log(participant, Happening::Log(record));
+            }
+        }
+        polled
     }
 
     /// Polls a participant until it is quiet and answers what it gave: messages go in flight,
@@ -699,12 +1052,28 @@ impl World {
             let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
                 self.failures_without_quiet = 0;
+                return self.cut_the_power_if_due(position, true);
+            }
+            if !self.answer_in_order(participant, &stores)? {
                 return Ok(());
             }
-            for store in &stores {
-                self.answer_store(participant, store)?;
+        }
+    }
+
+    /// Answers store requests of a device one after another; false if a planned fault took its power, after which
+    /// it started again and settled: the core that made the rest is gone.
+    fn answer_in_order(&mut self, participant: Participant, stores: &[StoreRequest]) -> Result<bool, String> {
+        let cuts = self.power_cuts;
+        if matches!(participant, Participant::Device(_)) {
+            self.asked_at_once.push((self.stores_answered, stores.len()));
+        }
+        for store in stores {
+            self.answer_store(participant, store)?;
+            if self.power_cuts != cuts {
+                return Ok(false);
             }
         }
+        Ok(true)
     }
 
     /// Those of the store requests a device just made that the application answers at once; the others wait.
@@ -801,10 +1170,17 @@ impl World {
         }
         self.check_origin(sender, "cpb_core_poll_transmit", key_reference, address, never_given)?;
         // An announcement sent back alone goes where the earlier one came from, a message the device did not
-        // accept (format 7.3): `check_origin` alone judges its address.
-        let wrong =
-            shown.wrong_address(key_reference, address).filter(|_| !(is_member && is_bare_announcement(message)));
+        // accept (format 7.3): `check_origin` alone judges its address. Those a host makes itself have no line
+        // either; one it sends back is another's.
+        let wrong = shown
+            .wrong_address(key_reference, address)
+            .filter(|_| !(is_bare_announcement(message) && (is_member || self.is_of_another(sender, message))));
         wrong.map_or(Ok(()), |violation| Err(self.broken(sender, violation)))
+    }
+
+    /// Whether `message` was first put in flight by another participant than `sender`.
+    fn is_of_another(&self, sender: Participant, message: &[u8]) -> bool {
+        self.seen.iter().find(|envelope| envelope.bytes == message).is_some_and(|envelope| envelope.from != sender)
     }
 
     /// Checks that `address`, unless it is empty, is one from which `sender` was given a message of
@@ -1013,17 +1389,31 @@ impl World {
                 ));
             }
         }
+        let fault = self.fault_of(participant, store);
+        if let (Some(fault), Participant::Device(position)) = (fault, participant) {
+            if fault.left_by_the_power(0).is_some() {
+                // The requests a device makes at once have numbers in a row.
+                let left =
+                    |pending: u32| pending.checked_sub(store.store_id).and_then(|after| fault.left_by_the_power(after));
+                return self.cut_the_power(position, |pending| left(pending).unwrap_or(AfterPowerLoss::Old));
+            }
+        }
+        let is_named = |(device, kind): &(usize, cpb_record_kind)| {
+            Participant::Device(*device) == participant && kind.0 == store.name.kind
+        };
+        let has_failed = matches!(fault, Some(StoreFault::Fails | StoreFault::FailsAndPowerIsLost { .. }))
+            || (matches!(store.operation, Operation::Write(_)) && self.fails_at_write.iter().any(is_named));
         let policy = self.store_policy;
-        let is_kept = matches!(store.operation, Operation::Delete)
-            && self
-                .kept_at_deletion
-                .iter()
-                .any(|(device, kind)| Participant::Device(*device) == participant && kind.0 == store.name.kind);
+        let is_kept = matches!(store.operation, Operation::Delete) && self.kept_at_deletion.iter().any(is_named);
         if is_kept {
             self.kept_deletions = self.kept_deletions.saturating_add(1);
         }
-        let written = !is_kept && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
+        let written =
+            !is_kept && !has_failed && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
         if !written {
+            if let Participant::Device(position) = participant {
+                self.failed_since_a_start.insert(position);
+            }
             self.failures_without_quiet = self.failures_without_quiet.saturating_add(1);
             if self.failures_without_quiet > MOST_FAILURES_WITHOUT_QUIET {
                 return Err(format!(
@@ -1048,6 +1438,9 @@ impl World {
         };
         self.log(participant, Happening::Stored { store_id: store.store_id, written });
         if self.called(participant, call).is_ok() {
+            if let (Participant::Device(position), None) = (participant, fault) {
+                self.cut_the_power_if_due(position, false)?;
+            }
             return Ok(());
         }
         let detail = format!(
@@ -1055,6 +1448,77 @@ impl World {
             call.status, store.store_id
         );
         Err(self.broken(participant, Violation { function: call.function, detail }))
+    }
+
+    /// The planned fault, if it is that of this store request, which is counted.
+    fn fault_of(&mut self, participant: Participant, store: &StoreRequest) -> Option<StoreFault> {
+        let Participant::Device(device) = participant else { return None };
+        let number = self.stores_answered;
+        self.stores_answered = number.saturating_add(1);
+        let planned = self.planned_fault.take_if(|planned| planned.request == number)?;
+        let is_deletion = matches!(store.operation, Operation::Delete);
+        self.met_fault = Some(MetFault { device, name: store.name, is_deletion });
+        if let StoreFault::FailsAndPowerIsLost { after } = planned.fault {
+            self.power_cut_due = Some(PowerCutDue { device, after });
+        }
+        Some(planned.fault)
+    }
+
+    /// Counts a request that `position` made after one that failed, or that it makes none now, `is_quiet`, and
+    /// cuts its power if that is due.
+    fn cut_the_power_if_due(&mut self, position: usize, is_quiet: bool) -> Result<(), String> {
+        let Some(due) = self.power_cut_due.as_mut().filter(|due| due.device == position) else { return Ok(()) };
+        due.after = due.after.saturating_sub(1);
+        if due.after > 0 && !is_quiet {
+            return Ok(());
+        }
+        self.power_cut_due = None;
+        self.cut_the_power(position, |_| AfterPowerLoss::Old)
+    }
+
+    /// The power of a device fails; `left` says what is left of each store request that waits, by its number. It
+    /// starts again from the records it holds: a host without a group state begins no session and is told the time,
+    /// and a device whose records say that it stopped refuses one (api.md 3.1, 8.3).
+    fn cut_the_power(&mut self, position: usize, left: impl Fn(u32) -> AfterPowerLoss) -> Result<(), String> {
+        self.lose_power_choosing(position, |pending| left(pending.store_id))?;
+        self.power_cuts = self.power_cuts.saturating_add(1);
+        let mut call = self.prepare_device(position, Start::default())?;
+        if call.is_ok() {
+            let role = self.device(position)?.state()?.role;
+            call = if role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
+                let now = self.now;
+                let told = self.device(position)?.handle_timeout(now)?;
+                self.called(Participant::Device(position), told);
+                self.settle(Participant::Device(position))?;
+                told
+            } else {
+                self.start_session(position)?
+            };
+        }
+        if call.is_ok() || call.status == cpb_status::CPB_STATUS_STOPPED {
+            return Ok(());
+        }
+        Err(format!(
+            "device {position} did not start from the records it holds (api.md 3.1, 5.2) after its power failed: {} \
+             returned {:?}; the store request that went wrong: {:?}",
+            call.function, call.status, self.met_fault
+        ))
+    }
+
+    /// Every device with power that lost a write or a deletion since it started loses its power, and starts again
+    /// from the records it holds: until then it may hold more or less than its state asks for. Whether there was
+    /// one.
+    ///
+    /// # Errors
+    ///
+    /// A device did not start, or broke a rule of the interface.
+    pub fn start_again_after_failures(&mut self) -> Result<bool, String> {
+        let is_powered = |position: &usize| self.devices.get(*position).is_some_and(Device::is_powered);
+        let failed: Vec<usize> = self.failed_since_a_start.iter().copied().filter(is_powered).collect();
+        for position in &failed {
+            self.cut_the_power(*position, |_| AfterPowerLoss::Old)?;
+        }
+        Ok(!failed.is_empty())
     }
 
     /// Writes the records a device asks to store, until it asks for none, and polls nothing else of it:
@@ -1070,8 +1534,8 @@ impl World {
                 self.failures_without_quiet = 0;
                 return Ok(());
             }
-            for store in &stores {
-                self.answer_store(Participant::Device(position), store)?;
+            if !self.answer_in_order(Participant::Device(position), &stores)? {
+                return Ok(());
             }
         }
     }
@@ -1095,8 +1559,8 @@ impl World {
                 operation: pending.operation.clone(),
             })
             .collect();
-        for store in &unconfirmed {
-            self.answer_store(participant, store)?;
+        if !self.answer_in_order(participant, &unconfirmed)? {
+            return Ok(());
         }
         let policy = self.store_policy;
         self.store_policy = StorePolicy { hold: false, wait_one_in: 0, ..policy };
@@ -1126,10 +1590,7 @@ impl World {
                 operation: pending.operation.clone(),
             })
             .collect();
-        for store in &chosen {
-            self.answer_store(participant, store)?;
-        }
-        self.settle(participant)
+        if self.answer_in_order(participant, &chosen)? { self.settle(participant) } else { Ok(()) }
     }
 
     /// The events a participant gave, in order.
@@ -1270,6 +1731,7 @@ impl World {
     /// The participant broke a rule of the interface or has no power.
     pub fn deliver_to(&mut self, envelope: &Envelope, recipient: Participant) -> Result<Call, String> {
         let now = self.now;
+        self.note_a_change(envelope);
         self.heard.insert(Heard { recipient, address: envelope.from_address.clone(), origin: envelope.from });
         let call = match recipient {
             Participant::Device(position) => {
@@ -1291,6 +1753,37 @@ impl World {
         self.log(recipient, Happening::Delivered { id: envelope.id, call });
         self.settle(recipient)?;
         Ok(call)
+    }
+
+    /// Notes a message that is given with other bytes than those put in flight.
+    fn note_a_change(&mut self, given: &Envelope) {
+        let sent = self.seen.iter().rev().find(|envelope| envelope.id == given.id);
+        if sent.is_some_and(|sent| sent.bytes != given.bytes) {
+            self.changed.insert(given.id);
+        }
+    }
+
+    /// Keeps the packet that a command of a transfer put in flight since `mark`: the one message for the
+    /// receiver. What the command sent is not known if there are more.
+    pub(crate) fn note_transfer_packet(&mut self, mark: usize, packet: TransferPacket) {
+        let sender = Participant::Device(packet.sender);
+        let is_for_the_receiver = |id: u64| {
+            let sent = self.seen.iter().rev().find(|envelope| envelope.id == id);
+            sent.is_some_and(|envelope| {
+                matches!(&envelope.destination, Destination::Device { key_reference, .. } if *key_reference == packet.receiver)
+            })
+        };
+        let entries = self.history.get(mark..).unwrap_or_default().iter();
+        let ids: Vec<u64> = entries
+            .filter(|entry| entry.participant == sender)
+            .filter_map(|entry| match entry.happening {
+                Happening::Sent { id, .. } if is_for_the_receiver(id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        if let [id] = ids.as_slice() {
+            self.transfer_packets.insert(*id, packet);
+        }
     }
 
     /// Gives a participant a message that the attacker sends from `from_address`, as the network
@@ -1329,6 +1822,7 @@ impl World {
         bytes: &[u8],
     ) -> Result<QuietDelivery, String> {
         let now = self.now;
+        self.quiet_deliveries = self.quiet_deliveries.saturating_add(1);
         let call = self.device(position)?.receive(now, from_address, bytes, WHOLE)?;
         let mut delivery =
             QuietDelivery { call, checks: Vec::new(), more: false, transmits: Vec::new(), changed: false };
@@ -1347,8 +1841,8 @@ impl World {
             if stores.is_empty() {
                 return Ok(delivery);
             }
-            for store in stores {
-                self.answer_store(Participant::Device(position), &store)?;
+            if !self.answer_in_order(Participant::Device(position), &stores)? {
+                return Ok(delivery);
             }
         }
     }
@@ -1410,16 +1904,22 @@ impl World {
             return self.advance_to_next_deadline();
         }
         let length = u64::try_from(self.network.len()).unwrap_or(u64::MAX);
-        let position = if self.faults.reorder { usize::try_from(self.random.below(length)).unwrap_or(0) } else { 0 };
+        let faults = self.faults;
+        let random = self.network_random.as_mut().unwrap_or(&mut self.random);
+        let position = if faults.reorder { usize::try_from(random.below(length)).unwrap_or(0) } else { 0 };
         let Some(id) = self.network.in_flight().nth(position).map(|envelope| envelope.id) else {
             return Ok(false);
         };
-        if self.faults.drop_one_in > 0 && self.random.chance(1, self.faults.drop_one_in) {
+        let random = self.network_random.as_mut().unwrap_or(&mut self.random);
+        // A message that is lost is not repeated.
+        let is_lost = faults.drop_one_in > 0 && random.chance(1, faults.drop_one_in);
+        let is_repeated = !is_lost && faults.duplicate_one_in > 0 && random.chance(1, faults.duplicate_one_in);
+        if is_lost {
             self.network.take(id);
             self.log(Participant::Attacker, Happening::Dropped { id });
             return Ok(true);
         }
-        if self.faults.duplicate_one_in > 0 && self.random.chance(1, self.faults.duplicate_one_in) {
+        if is_repeated {
             if let Some(copy) = self.network.duplicate(id) {
                 self.log(Participant::Attacker, Happening::Repeated { id: copy, copied: id });
             }
@@ -1685,19 +2185,149 @@ impl ShownPeer {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, Happening, Heard, ShownPeer, World, is_evidence};
+    use super::{
+        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, ShownPeer, StoreFault, World,
+        is_evidence,
+    };
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
-    use crate::storage::{Operation, Pending, RecordName};
+    use crate::storage::{AfterPowerLoss, Operation, Pending, RecordName};
 
     const SEED: u64 = 1;
     const SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
     /// A store request the library of these tests never made, so it refuses the answer.
     const NEVER_MADE: StoreRequest =
         StoreRequest { store_id: 1, name: RecordName { kind: 1, index: 0 }, operation: Operation::Delete };
+
+    /// What an ending that failed says.
+    const ENDED: &str = "ended";
+
+    /// An observer whose runs end badly.
+    #[derive(Debug)]
+    struct EndsBadly;
+
+    impl Observer for EndsBadly {
+        fn after_step(&mut self, _world: &mut World) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn ending(&self) -> Option<Ending> {
+            Some(Box::new(|world| {
+                if world.observer.is_none() {
+                    return Err("the observer is not in place".to_owned());
+                }
+                Err(ENDED.to_owned())
+            }))
+        }
+    }
+
+    /// The ending runs when the world of a run is dropped, and what it says fails the test, unless a check of
+    /// the run failed before.
+    #[test]
+    fn a_run_without_a_failure_is_put_to_its_ending() {
+        for has_failed in [false, true] {
+            let ended = std::panic::catch_unwind(|| {
+                let mut world = World::new(SEED);
+                world.observer = Some(Box::new(EndsBadly));
+                if has_failed {
+                    world.note_a_failure();
+                }
+            });
+            let said = ended.err().and_then(|said| said.downcast::<String>().ok()).map(|said| *said);
+            assert_eq!(said, (!has_failed).then(|| ENDED.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_store_fault_is_found_by_its_name() {
+        for fault in StoreFault::WAYS {
+            assert_eq!(StoreFault::named(&fault.to_string()), Some(fault), "{fault}");
+        }
+        assert_eq!(StoreFault::named("Never"), None);
+    }
+
+    #[test]
+    fn every_choice_among_requests_made_at_once_is_met() {
+        let kept = |fault: StoreFault, waiting: u32| -> Vec<bool> {
+            (0..waiting).map(|after| fault.left_by_the_power(after) == Some(AfterPowerLoss::New)).collect()
+        };
+        for (waiting, others) in [(0, 0), (1, 0), (2, 0), (3, 2), (4, 8), (5, 22)] {
+            let choices = StoreFault::choices_among(waiting);
+            assert_eq!(choices.len(), others);
+            let waiting = u32::try_from(waiting).unwrap_or(0);
+            let mut met: BTreeSet<Vec<bool>> = choices.iter().map(|fault| kept(*fault, waiting)).collect();
+            assert_eq!(met.len(), others);
+            for at in 0..waiting {
+                // The requests before the one the fault meets were carried out.
+                for fault in
+                    [StoreFault::PowerLostBefore, StoreFault::PowerLostAfter, StoreFault::PowerLostBeforeItAlone]
+                {
+                    let before = std::iter::repeat_n(true, usize::try_from(at).unwrap_or(0));
+                    met.insert(before.chain(kept(fault, waiting.saturating_sub(at))).collect());
+                }
+            }
+            assert!(waiting == 0 || met.len() == 1 << waiting, "{waiting} requests: {met:?}");
+        }
+    }
+
+    #[test]
+    fn a_planned_fault_meets_one_request_of_a_device() -> Result<(), String> {
+        const MET: u64 = 1;
+        const REQUESTS: u64 = 3;
+        let (mut world, position) = world_with_a_device()?;
+        world.planned_fault = Some(PlannedFault { request: MET, fault: StoreFault::PowerLostAfter });
+        for number in 0..REQUESTS {
+            let expected = (number == MET).then_some(StoreFault::PowerLostAfter);
+            assert_eq!(world.fault_of(Participant::Attacker, &NEVER_MADE), None);
+            assert_eq!(world.fault_of(Participant::Device(position), &NEVER_MADE), expected);
+        }
+        assert_eq!(world.stores_answered, REQUESTS);
+        assert_eq!(world.met_fault.map(|met| (met.device, met.name)), Some((position, NEVER_MADE.name)));
+        Ok(())
+    }
+
+    #[test]
+    fn the_power_a_failed_request_costs_later_is_due_once_and_of_its_device_alone() -> Result<(), String> {
+        const AFTER: u64 = 2;
+        let (mut world, position) = world_with_a_device()?;
+        world.planned_fault =
+            Some(PlannedFault { request: 0, fault: StoreFault::FailsAndPowerIsLost { after: AFTER } });
+        assert!(world.fault_of(Participant::Device(position), &NEVER_MADE).is_some());
+        world.cut_the_power_if_due(position.saturating_add(1), true)?;
+        world.cut_the_power_if_due(position, false)?;
+        assert_eq!(world.power_cut_due.map(|due| (due.device, due.after)), Some((position, AFTER.saturating_sub(1))));
+        assert_eq!(world.power_cuts, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_world_begins_again_only_without_power_and_with_choices_of_its_own() -> Result<(), String> {
+        let (mut world, position) = world_with_a_device()?;
+        world.devices.get_mut(position).ok_or("no device")?.power_off();
+        world.now = 1;
+        let mut again = world.begun_again(SEED)?;
+        assert_eq!((again.now, again.devices.len(), again.history.len()), (1, 1, world.history.len()));
+        assert_ne!(again.random().next_u64(), world.random().next_u64());
+        world.observer = Some(Box::new(EndsBadly));
+        assert!(world.begun_again(SEED).is_err());
+        world.leave_out_the_ending();
+        assert_eq!(world.end(), Ok(()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_put_to_its_ending_by_a_test_has_no_second_one() {
+        let mut world = World::new(SEED);
+        world.observer = Some(Box::new(EndsBadly));
+        assert_eq!(world.end(), Err(ENDED.to_owned()));
+        assert_eq!(world.end(), Ok(()));
+        drop(world);
+    }
 
     fn world_with_a_device() -> Result<(World, usize), String> {
         let mut world = World::new(SEED);

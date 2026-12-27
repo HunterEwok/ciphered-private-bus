@@ -93,9 +93,10 @@ class Draft:
 class Owner:
     """The group owner, as far as a test needs one. `public_key` is the owner key of the epoch it is in,
     which signs its group states; `confirming_public` is the confirming key of the Group, which confirms
-    that owner key once; `recovery_public` is the recovery key the Group names by its hash."""
+    that owner key once; `recovery_public` is the recovery key the Group names by its hash. The first
+    Group it holds is of `epoch`: whoever learns of a group later never sees the epochs before."""
 
-    def __init__(self, suite_number: int, seed: bytes = b"owner") -> None:
+    def __init__(self, suite_number: int, seed: bytes = b"owner", epoch: int = 0) -> None:
         self.wire = Wire(suite_number)
         self.random = RandomSource(seed)
         # Every key it made, private by public: a core asks it for each signature of the group owner
@@ -107,7 +108,7 @@ class Owner:
         recovery = self.wire.write("RecoveryKey", {"cipher_suite": suite_number, "public_key": self.recovery_public})
         self.group = {
             "confirming_key": self.confirming_public,
-            "epoch": 0,
+            "epoch": epoch,
             "recovery_key_hash": self.wire.ref(RECOVERY_KEY, recovery),
         }
         # The cipher suite its recovery key names (Section 6.5): the one of the group, unless an

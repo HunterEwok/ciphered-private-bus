@@ -24,7 +24,7 @@ use cpb_simulator::{CapturedDevices, CapturedOutputs, World};
 use cpb_sys::cpb_cipher_suite;
 
 use cpb_simulator::{AdmissionRequest, DeviceConfig, Participant, Start};
-use cpb_sys::{cpb_event_kind, cpb_key_location, cpb_message_kind};
+use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_event_kind, cpb_key_location, cpb_message_kind};
 
 use crate::Failure;
 use crate::group::{
@@ -282,6 +282,22 @@ impl Captured {
     ///
     /// The process failed.
     pub fn new_owner(&self, world: &World, name: &str, suite: cpb_cipher_suite) -> Result<OwnerKeys, Failure> {
+        self.new_owner_in_epoch(world, name, suite, FIRST_EPOCH)
+    }
+
+    /// As `new_owner`, with the first Group of the key store in the epoch `epoch`, as that of a group which
+    /// went through the epochs before it.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn new_owner_in_epoch(
+        &self,
+        world: &World,
+        name: &str,
+        suite: cpb_cipher_suite,
+        epoch: u16,
+    ) -> Result<OwnerKeys, Failure> {
         let mut seed = world.seed.to_be_bytes().to_vec();
         seed.extend_from_slice(name.as_bytes());
         self.request(&json::object([
@@ -289,6 +305,7 @@ impl Captured {
             ("device", Value::Text(name.to_owned())),
             ("suite", Value::Number(i128::from(suite.0))),
             ("seed", json::hex(&seed)),
+            ("epoch", Value::Number(i128::from(epoch))),
         ]))?;
         Ok(OwnerKeys { name: name.to_owned() })
     }
@@ -882,7 +899,7 @@ pub fn owner_held_group(
     captured: &Captured,
     suite: cpb_cipher_suite,
 ) -> Result<(Group, OwnerKeys), Failure> {
-    let (owner, store) = key_store(world, captured, suite)?;
+    let (owner, store) = key_store(world, captured, suite, FIRST_EPOCH)?;
     let owner_keys = store.keys.clone();
     let group = captured.owner_group(&owner_keys)?;
     let keys = (bytes_of(&group, "confirming_key")?, captured.recovery_key(&owner_keys)?);
@@ -912,10 +929,15 @@ pub fn owner_held_group_with_a_member(
 
 /// The group owner of a group whose owner keys stand in a key store of the captured devices'
 /// process, which signs with them for every core: its position in the world and the key store.
-fn key_store(world: &mut World, captured: &Captured, suite: cpb_cipher_suite) -> Result<(usize, KeyStore), Failure> {
+fn key_store(
+    world: &mut World,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+    epoch: u16,
+) -> Result<(usize, KeyStore), Failure> {
     captured.sign_for(world);
     let owner = world.add_owner("group owner", suite);
-    let keys = captured.new_owner(world, "owner", suite)?;
+    let keys = captured.new_owner_in_epoch(world, "owner", suite, epoch)?;
     Ok((owner, KeyStore { captured: captured.clone(), keys }))
 }
 
@@ -1206,8 +1228,8 @@ pub fn is_named(captured: &Captured, world: &mut World, device: &CapturedDevice)
     Ok(state.get("named") == Some(&Value::Bool(true)))
 }
 
-/// The number of the first group state of a group (format 6.1).
-const FIRST_GROUP_STATE_NUMBER: u32 = 1;
+/// The epoch in which a group is created (format 6.5).
+const FIRST_EPOCH: u16 = 0;
 
 /// A group whose host is a captured device: the group owner gives it the Group and the first full
 /// group state, which names it as host (format 11.2). The owner keys stand in a key store of the
@@ -1222,8 +1244,39 @@ pub fn captured_host_group(
     captured: &Captured,
     suite: cpb_cipher_suite,
 ) -> Result<(Group, CapturedDevice), Failure> {
+    captured_host_group_from(world, test, captured, suite, Beginning::default())
+}
+
+/// The epoch of a group and the number of the first group state that a captured host takes in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Beginning {
+    /// The epoch of the Group.
+    pub epoch: u16,
+    /// The number of the group state.
+    pub group_state_number: u32,
+}
+
+impl Default for Beginning {
+    fn default() -> Self {
+        Self { epoch: FIRST_EPOCH, group_state_number: CPB_FIRST_GROUP_STATE_NUMBER }
+    }
+}
+
+/// As `captured_host_group`, of a group that has been through the epochs and the group states before
+/// `beginning`: no device that enters it now can tell (format 6.1, 7.5).
+///
+/// # Errors
+///
+/// A step did not give what the text says, or the captured device failed.
+pub fn captured_host_group_from(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+    beginning: Beginning,
+) -> Result<(Group, CapturedDevice), Failure> {
     ensure_oracle(world, test);
-    let (owner, store) = key_store(world, captured, suite)?;
+    let (owner, store) = key_store(world, captured, suite, beginning.epoch)?;
     let host = captured.add(world, "captured host", suite)?;
     let group = captured.owner_group(&store.keys)?;
     captured.command(world, &host, "bind_group", [("group", group)])?;
@@ -1233,12 +1286,12 @@ pub fn captured_host_group(
         &store.keys,
         "owner_full_group_state",
         [
-            ("number", Value::Number(i128::from(FIRST_GROUP_STATE_NUMBER))),
+            ("number", Value::Number(i128::from(beginning.group_state_number))),
             ("members", Value::Array(vec![line])),
             ("state_changes", json::object([("max_session_lifetime", lifetime)])),
         ],
     )?;
-    captured.owner_signed(world, &store.keys, FIRST_GROUP_STATE_NUMBER)?;
+    captured.owner_signed(world, &store.keys, beginning.group_state_number)?;
     let mark = world.mark();
     captured.command(world, &host, "start_session", [])?;
     captured.command(world, &host, "take_from_owner", [("messages", Value::Array(vec![json::hex(&state)]))])?;
@@ -1432,10 +1485,13 @@ pub fn captured_host_with_members(
 mod tests {
     use cpb_simulator::World;
 
-    use super::{Captured, took_step};
+    use cpb_sys::{CPB_CLOSURE_STATE_NUMBER, CPB_FIRST_GROUP_STATE_NUMBER, CPB_MAX_EPOCH};
+
+    use super::{Beginning, Captured, CapturedDevice, captured_host_group_from, join_captured_host, took_step};
     use crate::Failure;
-    use crate::group::SETTLE_STEPS;
+    use crate::group::{SETTLE_STEPS, settle_network};
     use crate::json::{self, Value};
+    use crate::manage::{FormerHost, move_host_to_captured};
 
     /// The seed of the world of the test.
     const SEED: u64 = 0x00ca_9701;
@@ -1472,6 +1528,36 @@ mod tests {
                 "the captured devices did not take each other's announcements:\n{}",
                 world.describe()
             )));
+        }
+        Ok(())
+    }
+
+    /// A group of captured devices takes the last numbers of an epoch and then the last epoch.
+    #[test]
+    fn captured_devices_reach_the_largest_numbers() -> Result<(), Failure> {
+        const TEST: &str = "tests/conformance/src/captured.rs::captured_devices_reach_the_largest_numbers";
+        let last_epoch = u16::try_from(CPB_MAX_EPOCH).map_err(|_| "an epoch beyond its field")?;
+        let last_state = CPB_CLOSURE_STATE_NUMBER.saturating_sub(1);
+        let beginning =
+            Beginning { epoch: last_epoch.saturating_sub(1), group_state_number: last_state.saturating_sub(1) };
+        let suite = crate::life_cycle_suite();
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host) = captured_host_group_from(&mut world, TEST, &captured, suite, beginning)?;
+        let member = join_captured_host(&mut world, TEST, &captured, &mut group, &host, "member")?;
+        let changes = json::object([("host_number", Value::Number(i128::from(u32::MAX)))]);
+        captured.command(&mut world, &host, "certify", [("changes", changes)])?;
+        settle_network(&mut world, TEST)?;
+        let shown = |captured: &Captured, world: &mut World, device: &CapturedDevice| -> Result<_, Failure> {
+            let state = captured.command(world, device, "state", [])?;
+            let number = |name: &str| state.get(name).and_then(Value::as_number);
+            Ok((number("epoch"), number("group_state_number")))
+        };
+        let of = |epoch: u16, number: u32| (Some(i128::from(epoch)), Some(i128::from(number)));
+        assert_eq!(shown(&captured, &mut world, &member)?, of(beginning.epoch, last_state));
+        move_host_to_captured(&mut world, TEST, &mut group, &member, FormerHost::Stays)?;
+        for device in [&member, &host] {
+            assert_eq!(shown(&captured, &mut world, device)?, of(last_epoch, CPB_FIRST_GROUP_STATE_NUMBER));
         }
         Ok(())
     }

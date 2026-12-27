@@ -8,7 +8,7 @@
 //! behind in a table shows as a transfer, a code or a session that has no place.
 //!
 //! Transfers are filled first in the sessions the run left, with the places that open transfers still take,
-//! and then in new sessions.
+//! between devices that heard each other's announcements there, and then in new sessions.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +24,7 @@ use cpb_sys::{
 use crate::at_rest::{said, state_if_any};
 use crate::group::{CODE_VALID_SECONDS, settle_network};
 use crate::observe::milliseconds;
+use crate::unheard::announcement_was_lost;
 use crate::{Claim, Failure, Strength, check};
 
 /// The runs of one test that end with a full load: one for each cipher suite and a few more. A fuzzer ends
@@ -70,6 +71,24 @@ pub fn is_due(test: &str) -> bool {
         *count = count.saturating_add(1);
         *count <= LOADED_RUNS
     })
+}
+
+/// The sessions in which the transfers are filled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum When {
+    /// Those the run left.
+    InTheSessionsOfTheRun,
+    /// Those all devices began since, one after another and with nothing lost.
+    InNewSessions,
+}
+
+impl When {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::InTheSessionsOfTheRun => "in the sessions of the run",
+            Self::InNewSessions => "in new sessions",
+        }
+    }
 }
 
 /// An incoming transfer as far as it was taken.
@@ -273,6 +292,13 @@ fn open_the_pipe(world: &mut World, test: &str, sender: &Loaded, receiver: &Load
     Ok(())
 }
 
+/// Whether an announcement that one of the two made for the other never took effect there, so that only one of them
+/// may have the keys of their pipe.
+fn missed_each_other(world: &World, one: &Loaded, other: &Loaded) -> bool {
+    let (one, other) = ((one.device, one.reference.as_slice()), (other.device, other.reference.as_slice()));
+    announcement_was_lost(world, one, other) || announcement_was_lost(world, other, one)
+}
+
 /// Opens `places` transfers at once, ends them all and does it again; gives what did not go through.
 fn fill_with_transfers(
     world: &mut World,
@@ -322,8 +348,8 @@ fn fill_with_transfers(
 }
 
 /// Every device takes as many transfers as it has places for, each from another sender where there is one.
-/// Gives how many devices took them.
-fn load_with_transfers(world: &mut World, test: &str, when: &str) -> Result<usize, Failure> {
+/// Gives how many devices took them. In the sessions of a run two devices may have missed each other.
+fn load_with_transfers(world: &mut World, test: &str, when: When) -> Result<usize, Failure> {
     let devices = sound_devices(world)?;
     let mut sent: BTreeMap<usize, usize> = BTreeMap::new();
     let mut found = Vec::new();
@@ -334,6 +360,9 @@ fn load_with_transfers(world: &mut World, test: &str, when: &str) -> Result<usiz
         for sender in senders {
             let places = places_left(world, sender.device)?.min(places_left(world, receiver.device)?);
             if places == 0 || !may_send(world, sender, receiver)? {
+                continue;
+            }
+            if when == When::InTheSessionsOfTheRun && missed_each_other(world, sender, receiver) {
                 continue;
             }
             open_the_pipe(world, test, sender, receiver)?;
@@ -355,7 +384,7 @@ fn load_with_transfers(world: &mut World, test: &str, when: &str) -> Result<usiz
         strength: Strength::Required,
     };
     let is_right = found.is_empty();
-    check(world, claim, &format!("{when}, {loads} pairs of devices: {}", said(&found)), is_right)?;
+    check(world, claim, &format!("{}, {loads} pairs of devices: {}", when.name(), said(&found)), is_right)?;
     Ok(loads)
 }
 
@@ -520,7 +549,7 @@ pub struct Load {
 /// A device had no room for what its limits state.
 pub fn check_full_load(world: &mut World, test: &str) -> Result<Load, Failure> {
     let mut load =
-        Load { receivers: load_with_transfers(world, test, "in the sessions of the run")?, ..Load::default() };
+        Load { receivers: load_with_transfers(world, test, When::InTheSessionsOfTheRun)?, ..Load::default() };
     let devices = sound_devices(world)?;
     let Some(host) = host_among(world, &devices)? else { return Ok(load) };
     load.codes = load_with_codes(world, test, host)?;
@@ -530,7 +559,7 @@ pub fn check_full_load(world: &mut World, test: &str) -> Result<Load, Failure> {
         return Ok(load);
     }
     load.sessions = find_missing_sessions(world, test, host, &devices)?;
-    load.receivers_anew = load_with_transfers(world, test, "in new sessions")?;
+    load.receivers_anew = load_with_transfers(world, test, When::InNewSessions)?;
     Ok(load)
 }
 

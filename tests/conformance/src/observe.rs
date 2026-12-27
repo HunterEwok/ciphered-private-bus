@@ -495,6 +495,24 @@ fn announcement_of_kinds<'a>(bytes: &'a [u8], kinds: &[cpb_message_kind]) -> Opt
     })
 }
 
+/// The kind of the announcement inside `bytes`, if it is one of the device `reference`: a device also sends back
+/// the announcements of others (format 7.1, 7.2, 7.3).
+#[must_use]
+pub fn own_announcement(bytes: &[u8], reference: &[u8]) -> Option<cpb_message_kind> {
+    let announcement = announcement_of(bytes)?;
+    let device = announcement.get(MESSAGE_HEADER_LENGTH.checked_add(EPOCH_LENGTH)?..)?;
+    device.starts_with(reference).then(|| message_kind(announcement)).flatten()
+}
+
+/// Bytes that begin as an announcement of `kind` by the device `reference`, for the unit tests.
+#[cfg(test)]
+pub(crate) fn announcement_like(kind: cpb_message_kind, reference: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0, u8::try_from(kind.0).unwrap_or_default()];
+    bytes.resize(MESSAGE_HEADER_LENGTH + EPOCH_LENGTH, 0);
+    bytes.extend_from_slice(reference);
+    bytes
+}
+
 /// The session announcement inside `bytes`: the message itself, or the one an announcement with
 /// line ends with (format 7.5); none for other messages.
 #[must_use]

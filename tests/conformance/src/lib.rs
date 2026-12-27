@@ -45,6 +45,7 @@ pub mod schedules;
 pub mod scripts;
 pub mod short_codes;
 pub mod states;
+pub mod unheard;
 pub mod vectors;
 
 use cpb_simulator::World;

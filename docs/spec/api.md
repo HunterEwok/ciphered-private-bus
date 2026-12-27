@@ -319,14 +319,26 @@ fails when a call exceeds it. A device whose stack is small chooses the build ac
    that holds no random seed needs them for its first one (Section 2.5). Optionally, it chooses the
    diagnostics mode (Section 9.3).
 3. It gives back every record it holds with `cpb_core_load_record`, in any order of records and in
-   order of the parts of each (Section 5.2). A device that holds no records is new: it makes its
-   device key with `cpb_core_generate_device_key`, or names a key held outside with
-   `cpb_core_set_external_device_key`.
+   order of the parts of each (Section 5.2). A device that holds no record of a device key is new:
+   after its records it makes its device key with `cpb_core_generate_device_key`, or names a key
+   held outside with `cpb_core_set_external_device_key`. Such a device can hold only the record of
+   the boot count and the random seed, which it wrote before its key, and the registration of a
+   printed short bootstrapping code (Section 7.3): the call takes them, any other record gives
+   `CPB_STATUS_INVALID_RECORD`, and no record is given back after it. A device whose key is held
+   outside keeps a record of the public key and gives it back at the next start as any record; it
+   does not name the key again.
 4. It calls `cpb_core_start_session`. The core raises the boot count, makes a new random seed and
    asks to store both in one record; once the application confirms the record, the core announces
    the session ([FORMAT], Section 7.1). A host without a group state starts no session: it goes on
    with what the group owner does on it (Section 8). The state snapshot shows that role before the
    first session (Section 5.3).
+
+The core takes the records given back with the first `cpb_core_start_session`, or, when they make
+the device a host without a group state, with the next `cpb_core_handle_timeout`. From the first
+record given back until then, more records may come whatever is polled in between, and a call that
+changes the device, its group, its codes or its records gives `CPB_STATUS_WRONG_STATE`, changes
+nothing and queues nothing. A new device that was given back its records therefore starts its
+session before it issues a code or begins its bootstrapping.
 
 ### 3.2. The Loop
 

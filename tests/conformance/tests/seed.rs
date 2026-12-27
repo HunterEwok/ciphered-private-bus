@@ -10,11 +10,15 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{new_device, state_of, step_ok};
+use cpb_conformance::catalog::{bootstrap_with_registered_code, short_code_suites, skip_without_short_code};
+use cpb_conformance::group::{bootstrap_with_host_code, hosted_group, new_device, state_of, step, step_ok};
 use cpb_conformance::observe::holds_record;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
+use cpb_simulator::storage::{AfterPowerLoss, RecordName, RecordStore};
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_key_location, cpb_record_kind, cpb_status};
+use cpb_sys::{
+    CPB_MIN_ENTROPY_LENGTH, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_key_location, cpb_record_kind, cpb_status,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5345_4544_3135;
@@ -228,4 +232,238 @@ fn a_device_without_a_random_seed_begins_no_session() -> Result<(), Failure> {
         && started.is_ok()
         && counted_then;
     check(&world, claim, &observed, held)
+}
+
+/// Why a new device holds its random seed and no device key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SeedAlone {
+    /// It has no random number generator of its own: its maker ran the core once with random bytes, up to the
+    /// record of the random seed.
+    GivenByItsMaker,
+    /// Its power failed between the write of the random seed and that of the device key.
+    LeftByAPowerLoss,
+}
+
+/// Where the device key is that the device then gets.
+const KEY_LOCATIONS: [cpb_key_location; 2] = [cpb_key_location::CPB_KEY_IN_LIBRARY, cpb_key_location::CPB_KEY_EXTERNAL];
+
+/// The records of a device that holds its first random seed alone, for the reason `why`.
+fn seed_alone(world: &mut World, test: &str, suite: cpb_cipher_suite, why: SeedAlone) -> Result<RecordStore, Failure> {
+    let device = world.add_device("device that wrote its random seed", DeviceConfig::new(suite));
+    let prepared = world.prepare_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", prepared)?;
+    let _ = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(suite)?;
+    world.settle(Participant::Device(device))?;
+    if why == SeedAlone::LeftByAPowerLoss {
+        world.store_policy.hold = true;
+        let made = world.make_device_key(device, suite)?;
+        world.store_policy.hold = false;
+        step_ok(world, test, "api.md 2.5, 3.1", made)?;
+    }
+    world.lose_power_choosing(device, |_| AfterPowerLoss::Old)?;
+    let records = world.devices.get(device).ok_or("no such device")?.store.clone();
+    let kinds: Vec<u32> = records.names().iter().map(|name| name.kind).collect();
+    step(
+        world,
+        test,
+        "api.md 2.5, 5.2",
+        "the first cpb_core_generate_device_key of a new device has the random seed written before the device key",
+        &format!("{why:?}: kinds of the records {kinds:?}"),
+        kinds == [cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0],
+    )?;
+    Ok(records)
+}
+
+/// A device that started as `start` says, got nothing but `records` back, and then its key: made in the core, or
+/// `key` from outside. Gives the device and the last call.
+fn gets_a_key(
+    world: &mut World,
+    test: &str,
+    suite: cpb_cipher_suite,
+    (records, start): (&RecordStore, Start),
+    (location, key): (cpb_key_location, &[u8]),
+) -> Result<(usize, cpb_status), Failure> {
+    let mut config = DeviceConfig::new(suite);
+    config.device_key_location = location;
+    let device = world.add_device("device without a key", config);
+    world.restore_records(device, records)?;
+    let prepared = world.prepare_device(device, start)?;
+    step_ok(world, test, "api.md 3.1, 5.2", prepared)?;
+    let given = give_a_key(world, device, suite, (location, key))?;
+    Ok((device, given))
+}
+
+/// The call that gives a device its key: made in the core, or `key` from outside.
+fn give_a_key(
+    world: &mut World,
+    device: usize,
+    suite: cpb_cipher_suite,
+    (location, key): (cpb_key_location, &[u8]),
+) -> Result<cpb_status, Failure> {
+    let call = if location == cpb_key_location::CPB_KEY_EXTERNAL {
+        world.set_external_device_key(device, suite, key)?
+    } else {
+        world.make_device_key(device, suite)?
+    };
+    Ok(call.status)
+}
+
+/// How a device starts that holds its seed for the reason `why`: without random bytes where it has no generator.
+fn starts_as(why: SeedAlone) -> Start {
+    match why {
+        SeedAlone::GivenByItsMaker => Start { entropy: NO_RANDOM_INPUT, ..Start::default() },
+        SeedAlone::LeftByAPowerLoss => Start::default(),
+    }
+}
+
+/// A device that holds its first random seed and no device key is new: once it got that record back, it makes its
+/// key, or takes the one held outside, and starts, then and again from its records, as the device with that key.
+/// With the key in the core it is bootstrapped. The call that gives the key takes the records, so none is given back
+/// after it.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_device_with_its_random_seed_alone_gets_its_key_and_starts() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/seed.rs::a_new_device_with_its_random_seed_alone_gets_its_key_and_starts";
+    const START_OF_RECORD: u64 = 0;
+    let suite = life_cycle_suite();
+    for why in [SeedAlone::GivenByItsMaker, SeedAlone::LeftByAPowerLoss] {
+        for location in KEY_LOCATIONS {
+            let mut world = World::new(SEED);
+            let key_owner = new_device(&mut world, TEST, "device whose key is given", suite)?;
+            let key = world.device_key(key_owner)?;
+            let records = seed_alone(&mut world, TEST, suite, why)?;
+            let (device, given) = gets_a_key(&mut world, TEST, suite, (&records, starts_as(why)), (location, &key))?;
+            let started = world.start_session(device)?.status;
+            let ok = cpb_status::CPB_STATUS_OK;
+            let claim = Claim {
+                test: TEST,
+                requirements: &[],
+                section: "format 15; api.md 2.5, 3.1, 5.2, 5.4",
+                expected: "a device that got back the record of its random seed alone is new: \
+                           cpb_core_generate_device_key, made again once the new random seed is written, or \
+                           cpb_core_set_external_device_key returns CPB_STATUS_OK, without random bytes too, and so \
+                           does cpb_core_start_session",
+                strength: Strength::Required,
+            };
+            let observed = format!("{why:?}, {location:?}: the key {given:?}, the start {started:?}");
+            check(&world, claim, &observed, given == ok && started == ok)?;
+
+            let (late, given) = gets_a_key(&mut world, TEST, suite, (&records, starts_as(why)), (location, &key))?;
+            let name = RecordName { kind: cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0, index: 0 };
+            let bytes = records.get(name).ok_or("no random seed")?.bytes.clone();
+            let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            let core = world.devices.get_mut(late).ok_or("no such device")?;
+            let further = core.load_record_part(name, length, START_OF_RECORD, &bytes)?.status;
+            let claim = Claim {
+                section: "api.md 3.1, 5.2, A.1",
+                expected: "the call that gives a new device its key takes the records given back: \
+                           cpb_core_load_record after it returns CPB_STATUS_WRONG_STATE",
+                ..claim
+            };
+            let observed = format!("{why:?}, {location:?}: the key {given:?}, a record after it {further:?}");
+            check(&world, claim, &observed, given == ok && further == cpb_status::CPB_STATUS_WRONG_STATE)?;
+
+            let had = world.device_key(device)?;
+            world.lose_power(device)?;
+            let prepared = world.prepare_device(device, starts_as(why))?;
+            step_ok(&world, TEST, "api.md 3.1, 5.2", prepared)?;
+            let another = give_a_key(&mut world, device, suite, (location, &key))?;
+            let again = world.start_session(device)?.status;
+            let kept = world.device_key(device)?;
+            let claim = Claim {
+                section: "api.md 3.1, 5.2, 5.4, A.3, A.4",
+                expected: "started again from its records, one of which is that of its device key, made in the core or \
+                           held outside, the device has the same key: a call that gives it one returns \
+                           CPB_STATUS_WRONG_STATE, and cpb_core_start_session CPB_STATUS_OK",
+                ..claim
+            };
+            let is_same = kept == had;
+            let observed =
+                format!("{why:?}, {location:?}: another key {another:?}, the start {again:?}, the same key {is_same}");
+            check(&world, claim, &observed, another == cpb_status::CPB_STATUS_WRONG_STATE && again == ok && is_same)?;
+            if location == cpb_key_location::CPB_KEY_IN_LIBRARY {
+                let group = hosted_group(&mut world, TEST, suite)?;
+                bootstrap_with_host_code(&mut world, TEST, &group, device, b"device with its key")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What the maker of a device wrote with the registration of the short code it printed on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    /// The first random seed: the device has no random number generator of its own.
+    ARandomSeed,
+    /// Nothing: the device has one.
+    Nothing,
+}
+
+/// The records of a device whose short code is printed, as its maker writes them, and the digits of the code. The
+/// registration is that of a code made on a device of the maker: it names neither the device nor its key.
+fn with_a_printed_code(
+    world: &mut World,
+    test: &str,
+    suite: cpb_cipher_suite,
+    beside: Beside,
+) -> Result<(RecordStore, String), Failure> {
+    let mut records = match beside {
+        Beside::ARandomSeed => seed_alone(world, test, suite, SeedAlone::GivenByItsMaker)?,
+        Beside::Nothing => RecordStore::new(),
+    };
+    let maker = new_device(world, test, "device of the maker", suite)?;
+    let (call, digits) = world.issue_short_code(maker, CPB_MIN_PBKDF_ITERATIONS)?;
+    step_ok(world, test, "api.md 7.3", call)?;
+    let name = RecordName { kind: cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION.0, index: 0 };
+    let holder = world.devices.get(maker).ok_or("no such device")?;
+    records.put(name, holder.store.get(name).ok_or("no registration of the short code")?.clone());
+    Ok((records, digits))
+}
+
+/// A device whose short code is printed holds the registration of the code before it has a key, with its first
+/// random seed or without one: it is new, makes its key or takes the one held outside, and starts. With the key
+/// in the core it is bootstrapped with the printed code.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_device_with_a_printed_code_gets_its_key_and_is_bootstrapped() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/seed.rs::a_new_device_with_a_printed_code_gets_its_key_and_is_bootstrapped";
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
+    let kinds = [(Beside::ARandomSeed, NO_RANDOM_INPUT), (Beside::Nothing, Start::default().entropy)];
+    let cases = suites.into_iter().flat_map(|suite| kinds.map(|kind| (suite, kind)));
+    for (suite, (beside, entropy)) in cases {
+        for location in KEY_LOCATIONS {
+            let mut world = World::new(SEED);
+            let group = hosted_group(&mut world, TEST, suite)?;
+            let key_owner = new_device(&mut world, TEST, "device whose key is given", suite)?;
+            let key = world.device_key(key_owner)?;
+            let (records, digits) = with_a_printed_code(&mut world, TEST, suite, beside)?;
+            let start = Start { entropy, ..Start::default() };
+            let (device, given) = gets_a_key(&mut world, TEST, suite, (&records, start), (location, &key))?;
+            let started = world.start_session(device)?.status;
+            let ok = cpb_status::CPB_STATUS_OK;
+            let claim = Claim {
+                test: TEST,
+                requirements: &[],
+                section: "format 8.6; api.md 2.5, 3.1, 5.2, 7.3",
+                expected: "a device that got back the registration of its printed short code, with its first random \
+                           seed or without one, and no device key is new: cpb_core_generate_device_key, made again \
+                           once a new random seed is written, or cpb_core_set_external_device_key returns \
+                           CPB_STATUS_OK, and so does cpb_core_start_session",
+                strength: Strength::Required,
+            };
+            let observed =
+                format!("{suite:?}, beside it {beside:?}, {location:?}: the key {given:?}, the start {started:?}");
+            check(&world, claim, &observed, given == ok && started == ok)?;
+            if location == cpb_key_location::CPB_KEY_IN_LIBRARY {
+                world.settle(Participant::Device(device))?;
+                bootstrap_with_registered_code(&mut world, TEST, &group, (device, &digits), b"device with a label")?;
+            }
+        }
+    }
+    Ok(())
 }

@@ -4,9 +4,10 @@
 //! What the tests of the short bootstrapping code share (format 8.6): attempts that fail on a changed
 //! confirmation, and the two records a new device keeps of its code.
 
+use cpb_simulator::interface::EventDetail;
 use cpb_simulator::storage::Operation;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_record_kind};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
 
 use crate::Failure;
 use crate::catalog::SHORT_CODE_WINDOW_SECONDS;
@@ -91,4 +92,23 @@ pub fn failed_attempts_in_a_window(
     let call = world.revoke_bootstrapping_code(host, typed.code_id)?;
     step_ok(world, test, "api.md 7.2", call)?;
     Ok(answer)
+}
+
+/// The counts of failed attempts of a new device, all and in a row, and why its window closed.
+pub type ShortCodeCounts = (u32, u32, u32);
+
+/// What the events of `kind` a new device reported since `mark` say of its short code.
+#[must_use]
+pub fn short_code_events(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Vec<ShortCodeCounts> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == kind)
+        .filter_map(|event| match &event.detail {
+            EventDetail::ShortCode { failures, failures_in_a_row, close_reason } => {
+                Some((*failures, *failures_in_a_row, *close_reason))
+            }
+            _ => None,
+        })
+        .collect()
 }

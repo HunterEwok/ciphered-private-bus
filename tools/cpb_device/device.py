@@ -1151,10 +1151,12 @@ class Device:
 
     # The short bootstrapping code, as the new device (Section 8.6).
 
-    def announce_short_code(self, digits: bytes, proposed_name: bytes) -> None:
-        """Issues the short code `digits` with a new salt and announces its session under it."""
+    def announce_short_code(self, digits: bytes, proposed_name: bytes, salt: bytes | None = None) -> None:
+        """Issues the short code `digits` with a new salt, or with the `salt` a test gives, and announces its
+        session under it."""
         self.proposed_name = proposed_name
-        self.short_code_digits, self.short_code_salt = digits, short_code.new_salt(self.wire, self.random)
+        self.short_code_digits = digits
+        self.short_code_salt = salt or short_code.new_salt(self.wire, self.random)
         session = self.new_session()
         announcement = {
             "header": {},

@@ -231,9 +231,15 @@ fn confirm_all_that(world: &mut World, answered: impl Fn(usize, &Pending) -> boo
         for device in 0..world.devices.len() {
             world.answer_picked_stores(device, |pending| answered(device, pending))?;
         }
-        let _ = world.run_messages(SETTLE_STEPS)?;
+        if world.run_messages(SETTLE_STEPS)? == SETTLE_STEPS {
+            break;
+        }
     }
-    Ok(())
+    let in_flight = world.network.len();
+    if in_flight == 0 {
+        return Ok(());
+    }
+    Err(Failure::from(format!("{in_flight} messages still in flight after {SETTLE_STEPS} deliveries (api.md 3.2)")))
 }
 
 /// Confirms the first `count` writes `device` asks for while every write is held, one at a time, and every

@@ -16,6 +16,7 @@ use cpb_sys::{
 
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
+use crate::flow::MOST_BYTES_BEFORE_QUIET;
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
 use crate::network::{Envelope, Network, Participant};
 use crate::owner::{GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
@@ -35,6 +36,11 @@ const NO_PLATFORM_CODE: i32 = 0;
 /// The most store requests of a device that fail before it is quiet: a core that asks again each time at once
 /// would never be.
 const MOST_FAILURES_WITHOUT_QUIET: usize = 64;
+/// How many senders of the last messages an exchange without end is told with.
+const SENDERS_TOLD: usize = 4;
+/// With this variable set to 1, a store request for a record whose earlier request is not confirmed breaks a
+/// rule of the interface in every world.
+pub const ONE_STORE_REQUEST_VARIABLE: &str = "CPB_CHECK_ONE_STORE_REQUEST";
 
 /// What a device did with a message given quietly (`World::inject_quietly`).
 #[derive(Clone, Debug)]
@@ -60,6 +66,8 @@ pub enum Happening {
     Event(Event),
     /// A log record.
     Log(LogRecord),
+    /// A core in debug mode gave the log record of a step.
+    Step(LogRecord),
     /// What the layer above a core did (`crate::device::Layer`), or a call into it, as it tells it.
     Layer(String),
     /// A message put in flight.
@@ -390,6 +398,11 @@ pub struct Start {
     pub record_part: usize,
     /// The order in which records are given back.
     pub record_order: RecordOrder,
+    /// Whether the application polls the core and answers what it gives after each record, as after every
+    /// input (api.md 3.2), and not only once it has given back all of them.
+    pub polls_between_records: bool,
+    /// How many of the records, the first in that order, are given back; `World::give_back` gives the others.
+    pub first_records: usize,
 }
 
 impl Default for Start {
@@ -399,6 +412,8 @@ impl Default for Start {
             generate_key: None,
             record_part: WHOLE,
             record_order: RecordOrder::FromTheSeed,
+            polls_between_records: false,
+            first_records: WHOLE,
         }
     }
 }
@@ -408,8 +423,14 @@ impl Default for Start {
 pub enum RecordOrder {
     /// An order drawn from the seed of the run.
     FromTheSeed,
+    /// The order of the names.
+    ByName,
     /// The reverse of the order of the names.
     Reversed,
+    /// The order of the names, but with the record at this place in it before all others.
+    First(usize),
+    /// The order of the names, but with the record at this place in it after all others.
+    Last(usize),
 }
 
 /// A check run after every step of a run, with the world as it is then: what a test holds to of
@@ -486,6 +507,9 @@ pub struct World {
     /// The kinds of record whose writes and deletions stay unconfirmed, each with its device: the
     /// writes of everything else are answered as `store_policy` says.
     pub left_unconfirmed: Vec<(usize, cpb_record_kind)>,
+    /// Whether a store request for a record whose earlier request is not confirmed breaks a rule of the
+    /// interface; as `ONE_STORE_REQUEST_VARIABLE` says when the world is made.
+    pub one_store_request_for_a_record: bool,
     /// The kinds of record whose deletions fail, each with its device: the record stays, and the deletion is
     /// confirmed with `CPB_STATUS_STORAGE_FAILED`.
     pub kept_at_deletion: Vec<(usize, cpb_record_kind)>,
@@ -591,6 +615,7 @@ impl World {
             history: Vec::new(),
             store_policy: StorePolicy::default(),
             left_unconfirmed: Vec::new(),
+            one_store_request_for_a_record: std::env::var(ONE_STORE_REQUEST_VARIABLE).is_ok_and(|value| value == "1"),
             kept_at_deletion: Vec::new(),
             fails_at_write: Vec::new(),
             kept_deletions: 0,
@@ -952,14 +977,46 @@ impl World {
         let store = &self.device(position)?.store;
         let held = store.records().map(|(name, record)| (*name, RecordMark::of(record))).collect();
         self.log(participant, Happening::RecordsHeld(held));
-        let order = self.record_order(names, start.record_order);
-        let call = self.device(position)?.load_records(start.record_part, &order)?;
+        let mut order = self.record_order(names, start.record_order);
+        order.truncate(start.first_records);
+        let (last, before) = if start.polls_between_records {
+            order
+                .split_last()
+                .map_or((order.as_slice(), order.as_slice()), |(last, before)| (std::slice::from_ref(last), before))
+        } else {
+            (order.as_slice(), [].as_slice())
+        };
+        for name in before {
+            let call = self.device(position)?.load_records(start.record_part, std::slice::from_ref(name))?;
+            if !self.called(participant, call).is_ok() {
+                return Ok(call);
+            }
+            self.settle(participant)?;
+        }
+        let call = self.device(position)?.load_records(start.record_part, last)?;
         if !self.called(participant, call).is_ok() {
             return Ok(call);
+        }
+        if start.polls_between_records {
+            self.settle(participant)?;
         }
         if let (true, Some(suite)) = (empty, start.generate_key) {
             return self.make_device_key(position, suite);
         }
+        Ok(call)
+    }
+
+    /// Gives back the records `names` that a device holds, in that order, and answers its outputs. Returns the
+    /// first call that did not return `CPB_STATUS_OK`, or the last call made.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn give_back(&mut self, position: usize, names: &[RecordName]) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let call = self.device(position)?.load_records(WHOLE, names)?;
+        self.called(participant, call);
+        self.settle(participant)?;
         Ok(call)
     }
 
@@ -1003,6 +1060,15 @@ impl World {
     fn record_order(&mut self, mut names: Vec<RecordName>, order: RecordOrder) -> Vec<RecordName> {
         match order {
             RecordOrder::Reversed => names.reverse(),
+            RecordOrder::First(place) if place < names.len() => {
+                let name = names.remove(place);
+                names.insert(0, name);
+            }
+            RecordOrder::Last(place) if place < names.len() => {
+                let name = names.remove(place);
+                names.push(name);
+            }
+            RecordOrder::ByName | RecordOrder::First(_) | RecordOrder::Last(_) => {}
             RecordOrder::FromTheSeed => {
                 for last in (1..names.len()).rev() {
                     let bound = u64::try_from(last).unwrap_or(u64::MAX).saturating_add(1);
@@ -1052,6 +1118,7 @@ impl World {
             let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
                 self.failures_without_quiet = 0;
+                self.device(position)?.is_quiet_now();
                 return self.cut_the_power_if_due(position, true);
             }
             if !self.answer_in_order(participant, &stores)? {
@@ -1111,6 +1178,9 @@ impl World {
                 Operation::Delete => None,
             };
             self.log(participant, Happening::StoreAsked { store_id: store.store_id, name: store.name, record });
+            if self.one_store_request_for_a_record {
+                self.check_no_earlier_request(position, store)?;
+            }
         }
         for transmit in outputs.transmits {
             if transmit.destination == Destination::Application {
@@ -1127,6 +1197,9 @@ impl World {
         for record in outputs.logs {
             self.log(participant, Happening::Log(record));
         }
+        for record in outputs.steps {
+            self.log(participant, Happening::Step(record));
+        }
         for line in outputs.layer {
             self.log(participant, Happening::Layer(line));
         }
@@ -1134,6 +1207,23 @@ impl World {
             self.ask_signer(participant, request)?;
         }
         Ok(outputs.stores)
+    }
+
+    /// A core asks to write or delete a record only once its earlier request for that record is confirmed
+    /// (api.md 5.2). A second one is noted once for each record of a device; the run goes on, since the
+    /// application carries the requests out in their order.
+    fn check_no_earlier_request(&mut self, position: usize, asked: &StoreRequest) -> Result<(), String> {
+        let device = self.device(position)?;
+        if device.store.asked_earlier(asked.store_id, asked.name).is_none() {
+            return Ok(());
+        }
+        let RecordName { kind, index } = asked.name;
+        let detail = format!("a request for the record {kind:#06x} [{index}], whose earlier request is not confirmed");
+        let violation = Violation { function: "cpb_core_poll_store", detail };
+        if !device.violations.contains(&violation) {
+            device.violations.push(violation);
+        }
+        Ok(())
     }
 
     /// A message for one device carries the address the last message of that device came from, or
@@ -1534,6 +1624,7 @@ impl World {
             let stores = self.device(position)?.poll_stores()?;
             if stores.is_empty() {
                 self.failures_without_quiet = 0;
+                self.device(position)?.is_quiet_now();
                 return Ok(());
             }
             if !self.answer_in_order(Participant::Device(position), &stores)? {
@@ -1834,6 +1925,7 @@ impl World {
                 *slot = outputs.deadline;
             }
             delivery.checks.extend(outputs.logs.drain(..).map(|record| record.check));
+            outputs.steps.clear();
             delivery.changed |=
                 !outputs.events.is_empty() || !outputs.stores.is_empty() || !outputs.signature_requests.is_empty();
             delivery.more |= delivery.changed || !outputs.transmits.is_empty();
@@ -1841,6 +1933,7 @@ impl World {
             let asked = self.take_device_outputs(position, outputs)?;
             let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
+                self.device(position)?.is_quiet_now();
                 return Ok(delivery);
             }
             if !self.answer_in_order(Participant::Device(position), &stores)? {
@@ -1935,14 +2028,28 @@ impl World {
     ///
     /// # Errors
     ///
-    /// A participant broke a rule of the interface.
+    /// A participant broke a rule of the interface, or the messages of these steps together are longer than
+    /// `MOST_BYTES_BEFORE_QUIET`.
     pub fn run_messages(&mut self, steps: usize) -> Result<usize, String> {
+        let mut counted = self.seen.len();
+        let mut bytes = 0_usize;
         for taken in 0..steps {
             if self.network.is_empty() {
                 self.observe()?;
                 return Ok(taken);
             }
             self.step()?;
+            let sent = self.seen.get(counted..).unwrap_or_default();
+            bytes = sent.iter().fold(bytes, |sum, envelope| sum.saturating_add(envelope.bytes.len()));
+            counted = self.seen.len();
+            if bytes > MOST_BYTES_BEFORE_QUIET {
+                let last: Vec<Participant> =
+                    self.seen.iter().rev().take(SENDERS_TOLD).map(|envelope| envelope.from).collect();
+                return Err(format!(
+                    "the network is not quiet after {taken} deliveries, which gave rise to {bytes} bytes of messages, \
+                     the last of them from {last:?}"
+                ));
+            }
         }
         Ok(steps)
     }
@@ -1991,6 +2098,21 @@ impl World {
             }
         }
         events
+    }
+
+    /// The records a participant asked to write or to delete since `mark`, in order, each with whether it
+    /// asked to write it.
+    #[must_use]
+    pub fn stores_asked_since(&self, participant: Participant, mark: usize) -> Vec<(RecordName, bool)> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::StoreAsked { name, record, .. } => Some((*name, record.is_some())),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The signature requests a participant made since `mark`, by their numbers, in order.
@@ -2068,7 +2190,8 @@ impl World {
             .collect()
     }
 
-    /// The log records of a participant since `mark`, in order.
+    /// The log records of a participant since `mark`, in order, those of steps apart: what a test reads from the
+    /// log is the same in debug and in release mode.
     #[must_use]
     pub fn logs_since(&self, participant: Participant, mark: usize) -> Vec<&LogRecord> {
         self.history
@@ -2077,6 +2200,20 @@ impl World {
             .filter(|entry| entry.participant == participant)
             .filter_map(|entry| match &entry.happening {
                 Happening::Log(record) => Some(record),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log records of the steps of a participant since `mark`, in order (api.md 9.3).
+    #[must_use]
+    pub fn steps_since(&self, participant: Participant, mark: usize) -> Vec<&LogRecord> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Step(record) => Some(record),
                 _ => None,
             })
             .collect()
@@ -2192,10 +2329,10 @@ mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
     use super::{
-        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, ShownPeer, StoreFault, World,
-        is_evidence,
+        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, RecordOrder, ShownPeer,
+        StoreFault, World, is_evidence,
     };
-    use crate::device::{DeviceConfig, StoreRequest};
+    use crate::device::{DeviceConfig, Outputs, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
     use crate::storage::{AfterPowerLoss, Operation, Pending, RecordName};
@@ -2351,6 +2488,21 @@ mod tests {
         Ok(())
     }
 
+    /// The orders that name a place move that record alone, and a place past the last moves none.
+    #[test]
+    fn a_record_is_given_back_before_or_after_all_others() {
+        let mut world = World::new(SEED);
+        let mut in_order = |order| -> Vec<u32> {
+            let names = (0..4).map(|index| RecordName { kind: 1, index }).collect();
+            world.record_order(names, order).into_iter().map(|name| name.index).collect()
+        };
+        assert_eq!(in_order(RecordOrder::ByName), [0, 1, 2, 3]);
+        assert_eq!(in_order(RecordOrder::Reversed), [3, 2, 1, 0]);
+        assert_eq!(in_order(RecordOrder::First(2)), [2, 0, 1, 3]);
+        assert_eq!(in_order(RecordOrder::Last(1)), [0, 2, 3, 1]);
+        assert_eq!(in_order(RecordOrder::Last(4)), [0, 1, 2, 3]);
+    }
+
     /// Whatever the policy, a request waits behind an earlier one for its record, and none is answered before it.
     #[test]
     fn a_request_waits_while_an_earlier_one_for_its_record_does() -> Result<(), String> {
@@ -2370,6 +2522,27 @@ mod tests {
         assert_eq!(answered.iter().map(|store| store.store_id).collect::<Vec<_>>(), [OF_ANOTHER_RECORD]);
         let refused = world.answer_store(Participant::Device(position), &request(LATER, NAME));
         assert!(refused.is_err_and(|error| error.contains("before the earlier one 1")));
+        Ok(())
+    }
+
+    /// With the check on, a second request for a record is a broken rule, noted once; without it, none is.
+    #[test]
+    fn a_second_request_for_a_record_breaks_a_rule_when_it_is_checked() -> Result<(), String> {
+        const FIRST: u32 = 1;
+        const SECOND: u32 = 2;
+        const THIRD: u32 = 3;
+        const NAME: RecordName = RecordName { kind: 1, index: 0 };
+        for (is_checked, broken_rules) in [(false, 0), (true, 1)] {
+            let (mut world, position) = world_with_a_device()?;
+            world.one_store_request_for_a_record = is_checked;
+            for store_id in [FIRST, SECOND, THIRD] {
+                world.device(position)?.store.request(Pending { store_id, name: NAME, operation: Operation::Delete });
+                let stores = vec![StoreRequest { store_id, name: NAME, operation: Operation::Delete }];
+                world.take_device_outputs(position, Outputs { stores, ..Outputs::default() })?;
+            }
+            let broken = world.violations();
+            assert_eq!(broken.len(), broken_rules, "{broken:?}");
+        }
         Ok(())
     }
 

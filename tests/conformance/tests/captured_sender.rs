@@ -33,7 +33,7 @@ use cpb_conformance::states::{
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{Record, RecordName};
-use cpb_simulator::{DeviceConfig, Participant, Start, World};
+use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
     cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
 };
@@ -366,7 +366,7 @@ fn record_near_the_largest_boot_count(
 }
 
 /// A device reaches the largest boot count by its own start (format 13.2). It has a device key of its
-/// own and, as its maker could write it, a boot count near the largest one: the record of another
+/// own and, in place of the record of its boot count, one with a count near the largest: that of another
 /// device, which `record_near_the_largest_boot_count` makes. As a group member it announces the
 /// session it starts under the largest boot count, and is no less a group member in it; it starts no
 /// other session after it, and stops with `CPB_STOP_BOOT_COUNT_EXHAUSTED` when that session ends.
@@ -384,14 +384,11 @@ fn device_that_starts_under_the_largest_boot_count_stops_after_it() -> Result<()
         let mut group = hosted_group(&mut world, TEST, suite)?;
         let (name, boot_count) = record_near_the_largest_boot_count(&mut world, TEST, &captured, &mut group, suite)?;
         let reader = captured.add_detached(&mut world, "reader", suite)?;
-        let device = world.add_device("member", DeviceConfig::new(suite));
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        world.lose_power(device)?;
         world.devices.get_mut(device).ok_or("no such device")?.store.put(name, boot_count);
-        let call = world.prepare_device(device, Start::default())?;
+        let call = world.start_device(device, Start::default())?;
         step_ok(&world, TEST, "api.md 3.1, 5.2", call)?;
-        let call = world.make_device_key(device, suite)?;
-        step_ok(&world, TEST, "api.md 3.1", call)?;
-        let call = world.start_session(device)?;
-        step_ok(&world, TEST, "api.md 3.1", call)?;
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
         let participant = Participant::Device(device);

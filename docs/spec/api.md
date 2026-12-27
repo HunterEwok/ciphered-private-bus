@@ -177,6 +177,14 @@ to perform necessary allocations" [BEARSSL].
 A structure that the application passes to the library stays the application's; the library copies
 what it keeps before the function returns.
 
+The buffers of one call are apart. An output of a call MUST NOT share a byte with another pointer of
+the same call, and no buffer of a call, read or written, may lie in the memory of the object the
+call is made on. An output is a buffer over the whole capacity stated for it, the place of a length
+or a number, or a structure the call fills. A call that breaks this returns
+`CPB_STATUS_INVALID_ARGUMENT` and writes nothing. The library compares the addresses as the call
+states them, so a capacity stated larger than the buffer is may reach another pointer of the call;
+a pointer to no bytes overlaps nothing.
+
 ### 2.3. Versions and Structure Sizes
 
 `CPB_API_VERSION_MAJOR`, `CPB_API_VERSION_MINOR` and `CPB_API_VERSION_PATCH` give the version of the
@@ -299,8 +307,9 @@ the C interface is one static library with one header. A build MAY leave out par
 does not need: hosting a group, with which the group owner manages it (Section 8), and private keys
 held in the library, with which the functions for owner keys kept as bytes go (Section 8.1).
 `cpb_build_features` returns the parts the build has as a set of `cpb_build_feature` bits; a
-function of a part left out returns `CPB_STATUS_NOT_BUILT`. A build for a microcontroller that never
-hosts contains only the group member, bootstrapping as a new device, and the external signer.
+function of a part left out returns `CPB_STATUS_NOT_BUILT`, whatever its arguments and the state of
+its object. A build for a microcontroller that never hosts contains only the group member,
+bootstrapping as a new device, and the external signer.
 
 No panic or other failure of the library crosses the interface: a defect of the library gives
 `CPB_STATUS_INTERNAL` with a log record. The interface uses only fixed-width integers, `size_t`,
@@ -380,7 +389,8 @@ Before it frees the memory of a core, the application calls `cpb_core_wipe`. The
 with zeros everything the object holds in that memory: its keys, its secrets, its sessions and the
 state of its random generator, with writes the compiler may not remove, as the `zeroize` crate does
 [ZEROIZE]. It leaves only a mark, by which every later call on the object returns
-`CPB_STATUS_WRONG_STATE`; a new object is made with `cpb_core_init`. Freed memory that was not wiped
+`CPB_STATUS_WRONG_STATE`, except a function of a part the build left out (Section 2.7); a new object
+is made with `cpb_core_init`. Freed memory that was not wiped
 still holds the keys of the device until it is written over.
 
 The records in nonvolatile memory are the application's (Section 5.2); wiping the object does not
@@ -1354,7 +1364,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_OK` | 0 | `CPB_ERROR_CLASS_NONE` | Done. |
 | `CPB_STATUS_EMPTY` | 1 | `CPB_ERROR_CLASS_NONE` | A poll function has nothing to give now. Not an error. |
 | `CPB_STATUS_DISCARDED` | 2 | `CPB_ERROR_CLASS_EXPECTED` | The core discarded the message it was given (format 3.5) and sends nothing in answer, except as api.md 4.1 says. Not an error of the caller: the log record names the check that failed. |
-| `CPB_STATUS_INVALID_ARGUMENT` | 3 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of the first minor version (api.md 2.3). |
+| `CPB_STATUS_INVALID_ARGUMENT` | 3 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An argument is out of its range, a pointer that must not be NULL is NULL, a struct_size is smaller than the structure of the first minor version (api.md 2.3), or an output of the call overlaps another pointer of it or a buffer of the call lies in the memory of its object (api.md 2.2). |
 | `CPB_STATUS_BUFFER_TOO_SMALL` | 4 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An output buffer is too small; the length it needs is returned. |
 | `CPB_STATUS_MEMORY_TOO_SMALL` | 5 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is smaller than the size the memory_size function returned for the same configuration. |
 | `CPB_STATUS_MISALIGNED_MEMORY` | 6 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |

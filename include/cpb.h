@@ -230,8 +230,10 @@ typedef enum cpb_status {
      */
     CPB_STATUS_DISCARDED = 2,
     /**
-     * An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is
-     * smaller than the structure of the first minor version (api.md 2.3).
+     * An argument is out of its range, a pointer that must not be NULL is NULL, a struct_size is
+     * smaller than the structure of the first minor version (api.md 2.3), or an output of the call
+     * overlaps another pointer of it or a buffer of the call lies in the memory of its object
+     * (api.md 2.2).
      */
     CPB_STATUS_INVALID_ARGUMENT = 3,
     /**

@@ -13,6 +13,7 @@ group owner keeps.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Protocol
 
 from cryptography.exceptions import InvalidSignature
@@ -44,6 +45,8 @@ MLDSA65_PUBLIC_KEY_LENGTH = 1952
 MLDSA65_SIGNATURE_LENGTH = 3309
 MLDSA87_PUBLIC_KEY_LENGTH = 2592
 MLDSA87_SIGNATURE_LENGTH = 4627
+# How many key pairs and signatures a process keeps: of the longest signatures, 16 MiB.
+KEPT_RESULTS = 1024
 
 
 class SignatureScheme(Protocol):
@@ -64,6 +67,20 @@ class SignatureScheme(Protocol):
     def sign(self, private_key: bytes, message: bytes) -> bytes: ...
 
     def verify(self, public_key: bytes, message: bytes, signature: bytes) -> bool: ...
+
+
+@lru_cache(maxsize=KEPT_RESULTS)
+def signature_of(scheme: SignatureScheme, private_key: bytes, message: bytes) -> bytes:
+    """The signature of the scheme, made once: the same content under the same key has the same signature, and tests
+    that begin many groups from one seed sign the same content in each. One of SLH-DSA-SHA2-192s takes
+    seconds here."""
+    return scheme.sign(private_key, message)
+
+
+@lru_cache(maxsize=KEPT_RESULTS)
+def key_pair_of(scheme: SignatureScheme, seed: bytes) -> tuple[bytes, bytes]:
+    """The key pair of the scheme from a seed, made once."""
+    return scheme.key_pair(seed)
 
 
 def scalar_from_seed(seed: bytes, order: int) -> int:

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 
 from gostcrypto import gostcipher, gosthash
 from gostcrypto.gostsignature import gost_34_10_2012 as gost_signature
@@ -227,14 +227,14 @@ class GostCurve:
             return gost_signature.new(mode, dict(zip(CANONICAL_PARAMETER_NAMES, self.given, strict=True)))
         return gost_signature.new(mode, gost_signature.CURVES_R_1323565_1_024_2019[self.identifier])
 
-    @property
+    @cached_property
     def canonical(self) -> dict[str, int]:
         """p, a, b, m, q, x, y as gostcrypto holds them once a curve of twisted Edwards form is
         converted ([RFC7836], Section 5.2)."""
         signer = self.signer
         return {name: getattr(signer, f"_{name}") for name in CANONICAL_PARAMETER_NAMES}
 
-    @property
+    @cached_property
     def curve(self) -> PrimeCurve:
         values = self.canonical
         return PrimeCurve(

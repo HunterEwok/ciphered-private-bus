@@ -20,6 +20,7 @@ use super::events::{
     EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_CLOSED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED,
     EVENT_KIND_UPDATE_UNAVAILABLE,
 };
+use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::session::SIGNING_KEY_RECOVERY;
 use super::transmit::Destination;
@@ -407,6 +408,19 @@ fn an_owner_key_update_not_sent_yet_goes_to_no_device_after_the_group_closure() 
     assert!(sent.iter().all(|sent| kind_of(&sent.bytes) != MessageKind::OwnerKeyUpdate), "{sent:?}");
 }
 
+/// A `KeyNotInGroup` that names the key of `device` and its session `session`.
+fn key_not_in_group(device: &KeyReference, session: &KeyReference) -> Vec<u8> {
+    let notice = KeyNotInGroup {
+        minor_version: OWN_MINOR_VERSION,
+        device: device.as_bytes(),
+        session: session.as_bytes(),
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    notice.write(first_suite(), &mut bytes).unwrap();
+    bytes.0
+}
+
 /// The one message node `from` sends now, which is of `kind`.
 fn the_one_sent(nodes: &mut [Node<'_>], from: usize, kind: MessageKind) -> Vec<u8> {
     let sent = poll_message(&mut nodes[from].core).unwrap();
@@ -444,16 +458,9 @@ fn a_host_whose_group_state_is_of_an_earlier_epoch_tells_a_removed_device_once_i
     assert!(poll_message(&mut nodes[HOST].core).is_none());
     // Nor does it answer that group state, which the device shows to anyone who tells it that its key is in
     // no group.
-    let (device, session) = (nodes[FIRST].device(), nodes[FIRST].core.session.unwrap().reference);
-    let notice = KeyNotInGroup {
-        minor_version: OWN_MINOR_VERSION,
-        device: device.as_bytes(),
-        session: session.as_bytes(),
-        tail: &[],
-    };
-    let mut bytes = Bytes::default();
-    notice.write(first_suite(), &mut bytes).unwrap();
-    give_to(&mut nodes, FIRST, SECOND, &bytes.0).unwrap();
+    let session = nodes[FIRST].core.session.unwrap().reference;
+    let notice = key_not_in_group(&nodes[FIRST].device(), &session);
+    give_to(&mut nodes, FIRST, SECOND, &notice).unwrap();
     let with_state = the_one_sent(&mut nodes, FIRST, MessageKind::AnnouncementWithState);
     assert_eq!(give_to(&mut nodes, HOST, FIRST, &with_state), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
@@ -470,6 +477,58 @@ fn a_host_whose_group_state_is_of_an_earlier_epoch_tells_a_removed_device_once_i
     give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
     let written = storages[FIRST].store_all(&mut nodes[FIRST]);
     assert!(written.iter().any(|(kind, _, deleted)| *kind == RecordKind::Removed && !*deleted), "{written:?}");
+}
+
+#[test]
+fn a_device_without_an_announced_session_discards_what_comes_to_it() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let device = nodes[FIRST].device();
+    let session = nodes[FIRST].core.session.unwrap().reference;
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let sent: Vec<Sent> = core::iter::from_fn(|| poll_message(&mut nodes[HOST].core)).collect();
+    let update = sent.iter().find(|sent| kind_of(&sent.bytes) == MessageKind::OwnerKeyUpdate).unwrap();
+    give_to(&mut nodes, FIRST, HOST, &update.bytes).unwrap();
+
+    // The device takes the update; the record of the boot count of its new session is not written.
+    let mut boot_count = None;
+    while let Some(record) = poll_record(&mut nodes[FIRST].core) {
+        if record.kind == RecordKind::BootCountAndSeed {
+            boot_count = Some(record);
+            break;
+        }
+        nodes[FIRST].core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
+    }
+    let boot_count = boot_count.unwrap();
+    assert_eq!(nodes[FIRST].core.state().epoch, NEXT_EPOCH);
+    discards_all(&mut nodes, &device, &session, &sent);
+    nodes[FIRST].core.confirm_store(boot_count.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(nodes[FIRST].core.announced_session().is_none());
+    discards_all(&mut nodes, &device, &session, &sent);
+
+    // It has a session again once the application starts one.
+    nodes[FIRST].core.start_session(START).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    assert!(core::iter::from_fn(|| poll_message(&mut nodes[FIRST].core)).count() > 0);
+    let session = nodes[FIRST].core.session.unwrap().reference;
+    give_to(&mut nodes, FIRST, SECOND, &key_not_in_group(&device, &session)).unwrap();
+    the_one_sent(&mut nodes, FIRST, MessageKind::AnnouncementWithState);
+}
+
+/// Checks that the first device, whose key `device` names, discards a `KeyNotInGroup` that names its
+/// earlier session `session`, and that no message of the host in `sent` is an error of the core.
+fn discards_all(nodes: &mut [Node<'_>], device: &KeyReference, session: &KeyReference, sent: &[Sent]) {
+    let notice = key_not_in_group(device, session);
+    assert_eq!(give_to(nodes, FIRST, SECOND, &notice), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
+    for message in sent {
+        let taken = give_to(nodes, FIRST, HOST, &message.bytes);
+        assert!(matches!(taken, Ok(()) | Err(Status::Discarded)), "{:?}: {taken:?}", kind_of(&message.bytes));
+    }
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
 }
 
 /// The Groups of earlier epochs the host of the next test keeps: one, beside that of its own epoch.

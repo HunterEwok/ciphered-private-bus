@@ -651,6 +651,9 @@ pub unsafe extern "C" fn cpb_core_memory_size(config: *const CoreConfig, size: *
 /// memory, which no one else uses for the life of the core.
 #[allow(unsafe_code, reason = "places a table of the core in the memory the caller gives")]
 unsafe fn place_table<T: Default>(memory: *mut c_void, offset: usize, count: usize) -> &'static mut [T] {
+    // The build fails for an entry that needs more than the alignment of the memory, at whose
+    // multiples the layout places the tables.
+    const { assert!(align_of::<T>() <= MEMORY_ALIGNMENT, "the alignment of the memory is enough for the entry") };
     // SAFETY: the caller states that `memory + offset` lies in the memory and is aligned for `T`.
     let first = unsafe { memory.byte_add(offset) }.cast::<MaybeUninit<T>>();
     // SAFETY: `count` entries from `first` lie in the memory, aligned, used by nothing else.

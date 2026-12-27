@@ -177,9 +177,9 @@ to perform necessary allocations" [BEARSSL].
 A structure that the application passes to the library stays the application's; the library copies
 what it keeps before the function returns.
 
-The buffers of one call are apart. An output of a call MUST NOT share a byte with another pointer of
-the same call, and no buffer of a call, read or written, may lie in the memory of the object the
-call is made on. An output is a buffer over the whole capacity stated for it, the place of a length
+The buffers of one call are apart. An output of a call shares no byte with another pointer of the
+same call, and no buffer of a call, read or written, lies in the memory of the object the call is
+made on. An output is a buffer over the whole capacity stated for it, the place of a length
 or a number, or a structure the call fills. A call that breaks this returns
 `CPB_STATUS_INVALID_ARGUMENT` and writes nothing. The library compares the addresses as the call
 states them, so a capacity stated larger than the buffer is may reach another pointer of the call;

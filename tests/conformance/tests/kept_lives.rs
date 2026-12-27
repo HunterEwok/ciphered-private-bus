@@ -5,8 +5,9 @@
 //!
 //! `kept_lives_of_a_group` plays the files of `kept-lives`: lives that once went wrong, or that have to keep
 //! coming about. `CPB_KEPT_LIVES` names another file or folder to play in their place; a life that fails then adds
-//! the account of its run (`cpb_conformance::account`). The finding of any test of this file ends with the script
-//! of its life, which is such a file as it stands.
+//! the account of its run (`cpb_conformance::account`), and a line with the kind of its finding to the file that
+//! `CPB_FUZZ_PROGRESS` names. `tools/play_life.py` plays one life so. The finding of any test of this file ends with
+//! the script of its life, which is such a file as it stands.
 //!
 //! `fuzz_written_lives_of_a_group` plays random scripts: `CPB_FUZZ_INPUTS` steps in lives of `MOST_STEPS`. The
 //! seed of a life says its script, and `CPB_FUZZ_SCHEDULE_SEED` plays the life of one seed.
@@ -25,6 +26,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use cpb_conformance::found::name_of;
 use cpb_conformance::observe::{require_suites, supported_suites};
 use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Player, Script, Times};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, fuzz, record};
@@ -62,6 +64,11 @@ fn files_at(place: &Path) -> Result<Vec<PathBuf>, Failure> {
     Ok(files)
 }
 
+/// The place that `KEPT_LIVES_VARIABLE` names, if it names one.
+fn place_asked() -> Option<PathBuf> {
+    std::env::var_os(KEPT_LIVES_VARIABLE).filter(|place| !place.is_empty()).map(PathBuf::from)
+}
+
 /// The script in the file `path`.
 fn script_in(path: &Path) -> Result<Script, Failure> {
     let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -71,7 +78,7 @@ fn script_in(path: &Path) -> Result<Script, Failure> {
 /// The kept lives are read: a file with a mistake would try nothing.
 #[test]
 fn kept_lives_are_scripts() -> Result<(), Failure> {
-    for path in files_at(Path::new(KEPT_LIVES))? {
+    for path in files_at(&place_asked().unwrap_or_else(|| PathBuf::from(KEPT_LIVES)))? {
         let script = script_in(&path)?;
         if script.steps.is_empty() {
             return Err(Failure::from(format!("{} has no step", path.display())));
@@ -88,9 +95,9 @@ fn kept_lives_of_a_group() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/kept_lives.rs::kept_lives_of_a_group";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
-    let asked = std::env::var_os(KEPT_LIVES_VARIABLE).filter(|place| !place.is_empty());
+    let asked = place_asked();
     let is_told = asked.is_some();
-    let place = asked.map_or_else(|| PathBuf::from(KEPT_LIVES), PathBuf::from);
+    let place = asked.unwrap_or_else(|| PathBuf::from(KEPT_LIVES));
     let mut player = Player::new(TEST);
     let mut failed = Vec::new();
     for path in files_at(&place)? {
@@ -99,7 +106,11 @@ fn kept_lives_of_a_group() -> Result<(), Failure> {
             script.suite = *first;
         }
         let name = path.display().to_string();
-        failed.extend(player.play(&name, &script, Judged::FullLoad, is_told)?.finding);
+        let life = player.play(&name, &script, Judged::FullLoad, is_told)?;
+        if let Some(kind) = life.kind.filter(|_| is_told) {
+            fuzz::note(&format!("finding {}: {kind}", name_of(&kind)));
+        }
+        failed.extend(life.finding);
     }
     fail_if_any(TEST, SEED, &failed)
 }

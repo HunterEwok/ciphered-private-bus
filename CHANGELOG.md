@@ -193,6 +193,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Fuzz targets for cargo-fuzz in `tools/fuzz/`: any bytes as a message, as the content of a packet and as
   a stored record. CI runs them every night, gives the fuzzers of the conformance suite inputs that no run
   before had, and measures which lines of the core the suite reaches.
+- `tools/play_life.py`: plays one life of a group of devices from its file again, and takes out of it the steps that
+  its failure does not need.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals

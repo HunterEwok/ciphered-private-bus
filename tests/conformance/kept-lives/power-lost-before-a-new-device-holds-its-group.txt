@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The power of a new device fails after it wrote the group and the number of the group state it was shown, and before
+# the group state is written: at its next start it deletes them, since it never came to hold the group (goals, goal 2;
+# format 11.2, 13.3, C.1).
+suite 0x0001
+beginning later-epoch
+network loses
+end closed
+seed 1363961154
+new-host 104 252 226 193 237 56 221
+owner-key-update 235 65 212 150 198 190 97
+deliver-some 98 229 194 200 132 215 62
+rest 148 87 136 120 105 199 132
+bootstrapping 238 72 70 164 50 107 56
+deliver-some 221 248 238 245 222 218 181
+removal 252 6 110 198 220 184 69
+deliver-some 238 188 101 171 140 100 241
+store-fault 82 72 201 89 200 177 101
+next-deadline 163 97 11 215 179 234 46
+deliver-some 188 202 223 46 117 135 241
+deliver-some 3 43 127 65 167 97 19

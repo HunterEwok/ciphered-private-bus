@@ -26,13 +26,14 @@ use cpb_simulator::{Choices, Faults, Random, Start, World};
 use cpb_sys::cpb_cipher_suite;
 
 use crate::at_rest::rest;
+use crate::found::{kind_of, without_history};
 use crate::full_load::check_full_load;
 use crate::fuzz::Watchdog;
 use crate::group::{settle_network, step_ok};
 use crate::judge::{a_group_with_failing_storage_admits, a_running_group_admits};
 use crate::lives::{CORE_MEMBERS, FAULT_ONE_IN, Life, Move, unlawful_calls};
 use crate::schedules::{pick, tell_the_run};
-use crate::{Claim, Failure, SUITES, Strength, record};
+use crate::{Claim, Failure, Outcome, SUITES, Strength, record};
 
 /// The bytes of the header and of each step.
 pub const RECORD_LENGTH: usize = 8;
@@ -47,6 +48,10 @@ const NEXT_REQUESTS: u64 = 16;
 /// The time limit of a step counts this many signatures of the group owner: moving the host makes up to six, and
 /// a step may bring the network to rest.
 const OWNER_SIGNATURES_OF_A_STEP: u32 = 12;
+/// What stands before the script in the text of a finding.
+pub const BEFORE_THE_SCRIPT: &str = "; its script:\n";
+/// What a run does once it has taken the steps of its script.
+const AFTER_THE_STEPS: &str = "after the steps";
 const SECTION: &str = "models/bus/bus.pyv; format 12; api.md 5.2, 9.1";
 /// The seed of the groups at their beginnings.
 const SEED_OF_THE_BEGINNINGS: u64 = 0x0042_4547_494E;
@@ -150,6 +155,10 @@ impl Act {
         (21, "lose-message", Self::LoseMessage),
         (22, "store-fault", Self::StoreFault),
     ];
+
+    fn name(self) -> &'static str {
+        Self::NUMBERED.iter().find(|(_, _, act)| *act == self).map_or("", |(_, name, _)| name)
+    }
 
     /// Whether a store request may go wrong in the step: the others hold a device to what the text says of a call
     /// whose records are written.
@@ -413,8 +422,7 @@ impl Step {
 
 impl fmt::Display for Step {
     fn fmt(&self, text: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = Act::NUMBERED.iter().find(|(_, _, act)| *act == self.act).map_or("", |(_, name, _)| name);
-        write!(text, "{name}")?;
+        write!(text, "{}", self.act.name())?;
         let told = self.choices.iter().rposition(|choice| *choice != 0).map_or(0, |last| last.saturating_add(1));
         for choice in self.choices.iter().take(told) {
             write!(text, " {choice}")?;
@@ -491,6 +499,9 @@ impl Times {
 pub struct Played {
     /// What went wrong, if anything did, with the text of the script, which a file of `kept-lives` may hold.
     pub finding: Option<String>,
+    /// The kind of the finding: the step that failed and what it failed with, without the numbers and the values
+    /// that differ from one life to the next.
+    pub kind: Option<String>,
     /// How long its parts took.
     pub times: Times,
     /// How often each situation came about (`Life::met`).
@@ -539,7 +550,7 @@ impl Player {
         let (world, life) = self.begin(script)?;
         let times = Times { beginning: began.elapsed(), ..Times::default() };
         let mark = world.mark();
-        let mut run = Run { world, life, due: None, has_met_a_fault: false, times, steps: Vec::new() };
+        let mut run = Run { world, life, due: None, has_met_a_fault: false, times, steps: Vec::new(), doing: "" };
         let outcome = run
             .take_the_steps(self.test, &self.watchdog, script)
             .and_then(|()| run.end(self.test, script.end))
@@ -554,17 +565,19 @@ impl Player {
             strength: Strength::Required,
         };
         let observed = match &outcome {
-            Ok(()) => format!("{name}: the life came to its end; {met:?}; its script:\n{script}"),
-            Err(failure) => format!("{name}: {failure:?}; {met:?}; its script:\n{script}"),
+            Ok(()) => format!("{name}: the life came to its end; {met:?}{BEFORE_THE_SCRIPT}{script}"),
+            Err(failure) => format!("{name}: {failure:?}; {met:?}{BEFORE_THE_SCRIPT}{script}"),
         };
-        record(&run.world, claim, &observed, outcome.is_ok())?;
-        let mut finding = outcome.is_err().then_some(observed);
+        // A library that broke a rule of the interface has failed, whatever became of the life.
+        let has_failed = record(&run.world, claim, &observed, outcome.is_ok())? == Outcome::Failed;
+        let kind = has_failed.then(|| run.kind_of_its_failure(outcome.as_ref().err()));
+        let mut finding = has_failed.then_some(observed);
         if let Some(finding) = finding.as_mut().filter(|_| is_told) {
             finding.push_str(&tell_the_run(&mut run.world, self.test, &run.life.named_devices(), &run.steps)?);
         }
         // The run was put to as much of it as was asked for.
         run.world.leave_out_the_ending();
-        Ok(Played { finding, times: run.times, met })
+        Ok(Played { finding, kind, times: run.times, met })
     }
 }
 
@@ -612,21 +625,33 @@ struct Run {
     times: Times,
     /// Where each step begins in the history, and what it is.
     steps: Vec<(usize, String)>,
+    /// The name of the step under way, or `AFTER_THE_STEPS`.
+    doing: &'static str,
 }
 
 impl Run {
+    /// The kind of what ended the life, or of the rule of the interface that the library broke in it.
+    fn kind_of_its_failure(&self, failure: Option<&Failure>) -> String {
+        let told = failure.map_or_else(|| self.world.violations().join("; "), without_history);
+        let label = self.steps.last().map_or("", |(_, label)| label);
+        let said = told.strip_prefix(label).unwrap_or(&told).trim_start_matches(": ");
+        format!("{}: {}", self.doing, kind_of(said))
+    }
+
     fn take_the_steps(&mut self, test: &str, watchdog: &Watchdog, script: &Script) -> Result<(), Failure> {
         let began = Instant::now();
         self.world.faults = script.faults;
         for (number, step) in (1_usize..).zip(&script.steps) {
             let label = format!("step {number}, {step}");
             self.steps.push((self.world.mark(), label.clone()));
+            self.doing = step.act.name();
             watchdog.begin(watchdog.too_long(test, SECTION, u64::from(script.seed), &format!("{label} of\n{script}")));
             let taken = self.take(test, *step);
             watchdog.end();
             taken.map_err(|failure| format!("{label}: {failure:?}"))?;
         }
-        self.steps.push((self.world.mark(), "after the steps".to_owned()));
+        self.steps.push((self.world.mark(), AFTER_THE_STEPS.to_owned()));
+        self.doing = AFTER_THE_STEPS;
         self.times.steps = began.elapsed();
         Ok(())
     }
@@ -691,7 +716,7 @@ impl Run {
             End::Closed => self.life.closes(&mut self.world, test),
         };
         self.times.end = began.elapsed();
-        Ok(ended.map_err(|failure| format!("after the steps: {failure:?}"))?)
+        Ok(ended.map_err(|failure| format!("{AFTER_THE_STEPS}: {failure:?}"))?)
     }
 
     /// What the calls since `mark` returned, and the devices at rest.

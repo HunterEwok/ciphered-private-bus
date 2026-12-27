@@ -443,7 +443,8 @@ impl Device {
         let config = self.config.as_interface();
         let mut size = 0usize;
         // SAFETY: both pointers are valid for the call; the library copies what it keeps.
-        let status = unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) };
+        let status =
+            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) });
         (call("cpb_core_memory_size", status), size)
     }
 
@@ -464,9 +465,11 @@ impl Device {
         let config = self.config.as_interface();
         let mut memory = Memory::new(size).ok_or_else(|| format!("no memory of {size} bytes for {}", self.name))?;
         let mut core: *mut cpb_core = std::ptr::null_mut();
+        let (start, size) = (memory.as_mut_ptr(), memory.size());
         // SAFETY: the memory is `size` bytes aligned to CPB_MEMORY_ALIGNMENT and outlives the core.
-        let status =
-            unsafe { cpb_sys::cpb_core_init(&raw mut core, memory.as_mut_ptr(), memory.size(), &raw const config) };
+        let status = crate::times::of_library(|| unsafe {
+            cpb_sys::cpb_core_init(&raw mut core, start, size, &raw const config)
+        });
         if status == cpb_status::CPB_STATUS_OK {
             self.powered = Some(Powered {
                 memory,
@@ -1342,7 +1345,7 @@ impl Device {
     pub(crate) fn wipe(&mut self) -> Result<(Call, usize), String> {
         let core = self.core()?;
         // SAFETY: the core is live.
-        let status = unsafe { cpb_sys::cpb_core_wipe(core) };
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_wipe(core) });
         let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.written_nonzero_bytes());
         Ok((call("cpb_core_wipe", status), nonzero))
     }

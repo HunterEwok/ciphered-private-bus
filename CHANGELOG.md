@@ -6,6 +6,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-27
+
 ### Added
 
 - The message format as data, in two normative files: `docs/spec/format.toml` holds the bytes (numbers,
@@ -24,7 +26,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   `cpb_suite_lengths` gives in `owner_key_seed`.
 - Release from a tag (`docs/releases.md`): archives of the static libraries for eight targets, the source, a list
   of dependencies and checksums, each with an attestation of its build. The conformance suite and a program
-  in C run with the libraries of the archives before the draft of a release is made.
+  in C run with the libraries of the archives before the draft of a release is made. A release is built only
+  from a signed tag whose signature GitHub has verified, in a workflow apart from the one that starts the build
+  (SLSA version 1.0, Build Level 3), and holds the attestations as a file too.
 - Publication of the packages on crates.io without a stored key, and a comparison of their public interface
   with that of the last release in CI.
 - Packages for crates.io: `ciphered-private-bus` is the core, whose library in the code stays `cpb`;
@@ -211,7 +215,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - One required check for pull requests: `ci-ok`, the last job of `ci.yml`, which calls the other workflows, is
-  green only when every job passed. `check_required_jobs.py` fails when it does not wait for a job.
+  green only when every job passed, except the check of the links over the network, whose failure it only
+  reports. `check_required_jobs.py` fails when it does not wait for a job.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare
   numbers and long names), typos, markdownlint-cli2, actionlint, editorconfig-checker, and
   lychee for links on every pull request and weekly.

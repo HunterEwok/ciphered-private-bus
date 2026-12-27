@@ -31,7 +31,9 @@ The text above is quoted from the [goals](docs/spec/goals.md) of the bus.
 
 ## Status
 
-The specification is being written and has no release. Its documents are drafts of
+There is no release yet. Version 1.0.0 is prepared in release candidates, of which `1.0.0-rc.1` is the
+first; a candidate may change anything from the one before it
+([Versions and Compatibility](docs/versioning.md), [Releases](docs/releases.md)). The documents are drafts of
 specification version 1.0.0:
 
 - [Goals](docs/spec/goals.md): what the bus does and does not do, the attacker and the assumptions.

@@ -111,7 +111,7 @@ With the [command line of GitHub](https://cli.github.com), in the folder of the 
 ```sh
 gh release verify {tag} --repo {repository}
 gh attestation verify FILE --repo {repository} \\
-  --signer-workflow {repository}/.github/workflows/release.yml \\
+  --signer-workflow {repository}/.github/workflows/release-attestation.yml \\
   --source-ref refs/tags/{tag} --deny-self-hosted-runners
 sha256sum --check --ignore-missing SHA256SUMS
 ```

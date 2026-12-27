@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Builds the files of a release with release-files.yml and attests them. The build and its attestation are in a
+# workflow that is called, apart from the workflow that calls it (SLSA v1.0, Build Level 3): the signer of the
+# attestations is this file, and publish.yml and docs/releases.md take only files that it has signed. It leaves
+# the attestations as the artifact `release-attestations` of the run, beside `release` and `release-notes`.
+#
+# A pull request never runs it: the rehearsal there is release-files.yml alone, which may only read.
+
+name: release-attestation
+
+on:
+  workflow_call:
+    outputs:
+      version:
+        description: The version of the release.
+        value: ${{ jobs.files.outputs.version }}
+      candidate:
+        description: Whether the version is a release candidate, true or false.
+        value: ${{ jobs.files.outputs.candidate }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  files:
+    name: files
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-files.yml
+
+  # The job does not check out the repository or run a program of it: it may write an attestation, and gets its
+  # files from the job above.
+  attestation:
+    name: attestation
+    needs: files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: files
+      - name: Attest how and from which commit the files were built
+        id: build
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: files/*
+      - name: Attest the list of dependencies of the archives
+        id: dependencies
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            files/*.tar.gz
+            files/*.zip
+          sbom-path: files/ciphered-private-bus-${{ needs.files.outputs.version }}.cdx.json
+      # The release holds the attestations as a file too, one in a line, to check a file without asking GitHub.
+      - name: Put both attestations into one file
+        env:
+          BUILD: ${{ steps.build.outputs.bundle-path }}
+          DEPENDENCIES: ${{ steps.dependencies.outputs.bundle-path }}
+          VERSION: ${{ needs.files.outputs.version }}
+        run: |
+          mkdir attestations
+          cat "$BUILD" "$DEPENDENCIES" > "attestations/ciphered-private-bus-$VERSION.intoto.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-attestations
+          path: attestations/*
+          if-no-files-found: error

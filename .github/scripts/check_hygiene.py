@@ -64,6 +64,11 @@ ALLOWED_NON_ASCII = set("—–‘’“”•…·§©®™°±×÷≠≤≥→
 ASCII_MAX = 127
 # A git object name in SHA-1 form: 40 hexadecimal digits; all zeros stands for no object.
 GIT_SHA1_HEX_LENGTH = 40
+# The tags of releases (docs/releases.md), and the Git object that a tag with a message and a signature is.
+RELEASE_TAG_PREFIX = "refs/tags/v"
+ANNOTATED_TAG = "tag"
+# The first line of the signature of a tag, as GnuPG, OpenSSH and a certificate (S/MIME) write it.
+TAG_SIGNATURE_RE = re.compile(r"(?m)^-----BEGIN (PGP SIGNATURE|SSH SIGNATURE|SIGNED MESSAGE)-----$")
 # How much of Vale's output an error message quotes.
 VALE_OUTPUT_EXCERPT = 200
 
@@ -422,6 +427,20 @@ def local_identity_is_maintainer() -> bool:
     return bool(m) and m.group(1).strip().lower() in MAINTAINER_EMAILS
 
 
+def tag_is_signed(kind: str, content: str) -> bool:
+    """True if a Git object of `kind` with `content` is a tag that carries a signature."""
+    return kind == ANNOTATED_TAG and TAG_SIGNATURE_RE.search(content) is not None
+
+
+def check_release_tag(remote_ref: str, local_sha: str, errors: list[str]) -> None:
+    """A tag of a release is pushed only with a signature; GitHub verifies it before a release is built."""
+    kind = subprocess.run(["git", "cat-file", "-t", local_sha], capture_output=True, text=True, check=False)
+    content = subprocess.run(["git", "cat-file", "-p", local_sha], capture_output=True, text=True, check=False)
+    if not tag_is_signed(kind.stdout.strip(), content.stdout):
+        name = remote_ref[len("refs/tags/") :]
+        errors.append(f"pushed tag {name}: the tag of a release has to be signed; set it with `git tag -s {name}`")
+
+
 def check_push(lines: list[str], errors: list[str]) -> None:
     """Checks refs in the pre-push format: <local ref> <local sha> <remote ref> <remote sha>."""
     zero = "0" * GIT_SHA1_HEX_LENGTH
@@ -435,6 +454,8 @@ def check_push(lines: list[str], errors: list[str]) -> None:
             continue  # Deleting a remote ref
         if remote_ref.startswith("refs/heads/"):
             check_branch("pushed branch", remote_ref[len("refs/heads/") :], errors)
+        if remote_ref.startswith(RELEASE_TAG_PREFIX):
+            check_release_tag(remote_ref, local_sha, errors)
         if remote_sha == zero:
             # New ref: check every commit that no remote-tracking branch has yet.
             res = subprocess.run(

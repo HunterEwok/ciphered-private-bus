@@ -120,7 +120,8 @@ The rest of this file records the conventions the maintainer follows.
   counts the lines that the kept inputs of the fuzz targets reach.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests. A pull request has to pass
   the checks `ci-ok` and `hygiene`, and code scanning. `ci-ok` is the last job of `.github/workflows/ci.yml`, which
-  calls the other workflows; it is green when every one of them passed. A new workflow for pull requests is called
+  calls the other workflows; it is green when every one of them passed, except the check of the links over the
+  network, which shows its own result and does not fail it. A new workflow for pull requests is called
   there and named in `needs` of `ci-ok`; `check_required_jobs.py` fails when one is forgotten. The parts in
   `.github/changes.toml` run only when their files change.
 - **Commit messages.** Short summary line in the imperative mood (e.g., `"Add packet header

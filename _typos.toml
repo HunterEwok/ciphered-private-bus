@@ -13,6 +13,8 @@ COSE = "COSE"
 # "GOST R 34.10-2012: Digital Signature Algorithm", the title of RFC 7091, and the GOST cipher
 # suites of RFC 9367.
 gost = "gost"
+# "in-toto", the framework of attestations (https://in-toto.io), in the extension `.intoto.jsonl` of a file of them.
+intoto = "intoto"
 
 [default]
 # Hexadecimal byte strings of the vector files (vectors/): typos reads the letters between their

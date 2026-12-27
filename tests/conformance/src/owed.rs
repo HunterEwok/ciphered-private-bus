@@ -20,14 +20,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cpb_simulator::interface::EventDetail;
+use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::world::{Entry, Happening, SETUP_PACKET_NUMBER, TransferPacket};
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_transfer_direction};
+use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status, cpb_transfer_direction};
 
 /// The functions that send in a transfer; a device that a step only sent with is where it was before.
 const OPEN_TRANSFER: &str = "cpb_core_open_transfer";
 const SENDING: [&str; 2] = [OPEN_TRANSFER, "cpb_core_send_data"];
+/// The function that starts a device.
+const START_SESSION: &str = "cpb_core_start_session";
 /// The functions by which an application changes what its core accepts.
 const CHANGING: [&str; 3] = ["cpb_core_forget_transfers", "cpb_core_forget_packets", "cpb_core_set_receive_limit"];
 /// The events after which the transfers of a device, its pipes or its certificate are no longer those before.
@@ -456,6 +458,21 @@ pub fn what_followed(after: &[Entry], participant: Participant) -> Vec<&Entry> {
             || !matches!(later.happening, Happening::Delivered { .. } | Happening::Call(_) | Happening::PowerLost)
     };
     after.iter().take_while(of_the_delivery).filter(|later| later.participant == participant).collect()
+}
+
+/// The event by which a device tells at a start that it had stopped, with what `after` holds of the history after
+/// the call `entry`. The power of a device may fail once it stored why it stops and before it reported that; its
+/// next start then gives `CPB_STATUS_STOPPED`, and the event follows (api.md 3.3).
+#[must_use]
+pub fn stop_told_at_a_start<'a>(entry: &Entry, after: &'a [Entry]) -> Option<&'a Event> {
+    let Happening::Call(call) = &entry.happening else { return None };
+    if call.function != START_SESSION || call.status != cpb_status::CPB_STATUS_STOPPED {
+        return None;
+    }
+    what_followed(after, entry.participant).into_iter().find_map(|later| match &later.happening {
+        Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_STOPPED => Some(event),
+        _ => None,
+    })
 }
 
 /// Whether the session of a device ends or another begins with a happening. Its session ends before it asks for the

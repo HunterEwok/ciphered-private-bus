@@ -95,6 +95,8 @@ mod unit_bootstrap_ends;
 #[cfg(test)]
 mod unit_bootstrap_former;
 #[cfg(test)]
+mod unit_bootstrap_left;
+#[cfg(test)]
 mod unit_bootstrap_losses;
 #[cfg(test)]
 mod unit_bootstrap_managed;
@@ -120,6 +122,8 @@ mod unit_certify;
 mod unit_chain;
 #[cfg(test)]
 mod unit_closure;
+#[cfg(test)]
+mod unit_conflict;
 #[cfg(test)]
 mod unit_copied;
 #[cfg(test)]
@@ -984,6 +988,8 @@ pub struct Core<'m> {
     shown_group_state: Option<u32>,
     /// Where that record stands in nonvolatile memory.
     shown_record: store::RecordPlace,
+    /// Where the record of the Group of a group shown stands, until the device holds that group.
+    shown_group_record: store::RecordPlace,
     /// Whether the host took the group closure (see [`closure`]).
     closure: closure::Closure,
     /// Whether it waits for owner key updates the host no longer keeps (see [`waiting`]).
@@ -1008,6 +1014,9 @@ pub struct Core<'m> {
     /// Which records were given back since the core was made.
     records_given: GivenRecords,
     group: Option<HeldGroup>,
+    /// The epoch and the number of the group state held about which it reported another one under that
+    /// number (goal 2), which it does once. No record has them.
+    reported_conflict: Option<(u16, u32)>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
     transmit: Option<Lending>,
@@ -1107,6 +1116,7 @@ impl<'m> Core<'m> {
             polled_code_number: KeyReference::default(),
             shown_group_state: None,
             shown_record: store::RecordPlace::None,
+            shown_group_record: store::RecordPlace::None,
             closure: closure::Closure::NotTaken,
             missing_updates: waiting::MissingUpdates::None,
             copied_suite: None,
@@ -1118,6 +1128,7 @@ impl<'m> Core<'m> {
             group_taken: TakenGroup::NOT_YET,
             records_given: GivenRecords::None,
             group: None,
+            reported_conflict: None,
             hosted: None,
             session: None,
             transmit: None,
@@ -2557,19 +2568,10 @@ impl<'m> Core<'m> {
         }
         match (content, written) {
             (StoreContent::ShownGroupState { .. }, written) => {
-                self.shown_record_stored(&content, written);
+                self.shown_record_confirmed(&content, written);
             }
             (StoreContent::Generation { .. } | StoreContent::NextGroup, written)
-                if self.shown_record_stored(&content, written) =>
-            {
-                if let StoreContent::Generation { kind, .. } = content {
-                    self.note_member_record(kind, self.next_index(), written);
-                }
-                // Its bootstrapping ended while the record was being written.
-                if self.bootstrapping.is_none() {
-                    self.delete_shown_records();
-                }
-            }
+                if self.shown_record_confirmed(&content, written) => {}
             (StoreContent::AdmissionRequest { slot }, written) => self.request_record_stored(slot, written),
             (StoreContent::DeleteAdmissionRequest { slot }, written) => self.request_record_deleted(slot, written),
             (StoreContent::ShortCodeRegistration { issued }, written) => self.registration_stored(issued, written),
@@ -2816,6 +2818,7 @@ impl<'m> Core<'m> {
         self.polled_code_number = KeyReference::default();
         self.shown_group_state = None;
         self.shown_record = store::RecordPlace::None;
+        self.shown_group_record = store::RecordPlace::None;
         self.codes = OpenCodes::default();
         self.bootstrapping = None;
         self.short_code = short_code_device::OwnShortCode::default();

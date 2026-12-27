@@ -12,7 +12,7 @@
 //! | no `CPB_RECORD_SHOWN_GROUP_STATE` | is a group member, or outside any group |
 //! | it, and a whole set with an own line | is a group member; the record is deleted |
 //! | it, and the group state of its number, the line of the host and the Group | is bootstrapped |
-//! | it, and less | is a new device: its bootstrapping did not end |
+//! | it, and less | is a new device: its bootstrapping did not end, and all of them are deleted |
 
 use super::bootstrap::NO_LINE;
 use super::bootstrap_exchange::internal;
@@ -54,9 +54,10 @@ impl Core<'_> {
             let approved = self.group_records.approved_change.is_some();
             self.drop_given_copy();
             self.management.leftovers.add(Leftover::Approved, approved);
-            // What was written of the group state shown would be read as the records of a group member
-            // beside those of a group created on the device, or of a group copy given to it.
-            self.management.leftovers.add(Leftover::Member, self.management.has_member_records());
+            if self.group_records.group.is_some() {
+                self.shown_group_record = RecordPlace::Held;
+            }
+            self.delete_shown_records();
             self.areas.erase_group();
             self.group_records = GroupRecordLengths::default();
             self.held_index = ONLY_INDEX;

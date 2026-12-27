@@ -69,7 +69,7 @@ python3 models/bus-ivy/bus_ivy_reachability.py
 
 Each prints one `PASS` or `FAIL` line for each check, with the place in the goals that it is about,
 and ends with `ALL PASS` or `SOME FAILED`. A property, a step, a control or a run without a place
-is an error. CI runs all three on every change
+is an error. CI runs all three whenever a file of the model changes
 ([`bus-ivy.yml`](../../.github/workflows/bus-ivy.yml)).
 
 **The proof**, `check_bus_ivy.py`. The properties, together with auxiliary conditions, hold at the

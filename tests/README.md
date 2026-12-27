@@ -23,7 +23,7 @@ A second set of tests checks an implementation of the
 | `tests/stub/` | a library of each header that does nothing on the bus | C, written by `tools/make_ffi.py` |
 | `tools/build_stub.sh`, `tools/build_core_library.sh`, `tools/wrap_library.sh` | the builds of the library the tests link | shell |
 | `tools/run_conformance.sh`, `tools/library_features.py`, `tools/run_tests.py`, `tools/write_results.py` | a run against one commit of the implementation, whole and without the host, and its results files | shell, Python |
-| `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json` | Python |
+| `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json`, which is built from `docs/spec/format.toml` | Python |
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
 | `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner with the owner keys, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
@@ -39,18 +39,17 @@ A second set of tests checks an implementation of the
 
 `tests/requirements.toml` has one row for each requirement:
 
-- every sentence of the [message format](../docs/spec/format.md) and the
-  [interface](../docs/spec/api.md) with a key word of BCP 14;
-- every sentence of Sections 3 to 13 of the format that says what a device discards or takes only
-  under a condition, and every item of a list of such checks;
-- every row of the table of transitions of the format, Appendix C.3.
+- every statement of the [rules of the message format](../docs/spec/format-rules.toml) that has an `id`:
+  those with a key word of BCP 14, and the others, which say what a device discards or takes;
+- every outcome of those rules, by its states and inputs;
+- every sentence of the [interface](../docs/spec/api.md) with a key word of BCP 14.
 
 Each row has a permanent identifier, the place of the requirement and the tests that check it, or
 says why no test can check it through the interface (`outside`), or what its test still needs
 (`awaits`), which the check lists on each run. A row with tests may say what of the requirement they
 do not reach (`not_reached`). A test names the rows it checks with a comment
-`Requirement: <identifier>` above its function. `.github/scripts/check_requirements.py` checks that every requirement
-of the texts has its row, that every row names a place that is in the text, and that every row
+`Requirement: <identifier>` above its function. `.github/scripts/check_requirements.py` checks that
+every requirement has its row, that every row says the words of its requirement, and that every row
 names a test that exists; `check_requirements.py --missing` prints a row for each requirement that
 has none.
 
@@ -108,8 +107,7 @@ each file names, since the format does not define one.
 
 `KeyContext` (Section 10.2) names the encapsulation that carried each side's secret by its
 `EncapsulationRef`, the `RefHash` of the encapsulation under the label
-`"CPB encapsulation reference"`. `docs/spec/format-schema.json` does not have these two fields yet;
-`tools/cpb_format/schema.py` adds them in one place, and the vectors of both directories use them.
+`"CPB encapsulation reference"`.
 
 `tools/crypto_tests/test_bus_vectors.py` checks every file a second way: it reads each structure
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other

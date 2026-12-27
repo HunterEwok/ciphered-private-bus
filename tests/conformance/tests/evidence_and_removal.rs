@@ -17,15 +17,19 @@
 use cpb_conformance::catalog::{remove_member, start_from_older_records};
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
-    group_with_members, hosted_group, hosted_group_with, new_device, new_device_with, state_of, step_ok,
+    group_with_members, hosted_group, hosted_group_with, new_device, new_device_with, settle_network, state_of,
+    step_ok,
 };
+use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
     holds_record, reported_kind, require_suites, required, sent_by_device, sent_kinds, supported_suites,
 };
 use cpb_conformance::states::{
-    DeviceState, discard_claim, discards, discards_naming, message_kind, reach, snapshot, stays_stopped, stop_reasons,
+    DeviceState, discard_claim, discards, discards_naming, expect_state, message_kind, reach, seen_of_kind, snapshot,
+    stays_stopped, stop_reasons,
 };
-use cpb_conformance::{Failure, check};
+use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_simulator::results::Outcome;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
 use cpb_sys::{
@@ -42,6 +46,8 @@ const TWO_MEMBERS: usize = 2;
 const COPIED_KEY_TABLES: [u32; 2] = [cpb_simulator::device::DEFAULT_MAX_COPIED_KEYS, NO_ROOM_FOR_COPIED_KEYS];
 /// No room for a copied key of another device (format 7.3; api.md 3.1, `max_copied_keys`).
 const NO_ROOM_FOR_COPIED_KEYS: u32 = 0;
+/// The bit flipped in the last byte of copied key evidence, which is part of a signature (format 7.3).
+const SIGNATURE_BIT: u8 = 1;
 const COPIED_KEY_EVIDENCE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE;
 const KEY_NOT_IN_GROUP: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP;
 const ANNOUNCEMENT_WITH_STATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE;
@@ -324,6 +330,83 @@ fn a_host_shown_its_own_key_copied_stops() -> Result<(), Failure> {
         stays_stopped(&mut world, TEST, group.host.device, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED)?;
     }
     Ok(())
+}
+
+/// The host of a closed group is given the two announcements with which it once started again from an older copy
+/// of its records: valid copied key evidence about its own key. It holds the evidence, reports
+/// `CPB_EVENT_STOPPED` with `CPB_STOP_OWN_KEY_COPIED` and stops, also after a restart. The same evidence with a
+/// byte changed it discards and goes on.
+///
+/// Requirement: T-139
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_after_the_closure_shown_its_own_key_copied_stops() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/evidence_and_removal.rs::a_host_after_the_closure_shown_its_own_key_copied_stops";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        // The same seed gives the same devices, so the evidence of the one run is about the host of the other.
+        let mut copied = World::new(SEED);
+        let twin = group_with_members(&mut copied, TEST, suite, TWO_MEMBERS)?;
+        start_from_older_records(&mut copied, TEST, twin.host.device)?;
+        let evidence = seen_of_kind(&copied, COPIED_KEY_EVIDENCE)
+            .into_iter()
+            .next()
+            .ok_or("no group member sent the copied key evidence to the host")?;
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, TWO_MEMBERS)?;
+        let host = group.host.device;
+        if group.host.reference != twin.host.reference {
+            return Err(Failure::from("two runs of one seed gave the host two device keys"));
+        }
+        close_group(&mut world, TEST, &group)?;
+        expect_state(&mut world, TEST, host, DeviceState::HostAfterClosure)?;
+        let mut changed = evidence.bytes.clone();
+        if let Some(last) = changed.last_mut() {
+            *last ^= SIGNATURE_BIT;
+        }
+        let claim = discard_claim(
+            TEST,
+            &["T-139"],
+            "format C.3, 6.6, 7.3",
+            "a host after the group closure discards copied key evidence about its own key that does not verify: \
+             CPB_STATUS_DISCARDED, nothing sent, stored or reported",
+        );
+        if !discards(&mut world, claim, host, &evidence.from_address, changed)? {
+            failed.push(format!("{suite:?}: changed evidence was not discarded, or something changed"));
+        }
+        let mark = world.mark();
+        let call = world.inject(Participant::Device(host), &evidence.from_address, evidence.bytes)?;
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, host)?;
+        let reasons = stop_reasons(&world, host, mark);
+        let claim = required(
+            TEST,
+            &["T-139"],
+            "format C.3, 6.6, 7.3; api.md 3.3, 7.1, A.2",
+            "a host after the group closure that is given valid evidence that its own key is copied stops with \
+             CPB_STOP_OWN_KEY_COPIED and reports one CPB_EVENT_STOPPED with that reason",
+        );
+        let observed = format!(
+            "{suite:?}: {} returned {:?}; events: {}, reasons {reasons:?}; role {:?}, stop reason {:?}",
+            call.function,
+            call.status,
+            event_kinds(&world, Participant::Device(host), mark),
+            after.role,
+            after.stop_reason
+        );
+        let held = after.role == cpb_role::CPB_ROLE_STOPPED
+            && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED
+            && reasons == [cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED.0];
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+            continue;
+        }
+        stays_stopped(&mut world, TEST, host, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// A group member that missed the group state that removes it, and the host of that group state,

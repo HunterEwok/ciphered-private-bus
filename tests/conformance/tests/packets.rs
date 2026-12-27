@@ -18,8 +18,9 @@
 
 use cpb_conformance::catalog::{remove_member, rename_group, start_from_older_records, update_owner_key};
 use cpb_conformance::group::{
-    Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, hosted_group_with, new_device, next_group_state, settle_network, state_of, step_ok,
+    Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
+    group_with_members, hosted_group, hosted_group_with, new_device, next_group_state, settle_network, state_of,
+    step_ok,
 };
 use cpb_conformance::observe::{
     code_close_reasons, holds_record, reported_kind, require_suites, required, supported_suites,
@@ -29,8 +30,8 @@ use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
 use cpb_sys::{
-    cpb_check, cpb_code_close_reason, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
-    cpb_status, cpb_stop_reason,
+    cpb_check, cpb_cipher_suite, cpb_code_close_reason, cpb_core_state, cpb_event_kind, cpb_message_kind,
+    cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
 };
 
 /// The seed of every run in this file.
@@ -53,6 +54,10 @@ const FEWEST_KEPT_UPDATES: u32 = 2;
 const ANYONE_ADDRESS: &[u8] = b"anyone";
 /// Owner key updates a group member misses while it is out of reach: more than the host keeps.
 const MISSED_UPDATES: usize = 3;
+/// The Groups of earlier epochs a host with little room keeps (format 13.3).
+const FEWEST_HOSTED_EPOCHS: u32 = 1;
+/// Owner key updates a group member misses until such a host holds neither the Group of its epoch nor the update.
+const MISSED_UNTIL_FORGOTTEN: usize = 5;
 /// Group members of the evidence test: the receiver of the evidence and the device whose key is
 /// copied.
 const MEMBERS_FOR_EVIDENCE: usize = 2;
@@ -530,21 +535,8 @@ fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
         let mut world = World::new(SEED);
         let mut config = DeviceConfig::new(suite);
         config.limits.kept_owner_key_updates = FEWEST_KEPT_UPDATES;
-        let mut group = hosted_group_with(&mut world, TEST, config)?;
-        let device = new_device(&mut world, TEST, "member", suite)?;
-        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
-        admit_held_devices(&mut world, TEST, &mut group)?;
-        begin_member_sessions(&mut world, TEST, &group)?;
+        let (group, device, missed) = with_a_member_left_behind(&mut world, TEST, (suite, config), MISSED_UPDATES)?;
         let participant = Participant::Device(device);
-        world.isolated.push(participant);
-        let before_the_updates = world.mark();
-        // The host makes no other before the group owner has approved a group state of the epoch reached.
-        for _ in 0..MISSED_UPDATES {
-            update_owner_key(&mut world, TEST, &group)?;
-            next_group_state(&mut world, TEST, &group)?;
-        }
-        let missed = owner_key_updates_sent(&world, group.host.device, before_the_updates);
-        world.isolated.retain(|isolated| *isolated != participant);
         let before = state_of(&mut world, device)?;
         for (begun, reports) in [("a new session", true), ("a further session", false), ("a restart", true)] {
             let mark = world.mark();
@@ -594,6 +586,132 @@ fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
         )?;
     }
     Ok(())
+}
+
+/// A group with a host of the limits of `config` and one group member, which missed `count` owner key updates while
+/// it was out of reach and can be reached again; gives the group, the member and the updates, the earliest first.
+fn with_a_member_left_behind(
+    world: &mut World,
+    test: &str,
+    (suite, config): (cpb_cipher_suite, DeviceConfig),
+    count: usize,
+) -> Result<(Group, usize, Vec<Vec<u8>>), Failure> {
+    let mut group = hosted_group_with(world, test, config)?;
+    let device = new_device(world, test, "member", suite)?;
+    bootstrap_with_host_code(world, test, &group, device, b"member")?;
+    admit_held_devices(world, test, &mut group)?;
+    begin_member_sessions(world, test, &group)?;
+    let participant = Participant::Device(device);
+    world.isolated.push(participant);
+    let before_the_updates = world.mark();
+    // The host makes no other before the group owner has approved a group state of the epoch reached.
+    for _ in 0..count {
+        update_owner_key(world, test, &group)?;
+        next_group_state(world, test, &group)?;
+    }
+    let missed = owner_key_updates_sent(world, group.host.device, before_the_updates);
+    world.isolated.retain(|isolated| *isolated != participant);
+    Ok((group, device, missed))
+}
+
+/// A host with room for one Group of an earlier epoch and two owner key updates; a group member misses five and
+/// then announces a new session in its old epoch, whose Group the host no longer holds: the host sends it nothing,
+/// and the member stays in its epoch and is told nothing. The owner key updates the host no longer keeps, given by
+/// anyone, take the member to an epoch the host serves, and the host brings it to the current one.
+///
+/// Requirement: R-104
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_of_an_epoch_the_host_forgot_gets_nothing() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::a_member_of_an_epoch_the_host_forgot_gets_nothing";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut config = DeviceConfig::new(suite);
+        config.limits.kept_owner_key_updates = FEWEST_KEPT_UPDATES;
+        config.limits.max_hosted_epochs = FEWEST_HOSTED_EPOCHS;
+        let (group, device, missed) =
+            with_a_member_left_behind(&mut world, TEST, (suite, config), MISSED_UNTIL_FORGOTTEN)?;
+        let (host, participant) = (Participant::Device(group.host.device), Participant::Device(device));
+        let before = state_of(&mut world, device)?;
+        let mark = world.mark();
+        let call = world.start_session(device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, device)?;
+        let answers = world.sent_since(host, mark).len();
+        let is_told = reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_UPDATE_UNAVAILABLE);
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-104"],
+                "format 7.1, 9.8, 13.3; cpb_core_limits.max_hosted_epochs",
+                "a host that holds neither the Group nor the owner key update of the epoch of a group member discards \
+                 its session announcement and sends it nothing, no update unavailable packet either; the member stays \
+                 in its epoch and does not report CPB_EVENT_UPDATE_UNAVAILABLE",
+            ),
+            &format!(
+                "the host sent {answers} messages; the member: role {:?}, epoch {} then {}, waits {}; events: {}",
+                after.role,
+                before.epoch,
+                after.epoch,
+                after.waits_for_owner_key_updates,
+                event_kinds(&world, participant, mark)
+            ),
+            answers == 0
+                && !is_told
+                && !after.waits_for_owner_key_updates
+                && after.role == cpb_role::CPB_ROLE_MEMBER
+                && (after.epoch, after.group_state_number) == (before.epoch, before.group_state_number),
+        )?;
+        comes_forward_with_the_missed(&mut world, TEST, (&group, device), missed)?;
+    }
+    Ok(())
+}
+
+/// The group member `device` is given the `missed` owner key updates that its host no longer keeps, the earliest
+/// first, and its host then brings it to the current epoch and group state.
+fn comes_forward_with_the_missed(
+    world: &mut World,
+    test: &str,
+    (group, device): (&Group, usize),
+    missed: Vec<Vec<u8>>,
+) -> Result<(), Failure> {
+    let forgotten = MISSED_UNTIL_FORGOTTEN.saturating_sub(usize::try_from(FEWEST_KEPT_UPDATES).unwrap_or(0));
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    for update in missed.into_iter().take(forgotten) {
+        world.inject(participant, ANYONE_ADDRESS, update)?;
+        settle_network(world, test)?;
+    }
+    let current = state_of(world, group.host.device)?;
+    let after = state_of(world, device)?;
+    check(
+        world,
+        required(
+            test,
+            &[],
+            "format 6.5, 9.7, 13.3",
+            "a group member given the owner key updates that its host no longer keeps, one after another from any \
+             address, reaches an epoch the host serves, and the host brings it to the current epoch and group state, \
+             where it is ready",
+        ),
+        &format!(
+            "role {:?}, epoch {} (host {}), group state {} (host {}), ready {}; events: {}",
+            after.role,
+            after.epoch,
+            current.epoch,
+            after.group_state_number,
+            current.group_state_number,
+            after.ready,
+            event_kinds(world, participant, mark)
+        ),
+        after.role == cpb_role::CPB_ROLE_MEMBER
+            && (after.epoch, after.group_state_number) == (current.epoch, current.group_state_number)
+            && after.ready,
+    )
 }
 
 /// The owner key updates `device` sent since `mark`, each once, in the order it sent them first.
@@ -784,6 +902,7 @@ fn hand_packets(world: &mut World, sender: usize, mark: usize, device: &Member) 
 /// 9.13). A transfer between them then goes through.
 ///
 /// Requirement: R-060
+/// Requirement: R-101
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more() -> Result<(), Failure> {

@@ -9,7 +9,7 @@
 use std::sync::OnceLock;
 
 use cpb::codec::REGISTERED_SUITES;
-use cpb::device::config::{Config, Limits, MIN_ADDRESSES_PER_PEER, MIN_MESSAGE_PART};
+use cpb::device::config::{Config, Limits, MIN_ADDRESSES_PER_PEER, MIN_MESSAGE_PART, MIN_QUEUED_OUTPUTS};
 use cpb::device::names::{KeyLocation, RecordKind};
 use cpb::device::records::{self, RecordHeader};
 use cpb::device::{bootstrap_requests, group, host, short_code_records};
@@ -22,6 +22,7 @@ fn config() -> &'static Config {
         let mut limits = Limits::default();
         limits.max_message_part = MIN_MESSAGE_PART;
         limits.max_addresses_per_peer = MIN_ADDRESSES_PER_PEER;
+        limits.max_queued_outputs = MIN_QUEUED_OUTPUTS;
         Config::new(&REGISTERED_SUITES, limits, KeyLocation::InLibrary, 0).expect("the configuration is valid")
     })
 }

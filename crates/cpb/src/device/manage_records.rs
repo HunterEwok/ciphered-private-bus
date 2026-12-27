@@ -21,7 +21,7 @@ use super::kept::{Origin, encode_kept_update, update_record};
 use super::manage::{Change, Step, Subject};
 use super::names::RecordKind;
 use super::records::ONLY_INDEX;
-use super::store::{StoreContent, StoreQueue};
+use super::store::{RecordPlace, StoreContent, StoreQueue};
 use crate::codec::Element;
 use crate::status::Status;
 
@@ -115,6 +115,9 @@ pub(super) type MemberRecords = [bool; MEMBER_RECORD_COUNT];
 pub(super) enum Leftover {
     /// The records of a group member, on a device that is none any longer.
     Member,
+    /// The Group of a group shown to a new device that did not come to hold it, and the record that the
+    /// group was shown.
+    Shown,
     /// The full group state of a group copy.
     FullGroupState,
     /// The epoch of the oldest owner key update of a group copy.
@@ -126,11 +129,17 @@ pub(super) enum Leftover {
 }
 
 /// How many kinds of [`Leftover`] there are.
-const LEFTOVER_COUNT: usize = 5;
+const LEFTOVER_COUNT: usize = 6;
 
 /// All of them.
-const LEFTOVERS: [Leftover; LEFTOVER_COUNT] =
-    [Leftover::Member, Leftover::FullGroupState, Leftover::OldestEpoch, Leftover::Proof, Leftover::Approved];
+const LEFTOVERS: [Leftover; LEFTOVER_COUNT] = [
+    Leftover::Member,
+    Leftover::Shown,
+    Leftover::FullGroupState,
+    Leftover::OldestEpoch,
+    Leftover::Proof,
+    Leftover::Approved,
+];
 
 /// The records the core still has to delete.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -280,13 +289,22 @@ impl Core<'_> {
                         return delete(*kind, *index);
                     }
                 }
+                // The record that the group was shown goes last: without it a start of the device takes the
+                // others for those of a group member.
+                Leftover::Shown if self.writes_shown_records() => return None,
+                Leftover::Shown if self.shown_group_record == RecordPlace::Held => {
+                    return delete(RecordKind::Group, ONLY_INDEX);
+                }
+                Leftover::Shown if self.shown_record == RecordPlace::Held => {
+                    return delete(RecordKind::ShownGroupState, ONLY_INDEX);
+                }
                 Leftover::FullGroupState => return delete(RecordKind::FullGroupState, ONLY_INDEX),
                 // It follows the updates it says the oldest of.
                 Leftover::OldestEpoch if !in_any_order => return None,
                 Leftover::OldestEpoch if self.has_oldest_epoch() => {
                     return delete(RecordKind::OldestKeptEpoch, ONLY_INDEX);
                 }
-                Leftover::OldestEpoch => {}
+                Leftover::Shown | Leftover::OldestEpoch => {}
                 Leftover::Proof => return delete(RecordKind::RecoveryKeyProof, ONLY_INDEX),
                 // After it a start of the device takes the core for what its other records say.
                 Leftover::Approved => {
@@ -391,6 +409,8 @@ impl Core<'_> {
             RecordKind::OldestKeptEpoch => self.oldest_epoch_deleted(),
             RecordKind::RecoveryKeyProof => leftovers.remove(Leftover::Proof),
             RecordKind::ApprovedChange => leftovers.remove(Leftover::Approved),
+            RecordKind::Group => self.shown_group_record = RecordPlace::None,
+            RecordKind::ShownGroupState => self.shown_record = RecordPlace::None,
             _ => self.note_member_record(kind, index, false),
         }
     }

@@ -11,10 +11,11 @@
 #   - every rule of models/keys/keys.spthy is a [[keys_rule]] or, for a rule of the attacker, a
 #     [[keys_rule_outside]];
 #   - every message kind and packet kind of docs/spec/format-schema.json is a [[message_kind]]
-#     or a [[packet_kind]], and every row of the tables of format 1.3 and 9.4 is a
-#     [[message_route]] or a [[packet_route]];
+#     or a [[packet_kind]], every row of the table of format 1.3 is a [[message_route]],
+#     and every sender and receiver of a packet in docs/spec/format.toml a [[packet_route]];
 #   - every sentence of docs/spec/goals.md that names the application or a report is covered by
-#     a [[goal]] row; the phrase of every [[goal]] and [[format_rule]] row is in its document;
+#     a [[goal]] row; the phrase of every row is in the Goals, and that of every [[format_rule]]
+#     row is in a rule of its section in docs/spec/format-rules.toml;
 #   - every [[interface_rule]] names a section of docs/spec/api.md;
 #   - every element a row names exists in docs/spec/api.toml, and every function, event, record
 #     and destination of docs/spec/api.toml is named by at least one row.
@@ -788,7 +789,7 @@ elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb
 [[goal]]
 section = "2. Group Integrity"
 phrase = "The group owner approves a group state, which is given a unique number."
-elements = ["cpb_core_receive", "cpb_core_poll_log", "CPB_CHECK_CONFLICTING_GROUP_STATE"]
+elements = ["cpb_core_receive", "cpb_core_poll_event", "cpb_core_poll_log", "CPB_EVENT_CONFLICTING_GROUP_STATE", "CPB_CHECK_CONFLICTING_GROUP_STATE"]
 
 [[goal]]
 section = "2. Group Integrity"
@@ -960,7 +961,7 @@ section = "Group Life Cycle"
 phrase = "At the same time, the group owner may approve group closure in advance."
 elements = ["cpb_core_sign_group_closure", "CPB_DESTINATION_APPLICATION"]
 
-# ------------------------------------------------------- rules of docs/spec/format.md
+# ------------------------------------------------------- rules of docs/spec/format-rules.toml
 
 [[format_rule]]
 section = "3.5"
@@ -999,7 +1000,7 @@ elements = ["cpb_core_supply_signature", "CPB_STATUS_INVALID_ARGUMENT", "CPB_CHE
 
 [[format_rule]]
 section = "11.6"
-phrase = "and stops being the host at once"
+phrase = "stops being the host at once"
 elements = ["CPB_EVENT_HOST_LOST", "CPB_ROLE_HOST"]
 
 [[format_rule]]

@@ -49,6 +49,8 @@ pub const EVENT_KIND_KEY_DROPPED: u32 = 12;
 pub const EVENT_KIND_COPIED_KEY_EVIDENCE: u32 = 10;
 /// `CPB_EVENT_KEY_REVOCATION_CHANGED`.
 pub const EVENT_KIND_KEY_REVOCATION_CHANGED: u32 = 18;
+/// `CPB_EVENT_CONFLICTING_GROUP_STATE`.
+pub const EVENT_KIND_CONFLICTING_GROUP_STATE: u32 = 24;
 
 /// `CPB_EVENT_TRANSFER_OPENED`.
 pub const EVENT_KIND_TRANSFER_OPENED: u32 = 6;
@@ -153,6 +155,24 @@ pub enum Event {
         /// The epoch it holds now.
         epoch: u16,
         /// The number of the group state it keeps.
+        group_state_number: u32,
+        /// What the core is in it.
+        role: super::names::Role,
+        /// Its own display name in that group state; empty if the core holds none.
+        own_name: PayloadPlace,
+        /// The group's display name in that group state; empty if the core holds none.
+        group_name: PayloadPlace,
+        /// The application data hash of that group state; empty if the core holds none.
+        application_data_hash: PayloadPlace,
+    },
+    /// `CPB_EVENT_CONFLICTING_GROUP_STATE`: the core saw a group state signed with the owner key of the
+    /// epoch that differs from the one it holds under the same number, and did not take it (goal 2). The
+    /// event describes the group state the core holds, with its display names and its application data hash
+    /// ([`super::Core::event_bytes`]).
+    ConflictingGroupState {
+        /// The epoch of the group state held.
+        epoch: u16,
+        /// Its number.
         group_state_number: u32,
         /// What the core is in it.
         role: super::names::Role,
@@ -307,6 +327,7 @@ impl Event {
             Self::Ready => EVENT_KIND_READY,
             Self::GroupStateAccepted { .. } => EVENT_KIND_GROUP_STATE_ACCEPTED,
             Self::EpochChanged { .. } => EVENT_KIND_EPOCH_CHANGED,
+            Self::ConflictingGroupState { .. } => EVENT_KIND_CONFLICTING_GROUP_STATE,
             Self::PeerDisplayName { .. } => EVENT_KIND_PEER_DISPLAY_NAME,
             Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,
             Self::KeyRevocationChanged { .. } => EVENT_KIND_KEY_REVOCATION_CHANGED,

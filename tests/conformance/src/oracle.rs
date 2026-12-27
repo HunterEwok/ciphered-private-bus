@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::owner::GroupStateOrder;
-use cpb_simulator::world::{Ending, Happening, Observer};
+use cpb_simulator::world::{Ending, Entry, Happening, Observer};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
@@ -26,9 +26,10 @@ use cpb_sys::{
 };
 
 use crate::at_rest::end_at_rest;
+use crate::conflicts::Conflicts;
 use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
-use crate::owed::{Finding, Owed, PeerShown, Shown};
+use crate::owed::{Finding, Owed, PeerShown, Shown, what_followed};
 use crate::states::message_kind;
 use crate::{Claim, Strength, record};
 
@@ -222,6 +223,8 @@ pub struct Oracle {
     /// What devices do with a packet they took before, with the certificate of a device that is not their host
     /// and with an announcement of a copy of themselves.
     deliveries: Deliveries,
+    /// The group states signed with one number, and the devices that reported them.
+    conflicts: Conflicts,
 }
 
 impl Oracle {
@@ -238,6 +241,7 @@ impl Oracle {
             announced: BTreeMap::new(),
             owed: Owed::default(),
             deliveries: Deliveries::default(),
+            conflicts: Conflicts::default(),
         }
     }
 
@@ -266,11 +270,11 @@ impl Oracle {
         let mut broken = Vec::new();
         let entries = world.history.get(self.position..).unwrap_or_default().to_vec();
         self.position = world.history.len();
-        for entry in entries {
+        for (place, entry) in entries.iter().enumerate() {
             if let Participant::Device(device) = entry.participant {
                 self.view(device);
             }
-            match (entry.participant, entry.happening) {
+            match (entry.participant, entry.happening.clone()) {
                 (_, Happening::OwnerSignedGroupState { order }) => {
                     self.approved.insert(order);
                 }
@@ -339,7 +343,8 @@ impl Oracle {
                 }
                 (Participant::Device(device), Happening::Sent { id, .. }) => {
                     if self.honest(device) {
-                        self.sent(world, device, id, &mut broken);
+                        let after = entries.get(place.saturating_add(1)..).unwrap_or_default();
+                        self.sent(world, device, id, &what_followed(after, entry.participant), &mut broken);
                     }
                 }
                 (Participant::Device(device), Happening::Event(event)) if self.honest(device) => {
@@ -351,7 +356,9 @@ impl Oracle {
         broken
     }
 
-    fn sent(&mut self, world: &World, device: usize, id: u64, broken: &mut Vec<Broken>) {
+    /// The message `id` that an honest device sent, with what `followed` it in the same call: the core gives its
+    /// messages and its events apart, so an event noted after the message may have come before it.
+    fn sent(&mut self, world: &World, device: usize, id: u64, followed: &[&Entry], broken: &mut Vec<Broken>) {
         let view = self.view(device).clone();
         if view.standing == Standing::Stopped {
             broken.push(Broken {
@@ -382,7 +389,8 @@ impl Oracle {
                     observed: format!("device {device} sent packet {id} to its own key"),
                 });
             }
-            if for_its_group && view.revoked.contains(key_reference) {
+            let is_revoked = view.revoked.contains(key_reference) && !ends_a_revocation(followed, key_reference);
+            if for_its_group && is_revoked {
                 broken.push(Broken {
                     property: "no_packet_to_or_from_a_device_with_a_revoked_key",
                     expected: "a device sends no packet and no HostLine to a device whose key the group state certificate it \
@@ -480,6 +488,11 @@ impl Oracle {
                 if let EventDetail::GroupState { epoch, group_state_number, role, .. } = detail {
                     if !was_host || *role != cpb_role::CPB_ROLE_HOST.0 {
                         view.ready = false;
+                    }
+                    // An owner key update ends the memory of the sessions of others also where it comes with a group
+                    // state of the host, and also in a device whose own session had ended before (format 7.1, 7.5).
+                    if view.last.as_ref().is_some_and(|last| *epoch > last.epoch) {
+                        view.boot_counts.clear();
                     }
                     group_state_accepted(view, device, (*epoch, *group_state_number), &approved, broken);
                 }
@@ -632,6 +645,21 @@ impl Oracle {
         }
         Ok(broken)
     }
+}
+
+/// Whether one of the happenings ends the revocation of the key `peer`: the event that says so, or one with which
+/// the group state certificate that revokes it goes.
+fn ends_a_revocation(happenings: &[&Entry], peer: &[u8]) -> bool {
+    happenings.iter().any(|entry| {
+        let Happening::Event(event) = &entry.happening else { return false };
+        match (event.kind, &event.detail) {
+            (cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED | cpb_event_kind::CPB_EVENT_SESSION_STARTED, _) => true,
+            (cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED, EventDetail::Device { device, suspended, .. }) => {
+                device == peer && !suspended
+            }
+            _ => false,
+        }
+    })
 }
 
 /// What `Owed` reads of the state of a device.
@@ -1185,6 +1213,7 @@ impl Observer for Oracle {
         // A device whose key an adversary holds too still runs a core of its own, unless its records were replaced.
         let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
         let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
+        let finding = finding.or(self.conflicts.after_step(entries));
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };
@@ -1597,8 +1626,40 @@ mod tests {
                 sent_at: 0,
             });
             let mut found = Vec::new();
-            oracle.sent(&world, DEVICE, MESSAGE, &mut found);
+            oracle.sent(&world, DEVICE, MESSAGE, &[], &mut found);
             assert_eq!(named(&found), broken);
+        }
+    }
+
+    /// The certificate that lifts a revocation and the first packet after it may come of one call, in which the
+    /// message is noted before the event.
+    #[test]
+    fn a_packet_noted_before_the_end_of_a_revocation_is_lawful() {
+        const MESSAGE: u64 = 0;
+        const BROKEN: &[&str] = &["no_packet_to_or_from_a_device_with_a_revoked_key"];
+        let changed = |device: &[u8], suspended| {
+            let detail = EventDetail::Device { device: device.to_vec(), suspended, display_name: Vec::new() };
+            event(cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED, detail)
+        };
+        let sent = || Happening::Sent { id: MESSAGE, length: 0 };
+        for (then, broken) in [
+            (vec![sent()], BROKEN),
+            (vec![sent(), changed(OTHER_MEMBER, false)], &[]),
+            (vec![sent(), changed(OTHER_MEMBER, true)], BROKEN),
+            (vec![sent(), changed(CAPTURED_HOST, false)], BROKEN),
+            (vec![sent(), call("cpb_core_receive"), changed(OTHER_MEMBER, false)], BROKEN),
+            (vec![changed(OTHER_MEMBER, false), sent()], &[]),
+        ] {
+            let mut oracle = oracle();
+            oracle.view(DEVICE).revoked.insert(OTHER_MEMBER.to_vec());
+            let mut world = World::new(0);
+            world.seen.push(Envelope {
+                destination: Destination::Device { key_reference: OTHER_MEMBER.to_vec(), address: Vec::new() },
+                ..sent_packet(MESSAGE, 0, 0, 0)
+            });
+            let entry = |happening| Entry { time: 0, participant: Participant::Device(DEVICE), happening };
+            world.history.extend(then.iter().cloned().map(entry));
+            assert_eq!(named(&oracle.read_history(&world)), broken, "{then:?}");
         }
     }
 
@@ -1638,9 +1699,9 @@ mod tests {
             world.seen = vec![sent_packet(0, KEY, 0, CONTENT), sent_packet(1, key, number, content)];
             let mut oracle = oracle();
             let mut found = Vec::new();
-            oracle.sent(&world, DEVICE, 0, &mut found);
+            oracle.sent(&world, DEVICE, 0, &[], &mut found);
             assert!(found.is_empty());
-            oracle.sent(&world, DEVICE, 1, &mut found);
+            oracle.sent(&world, DEVICE, 1, &[], &mut found);
             assert_eq!(named(&found), broken);
         }
     }
@@ -1731,6 +1792,24 @@ mod tests {
             assert!(broken_by(&mut oracle, before).is_empty());
             let mut found = Vec::new();
             peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), boot_count)], &mut found);
+            assert_eq!(named(&found), properties);
+        }
+    }
+
+    /// A group state of a later epoch ends the memory of the sessions of others, one of the same epoch does not.
+    #[test]
+    fn an_earlier_session_may_follow_a_group_state_of_a_later_epoch() {
+        const EARLIER: u32 = 1;
+        const LATER: u32 = 2;
+        for (accepted, properties) in
+            [(IN_NEXT_EPOCH, &[][..]), (IN_FIRST_EPOCH, &["no_packet_from_an_older_session_of_the_sender"][..])]
+        {
+            let mut oracle = oracle();
+            oracle.approved.insert(accepted);
+            let mut found = Vec::new();
+            peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), LATER)], &mut found);
+            assert!(broken_by(&mut oracle, [accepted_state(accepted.epoch)]).is_empty());
+            peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), EARLIER)], &mut found);
             assert_eq!(named(&found), properties);
         }
     }

@@ -398,3 +398,60 @@ fn another_recovery_key_than_the_group_names_is_refused() -> Result<(), Failure>
     }
     fail_if_any(TEST, SEED, &failed)
 }
+
+/// The recovery key of an epoch is another key than its confirming key: `cpb_core_create_group` with the
+/// confirming key of the first epoch as its recovery key, and `cpb_core_update_owner_key` with the key the update
+/// reveals as the new recovery key, return `CPB_STATUS_INVALID_ARGUMENT`; the log names `CPB_CHECK_RECOVERY_KEY`,
+/// and the device asks for no signature and changes nothing. With another key the same call then comes about.
+///
+/// Requirement: F-047
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_recovery_key_that_is_the_confirming_key_is_refused() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/owner_signatures.rs::a_recovery_key_that_is_the_confirming_key_is_refused";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    let calls = [
+        (Command::CreateGroup, Signed::ProofOfCreation, EPOCH, "the confirming key of the first epoch"),
+        (Command::UpdateOwnerKey, Signed::OwnerKeyUpdate, NEXT_EPOCH, "the key the update reveals"),
+    ];
+    for (suite, (command, signed, epoch, what)) in
+        suites.into_iter().flat_map(|suite| calls.map(move |call| (suite, call)))
+    {
+        let mut scene = Scene::new(TEST, suite, signed)?;
+        let key = scene.world.confirming_key(scene.owner, epoch)?;
+        let given = Arguments { recovery_key: key.clone(), new_recovery_key: key, ..Arguments::of_no_device(suite) };
+        let expected = format!(
+            "{} with {what} as the recovery key after it returns CPB_STATUS_INVALID_ARGUMENT, asks for no signature \
+             and changes nothing; the log names CPB_CHECK_RECOVERY_KEY",
+            command.function()
+        );
+        let claim = required(TEST, &["F-047"], "format 6.5, 11.2, 11.4; api.md 8.2, 8.4", &expected);
+        let refusal = Refusal::Status(cpb_status::CPB_STATUS_INVALID_ARGUMENT);
+        let mark = scene.world.mark();
+        let refused = refuses(&mut scene.world, claim, scene.device, command, &given, refusal)?;
+        let logs = scene.world.logs_since(Participant::Device(scene.device), mark);
+        let checks: Vec<cpb_check> = logs.iter().map(|log| log.check).collect();
+        let named = checks.contains(&cpb_check::CPB_CHECK_RECOVERY_KEY);
+        let observed = format!("{suite:?}, {}, {what}: checks {checks:?}", command.function());
+        record(&scene.world, claim, &observed, named)?;
+        if !refused || !named {
+            failed.push(format!("{observed}; refused as the text says: {refused}"));
+        }
+
+        let mark = scene.world.mark();
+        let call = scene.call(signed)?;
+        scene.sign_all()?;
+        let done = call.is_ok() && scene.came_about(signed, mark, 0);
+        let observed = format!("{suite:?}, {} with another key: {:?}, came about {done}", call.function, call.status);
+        let expected = "the same call with another recovery key returns CPB_STATUS_OK, and what the group owner signed \
+                        comes about";
+        let claim = required(TEST, &["F-047"], "format 11.2, 11.4; api.md 8.2, 8.4", expected);
+        if record(&scene.world, claim, &observed, done)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}

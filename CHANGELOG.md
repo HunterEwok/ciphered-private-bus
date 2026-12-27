@@ -8,6 +8,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- The message format as data, in two normative files: `docs/spec/format.toml` holds the bytes (numbers,
+  cipher suites, structures, labels, key derivation, registries), and `docs/spec/format-schema.json` is built
+  from it; `docs/spec/format-rules.toml` holds what a device checks, takes, keeps, sends and reports, with
+  one outcome for each pair of a state and an input. `docs/spec/format.md` keeps its sections and their
+  numbers, names the data of each, and holds how to read the data, the security considerations and the
+  references.
 - The core confirms the owner key of each epoch: every group state it writes carries the owner key
   confirmation, the first approval of an epoch asks for two signatures in turn, and a device takes no
   group state of an epoch signed with another owner key than the one it holds for that epoch.
@@ -237,6 +243,30 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - The builds of one post-quantum cipher suite with the implementation of ML-DSA for little memory have a
   limit of the deepest stack on every measured target, which CI holds them to; the builds with the default
   implementation are builds for computers and are measured without a limit.
+- Message format: a device takes no Group that names its own confirming key as its recovery key, so an owner key
+  update names a new recovery key, never the one it reveals, and a group is created with two different keys.
+  `cpb_core_update_owner_key` and `cpb_core_create_group` give `CPB_STATUS_INVALID_ARGUMENT` for the same key,
+  as does `cpb_core_start_bootstrapping` for a bootstrapping code with such a Group.
+- C interface: `CPB_EVENT_CONFLICTING_GROUP_STATE` is new. The core gives it when it discards a group state that
+  is validly signed under the number of the group state it holds and differs from it, which shows a stolen owner
+  key or an error of the group owner.
+- C interface: the specification now states, without a change of behavior, what still works on a stopped core,
+  which member of `cpb_event_detail` each event fills, which calls queue no log record, in which order the core
+  gives requests for one record, when a transfer received whole frees its place, when a suspension is in force
+  on the host, and more reasons for a status or a check. An application gives a time that counts the sleep of
+  the device or begins a new session after each sleep, and lets no copy of the memory of a core run.
+- Message format: the specification now states, without a change of the bytes, the order in
+  which a device checks a message, more values that make a message malformed, that a signature with a
+  device key takes fresh randomness, that a group member announces its session again after it takes a later
+  group state and gives its display name only to devices that state names, that a host revokes a copied key
+  of which it holds only the reference, when a receiver raises its threshold of transfer numbers by itself,
+  what a device keeps of a group copy, how it takes a packet longer than other devices send, how the hash
+  of a signature is read as a number in suite 0x0005, when a new device becomes a group member by the group
+  state it was shown, and which Groups of earlier epochs and which answered sessions a host forgets. Appendix C
+  has the commands `cpb_core_cancel_transfer`, `cpb_core_revoke_bootstrapping_code` and
+  `cpb_core_close_short_code_window`.
+- Application protocols: the specification now states that `max_transfer_length` in a device description is, for
+  a protocol of the form Request and Response, the longest request or notification that the device takes.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.
@@ -290,6 +320,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A bootstrapped device that takes a group copy reports `CPB_EVENT_EPOCH_CHANGED` once for each owner key
+  update of the copy, as a group member does; it reported one event, with the last epoch, for all of them.
+- A device that becomes a group member by a group state update packet with the group state it was shown at
+  bootstrapping reports `CPB_EVENT_GROUP_STATE_ACCEPTED`; it became a member without the event.
+- A new device whose bootstrapping was cut short by a failed write or a loss of power deletes, at its next
+  start, every record of the group it was shown. It kept `CPB_RECORD_GROUP` and
+  `CPB_RECORD_SHOWN_GROUP_STATE`, and a later bootstrapping into another group that was cut short in the
+  same way left records of two groups, with which every start returned `CPB_STATUS_INVALID_RECORD`.
 - A core of the Rust crate that is dropped without `Core::wipe` erases its tables too, with the keys of its
   pipes and the secrets of its codes, not only its areas: they stayed in the memory of the caller. The copies
   of secrets on the stack that the core made while it read the record of the random seed and while it

@@ -35,7 +35,7 @@ use crate::manage::{
     self, Change, FormerHost, approve_in_flight, approve_on_captured_host, approve_on_new_host, close_group_in_flight,
     move_host_to_captured_in_flight, update_owner_key_in_flight, update_owner_key_on,
 };
-use crate::owed::what_followed;
+use crate::owed::{stop_told_at_a_start, what_followed};
 use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
 
@@ -1174,7 +1174,8 @@ pub fn a_transfer_passes(world: &mut World, test: &str, sender: &Member, receive
 const DATA_PACKETS: usize = 2;
 
 /// The calls since `mark` that returned a status the text does not give them: those that `admits` does not
-/// give in a running group, except `CPB_STATUS_STOPPED` of a device that has reported that it stopped.
+/// give in a running group, except `CPB_STATUS_STOPPED` of a device that has reported that it stopped or reports
+/// it at that start.
 #[must_use]
 pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_status) -> bool) -> Vec<String> {
     let mut stopped = BTreeSet::new();
@@ -1186,7 +1187,9 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
                 stopped.insert(device);
             }
             Happening::Call(call) | Happening::Delivered { call, .. } if place >= mark => {
-                let is_of_a_stopped = stopped.contains(&device) && call.status == cpb_status::CPB_STATUS_STOPPED;
+                let after = world.history.get(place.saturating_add(1)..).unwrap_or_default();
+                let is_told = stopped.contains(&device) || stop_told_at_a_start(entry, after).is_some();
+                let is_of_a_stopped = is_told && call.status == cpb_status::CPB_STATUS_STOPPED;
                 if !is_of_a_stopped && !admits(call.function, call.status) {
                     found.push(format!("device {device}: {} returned {:?}", call.function, call.status));
                 }

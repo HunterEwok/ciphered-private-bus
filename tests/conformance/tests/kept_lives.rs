@@ -98,8 +98,8 @@ fn kept_lives_of_a_group() -> Result<(), Failure> {
         if let Some(first) = suites.first().filter(|_| !suites.contains(&script.suite)) {
             script.suite = *first;
         }
-        let finding = player.play(&script, Judged::FullLoad, is_told)?.finding;
-        failed.extend(finding.map(|finding| format!("{}: {finding}", path.display())));
+        let name = path.display().to_string();
+        failed.extend(player.play(&name, &script, Judged::FullLoad, is_told)?.finding);
     }
     fail_if_any(TEST, SEED, &failed)
 }
@@ -126,12 +126,15 @@ fn fuzz_written_lives_of_a_group() -> Result<(), Failure> {
     let mut failed = Vec::new();
     for (played, seed) in (1_u64..).zip(seeds) {
         let script = script_of(seed, &suites).ok_or("no script for the seed")?;
-        let finding = player.play(&script, Judged::FullLoad, asked.is_some())?.finding;
-        failed.extend(finding.map(|finding| format!("{}={seed}: {finding}", fuzz::SCHEDULE_SEED_VARIABLE)));
+        let name = format!("{}={seed}", fuzz::SCHEDULE_SEED_VARIABLE);
+        failed.extend(player.play(&name, &script, Judged::FullLoad, asked.is_some())?.finding);
         fuzz::progress(TEST, played.saturating_mul(steps), lives.saturating_mul(steps));
     }
     fail_if_any(TEST, run_seed, &failed)
 }
+
+/// What the result lines call a life played to measure how long it takes.
+const MEASURED: &str = "a measured life";
 
 /// What the lives played in one cipher suite came to.
 #[derive(Debug, Default)]
@@ -146,13 +149,13 @@ fn measure(player: &mut Player, suite: cpb_cipher_suite) -> Result<(Duration, Me
     let mut made = Duration::ZERO;
     for beginning in Beginning::ALL {
         let script = Script { suite, beginning, ..Script::from_bytes(&[]) };
-        made = made.saturating_add(player.play(&script, Judged::Records, false)?.times.beginning);
+        made = made.saturating_add(player.play(MEASURED, &script, Judged::Records, false)?.times.beginning);
     }
     let mut measured = Measured::default();
     let mut random = Random::new(SEED);
     while measured.times.whole() < MEASURED_IN_A_SUITE {
         let script = Script::random(&mut random, suite, MOST_STEPS);
-        let life = player.play(&script, Judged::FullLoad, false)?;
+        let life = player.play(MEASURED, &script, Judged::FullLoad, false)?;
         measured.lives = measured.lives.saturating_add(1);
         measured.findings = measured.findings.saturating_add(u32::from(life.finding.is_some()));
         measured.times.add(life.times);

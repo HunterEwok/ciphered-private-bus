@@ -63,6 +63,10 @@ impl Life {
         }
         let is_addressed = random.chance(1, 2);
         let is_wanted = |envelope: &&Envelope| {
+            // Only the host takes an announcement with a group state (format 7.6).
+            if message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE) {
+                return false;
+            }
             let kind = announcement_of(&envelope.bytes).and_then(message_kind);
             let is_of_the_copy = envelope.from == Participant::Device(copy);
             let is_to_one = kind == Some(cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT);

@@ -20,14 +20,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cpb_simulator::interface::EventDetail;
+use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::world::{Entry, Happening, SETUP_PACKET_NUMBER, TransferPacket};
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_transfer_direction};
+use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status, cpb_transfer_direction};
 
 /// The functions that send in a transfer; a device that a step only sent with is where it was before.
 const OPEN_TRANSFER: &str = "cpb_core_open_transfer";
 const SENDING: [&str; 2] = [OPEN_TRANSFER, "cpb_core_send_data"];
+/// The function that starts a device.
+const START_SESSION: &str = "cpb_core_start_session";
 /// The functions by which an application changes what its core accepts.
 const CHANGING: [&str; 3] = ["cpb_core_forget_transfers", "cpb_core_forget_packets", "cpb_core_set_receive_limit"];
 /// The events after which the transfers of a device, its pipes or its certificate are no longer those before.
@@ -337,11 +339,8 @@ impl Owed {
     /// What an entry of the history changes in the transfers of a device.
     fn transfers_of(&mut self, device: usize, entry: &Entry) {
         let shown = self.now.get(&device).cloned().unwrap_or_default();
-        let is_ending = match &entry.happening {
-            Happening::PowerLost => true,
-            Happening::Event(event) => ENDING.contains(&event.kind),
-            _ => false,
-        };
+        let is_ending = begins_a_session(&entry.happening)
+            || matches!(&entry.happening, Happening::Event(event) if ENDING.contains(&event.kind));
         if is_ending {
             self.transfers.remove(&device);
             let known = self.before.get(&device).map_or(&shown.reference, |before| &before.reference);
@@ -396,11 +395,7 @@ impl Owed {
     fn keep_pipes_of(&mut self, entries: &[Entry], device: usize) {
         let own = || entries.iter().filter(|entry| entry.participant == Participant::Device(device));
         let deliveries = own().filter(|entry| matches!(entry.happening, Happening::Delivered { .. })).count();
-        let has_begun_again = own().any(|entry| match &entry.happening {
-            Happening::PowerLost => true,
-            Happening::Event(event) => event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED,
-            _ => false,
-        });
+        let has_begun_again = own().any(|entry| begins_a_session(&entry.happening));
         let is_told = deliveries == 1 && !has_begun_again;
         let Some(shown) = self.now.get(&device).filter(|shown| shown.is_ready && is_told) else {
             return;
@@ -465,6 +460,34 @@ pub fn what_followed(after: &[Entry], participant: Participant) -> Vec<&Entry> {
     after.iter().take_while(of_the_delivery).filter(|later| later.participant == participant).collect()
 }
 
+/// The event by which a device tells at a start that it had stopped, with what `after` holds of the history after
+/// the call `entry`. The power of a device may fail once it stored why it stops and before it reported that; its
+/// next start then gives `CPB_STATUS_STOPPED`, and the event follows (api.md 3.3).
+#[must_use]
+pub fn stop_told_at_a_start<'a>(entry: &Entry, after: &'a [Entry]) -> Option<&'a Event> {
+    let Happening::Call(call) = &entry.happening else { return None };
+    if call.function != START_SESSION || call.status != cpb_status::CPB_STATUS_STOPPED {
+        return None;
+    }
+    what_followed(after, entry.participant).into_iter().find_map(|later| match &later.happening {
+        Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_STOPPED => Some(event),
+        _ => None,
+    })
+}
+
+/// Whether the session of a device ends or another begins with a happening. Its session ends before it asks for the
+/// write of the next boot count, and stays ended if that write fails (format 7.1; api.md 5.2).
+fn begins_a_session(happening: &Happening) -> bool {
+    match happening {
+        Happening::PowerLost => true,
+        Happening::StoreAsked { name, record: Some(_), .. } => {
+            name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0
+        }
+        Happening::Event(event) => event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED,
+        _ => false,
+    }
+}
+
 /// Whether a happening is the event of the packet `sent`.
 fn takes(happening: &Happening, sent: &Sent) -> bool {
     let Happening::Event(event) = happening else {
@@ -489,8 +512,10 @@ fn takes(happening: &Happening, sent: &Sent) -> bool {
 mod tests {
     use cpb_simulator::device::Call;
     use cpb_simulator::interface::{Destination, Event};
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::RecordMark;
     use cpb_simulator::{Envelope, World};
-    use cpb_sys::cpb_status;
+    use cpb_sys::{cpb_record_kind, cpb_status};
 
     use super::{
         BTreeMap, Entry, EventDetail, Happening, OPEN_TRANSFER, Owed, Participant, PeerShown, Shown, TransferPacket,
@@ -676,6 +701,24 @@ mod tests {
         run.sends(1, (MEMBER, HOST), 0);
         assert!(run.keeps(&[event(HOST, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, EventDetail::None)]));
         assert!(run.keeps(&[delivered(HOST, 1)]));
+    }
+
+    /// The session of a device is over once it asks for the write of the next boot count, whatever comes of it.
+    #[test]
+    fn a_packet_is_not_owed_once_the_receiver_asks_for_its_next_boot_count() {
+        for (kind, is_owed) in
+            [(cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED, false), (cpb_record_kind::CPB_RECORD_GROUP, true)]
+        {
+            let mut run = Run::with_a_certificate();
+            run.sends(1, (MEMBER, HOST), 0);
+            run.sends(2, (MEMBER, HOST), 1);
+            assert!(run.keeps(&[delivered(HOST, 1), opened(HOST, MEMBER)]));
+            let name = RecordName { kind: kind.0, index: 0 };
+            let record = Some(RecordMark { length: 1, hash: 1 });
+            let write = of(HOST, Happening::StoreAsked { store_id: 1, name, record });
+            assert!(run.keeps(&[write, of(HOST, Happening::Stored { store_id: 1, written: false })]));
+            assert_eq!(run.keeps(&[delivered(HOST, 2)]), !is_owed, "{kind:?}");
+        }
     }
 
     #[test]

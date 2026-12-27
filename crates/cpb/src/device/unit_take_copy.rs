@@ -491,30 +491,38 @@ fn the_state_shows_the_epoch_of_each_event_while_a_copy_moves_a_member_through_s
     late.event_kinds();
     fill_events(&mut late.core);
     give_copy(&mut late.core, &copy, keys.next(2), copy.len()).unwrap();
+    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, EARLIER, Role::Member));
+    assert_eq!(epochs_reported(late, late_storage), taken);
+}
+
+/// The epoch, the group state number and the role of each `CPB_EVENT_EPOCH_CHANGED` of `node`, whose table
+/// of events is full as it takes a group copy, while the application writes its records and takes its
+/// events. The state of the core shows each epoch from its event on.
+pub(super) fn epochs_reported(node: &mut Node<'_>, storage: &mut Storage) -> Vec<(u16, u32, Role)> {
     let mut shown = Vec::new();
     let mut reported = Vec::new();
     let mut rounds = Rounds::default();
     loop {
         rounds.begin();
-        let written = core::iter::from_fn(|| late_storage.store_next(&mut late.core)).count();
+        let written = core::iter::from_fn(|| storage.store_next(&mut node.core)).count();
         let taken = shown.len();
-        while let Some((event, state_version)) = late.core.poll_event().unwrap() {
-            let state = late.core.state();
+        while let Some((event, state_version)) = node.core.poll_event().unwrap() {
+            let state = node.core.state();
             shown.push((state.state_version, state.epoch));
-            if let Event::EpochChanged { epoch, .. } = event {
-                reported.push((state_version, epoch));
+            if let Event::EpochChanged { epoch, group_state_number, role, .. } = event {
+                reported.push((state_version, (epoch, group_state_number, role)));
             }
         }
         if written == 0 && shown.len() == taken {
             break;
         }
     }
-    assert_eq!(reported.iter().map(|(_, epoch)| *epoch).collect::<Vec<_>>(), [NEXT_EPOCH, THIRD_EPOCH]);
     // The state of a version is the one after the event of that version (`api.md` 5.3).
-    for (state_version, epoch) in reported {
-        let epochs = shown.iter().filter(|(version, _)| *version == state_version).map(|(_, epoch)| *epoch);
-        assert!(epochs.clone().all(|shown| shown == epoch), "{epoch}: {:?}", epochs.collect::<Vec<_>>());
+    for (state_version, (epoch, ..)) in &reported {
+        let epochs = shown.iter().filter(|(version, _)| version == state_version).map(|(_, epoch)| *epoch);
+        assert!(epochs.clone().all(|shown| shown == *epoch), "{epoch}: {:?}", epochs.collect::<Vec<_>>());
     }
+    reported.into_iter().map(|(_, taken)| taken).collect()
 }
 
 #[test]
@@ -1025,6 +1033,59 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     assert_eq!(refused_by(&new.core), Rule::Signature);
     assert_eq!(new.core.last_error().unwrap().section, c"format 6.9");
     give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
+}
+
+/// The group copy of the group state of `group` with the encoded `updates` after it and the recovery key
+/// proof `proof`; its first bytes are those of `like`.
+fn copy_with(like: &[u8], group: &TestGroup, updates: &[u8], proof: &[u8]) -> Vec<u8> {
+    let list = u32::try_from(updates.len()).unwrap().to_be_bytes();
+    let copy = [&like[..LIST_PLACE], &list, updates, &group.full_group_state(), proof].concat();
+    let content = copy.len().checked_sub(MESSAGE_HEADER_LENGTH).unwrap();
+    with_length(copy, content)
+}
+
+#[test]
+fn a_copy_with_a_group_that_names_its_own_confirming_key_as_its_recovery_key_is_discarded() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, group) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let like = copy_of(&storages[HOST]);
+    let next = group.in_next_epoch(FIRST_GROUP_STATE_NUMBER);
+    let (naming, next_naming) = (group.clone().naming_confirming_key(), next.clone().naming_confirming_key());
+    // An update that leaves such a Group reveals its confirming key again, and may name another one.
+    let after_naming = TestGroup { epoch: NEXT_EPOCH, ..naming.clone() }.naming_recovery_key();
+    let key_after = confirming_key_pair(suite_crypto(first_suite()).unwrap(), THIRD_EPOCH);
+    let proof_of = |latest: &TestGroup, private: &[u8]| latest.recovery_key_proof_signed(private);
+    let copies = [
+        // The Group of the group state, with no update after it.
+        (copy_with(&like, &naming, &[], &proof_of(&naming, &naming.confirming_private)), &naming.confirming_public),
+        // The Group that the only update leaves.
+        (
+            copy_with(&like, &naming, &naming.owner_key_update(&after_naming), &proof_of(&after_naming, &key_after.0)),
+            &key_after.1,
+        ),
+        // The Group that the only update reaches.
+        (
+            copy_with(
+                &like,
+                &group,
+                &group.owner_key_update(&next_naming),
+                &proof_of(&next_naming, &next_naming.confirming_private),
+            ),
+            &next_naming.confirming_public,
+        ),
+    ];
+    for (position, (copy, next_key)) in copies.iter().enumerate() {
+        let rule = refusal_of(copy, next_key, managing_limits(), Status::Discarded);
+        assert_eq!(rule, Rule::RecoveryKey, "{position}");
+    }
+    // Copies made so are taken if the Group names the key of the next epoch.
+    let proof = proof_of(&next, &key_after.0);
+    let good = copy_with(&like, &group, &group.owner_key_update(&next), &proof);
+    let mut memory = Memory::new(&config, 0);
+    let (mut new, _) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new.core, &good, &key_after.1, good.len()).unwrap();
 }
 
 #[test]

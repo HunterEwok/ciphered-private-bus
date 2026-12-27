@@ -4,10 +4,10 @@
 //! The device states of format Appendix C.1, each reached through the interface, and the check
 //! that a device discarded an input and changed nothing (format 3.5, api.md 4.1).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
-use cpb_simulator::interface::{Destination, EventDetail};
+use cpb_simulator::interface::{Destination, Event, EventDetail};
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
@@ -524,7 +524,22 @@ pub fn discards_naming_one_of(
     bytes: Vec<u8>,
     allowed: &[cpb_check],
 ) -> Result<bool, Failure> {
-    discards_and_answers(world, claim, device, (from_address, bytes), allowed, None)
+    Ok(discards_and_answers(world, claim, device, (from_address, bytes), allowed, None)?.is_none())
+}
+
+/// As `discards_naming`; gives what the device did instead, for a test that says so where it fails.
+///
+/// # Errors
+///
+/// As `discards_naming`.
+pub fn done_in_place_of_a_discard(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    message: (&[u8], Vec<u8>),
+    check: cpb_check,
+) -> Result<Option<String>, Failure> {
+    discards_and_answers(world, claim, device, message, &[check], None)
 }
 
 /// The packet a device sends again when it is given again a message of a bootstrapping exchange it has
@@ -563,7 +578,7 @@ pub fn discards_and_sends_again(
     allowed: &[cpb_check],
     again: &PacketAgain<'_>,
 ) -> Result<bool, Failure> {
-    discards_and_answers(world, claim, device, message, allowed, Some(again))
+    Ok(discards_and_answers(world, claim, device, message, allowed, Some(again))?.is_none())
 }
 
 /// The kind of a message a device sent and the kind of its destination, for a result line.
@@ -578,7 +593,7 @@ fn kind_and_destination(sent: &Envelope) -> String {
 }
 
 /// Gives the device the bytes of `message` from its address and records whether it discarded them, changed
-/// nothing and sent nothing but the packet `again` tells of.
+/// nothing and sent nothing but the packet `again` tells of. Gives what was observed if not so.
 fn discards_and_answers(
     world: &mut World,
     claim: Claim<'_>,
@@ -586,7 +601,7 @@ fn discards_and_answers(
     message: (&[u8], Vec<u8>),
     allowed: &[cpb_check],
     again: Option<&PacketAgain<'_>>,
-) -> Result<bool, Failure> {
+) -> Result<Option<String>, Failure> {
     let (from_address, bytes) = message;
     let before = snapshot(world, device)?;
     let mark = world.mark();
@@ -608,10 +623,10 @@ fn discards_and_answers(
     let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after && named;
     let observed = format!(
         "{} returned {:?}; checks {checks:?}; sent {sent} {named_messages:?}; signature requests {signatures}; \
-         events: {events}; snapshot and records unchanged: {}",
+         events: {events}; {}",
         call.function,
         call.status,
-        before == after
+        changes_between(&before, &after)
     );
     let unnamed = !allowed.iter().any(|check| claim.expected.contains(check.name().unwrap_or_default()));
     let expected = if allowed.is_empty() || !unnamed {
@@ -621,7 +636,112 @@ fn discards_and_answers(
         format!("{}; the log names {}", claim.expected, listed.join(" or "))
     };
     record(world, Claim { expected: &expected, ..claim }, &observed, held)?;
-    Ok(held)
+    Ok((!held).then_some(observed))
+}
+
+/// What differs between two snapshots of a device, for a result line: a record by its name alone.
+fn changes_between(before: &Snapshot, after: &Snapshot) -> String {
+    if before == after {
+        return "snapshot and records unchanged".to_owned();
+    }
+    let mut parts = Vec::new();
+    if before.state != after.state {
+        parts.push(format!("state {:?} then {:?}", before.state, after.state));
+    }
+    if before.peers != after.peers {
+        parts.push(format!("sessions held {:?} then {:?}", before.peers, after.peers));
+    }
+    let names: BTreeSet<&RecordName> = before.records.keys().chain(after.records.keys()).collect();
+    let written: Vec<_> =
+        names.into_iter().filter(|name| before.records.get(*name) != after.records.get(*name)).collect();
+    parts.push(format!("records changed {written:?}, writes asked for {} then {}", before.writes, after.writes));
+    format!("snapshot or records changed: {}", parts.join("; "))
+}
+
+/// A message with another group state than the one the device holds, under the epoch and number of that one and
+/// right in its signatures.
+#[derive(Clone, Debug)]
+pub struct ConflictingState<'a> {
+    /// The transport address it comes from.
+    pub from_address: &'a [u8],
+    /// The message.
+    pub bytes: Vec<u8>,
+    /// Whether the device has not reported a conflict with the group state it holds since it was started.
+    pub is_first: bool,
+    /// The display names of the device and of the group in the group state it holds, if it has learned them.
+    pub names: Option<(&'a [u8], &'a [u8])>,
+}
+
+/// Gives a device a message with another group state under the number it holds, and records whether it kept what it
+/// held and told its application of it: `cpb_core_receive` returns `CPB_STATUS_DISCARDED`, the log names
+/// `CPB_CHECK_CONFLICTING_GROUP_STATE`, and for the first of them the device reports
+/// `CPB_EVENT_CONFLICTING_GROUP_STATE` with the group state it holds, and nothing else; it sends nothing, asks for
+/// no signature and no write, and its snapshot stays as it was but for the version (format 7.4, 9.7; api.md 5.3).
+/// Gives what was observed if not so.
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn reports_conflicting_group_state(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    message: ConflictingState<'_>,
+) -> Result<Option<String>, Failure> {
+    let held = state_of(world, device)?;
+    let mut unchanged = snapshot(world, device)?;
+    let mark = world.mark();
+    let participant = Participant::Device(device);
+    let call = world.inject(participant, message.from_address, message.bytes)?;
+    let after = snapshot(world, device)?;
+    unchanged.state.8 = unchanged.state.8.saturating_add(u64::from(message.is_first));
+    let sent = world.sent_since(participant, mark).len();
+    let signatures = world.signature_requests_since(participant, mark).len();
+    let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+    let events = world.events_since(participant, mark);
+    let told = match events.as_slice() {
+        [] => !message.is_first,
+        [event] => message.is_first && describes(event, &held, message.names),
+        _ => false,
+    };
+    let is_held = call.status == cpb_status::CPB_STATUS_DISCARDED
+        && checks.contains(&cpb_check::CPB_CHECK_CONFLICTING_GROUP_STATE)
+        && told
+        && sent == 0
+        && signatures == 0
+        && after == unchanged;
+    let observed = format!(
+        "{} returned {:?}; checks {checks:?}; sent {sent}; signature requests {signatures}; events {events:?}, beside \
+         group state {} of epoch {} as {:?}; snapshot and records unchanged but for the version: {}",
+        call.function,
+        call.status,
+        held.group_state_number,
+        held.epoch,
+        held.role,
+        after == unchanged
+    );
+    record(world, claim, &observed, is_held)?;
+    Ok((!is_held).then_some(observed))
+}
+
+/// Whether `event` is a `CPB_EVENT_CONFLICTING_GROUP_STATE` that describes the group state of the snapshot `held`,
+/// with the display names `names` of the device and of the group where they are given (api.md A.2).
+fn describes(event: &Event, held: &cpb_core_state, names: Option<(&[u8], &[u8])>) -> bool {
+    let EventDetail::GroupState {
+        epoch,
+        group_state_number,
+        role,
+        own_display_name,
+        group_display_name,
+        application_data_hash,
+    } = &event.detail
+    else {
+        return false;
+    };
+    event.kind == cpb_event_kind::CPB_EVENT_CONFLICTING_GROUP_STATE
+        && (*epoch, *group_state_number, *role) == (held.epoch, held.group_state_number, held.role.0)
+        && *application_data_hash == application_data_hash_of(held)
+        && names.is_none_or(|(own, group)| own_display_name == own && group_display_name == group)
 }
 
 /// A group copy with the public recovery key the application gives with it (api.md 8.5).

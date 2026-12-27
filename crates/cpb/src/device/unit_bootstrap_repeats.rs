@@ -161,8 +161,9 @@ fn a_new_device_is_not_bootstrapped_before_its_records_are_written() {
         let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
         assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
         while let Some(polled) = poll_record(&mut nodes[NEW].core) {
-            assert_eq!(polled.operation, StoreOperation::Write);
-            let status = if polled.kind == failed { Status::StorageFailed } else { Status::Ok };
+            // Once one failed, the device deletes the others.
+            let fails = polled.kind == failed && polled.operation == StoreOperation::Write;
+            let status = if fails { Status::StorageFailed } else { Status::Ok };
             nodes[NEW].core.confirm_store(polled.store_id, status.value(), 0).unwrap();
         }
         assert!(collect(&mut nodes).is_empty(), "no acknowledgement without the records: {failed:?}");

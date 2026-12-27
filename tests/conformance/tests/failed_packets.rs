@@ -86,13 +86,14 @@ const TAG_BIT: u8 = 1;
 /// The longest weight these tests go by is P of suite 0x0005 as the format gives it (format 9.2).
 #[test]
 fn the_longest_weight_is_that_of_the_format() -> Result<(), String> {
-    const FORMAT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.md");
-    const BEFORE: &str = "blocks in the longest packet, ";
-    const AFTER: &str = " in that suite";
+    const FORMAT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.toml");
+    const NUMBER: &str = "[numbers.gost_longest_packet_blocks]\n";
+    const VALUE: &str = "value = ";
+    const DIGIT_SEPARATOR: char = '_';
     let text = std::fs::read_to_string(FORMAT).map_err(|error| format!("{FORMAT}: {error}"))?;
-    let (_, rest) = text.split_once(BEFORE).ok_or("section 9.2 gives no weight of the longest packet")?;
-    let (weight, _) = rest.split_once(AFTER).ok_or("section 9.2 names no suite after that weight")?;
-    if weight.replace(' ', "") == LONGEST_PACKET_WEIGHT.to_string() {
+    let (_, number) = text.split_once(NUMBER).ok_or("the format gives no weight of the longest packet")?;
+    let weight = number.lines().next().and_then(|line| line.strip_prefix(VALUE)).ok_or("that number has no value")?;
+    if weight.replace(DIGIT_SEPARATOR, "") == LONGEST_PACKET_WEIGHT.to_string() {
         return Ok(());
     }
     Err(format!("the format gives P = {weight}, these tests {LONGEST_PACKET_WEIGHT}"))
@@ -273,6 +274,7 @@ fn short_failed_packets_below_the_limit_leave_the_key() -> Result<(), Failure> {
 /// Requirement: F-028
 /// Requirement: F-029
 /// Requirement: F-046
+/// Requirement: R-103
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
@@ -309,8 +311,8 @@ fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
         let taken = transfer_taken(&mut world, TEST, &member, &host)?;
         let claim = required(
             TEST,
-            &["F-028", "F-029", "F-046"],
-            "format 9.2, 9.10",
+            &["F-028", "F-029", "F-046", "R-103"],
+            "format 9.2, 9.3, 9.10",
             "two failed packets of weight P are discarded naming CPB_CHECK_PACKET_KEY and leave the key; \
              three heavier ones, the first by one byte, are discarded naming CPB_CHECK_MALFORMED in suite 0x0005 (before any key is looked \
              up) and CPB_CHECK_PACKET_KEY in the other suites; the member's next transfer is taken",
@@ -645,9 +647,14 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
         named.join(" or "),
         not_opened.len()
     );
+    let requirements: &[&str] = if not_opened.is_empty() {
+        &["T-085", "F-028", "F-029", "F-046"]
+    } else {
+        &["T-085", "F-028", "F-029", "F-046", "R-103"]
+    };
     check(
         world,
-        required(test, &["T-085", "F-028", "F-029", "F-046"], LIMIT_SECTION, &expected),
+        required(test, requirements, LIMIT_SECTION, &expected),
         first_failure.as_deref().unwrap_or("every packet discarded as expected"),
         first_failure.is_none(),
     )
@@ -733,6 +740,7 @@ fn flood_of_a_pipe(world: &mut World, test: &str, sender: &Member, receiver: &Me
 /// Requirement: F-028
 /// Requirement: F-029
 /// Requirement: F-046
+/// Requirement: R-103
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> {
@@ -752,6 +760,7 @@ fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> 
 /// Requirement: F-028
 /// Requirement: F-029
 /// Requirement: F-046
+/// Requirement: R-103
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn long_failed_packets_reach_the_limit_at_a_group_member() -> Result<(), Failure> {

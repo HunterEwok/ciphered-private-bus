@@ -562,7 +562,9 @@ of the notification.
 - `protocols` has at most one entry for each number. A description whose entries are not in
   increasing order of `number`, or repeat one, is malformed.
 - `max_transfer_length` is the largest number of data packets that the device takes in one transfer
-  of the protocol. The bus does not tell a sender the limit of the receiver ([FORMAT], Section 9.5);
+  of the protocol. In a protocol that uses the form, it is the length of the longest request or
+  notification that the device takes; the length of a response is limited by `max_response_length` of
+  its request. The bus does not tell a sender the limit of the receiver ([FORMAT], Section 9.5);
   stating it here is a choice of the application, and an application that does not state it writes
   `transfer_length_not_stated`.
 - `private_name` tells apart two private protocols whose designers chose the same number. For a

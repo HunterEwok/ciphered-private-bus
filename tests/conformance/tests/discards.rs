@@ -106,7 +106,6 @@ const ROWS: &[Row] = &[
             GROUP_CLOSURE,
             OWNER_KEY_UPDATE,
             HOST_LINE,
-            COPIED_KEY_EVIDENCE,
             KEY_NOT_IN_GROUP,
             ANNOUNCEMENT_WITH_STATE,
             NEW_DEVICE_ANNOUNCEMENT,
@@ -116,6 +115,12 @@ const ROWS: &[Row] = &[
             SHORT_CODE_DEVICE_CONFIRMATION,
         ],
         reason: "it only brings group members that fell behind, and takes no group state, HostLine or packet",
+    },
+    Row {
+        id: "T-139",
+        states: &[HostAfterClosure],
+        kinds: &[COPIED_KEY_EVIDENCE],
+        reason: "after the group closure the host takes only evidence about its own key",
     },
     Row {
         id: "T-007",
@@ -262,7 +267,7 @@ fn subject_and_catalog(
 /// device has erased those of its pipes. Empty for the rows with another reason.
 fn checks_of_the_state(row: &Row, kind: cpb_message_kind) -> Vec<cpb_check> {
     let of_the_state = match row.id {
-        "T-006" | "T-072" => cpb_check::CPB_CHECK_GROUP_CLOSED,
+        "T-006" | "T-072" | "T-139" => cpb_check::CPB_CHECK_GROUP_CLOSED,
         "T-007" | "T-073" => cpb_check::CPB_CHECK_STOPPED,
         _ => return Vec::new(),
     };
@@ -331,6 +336,7 @@ fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<Strin
 /// Requirement: T-072
 /// Requirement: T-073
 /// Requirement: T-115
+/// Requirement: T-139
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_discard_what_their_state_does_not_take() -> Result<(), Failure> {

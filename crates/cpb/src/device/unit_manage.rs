@@ -99,6 +99,25 @@ fn a_group_is_not_created_with_other_arguments_or_on_a_device_that_never_hosts()
     assert_eq!(memory.core(config).create_group(suite_value(), owner, next), Err(Status::WrongState));
 }
 
+#[test]
+fn a_group_is_not_created_with_its_confirming_key_as_the_recovery_key() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, 0);
+    let before = node.core.state();
+    let core = &mut node.core;
+    assert_eq!(core.create_group(suite_value(), keys.public(0), keys.public(0)), Err(Status::InvalidArgument));
+    assert_eq!(core.last_error().map(|record| record.rule), Some(Rule::RecoveryKey));
+    assert!(core.poll_signature_request().unwrap().is_none());
+    assert_eq!(core.state(), before);
+    assert!(storage.store_all(&mut node).is_empty());
+    // The device creates its group with another recovery key then.
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    assert_eq!(storage.kept(), CREATED);
+}
+
 /// A value of no cipher suite.
 const UNKNOWN_SUITE: u32 = 0xFFFF;
 

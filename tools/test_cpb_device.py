@@ -230,6 +230,43 @@ class GroupLifeTest(unittest.TestCase):
         host.enter_short_code(digits)
         return host, device, network
 
+    def test_a_host_takes_the_code_of_a_new_device(self) -> None:
+        """A device that announces itself with a code of its own bootstraps with the host that was given the
+        code, and with none that was not (Sections 8.1 to 8.4)."""
+        for is_given in (True, False):
+            host, device, network = self.short_code_group(STATE_SUITE, b"")
+            code = device.wire.write(
+                "BootstrappingCodeFromDevice",
+                {"header": {}, "code_secret": bytes(range(CODE_SECRET_LENGTH)), "new_device": device.reference},
+            )
+            if is_given:
+                host.take_device_code(code)
+            device.accept_code(code, b"device")
+            network.run()
+            self.assertEqual("bootstrapped" in kinds(device), is_given)
+            self.assertEqual("admission_request_held" in kinds(host), is_given)
+
+    def test_a_silent_side_of_a_bootstrapping_announces_no_session(self) -> None:
+        """The host and the new device exchange addressed session announcements once the bootstrapping is over
+        (Section 9.9); one whose answers are turned off sends none, so that they hold no pipe."""
+        for silent in (None, HOST_ADDRESS, MEMBER_ADDRESS):
+            with self.subTest(silent=silent):
+                host, device, network = self.short_code_group(STATE_SUITE, b"")
+                if silent is not None:
+                    network.devices[silent].answer_announcements = False
+                device.accept_code(host.issue_code(), b"device")
+                network.run()
+                self.assertIn("bootstrapped", kinds(device))
+                self.assertIn("admission_request_held", kinds(host))
+                announced = {
+                    sender
+                    for sender, data in network.sent
+                    if host.wire.read_any(data)[0] == "AddressedSessionAnnouncement"
+                }
+                self.assertNotIn(silent, announced)
+                self.assertEqual(device.pipes[(host.reference, "pair")].ready, silent is None)
+                self.assertTrue(device.announcement(host.reference, {}))
+
     def test_a_bootstrap_packet_with_later_tails_is_taken(self) -> None:
         """A group state, its owner key confirmation or both with the tail of a later minor version: each is
         signed over its tail, and a new device reads the same fields as without it (Section 3.3)."""
@@ -711,6 +748,21 @@ class GroupCopyTest(unittest.TestCase):
         self.assertIsNone(self.failed(self.member, right))
         self.assertEqual(self.failed(self.member, right, self.owner.new_key()), group_copy.RECOVERY_KEY_PROOF)
 
+    def test_a_copy_of_a_reused_recovery_key_fails(self) -> None:
+        """The update that reveals a key and names it again reaches such a Group (Section 6.5); a copy that
+        ends at it, one with a group state of it and one of a group in it are right in every other thing."""
+        state = self.state()
+        update = self.owner.key_update(after=self.owner.owner_key(NAMED_KEY), advance=True)
+        of_the_group = self.owner.full_group_state(FIRST_STATE, self.group.lines(self.group.devices))
+        self.assertTrue(group_copy.reuses_its_confirming_key(self.new_device, self.owner.group))
+        for copied in (
+            self.owner.group_copy(state, [update]),
+            self.owner.group_copy(of_the_group, [update]),
+            self.owner.group_copy(of_the_group, []),
+        ):
+            for device in (self.member, self.new_device):
+                self.assertEqual(self.failed(device, copied), group_copy.REUSED_RECOVERY_KEY)
+
     def test_a_copy_that_cannot_be_read_is_malformed(self) -> None:
         copied = self.owner.group_copy(self.state(), [])
         for changed in (b"", copied[:-1], copied + b"\x00"):
@@ -856,6 +908,18 @@ class JoinedGroup:
             self.announced(message) for message in self.messages(since, sender, recipient, "AnnouncementWithLine")
         ]
         return [data for data in announcements if self.owner.wire.read_any(data)[0] == "SessionAnnouncement"]
+
+
+class UpdatePacketTest(unittest.TestCase):
+    def test_an_update_packet_carries_the_updates_it_is_given(self) -> None:
+        group = JoinedGroup((FIRST_NAME,))
+        (member,) = group.members
+        update = group.owner.key_update(advance=True)
+        state = group.owner.full_group_state(FIRST_STATE, group.lines(group.devices))
+        for updates, epoch in (([], 0), ([update], 1)):
+            packet = group.host.update_of(state, member.reference, group.number, updates)
+            member.receive(group.host.name, packet)
+            self.assertEqual(member.state_order[0], epoch)
 
 
 class NewGroupStateTest(unittest.TestCase):
@@ -1012,7 +1076,7 @@ class NewGroupStateTest(unittest.TestCase):
         for named, told in ((FRESH_KEY, "group_state_update_refused"), (CURRENT_KEY, "group_state_taken")):
             full = group.owner.full_group_state(later, lines, confirmation={"confirmed": named})
             member.take_events()
-            member.receive(HOST_ADDRESS, host.update_of(full, member.reference, held))
+            member.receive(HOST_ADDRESS, host.update_of(full, member.reference, held, []))
             self.assertIn(told, kinds(member))
         self.assertEqual((member.state_order, host.state_order), ((0, later), (0, held)))
 
@@ -1284,6 +1348,29 @@ class NewGroupStateTest(unittest.TestCase):
         group.network.run()
         self.assertEqual(len(group.messages(mark, host, member, "HostLine")), 1)
         self.check_member_of(member, host)
+
+    def test_a_named_device_without_a_line_is_shown_the_host(self) -> None:
+        """A device that the host bootstrapped announces itself without a line. The host sends it no
+        HostLine while no group state names it; once one does whose update packet was lost, the
+        HostLine brings it (Sections 7.4 and 9.9)."""
+        group = JoinedGroup((FIRST_NAME,))
+        host, new = group.host, Device(STATE_SUITE, SECOND_NAME, SECOND_NAME)
+        group.devices.append(new)
+        group.network.devices[new.name] = new
+        new.bind_group(group.owner.group)
+        new.accept_code(host.issue_code(), new.name)
+        group.network.run()
+        for is_named in (False, True):
+            if is_named:
+                group.network.gone.add(new.name)
+                group.next_state()
+                group.network.gone.remove(new.name)
+            mark = group.marked()
+            new.start_session()
+            group.network.run()
+            self.assertEqual(len(group.messages(mark, host, new, "HostLine")), int(is_named))
+            self.assertEqual(new.own_line is not None, is_named)
+        self.check_member_of(new, host)
 
     def test_a_host_line_waits_for_a_group_state_the_member_can_check(self) -> None:
         """The host holds a group state of the epoch before that of the member's announcement: it owes the

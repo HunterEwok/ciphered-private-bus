@@ -14,7 +14,7 @@
 ))]
 
 use super::Core;
-use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST};
+use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST, EVENT_KIND_READY};
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
@@ -269,6 +269,43 @@ fn a_group_state_that_names_the_device_makes_it_a_group_member() {
         start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
         assert_eq!(nodes[NEW].core.state().role, Role::Member);
     }
+}
+
+/// The host of this library shows no device a group state that names it: the records of the device are those
+/// another host leaves.
+#[test]
+fn an_update_with_the_group_state_shown_that_names_the_device_is_accepted_as_a_later_one_is() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let mut after = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let group = naming_new_device(&nodes, SHOWN);
+    for (kind, bytes) in shown_records(&group, HOST_LINE, SHOWN_GENERATION) {
+        *disks[NEW].bytes_mut(kind) = bytes;
+    }
+    nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+    start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+    // The host here holds the group state without the device: its line does not lead to the other root.
+    assert_eq!(settle_on(&mut nodes, &mut disks).1, [(NEW, Rule::InclusionProof)]);
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+    nodes[NEW].event_kinds();
+    let message = naming_message(&mut nodes, &group, Naming::Update);
+    assert_eq!(give_new(&mut nodes, &message), Ok(()));
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "not before its records are written");
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let state = nodes[NEW].core.state();
+    assert_eq!((state.role, state.group_state_number), (Role::Member, SHOWN));
+    assert_eq!(nodes[NEW].event_kinds(), [EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY]);
+    // The same packet again brings nothing new.
+    let message = naming_message(&mut nodes, &group, Naming::Update);
+    assert_eq!(give_new(&mut nodes, &message), Ok(()));
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    assert!(nodes[NEW].event_kinds().is_empty());
+    assert!(!disks[NEW].holds(RecordKind::ShownGroupState));
+    nodes[NEW] = disks[NEW].restart(&mut after, &nodes[NEW]);
+    start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+    assert_eq!(nodes[NEW].core.state().role, Role::Member, "after a restart");
 }
 
 /// A host and the new device it bootstrapped, whose device key is outside the library, with the private

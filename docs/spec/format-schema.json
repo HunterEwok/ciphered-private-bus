@@ -1,5 +1,5 @@
 {
-  "description": "The structures of the message format of Ciphered Private Bus, built from docs/spec/format.md by .github/scripts/check_format.py. Where this file and format.md differ, format.md is right.",
+  "description": "The structures of the message format of Ciphered Private Bus, built from docs/spec/format.toml by .github/scripts/check_format.py. Where this file and format.toml differ, format.toml is right.",
   "specification_version": "1.0.0",
   "named_numbers": {
     "Nsalt": 32,
@@ -2443,28 +2443,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 562,
-          "max": null
+          "min": 736,
+          "max": 9440
         },
         "0x0002": {
-          "min": 34095,
-          "max": null
+          "min": 37776,
+          "max": 46480
         },
         "0x0003": {
-          "min": 16629,
-          "max": null
+          "min": 21199,
+          "max": 29903
         },
         "0x0004": {
-          "min": 17365,
-          "max": null
+          "min": 23621,
+          "max": 32581
         },
         "0x0005": {
-          "min": 815,
-          "max": null
+          "min": 988,
+          "max": 9692
         },
         "0x0006": {
-          "min": 562,
-          "max": null
+          "min": 736,
+          "max": 9440
         }
       }
     },

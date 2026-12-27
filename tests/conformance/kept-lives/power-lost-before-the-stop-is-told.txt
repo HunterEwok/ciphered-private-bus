@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A group member stores the evidence that its own key is copied, and its power fails before it tells that it
+# stopped. The call that starts it again returns CPB_STATUS_STOPPED, and CPB_EVENT_STOPPED follows (api.md 3.3).
+suite 0x0004
+beginning later-epoch
+network reorders
+end working
+seed 2492204668
+suspension 79 130 72 0 68 233 217
+store-fault 173 144 244 154 156 224 88
+rest 127 29 166 100 187 116 3
+lose-message 200 189 243 147 109 37 177
+deliver-some 133 148 181 253 134 107 226
+deliver-message 112 108 251 238 20 216 154
+deliver-some 56 12 17 104 13 25 16
+deliver-some 7 80 136 250 223 145 248
+deliver-some 60 41 40 102 60 109 171
+overtaken-packets 249 194 82 73 106 213 55
+deliver-some 172 246 203 75 217 228 59
+power-failure 158 159 224 233 123 67 43
+deliver-some 120 7 253 0 190 94 211
+deliver-some 117 167 170 197 65 72 235
+deliver-some 111 65 211 237 150 212 191
+deliver-some 254 163 124 244 132 129 170
+deliver-some 59 230 53 177 111 93 245
+deliver-some 55 170 105 108 47 18 159
+bootstrapping 10 128 177 79 244 141 204
+rest 240 59 10 30 88 216 251
+next-deadline 99 39 114 35 35 26 66
+deliver-some 142 220 102 183 168 105 123
+deliver-some 94 140 196 49 210 199 194
+suspension 250 75 173 94 104 56 121
+transfer 129 160 144 121 198 119 223
+deliver-some 165 208 129 51 35 224 148
+removal 145 83 233 177 114 118 233
+deliver-some 133 123 160 220 251 189 150
+admission 94 25 218 147 122 102 190
+deliver-some 194 83 129 10 240 239 204
+store-fault 252 175 64 29 81 181 1
+suspension 118 193 132 3 117 207 111
+new-session 110 70 118 91 118 38 8
+deliver-some 202 112 139 190 3 192 136
+deliver-some 174 206 81 108 167 145 140
+store-fault 87 191 3 37 227 249 205
+suspension 64 40 75 151 255 165 100
+deliver-some 242 181 166 71 217 107 255
+copy 44 197 230 177 241 111 96
+deliver-some 77 120 44 86 150 40 78
+deliver-some 228 207 73 184 43 190 159
+deliver-some 153 200 168 142 238 229 48
+rest 191 208 55 72 239 206 78
+rest 182 193 115 145 205 15 108
+deliver-some 84 17 100 185 86 111 195
+rest 73 94 198 251 68 236 62
+deliver-some 1 226 99 201 145 18 36
+deliver-some 23 254 214 229 243 154 131
+replay 47 217 153 187 208 164 192
+next-deadline 128 138 24 222 244 170 166
+bootstrapping 159 233 129 167 40 63 21
+deliver-some 129 21 60 86 39 43 77
+transfer 15 183 177 177 21 55 57
+lose-message 235 4 193 112 182 247 47
+deliver-some 26 11 23 24 119 252 185
+deliver-message 154 88 56 192 87 195 118
+store-fault 250 235 181 198 48 229 102
+deliver-some 14 175 202 54 254 33 211
+deliver-some 188 46 162 124 42 98 120
+replay 5 160 76 225 106 11 42
+replay 3 189 223 119 29 224 140
+replay 10 11 64 229 115 25 205
+replay 182 44 130 36 163 207 188
+next-deadline 226 194 152 83 14 31 69

@@ -210,6 +210,8 @@ class HostState:
 class IssuedCode:
     secret: bytes
     number: bytes
+    # The kind of the code, which a new device signs its announcement for (Section 8.2).
+    kind: str = "bootstrapping_code"
 
 
 class Device:
@@ -258,8 +260,8 @@ class Device:
         # Send each group member the group state certificate when a pipe with it is ready; a test
         # turns this off to hold members without one.
         self.send_certificates = True
-        # Answer a session it takes with an addressed session announcement; a test turns this off
-        # to make the addressed announcement itself.
+        # Answer a session it takes, and the host that has bootstrapped it, with an addressed session
+        # announcement; a test turns this off to make the addressed announcement itself.
         self.answer_announcements = True
         # As the host: send new devices their group state update packet and answer state requests,
         # and send the bootstrap packet when a bootstrapping exchange is ready; a test turns these
@@ -596,8 +598,9 @@ class Device:
 
     def bring_forward(self, pipe: Pipe, epoch: int, line_state: StateOrder | None) -> None:
         """As the host that has issued its certificate: brings a group member that announces itself
-        with its line in an earlier group state, or without a line in an earlier epoch, to the latest
-        one with a HostLine, once for each of its sessions, before it answers. When the member then
+        with its line in an earlier group state, or without a line, to the latest one with a HostLine,
+        once for each of its sessions, before it answers. A new device that this host bootstrapped gets
+        its first group state in an update packet instead (Section 9.9). When the member then
         announces the same session with its line in the latest group state, sends it the same addressed
         announcement again: it may have discarded the first one, not knowing yet that this device is
         the host."""
@@ -610,7 +613,10 @@ class Device:
             or self.keeps_from(peer.device)
         ):
             return
-        behind = epoch < self.epoch if line_state is None else line_state < held
+        if line_state is not None:
+            behind = line_state < held
+        else:
+            behind = epoch < self.epoch or not (peer.device in self.new_devices or self.is_held_host(peer.device))
         if not behind:
             peer.host_line_owed_from = None
         if behind and not peer.host_line_sent:
@@ -1242,7 +1248,7 @@ class Device:
         self.tell("bootstrapped", host_line=line_index)
         # The host and the new device then exchange addressed session announcements (Section 9.9).
         pair = self.pipe_for(pipe.peer, PAIR, pipe.group)
-        if pair.sent_encapsulation is None:
+        if pair.sent_encapsulation is None and self.answer_announcements:
             self.send(device_for(pipe.peer.device, pipe.peer.address), self.addressed_announcement(pair))
 
     # As the host (Sections 6.7, 7.4, 8, 9.6 to 9.9, 11).
@@ -1531,6 +1537,13 @@ class Device:
         self.issued[number] = IssuedCode(secret, number)
         return self.wire.write("BootstrappingCode", value)
 
+    def take_device_code(self, code: bytes) -> None:
+        """Holds a bootstrapping code that a new device issued, which names that device and no Group
+        (Section 8.1)."""
+        _, value = self.wire.read_any(code)
+        number = self.wire.ref(CODE_NUMBER, value["code_secret"])
+        self.issued[number] = IssuedCode(value["code_secret"], number, value["header"]["kind"])
+
     def take_new_device_announcement(self, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
         issued = self.issued.get(value["code_number"])
         if issued is None or self.session is None or self.group is None:
@@ -1539,8 +1552,10 @@ class Device:
         if binder != value["binder"]:
             self.tell("binder_refused")
             return
+        # A code that the new device issued names no Group, so its signature covers none (Section 8.2).
+        signed_group = self.group if issued.kind == IssuedCode.kind else {}
         if not self.wire.verifies(
-            "NewDeviceAnnouncement", data, value["device_key"], self.group, code_kind="bootstrapping_code"
+            "NewDeviceAnnouncement", data, value["device_key"], signed_group, code_kind=issued.kind
         ):
             self.tell("signature_refused")
             return
@@ -1922,23 +1937,29 @@ class Device:
         the group state certificate it issued for it."""
         return self.update_as_host_of(self.hosted[number], device, number)
 
-    def update_of(self, full_group_state: bytes, device: bytes, held_number: int) -> bytes:
+    def update_of(self, full_group_state: bytes, device: bytes, held_number: int, updates: list[bytes]) -> bytes:
         """Seals to `device`, which holds the group state `held_number`, the group state update packet of
-        any full group state, as if it hosted that one, under a group state certificate it issues for it."""
+        any full group state, as if it hosted that one, under a group state certificate it issues for it, with
+        the owner key updates `updates` in place of its own if there are any."""
         full = self.wire.read("FullGroupState", full_group_state)
-        return self.update_as_host_of(HostState(full, full["lines"]), device, held_number)
+        links = [self.wire.read("OwnerKeyUpdate", update) for update in updates]
+        return self.update_as_host_of(HostState(full, full["lines"]), device, held_number, links)
 
-    def update_as_host_of(self, hosted: HostState, device: bytes, held_number: int) -> bytes:
-        """Seals to `device` the group state update packet it would send were `hosted` what it hosts; it
-        issues a group state certificate if `hosted` has none."""
+    def update_as_host_of(
+        self, hosted: HostState, device: bytes, held_number: int, links: list[dict[str, Any]] | None = None
+    ) -> bytes:
+        """Seals to `device` the group state update packet it would send were `hosted` what it hosts, with the
+        owner key updates `links` if there are any; it issues a group state certificate if `hosted` has none."""
         current, current_state = self.host, self.group_state
         self.host, self.group_state = hosted, hosted.full["group_state"]
         try:
             hosted.certificate = hosted.certificate or self.make_certificate({})
-            content = self.group_state_update(device, held_number)
+            value = self.group_state_update_value(device, held_number)
         finally:
             self.host, self.group_state = current, current_state
-        return self.seal_content(self.pipe_with(device), content)
+        if links:
+            value["owner_key_updates"] = links
+        return self.seal_content(self.pipe_with(device), self.wire.write("GroupStateUpdatePacketContent", value))
 
     def key_not_in_group(self, announcement: bytes) -> bytes:
         """The KeyNotInGroup a host answers `announcement` with whose device it does not know (Section

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# Every requirement of the message format (docs/spec/format.md) and of the C interface
+# Every requirement of the message format (docs/spec/format-rules.toml) and of the C interface
 # (docs/spec/api.md), and the tests that check it. .github/scripts/check_requirements.py checks
-# that every requirement has exactly one row, that the place of each row is in the text, and that
+# that every requirement has exactly one row, that each row says the words of its requirement, and that
 # each row names tests that exist or says in `outside` why no test can check it through
 # include/cpb.h; `awaits` says instead what the test of a row still needs, a debt rather than a
 # limit of the interface; `not_reached` says of a row with tests what of its requirement they do not
@@ -11,8 +11,9 @@
 # a new one takes the next free number of its kind.
 #
 #   [[keyword]]         a sentence with a key word of BCP 14; `party` says whom it binds
-#   [[receiver_check]]  a sentence of format Sections 3 to 13 on what a device discards or takes
-#   [[transition]]      a row of format Appendix C.3, by its state and input cells
+#   [[receiver_check]]  any other statement of the rules of the format that has an identifier: what a
+#                       device discards or takes
+#   [[transition]]      an outcome of the rules of the format, by its states and inputs
 
 [[keyword]]
 id = "F-001"
@@ -29,6 +30,15 @@ section = "3.6"
 phrase = "A CPB logical device MUST discard a message whose `major_version` differs from its own after reading these three bytes, and sends nothing in answer."
 party = "core"
 tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+
+[[keyword]]
+id = "F-050"
+document = "format"
+section = "4.9"
+phrase = "A signature made with a device key MUST take fresh randomness: it is the hedged variant of ML-DSA ([FIPS204], Section 3.4), and in suites 0x0001, 0x0005 and 0x0006 the secret number of each signature is made with fresh randomness."
+party = "core"
+tests = []
+outside = "whether a signature took fresh randomness shows only in two signatures of the same content, which no message of the bus calls for; an external device key signs outside the core"
 
 [[keyword]]
 id = "F-003"
@@ -104,7 +114,7 @@ outside = "a quotation of another document that gives the source of a rule; the 
 id = "F-011"
 document = "format"
 section = "6.2"
-phrase = "The host sends to every group member without an entry ([GLOSSARY], Permission), so the `permissions` of the host's line MUST be empty: a device discards a FullGroupState, a group state update packet, a HostLine or a bootstrap packet whose host line has any other."
+phrase = "The host sends to every group member without an entry ([GLOSSARY], Permission), so the `permissions` of the host's line MUST be empty: a FullGroupState, a group state update packet, a HostLine or a bootstrap packet whose host line has any other is malformed."
 party = "core"
 tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
@@ -124,6 +134,14 @@ phrase = "This is the pre-rotation of KERI: each establishment event \"cryptogra
 party = "quotation"
 tests = []
 outside = "a quotation of another document that gives the source of a rule; the rule has its own row"
+
+[[keyword]]
+id = "F-047"
+document = "format"
+section = "6.5"
+phrase = "A device MUST NOT take a Group, whatever message it comes with, whose `recovery_key_hash` equals `RefHash(\"CPB recovery key\", recovery_key)` over the RecoveryKey of the suite of the group and the `confirming_key` of that Group."
+party = "core"
+tests = ["tests/conformance/tests/owner_signatures.rs::a_recovery_key_that_is_the_confirming_key_is_refused", "tests/conformance/tests/reused_recovery_keys.rs::a_device_follows_no_update_that_names_the_revealed_key_again", "tests/conformance/tests/reused_recovery_keys.rs::a_later_update_that_names_its_key_again_spoils_the_host_line", "tests/conformance/tests/reused_recovery_keys.rs::a_new_device_refuses_the_code_of_a_group_that_reuses_its_key", "tests/conformance/tests/reused_recovery_keys.rs::a_new_device_takes_no_host_whose_group_reuses_its_key", "tests/conformance/tests/reused_recovery_keys.rs::a_short_code_leads_to_no_group_that_reuses_its_key", "tests/conformance/tests/reused_recovery_keys.rs::an_update_packet_does_not_lead_to_a_group_that_reuses_its_key", "tests/conformance/tests/reused_recovery_keys.rs::no_group_copy_leads_to_a_group_that_reuses_its_key"]
 
 [[keyword]]
 id = "F-014"
@@ -155,9 +173,9 @@ not_reached = "that the keys and shared secrets of an ended pipe leave the memor
 id = "F-017"
 document = "format"
 section = "7.3"
-phrase = "A group member that receives a session announcement of a device with a lower `boot_count` than an announcement of that device it already holds MUST send the announcement it holds, as it is, to that device ([GOALS], goal 8), unless it keeps that device's key as copied, in which case it sends the device nothing: the announcement keeps the device's own signature, and nothing new is signed."
+phrase = "A group member that receives a session announcement of the host, or one of another device in an AnnouncementWithLine, with a lower `boot_count` than an announcement of that device it already holds MUST send the announcement it holds, as it is, to that device ([GOALS], goal 8), unless it keeps that device's key as copied, in which case it sends the device nothing: the announcement keeps the device's own signature, and nothing new is signed."
 party = "core"
-tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/announcements_alone.rs::a_host_takes_the_announcement_of_a_device_it_bootstrapped", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
 
 [[keyword]]
 id = "F-018"
@@ -166,6 +184,14 @@ section = "7.3"
 phrase = "A device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies with its own device key and whose `boot_count` is above its own MUST raise its boot count in nonvolatile memory to that value and announce a session with it."
 party = "core"
 tests = ["tests/conformance/tests/announcements.rs::a_device_that_raised_its_boot_count_announces_no_other_session", "tests/conformance/tests/announcements.rs::a_raised_boot_count_is_written_before_it_is_announced", "tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it"]
+
+[[keyword]]
+id = "F-048"
+document = "format"
+section = "7.4"
+phrase = "The receiver MUST NOT take another group state (Section 6.1) with the epoch and number of the one it holds, and MUST report it to the application, whatever the rest of the message holds."
+party = "core"
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_state_that_differs_under_the_number_held_is_not_taken", "tests/conformance/tests/conflicting_group_states.rs::a_bootstrapped_device_reports_another_group_state", "tests/conformance/tests/conflicting_group_states.rs::a_host_reports_another_group_state_under_the_number_it_hosts", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_in_an_update_packet", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_once_until_a_restart_or_the_next", "tests/conformance/tests/conflicting_group_states.rs::a_report_there_is_no_room_for_comes_with_the_next_group_state", "tests/conformance/tests/conflicting_group_states.rs::sessions_and_transfers_go_on_beside_another_group_state", "tests/conformance/tests/conflicting_group_states.rs::the_rest_of_a_host_line_does_not_matter_to_the_report"]
 
 [[keyword]]
 id = "F-019"
@@ -231,6 +257,14 @@ section = "9.5"
 phrase = "A group member MUST NOT send a setup or data packet, to the host too, while the group state certificate it holds names its own line in `suspended`, whichever session it took that certificate in, and MUST discard a setup or data packet from a sender whose line that group state certificate names in `suspended` (Section 6.7); a suspension that a later group state certificate lifts no longer holds it back."
 party = "core"
 tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member", "tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/schedule_sessions.rs::a_host_takes_nothing_of_a_member_that_has_not_heard_it_is_suspended", "tests/conformance/tests/schedule_sessions.rs::a_suspended_member_stays_so_in_a_new_session_before_its_certificate"]
+
+[[keyword]]
+id = "F-049"
+document = "format"
+section = "9.7"
+phrase = "If it is another group state with the epoch and number of the one the receiver holds, the receiver MUST discard the packet and MUST report it to the application, whatever `own_line` and `own_absence` hold."
+party = "core"
+tests = ["tests/conformance/tests/conflicting_group_states.rs::a_bootstrapped_device_reports_another_group_state", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_in_an_update_packet"]
 
 [[keyword]]
 id = "F-028"
@@ -322,7 +356,7 @@ tests = ["tests/conformance/tests/seed.rs::a_device_without_a_random_seed_begins
 id = "F-038"
 document = "format"
 section = "15"
-phrase = "A device MUST NOT derive a key or random value from its device key."
+phrase = "A device MUST NOT derive a key or random value that this document names from its device key; what a signature algorithm computes within one signature is no such value (Section 4.9)."
 party = "core"
 tests = []
 outside = "a key derived from the device key gives the same outputs as one that is not, given the same random seed, so the interface shows no difference"
@@ -496,7 +530,7 @@ outside = "a requirement on the application, not on the core: the simulator, whi
 id = "A-013"
 document = "api"
 section = "12"
-phrase = "An application MUST give a monotonic time."
+phrase = "An application MUST give a monotonic time that counts the sleep of the device too; where the platform has no such clock, it MUST begin a new session with `cpb_core_start_session` after each sleep."
 party = "application"
 tests = []
 outside = "a requirement on the application, not on the core: the simulator, which is the application of the tests, keeps it"
@@ -555,6 +589,15 @@ party = "application"
 tests = []
 outside = "a requirement on the application, not on the core: the simulator, which is the application of the tests, keeps it"
 
+[[keyword]]
+id = "A-020"
+document = "api"
+section = "12"
+phrase = "An application MUST NOT let a copy of the memory of a core run."
+party = "application"
+tests = []
+outside = "a requirement on the application, not on the core: the simulator, which is the application of the tests, keeps it"
+
 [[receiver_check]]
 id = "R-001"
 section = "3.2"
@@ -604,6 +647,12 @@ phrase = "The bus has no error messages: a device that discards a message sends 
 tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
+id = "R-097"
+section = "4.2"
+phrase = "A device discards a message of a kind that the suite of its group does not define as one of a kind it does not know (Section 3.5)."
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+
+[[receiver_check]]
 id = "R-009"
 section = "4.9"
 phrase = "A message whose encapsulation `Decap` rejects is discarded (Section 3.5)."
@@ -619,14 +668,26 @@ outside = "a property of ML-KEM that the text states as a fact of FIPS 203, not 
 [[receiver_check]]
 id = "R-011"
 section = "4.9"
-phrase = "`Encap` of ML-KEM fails on a public key that does not pass its check ([FIPS203], Section 7.2), and a session announcement whose session key pair has a public key that `Encap` rejects is discarded."
+phrase = "`Encap` of ML-KEM fails on a public key that does not pass its check ([FIPS203], Section 7.2), and a session announcement whose session key pair has a public key that `Encap` rejects is discarded before it replaces a session the device holds (Section 7.5)."
 tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects"]
+
+[[receiver_check]]
+id = "R-098"
+section = "5"
+phrase = "A message or packet with either value in a field `group_state_number` is malformed."
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-012"
 section = "5"
 phrase = "The form is not chosen by the writer: one set has one encoding, and a LineSet in any other form, or with more than one field non-empty, is malformed."
 tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+
+[[receiver_check]]
+id = "R-099"
+section = "5"
+phrase = "A receiver that does not know the `line_count` checks at once what is malformed for every `line_count` up to `max_members`, and the rest once it knows it."
+tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_certificate_it_discards"]
 
 [[receiver_check]]
 id = "R-013"
@@ -637,8 +698,14 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 [[receiver_check]]
 id = "R-014"
 section = "6.2"
-phrase = "No two lines of a group state have the same `member_key`: the host gives the group owner no such group state to sign, and a device discards a FullGroupState or a group state update packet in which two lines have the same key."
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+phrase = "No two lines of a group state have the same `member_key`: the host gives the group owner no such group state to sign, and a FullGroupState or a group state update packet in which two lines have the same key is malformed."
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_in_an_update_packet", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+
+[[receiver_check]]
+id = "R-100"
+section = "6.2"
+phrase = "`permissions` is the set of line indexes of the receivers to which this group member may send transfers (Section 5); a message with a line whose set contains the member's own index is malformed."
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-015"
@@ -649,8 +716,8 @@ tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_d
 [[receiver_check]]
 id = "R-016"
 section = "6.5"
-phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `confirming_key.cipher_suite` are the suite of its group, `RefHash(\"CPB recovery key\", confirming_key)` equals `G.recovery_key_hash`, and the signature verifies with `confirming_key.public_key`."
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `confirming_key.cipher_suite` are the suite of its group, `RefHash(\"CPB recovery key\", confirming_key)` equals `G.recovery_key_hash`, the link's `recovery_key_hash` differs from `G.recovery_key_hash`, and the signature verifies with `confirming_key.public_key`."
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_recovery_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure", "tests/conformance/tests/reused_recovery_keys.rs::a_device_follows_no_update_that_names_the_revealed_key_again", "tests/conformance/tests/reused_recovery_keys.rs::a_later_update_that_names_its_key_again_spoils_the_host_line"]
 
 [[receiver_check]]
 id = "R-017"
@@ -695,6 +762,12 @@ phrase = "The receiver checks the signature over exactly one Group, the one of `
 tests = ["tests/conformance/tests/group_states.rs::a_member_discards_an_announcement_of_an_epoch_after_its_own", "tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
+id = "R-101"
+section = "7.2"
+phrase = "A group member that takes a group state holds no line of the other devices in it yet: in a pipe with a device other than the host of that group state it sends nothing, and takes nothing but a line packet, until it holds the line of that device in that group state (Sections 7.5 and 9.13), and then it ends the pipe if no permission links the two."
+tests = ["tests/conformance/tests/captured_model.rs::a_pipe_waits_for_the_line_of_the_other_device", "tests/conformance/tests/packets.rs::a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more"]
+
+[[receiver_check]]
 id = "R-024"
 section = "7.3"
 phrase = "A device discards other evidence without checking it."
@@ -715,7 +788,7 @@ tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed
 [[receiver_check]]
 id = "R-027"
 section = "7.4"
-phrase = "It reads `owner_key_updates` one link at a time (Section 13.3) and takes each link as Section 6.5 says, the first from the Group it holds, each later one from the Group the link before it reached."
+phrase = "It reads `owner_key_updates` one link at a time and checks each link as Section 6.5 says, the first over the Group it holds, each later one over the Group the link before it reached, which it holds as a candidate only (Section 13.3)."
 tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message"]
 
 [[receiver_check]]
@@ -728,7 +801,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails
 id = "R-029"
 section = "7.4"
 phrase = "`group_state` is later than the group state the receiver holds."
-tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_state_that_differs_under_the_number_held_is_not_taken", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_once_until_a_restart_or_the_next", "tests/conformance/tests/conflicting_group_states.rs::the_rest_of_a_host_line_does_not_matter_to_the_report", "tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
 
 [[receiver_check]]
 id = "R-030"
@@ -751,8 +824,8 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_l
 [[receiver_check]]
 id = "R-033"
 section = "7.5"
-phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; with the same `boot_count` and another `session_key` the two are copied key evidence, and with a lower `boot_count` the device sends back the one it holds (Section 7.3)."
-tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
+phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; if it took the announcement of that session from a message and not from a bootstrapping exchange, one with the same `boot_count` and another `session_key` makes the two copied key evidence, and for one with a lower `boot_count` the device sends back the one it holds."
+tests = ["tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/announcements_alone.rs::a_host_takes_the_announcement_of_a_device_it_bootstrapped", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence", "tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
 
 [[receiver_check]]
 id = "R-034"
@@ -813,6 +886,25 @@ id = "R-043"
 section = "8.4"
 phrase = "The host takes it only if `code_number` is that of an open bootstrapping code of its own, `device`, `session_key` and `boot_count` are those of the new device announcement it answered for that code, `addressee` and `addressee_session` name the host and the session of its bootstrap host announcement, and `device_signature` verifies with the new device's key over the cipher suite and the Group of its bootstrap host announcement; it takes one for each new device announcement it answered, and none of a device whose key it keeps as copied (Section 7.3)."
 tests = ["tests/conformance/tests/codes.rs::a_new_session_of_the_host_ends_the_exchange_and_not_the_code", "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/former_hosts.rs::a_host_bootstraps_no_device_whose_key_is_copied"]
+
+[[receiver_check]]
+id = "R-102"
+section = "9.1"
+phrase = "The plaintext is at least 1 byte: a packet whose `sealed` is not longer than Nt bytes is malformed, is discarded before its key is looked up and does not count as a failed packet (Section 9.10)."
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+
+[[receiver_check]]
+id = "R-103"
+section = "9.3"
+phrase = "Only the host sends packets that carry a group state (Sections 9.7 and 9.9), so a receiver tries a packet longer than the memory it has for the packets of other devices only under a key of the host; if the pointer is that of no such key, it discards the packet unopened, and the packet does not count as a failed packet (Section 9.10)."
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+not_reached = "that the packet is not opened: a run sees that it is discarded naming its key and, in suite 0x0005, that it is not counted"
+
+[[receiver_check]]
+id = "R-104"
+section = "13.3"
+phrase = "A group member of an epoch whose Group and owner key update the host no longer holds gets nothing from it, no update unavailable packet either: the host cannot check its announcement and discards it."
+tests = ["tests/conformance/tests/packets.rs::a_member_of_an_epoch_the_host_forgot_gets_nothing"]
 
 [[receiver_check]]
 id = "R-044"
@@ -877,13 +969,13 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 [[receiver_check]]
 id = "R-054"
 section = "9.7"
-phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed_hash_and_no_changed_one", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
+phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks of a HostLine (Section 7.4), except that `group_state` need not be later than the group state it holds, and discards the whole packet otherwise."
+tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed_hash_and_no_changed_one", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch", "tests/conformance/tests/reused_recovery_keys.rs::an_update_packet_does_not_lead_to_a_group_that_reuses_its_key"]
 
 [[receiver_check]]
 id = "R-055"
 section = "9.7"
-phrase = "It takes `group_state_certificate` as Section 6.7 says; one it does not take is neither an error nor a second acceptance."
+phrase = "It takes `group_state_certificate` as Section 6.7 says: with one that names another group state or another host, or whose signature does not verify, it discards the whole packet, and one it does not take only because of its `host_number` is neither an error nor a second acceptance."
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number", "tests/conformance/tests/former_hosts.rs::a_member_takes_no_certificate_of_the_new_host_from_the_former_one"]
 
 [[receiver_check]]
@@ -999,7 +1091,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 id = "R-078"
 section = "11.5"
 phrase = "Every link of `owner_key_updates` passes the checks of Section 6.5 over its own `group`, those before the Group of `full_group_state` too; each link's `group` equals the Group that the link before it reached; and, if there is any link, one begins at the Group of `full_group_state` or the last one reaches it."
-tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/reused_recovery_keys.rs::no_group_copy_leads_to_a_group_that_reuses_its_key"]
 
 [[receiver_check]]
 id = "R-079"
@@ -1028,7 +1120,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 [[receiver_check]]
 id = "R-083"
 section = "11.5"
-phrase = "Without one the group owner has removed the device, which returns to the group only with a new device key (Section 7.6)."
+phrase = "If that later group state has no such line, the group owner has removed the device, which returns to the group only with a new device key (Section 7.6)."
 tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
@@ -1119,7 +1211,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-003"
 state = "Bootstrapped"
 input = "`group_closure`"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_copied_key_of_the_host_does_not_keep_the_group_owner_out", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[transition]]
 id = "T-004"
@@ -1136,8 +1228,14 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_
 [[transition]]
 id = "T-006"
 state = "Host after the group closure"
-input = "`group_closure`, `owner_key_update`, `host_line`, `copied_key_evidence`, `key_not_in_group`, `announcement_with_state`, `new_device_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_device_announcement`, `short_code_device_confirmation`"
+input = "`group_closure`, `owner_key_update`, `host_line`, `key_not_in_group`, `announcement_with_state`, `new_device_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_device_announcement`, `short_code_device_confirmation`"
 tests = ["tests/conformance/tests/discards.rs::a_key_not_in_group_about_the_device_is_answered_once_to_its_sender", "tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
+
+[[transition]]
+id = "T-139"
+state = "Host after the group closure"
+input = "`copied_key_evidence`"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/evidence_and_removal.rs::a_host_after_the_closure_shown_its_own_key_copied_stops"]
 
 [[transition]]
 id = "T-007"
@@ -1149,7 +1247,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-008"
 state = "Bootstrapped"
 input = "`owner_key_update`"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_copied_key_of_the_host_does_not_keep_the_group_owner_out", "tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[transition]]
 id = "T-009"
@@ -1167,19 +1265,19 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_
 id = "T-012"
 state = "Bootstrapped"
 input = "`session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements_alone.rs::a_bootstrapped_device_refuses_a_host_whose_key_is_copied", "tests/conformance/tests/announcements_alone.rs::a_session_known_from_a_bootstrapping_exchange_is_no_evidence"]
 
 [[transition]]
 id = "T-013"
 state = "Group member without a group state certificate, Group member"
 input = "`session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::a_member_takes_an_announcement_without_a_line_from_its_host_alone", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-014"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
+tests = ["tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements_alone.rs::a_bootstrapped_device_refuses_a_host_whose_key_is_copied", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::a_member_takes_an_announcement_without_a_line_from_its_host_alone", "tests/conformance/tests/announcements_alone.rs::a_session_known_from_a_bootstrapping_exchange_is_no_evidence", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-015"
@@ -1203,19 +1301,19 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-018"
 state = "Host"
 input = "`session_announcement`, `announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members", "tests/conformance/tests/removal_notice.rs::a_host_answers_a_session_of_a_removed_device_once", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device", "tests/conformance/tests/removal_notice.rs::a_removed_device_that_changed_its_session_meanwhile_learns_its_removal"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members", "tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/announcements_alone.rs::a_host_takes_the_announcement_of_a_device_it_bootstrapped", "tests/conformance/tests/removal_notice.rs::a_host_answers_a_session_of_a_removed_device_once", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device", "tests/conformance/tests/removal_notice.rs::a_removed_device_that_changed_its_session_meanwhile_learns_its_removal"]
 
 [[transition]]
 id = "T-019"
 state = "Host"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
+tests = ["tests/conformance/tests/announcements.rs::a_host_that_started_again_takes_the_answer_of_a_bootstrapped_device", "tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members", "tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/announcements_alone.rs::a_host_takes_the_announcement_of_a_device_it_bootstrapped", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::a_session_known_from_a_bootstrapping_exchange_is_no_evidence", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence"]
 
 [[transition]]
 id = "T-020"
 state = "Host after the group closure"
 input = "`session_announcement`, `addressed_session_announcement`, `announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end", "tests/conformance/tests/announcements.rs::host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end", "tests/conformance/tests/announcements.rs::host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch", "tests/conformance/tests/announcements_alone.rs::a_host_after_the_closure_answers_no_device_it_bootstrapped", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence"]
 
 [[transition]]
 id = "T-021"
@@ -1239,19 +1337,19 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 id = "T-025"
 state = "Bootstrapped"
 input = "`host_line`"
-tests = ["tests/conformance/tests/captured_group_states.rs::a_bootstrapped_device_shown_its_absence_waits_to_be_named", "tests/conformance/tests/captured_host_lines.rs::a_bootstrapped_device_takes_a_host_line_that_names_it", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_copied_key_of_the_host_does_not_keep_the_group_owner_out", "tests/conformance/tests/captured_group_states.rs::a_bootstrapped_device_shown_its_absence_waits_to_be_named", "tests/conformance/tests/captured_host_lines.rs::a_bootstrapped_device_takes_a_host_line_that_names_it", "tests/conformance/tests/conflicting_group_states.rs::a_bootstrapped_device_reports_another_group_state", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-026"
 state = "Group member without a group state certificate, Group member"
 input = "`host_line`"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device", "tests/conformance/tests/removal_notice.rs::a_removed_device_learns_its_removal_from_a_captured_host_in_its_next_session", "tests/conformance/tests/removal_notice.rs::a_removed_device_that_changed_its_session_meanwhile_learns_its_removal"]
+tests = ["tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_once_until_a_restart_or_the_next", "tests/conformance/tests/conflicting_group_states.rs::the_rest_of_a_host_line_does_not_matter_to_the_report", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device", "tests/conformance/tests/removal_notice.rs::a_host_without_a_certificate_shows_a_device_its_removal", "tests/conformance/tests/removal_notice.rs::a_removed_device_learns_its_removal_from_a_captured_host_in_its_next_session", "tests/conformance/tests/removal_notice.rs::a_removed_device_that_changed_its_session_meanwhile_learns_its_removal"]
 
 [[transition]]
 id = "T-027"
 state = "Host without a group state certificate, Host"
 input = "`host_line`"
-tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/conflicting_group_states.rs::a_host_reports_another_group_state_under_the_number_it_hosts", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-028"
@@ -1275,7 +1373,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-033"
 state = "Host without a group state certificate, Host"
 input = "`announcement_with_state`"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/removal_notice.rs::a_host_answers_a_session_of_a_removed_device_once", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device"]
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/removal_notice.rs::a_host_answers_a_session_of_a_removed_device_once", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device", "tests/conformance/tests/removal_notice.rs::a_host_without_a_certificate_shows_a_device_its_removal"]
 
 [[transition]]
 id = "T-034"
@@ -1485,7 +1583,7 @@ tests = ["tests/conformance/tests/captured_sender.rs::host_discards_packets_that
 id = "T-075"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap_ack`"
-tests = ["tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
 
 [[transition]]
 id = "T-076"
@@ -1580,7 +1678,7 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 [[transition]]
 id = "T-091"
 state = "Stopped"
-input = "`cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`"
+input = "`cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_cancel_transfer`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_revoke_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`, `cpb_core_close_short_code_window`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
@@ -1618,6 +1716,18 @@ id = "T-099"
 state = "Group member without a group state certificate"
 input = "`cpb_core_open_transfer`, `cpb_core_send_data`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+
+[[transition]]
+id = "T-140"
+state = "New device, Host without a group state, Bootstrapped, Host after the group closure"
+input = "`cpb_core_cancel_transfer`"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+
+[[transition]]
+id = "T-141"
+state = "Group member without a group state certificate, Group member, Host without a group state certificate, Host"
+input = "`cpb_core_cancel_transfer`"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/sender_commands.rs::a_cancelled_transfer_is_forgotten_and_frees_its_place", "tests/conformance/tests/sender_commands.rs::a_cancelled_transfer_stays_with_its_receiver"]
 
 [[transition]]
 id = "T-100"
@@ -1676,8 +1786,14 @@ tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstr
 [[transition]]
 id = "T-109"
 state = "New device, Host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host after the group closure"
-input = "`cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`"
+input = "`cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_revoke_bootstrapping_code`, `cpb_core_enter_short_code`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+
+[[transition]]
+id = "T-142"
+state = "Host without a group state certificate, Host"
+input = "`cpb_core_revoke_bootstrapping_code`"
+tests = ["tests/conformance/tests/code_closing.rs::the_host_revokes_a_code_and_says_which_and_why", "tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-110"
@@ -1706,8 +1822,14 @@ tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstr
 [[transition]]
 id = "T-114"
 state = "Host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
-input = "`cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`"
+input = "`cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`, `cpb_core_close_short_code_window`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+
+[[transition]]
+id = "T-143"
+state = "New device"
+input = "`cpb_core_close_short_code_window`"
+tests = ["tests/conformance/tests/code_closing.rs::a_new_device_closes_its_short_code_window_early", "tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-115"
@@ -1737,7 +1859,7 @@ tests = ["tests/conformance/tests/commands.rs::new_device_creates_a_group"]
 id = "T-119"
 state = "New device"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device", "tests/conformance/tests/shown_group_states.rs::a_device_shows_the_group_state_of_its_copy_until_it_is_the_host"]
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device", "tests/conformance/tests/reused_recovery_keys.rs::no_group_copy_leads_to_a_group_that_reuses_its_key", "tests/conformance/tests/shown_group_states.rs::a_device_shows_the_group_state_of_its_copy_until_it_is_the_host"]
 
 [[transition]]
 id = "T-120"
@@ -1755,7 +1877,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-122"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message", "tests/conformance/tests/new_hosts.rs::a_device_reports_every_epoch_that_a_group_copy_leads_it_through", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device", "tests/conformance/tests/reused_recovery_keys.rs::no_group_copy_leads_to_a_group_that_reuses_its_key"]
 
 [[transition]]
 id = "T-123"

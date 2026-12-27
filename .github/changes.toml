@@ -5,6 +5,9 @@
 # runs. .github/scripts/ci_parts.py reads it. The name of a part is that of its job. A path that ends with "/"
 # stands for everything below it.
 
+[part.bus-ivy]
+paths = [".github/workflows/bus-ivy.yml", "models/bus-ivy/"]
+
 [part.keys-proverif]
 paths = [".github/workflows/keys-proverif.yml", "models/keys-proverif/"]
 

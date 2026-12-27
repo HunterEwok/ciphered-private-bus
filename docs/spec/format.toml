@@ -1,0 +1,1857 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Copyright (C) 2026 HunterEwok
+
+# The bytes of the Ciphered Private Bus message format, in machine-readable form: named numbers,
+# cipher suites, structures, messages, packets, labels, key derivation and registries. This file is
+# a normative part of the specification, and docs/spec/format-schema.json is built from it. How a
+# device acts on these bytes is said in docs/spec/format-rules.toml. Each `section` is a section of
+# docs/spec/format.md, which says in a few words what the section is for.
+#
+# How to read it:
+#   [numbers]      a number that means something, by its name. `schema = false` marks a number that
+#                  format-schema.json does not list.
+#   [lengths]      a length in bytes that the cipher suite sets, for each suite; a suite that is
+#                  left out does not define the length, nor anything that uses it.
+#   [limits]       a count that the cipher suite sets, for each suite. In `origin_in_suite`, v is the
+#                  number of failed packets, L the blocks of the longest of them, q and s are the
+#                  packets and blocks sealed, and P is `gost_longest_packet_blocks`.
+#   [suites]       the algorithms of a cipher suite and how their keys and signatures are written.
+#   [quantities]   what a number in a field means, once for every field that holds it. A field
+#                  holds the quantity of its own name, or the one its `quantity` names.
+#   [types]        what is written on the wire, in the order of the bytes:
+#     kind = "struct"   its `fields`, one after another with nothing between them
+#     kind = "enum"     a number of the width `type` whose `values` have names; `<range>_first` and
+#                       `<range>_last` name the two ends of a range
+#     kind = "alias"    another name for one field
+#   A field has a `type` and one of these forms:
+#     neither `length`, `list` nor `extent`   one value of `type`
+#     `length`       that many bytes; it names a length of [lengths] or [numbers]
+#     `list`         the number of bytes that follow, as a number of the type `size`, then the
+#                    elements. `most` names the greatest number of elements or bytes, as
+#                    `counted_in` says. `floor` names the fewest bytes; without it a list may be
+#                    empty.
+#     `extent`       "to the end": the field runs to the end of what holds it;
+#                    "a whole message": it is one of the messages in `holds`, which gives its own
+#                    length
+#   A field may also say: `quantity`, what its number means; `reference`, `tree`, `derivation` or
+#   `label`, which value of the sections below it holds; `always` or `one_of`, the only values it
+#   takes; `length_of_suite`, the field that names the suite of its length.
+#   `message_kind` or `packet_kind` is the value that the kind of a message or packet has.
+#   `signature` says who signs a message, with which key and over which bytes;
+#   `authenticated_by` says what stands in place of a signature.
+#   `sent` says how a message travels: "on its own" is in the clear, as a message to a device.
+#   [functions], [labels], [references], [trees], [derivations], [short_code]
+#                  what is computed from these bytes, and with which label.
+#   [registries]   who assigns the values that are not used yet.
+#   `says` is one statement; `origin` says where a number comes from; `why` is a short reason.
+#   Names in square brackets, such as [RFC8446], are the references of docs/spec/format.md.
+
+[format]
+specification_version = "1.0.0"
+major_version = 1
+minor_version = 0
+byte_order = "the most significant byte first"
+
+# --------------------------------------------------------------------------------- named numbers
+
+[numbers.Nsalt]
+value = 32
+unit = "bytes"
+says = "The length of the salt of a display name."
+origin = "The length of `Random` in [RFC8446], Section 4.1.2. A salt is not a hash, so it is the same in every cipher suite."
+
+[numbers.Ncode]
+value = 32
+unit = "bytes"
+says = "The length of the secret of a bootstrapping code."
+origin = "256 bits: the binder is in the clear, so the secret can be searched without a limit on attempts."
+
+[numbers.Nkp]
+value = 8
+unit = "bytes"
+says = "The length of a key pointer."
+origin = "With 65 535 keys, two pointers coincide with a chance of about 1.2 × 10^-10; with 4 bytes it would be about 0.5."
+
+[numbers.max_members]
+value = 65_535
+unit = "lines"
+says = "The most lines of a group state, and so the most group members."
+origin = "The largest number of a uint16; a larger group makes every line index longer."
+
+[numbers.max_epoch]
+value = 65_535
+unit = "epochs"
+says = "The greatest epoch number."
+origin = "The largest number of a uint16; the epoch does not wrap."
+
+[numbers.min_session_lifetime]
+value = 1
+unit = "seconds"
+says = "The smallest `max_session_lifetime`."
+origin = "Definition."
+
+[numbers.first_group_state_number]
+value = 1
+unit = "group states"
+says = "The group state number of the first group state of each epoch."
+origin = "0 is no group state number, as the serial number of a D-Bus message must not be zero ([DBUS])."
+
+[numbers.closure_state_number]
+value = 4_294_967_295
+unit = "group states"
+says = "The group state number of the group closure, the greatest group state of its epoch."
+origin = "The largest number of a uint32."
+
+[numbers.max_line_list_entries]
+value = 4096
+unit = "line indexes"
+says = "The most line indexes in the `list` form of a LineSet."
+origin = "Above it the bitmap of `max_bitmap_length` is shorter: an index is 2 bytes."
+
+[numbers.max_line_runs]
+value = 2047
+unit = "runs"
+says = "The most runs in the `runs` form of a LineSet."
+origin = "From 2048 runs on the bitmap of `max_bitmap_length` is not longer: a run is 4 bytes."
+
+[numbers.max_path_hashes]
+value = 16
+unit = "hashes"
+says = "The most hashes in the path of an inclusion proof."
+origin = "ceil(log2 max_members)."
+
+[numbers.max_display_name_length]
+value = 255
+unit = "bytes"
+says = "The longest display name."
+origin = "The longest name in D-Bus ([DBUS])."
+
+[numbers.max_payload_length]
+value = 1024
+unit = "bytes"
+says = "The longest payload of a data packet, one maximum for every group."
+origin = "The largest data payload of a high-speed USB endpoint ([USB2], Section 5.7.3); the whole packet then fits one UDP datagram at the minimum IPv6 MTU of 1280 bytes ([RFC8200], Section 5)."
+
+[numbers.default_kept_owner_key_updates]
+value = 255
+unit = "owner key updates"
+says = "The default number of owner key updates that a host keeps."
+origin = "A build parameter of the implementation."
+
+[numbers.min_pbkdf_iterations]
+value = 1000
+unit = "iterations"
+says = "The fewest PBKDF2 iterations for a short bootstrapping code."
+origin = "[MATTER-SDK], `kSpake2p_Min_PBKDF_Iterations`."
+
+[numbers.max_pbkdf_iterations]
+value = 100_000
+unit = "iterations"
+says = "The most PBKDF2 iterations for a short bootstrapping code."
+origin = "[MATTER-SDK], `kSpake2p_Max_PBKDF_Iterations`."
+
+[numbers.max_short_code_failures]
+value = 20
+unit = "attempts"
+says = "The failed attempts after which a short bootstrapping code closes."
+origin = "[MATTER-SDK], `kMaxFailedCommissioningAttempts`; within the {7, ..., 20} of [RFC8133], Section 4.2."
+
+[numbers.max_short_code_failures_in_a_row]
+value = 5
+unit = "attempts"
+says = "The failed attempts in a row after which a window of a short bootstrapping code closes in suite 0x0005."
+origin = "CLim_1 of [RFC8133], Section 4.2."
+
+[numbers.max_short_code_window]
+value = 900
+unit = "seconds"
+says = "The longest time a new device takes a short bootstrapping code."
+origin = "15 minutes, [MATTER-SDK], `MaxCommissioningTimeout`."
+
+[numbers.min_label_length]
+value = 1
+unit = "bytes"
+schema = false
+says = "The shortest label."
+origin = "Definition."
+
+[numbers.min_display_name_length]
+value = 1
+unit = "bytes"
+schema = false
+says = "The shortest display name."
+origin = "Definition."
+
+[numbers.max_own_lines]
+value = 1
+unit = "lines"
+schema = false
+says = "The most lines of the receiver in a message."
+origin = "A group state has one line of a key."
+
+[numbers.max_neighbors]
+value = 2
+unit = "leaves"
+schema = false
+says = "The most neighbors in a proof of absence."
+origin = "An absent key lies between two leaves, before the first or after the last."
+
+[numbers.max_bitmap_length]
+value = 8192
+unit = "bytes"
+schema = false
+says = "The longest `bitmap` form of a LineSet."
+origin = "ceil(max_members / 8)."
+
+[numbers.min_line_count]
+value = 1
+unit = "lines"
+schema = false
+says = "The fewest lines of a group state."
+origin = "The host has a line."
+
+[numbers.min_run_length]
+value = 1
+unit = "lines"
+schema = false
+says = "The shortest run of line indexes."
+origin = "Definition."
+
+[numbers.min_transfer_number]
+value = 1
+unit = "transfers"
+schema = false
+says = "The smallest transfer number."
+origin = "Definition."
+
+[numbers.min_packet_number]
+value = 1
+unit = "packets"
+schema = false
+says = "The number of the first data packet of a transfer."
+origin = "The setup packet is packet 0."
+
+[numbers.first_sequence_number]
+value = 0
+unit = "packets"
+schema = false
+says = "The sequence number of the first packet sealed with a key."
+origin = "[RFC8446], Section 5.3."
+
+[numbers.aead_block_length]
+value = 16
+unit = "bytes"
+schema = false
+says = "The block in which sealed and failed packets are counted."
+origin = "The block of AES, SM4, Kuznyechik and Poly1305."
+
+[numbers.gost_longest_packet_blocks]
+value = 1_889_940
+unit = "blocks"
+schema = false
+says = "The blocks of associated data and plaintext of the longest packet in suite 0x0005."
+origin = "Computed from GroupStateUpdatePacketContent."
+
+[numbers.gost_max_sequence_number]
+value = 4_398_046_511_103
+unit = "packets"
+schema = false
+says = "The greatest sequence number in suite 0x0005."
+origin = "2^42 - 1, SNMAX of TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S ([RFC9367], Section 4.1.3)."
+
+[numbers.short_code_digits]
+value = 8
+unit = "decimal digits"
+schema = false
+says = "The digits of a short bootstrapping code checked with SPAKE2+."
+origin = "The setup passcode of Matter ([MATTER-SDK], `IsValidSetupPIN`)."
+
+[numbers.gost_short_code_digits]
+value = 11
+unit = "decimal digits"
+schema = false
+says = "The digits of a short bootstrapping code checked with SESPAKE."
+origin = "[RFC8133], Section 4.1, takes a password from at least 10^10 values."
+
+[numbers.gost_pbkdf_iterations]
+value = 2000
+unit = "iterations"
+schema = false
+says = "The iterations for a short bootstrapping code in suite 0x0005."
+origin = "[RFC8133], Section 4.1."
+
+[numbers.gost_max_short_code_attempts]
+value = 1000
+unit = "attempts"
+schema = false
+says = "All attempts with one short bootstrapping code in suite 0x0005."
+origin = "CLim_3, the least that [RFC8133], Section 4.2, allows."
+
+# --------------------------------------------------------------------- lengths of a cipher suite
+
+[lengths.Nkd]
+says = "The public key of a device."
+in_suite = { 0x0001 = 65, 0x0002 = 1312, 0x0003 = 1952, 0x0004 = 2592, 0x0005 = 64, 0x0006 = 65 }
+
+[lengths.Nsd]
+says = "The signature of a device."
+in_suite = { 0x0001 = 64, 0x0002 = 2420, 0x0003 = 3309, 0x0004 = 4627, 0x0005 = 64, 0x0006 = 64 }
+
+[lengths.Nko]
+says = "A public key of the group owner: owner key, recovery key or confirming key."
+in_suite = { 0x0001 = 65, 0x0002 = 48, 0x0003 = 2592, 0x0004 = 2592, 0x0005 = 128, 0x0006 = 65 }
+
+[lengths.Nso]
+says = "The signature of the group owner."
+in_suite = { 0x0001 = 64, 0x0002 = 16_224, 0x0003 = 4627, 0x0004 = 4627, 0x0005 = 128, 0x0006 = 64 }
+
+[lengths.Nks]
+says = "The public key of a session key pair."
+in_suite = { 0x0001 = 65, 0x0002 = 1216, 0x0003 = 1216, 0x0004 = 1568, 0x0005 = 64, 0x0006 = 65 }
+
+[lengths.Nenc]
+says = "An encapsulation."
+in_suite = { 0x0001 = 65, 0x0002 = 1120, 0x0003 = 1120, 0x0004 = 1568, 0x0005 = 64, 0x0006 = 65 }
+
+[lengths.Nss]
+says = "The shared secret of the key encapsulation."
+in_suite = { 0x0001 = 32, 0x0002 = 32, 0x0003 = 32, 0x0004 = 32, 0x0005 = 32, 0x0006 = 32 }
+
+[lengths.Nh]
+says = "The output of the hash, and every field that holds a hash."
+in_suite = { 0x0001 = 32, 0x0002 = 32, 0x0003 = 32, 0x0004 = 48, 0x0005 = 32, 0x0006 = 32 }
+
+[lengths.Nk]
+says = "The key of the authenticated encryption."
+in_suite = { 0x0001 = 32, 0x0002 = 32, 0x0003 = 32, 0x0004 = 32, 0x0005 = 32, 0x0006 = 16 }
+
+[lengths.Nn]
+says = "The nonce of the authenticated encryption."
+in_suite = { 0x0001 = 12, 0x0002 = 12, 0x0003 = 12, 0x0004 = 12, 0x0005 = 16, 0x0006 = 12 }
+
+[lengths.Nt]
+says = "The authentication tag."
+in_suite = { 0x0001 = 16, 0x0002 = 16, 0x0003 = 16, 0x0004 = 16, 0x0005 = 16, 0x0006 = 16 }
+
+[lengths.Ncs]
+says = "The salt of a short bootstrapping code."
+in_suite = { 0x0001 = 32, 0x0002 = 32, 0x0003 = 32, 0x0004 = 32, 0x0005 = 16 }
+
+[lengths.Npe]
+says = "An element of the group of the password-authenticated key exchange."
+in_suite = { 0x0001 = 65, 0x0002 = 65, 0x0003 = 65, 0x0004 = 97, 0x0005 = 64 }
+
+[lengths.Npc]
+says = "The key confirmation tag of the host and the shared key of that exchange."
+in_suite = { 0x0001 = 32, 0x0002 = 32, 0x0003 = 32, 0x0004 = 64, 0x0005 = 32 }
+
+[lengths.Nvc]
+says = "The key confirmation tag in the short code device announcement; SESPAKE sends none there."
+in_suite = { 0x0001 = 32, 0x0002 = 32, 0x0003 = 32, 0x0004 = 64, 0x0005 = 0 }
+
+[lengths.Ndc]
+says = "The key confirmation tag of the short code device confirmation, sent only with SESPAKE."
+in_suite = { 0x0005 = 32 }
+
+# ---------------------------------------------------------------------- limits of a cipher suite
+
+[limits.Nfail]
+says = "The failed packets allowed under one key."
+in_suite = { 0x0001 = "2^46", 0x0002 = "2^46", 0x0003 = "2^46", 0x0004 = "2^63", 0x0005 = "2^21", 0x0006 = "2^63" }
+counted_in = { 0x0001 = "blocks", 0x0002 = "blocks", 0x0003 = "blocks", 0x0004 = "blocks", 0x0005 = "packets", 0x0006 = "blocks" }
+origin = "The chance of one forgery stays at or below 2^-57, the target of [RFC9001], Appendix B. The count is in packets in suite 0x0005, because the bound of MGM grows with the square of the length."
+
+[limits.Nfail.origin_in_suite]
+0x0001 = "The chance is at most v × (L + 1) / 2^103 ([AEAD-LIMITS], Section 6.3.2), and 2^46 = 2^-57 × 2^103."
+0x0002 = "As in suite 0x0001."
+0x0003 = "As in suite 0x0001."
+0x0004 = "The chance is at most 2 × v × (L + 1) / 2^128 while s + q + v is below 2^64 ([AEAD-LIMITS], Section 6.2.2); with `Nseal` it stays so, and the chance is at most 2^-64."
+0x0005 = "A key of TLSTREE seals at most 8 packets, so one failed packet of at most P blocks succeeds with a chance of at most 3 × (9P + 35)^2 / 2^128 + 2^-127, below 2^-78.37 ([RFC9058], Section 6). This is derived from the bound of MGM; [RFC9367] states limits only for TLS records of at most 2^14 bytes."
+0x0006 = "As in suite 0x0004, on the assumption that SM4 behaves as a random permutation, which [AEAD-LIMITS], Section 6.2, makes for AES. There is no separate source for SM4."
+
+[limits.Nseal]
+says = "The blocks sealed under one key; a suite that is left out has no such limit."
+in_suite = { 0x0004 = "2^36 - 1", 0x0005 = "2^42", 0x0006 = "2^36 - 1" }
+counted_in = { 0x0004 = "blocks", 0x0005 = "blocks", 0x0006 = "blocks" }
+origin = "The chance to tell the packets from random data stays at or below 2^-57, the target of [RFC9001], Appendix B. ChaCha20-Poly1305 has no such limit ([AEAD-LIMITS], Section 6.3.1)."
+
+[limits.Nseal.origin_in_suite]
+0x0004 = "The chance is at most (s + q + 1)^2 / 2^129 ([AEAD-LIMITS], Section 6.2.1)."
+0x0005 = "The chance is at most 3 × (s + 4q)^2 / 2^128 for each key of TLSTREE ([RFC9058], Section 6), which seals at most 8 packets, and so at most 3 × (8P + 32) × (s + 4q) / 2^128 for all of them. Every packet has at least 2 blocks of associated data, so s + 4q is at most twice the count. This is derived from the bound of MGM; [RFC9367] states no such limit."
+0x0006 = "As in suite 0x0004, on the assumption that SM4 behaves as a random permutation, as for `Nfail`."
+
+# --------------------------------------------------------------------------------- cipher suites
+
+[suites.0x0001]
+device_signature = { algorithm = "ECDSA over P-256 with SHA-256", source = "[FIPS186-5]", public_key = "uncompressed_point", signature = "r_s_big_endian" }
+owner_signature = { algorithm = "ECDSA over P-256 with SHA-256", source = "[FIPS186-5]", public_key = "uncompressed_point", signature = "r_s_big_endian" }
+key_encapsulation = { algorithm = "DHKEM(P-256, HKDF-SHA256)", source = "[RFC9180], Section 4.1, KEM 0x0010", public_key = "uncompressed_point", kem_id = 0x0010 }
+authenticated_encryption = { algorithm = "ChaCha20-Poly1305", source = "[RFC8439], Section 2.8" }
+hash = { algorithm = "SHA-256", source = "[FIPS180-4]" }
+key_derivation = { algorithm = "HKDF with SHA-256", source = "[RFC5869]" }
+short_code = { exchange = "spake2plus", ciphersuite = "P-256, SHA256, HKDF-SHA256, HMAC-SHA256", stretching = "PBKDF2 with HMAC-SHA256" }
+protects_against_a_quantum_attacker = false
+
+[suites.0x0002]
+device_signature = { algorithm = "ML-DSA-44", source = "[FIPS204]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
+owner_signature = { algorithm = "SLH-DSA-SHA2-192s", source = "[FIPS205]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
+key_encapsulation = { algorithm = "X-Wing, ML-KEM-768 with X25519", source = "[XWING]", public_key = "as_the_algorithm_gives_it" }
+authenticated_encryption = { algorithm = "ChaCha20-Poly1305", source = "[RFC8439], Section 2.8" }
+hash = { algorithm = "SHA-256", source = "[FIPS180-4]" }
+key_derivation = { algorithm = "HKDF with SHA-256", source = "[RFC5869]" }
+short_code = { exchange = "spake2plus", ciphersuite = "P-256, SHA256, HKDF-SHA256, HMAC-SHA256", stretching = "PBKDF2 with HMAC-SHA256" }
+
+[suites.0x0003]
+device_signature = { algorithm = "ML-DSA-65", source = "[FIPS204]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
+owner_signature = { algorithm = "ML-DSA-87", source = "[FIPS204]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
+key_encapsulation = { algorithm = "X-Wing, ML-KEM-768 with X25519", source = "[XWING]", public_key = "as_the_algorithm_gives_it" }
+authenticated_encryption = { algorithm = "ChaCha20-Poly1305", source = "[RFC8439], Section 2.8" }
+hash = { algorithm = "SHA-256", source = "[FIPS180-4]" }
+key_derivation = { algorithm = "HKDF with SHA-256", source = "[RFC5869]" }
+short_code = { exchange = "spake2plus", ciphersuite = "P-256, SHA256, HKDF-SHA256, HMAC-SHA256", stretching = "PBKDF2 with HMAC-SHA256" }
+why = "Both private keys can be kept in the key storage of the hardware of a device ([APPLE-PQ], [ANDROID-PQ]). The owner key signs for the whole group, so it is of security category 5 and the device key of category 3 ([FIPS204], Section 4, Table 1)."
+
+[suites.0x0004]
+device_signature = { algorithm = "ML-DSA-87", source = "[FIPS204]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
+owner_signature = { algorithm = "ML-DSA-87", source = "[FIPS204]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
+key_encapsulation = { algorithm = "ML-KEM-1024", source = "[FIPS203], Sections 7.2 and 7.3", public_key = "as_the_algorithm_gives_it" }
+authenticated_encryption = { algorithm = "AEAD_AES_256_GCM", source = "[RFC5116], Section 5.2" }
+hash = { algorithm = "SHA-384", source = "[FIPS180-4]" }
+key_derivation = { algorithm = "HKDF with SHA-384", source = "[RFC5869]" }
+short_code = { exchange = "spake2plus", ciphersuite = "P-384, SHA512, HKDF-SHA512, HMAC-SHA512", stretching = "PBKDF2 with HMAC-SHA512" }
+why = "Only algorithms of the Commercial National Security Algorithm Suite 2.0 ([CNSA2]; [CNSA2-TLS], Section 3). ML-KEM-1024 stands alone; unlike a hybrid, it keeps no security if ML-KEM fails ([HPKE-PQ], Section 7.1)."
+
+[suites.0x0005]
+device_signature = { algorithm = "GOST R 34.10-2012 with a 256-bit key, scheme gostr34102012_256a, curve id-tc26-gost-3410-2012-256-paramSetA", source = "[RFC7091], Section 6.1; [RFC9367], Sections 5.1 and 5.2 and Appendix A.1.2", public_key = "x_y_little_endian", signature = "r_s_little_endian", hash_as_number = "little-endian; e is that number modulo q, or 1 if the result is 0" }
+owner_signature = { algorithm = "GOST R 34.10-2012 with a 512-bit key, scheme gostr34102012_512a, curve id-tc26-gost-3410-12-512-paramSetA", source = "[RFC7091], Section 6.1; [RFC9367], Sections 5.1 and 5.2 and Appendix A.1.2", public_key = "x_y_little_endian", signature = "r_s_little_endian", hash_as_number = "little-endian; e is that number modulo q, or 1 if the result is 0" }
+key_encapsulation = { algorithm = "DHKEM over the ECDHE of [RFC9367] on GC256A", source = "[RFC9180], Section 4.1; [RFC9367], Section 6.1.1", public_key = "x_y_little_endian", shared_point = "the x coordinate, little-endian, of (h × d) × Q, where h is the cofactor", kem_id = 0x0005 }
+authenticated_encryption = { algorithm = "Kuznyechik in MGM with the keys of TLSTREE", source = "[RFC7801]; [RFC9058]; [RFC9367], Sections 4.1.1 and 4.1.2", key_of_a_packet = "TLSTREE(key, sequence_number) with the constants of TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S", nonce_change = "the first bit is set to zero" }
+hash = { algorithm = "GOST R 34.11-2012 with a 256-bit output", source = "[RFC6986]" }
+key_derivation = { algorithm = "HKDF over HMAC with GOST R 34.11-2012, 256-bit", source = "[RFC7836], Section 4.1.1" }
+short_code = { exchange = "sespake", ciphersuite = "id-tc26-gost-3410-2012-256-paramSetA, GOST R 34.11-2012 256-bit, HMAC_GOSTR3411_2012_256", stretching = "F of [RFC8133] with HMAC_GOSTR3411_2012_512" }
+protects_against_a_quantum_attacker = false
+why = "The algorithms of the cipher suite TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S of TLS 1.3 ([RFC9367]). HPKE assigns no `kem_id` to this curve, so it is the number of the suite."
+
+[suites.0x0006]
+device_signature = { algorithm = "SM2 with SM3 on curveSM2, identifier 1234567812345678", source = "[RFC8998], Section 3.2.1", public_key = "uncompressed_point", signature = "r_s_big_endian" }
+owner_signature = { algorithm = "SM2 with SM3 on curveSM2, identifier 1234567812345678", source = "[RFC8998], Section 3.2.1", public_key = "uncompressed_point", signature = "r_s_big_endian" }
+key_encapsulation = { algorithm = "DHKEM over ECDHE on curveSM2", source = "[RFC9180], Section 4.1; [RFC8998], Section 3.3", public_key = "uncompressed_point", shared_point = "the x coordinate of the shared point, Nss bytes", kem_id = 0x0006 }
+authenticated_encryption = { algorithm = "AEAD_SM4_GCM", source = "[RFC8998], Section 3.5.1" }
+hash = { algorithm = "SM3", source = "[RFC8998], Section 3.5" }
+key_derivation = { algorithm = "HKDF with SM3", source = "[RFC8998], Section 3.4" }
+protects_against_a_quantum_attacker = false
+why = "The algorithms of the cipher suite TLS_SM4_GCM_SM3 of TLS 1.3 ([RFC8998]), which fixes no encodings; they are those of suite 0x0001. HPKE assigns no `kem_id` to this curve, so it is the number of the suite. The key exchange of SM2 is not used, as in [RFC8998], Section 3.4."
+
+[encodings.uncompressed_point]
+says = "0x04, then the x and y coordinates, each big-endian."
+origin = "[RFC9180], Section 7.1.1."
+
+[encodings.x_y_little_endian]
+says = "The x and y coordinates, each little-endian."
+origin = "[RFC9215], Section 4.3."
+
+[encodings.r_s_big_endian]
+says = "r and s, each as a 32-byte big-endian number."
+origin = "[RFC9053], Section 2.1; not DER, whose length varies."
+
+[encodings.r_s_little_endian]
+says = "r and s, each little-endian."
+origin = "[RFC9367], Section 5.3."
+
+[encodings.as_the_algorithm_gives_it]
+says = "The byte string that the algorithm gives, with an empty context string and no hash taken first for a signature."
+origin = "[FIPS204], Section 5.2; [FIPS205], Section 10.2."
+
+# ------------------------------------------------------------------- what the numbers of fields mean
+
+[quantities.major_version]
+type = "uint8"
+says = "The major number of the specification version."
+why = "One byte, as D-Bus carries the major protocol version ([DBUS]); the patch number changes no byte and is not carried."
+
+[quantities.minor_version]
+type = "uint8"
+says = "The minor number of the specification version."
+
+[quantities.length]
+type = "uint32"
+unit = "bytes"
+says = "The bytes of the message after this field."
+why = "Three bytes are fewer than the device keys of a full group state of `max_members` lines in suite 0x0002."
+
+[quantities.key_material_length]
+type = "uint16"
+unit = "bytes"
+says = "The bytes that HKDF-Expand makes."
+why = "The `length` of HkdfLabel in [RFC8446], Section 7.1."
+
+[quantities.epoch]
+type = "uint16"
+last = "max_epoch"
+says = "The number of an epoch, counted from zero."
+why = "A group owner makes at most `max_epoch` owner key updates."
+
+[quantities.group_state_number]
+type = "uint32"
+first = "first_group_state_number"
+last_below = "closure_state_number"
+says = "The number of a group state within its epoch."
+why = "One group state a second lasts about 136 years within an epoch; with 2 bytes ten a day would last about 18 years."
+
+[quantities.line_index]
+type = "LineIndex"
+says = "The position of a line in a group state, counted from zero and below `line_count`."
+
+[quantities.line_count]
+type = "uint16"
+unit = "lines"
+first = "min_line_count"
+last = "max_members"
+says = "The number of lines of a group state, which is the size of both its trees."
+
+[quantities.run_length]
+type = "uint16"
+unit = "lines"
+first = "min_run_length"
+says = "The number of consecutive line indexes in a run."
+
+[quantities.max_session_lifetime]
+type = "uint32"
+unit = "seconds"
+first = "min_session_lifetime"
+says = "The longest session lifetime in the group."
+why = "A 32-bit number of seconds, as `ticket_lifetime` in [RFC8446], Section 4.6.1."
+
+[quantities.host_number]
+type = "uint32"
+says = "The number of a group state certificate among those of one group state; it grows with each."
+why = "A certificate a second lasts about 136 years within one group state; the CRL number of [RFC5280], Section 5.2.3, is of the same kind."
+
+[quantities.boot_count]
+type = "uint32"
+says = "The boot count of the device in this session."
+why = "A new session every second lasts about 136 years."
+
+[quantities.transfer_number]
+type = "uint32"
+first = "min_transfer_number"
+says = "The number of a transfer among those of one session of the sender in one group state."
+why = "At 1000 transfers a second it lasts about 49.7 days; a sender that needs more begins a new session."
+
+[quantities.packet_number]
+type = "uint32"
+first = "min_packet_number"
+last = "max_transfer_length"
+says = "The number of a data packet in its transfer."
+why = "Packets of `max_payload_length` bytes carry up to 4 TiB."
+
+[quantities.max_transfer_length]
+type = "uint32"
+unit = "data packets"
+first = "min_packet_number"
+says = "The largest number of data packets of the transfer; the setup packet is not counted."
+
+[quantities.end_of_transfer]
+type = "uint8"
+values = { more_packets_follow = 0, last_packet = 1 }
+says = "Whether this is the last packet of the transfer."
+
+[quantities.sequence_number]
+type = "uint64"
+unit = "packets"
+first = "first_sequence_number"
+says = "The packets sealed with the key before this one."
+why = "At 10^9 packets a second it lasts about 584 years; a uint32 at 100 000 a second would end in about 11.9 hours, within a session."
+
+[quantities.pbkdf_iterations]
+type = "uint32"
+unit = "iterations"
+first = "min_pbkdf_iterations"
+last = "max_pbkdf_iterations"
+only_in_suite = { 0x0005 = "gost_pbkdf_iterations" }
+says = "The iterations of the function that stretches the short bootstrapping code."
+
+# ---------------------------------------------------------------------------- framing, enumerations
+
+[types.MessageKind]
+section = "3.1"
+kind = "enum"
+type = "uint8"
+says = "The kind of a message, the third byte of every message."
+
+[types.MessageKind.values]
+group_state = 0x01
+full_group_state = 0x02
+display_names = 0x03
+group_closure = 0x04
+owner_key_update = 0x05
+group_state_certificate = 0x07
+session_announcement = 0x08
+addressed_session_announcement = 0x09
+copied_key_evidence = 0x0A
+bootstrapping_code = 0x0B
+bootstrapping_code_named_device = 0x0C
+bootstrapping_code_from_device = 0x0D
+new_device_announcement = 0x0E
+bootstrap_host_announcement = 0x0F
+bootstrap_device_announcement = 0x10
+packet = 0x12
+host_line = 0x17
+announcement_with_line = 0x18
+short_code_announcement = 0x19
+short_code_host_announcement = 0x1A
+short_code_device_announcement = 0x1B
+short_code_confirmation = 0x1C
+key_not_in_group = 0x1D
+announcement_with_state = 0x1E
+short_code_device_confirmation = 0x1F
+group_copy = 0x20
+recovery_key_proof = 0x21
+owner_key_confirmation = 0x22
+
+[types.MessageHeader]
+section = "3.1"
+kind = "struct"
+says = "The first fields of every message except a packet."
+why = "Every MLSMessage of [RFC9420], Section 6, begins with the protocol version and the wire format, and so does a message of D-Bus ([DBUS])."
+fields = [
+  { name = "major_version", type = "uint8" },
+  { name = "minor_version", type = "uint8" },
+  { name = "kind", type = "MessageKind" },
+  { name = "length", type = "uint32" },
+]
+
+[types.SignatureContent]
+section = "3.4"
+kind = "struct"
+says = "The bytes that a signature covers, unless the message names other bytes in `signature.over`."
+fields = [
+  { name = "cipher_suite", type = "CipherSuite", says = "The suite of the group in which the message is made." },
+  { name = "group", type = "Group", says = "The Group in which the message is made, also where the message carries only its epoch or neither." },
+  { name = "to_be_signed", type = "opaque", extent = "to the end", says = "The message from `major_version` up to the last byte before its signature, the tail included." },
+]
+
+[types.CipherSuite]
+section = "4.1"
+kind = "enum"
+type = "uint16"
+says = "One number that sets every algorithm of the group."
+why = "The width and the range for private use are those of [RFC9420], Section 17.1."
+
+[types.CipherSuite.values]
+cpb_p256_chacha20poly1305_sha256 = 0x0001
+cpb_mldsa44_slhdsa192s_xwing_chacha20poly1305_sha256 = 0x0002
+cpb_mldsa65_mldsa87_xwing_chacha20poly1305_sha256 = 0x0003
+cpb_mldsa87_mlkem1024_aes256gcm_sha384 = 0x0004
+cpb_gost256_gost512_kuznyechikmgm_streebog256 = 0x0005
+cpb_sm2_sm4gcm_sm3 = 0x0006
+private_use_first = 0xF000
+private_use_last = 0xFFFF
+
+# ------------------------------------------------------------------------------- common structures
+
+[types.LineIndex]
+section = "5"
+kind = "alias"
+type = "uint16"
+says = "The position of a line in the tree of a group state."
+why = "The leaf index of [RFC9162], Section 4.12, narrowed to the size of a group; a key reference is 32 to 48 bytes."
+
+[types.KeyRef]
+section = "5"
+kind = "alias"
+type = "opaque"
+length = "Nh"
+reference = "key_reference"
+says = "Names a device by its public key."
+
+[types.SessionRef]
+section = "5"
+kind = "alias"
+type = "opaque"
+length = "Nh"
+reference = "session_reference"
+says = "Names a session by its session public key."
+
+[types.EncapsulationRef]
+section = "5"
+kind = "alias"
+type = "opaque"
+length = "Nh"
+reference = "encapsulation_reference"
+says = "Names an encapsulation."
+
+[types.Group]
+section = "5"
+kind = "struct"
+says = "Names a group in one epoch."
+fields = [
+  { name = "confirming_key", type = "opaque", length = "Nko", says = "The public key that confirms the owner key of this epoch." },
+  { name = "epoch", type = "uint16" },
+  { name = "recovery_key_hash", type = "opaque", length = "Nh", reference = "recovery_key_hash", says = "Names the recovery key, which confirms the owner key of the next epoch." },
+]
+
+[types.LineRun]
+section = "5"
+kind = "struct"
+says = "Consecutive line indexes; the index after the last one, if there is one, is outside the set."
+fields = [
+  { name = "first", type = "LineIndex", says = "The first line index of the run." },
+  { name = "count", type = "uint16", quantity = "run_length" },
+]
+
+[types.LineSet]
+section = "5"
+kind = "struct"
+at_most_one_not_empty = ["list", "runs", "bitmap"]
+says = "A set of line indexes of one group state, in the shortest of three forms; one set has one encoding."
+why = "The three fields take the place of a form tag; Roaring bitmaps choose among the same three forms ([ROARING], [ROARING-RUNS])."
+forms = [
+  { field = "list", when = "2 × indexes <= 4 × runs and 2 × indexes <= ceil(line_count / 8)" },
+  { field = "runs", when = "`list` does not hold the set and 4 × runs < ceil(line_count / 8)" },
+  { field = "bitmap", when = "neither `list` nor `runs` holds the set" },
+]
+fields = [
+  { name = "list", type = "LineIndex", list = { size = "uint16", most = "max_line_list_entries", counted_in = "elements" }, says = "The indexes in increasing order, without repetition." },
+  { name = "runs", type = "LineRun", list = { size = "uint16", most = "max_line_runs", counted_in = "elements" }, says = "The runs in increasing order." },
+  { name = "bitmap", type = "opaque", list = { size = "uint16", most = "max_bitmap_length", counted_in = "bytes" }, says = "ceil(line_count / 8) bytes; line i is bit 7 - (i mod 8) of byte floor(i / 8), the most significant bit first, and bits at and above `line_count` are zero." },
+]
+
+[types.DisplayName]
+section = "5"
+kind = "alias"
+type = "opaque"
+list = { size = "uint8", floor = "min_display_name_length", most = "max_display_name_length", counted_in = "bytes" }
+says = "A name for people, in UTF-8 [RFC3629]."
+
+[types.SaltedName]
+section = "5"
+kind = "struct"
+says = "A display name with a salt."
+why = "The name cannot be found by trying candidates against its hash."
+fields = [
+  { name = "salt", type = "opaque", length = "Nsalt", says = "Random bytes that the group owner chooses for the name." },
+  { name = "name", type = "DisplayName" },
+]
+
+[types.ApplicationProtocol]
+section = "5"
+kind = "enum"
+type = "uint16"
+open = true
+says = "Tells the application how to read the payload of a transfer; the bus takes every value."
+why = "One byte gives 256 values for every project on the bus; CoAP content formats also use two ([RFC7252], Section 12.3)."
+
+[types.ApplicationProtocol.values]
+echo = 0x0001
+device_description = 0x0002
+transfer_receipt = 0x0003
+object_transfer = 0x0004
+membership_request = 0x0005
+private_use_first = 0xF000
+private_use_last = 0xFFFF
+
+[types.TreeHash]
+section = "5"
+kind = "alias"
+type = "opaque"
+length = "Nh"
+says = "A node of a tree of [trees]."
+
+# ---------------------------------------------------------------------------- group state messages
+
+[types.GroupState]
+section = "6.1"
+kind = "struct"
+message_kind = "group_state"
+signature = { signer = "group owner", key = "owner key", public_key = "owner_key_confirmation.owner_key", field = "owner_signature" }
+sent = "inside other messages"
+says = "What the group owner approves: the host, the members and their permissions."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "owner_key_confirmation", type = "OwnerKeyConfirmation", says = "The confirmation of the owner key of the epoch of the group state." },
+  { name = "group_state_number", type = "uint32" },
+  { name = "host", type = "LineIndex", quantity = "line_index", says = "The line of the host." },
+  { name = "max_session_lifetime", type = "uint32" },
+  { name = "group_name_hash", type = "opaque", length = "Nh", reference = "group_name_hash" },
+  { name = "application_data_hash", type = "opaque", length = "Nh", says = "The hash of the data of the applications that the group owner approves with the group state; the application makes it, and zero bytes mean that there is no such data." },
+  { name = "line_count", type = "uint16" },
+  { name = "root", type = "opaque", length = "Nh", tree = "lines", says = "The root of the tree of lines." },
+  { name = "key_root", type = "opaque", length = "Nh", tree = "keys", says = "The root of the key tree." },
+  { name = "owner_signature", type = "opaque", length = "Nso" },
+]
+
+[types.GroupStateLine]
+section = "6.2"
+kind = "struct"
+says = "One group member in a group state; no two lines have the same `member_key`."
+fields = [
+  { name = "member_key", type = "opaque", length = "Nkd", says = "The device key of the group member." },
+  { name = "permissions", type = "LineSet", says = "The lines of the devices to which this group member may send transfers." },
+  { name = "display_name_hash", type = "opaque", length = "Nh", reference = "display_name_hash" },
+]
+
+[types.InclusionProof]
+section = "6.2"
+kind = "struct"
+says = "Shows that a leaf stands in a tree, as in [RFC9162], Section 2.1.3.2, with `line_count` as the tree size."
+fields = [
+  { name = "line_index", type = "LineIndex", says = "The position of the leaf." },
+  { name = "path", type = "TreeHash", list = { size = "uint16", most = "max_path_hashes", counted_in = "elements" }, says = "The path from the leaf to the root." },
+]
+
+[types.ProvenLine]
+section = "6.2"
+kind = "struct"
+says = "A line with the proof that it stands in the tree of lines."
+fields = [
+  { name = "line", type = "GroupStateLine" },
+  { name = "proof", type = "InclusionProof" },
+]
+
+[types.DisplayNames]
+section = "6.3"
+kind = "struct"
+message_kind = "display_names"
+authenticated_by = "hashes in GroupState and lines"
+sent = "inside other messages"
+says = "The names of the group and of its members."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "group_name", type = "SaltedName", says = "The name of the group." },
+  { name = "member_names", type = "SaltedName", list = { size = "uint32", most = "max_members", counted_in = "elements" }, says = "One name for each line, in order of line index." },
+]
+
+[types.FullGroupState]
+section = "6.4"
+kind = "struct"
+message_kind = "full_group_state"
+authenticated_by = "its GroupState"
+sent = "inside other messages"
+says = "A group state with all its lines and names, which the host holds."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "group_state", type = "GroupState" },
+  { name = "lines", type = "GroupStateLine", list = { size = "uint32", most = "max_members", counted_in = "elements" }, says = "The `line_count` lines, in order of line index." },
+  { name = "display_names", type = "DisplayNames" },
+]
+
+[types.RecoveryKey]
+section = "6.5"
+kind = "struct"
+says = "A public key of the group owner with its cipher suite, as the recovery key hash covers it."
+fields = [
+  { name = "cipher_suite", type = "CipherSuite", says = "Sets the length of `public_key`." },
+  { name = "public_key", type = "opaque", length = "Nko", length_of_suite = "cipher_suite" },
+]
+
+[types.OwnerKeyUpdate]
+section = "6.5"
+kind = "struct"
+message_kind = "owner_key_update"
+signature = { signer = "group owner", key = "recovery key", public_key = "confirming_key.public_key", field = "owner_signature" }
+sent = "on its own and inside other messages"
+says = "Moves the group from the epoch of `group` to the next one."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group", says = "The Group of the epoch that ends." },
+  { name = "confirming_key", type = "RecoveryKey", says = "The recovery key that `group.recovery_key_hash` names; it is the confirming key of the epoch that begins." },
+  { name = "recovery_key_hash", type = "opaque", length = "Nh", reference = "recovery_key_hash", says = "Names the recovery key of the epoch that begins." },
+  { name = "owner_signature", type = "opaque", length = "Nso" },
+]
+
+[types.GroupClosure]
+section = "6.6"
+kind = "struct"
+message_kind = "group_closure"
+signature = { signer = "group owner", key = "recovery key", public_key = "closing_key.public_key", field = "owner_signature" }
+sent = "on its own"
+says = "Ends the group; it is the group state with the number `closure_state_number` of its epoch."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group", says = "The Group of the last epoch." },
+  { name = "closing_key", type = "RecoveryKey", says = "The recovery key that `group.recovery_key_hash` names." },
+  { name = "owner_signature", type = "opaque", length = "Nso" },
+]
+
+[types.GroupStateCertificate]
+section = "6.7"
+kind = "struct"
+message_kind = "group_state_certificate"
+signature = { signer = "host", key = "device key", field = "host_signature" }
+sent = "inside other messages"
+says = "The host certifies its group state, with the suspensions and key revocations in force."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group" },
+  { name = "group_state_number", type = "uint32", says = "The group state that the host certifies." },
+  { name = "host", type = "LineIndex", quantity = "line_index", says = "The line of the host in that group state." },
+  { name = "host_number", type = "uint32" },
+  { name = "suspended", type = "LineSet", says = "The lines of the group members whose outgoing transfers are suspended." },
+  { name = "revoked", type = "LineSet", says = "The lines of the group members whose key the host revokes as copied." },
+  { name = "host_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.ProvenKey]
+section = "6.8"
+kind = "struct"
+says = "A key reference with the proof that it stands in the key tree."
+fields = [
+  { name = "key", type = "KeyRef" },
+  { name = "proof", type = "InclusionProof", says = "Its `line_index` is the position in the key tree." },
+]
+
+[types.KeyAbsenceProof]
+section = "6.8"
+kind = "struct"
+says = "Shows that a key reference is not in the key tree; beside a line that the message carries it has no neighbors."
+why = "The NSEC records of DNSSEC deny the existence of a name in the same way ([RFC4034], Section 4)."
+shapes = [
+  "Two leaves at positions i and i + 1 whose keys are below and above the key reference.",
+  "One leaf at position 0 whose key is above the key reference.",
+  "One leaf at position `line_count` - 1 whose key is below the key reference.",
+]
+fields = [
+  { name = "neighbors", type = "ProvenKey", list = { size = "uint16", most = "max_neighbors", counted_in = "elements" }, says = "The leaves beside the place where the key reference would stand." },
+]
+
+[types.RecoveryKeyProof]
+section = "6.9"
+kind = "struct"
+message_kind = "recovery_key_proof"
+signature = { signer = "group owner", key = "recovery key", field = "owner_signature" }
+sent = "inside other messages"
+says = "Shows that the group owner holds the recovery key of `group`; the application gives the verifier the public key."
+why = "A proof of possession, as in [RFC4211], Section 4."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group", says = "The Group whose `recovery_key_hash` names the signing key." },
+  { name = "owner_signature", type = "opaque", length = "Nso" },
+]
+
+[types.OwnerKeyConfirmation]
+section = "6.10"
+kind = "struct"
+message_kind = "owner_key_confirmation"
+signature = { signer = "group owner", key = "confirming key", public_key = "group.confirming_key", field = "confirming_signature" }
+sent = "inside other messages"
+says = "Confirms the owner key of one epoch."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group", says = "The Group of the epoch of `owner_key`." },
+  { name = "owner_key", type = "opaque", length = "Nko", says = "The owner key of that epoch." },
+  { name = "confirming_signature", type = "opaque", length = "Nso" },
+]
+
+# -------------------------------------------------------------------------------- session messages
+
+[types.SessionAnnouncement]
+section = "7.1"
+kind = "struct"
+message_kind = "session_announcement"
+signature = { signer = "device", key = "device key", field = "device_signature" }
+sent = "on its own and inside other messages"
+says = "Announces a session of a device."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "epoch", type = "uint16", says = "The epoch of the Group over which the message is signed." },
+  { name = "device", type = "KeyRef", says = "The device that announces its session." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.AddressedSessionAnnouncement]
+section = "7.2"
+kind = "struct"
+message_kind = "addressed_session_announcement"
+signature = { signer = "device", key = "device key", field = "device_signature" }
+sent = "on its own and inside other messages"
+says = "Answers one session of another device and carries a shared secret to it."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "epoch", type = "uint16", says = "The epoch of the Group over which the message is signed." },
+  { name = "device", type = "KeyRef", says = "The device that announces its session." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "addressee", type = "KeyRef", says = "The device that the message answers." },
+  { name = "addressee_session", type = "SessionRef", says = "The session that the message answers." },
+  { name = "encapsulation", type = "opaque", length = "Nenc", says = "Encap(the session public key of the addressee)." },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.AnnouncedSession]
+section = "7.3"
+kind = "struct"
+says = "A session announcement with the whole Group over which it is signed."
+fields = [
+  { name = "group", type = "Group" },
+  { name = "announcement", type = "opaque", extent = "a whole message", holds = ["SessionAnnouncement", "AddressedSessionAnnouncement"] },
+]
+
+[types.CopiedKeyEvidence]
+section = "7.3"
+kind = "struct"
+message_kind = "copied_key_evidence"
+authenticated_by = "its announcements"
+sent = "on its own and inside other messages"
+says = "Two announcements of one device key with one boot count and different session key pairs."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite", says = "The suite of `device_key` and of both announcements." },
+  { name = "device_key", type = "opaque", length = "Nkd", says = "The copied device key." },
+  { name = "first", type = "AnnouncedSession" },
+  { name = "second", type = "AnnouncedSession" },
+]
+
+[types.HostLine]
+section = "7.4"
+kind = "struct"
+message_kind = "host_line"
+authenticated_by = "its GroupState"
+sent = "on its own"
+says = "Delivers a group state that the group owner approved to a device that does not hold it."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "owner_key_updates", type = "OwnerKeyUpdate", list = { size = "uint32", most = "max_epoch", counted_in = "elements" }, says = "Every owner key update from the epoch of the receiver to the epoch of `group_state`, in order." },
+  { name = "group_state", type = "GroupState" },
+  { name = "host_line", type = "ProvenLine", says = "The line of the host of `group_state`." },
+  { name = "own_line", type = "ProvenLine", list = { size = "uint16", most = "max_own_lines", counted_in = "elements" }, says = "The line of the receiver, if `group_state` names it." },
+  { name = "own_absence", type = "KeyAbsenceProof", says = "The proof that the key reference of the receiver is not in `group_state`, if `own_line` is empty." },
+]
+
+[types.AnnouncementWithLine]
+section = "7.5"
+kind = "struct"
+message_kind = "announcement_with_line"
+authenticated_by = "its announcement; its line through the GroupState"
+sent = "on its own"
+says = "An announcement with the line of its sender."
+why = "A group member need not keep the lines of other group members."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "group_state_epoch", type = "uint16", quantity = "epoch", says = "The epoch of the group state of `line`." },
+  { name = "group_state_number", type = "uint32", says = "The number of the group state of `line`." },
+  { name = "line", type = "ProvenLine", says = "The line of the sender." },
+  { name = "announcement", type = "opaque", extent = "a whole message", holds = ["SessionAnnouncement", "AddressedSessionAnnouncement"] },
+]
+
+[types.KeyNotInGroup]
+section = "7.6"
+kind = "struct"
+message_kind = "key_not_in_group"
+authenticated_by = "none"
+sent = "on its own"
+says = "Tells a device that the group state of the host does not name its key."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "device", type = "KeyRef", says = "The device that announced a session." },
+  { name = "session", type = "SessionRef", says = "The session that it announced." },
+]
+
+[types.AnnouncementWithState]
+section = "7.6"
+kind = "struct"
+message_kind = "announcement_with_state"
+authenticated_by = "its announcement; its line and group state by the owner signature"
+sent = "on its own"
+says = "An announcement with the latest group state that its sender holds."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "group_state", type = "GroupState", says = "The latest group state that the sender holds." },
+  { name = "line", type = "ProvenLine", says = "The line of the sender in `group_state`." },
+  { name = "announcement", type = "opaque", extent = "a whole message", holds = ["SessionAnnouncement"] },
+]
+
+# -------------------------------------------------------------------------- bootstrapping messages
+
+[types.BootstrappingCode]
+section = "8.1"
+kind = "struct"
+message_kind = "bootstrapping_code"
+authenticated_by = "none"
+sent = "outside the bus"
+says = "A code of the host for any new device."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "code_secret", type = "opaque", length = "Ncode", says = "Random bytes." },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group" },
+  { name = "host", type = "KeyRef", says = "The host that issued the code." },
+]
+
+[types.BootstrappingCodeNamedDevice]
+section = "8.1"
+kind = "struct"
+message_kind = "bootstrapping_code_named_device"
+authenticated_by = "none"
+sent = "outside the bus"
+says = "A code of the host for one new device."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "code_secret", type = "opaque", length = "Ncode", says = "Random bytes." },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group" },
+  { name = "host", type = "KeyRef", says = "The host that issued the code." },
+  { name = "new_device", type = "KeyRef", says = "The new device that the code is for." },
+]
+
+[types.BootstrappingCodeFromDevice]
+section = "8.1"
+kind = "struct"
+message_kind = "bootstrapping_code_from_device"
+authenticated_by = "none"
+sent = "outside the bus"
+says = "A code that the new device issued; it names no group."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "code_secret", type = "opaque", length = "Ncode", says = "Random bytes." },
+  { name = "new_device", type = "KeyRef", says = "The new device that issued the code." },
+]
+
+[types.NewDeviceAnnouncement]
+section = "8.2"
+kind = "struct"
+message_kind = "new_device_announcement"
+signature = { signer = "new device", key = "device key", public_key = "device_key", field = "device_signature", over = ["NewDeviceContentNamed", "NewDeviceContentUnnamed"] }
+sent = "on its own"
+says = "Begins bootstrapping."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "device_key", type = "opaque", length = "Nkd", says = "The key of the new device, whole: the host may not know it." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "code_number", type = "opaque", length = "Nh", reference = "code_number", says = "Names the bootstrapping code." },
+  { name = "binder", type = "opaque", length = "Nh", derivation = "binder", says = "Shows that the new device knows the code secret." },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.NewDeviceContentNamed]
+section = "8.2"
+kind = "struct"
+says = "The bytes that the signature of a NewDeviceAnnouncement covers when the code names the group."
+fields = [
+  { name = "no_suite", type = "CipherSuite", always = "reserved", says = "The reserved value 0, which no SignatureContent has." },
+  { name = "code_kind", type = "MessageKind", one_of = ["bootstrapping_code", "bootstrapping_code_named_device"], says = "The kind of the code." },
+  { name = "cipher_suite", type = "CipherSuite", says = "The suite that the code names." },
+  { name = "group", type = "Group", says = "The Group that the code names." },
+  { name = "to_be_signed", type = "opaque", extent = "to the end", says = "The message from `major_version` up to the last byte before its signature, the tail included." },
+]
+
+[types.NewDeviceContentUnnamed]
+section = "8.2"
+kind = "struct"
+says = "The bytes that the signature of a NewDeviceAnnouncement or a ShortCodeAnnouncement covers when the code names no group."
+fields = [
+  { name = "no_suite", type = "CipherSuite", always = "reserved", says = "The reserved value 0, which no SignatureContent has." },
+  { name = "code_kind", type = "MessageKind", one_of = ["bootstrapping_code_from_device", "short_code_announcement"], says = "The kind of the code, or that of the ShortCodeAnnouncement." },
+  { name = "to_be_signed", type = "opaque", extent = "to the end", says = "The message from `major_version` up to the last byte before its signature, the tail included." },
+]
+
+[types.BootstrapHostAnnouncement]
+section = "8.3"
+kind = "struct"
+message_kind = "bootstrap_host_announcement"
+signature = { signer = "host", key = "device key", public_key = "device_key", field = "device_signature" }
+sent = "on its own"
+says = "The host answers a NewDeviceAnnouncement."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group" },
+  { name = "device_key", type = "opaque", length = "Nkd", says = "The key of the host, whole: the new device may not know it." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "code_number", type = "opaque", length = "Nh", reference = "code_number", says = "Names the bootstrapping code." },
+  { name = "addressee", type = "KeyRef", says = "The new device." },
+  { name = "addressee_session", type = "SessionRef", says = "The session that the message answers." },
+  { name = "encapsulation", type = "opaque", length = "Nenc", says = "Encap(the session public key of the addressee)." },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.BootstrapDeviceAnnouncement]
+section = "8.4"
+kind = "struct"
+message_kind = "bootstrap_device_announcement"
+signature = { signer = "new device", key = "device key", field = "device_signature" }
+sent = "on its own"
+says = "The new device answers the BootstrapHostAnnouncement; the host knows the key and the signed Group."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "device", type = "KeyRef", says = "The new device." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "code_number", type = "opaque", length = "Nh", reference = "code_number", says = "Names the bootstrapping code." },
+  { name = "addressee", type = "KeyRef", says = "The host." },
+  { name = "addressee_session", type = "SessionRef", says = "The session that the message answers." },
+  { name = "encapsulation", type = "opaque", length = "Nenc", says = "Encap(the session public key of the addressee)." },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.ShortCodeAnnouncement]
+section = "8.6"
+kind = "struct"
+message_kind = "short_code_announcement"
+signature = { signer = "new device", key = "device key", public_key = "device_key", field = "device_signature", over = ["NewDeviceContentUnnamed"] }
+sent = "on its own"
+says = "Begins bootstrapping with a short bootstrapping code."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "device_key", type = "opaque", length = "Nkd", says = "The key of the new device, whole: the host may not know it." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "pbkdf_salt", type = "opaque", length = "Ncs", says = "The random salt with which the new device stretched the code; in suite 0x0005 it is not all zero." },
+  { name = "pbkdf_iterations", type = "uint32" },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.ShortCodeHostAnnouncement]
+section = "8.6"
+kind = "struct"
+message_kind = "short_code_host_announcement"
+signature = { signer = "host", key = "device key", public_key = "device_key", field = "device_signature" }
+sent = "on its own"
+says = "The host answers a ShortCodeAnnouncement."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group" },
+  { name = "device_key", type = "opaque", length = "Nkd", says = "The key of the host, whole: the new device may not know it." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "addressee", type = "KeyRef", says = "The new device." },
+  { name = "addressee_session", type = "SessionRef", says = "The session that the message answers." },
+  { name = "encapsulation", type = "opaque", length = "Nenc", says = "Encap(the session public key of the addressee)." },
+  { name = "share_p", type = "opaque", length = "Npe", says = "shareP of SPAKE2+, u_1 of SESPAKE." },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.ShortCodeDeviceAnnouncement]
+section = "8.6"
+kind = "struct"
+message_kind = "short_code_device_announcement"
+signature = { signer = "new device", key = "device key", field = "device_signature" }
+sent = "on its own"
+says = "The new device answers the ShortCodeHostAnnouncement."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "device", type = "KeyRef", says = "The new device." },
+  { name = "session_key", type = "opaque", length = "Nks", says = "The public key of the session key pair." },
+  { name = "boot_count", type = "uint32" },
+  { name = "addressee", type = "KeyRef", says = "The host." },
+  { name = "addressee_session", type = "SessionRef", says = "The session that the message answers." },
+  { name = "encapsulation", type = "opaque", length = "Nenc", says = "Encap(the session public key of the addressee)." },
+  { name = "share_v", type = "opaque", length = "Npe", says = "shareV of SPAKE2+, u_2 of SESPAKE." },
+  { name = "confirm_v", type = "opaque", length = "Nvc", says = "confirmV of SPAKE2+; empty with SESPAKE." },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.ShortCodeConfirmation]
+section = "8.6"
+kind = "struct"
+message_kind = "short_code_confirmation"
+authenticated_by = "its key confirmation tag"
+sent = "on its own"
+says = "The host shows the new device that it knows the code."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "addressee", type = "KeyRef", says = "The new device." },
+  { name = "addressee_session", type = "SessionRef", says = "The session that the message answers." },
+  { name = "confirm_p", type = "opaque", length = "Npc", says = "confirmP of SPAKE2+, MAC_A of SESPAKE." },
+]
+
+[types.ShortCodeDeviceConfirmation]
+section = "8.6"
+kind = "struct"
+message_kind = "short_code_device_confirmation"
+signature = { signer = "new device", key = "device key", field = "device_signature" }
+sent = "on its own"
+says = "With SESPAKE, the new device shows the host that it knows the code."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "addressee", type = "KeyRef", says = "The host." },
+  { name = "addressee_session", type = "SessionRef", says = "The session that the message answers." },
+  { name = "confirm_b", type = "opaque", length = "Ndc", says = "MAC_B of SESPAKE." },
+  { name = "device_signature", type = "opaque", length = "Nsd" },
+]
+
+[types.ShortCodeContext]
+section = "8.6"
+kind = "struct"
+says = "What the transcript of the password-authenticated key exchange names of the group."
+fields = [
+  { name = "label", type = "opaque", list = { size = "uint8", floor = "min_label_length" }, label = "short_code" },
+  { name = "cipher_suite", type = "CipherSuite", says = "That of the ShortCodeHostAnnouncement." },
+  { name = "group", type = "Group", says = "That of the ShortCodeHostAnnouncement." },
+]
+
+# ----------------------------------------------------------------------------------------- packets
+
+[types.PacketHeader]
+section = "9.1"
+kind = "struct"
+message_kind = "packet"
+authenticated_by = "sealed"
+sent = "on its own"
+says = "The first fields of a packet, in the clear; they are the associated data of its seal."
+why = "The key pointer and the sequence number take the places of the Security Parameters Index and the sequence number of IPsec ESP ([RFC4303], Sections 2.1 and 2.2)."
+fields = [
+  { name = "major_version", type = "uint8" },
+  { name = "minor_version", type = "uint8" },
+  { name = "kind", type = "MessageKind" },
+  { name = "key_pointer", type = "opaque", length = "Nkp", derivation = "key_pointer", says = "Names the key with which the packet is sealed." },
+  { name = "sequence_number", type = "uint64" },
+]
+
+[types.Packet]
+section = "9.1"
+kind = "struct"
+authenticated_by = "sealed"
+sent = "on its own"
+says = "A message sealed with the key of one direction between two sessions; it has no length and no tail."
+fields = [
+  { name = "header", type = "PacketHeader" },
+  { name = "sealed", type = "opaque", extent = "to the end", derivation = "sealed_content", says = "The content of the packet, sealed, with the tag of `Nt` bytes at its end." },
+]
+
+[types.PacketKind]
+section = "9.4"
+kind = "enum"
+type = "uint8"
+says = "The kind of a packet, the first byte of its content."
+
+[types.PacketKind.values]
+setup = 0x01
+data = 0x02
+certificate = 0x03
+group_state_update = 0x04
+bootstrap = 0x05
+bootstrap_ack = 0x06
+update_unavailable = 0x07
+state_request = 0x08
+line = 0x09
+evidence = 0x0A
+
+[types.SetupPacketContent]
+section = "9.5"
+kind = "struct"
+packet_kind = "setup"
+from = "sender"
+to = "receiver"
+exchanges = ["pair"]
+says = "Opens a transfer; it is packet 0 of the transfer and never the last."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state_number", type = "uint32", says = "The group state under which the sender made the packet; its epoch is that of the key." },
+  { name = "transfer_number", type = "uint32" },
+  { name = "max_transfer_length", type = "uint32" },
+  { name = "application_protocol", type = "ApplicationProtocol" },
+]
+
+[types.DataPacketContent]
+section = "9.5"
+kind = "struct"
+packet_kind = "data"
+from = "sender"
+to = "receiver"
+exchanges = ["pair"]
+says = "Carries a part of a transfer."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state_number", type = "uint32", says = "The group state under which the sender made the packet; its epoch is that of the key." },
+  { name = "transfer_number", type = "uint32" },
+  { name = "packet_number", type = "uint32" },
+  { name = "end_of_transfer", type = "uint8" },
+  { name = "payload", type = "opaque", extent = "to the end", most = "max_payload_length", says = "The bytes of the application; they may be none." },
+]
+
+[types.CertificatePacketContent]
+section = "9.6"
+kind = "struct"
+packet_kind = "certificate"
+from = "host"
+to = "group member"
+exchanges = ["pair"]
+says = "The latest group state certificate of the host."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state_certificate", type = "GroupStateCertificate" },
+]
+
+[types.GroupStateUpdatePacketContent]
+section = "9.7"
+kind = "struct"
+packet_kind = "group_state_update"
+from = "host"
+to = "group member"
+exchanges = ["pair"]
+says = "Brings a group member the group state of the host."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state_number", type = "uint32", says = "The number in the state request that the packet answers, or else that of the group state the host held before `group_state`." },
+  { name = "owner_key_updates", type = "OwnerKeyUpdate", list = { size = "uint32", most = "max_epoch", counted_in = "elements" }, says = "Every owner key update from the epoch of the receiver to the epoch of `group_state`, in order." },
+  { name = "group_state", type = "GroupState" },
+  { name = "group_name", type = "SaltedName", says = "The name of the group." },
+  { name = "host_line", type = "ProvenLine", says = "The line of the host of `group_state`." },
+  { name = "own_line", type = "NamedLine", list = { size = "uint16", most = "max_own_lines", counted_in = "elements" }, says = "The line of the receiver, if `group_state` names it." },
+  { name = "own_absence", type = "KeyAbsenceProof", says = "The proof that the key reference of the receiver is not in `group_state`, if `own_line` is empty." },
+  { name = "group_state_certificate", type = "GroupStateCertificate", says = "The certificate of the host for `group_state`." },
+]
+
+[types.NamedLine]
+section = "9.7"
+kind = "struct"
+says = "A line with its proof and its display name."
+fields = [
+  { name = "line", type = "ProvenLine" },
+  { name = "name", type = "SaltedName" },
+]
+
+[types.UpdateUnavailablePacketContent]
+section = "9.8"
+kind = "struct"
+packet_kind = "update_unavailable"
+from = "host"
+to = "group member"
+exchanges = ["pair"]
+says = "Tells a group member that the host no longer holds the owner key updates from its epoch on."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+]
+
+[types.BootstrapPacketContent]
+section = "9.9"
+kind = "struct"
+packet_kind = "bootstrap"
+from = "host"
+to = "new device"
+exchanges = ["bootstrapping", "short_code"]
+says = "Shows the new device the group state of the host."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state", type = "GroupState" },
+  { name = "host_line", type = "GroupStateLine", says = "The line of the host in `group_state`." },
+  { name = "host_line_proof", type = "InclusionProof" },
+]
+
+[types.BootstrapAckPacketContent]
+section = "9.9"
+kind = "struct"
+packet_kind = "bootstrap_ack"
+from = "new device"
+to = "host"
+exchanges = ["bootstrapping", "short_code"]
+says = "The new device has taken the bootstrap packet."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "proposed_display_name", type = "DisplayName", says = "The name that the new device proposes to the group owner." },
+]
+
+[types.StateRequestPacketContent]
+section = "9.11"
+kind = "struct"
+packet_kind = "state_request"
+from = "group member"
+to = "host"
+exchanges = ["pair"]
+says = "Asks the host for its group state."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state_number", type = "uint32", says = "The number of the group state that the sender holds." },
+]
+
+[types.LinePacketContent]
+section = "9.13"
+kind = "struct"
+packet_kind = "line"
+from = "either device of a pipe"
+to = "the other"
+exchanges = ["pair"]
+says = "Brings the other device the line and the display name of the sender."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state_number", type = "uint32", says = "The group state of the line; its epoch is that of the key." },
+  { name = "named_line", type = "NamedLine", says = "The line of the sender." },
+]
+
+[types.EvidencePacketContent]
+section = "9.14"
+kind = "struct"
+packet_kind = "evidence"
+from = "host"
+to = "group member"
+exchanges = ["pair"]
+says = "Copied key evidence that the host holds about a device whose key it revokes."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "evidence", type = "CopiedKeyEvidence" },
+]
+
+# ----------------------------------------------------------------- inputs of the key derivation
+
+[types.KDFLabel]
+section = "10.1"
+kind = "struct"
+says = "The `info` of HKDF-Expand."
+why = "The HkdfLabel of [RFC8446], Section 7.1. The context has a 2-byte length, because a KeyContext holds a public key of the group owner, which can exceed 255 bytes in a private-use suite."
+fields = [
+  { name = "length", type = "uint16", quantity = "key_material_length" },
+  { name = "label", type = "opaque", list = { size = "uint8", floor = "min_label_length" }, says = "A label of [labels]." },
+  { name = "context", type = "opaque", list = { size = "uint16" } },
+]
+
+[types.Exchange]
+section = "10.2"
+kind = "enum"
+type = "uint8"
+says = "The exchange whose keys a KeyContext derives."
+
+[types.Exchange.values]
+pair = 0x01
+bootstrapping = 0x02
+short_code = 0x03
+
+[types.KeyContext]
+section = "10.2"
+kind = "struct"
+says = "Everything that names one direction of an exchange, from the session `sender_session` to `receiver_session`."
+why = "A packet is opened only by the session it was made for, and the keys depend on both encapsulations whether or not the key encapsulation binds a shared secret to its encapsulation."
+fields = [
+  { name = "exchange", type = "Exchange" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "group", type = "Group", says = "The Group over which the announcements of the exchange are signed." },
+  { name = "sender", type = "KeyRef" },
+  { name = "sender_session", type = "SessionRef" },
+  { name = "sender_boot_count", type = "uint32", quantity = "boot_count" },
+  { name = "sender_encapsulation", type = "EncapsulationRef", says = "The encapsulation that the sender made, which carries `secret_A`." },
+  { name = "receiver", type = "KeyRef" },
+  { name = "receiver_session", type = "SessionRef" },
+  { name = "receiver_boot_count", type = "uint32", quantity = "boot_count" },
+  { name = "receiver_encapsulation", type = "EncapsulationRef", says = "The encapsulation that the receiver made, which carries `secret_B`." },
+]
+
+[types.BinderInput]
+section = "10.3"
+kind = "struct"
+says = "The input of the binder: the fields of the NewDeviceAnnouncement that it binds to the code secret."
+why = "The new device shows that it knows the code secret without sending it, as with the binder of a pre-shared key in [RFC8446], Section 4.2.11.2."
+fields = [
+  { name = "label", type = "opaque", list = { size = "uint8", floor = "min_label_length" }, label = "binder" },
+  { name = "device_key", type = "opaque", length = "Nkd" },
+  { name = "session_key", type = "opaque", length = "Nks" },
+  { name = "boot_count", type = "uint32" },
+]
+
+[types.RefHashInput]
+section = "10.4"
+kind = "struct"
+says = "The input of RefHash."
+fields = [
+  { name = "label", type = "opaque", list = { size = "uint8", floor = "min_label_length" }, says = "The label of a row of [references]." },
+  { name = "value", type = "opaque", list = { size = "uint32" }, says = "The value that the row names." },
+]
+
+[types.GroupCopy]
+section = "11.5"
+kind = "struct"
+message_kind = "group_copy"
+authenticated_by = "its GroupState, its owner key updates and its recovery key proof"
+sent = "outside the bus"
+says = "What a device needs to become the host."
+fields = [
+  { name = "header", type = "MessageHeader" },
+  { name = "cipher_suite", type = "CipherSuite" },
+  { name = "owner_key_updates", type = "OwnerKeyUpdate", list = { size = "uint32", most = "max_epoch", counted_in = "elements" }, says = "The owner key updates that the host keeps, in order of epoch." },
+  { name = "full_group_state", type = "FullGroupState" },
+  { name = "recovery_key_proof", type = "RecoveryKeyProof", says = "The proof of the latest Group of the copy." },
+]
+
+# ------------------------------------------------------------------------- functions and labels
+
+[functions.ExpandWithLabel]
+parameters = ["secret", "label", "context", "length"]
+is = "HKDF-Expand(secret, KDFLabel, length)"
+input = "KDFLabel"
+source = "[RFC8446], Section 7.1; [RFC9420], Section 8"
+says = "Makes `length` bytes for one purpose."
+
+[functions.RefHash]
+parameters = ["label", "value"]
+is = "Hash(RefHashInput)"
+input = "RefHashInput"
+source = "[RFC9420], Section 5.2"
+says = "Names a value by a hash of `Nh` bytes."
+
+[functions.HMAC]
+parameters = ["key", "input"]
+source = "[RFC2104]"
+says = "HMAC with the hash of the cipher suite."
+
+[functions.HKDF-Extract]
+parameters = ["salt", "input_key_material"]
+source = "[RFC5869], Section 2.2"
+says = "HKDF-Extract with the hash of the cipher suite; an empty salt is `Nh` zero bytes."
+
+[functions.AEAD-Seal]
+parameters = ["key", "nonce", "associated_data", "plaintext"]
+says = "The ciphertext with the tag at its end."
+
+[labels.packet_key]
+text = "CPB packet key"
+used_by = "ExpandWithLabel"
+
+[labels.packet_iv]
+text = "CPB packet iv"
+used_by = "ExpandWithLabel"
+
+[labels.key_pointer]
+text = "CPB key pointer"
+used_by = "ExpandWithLabel"
+
+[labels.binder]
+text = "CPB binder"
+used_by = "BinderInput"
+
+[labels.short_code]
+text = "CPB short code"
+used_by = "ShortCodeContext"
+
+[labels.key_reference]
+text = "CPB key reference"
+used_by = "RefHash"
+
+[labels.session_reference]
+text = "CPB session reference"
+used_by = "RefHash"
+
+[labels.encapsulation_reference]
+text = "CPB encapsulation reference"
+used_by = "RefHash"
+
+[labels.code_number]
+text = "CPB code number"
+used_by = "RefHash"
+
+[labels.display_name]
+text = "CPB display name"
+used_by = "RefHash"
+
+[labels.group_name]
+text = "CPB group name"
+used_by = "RefHash"
+
+[labels.group_state]
+text = "CPB group state"
+used_by = "RefHash"
+
+[labels.group_state_certificate]
+text = "CPB group state certificate"
+used_by = "RefHash"
+
+[labels.recovery_key]
+text = "CPB recovery key"
+used_by = "RefHash"
+
+# ------------------------------------------------------------------------- references, by RefHash
+
+[references.key_reference]
+label = "key_reference"
+of = "The public key of the device, `Nkd` bytes."
+
+[references.session_reference]
+label = "session_reference"
+of = "The session public key, `Nks` bytes."
+
+[references.encapsulation_reference]
+label = "encapsulation_reference"
+of = "The field `encapsulation`, `Nenc` bytes."
+
+[references.code_number]
+label = "code_number"
+of = "The code secret, `Ncode` bytes; after a short bootstrapping code `pbkdf_salt`, `Ncs` bytes."
+
+[references.display_name_hash]
+label = "display_name"
+of = "The encoded SaltedName of the group member."
+
+[references.group_name_hash]
+label = "group_name"
+of = "The encoded SaltedName of the group."
+
+[references.group_state_hash]
+label = "group_state"
+of = "The GroupState from `major_version` up to the last byte before its signature."
+
+[references.group_state_certificate_hash]
+label = "group_state_certificate"
+of = "The GroupStateCertificate from `major_version` up to the last byte before its signature."
+
+[references.recovery_key_hash]
+label = "recovery_key"
+of = "The encoded RecoveryKey."
+
+# ----------------------------------------------------------------------------------- hash trees
+
+[trees.lines]
+leaf = "Hash(0x00 || GroupStateLine)"
+node = "Hash(0x01 || left || right)"
+order = "In order of line index."
+source = "[RFC9162], Section 2.1.1"
+
+[trees.keys]
+leaf = "Hash(0x00 || key reference of a line)"
+node = "Hash(0x01 || left || right)"
+order = "In increasing order of the key references as unsigned big-endian numbers."
+source = "[RFC9162], Section 2.1.1"
+
+# ---------------------------------------------------------- keys of one direction of an exchange
+
+[derivations.secret_A]
+is = "The shared secret of the encapsulation that the sender's session made for the receiver's."
+
+[derivations.secret_B]
+is = "The shared secret of the encapsulation that the receiver's session made for the sender's."
+
+[derivations.input_key_material.is_in_exchange]
+pair = "secret_A || secret_B"
+bootstrapping = "secret_A || secret_B || code_secret"
+short_code = "secret_A || secret_B || K_shared"
+
+[derivations.pseudorandom_key]
+is = "HKDF-Extract(\"\", input_key_material)"
+
+[derivations.packet_key]
+function = "ExpandWithLabel"
+secret = "pseudorandom_key"
+label = "packet_key"
+context = "KeyContext"
+length = "Nk"
+
+[derivations.packet_iv]
+function = "ExpandWithLabel"
+secret = "pseudorandom_key"
+label = "packet_iv"
+context = "KeyContext"
+length = "Nn"
+
+[derivations.key_pointer]
+function = "ExpandWithLabel"
+secret = "pseudorandom_key"
+label = "key_pointer"
+context = "KeyContext"
+length = "Nkp"
+
+[derivations.nonce]
+is = "`sequence_number` in network byte order, padded on the left with zeros to `Nn` bytes, XOR packet_iv."
+source = "[RFC8446], Section 5.3"
+
+[derivations.sealed_content]
+is = "AEAD-Seal(packet_key, nonce, PacketHeader, the content of the packet)"
+
+[derivations.binder]
+is = "HMAC(code_secret, BinderInput)"
+
+# -------------------------------------------------------------------- the short bootstrapping code
+
+[short_code.spake2plus]
+source = "[RFC9383]; the points M and N of each ciphersuite are in its Section 4. PBKDF2 is that of [RFC8018], Section 5.2."
+prover = "The host, which knows the code."
+verifier = "The new device, which keeps `w0` and `L`, not the code."
+digits = "short_code_digits"
+excluded = ["00000000", "11111111", "22222222", "33333333", "44444444", "55555555", "66666666", "77777777", "88888888", "99999999", "12345678", "87654321"]
+registration = "w0s || w1s = PBKDF2(len(pw) || pw || len(nil) || len(nil), pbkdf_salt, pbkdf_iterations); w0 = w0s mod p; w1 = w1s mod p; L = w1*P"
+password = "The digits of the code in ASCII; `len` is an eight-byte little-endian length ([RFC9383], Section 3.2)."
+half_length = "Each of `w0s` and `w1s` is ceil(log2(p)) + 64 bits."
+context = "ShortCodeContext"
+id_prover = "The key reference of the host."
+id_verifier = "The key reference of the new device."
+elements = "Uncompressed points of `Npe` bytes ([RFC9180], Section 7.1.1)."
+w0 = "A big-endian number of (Npe - 1) / 2 bytes."
+keys = "`K_main`, `K_confirmP`, `K_confirmV` and `K_shared` of [RFC9383], Section 3.4, each of `Npc` bytes."
+
+[short_code.sespake]
+source = "[RFC8133]"
+why = "No ciphersuite of SPAKE2+ uses a GOST curve ([RFC9383], Section 4)."
+subject_a = "The host, which knows the password."
+subject_b = "The new device, which keeps `ind`, `salt` and `Q_PW`, not the code."
+digits = "gost_short_code_digits"
+excluded = ["00000000000", "11111111111", "22222222222", "33333333333", "44444444444", "55555555555", "66666666666", "77777777777", "88888888888", "99999999999", "12345678901", "10987654321"]
+registration = "Q_PW = int(F(PW, salt, pbkdf_iterations))*Q_1, with N = 1, ind = 1 and the point Q_1 of [RFC8133], Appendix A.1.6"
+password = "The digits of the code in ASCII."
+stretching = "F with the PRF HMAC_GOSTR3411_2012_512 ([RFC7836], Section 4.1.1) and len = 256"
+id_algorithm = "ShortCodeContext"
+id_a = "The key reference of the host."
+id_b = "The key reference of the new device."
+ind = "The single byte 0x01."
+salt = "`pbkdf_salt`."
+additional_data = "DATA_A and DATA_B are empty."
+elements = "The x and y coordinates, each little-endian, uncompressed ([RFC8133], Section 3)."
+keys = "The key K, `Npc` bytes, is `K_shared`."
+
+# ------------------------------------------------------------------------------------- registries
+
+[registries.message_kinds]
+of = "MessageKind"
+registration = ["value", "name", "what signs it", "how it travels", "the section that defines it"]
+ranges = [
+  { first = 0x00, last = 0x00, policy = "reserved" },
+  { first = 0x01, last = 0x05, policy = "new major version" },
+  { first = 0x06, last = 0x06, policy = "reserved" },
+  { first = 0x07, last = 0x10, policy = "new major version" },
+  { first = 0x11, last = 0x11, policy = "reserved" },
+  { first = 0x12, last = 0x12, policy = "new major version" },
+  { first = 0x13, last = 0x16, policy = "reserved" },
+  { first = 0x17, last = 0xFF, policy = "new major version" },
+]
+
+[registries.packet_kinds]
+of = "PacketKind"
+registration = ["value", "name", "the section that defines it"]
+ranges = [
+  { first = 0x00, last = 0x00, policy = "reserved" },
+  { first = 0x01, last = 0xFF, policy = "new major version" },
+]
+
+[registries.cipher_suites]
+of = "CipherSuite"
+registration = ["value", "name", "algorithms", "the specification that defines it"]
+condition = "The specification is publicly available and stable, gives all that a suite for private use must give, and repeats no registered suite under another value."
+ranges = [
+  { first = 0x0000, last = 0x0000, policy = "reserved" },
+  { first = 0x0001, last = 0xEFFF, policy = "Specification Required" },
+  { first = 0xF000, last = 0xFFFF, policy = "Private Use" },
+]
+
+[registries.application_protocols]
+of = "ApplicationProtocol"
+registration = ["value", "name", "the specification that defines it"]
+condition = "The specification is publicly available and stable, and the name is not registered."
+ranges = [
+  { first = 0x0000, last = 0x0000, policy = "reserved" },
+  { first = 0x0001, last = 0xEFFF, policy = "Specification Required" },
+  { first = 0xF000, last = 0xFFFF, policy = "Private Use" },
+]
+
+[registries.key_exchanges]
+of = "Exchange"
+registration = ["value", "name", "the section that defines it"]
+ranges = [
+  { first = 0x00, last = 0x00, policy = "reserved" },
+  { first = 0x01, last = 0xFF, policy = "new major version" },
+]
+
+[policies]
+"reserved" = "Not assigned and not available for assignment; this specification never releases such a value."
+"new major version" = "Assigned only by this specification, with a new major version."
+"Specification Required" = "[RFC8126], Section 4.6; the maintainers of the specification are the designated expert."
+"Private Use" = "[RFC8126], Section 4.1."
+
+[[specification_versions]]
+major_version = 1
+minor_version = 0
+specification_version = "1.0.0"

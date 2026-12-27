@@ -30,7 +30,7 @@ use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 
 use crate::fields::{given_reference, lent, write_fields};
 use crate::spans::{Span, outputs_overlap};
-use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
+use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, Rule};
 use cpb::device::short_code_records::ShortCodeFailures;
 use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
@@ -1128,10 +1128,10 @@ pub(crate) struct EventLent<'a> {
     /// The display name of the device or the payload the event names; the own display name for
     /// `CPB_EVENT_GROUP_STATE_ACCEPTED` and `CPB_EVENT_EPOCH_CHANGED`.
     pub(crate) bytes: &'a [u8],
-    /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED` and
-    /// `CPB_EVENT_EPOCH_CHANGED`.
+    /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED`, `CPB_EVENT_EPOCH_CHANGED` and
+    /// `CPB_EVENT_CONFLICTING_GROUP_STATE`.
     pub(crate) group_name: &'a [u8],
-    /// The application data hash, for the same two events.
+    /// The application data hash, for the same events.
     pub(crate) application_data_hash: &'a [u8],
     /// The code number, for the events of bootstrapping.
     pub(crate) code_number: &'a [u8],
@@ -1152,6 +1152,35 @@ unsafe fn write_transfer(place: *mut TransferFields, transfer: &TransferId) {
                 peer: KeyReferenceFields::from(&transfer.device),
                 direction: transfer.direction.value(),
                 transfer_number: transfer.transfer_number,
+            }
+        );
+    }
+}
+
+/// Writes the group state of an event, with the names and the hash that the core lends, into `out`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_event_group_state`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+unsafe fn write_group_state(
+    out: *mut EventGroupState,
+    epoch: u16,
+    group_state_number: u32,
+    role: Role,
+    lent_by_core: &EventLent<'_>,
+) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            EventGroupState {
+                epoch: epoch,
+                group_state_number: group_state_number,
+                role: role.value(),
+                own_display_name: lent(lent_by_core.bytes),
+                group_display_name: lent(lent_by_core.group_name),
+                application_data_hash: lent(lent_by_core.application_data_hash),
             }
         );
     }
@@ -1223,18 +1252,9 @@ pub(crate) unsafe fn write_event(
         };
         match event {
             Event::GroupStateAccepted { epoch, group_state_number, role, .. }
-            | Event::EpochChanged { epoch, group_state_number, role, .. } => {
-                write_fields!(
-                    &raw mut (*detail).group_state,
-                    EventGroupState {
-                        epoch: epoch,
-                        group_state_number: group_state_number,
-                        role: role.value(),
-                        own_display_name: lent(lent_bytes),
-                        group_display_name: lent(lent_by_core.group_name),
-                        application_data_hash: lent(lent_by_core.application_data_hash),
-                    }
-                );
+            | Event::EpochChanged { epoch, group_state_number, role, .. }
+            | Event::ConflictingGroupState { epoch, group_state_number, role, .. } => {
+                write_group_state(&raw mut (*detail).group_state, epoch, group_state_number, role, &lent_by_core);
             }
             Event::PeerSessionStarted { device }
             | Event::KeyDropped { device }
@@ -1331,7 +1351,8 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
                     EventLent { code_number: core.event_code_number().as_bytes(), ..EventLent::default() }
                 }
                 Event::GroupStateAccepted { own_name, group_name, application_data_hash, .. }
-                | Event::EpochChanged { own_name, group_name, application_data_hash, .. } => EventLent {
+                | Event::EpochChanged { own_name, group_name, application_data_hash, .. }
+                | Event::ConflictingGroupState { own_name, group_name, application_data_hash, .. } => EventLent {
                     bytes: core.event_bytes(own_name),
                     group_name: core.event_bytes(group_name),
                     application_data_hash: core.event_bytes(application_data_hash),

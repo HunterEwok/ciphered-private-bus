@@ -196,7 +196,7 @@ A group member that takes the group closure stops, and from then on the host onl
 
 1. No recovery key has been stolen before the owner key update that reveals it, and neither the owner key of the current epoch nor the key that confirmed it has been stolen. If one of them is stolen, the bus meets its goals again from the next owner key update on for the group members that have taken it. The group owner does not approve two group states with the same number or two owner key updates with the same recovery key, does not confirm two owner keys with the same key or one owner key in two epochs, and does not forget the last group state number.
 2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
-3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart.
+3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart. A running device is not duplicated: no second device is started from a copy of its memory.
 4. The data in a device's nonvolatile memory keeps its integrity. The device's boot count only increases.
 5. The following are stored in nonvolatile memory:
    - by every device: its boot count and its random seed;

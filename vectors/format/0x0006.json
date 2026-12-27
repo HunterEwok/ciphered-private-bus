@@ -2927,7 +2927,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_MALFORMED",
    "section": "9.1",
-   "requirements": [],
+   "requirements": [
+    "R-102"
+   ],
    "description": "sealed of 16 bytes, Nt: no plaintext before the tag, while the plaintext of a packet is at least 1 byte; malformed before any key is looked up, and not counted under Section 9.10"
   },
   {
@@ -3286,7 +3288,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "a ShortCodeAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted"
   },
   {
@@ -3298,7 +3302,9 @@
    "outcome": "discard",
    "check": null,
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "the same ShortCodeAnnouncement with a length one above the bytes delivered: CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted"
   },
   {
@@ -3310,7 +3316,9 @@
    "outcome": "discard",
    "check": null,
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "a ShortCodeHostAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_CIPHER_SUITE for the suite it carries, which of the two is not asserted; a device without a group names no check that is asserted"
   },
   {
@@ -3322,7 +3330,9 @@
    "outcome": "discard",
    "check": null,
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "the same ShortCodeHostAnnouncement with a length one above the bytes delivered: CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted"
   },
   {
@@ -3334,7 +3344,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "a ShortCodeDeviceAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted"
   },
   {
@@ -3346,7 +3358,9 @@
    "outcome": "discard",
    "check": null,
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "the same ShortCodeDeviceAnnouncement with a length one above the bytes delivered: CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted"
   },
   {
@@ -3358,7 +3372,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "a ShortCodeConfirmation as suite 0x0005 writes it, which suite 0x0006 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted"
   },
   {
@@ -3370,7 +3386,9 @@
    "outcome": "discard",
    "check": null,
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "the same ShortCodeConfirmation with a length one above the bytes delivered: CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted"
   },
   {
@@ -3382,7 +3400,9 @@
    "outcome": "discard",
    "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "a ShortCodeDeviceConfirmation as suite 0x0005 writes it, which suite 0x0006 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted"
   },
   {
@@ -3394,7 +3414,9 @@
    "outcome": "discard",
    "check": null,
    "section": "4.2",
-   "requirements": [],
+   "requirements": [
+    "R-097"
+   ],
    "description": "the same ShortCodeDeviceConfirmation with a length one above the bytes delivered: CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted"
   },
   {

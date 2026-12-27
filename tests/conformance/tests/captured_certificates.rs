@@ -54,6 +54,10 @@ const ONE_STEP: u32 = 1;
 /// A line index beyond the lines of the group, in the `list` of a `LineSet`, which also is not the
 /// form the set of one index takes (format 5).
 const LINE_BEYOND_THE_GROUP: i128 = 7;
+/// The first line of a run in a `LineSet`, and a run of that line alone, which a list is no longer than at any
+/// line count (format 5).
+const RUN_FIRST: i128 = 1;
+const RUN_OF_ONE: i128 = 1;
 /// A display name other than the one whose hash the line holds.
 const ANOTHER_NAME: &[u8] = b"another name";
 /// The host number a group member holds for a group state without a certificate, which no issued
@@ -131,6 +135,8 @@ fn give(world: &mut World, device: usize, from_address: &[u8], bytes: Vec<u8>) -
 
 /// A certificate packet a group member must discard, and the check it names.
 struct Fault {
+    /// The requirement it breaks.
+    requirement: &'static str,
     /// What is wrong, for a result line.
     what: &'static str,
     /// The changes to the honest certificate before the host signs it.
@@ -167,6 +173,7 @@ fn certificate_faults(
     ]);
     let other_suspended = json::object([("lines", Value::Array(vec![number(u32::from(other_line))]))]);
     let fault = |what, changes, signed_changes, check, asks_for_state| Fault {
+        requirement: "R-018",
         what,
         changes,
         signed_changes,
@@ -247,12 +254,51 @@ fn certificate_faults(
     ])
 }
 
+/// The certificate packets of a group state after the one the member holds, whose line count it does not know:
+/// a set that is malformed for every line count it discards for its form and asks for nothing; of one whose form
+/// some line count would allow it does not judge, and asks the host for that group state (format 5).
+fn faults_of_sets_of_a_later_group_state(held: u32) -> [Fault; 2] {
+    let later = |set: Value| {
+        json::object([
+            ("group_state_number", Value::Number(i128::from(held.saturating_add(ONE_STEP)))),
+            ("suspended", set),
+        ])
+    };
+    let run_of_one_line = json::object([("first", Value::Number(RUN_FIRST)), ("count", Value::Number(RUN_OF_ONE))]);
+    let set = |list: Vec<Value>, runs: Vec<Value>| {
+        json::object([("list", Value::Array(list)), ("runs", Value::Array(runs)), ("bitmap", bytes_change(&[]))])
+    };
+    [
+        Fault {
+            requirement: "R-099",
+            what: "a later group state number and a suspended set that is malformed for every line count, a run of one \
+                   line",
+            changes: later(set(Vec::new(), vec![run_of_one_line])),
+            signed_changes: json::object([]),
+            check: cpb_check::CPB_CHECK_MALFORMED,
+            asks_for_state: false,
+        },
+        Fault {
+            requirement: "R-099",
+            what: "a later group state number and a suspended set that is malformed only for the line count the \
+                   member knows",
+            changes: later(set(vec![Value::Number(LINE_BEYOND_THE_GROUP)], Vec::new())),
+            signed_changes: json::object([]),
+            check: cpb_check::CPB_CHECK_GROUP_STATE_NUMBER,
+            asks_for_state: true,
+        },
+    ]
+}
+
 /// A group member discards a group state certificate packet that breaks one rule of format 6.7 and
 /// 9.6, naming the check A.5 gives that rule: a later group state or epoch with a state request to
 /// the host (9.11), an earlier group state without one, another Group under the same epoch,
 /// another host, sets of lines that do not follow the line count, a broken host signature, a lower
 /// host number, the same host number with another hash, and the certificate it took, given again.
+/// A set of a later group state it discards for its form only where no line count allows it.
+///
 /// Requirement: R-018
+/// Requirement: R-099
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failure> {
@@ -271,7 +317,7 @@ fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failur
         let state = state_of(&mut world, member.device)?;
         let faults =
             certificate_faults(state.group_state_number, state.epoch, state.host_number, other.line, member.line)?;
-        for fault in faults {
+        for fault in faults.into_iter().chain(faults_of_sets_of_a_later_group_state(state.group_state_number)) {
             let changes = [
                 ("peer", json::hex(&member.reference)),
                 ("changes", fault.changes),
@@ -282,7 +328,7 @@ fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failur
             let given = give(&mut world, member.device, &host.address, bytes_of(&result, "packet")?)?;
             settle_network(&mut world, TEST)?;
             let asked = took_step(&world, &host, mark, "state_request_taken");
-            let section = "format 6.7, 9.6, 9.11; api.md A.5";
+            let section = "format 5, 6.7, 9.6, 9.11; api.md A.5";
             let expected = format!(
                 "a group member discards a group state certificate packet with {}: CPB_STATUS_DISCARDED, the log \
                  names {:?}, no event; {}",
@@ -297,7 +343,7 @@ fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failur
             );
             let observed = format!("{}; the host took a state request: {asked}", given.observed());
             let held = given.discarded_naming(fault.check, fault.asks_for_state) && asked == fault.asks_for_state;
-            let claim = required(TEST, &["R-018"], section, &expected);
+            let claim = required(TEST, std::slice::from_ref(&fault.requirement), section, &expected);
             if record(&world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(format!("{suite:?} {}: {observed}", fault.what));
             }

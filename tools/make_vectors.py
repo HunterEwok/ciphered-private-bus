@@ -32,7 +32,7 @@ from typing import Any
 from cpb_crypto import suites as crypto_suites
 from cpb_format import codec, rules, samples
 from cpb_format.errors import FormatError
-from cpb_format.schema import ROOT, Schema, load, suite_name
+from cpb_format.schema import ROOT, Schema, load, load_format_data, suite_name
 
 VECTOR_DIRECTORY = ROOT / "vectors" / "format"
 VECTOR_SCHEMA = "../schema.json"
@@ -117,25 +117,6 @@ CODES_ISSUED_BY_THE_HOST = {
     "code-issued-by-the-host": "bootstrapping_code",
     "code-naming-the-device": "bootstrapping_code_named_device",
 }
-
-FORMAT_TEXT = ROOT / "docs" / "spec" / "format.md"
-SECTION_HEADING = re.compile(r"^#{2,3} (?:Appendix )?([0-9A-Z]+(?:\.[0-9]+)?)\. ")
-STRUCTURE_END = re.compile(r"^\} (\w+);")
-
-
-@functools.cache
-def structure_sections() -> dict[str, str]:
-    """The section of format.md that defines each structure: where its `} Name;` stands."""
-    sections: dict[str, str] = {}
-    current = ""
-    for line in FORMAT_TEXT.read_text(encoding="utf-8").splitlines():
-        heading = SECTION_HEADING.match(line)
-        if heading:
-            current = heading.group(1)
-        end = STRUCTURE_END.match(line)
-        if end:
-            sections.setdefault(end.group(1), current)
-    return sections
 
 
 @dataclass(frozen=True)
@@ -537,7 +518,9 @@ SHORT_CODE_ANNOUNCEMENT = "ShortCodeAnnouncement"
 
 
 def section_of(type_name: str) -> str:
-    return structure_sections()[type_name]
+    """The section of the message format that defines a structure."""
+    section: str = load_format_data()["types"][type_name]["section"]
+    return section
 
 
 def with_length(data: bytes, length: int) -> bytes:
@@ -760,7 +743,7 @@ class Cases:
             header + bytes(tag_length),
             check=rules.CHECK_MALFORMED,
             section="9.1",
-            requirements=(),
+            requirements=("R-102",),
             description=f"sealed of {tag_length} bytes, Nt: no plaintext before the tag, while the plaintext of a "
             "packet is at least 1 byte; malformed before any key is looked up, and not counted under Section 9.10",
         )
@@ -909,7 +892,7 @@ class Cases:
                 "group-state-number-of-closure",
                 lambda value: value.update(group_state_number=closure),
                 section="13.1",
-                requirements=("R-006",),
+                requirements=("R-006", "R-098"),
                 description="group_state_number closure_state_number, which only the group closure has",
             )
             self.malformed(
@@ -917,7 +900,7 @@ class Cases:
                 "group-state-number-before-the-first",
                 lambda value: value.update(group_state_number=before_first),
                 section="13.1",
-                requirements=("R-006",),
+                requirements=("R-006", "R-098"),
                 description="group_state_number 0, before first_group_state_number of an epoch",
             )
         self.malformed(
@@ -1071,7 +1054,7 @@ class Cases:
                 name,
                 lambda value, form=form: value["suspended"].update(form),
                 section="5",
-                requirements=("R-012",),
+                requirements=("R-012", "R-099"),
                 description=description,
             )
         last_run = {"runs": [{"first": last_run_first, "count": RUN_LINES}]}
@@ -1082,7 +1065,7 @@ class Cases:
                 "GroupStateCertificate",
                 self.changed("GroupStateCertificate", lambda value: value["suspended"].update(last_run)),
                 section="5",
-                requirements=("R-012",),
+                requirements=("R-012", "R-099"),
                 description="a LineSet run that ends at index max_members - 1, the last line of a group state",
             )
 
@@ -1230,7 +1213,7 @@ class Cases:
             "member-line-permission-for-itself",
             with_permissions((MEMBER_LINE,)),
             section="6.2",
-            requirements=("F-011",),
+            requirements=("R-100",),
             description="the permissions of the group member's line hold its own index, proof.line_index",
         )
         self.malformed(
@@ -1255,7 +1238,7 @@ class Cases:
             "permission-for-own-line",
             own,
             section="6.2",
-            requirements=("F-011",),
+            requirements=("R-100",),
             description="the permissions of line 1 hold its own index",
         )
         self.malformed(
@@ -1780,7 +1763,7 @@ class Cases:
                 data,
                 check=None if carries_suite else rules.CHECK_UNKNOWN_KIND,
                 section="4.2",
-                requirements=(),
+                requirements=("R-097",),
                 description=f"a {type_name} as suite {suite_name(rules.SESPAKE_SUITE)} writes it, "
                 f"which suite {suite_name(self.suite)} does not define: a group member or a host names "
                 f"{named}; a device without a group names no check that is asserted",
@@ -1792,7 +1775,7 @@ class Cases:
                 with_length(data, length_of(data) + 1),
                 check=None,
                 section="4.2",
-                requirements=(),
+                requirements=("R-097",),
                 description=f"the same {type_name} with a length one above the bytes delivered: "
                 "CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted",
             )

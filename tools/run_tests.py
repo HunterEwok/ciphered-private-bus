@@ -64,7 +64,7 @@ LIBRARY = "libcpb.so"
 ONLY_SUITE = "CPB_CONFORMANCE_ONLY_SUITE"
 TIMES_LOG = "CPB_TIMES_LOG"
 # About the seconds a test takes that tests/long-tests.toml does not name.
-SECONDS_OF_ANOTHER_TEST = 4
+SECONDS_OF_ANOTHER_TEST = 2
 # The table at the end names the tests that took this many seconds or more.
 LISTED_FROM = 5
 HEAD_OF_THE_TABLE = "the longest tests, in seconds: in all, in the library, in the captured devices"

@@ -271,6 +271,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- `cpb_core_forget_transfers` raised the threshold of transfer numbers of a sender on a device that
+  takes no transfer: one that is bootstrapped and that no group state names yet, and the host after
+  the group closure. The function changes nothing there now, as the reactions of the format say.
 - `cpb_core_open_short_code_window` opened a window over an open one while the table of events was
   full; when the new window closed before the application polled an event, the report of its end
   took the place of the report of the first, and `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` of the first

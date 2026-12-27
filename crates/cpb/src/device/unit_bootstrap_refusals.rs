@@ -644,3 +644,24 @@ fn a_code_that_names_the_group_of_another_epoch_is_not_answered() {
     assert_eq!(settle_all(&mut nodes).1, []);
     assert!(nodes[HOST].core.admission_request(0).is_ok());
 }
+
+/// A threshold of transfer numbers above every transfer of the tests.
+const FORGOTTEN_TRANSFERS: u32 = 5;
+
+#[test]
+fn a_device_that_is_bootstrapped_raises_no_threshold_of_transfer_numbers() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    settle_all(&mut nodes);
+    assert!(nodes[NEW].core.is_bootstrapped());
+    // It takes no transfer, so it has none to forget: the function changes nothing.
+    let host = nodes[HOST].device();
+    let new = &mut nodes[NEW].core;
+    let slot = new.peer_slot(host.as_bytes()).unwrap();
+    assert_eq!(new.forget_transfers(host.as_bytes(), FORGOTTEN_TRANSFERS), Ok(()));
+    assert_eq!(new.peer_table[slot].peer.as_ref().unwrap().pipe.transfer_threshold, 0);
+    let unknown = Err(Status::UnknownTransfer);
+    assert_eq!(new.forget_packets(host.as_bytes(), FORGOTTEN_TRANSFERS, FORGOTTEN_TRANSFERS), unknown);
+}

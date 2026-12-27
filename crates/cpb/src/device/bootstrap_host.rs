@@ -22,8 +22,8 @@ use super::bootstrap_checks::{
     AnsweredDevice, ExchangeSide, Refused, check_device_answer, check_new_device, check_new_device_signature,
 };
 use super::bootstrap_codes::{
-    CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, OpenSecret, ReadCode,
-    code_number, read_code, write_code,
+    CODES_OF_A_SLOT, CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, OpenSecret,
+    ReadCode, code_number, read_code, write_code,
 };
 use super::bootstrap_exchange::{
     AnnouncementHash, ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
@@ -302,9 +302,9 @@ impl Core<'_> {
     }
 
     /// Reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` of the codes that closed, as the table of events has
-    /// room.
+    /// room: of every one of them when it has room for all.
     pub(super) fn report_closed_codes(&mut self) -> Result<(), Failure> {
-        for _ in 0..self.code_table.len() {
+        for _ in 0..self.code_table.len().saturating_mul(CODES_OF_A_SLOT) {
             if !self.events.has_room(self.event_table) {
                 return Ok(());
             }

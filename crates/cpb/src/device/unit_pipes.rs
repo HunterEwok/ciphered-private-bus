@@ -661,7 +661,8 @@ fn a_message_is_read_by_its_header_before_the_state_of_the_core() {
     let mut wrong_length = message_of(MessageKind::OwnerKeyUpdate, length);
     wrong_length.push(0);
     let cases = [(&other_major, Rule::MajorVersion), (&unknown_kind, Rule::UnknownKind), (&wrong_length, Rule::Length)];
-    // A device outside any group: the rules that need no suite, then its state.
+    // A device outside any group: the rules that need no suite, then the form in the suites of its
+    // configuration, none of which the message names.
     let mut memory = Memory::new(&config, PIPE_FILL_BYTE);
     let (mut outside, _) = super::unit_session_support::keyed_core(&mut memory, config);
     outside.start_session(MESSAGE_TIME).unwrap();
@@ -670,7 +671,7 @@ fn a_message_is_read_by_its_header_before_the_state_of_the_core() {
         assert_eq!(discarded_whole_and_in_parts(&mut outside, bytes), *rule);
     }
     let unnamed = message_of(MessageKind::OwnerKeyUpdate, length);
-    assert_eq!(discarded_whole_and_in_parts(&mut outside, &unnamed), Rule::None);
+    assert_eq!(discarded_whole_and_in_parts(&mut outside, &unnamed), Rule::CipherSuite);
     // A stopped core: the same rules, and the form in the suite of its group, then its state.
     let core = &mut nodes[FIRST].core;
     core.stop(super::StopReason::BootCountExhausted).unwrap();

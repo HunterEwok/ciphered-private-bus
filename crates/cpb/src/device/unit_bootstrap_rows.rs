@@ -30,8 +30,8 @@ use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, si
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{
-    AnyMessage, BootstrapPacketContent, Element, LinePacketContent, MessageKind, NamedLine, PACKET_HEADER_LENGTH,
-    PacketContent, PacketKind, ProvenLine, Reader,
+    AnyMessage, BootstrapPacketContent, Element, LinePacketContent, MESSAGE_HEADER_LENGTH, MessageKind, NamedLine,
+    PACKET_HEADER_LENGTH, PacketContent, PacketKind, ProvenLine, Reader,
 };
 use crate::crypto::suite_crypto;
 use crate::limits::FailedOpenCounter;
@@ -55,6 +55,13 @@ const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-c4c
 /// Hexadecimal digits of a byte, and the base.
 const DIGITS: usize = 2;
 const RADIX: u32 = 16;
+/// The bytes of `length` in the header of a message, and those of `cipher_suite` in a group
+/// closure, its first field (format 3.1, 6.6).
+const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
+const SUITE_OF_A_GROUP_CLOSURE: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + 2;
+/// A value of `cipher_suite` that no suite has, and a byte added after the last field of a message.
+const UNREGISTERED_SUITE: u16 = 0x0007;
+const BYTE_PAST_THE_LAST_FIELD: u8 = 0xA5;
 /// The kinds of packets of a pair exchange and of an exchange of bootstrapping.
 const PACKET_KINDS: usize = 10;
 
@@ -117,6 +124,31 @@ fn a_new_device_takes_nothing_but_the_messages_of_its_bootstrapping() {
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     assert!(poll_message(&mut nodes[NEW].core).is_some());
     assert_discards_every_message(&mut nodes, NEW, &checked);
+}
+
+#[test]
+fn a_new_device_that_bootstraps_with_no_code_names_the_rule_of_reading_a_message_breaks() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+    let messages = well_formed("message");
+    let of = |name: &str| messages.iter().find(|(given, _)| given == name).unwrap().1.clone();
+    // A message of a kind that names no cipher suite, with a byte past its last field that its
+    // length counts: no cipher suite of the device reads it.
+    let whole = of("BootstrappingCodeFromDevice");
+    let mut longer = whole.clone();
+    longer.push(BYTE_PAST_THE_LAST_FIELD);
+    let length = u32::try_from(longer.len() - MESSAGE_HEADER_LENGTH).unwrap();
+    longer[LENGTH_FIELD].copy_from_slice(&length.to_be_bytes());
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &longer), Err(Rule::Malformed));
+    // A message that names a cipher suite the device does not have.
+    let mut of_another_suite = of("GroupClosure");
+    of_another_suite[SUITE_OF_A_GROUP_CLOSURE].copy_from_slice(&UNREGISTERED_SUITE.to_be_bytes());
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of_another_suite), Err(Rule::CipherSuite));
+    // The same messages as the vectors have them break no rule of reading: the device takes
+    // neither.
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &whole), Err(Rule::None));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of("GroupClosure")), Err(Rule::None));
 }
 
 #[test]

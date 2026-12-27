@@ -280,6 +280,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   `CPB_CHECK_CIPHER_SUITE` when the two bytes after that header named another cipher suite. Those
   bytes are now read as the cipher suite only behind the header of an `OwnerKeyConfirmation` and
   within its length, and the message is discarded with the check its header breaks.
+- A device outside a group that had begun no bootstrapping read a message only by its header when
+  the message named no cipher suite the device has: a message that broke a rule of reading was
+  discarded with `CPB_CHECK_NONE`, or with the check of a code that is not open, as one the
+  device does not take in its state. Such a device now reads the message in every cipher suite
+  of its configuration, and a message that none of them reads is discarded with the check of
+  the rule it breaks: `CPB_CHECK_CIPHER_SUITE` for a cipher suite the device does not have,
+  `CPB_CHECK_MALFORMED` for bytes past the last field.
 - `cpb_core_forget_transfers` raised the threshold of transfer numbers of a sender on a device that
   takes no transfer: one that is bootstrapped and that no group state names yet, and the host after
   the group closure. The function changes nothing there now, as the reactions of the format say.

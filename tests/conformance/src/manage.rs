@@ -7,7 +7,7 @@
 //! given what the group owner of `tools/cpb_device/owner.py` approves.
 
 use cpb_simulator::{Call, Participant, World};
-use cpb_sys::cpb_role;
+use cpb_sys::{cpb_role, cpb_status};
 
 use crate::Failure;
 use crate::captured::{Captured, CapturedDevice, OwnerKeys};
@@ -191,10 +191,30 @@ pub fn owner_key(world: &mut World, group: &Group) -> Result<Vec<u8>, Failure> {
 /// in (api.md 8.3, format 11.3): a host that is out of reach, or whose owner key update was called for without
 /// `owner_moved`, may be in another epoch than the one the group owner goes on from.
 ///
+/// A host without a group state begins no session at its start, so it may write the random seed of the startup
+/// only when the approval needs a random value: it returns `CPB_STATUS_SEED_NOT_STORED`, and the group owner
+/// approves again once the record is written (api.md 2.5, A.4).
+///
 /// # Errors
 ///
 /// The device or the key does not exist, or the device broke a rule of the interface.
 pub fn approve_draft(world: &mut World, group: &Group, device: usize) -> Result<Call, Failure> {
+    let begins_no_session = state_of(world, device)?.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE;
+    let mark = world.mark();
+    let call = approve_draft_once(world, group, device)?;
+    let is_seed_written = world.writes_since(Participant::Device(device), mark).contains(&true);
+    if begins_no_session && call.status == cpb_status::CPB_STATUS_SEED_NOT_STORED && is_seed_written {
+        return approve_draft_once(world, group, device);
+    }
+    Ok(call)
+}
+
+/// As `approve_draft`, whatever the first call returns.
+///
+/// # Errors
+///
+/// The device or the key does not exist, or the device broke a rule of the interface.
+pub fn approve_draft_once(world: &mut World, group: &Group, device: usize) -> Result<Call, Failure> {
     let owner_key = if group.store.is_some() {
         owner_key(world, group)?
     } else {

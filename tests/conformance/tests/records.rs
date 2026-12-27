@@ -18,7 +18,7 @@
 use cpb_conformance::group::{
     application_data_hash_of, draft_first_state, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
-use cpb_conformance::manage::{Change, GROUP_COPY_INDEX, approve_draft, approve_in_flight, last_group_copy};
+use cpb_conformance::manage::{Change, GROUP_COPY_INDEX, approve_draft_once, approve_in_flight, last_group_copy};
 use cpb_conformance::observe::{
     announced_session, asked_to_write, group_states_taken, names_kind, required, suite_lengths, supported_suites,
 };
@@ -891,7 +891,7 @@ fn approval_with_a_seed_to_store(
     let participant = Participant::Device(device);
     let mark = world.mark();
     world.store_policy.hold = true;
-    let approved = approve_draft(world, group, device)?;
+    let approved = approve_draft_once(world, group, device)?;
     world.store_policy.hold = false;
     let signatures = world.signature_requests_since(participant, mark).len();
     world.answer_held_stores(device)?;
@@ -942,7 +942,7 @@ fn no_draft_is_approved_before_a_random_seed_is_written() -> Result<(), Failure>
             world.store_policy.failure_one_in = failure_one_in;
             attempts.push(approval_with_a_seed_to_store(&mut world, group, host)?);
         }
-        let last = approve_draft(&mut world, group, host)?;
+        let last = approve_draft_once(&mut world, group, host)?;
         settle_network(&mut world, TEST)?;
         let role = state_of(&mut world, host)?.role;
         let claim = required(

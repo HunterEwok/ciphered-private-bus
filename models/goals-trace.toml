@@ -1119,6 +1119,11 @@ status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
+phrase = "A running device is not duplicated: no second device is started from a copy of its memory."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
 phrase = "The data in a device's nonvolatile memory keeps its integrity."
 status = "text"
 

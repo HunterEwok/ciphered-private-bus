@@ -17,12 +17,12 @@
 use super::config::{Config, Limits};
 use super::events::Event;
 use super::log::LogRecord;
-use super::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason};
+use super::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, Rule, StopReason};
 use super::random::MIN_ENTROPY_LENGTH;
 use super::records::{BOOT_COUNT_AND_SEED_LENGTH, RECORD_HEADER_LENGTH};
 use super::store::StoreSlot;
 use super::unit_support::*;
-use super::{Core, Tables};
+use super::{Core, GivenRecords, Tables, TakenGroup};
 use crate::codec::CipherSuite;
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -654,6 +654,25 @@ fn the_wipe_leaves_only_zeros_and_every_later_call_is_refused() {
     assert!(memory.bytes.iter().all(|byte| *byte == 0), "every area is zero");
     assert!(memory.store.iter().all(|slot| *slot == StoreSlot::default()));
     assert!(memory.log.iter().all(|record| *record == LogRecord::default()));
+}
+
+#[test]
+fn the_wipe_forgets_what_the_core_noted_of_its_records_and_of_a_message() {
+    let seed = first_seed_record();
+    let config = config_with(test_limits(), KeyLocation::External);
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    let suite = first_suite();
+    // A record is given back and taken as the device names its key.
+    load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART).unwrap();
+    let public = vec![ENTROPY_BYTE; suite.lengths().device_key];
+    core.set_external_device_key(u32::from(suite.value()), &public).unwrap();
+    assert_ne!((core.records_given, core.group_taken), (GivenRecords::None, TakenGroup::NOT_YET));
+    // The check an owner key update failed in a message that came in parts, kept until that message ends.
+    core.failed_link = Some(Rule::Signature);
+    core.wipe().unwrap();
+    assert_eq!((core.records_given, core.group_taken), (GivenRecords::None, TakenGroup::NOT_YET));
+    assert_eq!(core.failed_link, None);
 }
 
 #[test]

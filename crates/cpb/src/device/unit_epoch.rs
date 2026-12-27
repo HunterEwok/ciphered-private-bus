@@ -198,6 +198,8 @@ fn an_owner_key_update_is_taken_only_as_format_6_5_allows() {
             Rule::RecoveryKey,
         ),
         (earlier.owner_key_update_signed(&after.confirming_public, hash, &after.confirming_private), Rule::RecoveryKey),
+        // The key it reveals named again as the recovery key of the epoch it begins.
+        (earlier.owner_key_update(&next.clone().naming_confirming_key()), Rule::RecoveryKey),
         // The key named, signed by the owner key of the epoch held.
         (earlier.owner_key_update_signed(&next.confirming_public, hash, &earlier.confirming_private), Rule::Signature),
         (broken, Rule::Signature),

@@ -453,7 +453,9 @@ impl Core<'_> {
         Ok(Ok(()))
     }
 
-    /// Checks that `link`, whose bytes are `message`, leads on from the update of `copy` before it.
+    /// Checks that `link`, whose bytes are `message`, leads on from the update of `copy` before it, and that
+    /// the Group it leaves does not name its own confirming key, the key the link would reveal, as its
+    /// recovery key (format 6.5): the Group that the first link leaves was checked by no link before it.
     fn follow_copied(
         &self,
         copy: &IncomingCopy,
@@ -463,6 +465,9 @@ impl Core<'_> {
     ) -> Result<Result<(), Rule>, Failure> {
         if !copy.links.is_empty() && self.reached_by_copy(copy)? != Some(link.group) {
             return Ok(Err(Rule::Epoch));
+        }
+        if link.confirming_key.public_key == link.group.confirming_key {
+            return Ok(Err(Rule::RecoveryKey));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
         let (to_be_signed, _) =
@@ -602,6 +607,10 @@ impl Core<'_> {
             |rule, location| Err(Refused { section: SECTION_PROOF, ..Refused::by(rule, location) }.failure());
         if proof.proof.group != latest || !super::epoch::is_recovery_key(crypto, &latest, next_key)? {
             return refused_proof(Rule::RecoveryKey, here!());
+        }
+        // The recovery key of a Group is not its confirming key (format 6.5).
+        if *next_key == *latest.confirming_key {
+            return refused(Rule::RecoveryKey, here!());
         }
         if verify_signed(crypto, Signer::Owner, next_key, &latest, to_be_signed, signature).is_err() {
             return refused_proof(Rule::Signature, here!());

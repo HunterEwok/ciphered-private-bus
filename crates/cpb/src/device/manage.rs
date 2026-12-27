@@ -424,7 +424,8 @@ impl Core<'_> {
     /// while a record is being given back or after [`Self::wipe`]; `CPB_STATUS_STOPPED` once stopped;
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a suite other than that of the device key or a key that is not
-    /// Nko bytes; `CPB_STATUS_CAPACITY` on a device whose configuration hosts no group.
+    /// Nko bytes, and with `CPB_CHECK_RECOVERY_KEY` for a recovery key that is the confirming key;
+    /// `CPB_STATUS_CAPACITY` on a device whose configuration hosts no group.
     pub fn create_group(
         &mut self,
         cipher_suite: u32,
@@ -444,6 +445,10 @@ impl Core<'_> {
         let lengths = suite.lengths();
         if suite != key.suite || confirming_key.len() != lengths.owner_key || recovery_key.len() != lengths.owner_key {
             return Err(refuse(Status::InvalidArgument, here!()));
+        }
+        // A Group does not name its own confirming key as its recovery key (format 6.5).
+        if recovery_key == confirming_key {
+            return Err(refuse(Status::InvalidArgument, here!()).with_rule(Rule::RecoveryKey));
         }
         if hosted_members(self.config.limits()) == 0 {
             return Err(Failure::new(Status::Capacity, SECTION_LIMITS, here!()));
@@ -554,7 +559,8 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key that is not Nko bytes, and with `CPB_CHECK_RECOVERY_KEY`
-    /// for one that the Group does not name; `CPB_STATUS_WRONG_STATE` on a device that created the group
+    /// for a `next` that the Group does not name and for a `new_next` that is `next`, the key the update
+    /// reveals; `CPB_STATUS_WRONG_STATE` on a device that created the group
     /// before its first group state, while something approved is not taken yet, while another change of the
     /// group held is being written, and after the group closure; `CPB_STATUS_NOT_HOST` and
     /// `CPB_STATUS_STOPPED` as [`Self::draft_begin`]; `CPB_STATUS_NUMBER_EXHAUSTED` in the last epoch;
@@ -580,6 +586,10 @@ impl Core<'_> {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         let crypto = self.check_named_key(suite, next, SECTION_OWNER_KEY_UPDATE)?;
+        // The new recovery key is not the one that the update reveals (format 6.5).
+        if new_next == next {
+            return Err(refuse(Status::InvalidArgument, here!()).with_rule(Rule::RecoveryKey));
+        }
         let epoch = self.managed_group()?.epoch;
         let reached = next_epoch(epoch).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_NUMBERS, here!()))?;
         if !self.has_room_for_update(manager)? {

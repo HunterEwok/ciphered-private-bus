@@ -186,6 +186,7 @@ impl Core<'_> {
                     split_signature(message, suite.lengths().owner_signature).map_err(|_| Rule::Malformed)?;
                 let hash = self.reference(label::GROUP_STATE, to_be_signed).map_err(|_| Rule::None)?;
                 if held.group_state_hash.get(..suite.lengths().hash) != Some(hash.as_bytes()) {
+                    self.report_conflict(held).map_err(|_| Rule::None)?;
                     return Err(Rule::ConflictingGroupState);
                 }
                 Offer::Same
@@ -659,8 +660,8 @@ impl Core<'_> {
 
     /// Lays the display names of the group state the core holds, its own and the group's, and the
     /// application data hash in the place of the next event, which lends them as they are now
-    /// (`CPB_EVENT_GROUP_STATE_ACCEPTED`, `CPB_EVENT_EPOCH_CHANGED`). The names may be missing, the
-    /// hash is in every group state.
+    /// (`CPB_EVENT_GROUP_STATE_ACCEPTED`, `CPB_EVENT_EPOCH_CHANGED`,
+    /// `CPB_EVENT_CONFLICTING_GROUP_STATE`). The names may be missing, the hash is in every group state.
     pub(super) fn lay_held_state(&mut self) -> Result<[PayloadPlace; LENT_OF_STATE], Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_STORE, location);
         let mut names = [[0_u8; MAX_DISPLAY_NAME_LENGTH]; HELD_NAMES];
@@ -888,6 +889,28 @@ impl Core<'_> {
             group_name,
             application_data_hash,
         })
+    }
+
+    /// Reports `CPB_EVENT_CONFLICTING_GROUP_STATE` of `held`: the owner key of its epoch signed another group
+    /// state under its number (goal 2). Once for a group state held, so that a message given again and again
+    /// fills no table; without room in the table of events the next such message reports it.
+    fn report_conflict(&mut self, held: HeldGroup) -> Result<(), Failure> {
+        let state = (held.state_epoch, held.group_state_number);
+        if self.reported_conflict == Some(state) || !self.events.has_room(self.event_table) {
+            return Ok(());
+        }
+        let role = self.state().role;
+        let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
+        self.report(Event::ConflictingGroupState {
+            epoch: held.state_epoch,
+            group_state_number: held.group_state_number,
+            role,
+            own_name,
+            group_name,
+            application_data_hash,
+        })?;
+        self.reported_conflict = Some(state);
+        Ok(())
     }
 
     /// Goes on in the later epoch of the group state `held`, just taken from `pending`: every session

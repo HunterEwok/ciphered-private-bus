@@ -18,6 +18,7 @@
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::bootstrap_checks::{ExchangeSide, Refused, key_reference, unnamed_content_start};
+use super::epoch::names_its_confirming_key;
 use super::group::group_length;
 use super::log::KeyReference;
 use super::names::Rule;
@@ -286,12 +287,13 @@ pub(super) fn check_announcement_signature(
 }
 
 /// Checks the short code host announcement, whose whole message is `message`, at the new device `own`
-/// (format 8.6): its addressee and that session, its cipher suite, then its signature over the Group it
-/// names. Gives the key reference of the host.
+/// (format 8.6): its addressee and that session, its cipher suite, that the Group it names does not name
+/// its own confirming key as its recovery key (format 6.5), then its signature over that Group. Gives the
+/// key reference of the host.
 ///
 /// # Errors
 ///
-/// `CPB_CHECK_ADDRESSEE`, `CPB_CHECK_CIPHER_SUITE` or `CPB_CHECK_SIGNATURE`.
+/// `CPB_CHECK_ADDRESSEE`, `CPB_CHECK_CIPHER_SUITE`, `CPB_CHECK_RECOVERY_KEY` or `CPB_CHECK_SIGNATURE`.
 pub(super) fn check_host_announcement(
     crypto: &dyn SuiteCrypto,
     own: &ExchangeSide<'_>,
@@ -300,6 +302,7 @@ pub(super) fn check_host_announcement(
 ) -> Result<KeyReference, Refused> {
     check_addressee(own, announcement.addressee, announcement.addressee_session)?;
     require(announcement.cipher_suite == crypto.suite(), Rule::CipherSuite)?;
+    require(!names_its_confirming_key(crypto, &announcement.group)?, Rule::RecoveryKey)?;
     let host = key_reference(crypto, announcement.device_key)?;
     check_signature(crypto, announcement.device_key, &announcement.group, message)?;
     Ok(host)

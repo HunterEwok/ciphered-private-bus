@@ -57,8 +57,7 @@ pub(super) struct Roomy {
 impl Roomy {
     /// The bytes past what the core needs.
     pub(super) fn room_bytes(&self) -> Vec<u8> {
-        let all = self.memory.bytes();
-        all[all.len().checked_sub(ROOM).unwrap()..].to_vec()
+        self.memory.last_bytes(ROOM)
     }
 }
 

@@ -90,6 +90,13 @@ impl Memory {
         // SAFETY: the blocks are plain bytes, at least `length` of them, read while nothing writes them.
         unsafe { core::slice::from_raw_parts(self.blocks.as_ptr().cast::<u8>(), self.length) }
     }
+
+    /// The last `count` of those bytes. The rest is not read, so a core that lies there stays live.
+    pub(super) fn last_bytes(&self, count: usize) -> Vec<u8> {
+        let before = self.length.checked_sub(count).unwrap();
+        // SAFETY: the `count` bytes behind the first `before` of `length`, read while nothing writes them.
+        unsafe { core::slice::from_raw_parts(self.blocks.as_ptr().cast::<u8>().add(before), count) }.to_vec()
+    }
 }
 
 /// The first suite of this build.

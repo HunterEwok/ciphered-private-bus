@@ -4,7 +4,8 @@
 //! The records the core asks the application to write, and their confirmation (`api.md` 5.2).
 //!
 //! A record waits in the table until the application has polled all its parts and confirmed it.
-//! The core lends one record at a time, in the order it queued them; the bytes of a record are
+//! The core lends one record at a time, in the order it queued them, and none whose place in
+//! nonvolatile memory an earlier record that is not confirmed yet has; the bytes of a record are
 //! written from what the core holds when its first part is polled, and stay in the core until its
 //! last part.
 
@@ -227,15 +228,28 @@ impl StoreQueue {
         self.lending
     }
 
-    /// The queued record to lend next, the oldest: its slot and what it holds.
+    /// The queued record to lend next: its slot and what it holds. It is the oldest of those whose place
+    /// in nonvolatile memory, as `same_place` tells, no record that waits for its confirmation has: two
+    /// requests for one place, carried out in the other order, would leave there the bytes of the earlier.
     #[must_use]
-    pub(crate) fn next_queued(table: &[StoreSlot]) -> Option<(usize, StoreContent)> {
+    pub(crate) fn next_queued(
+        table: &[StoreSlot],
+        same_place: impl Fn(StoreContent, StoreContent) -> bool,
+    ) -> Option<(usize, StoreContent)> {
+        let waits = |queued: StoreContent| {
+            table
+                .iter()
+                .filter(|slot| slot.state == SlotState::Written)
+                .any(|slot| slot.content.is_some_and(|written| same_place(written, queued)))
+        };
         table
             .iter()
             .enumerate()
             .filter(|(_, slot)| slot.state == SlotState::Queued)
-            .min_by_key(|(_, slot)| slot.order)
-            .and_then(|(index, slot)| Some((index, slot.content?)))
+            .filter_map(|(index, slot)| Some((index, slot.order, slot.content?)))
+            .filter(|(_, _, content)| !waits(*content))
+            .min_by_key(|(_, order, _)| *order)
+            .map(|(index, _, content)| (index, content))
     }
 
     /// Begins lending the record of `slot`, of `length` bytes, which now holds `content`.

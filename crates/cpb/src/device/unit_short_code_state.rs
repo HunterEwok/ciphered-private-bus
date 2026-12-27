@@ -13,17 +13,17 @@
 ))]
 
 use super::bootstrap_exchange::OWN_EXCHANGE;
-use super::names::Rule;
+use super::names::{RecordKind, Rule};
 use super::short_code_device::WindowCloseReason;
 use super::short_code_exchange::SecretValue;
 use super::short_code_records::{ShortCodeFailures, counts_in_a_row};
 use super::store::{StoreContent, StoreQueue};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::Bytes;
-use super::unit_pipes_support::{device_core_of, fill_events, memories};
+use super::unit_pipes_support::{Node, device_core_of, fill_events, memories};
 use super::unit_session_support::START;
 use super::unit_short_code_support::*;
-use super::unit_support::{Memory, built_suites};
+use super::unit_support::{Memory, Polled, built_suites, poll_record};
 use crate::codec::{AnyMessage, CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind, ShortCodeContext};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -76,6 +76,43 @@ fn a_short_code_is_issued_only_with_a_place_for_its_record() {
         assert_eq!(new.issue_short_code(MIN_PBKDF_ITERATIONS, &mut out), Err(Status::Capacity));
         assert!(out.iter().all(|byte| *byte == 0));
         assert_eq!(new.areas.own_short_code.to_vec(), before, "the code before stands");
+    }
+}
+
+#[test]
+fn a_record_of_a_short_code_is_not_lent_before_the_one_before_it_is_confirmed() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let new = &mut nodes[NEW];
+        issue_short(new, &mut Disk::default());
+        let mut digits = [0; super::short_code_records::MAX_SHORT_CODE_DIGITS];
+        let mut issue = |new: &mut Node<'_>| new.core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        let confirm = |new: &mut Node<'_>, record: &Polled| {
+            new.core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
+        };
+
+        // The registration of a second code waits for the confirmation of the first: written in the other
+        // order, the two would leave in nonvolatile memory a code the device no longer takes.
+        issue(new);
+        let first = record_of(new, RecordKind::ShortCodeRegistration);
+        issue(new);
+        assert!(poll_record(&mut new.core).is_none(), "the first registration is not confirmed");
+        confirm(new, &first);
+        let second = record_of(new, RecordKind::ShortCodeRegistration);
+        assert_ne!(first.bytes, second.bytes);
+        confirm(new, &second);
+
+        // And so do the counts of the next code, which a confirmed registration sets back.
+        let counts = record_of(new, RecordKind::ShortCodeFailures);
+        issue(new);
+        let third = record_of(new, RecordKind::ShortCodeRegistration);
+        confirm(new, &third);
+        assert!(poll_record(&mut new.core).is_none(), "the first counts are not confirmed");
+        confirm(new, &counts);
+        let next_counts = record_of(new, RecordKind::ShortCodeFailures);
+        confirm(new, &next_counts);
+        assert!(poll_record(&mut new.core).is_none());
     }
 }
 

@@ -2207,21 +2207,7 @@ impl<'m> Core<'m> {
                 };
                 let part = part.ok_or(Status::Internal)?;
                 let (record_kind, record_version, secret) = self.record_form(content)?;
-                let record_index = match content {
-                    StoreContent::Generation { .. } => self.next_index(),
-                    StoreContent::CopiedEvidence { slot }
-                    | StoreContent::CopiedReference { slot }
-                    | StoreContent::DeleteCopiedEvidence { slot }
-                    | StoreContent::AdmissionRequest { slot }
-                    | StoreContent::DeleteAdmissionRequest { slot } => {
-                        u32::try_from(slot).map_err(|_| Status::Internal)?
-                    }
-                    StoreContent::HostedGroup { epoch }
-                    | StoreContent::DeleteKeptUpdate { epoch }
-                    | StoreContent::DeleteHostedGroup { epoch } => u32::from(epoch),
-                    StoreContent::Managed(record) => record.index(),
-                    _ => ONLY_INDEX,
-                };
+                let record_index = self.record_index(content)?;
                 let operation = match content {
                     StoreContent::DeleteCopiedEvidence { .. }
                     | StoreContent::DeleteKeptUpdate { .. }
@@ -2250,6 +2236,29 @@ impl<'m> Core<'m> {
                 }))
             }
         }
+    }
+
+    /// The index of the record of `content`.
+    fn record_index(&self, content: StoreContent) -> Result<u32, Status> {
+        Ok(match content {
+            StoreContent::Generation { .. } => self.next_index(),
+            StoreContent::CopiedEvidence { slot }
+            | StoreContent::CopiedReference { slot }
+            | StoreContent::DeleteCopiedEvidence { slot }
+            | StoreContent::AdmissionRequest { slot }
+            | StoreContent::DeleteAdmissionRequest { slot } => u32::try_from(slot).map_err(|_| Status::Internal)?,
+            StoreContent::HostedGroup { epoch }
+            | StoreContent::DeleteKeptUpdate { epoch }
+            | StoreContent::DeleteHostedGroup { epoch } => u32::from(epoch),
+            StoreContent::Managed(record) => record.index(),
+            _ => ONLY_INDEX,
+        })
+    }
+
+    /// Whether the records of `one` and `other` have one place in nonvolatile memory: one kind and one index.
+    fn have_one_place(&self, one: StoreContent, other: StoreContent) -> bool {
+        let place = |content| Some((self.record_form(content).ok()?.0, self.record_index(content).ok()?));
+        place(one).is_some_and(|of_one| place(other) == Some(of_one))
     }
 
     /// The kind and the version of the record of `content`, and whether it holds a secret.
@@ -2316,7 +2325,8 @@ impl<'m> Core<'m> {
         self.check_not_wiped()?;
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         if self.store.lending().is_none() {
-            let Some((slot, content)) = StoreQueue::next_queued(self.store_table) else {
+            let next = StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other));
+            let Some((slot, content)) = next else {
                 return Ok(None);
             };
             // Nothing of a record lent before stays beside the next one.

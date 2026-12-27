@@ -288,6 +288,36 @@ fn the_seed_record_is_not_taken_once_this_startup_made_its_seed() {
     assert_eq!(load(&mut core, RecordKind::BootCountAndSeed, &seed.bytes, LOAD_PART), Err(Status::WrongState));
 }
 
+/// The boot counts of the first two sessions of a device.
+const FIRST_TWO_BOOT_COUNTS: (u32, u32) = (1, 2);
+
+#[test]
+fn a_record_is_not_lent_before_the_earlier_one_of_its_kind_and_index_is_confirmed() {
+    for result in [Status::Ok, Status::StorageFailed] {
+        let config = test_config();
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let suite = u32::from(first_suite().value());
+        core.add_entropy(&ENTROPY).unwrap();
+        assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+        store_next(&mut core);
+        core.generate_device_key(suite).unwrap();
+        store_next(&mut core);
+
+        // Two sessions started one after the other queue two records of the boot count: written in
+        // the other order, they would leave the smaller boot count in nonvolatile memory.
+        core.start_session(NOW).unwrap();
+        let first = poll_record(&mut core).unwrap();
+        core.start_session(NOW).unwrap();
+        assert!(poll_record(&mut core).is_none(), "the first is not confirmed");
+        core.confirm_store(first.store_id, result.value(), PLATFORM_CODE).unwrap();
+        let second = poll_record(&mut core).unwrap();
+        assert_eq!((first.kind, first.index), (second.kind, second.index));
+        assert_eq!((boot_count_of(&first), boot_count_of(&second)), FIRST_TWO_BOOT_COUNTS, "{result:?}");
+        assert!(poll_record(&mut core).is_none());
+    }
+}
+
 #[test]
 fn a_failed_write_leaves_nothing_that_depended_on_it() {
     let config = test_config();

@@ -271,6 +271,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- The core gave the request for a record while an earlier request for the record of the same kind
+  and index was not confirmed: two records of the boot count of sessions started one after the
+  other, two records of the count of failed attempts with a short bootstrapping code, or of the
+  registration of two such codes issued one after the other. An application that carried the two
+  requests out in the other order kept the earlier bytes: a boot count the device had passed, after
+  which the next startup announces a boot count again and the device is stopped as copied, or a
+  short code the device no longer takes. `cpb_core_poll_store` now gives the later request only
+  after `cpb_core_confirm_store` for the earlier one; requests for other records are not held back.
 - A host could hold two admission requests with one code number, which is how the application names
   a request: the code number of a short code comes from the salt that the new device chooses and
   sends in the clear, and a code issued by a new device could be accepted again after it was used.

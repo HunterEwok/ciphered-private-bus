@@ -29,6 +29,7 @@ use crate::at_rest::end_at_rest;
 use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown};
+use crate::states::message_kind;
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
@@ -42,6 +43,14 @@ const WIPE: &str = "cpb_core_wipe";
 /// The functions of a startup after the records are loaded (api.md 3.1, step 4).
 const HANDLE_TIMEOUT: &str = "cpb_core_handle_timeout";
 const START_SESSION: &str = "cpb_core_start_session";
+/// The messages in the clear of a new device to the host that bootstraps it (format 8.2, 8.4, 8.6).
+const OF_A_NEW_DEVICE: [cpb_message_kind; 5] = [
+    cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+];
 /// The functions by which a device sends in a transfer.
 const SENDING: [&str; 2] = ["cpb_core_open_transfer", "cpb_core_send_data"];
 /// In the numbers of `CPB_EVENT_TRANSFER_OPENED`: the declared length, then the receiver's limit.
@@ -321,6 +330,12 @@ impl Oracle {
                     if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
                 {
                     self.view(device).boot_counts.clear();
+                }
+                (Participant::Device(device), Happening::Delivered { id, call }) if call.is_ok() => {
+                    let view = self.view(device);
+                    for comes_anew in bootstrapping_senders(world, id) {
+                        view.boot_counts.remove(&comes_anew);
+                    }
                 }
                 (Participant::Device(device), Happening::Sent { id, .. }) => {
                     if self.honest(device) {
@@ -655,6 +670,32 @@ fn evidence_kept(view: &View, device: usize, shown_uncopied: &[Vec<u8>], broken:
             expected: "a device that took the evidence that a key is copied holds it from then on",
             observed: format!("device {device} shows without key_copied a device whose key it reported copied"),
         });
+    }
+}
+
+/// The key references of the device that sent the message `id`, if it is one of a new device to its host. Such a
+/// message belongs to an open code and not to the sessions of the group: the host takes it also with a boot count
+/// below the one it remembers of that key (format 7.5, 8.2, 8.6).
+fn bootstrapping_senders(world: &World, id: u64) -> Vec<Vec<u8>> {
+    let Some(message) = world.seen.iter().rev().find(|envelope| envelope.id == id) else {
+        return Vec::new();
+    };
+    if !message_kind(&message.bytes).is_some_and(|kind| OF_A_NEW_DEVICE.contains(&kind)) {
+        return Vec::new();
+    }
+    match message.from {
+        Participant::Device(sender) => {
+            world.devices.get(sender).map(|sender| sender.key_references.iter().cloned().collect()).unwrap_or_default()
+        }
+        Participant::Captured(sender) => {
+            world.captured.get(sender).map(|slot| slot.key_reference.clone()).into_iter().collect()
+        }
+        // The test gives it itself; the address says for whom, if it is that of a captured device.
+        Participant::Attacker => {
+            let of_the_address = world.captured.iter().filter(|slot| slot.address == message.from_address);
+            of_the_address.map(|slot| slot.key_reference.clone()).collect()
+        }
+        Participant::Owner(_) => Vec::new(),
     }
 }
 
@@ -1691,6 +1732,36 @@ mod tests {
             let mut found = Vec::new();
             peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), boot_count)], &mut found);
             assert_eq!(named(&found), properties);
+        }
+    }
+
+    /// A device that the host bootstraps anew may come with a lower boot count; one that announces a session may not.
+    #[test]
+    fn a_device_bootstrapped_anew_may_begin_with_a_lower_boot_count() {
+        const MESSAGE: u64 = 0;
+        for (kind, status, is_forgotten) in [
+            (cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT, cpb_status::CPB_STATUS_OK, true),
+            (cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT, cpb_status::CPB_STATUS_DISCARDED, false),
+            (cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT, cpb_status::CPB_STATUS_OK, false),
+        ] {
+            let mut world = World::new(0);
+            let sender = world.add_captured("captured", OTHER_MEMBER);
+            let kind_byte = u8::try_from(kind.0).unwrap_or_default();
+            world.seen.push(Envelope {
+                id: MESSAGE,
+                from: Participant::Captured(sender),
+                from_address: Vec::new(),
+                destination: Destination::AllDevices,
+                bytes: [[0; KIND_OFFSET].as_slice(), &[kind_byte]].concat(),
+                sent_at: 0,
+            });
+            let call = Call { function: "cpb_core_receive", status };
+            let happening = Happening::Delivered { id: MESSAGE, call };
+            world.history.push(Entry { time: 0, participant: Participant::Device(DEVICE), happening });
+            let mut oracle = oracle();
+            oracle.view(DEVICE).boot_counts.insert(OTHER_MEMBER.to_vec(), 2);
+            assert!(oracle.read_history(&world).is_empty());
+            assert_eq!(oracle.view(DEVICE).boot_counts.is_empty(), is_forgotten, "{kind:?} {status:?}");
         }
     }
 

@@ -105,7 +105,8 @@ struct Scene {
     receiver: usize,
     reference: Vec<u8>,
     sender: CapturedDevice,
-    /// The announcements the captured device sent in its current session, each without a line.
+    /// The announcements of the current session of the captured device that the receiver may hold, each without a
+    /// line.
     sent: Vec<Vec<u8>>,
 }
 
@@ -224,9 +225,16 @@ impl Scene {
         COPIED_KEY_RECORDS.into_iter().any(|kind| holds_record(&self.world, self.receiver, kind))
     }
 
-    /// The receiver is given a `SessionAnnouncement` of the current session of the captured device.
+    /// The receiver is given a `SessionAnnouncement` of the current session of the captured device, the one it is to
+    /// hold from then on.
     fn is_given_the_current_session(&mut self) -> Result<Taken, Failure> {
         let bytes = self.announcement(Form::ToAll, Session::Current)?;
+        self.sent = vec![bytes.clone()];
+        self.is_given(bytes)
+    }
+
+    /// The receiver is given the announcement `bytes` of the captured device.
+    fn is_given(&mut self, bytes: Vec<u8>) -> Result<Taken, Failure> {
         let participant = Participant::Device(self.receiver);
         let mark = self.world.mark();
         let call = self.world.inject(participant, &self.sender.address, bytes)?;
@@ -717,10 +725,11 @@ fn takes_a_host_line(test: &str, scene: &mut Scene, group: &mut Group) -> Result
 /// A new device announces its session to all devices once its host holds its admission request. The host knows the
 /// session from the bootstrapping exchange: it discards an announcement with a lower boot count and one with the
 /// same boot count and another session public key. It takes the one of that session, and one with a higher boot
-/// count in its place, and has sent one addressed session announcement to each of the two sessions. While no line of
-/// its group state names the device, an announcement it took changes nothing in what it refuses: it sends back none
-/// and makes no evidence (format 7.2, 7.3, 7.5, 9.9).
+/// count in its place, and has sent one addressed session announcement to each of the two sessions. Once it has taken
+/// an announcement from a message it sends that one back for a lower boot count, and takes the two for the same one
+/// and another session public key as copied key evidence (format 7.2, 7.3, 7.5, 9.9).
 ///
+/// Requirement: F-017
 /// Requirement: R-033
 /// Requirement: T-018
 /// Requirement: T-019
@@ -732,7 +741,9 @@ fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Fai
     const WHY: &str = "a host knows the session of a new device from the bootstrapping exchange alone";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
-        failed.extend(refuses_after_two_sessions(TEST, suite)?);
+        for form in [Form::ToAll, Form::Addressed] {
+            failed.extend(answers_what_differs_from_the_one_it_took(TEST, suite, form)?);
+        }
         // The host makes its announcement to the session with the end of the exchange or in answer to the device.
         let mut scene = Scene::of_an_exchange(TEST, suite, Receiver::Host)?;
         for session in [Session::Lower, Session::AnotherKey] {
@@ -764,60 +775,75 @@ fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Fai
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The part of `a_host_takes_the_announcement_of_a_device_it_bootstrapped` in which the host is given what differs
-/// from an announcement it took, in a run of its own: a wrong answer to that changes what the host does after it.
-fn refuses_after_two_sessions(test: &str, suite: cpb_cipher_suite) -> Result<Vec<String>, Failure> {
+/// The part of `a_host_takes_the_announcement_of_a_device_it_bootstrapped` in which the host has taken an
+/// announcement from a message and is given ones in `form` that differ from it. Evidence comes last, since the host
+/// then keeps the key of the device as copied.
+fn answers_what_differs_from_the_one_it_took(
+    test: &str,
+    suite: cpb_cipher_suite,
+    form: Form,
+) -> Result<Vec<String>, Failure> {
     let mut failed = Vec::new();
     let mut scene = Scene::of_an_exchange(test, suite, Receiver::Host)?;
-    let every_form = [(Form::ToAll, "T-018"), (Form::Addressed, "T-019")];
     scene.is_given_the_current_session()?;
     settle_network(&mut scene.world, test)?;
-    let found = refuses_what_differs_from_the_one_it_took(test, &mut scene, Session::Lower, &every_form)?;
-    failed.extend(found.into_iter().map(|found| format!("{suite:?}, the session of the exchange, taken: {found}")));
+    let requirements = ["F-017", "R-033", row_of(form)];
+    let found = scene.sends_back_what_it_holds(test, &requirements, form)?;
+    failed.extend(found.map(|found| format!("{suite:?}, the session of the exchange, taken: {found}")));
     let Scene { world, captured, sender, .. } = &mut scene;
     captured.quietly(world, sender, "start_session", [])?;
     scene.is_given_the_current_session()?;
     settle_network(&mut scene.world, test)?;
-    for session in [Session::Lower, Session::AnotherKey] {
-        let found = refuses_what_differs_from_the_one_it_took(test, &mut scene, session, &every_form)?;
-        failed.extend(found.into_iter().map(|found| format!("{suite:?}, a later session, taken: {found}")));
-    }
+    let found = scene.sends_back_what_it_holds(test, &requirements, form)?;
+    failed.extend(found.map(|found| format!("{suite:?}, a later session, taken: {found}")));
+    let found = takes_evidence_in_silence(test, &mut scene, form)?;
+    failed.extend(found.into_iter().map(|found| format!("{suite:?}, a later session, taken: {found}")));
     Ok(failed)
 }
 
-/// The host has taken an announcement of the current session of a new device that no line of its group state names:
-/// it discards one of `session`, with a lower boot count or with the same one and another session public key. Gives
-/// what went another way.
-fn refuses_what_differs_from_the_one_it_took(
-    test: &str,
-    scene: &mut Scene,
-    session: Session,
-    forms: &[(Form, &str)],
-) -> Result<Vec<String>, Failure> {
-    const WHY: &str = "a host took an announcement of a new device that no line of its group state names, so it sends \
-                       back none and makes no copied key evidence";
-    let mut failed = Vec::new();
-    for (form, row) in forms {
-        let given = (*form, session);
-        failed.extend(scene.discards((test, &["R-033", row]), given, cpb_check::CPB_CHECK_SESSION, WHY)?);
+/// The row of format C.3 of an announcement in `form` that a host is given.
+const fn row_of(form: Form) -> &'static str {
+    match form {
+        Form::ToAll => "T-018",
+        Form::Addressed => "T-019",
     }
+}
+
+/// The host has taken an announcement of a new device from a message: one in `form` with the same boot count and
+/// another session public key makes copied key evidence, for which the host sends nothing. Gives what went another
+/// way.
+fn takes_evidence_in_silence(test: &str, scene: &mut Scene, form: Form) -> Result<Vec<String>, Failure> {
+    let requirements = ["R-033", row_of(form)];
+    let mark = scene.world.mark();
+    let mut failed = Vec::new();
+    failed.extend(scene.takes_evidence(test, &requirements, form, true)?);
+    let sent = sent_kinds(&scene.world, scene.receiver, mark);
+    let found = scene.finds(
+        (test, &requirements),
+        "format 7.3, C.3",
+        "a host that makes copied key evidence about a new device, which no line of its group state names, sends \
+         nothing",
+        (format!("{form:?}: sent {sent:?}"), sent.is_empty()),
+    )?;
+    failed.extend(found);
     Ok(failed)
 }
 
 /// A new device announces its session to all devices before its host holds its admission request. Before the host
 /// has the keys of the bootstrapping exchange it answers as it answers any device outside the group, with a
-/// `KeyNotInGroup`. Once it has them it checks the announcement with the key of the exchange, discards one with a
-/// lower boot count or another session public key, takes the one of the session of the exchange, and sends its
-/// addressed session announcement only after it has stored the admission request (format 7.2, 7.5, 7.6, 9.9).
+/// `KeyNotInGroup`. Once it has them it holds no session of the device yet: it takes the first announcement whatever
+/// session that names, the next by the rules for a session it took from a message, and sends its addressed session
+/// announcement only after it has stored the admission request (format 7.2, 7.3, 7.5, 7.6, 9.9).
 ///
+/// Requirement: F-017
 /// Requirement: R-033
 /// Requirement: T-018
+/// Requirement: T-019
 /// Requirement: T-075
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_answers_a_device_it_bootstraps_once_it_holds_the_request() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request";
-    const WHY: &str = "a host has the keys of the bootstrapping exchange and no admission request yet";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let (mut scene, _) = Scene::before_a_bootstrapping(TEST, suite)?;
@@ -838,34 +864,58 @@ fn a_host_answers_a_device_it_bootstraps_once_it_holds_the_request() -> Result<(
         )?;
         failed.extend(found.map(|found| format!("{suite:?}, before the keys: {found}")));
 
-        let mut scene = Scene::before_the_request(TEST, suite)?;
-        for session in [Session::Lower, Session::AnotherKey] {
-            let given = (Form::ToAll, session);
-            let found = scene.discards((TEST, &["R-033", "T-018"]), given, cpb_check::CPB_CHECK_SESSION, WHY)?;
-            failed.extend(found.map(|found| format!("{suite:?}, before the request: {found}")));
+        for form in [Form::ToAll, Form::Addressed] {
+            let found = takes_the_first_and_judges_the_next(TEST, suite, form)?;
+            failed.extend(found.into_iter().map(|found| format!("{suite:?}, before the request: {found}")));
         }
-        scene.is_given_the_current_session()?;
-        for session in [Session::Lower, Session::AnotherKey] {
-            let forms = [(Form::ToAll, "T-018")];
-            let found = refuses_what_differs_from_the_one_it_took(TEST, &mut scene, session, &forms)?;
-            failed.extend(found.into_iter().map(|found| format!("{suite:?}, before the request, taken: {found}")));
-        }
-
-        // In a run of its own, since a wrong answer above changes what the host does after it.
-        let mut scene = Scene::before_the_request(TEST, suite)?;
-        let Taken { status, sent, observed } = scene.is_given_the_current_session()?;
-        let found = scene.finds(
-            (TEST, &["R-033", "T-018"]),
-            "format 7.5, 9.9, C.3",
-            "a host that has the keys of a bootstrapping exchange and no admission request yet takes a \
-             SessionAnnouncement of the new device, of the session of the exchange: CPB_STATUS_OK, nothing sent",
-            (observed, status == cpb_status::CPB_STATUS_OK && sent.is_empty()),
-        )?;
-        failed.extend(found.map(|found| format!("{suite:?}, before the request: {found}")));
-        let found = answers_with_the_request(TEST, &mut scene)?;
-        failed.extend(found.map(|found| format!("{suite:?}, with the request: {found}")));
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The part of `a_host_answers_a_device_it_bootstraps_once_it_holds_the_request` in which the host has the keys of
+/// the exchange and no admission request. The first announcement in `form` has a lower boot count, and that of the
+/// session of the exchange replaces it; in another run it has another session public key.
+fn takes_the_first_and_judges_the_next(
+    test: &str,
+    suite: cpb_cipher_suite,
+    form: Form,
+) -> Result<Vec<String>, Failure> {
+    let mut failed = Vec::new();
+    let mut scene = Scene::before_the_request(test, suite)?;
+    let lower = scene.announcement(form, Session::Lower)?;
+    let taken = scene.is_given(lower)?;
+    failed.extend(takes_in_silence(test, &scene, (form, Session::Lower), taken)?);
+    let taken = scene.is_given_the_current_session()?;
+    failed.extend(takes_in_silence(test, &scene, (Form::ToAll, Session::Current), taken)?);
+    failed.extend(scene.sends_back_what_it_holds(test, &["F-017", "R-033", row_of(form)], form)?);
+    failed.extend(answers_with_the_request(test, &mut scene)?);
+
+    let mut scene = Scene::before_the_request(test, suite)?;
+    let another = scene.announcement(form, Session::AnotherKey)?;
+    let taken = scene.is_given(another)?;
+    failed.extend(takes_in_silence(test, &scene, (form, Session::AnotherKey), taken)?);
+    failed.extend(takes_evidence_in_silence(test, &mut scene, form)?);
+    Ok(failed)
+}
+
+/// Checks that a host without an admission request took an announcement of the new device it bootstraps, and sent
+/// nothing. Gives what was observed if not so.
+fn takes_in_silence(
+    test: &str,
+    scene: &Scene,
+    (form, session): (Form, Session),
+    taken: Taken,
+) -> Result<Option<String>, Failure> {
+    let Taken { status, sent, observed } = taken;
+    let held = status == cpb_status::CPB_STATUS_OK && sent.is_empty() && !scene.copied_key_kept();
+    scene.finds(
+        (test, &["R-033", row_of(form)]),
+        "format 7.5, 9.9, C.3",
+        "a host that has the keys of a bootstrapping exchange and no admission request yet takes an announcement of \
+         the new device, the first one whatever session it names and then one with a higher boot count: \
+         CPB_STATUS_OK, nothing sent, no copied key evidence",
+        (format!("{form:?}, session {session:?}: {observed}"), held),
+    )
 }
 
 /// The host takes the bootstrap acknowledgement that the captured device held back while its writes wait: it sends

@@ -81,8 +81,14 @@ const END_OF_TRANSFER_AT: usize = THIRD_NUMBER_AT + U32_BYTES;
 const RECEIVER_BOOT_COUNT: u32 = 2;
 /// A value written through a function: any bytes serve.
 const WRITTEN_VALUE: [u8; 3] = [1, 2, 3];
-/// Pieces of a text split at quotes, per quoted piece: the text before it and the piece.
-const PIECES_PER_QUOTED_LABEL: usize = 2;
+/// The start of the header of a table of one label in the data of the format.
+const LABEL_TABLE_HEADER: &str = "[labels.";
+/// The start of any table header in the data of the format.
+const TABLE_HEADER: char = '[';
+/// The start of the line that gives the text of a label, up to its opening quote.
+const LABEL_TEXT_LINE: &str = "text = \"";
+/// The closing quote of the text of a label.
+const LABEL_TEXT_END: char = '"';
 /// Lines of the groups of the tests of format 6.2.
 const TWO_LINES: usize = 2;
 const THREE_LINES: usize = 3;
@@ -813,11 +819,19 @@ fn labels_and_contexts_at_their_bounds() {
     assert_eq!(input.write(&mut VecSink::default()).unwrap_err().problem, EncodeProblem::FieldLength);
 }
 
-/// The labels of format A.5, each between quotes in its table.
+/// The labels of format A.5: the `text` of each table of `labels` in the data of the format.
 fn labels_of_the_text() -> Vec<Vec<u8>> {
-    const FORMAT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.md"));
-    let table = FORMAT.split("### A.5. Labels").nth(1).unwrap().split("### A.6.").next().unwrap();
-    table.split('"').skip(1).step_by(PIECES_PER_QUOTED_LABEL).map(|label| label.as_bytes().to_vec()).collect()
+    const FORMAT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.toml"));
+    let mut labels = Vec::new();
+    let mut in_a_label_table = false;
+    for line in FORMAT.lines() {
+        if line.starts_with(TABLE_HEADER) {
+            in_a_label_table = line.starts_with(LABEL_TABLE_HEADER);
+        } else if in_a_label_table && let Some(text) = line.strip_prefix(LABEL_TEXT_LINE) {
+            labels.push(text.trim_end().trim_end_matches(LABEL_TEXT_END).as_bytes().to_vec());
+        }
+    }
+    labels
 }
 
 #[test]

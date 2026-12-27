@@ -491,30 +491,38 @@ fn the_state_shows_the_epoch_of_each_event_while_a_copy_moves_a_member_through_s
     late.event_kinds();
     fill_events(&mut late.core);
     give_copy(&mut late.core, &copy, keys.next(2), copy.len()).unwrap();
+    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, EARLIER, Role::Member));
+    assert_eq!(epochs_reported(late, late_storage), taken);
+}
+
+/// The epoch, the group state number and the role of each `CPB_EVENT_EPOCH_CHANGED` of `node`, whose table
+/// of events is full as it takes a group copy, while the application writes its records and takes its
+/// events. The state of the core shows each epoch from its event on.
+pub(super) fn epochs_reported(node: &mut Node<'_>, storage: &mut Storage) -> Vec<(u16, u32, Role)> {
     let mut shown = Vec::new();
     let mut reported = Vec::new();
     let mut rounds = Rounds::default();
     loop {
         rounds.begin();
-        let written = core::iter::from_fn(|| late_storage.store_next(&mut late.core)).count();
+        let written = core::iter::from_fn(|| storage.store_next(&mut node.core)).count();
         let taken = shown.len();
-        while let Some((event, state_version)) = late.core.poll_event().unwrap() {
-            let state = late.core.state();
+        while let Some((event, state_version)) = node.core.poll_event().unwrap() {
+            let state = node.core.state();
             shown.push((state.state_version, state.epoch));
-            if let Event::EpochChanged { epoch, .. } = event {
-                reported.push((state_version, epoch));
+            if let Event::EpochChanged { epoch, group_state_number, role, .. } = event {
+                reported.push((state_version, (epoch, group_state_number, role)));
             }
         }
         if written == 0 && shown.len() == taken {
             break;
         }
     }
-    assert_eq!(reported.iter().map(|(_, epoch)| *epoch).collect::<Vec<_>>(), [NEXT_EPOCH, THIRD_EPOCH]);
     // The state of a version is the one after the event of that version (`api.md` 5.3).
-    for (state_version, epoch) in reported {
-        let epochs = shown.iter().filter(|(version, _)| *version == state_version).map(|(_, epoch)| *epoch);
-        assert!(epochs.clone().all(|shown| shown == epoch), "{epoch}: {:?}", epochs.collect::<Vec<_>>());
+    for (state_version, (epoch, ..)) in &reported {
+        let epochs = shown.iter().filter(|(version, _)| version == state_version).map(|(_, epoch)| *epoch);
+        assert!(epochs.clone().all(|shown| shown == *epoch), "{epoch}: {:?}", epochs.collect::<Vec<_>>());
     }
+    reported.into_iter().map(|(_, taken)| taken).collect()
 }
 
 #[test]

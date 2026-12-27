@@ -24,10 +24,10 @@ use super::unit_bootstrap_support::{
     HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, closed_codes, deliver_all, issue, issue_own, sent, start,
 };
 use super::unit_manage_support::*;
-use super::unit_pipes_support::{Node, memories};
+use super::unit_pipes_support::{Node, fill_events, memories};
 use super::unit_session_support::START;
 use super::unit_support::{Memory, config_with, first_suite, poll_record};
-use super::unit_take_copy::{copy_of, give_copy};
+use super::unit_take_copy::{copy_of, epochs_reported, give_copy};
 use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::status::Status;
 
@@ -37,6 +37,8 @@ const DEVICES: usize = 3;
 const PAIR: usize = 2;
 /// The epoch after the first.
 const NEXT_EPOCH: u16 = FIRST_EPOCH + 1;
+/// The epoch after that one.
+const THIRD_EPOCH: u16 = NEXT_EPOCH + 1;
 /// The group state number after the first.
 const NEXT_STATE_NUMBER: u32 = FIRST_GROUP_STATE_NUMBER + 1;
 /// The line of the first device admitted.
@@ -760,6 +762,31 @@ fn a_bootstrapped_device_takes_a_copy_with_a_later_group_state_that_names_it() {
     settle(&mut nodes, &mut storages);
     assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
     assert!(nodes[NEW].core.whole_group_state(GroupStateSource::Copy).is_ok());
+}
+
+#[test]
+fn a_bootstrapped_device_reports_each_owner_key_update_of_a_group_copy() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    // The group owner updates the owner key twice; the device gets neither update from the network.
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    update(&mut nodes[HOST], &keys, 1);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let copy = copy_of(&storages[HOST]);
+    // Its table of events is full, so it reports the epochs one at a time, as the application takes its
+    // events.
+    let (new, storage) = (&mut nodes[NEW], &mut storages[NEW]);
+    new.event_kinds();
+    fill_events(&mut new.core);
+    give_copy(&mut new.core, &copy, keys.next(2), COPY_PART).unwrap();
+    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, FIRST_GROUP_STATE_NUMBER, Role::NewDevice));
+    assert_eq!(epochs_reported(new, storage), taken);
+    // It is a bootstrapped device still, in the last epoch.
+    assert_eq!(stands(new), (Role::NewDevice, THIRD_EPOCH, FIRST_GROUP_STATE_NUMBER));
 }
 
 #[test]

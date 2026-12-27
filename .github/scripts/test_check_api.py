@@ -318,7 +318,7 @@ class TraceTest(unittest.TestCase):
 
     def test_goal_sentences_about_the_application_need_a_row(self) -> None:
         goals = "# Goals\n\n## 1. One\n\nThe bus moves packets. It reports each packet to the application.\n"
-        sources = c.Sources([], [], [], [], [], [], goals, "", "")
+        sources = c.Sources([], [], [], [], [], [], goals, {}, "")
         errors: list[str] = []
         c.check_goal_rows({}, sources, errors)
         self.assertEqual(
@@ -331,7 +331,7 @@ class TraceTest(unittest.TestCase):
 
     def test_goal_phrase_and_section_must_exist(self) -> None:
         goals = "## 1. One\n\nThe bus moves packets.\n"
-        sources = c.Sources([], [], [], [], [], [], goals, "", "")
+        sources = c.Sources([], [], [], [], [], [], goals, {}, "")
         errors: list[str] = []
         c.check_goal_rows({"goal": [{"section": "2. Two", "phrase": "moves files"}]}, sources, errors)
         self.assertIn("api-trace.toml: goals.md does not say: moves files", errors)
@@ -342,13 +342,27 @@ class TraceTest(unittest.TestCase):
         self.assertIsNotNone(c.INTERFACE_SENTENCE.search("The application may shorten it."))
 
     def test_format_rule_phrase_and_section_must_exist(self) -> None:
-        format_text = "## 12. Transport\n\nThe transport delivers a message whole.\n"
-        sources = c.Sources([], [], [], [], [], [], "", format_text, "")
+        topics = {
+            "transport": {
+                "section": "12",
+                "says": "What it needs.",
+                "rules": [{"says": "It delivers a message whole."}],
+            },
+            "loss": {"section": "12", "says": "What it may do.", "faults": [{"says": "It may:", "any": ["Lose it."]}]},
+        }
+        rules = c.format_rules({"topics": topics})
+        sources = c.Sources([], [], [], [], [], [], "", rules, "")
         errors: list[str] = []
-        c.check_format_rows({"format_rule": [{"section": "12", "phrase": "delivers a message whole"}]}, sources, errors)
+        rows = [{"section": "12", "phrase": "delivers a message whole"}, {"section": "12", "phrase": "Lose it"}]
+        c.check_format_rows({"format_rule": rows}, sources, errors)
         self.assertEqual(errors, [])
-        c.check_format_rows({"format_rule": [{"section": "13", "phrase": "loses it"}]}, sources, errors)
+        rows = [{"section": "13", "phrase": "Lose it"}, {"section": "12", "phrase": "What it needs"}]
+        c.check_format_rows({"format_rule": rows}, sources, errors)
         self.assertEqual(len(errors), 2)
+
+    def test_routes_of_the_packets(self) -> None:
+        types = {"Header": {}, "Data": {"packet_kind": "data", "from": "sender", "to": "receiver"}}
+        self.assertEqual(c.packet_routes({"types": types}), [("data", "sender", "receiver")])
 
     def test_models_are_read_by_their_keywords(self) -> None:
         self.assertEqual(c.model_bus_steps("transition send(a: t)\n  x\ntransition recv(b: t)\n"), ["send", "recv"])

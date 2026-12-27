@@ -14,13 +14,6 @@ KEY_WORDS = re.compile(
 )
 # The section that defines the key words holds them without stating a requirement.
 KEY_WORD_DEFINITION = "1.1"
-RECEIVER = re.compile(
-    r"\b(?:discard\w*|malformed|reject\w*|only if|not take|does not accept|takes? nothing)\b", re.IGNORECASE
-)
-CHECK_LIST_INTRO = re.compile(r"\b(?:check\w*|only if|discard\w*)\b[^.]*:$", re.IGNORECASE)
-# The sections of the format that state the rules of messages: from Message Framing to Limits.
-FIRST_RULE_SECTION = 3
-LAST_RULE_SECTION = 13
 SENTENCE_END = re.compile(r"(?<=[.])\s+(?=[A-Z`*\[])")
 LIST_ITEM = re.compile(r"^(?:- |(\d+)\. )")
 HEADING = re.compile(r"^#+ (.+)$")
@@ -108,22 +101,6 @@ def keyword_units(document: str) -> list[Unit]:
         for unit in units(document)
         if KEY_WORDS.search(unit.text) and unit.section != KEY_WORD_DEFINITION and not unit.table_row
     ]
-
-
-def in_rule_sections(section: str) -> bool:
-    top = section.split(".")[0]
-    return top.isdigit() and FIRST_RULE_SECTION <= int(top) <= LAST_RULE_SECTION
-
-
-def receiver_check_units(document: str) -> list[Unit]:
-    found = []
-    for unit in units(document):
-        if unit.table_row or not in_rule_sections(unit.section) or KEY_WORDS.search(unit.text):
-            continue
-        in_check_list = unit.list_item and CHECK_LIST_INTRO.search(unit.intro)
-        if RECEIVER.search(unit.text) or in_check_list:
-            found.append(unit)
-    return found
 
 
 def sections_of(document: str) -> set[str]:

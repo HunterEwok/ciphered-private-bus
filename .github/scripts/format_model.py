@@ -3,8 +3,8 @@
 
 """The declarations of the message format, their sizes and the schema file built from them.
 
-check_format.py makes one Model from the text of docs/spec/format.md, and format_data.py another
-from docs/spec/format.toml, the source of docs/spec/format-schema.json.
+format_data.py makes a Model from docs/spec/format.toml, and check_format.py builds
+docs/spec/format-schema.json from it.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ MAX_NAME_LENGTH = 64
 
 
 class FormatError(Exception):
-    """A defect of the document that stops the check."""
+    """A defect of the data that stops the check."""
 
 
 class UndefinedInSuiteError(FormatError):
@@ -43,7 +43,6 @@ class Field:
     length: str | None = None  # for "fixed": a number or a suite length name
     floor: int | None = None
     ceiling: int | None = None
-    comment: str = ""
     maximum: ListMax | None = None  # for "list", where the field itself states it
 
 
@@ -52,7 +51,6 @@ class Decl:
     name: str
     kind: str  # "struct", "enum", "alias"
     section: str
-    line: int
     fields: list[Field] = field(default_factory=list)  # struct; alias has one field
     values: list[tuple[str, int]] = field(default_factory=list)  # enum
     enum_max: int = 0
@@ -229,24 +227,6 @@ def length_width(ceiling: int) -> int:
         if ceiling <= 2 ** (8 * width) - 1:
             return width
     raise FormatError(f"a list ceiling of {ceiling} needs more than 4 bytes of length")
-
-
-def field_width(model: Model, f: Field, suite: str) -> str:
-    """How the table of Section 13.1 would write the width of a field."""
-    if f.form == "fixed":
-        return f"{f.length} bytes"
-    if f.form == "single":
-        if f.type in NUMBERS:
-            return f.type
-        if f.type not in model.decls:
-            return f"undefined {f.type}"  # check_types reports it
-        d = model.decls[f.type]
-        if d.kind == "enum":
-            return f"uint{8 * enum_width(d)}"
-        if d.kind == "alias":
-            return field_width(model, d.fields[0], suite)
-        return f"struct {f.type}"
-    return f"{f.form} of {f.type}"
 
 
 def field_schema(model: Model, struct: str, f: Field) -> dict[str, object]:

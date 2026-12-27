@@ -18,9 +18,10 @@ docs/spec/api.toml is the only source of the interface. The program checks that:
   * every status names its class;
   * the traceability table docs/spec/api-trace.toml is complete in both directions: every
     step of models/bus/bus.pyv, every rule of models/keys/keys.spthy, every message kind and
-    packet kind of the format, every row of the tables of format 1.3 and 9.4 and every sentence
-    of docs/spec/goals.md that names the application or a report has a row, every row names
-    elements that exist, and every function, event, record and destination is named by a row;
+    packet kind of the format, every row of the table of format 1.3, every sender and receiver
+    of a packet and every sentence of docs/spec/goals.md that names the application or a report
+    has a row, every row names elements that exist, and every function, event, record and
+    destination is named by a row;
   * the phrase of every row about a goal or a rule of the format is in its document, and every
     section a row names exists.
 
@@ -54,6 +55,8 @@ TRACE = ROOT / "docs" / "spec" / "api-trace.toml"
 GUIDE = ROOT / "docs" / "spec" / "api.md"
 SCHEMA = ROOT / "docs" / "spec" / "format-schema.json"
 FORMAT = ROOT / "docs" / "spec" / "format.md"
+FORMAT_DATA = ROOT / "docs" / "spec" / "format.toml"
+FORMAT_RULES = ROOT / "docs" / "spec" / "format-rules.toml"
 GOALS = ROOT / "docs" / "spec" / "goals.md"
 BUS_MODEL = ROOT / "models" / "bus" / "bus.pyv"
 KEYS_MODEL = ROOT / "models" / "keys" / "keys.spthy"
@@ -623,9 +626,9 @@ TRACE_SOURCES = (
     ("message_kind", "message kinds, format 16.1"),
     ("packet_kind", "packet kinds, format 16.2"),
     ("message_route", "rows of the table of format 1.3"),
-    ("packet_route", "rows of the table of format 9.4"),
+    ("packet_route", "senders and receivers of the packets, format.toml"),
     ("goal", "sentences of goals.md"),
-    ("format_rule", "rules of format.md"),
+    ("format_rule", "rules of format-rules.toml"),
     ("interface_rule", "rules of the C interface, api.md"),
 )
 
@@ -641,7 +644,7 @@ class Sources:
     message_routes: list[tuple[str, str]]
     packet_routes: list[tuple[str, str, str]]
     goals: str
-    format_text: str
+    format_rules: dict[str, str]
     guide: str
 
 
@@ -668,6 +671,23 @@ def section_text(document: str, heading: str) -> str:
     return document[start : match.start() if match else len(document)]
 
 
+def packet_routes(data: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """The kind of each packet, who sends it and to whom."""
+    contents = [entry for entry in data["types"].values() if "packet_kind" in entry]
+    return [(entry["packet_kind"], entry["from"], entry["to"]) for entry in contents]
+
+
+def format_rules(rules: dict[str, Any]) -> dict[str, str]:
+    """What the rules of each section of the format say."""
+    said: dict[str, str] = {}
+    for topic in rules["topics"].values():
+        statements = [topic["before_checks"]] if "before_checks" in topic else []
+        statements += [entry for group in ("faults", "checks", "steps", "rules") for entry in topic.get(group, [])]
+        text = " ".join(part for entry in statements for part in (entry["says"], *entry.get("any", [])))
+        said[topic["section"]] = f"{said.get(topic['section'], '')} {text}"
+    return said
+
+
 def table_cells(text: str) -> list[list[str]]:
     rows = []
     for line in text.splitlines():
@@ -679,16 +699,15 @@ def table_cells(text: str) -> list[list[str]]:
 def load_sources(schema: dict[str, Any]) -> Sources:
     format_text = FORMAT.read_text(encoding="utf-8")
     overview = table_cells(section_text(format_text, "### 1.3. Overview"))
-    packets = table_cells(section_text(format_text, "### 9.4. Packet Kinds"))
     return Sources(
         bus_steps=model_bus_steps(BUS_MODEL.read_text(encoding="utf-8")),
         keys_rules=model_keys_rules(KEYS_MODEL.read_text(encoding="utf-8")),
         message_kinds=enum_names(schema, MESSAGE_KIND_ENUM),
         packet_kinds=enum_names(schema, PACKET_KIND_ENUM),
         message_routes=[(row[0], row[1]) for row in overview],
-        packet_routes=[(row[0], row[1], row[2]) for row in packets],
+        packet_routes=packet_routes(tomllib.loads(FORMAT_DATA.read_text(encoding="utf-8"))),
         goals=GOALS.read_text(encoding="utf-8"),
-        format_text=format_text,
+        format_rules=format_rules(tomllib.loads(FORMAT_RULES.read_text(encoding="utf-8"))),
         guide=GUIDE.read_text(encoding="utf-8") if GUIDE.exists() else "",
     )
 
@@ -735,8 +754,12 @@ def check_trace(interface: Interface, trace: dict[str, Any], sources: Sources, e
     compare_lists("packet kind", sources.packet_kinds, kinds, errors)
     routes = [f"{row['from']} -> {row['to']}" for row in trace.get("message_route", [])]
     compare_lists("row of format 1.3", [f"{a} -> {b}" for a, b in sources.message_routes], routes, errors)
-    routes = [f"{row['kind']}: {row['from']} -> {row['to']}" for row in trace.get("packet_route", [])]
-    compare_lists("row of format 9.4", [f"{k}: {a} -> {b}" for k, a, b in sources.packet_routes], routes, errors)
+    routes = [
+        f"{kind}: {row['from']} -> {row['to']}"
+        for row in trace.get("packet_route", [])
+        for kind in row["kind"].split(", ")
+    ]
+    compare_lists("packet of the format", [f"{k}: {a} -> {b}" for k, a, b in sources.packet_routes], routes, errors)
     check_goal_rows(trace, sources, errors)
     check_format_rows(trace, sources, errors)
     guide_headings = headings(sources.guide)
@@ -763,13 +786,12 @@ def check_goal_rows(trace: dict[str, Any], sources: Sources, errors: list[str]) 
 
 
 def check_format_rows(trace: dict[str, Any], sources: Sources, errors: list[str]) -> None:
-    text = normalize_space(sources.format_text)
-    numbers = set(re.findall(r"^#{2,3} (\d+(?:\.\d+)?)\. ", sources.format_text, re.MULTILINE))
     for row in trace.get("format_rule", []):
-        if normalize_space(row["phrase"]) not in text:
-            errors.append(f"api-trace.toml: format.md does not say: {row['phrase']}")
-        if row["section"] not in numbers:
-            errors.append(f"api-trace.toml: format.md has no section {row['section']}")
+        said = sources.format_rules.get(row["section"])
+        if said is None:
+            errors.append(f"api-trace.toml: format-rules.toml has no rules of section {row['section']}")
+        elif normalize_space(row["phrase"]) not in normalize_space(said):
+            errors.append(f"api-trace.toml: format-rules.toml, {row['section']}, does not say: {row['phrase']}")
 
 
 def check_elements(interface: Interface, trace: dict[str, Any], errors: list[str]) -> None:

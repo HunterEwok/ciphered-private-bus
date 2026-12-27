@@ -3,9 +3,8 @@
 
 # The rules of the Ciphered Private Bus message format, in machine-readable form: what a CPB logical
 # device checks, takes, keeps, sends and reports. The bytes of the messages are in
-# docs/spec/format.toml. This file is a normative part of the specification: where it and
-# docs/spec/format.md differ, this file is right. .github/scripts/check_format.py checks it, and the
-# document against it. The key words in capitals are those of BCP 14, as in docs/spec/format.md.
+# docs/spec/format.toml. This file is a normative part of the specification. The key words in capitals
+# are those of BCP 14, as docs/spec/format.md, Section 1.1, says.
 #
 # How to read it:
 #   [topics.X]     the rules of one subject; other tables name it as `X`, and `see` lists the topics
@@ -410,7 +409,7 @@ rules = [
 section = "6.9"
 says = "The proof that the group owner holds the recovery key that a Group names."
 rules = [
-  { says = "A RecoveryKeyProof is an ordinary signed message, signed with the recovery key of `group`.", see = ["signatures"] },
+  { says = "A RecoveryKeyProof is an ordinary signed message, signed with the recovery key of `group`.", see = ["signatures"], why = "It shows that the group owner holds the private key, as a proof of possession does ([RFC4211], Section 4)." },
   { says = "A RecoveryKeyProof is made once for each Group, when the recovery key of that Group is made: at the creation of the group for the Group of epoch 0, and at each owner key update for the Group of the new epoch, with the new recovery key.", see = ["creation_of_the_group", "making_an_owner_key_update"] },
   { says = "A RecoveryKeyProof does not carry the public key." },
   { id = "R-070", says = "The verifier gets the public recovery key from the application and takes the proof only if `cipher_suite` is the suite of the group, `RefHash(\"CPB recovery key\", recovery_key)` over the RecoveryKey of that suite and key equals `group.recovery_key_hash`, and the signature verifies with that key." },
@@ -904,7 +903,7 @@ rules = [
 section = "9.7"
 says = "The packet in which the host brings a group member to its group state."
 rules = [
-  { says = "Sent by the host of `group_state` to one session of a group member in answer to its state request packet, when the member holds an earlier group state or an earlier epoch than the host, or holds the host's group state without its names.", see = ["state_request", "host_line"] },
+  { says = "Sent by the host of `group_state` to one session of a group member in answer to its state request packet, when the member holds an earlier group state or an earlier epoch than the host, or holds the host's group state without its names.", see = ["state_request", "host_line"], why = "The certificate packet is another kind, so that the host does not send a GroupState with its owner signature in answer to every session announcement." },
   { says = "`owner_key_updates` holds every owner key update from the receiver's epoch to the epoch of `group_state`, in order; it is empty within one epoch." },
   { says = "The receiver reads it one link at a time.", see = ["kept_owner_key_updates"] },
   { says = "A host that no longer holds the updates from the receiver's epoch sends an update unavailable packet instead.", see = ["update_unavailable"] },

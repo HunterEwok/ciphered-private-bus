@@ -8,7 +8,7 @@ The formal models of the bus are in [`models/`](../models/README.md).
 
 - [Goals](spec/goals.md)
 - [Glossary](spec/glossary.md)
-- [Message Format](spec/format.md)
+- [Message Format](spec/format.md), with its [bytes](spec/format.toml) and [rules](spec/format-rules.toml)
 - [C Interface](spec/api.md)
 - [Application Protocols](spec/application-protocols.md)
 - [Object Transfer](spec/object-transfer.md)

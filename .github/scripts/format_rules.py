@@ -16,9 +16,8 @@
   * every pair of a state and an input that is not carried inside another one is in exactly one
     outcome, and only the last case of an outcome has no condition.
 
-`compare` checks docs/spec/format.md against the rules: the same requirements in the same words, the
-same states and inputs, and the same outcomes, by their states, inputs, events, next states and
-sections.
+`compare` checks that docs/spec/format.md has a sentence with a key word of BCP 14 only where the
+rules state it for the same section, in the same words.
 """
 
 from __future__ import annotations
@@ -53,7 +52,6 @@ OUTCOME_KEYS = {"id", "states", "inputs", "see", "cases"}
 MESSAGE, PACKET, CARRIED, EVENT, COMMAND = "message", "packet", "carried", "event", "command"
 INPUT_KINDS = (MESSAGE, PACKET, CARRIED, EVENT, COMMAND)
 THE_SAME = "the same"
-TRANSITIONS = "C.3"
 STATEMENT_ID = re.compile(r"[FR]-\d{3}")
 # The first letter of the identifier of a statement with a key word of BCP 14, and of one without.
 KEY_WORD_PREFIX, RECEIVER_CHECK_PREFIX = "F", "R"
@@ -66,7 +64,6 @@ SECTIONS_IN_WORDS = re.compile(r"\b(?:Sections?|Appendix) (?:[A-C]|\d+)(?:\.\d+)
 QUOTED = re.compile(r'"[^"]*"')
 THIS_SECTION = re.compile(r"\bthis (?:section|topic)\b")
 PLACE = "§"
-EVENT_NAME = re.compile(r"\bCPB_EVENT_[A-Z_]+\b")
 
 
 @dataclass
@@ -335,81 +332,25 @@ def errors(rules: Rules) -> list[str]:
 # --------------------------------------------------------------------------- the document
 
 
-def compare_requirements(raw: Table, document: str, problems: list[str]) -> None:
-    """Every requirement of the document is one statement with an identifier, and the other way round."""
+def compare(raw: Table, document: str) -> list[str]:
+    """Every sentence of docs/spec/format.md with a key word of BCP 14 is one statement of its section,
+    and every such statement of a section that has these sentences is in it."""
     topics = set(raw["topics"])
-    units = [u for u in texts.keyword_units(document) if u.section.split(".")[0].isdigit()]
-    units += texts.receiver_check_units(document)
-    found = [s for s in statements(raw) if "id" in s.entry]
-    spoken = [(raw["topics"][s.topic]["section"], plain(s.entry["says"], topics), s) for s in found]
-    unmatched = {s.entry["id"]: s for s in found}
-    for unit in units:
+    said = texts.keyword_units(document)
+    sections = {unit.section for unit in said}
+    spoken = [
+        (raw["topics"][s.topic]["section"], plain(s.entry["says"], topics), s)
+        for s in statements(raw)
+        if texts.KEY_WORDS.search(s.entry["says"])
+    ]
+    unmatched = {s.entry["id"]: section for section, _says, s in spoken if section in sections}
+    problems: list[str] = []
+    for unit in said:
         words = plain(unit.text, topics)
         hits = [s for section, says, s in spoken if section == unit.section and says in words]
         if len(hits) != 1:
             problems.append(f"format.md {unit.section}: {len(hits)} requirements of the data say: {unit.text}")
         for hit in hits:
             unmatched.pop(hit.entry["id"], None)
-    problems.extend(
-        f"{name}: format.md, Section {raw['topics'][s.topic]['section']}, does not say: {s.entry['says']}"
-        for name, s in unmatched.items()
-    )
-
-
-def table_of(document: str, section: str) -> list[list[str]]:
-    rows = [texts.table_cells(u.text) for u in texts.units(document) if u.section == section and u.table_row]
-    return rows[1:]
-
-
-def compare_states(raw: Table, document: str, problems: list[str]) -> None:
-    named = [row[0] for row in table_of(document, "C.1")]
-    if named != [state["name"] for state in raw["states"].values()]:
-        problems.append("format.md C.1 and the data do not list the same states in the same order")
-    listed = {row[0].strip("`"): (row[1], row[2]) for row in table_of(document, "C.2")}
-    kinds = {name: entry["kind"] for name, entry in raw["inputs"].items()}
-    problems.extend(
-        f"format.md C.2 and the data do not both have the input {n}" for n in sorted(set(listed) ^ set(kinds))
-    )
-    for name in sorted(set(listed) & set(kinds)):
-        kind, what = listed[name]
-        kind = COMMAND if what.startswith(f"{COMMAND}:") else kind
-        if kind != kinds[name]:
-            problems.append(f"the input {name} is a {kinds[name]} in the data and a {kind} in format.md C.2")
-
-
-def next_states(raw: Table, outcome: Table) -> set[str]:
-    found = {state for case in outcome["cases"] for state in whole_case(raw, case).get("next", [THE_SAME])}
-    return {raw["states"][state]["name"] if state in raw["states"] else state for state in found}
-
-
-def compare_outcomes(raw: Table, document: str, problems: list[str]) -> None:
-    rows = {}
-    for state, given, outcome, after, cited in table_of(document, TRANSITIONS):
-        rows[(frozenset(state.split(", ")), frozenset(given.replace("`", "").split(", ")))] = (outcome, after, cited)
-    for outcome in raw["outcomes"]:
-        where = outcome["id"]
-        key = (frozenset(raw["states"][s]["name"] for s in outcome["states"]), frozenset(outcome["inputs"]))
-        if key not in rows:
-            problems.append(f"{where}: format.md C.3 has no row with these states and inputs")
-            continue
-        text, after, cited = rows.pop(key)
-        events = {event for case in outcome["cases"] for event in whole_case(raw, case).get("events", [])}
-        if events != set(EVENT_NAME.findall(text)):
-            different = ", ".join(sorted(events ^ set(EVENT_NAME.findall(text))))
-            problems.append(f"{where}: only one of format.md C.3 and the data names {different}")
-        if next_states(raw, outcome) != set(after.split(", ")):
-            problems.append(f"{where}: the next states are {next_states(raw, outcome)}, and {after} in format.md C.3")
-        sections = {topic["section"] for topic in raw["topics"].values()}
-        seen = {raw["topics"][name]["section"] for name in outcome["see"]}
-        if seen != set(cited.split(", ")) & sections:
-            different = ", ".join(sorted(seen ^ (set(cited.split(", ")) & sections)))
-            problems.append(f"{where}: only one of format.md C.3 and the data cites Section {different}")
-    problems.extend(f"the data has no outcome for the row of format.md C.3 with {sorted(key[0])}" for key in rows)
-
-
-def compare(rules: Rules, document: str) -> list[str]:
-    problems: list[str] = []
-    compare_requirements(rules.raw, document, problems)
-    compare_states(rules.raw, document, problems)
-    compare_outcomes(rules.raw, document, problems)
+    problems.extend(f"{name}: format.md, Section {section}, does not say it" for name, section in unmatched.items())
     return problems

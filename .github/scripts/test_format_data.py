@@ -167,52 +167,29 @@ class Data(unittest.TestCase):
         self.raw["format"]["specification_version"] = "1.0.1"
         self.expect("is not in [[specification_versions]]")
 
+    def test_two_fields_of_one_name(self):
+        self.raw["types"]["Group"]["fields"].append(dict(field_of(self.raw, "Group", "epoch")))
+        self.expect("types.Group: has 2 fields named epoch")
 
-@unittest.skipUnless(c.DATA.exists() and c.DOC.exists(), "the format is not present")
-class DocumentAgainstData(unittest.TestCase):
-    """The document says what the data says, and each comparison catches a change of the document."""
+    def test_field_after_one_that_runs_to_the_end(self):
+        self.raw["types"]["DataPacketContent"]["fields"].reverse()
+        self.expect("types.DataPacketContent.payload: runs to the end")
 
-    @classmethod
-    def setUpClass(cls):
-        cls.text = c.DOC.read_text(encoding="utf-8")
-        cls.data = f.read(c.DATA)
+    def test_opaque_without_a_length(self):
+        del field_of(self.raw, "Group", "confirming_key")["length"]
+        self.expect("types.Group.confirming_key: opaque needs a length")
 
-    def expect(self, old: str, new: str, phrase: str) -> None:
-        self.assertTrue(old in self.text, f"{old!r} is not in the document")
-        found = c.compare(c.build_model(self.text.replace(old, new, 1)), self.data)
-        self.assertTrue(any(phrase in e for e in found), f"{phrase!r} is not in {found}")
+    def test_list_without_a_maximum(self):
+        del field_of(self.raw, "HostLine", "owner_key_updates")["list"]["most"]
+        self.expect("types.HostLine.owner_key_updates: the list has no named maximum")
 
-    def test_document_agrees(self):
-        self.assertEqual(c.compare(c.build_model(self.text), self.data), [])
+    def test_value_that_does_not_fit(self):
+        self.raw["types"]["Exchange"]["values"]["pair"] = 256
+        self.expect("types.Exchange: the value of pair does not fit")
 
-    def test_field(self):
-        self.expect("uint32 max_session_lifetime;", "uint64 max_session_lifetime;", "GroupState: the document")
-
-    def test_named_number(self):
-        self.expect("| `Nsalt` | 32 |", "| `Nsalt` | 16 |", "named_numbers")
-
-    def test_limit_of_a_suite(self):
-        self.expect("Nfail 2^46 (Section 9.10)", "Nfail 2^36 (Section 9.10)", "Section 4.3, Nfail")
-
-    def test_source_of_an_algorithm(self):
-        self.expect("ChaCha20-Poly1305 [RFC8439], Section 2.8", "ChaCha20-Poly1305", "names [RFC8439]")
-
-    def test_signer(self):
-        self.expect(
-            "| group_closure | group owner, recovery key |", "| group_closure | host |", "group_closure, signed"
-        )
-
-    def test_way_of_travel(self):
-        self.expect("inside a FullGroupState |", "on its own |", "display_names, travels")
-
-    def test_sender_of_a_packet(self):
-        self.expect("| state_request | group member | host |", "| state_request | host | host |", "state_request")
-
-    def test_label(self):
-        self.expect('| "CPB binder" |', '| "CPB binding" |', "Appendix A.5")
-
-    def test_registry(self):
-        self.expect("| 0xF000-0xFFFF | Private Use", "| 0xF000-0xFFFF | Experimental Use", "Section 16.3")
+    def test_origin_of_a_limit_in_every_suite(self):
+        del self.raw["limits"]["Nseal"]["origin_in_suite"]["0x0005"]
+        self.expect("limits.Nseal: `origin_in_suite` does not name the suites")
 
 
 if __name__ == "__main__":

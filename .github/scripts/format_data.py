@@ -9,6 +9,8 @@ checks that:
   * every entry has the keys that its section needs and no other;
   * every name an entry uses (a type, a number, a length, a label, a function) is defined, and every
     quantity, label and encoding is used;
+  * every field has one of the four kinds of field, and one that runs to the end is the last;
+  * every list of a message has a named maximum;
   * every field of a number has the type of the quantity it holds;
   * every message kind and packet kind is the kind of exactly one structure, and every message says
     who signs it, or what stands in place of a signature, and how it travels;
@@ -65,7 +67,7 @@ LIMIT_RE = re.compile(r"2\^\d+( - 1)?")
 KEYS: dict[str, tuple[set[str], set[str]]] = {
     "numbers": ({"value", "unit", "says", "origin"}, {"schema"}),
     "lengths": ({"says", "in_suite"}, set()),
-    "limits": ({"says", "in_suite", "counted_in", "origin"}, set()),
+    "limits": ({"says", "in_suite", "counted_in", "origin", "origin_in_suite"}, set()),
     "suites": (
         {
             "device_signature",
@@ -180,7 +182,7 @@ def read_field(raw: Table, entry: Table, name: str) -> Field:
 
 
 def read_type(raw: Table, name: str, entry: Table) -> Decl:
-    decl = Decl(name, entry["kind"], entry["section"], 0)
+    decl = Decl(name, entry["kind"], entry["section"])
     if entry["kind"] == "enum":
         decl.enum_bytes = NUMBERS[entry["type"]]
         decl.enum_max = largest(decl.enum_bytes)
@@ -371,6 +373,49 @@ def check_signature(raw: Table, name: str, entry: Table, problems: list[str]) ->
             problems.append(f"types.{name}: signs {content}, which is not defined")
 
 
+def on_the_wire(model: DataModel) -> set[str]:
+    """The types that a message, a packet or a signed or sealed content holds."""
+    firsts = ("MessageHeader", "PacketHeader", "PacketKind")
+    waiting = [d.name for d in model.order if d.kind == "struct" and d.fields]
+    waiting = [n for n in waiting if model.decls[n].fields[0].type in firsts or n.endswith("Content")]
+    seen: set[str] = set()
+    while waiting:
+        name = waiting.pop()
+        if name in seen or name not in model.decls:
+            continue
+        seen.add(name)
+        waiting += [f.type for f in model.decls[name].fields]
+        waiting += [held for (struct, _field), names in model.holds.items() if struct == name for held in names]
+    return seen
+
+
+def check_fields(model: DataModel, problems: list[str]) -> None:
+    wire = on_the_wire(model)
+    for d in model.order:
+        names = Counter(f.name for f in d.fields)
+        problems.extend(f"types.{d.name}: has {n} fields named {name}" for name, n in names.items() if n > 1)
+        if d.kind == "enum":
+            too_large = [name for name, value in d.values if not 0 <= value <= d.enum_max]
+            problems.extend(f"types.{d.name}: the value of {name} does not fit its type" for name in too_large)
+        for place, f in enumerate(d.fields):
+            where = f"types.{d.name}.{f.name}"
+            last = place == len(d.fields) - 1
+            if f.form in ("fixed", "rest") and f.type != "opaque":
+                problems.append(f"{where}: only opaque has a length or an extent")
+            if f.form == "single" and f.type == "opaque":
+                problems.append(f"{where}: opaque needs a length, a list or an extent")
+            if f.form == "rest" and not last:
+                problems.append(f"{where}: runs to the end, so it must be the last field")
+            if f.form == "list" and d.name in wire and model.list_max(d.name, f) is None:
+                problems.append(f"{where}: the list has no named maximum")
+            inner = model.decls.get(f.type)
+            if inner is None or last or inner.kind != "struct" or not inner.fields:
+                continue
+            end = inner.fields[-1]
+            if end.form == "rest" and (inner.name, end.name) not in model.holds:
+                problems.append(f"{where}: {inner.name} runs to the end, so it must be the last field")
+
+
 def check_messages(raw: Table, problems: list[str]) -> None:
     fields = [f for _where, f in every_field(raw) if f["name"] != HEADER]
     inside = {f["type"] for f in fields} | {h for f in fields for h in f.get("holds", [])}
@@ -417,6 +462,9 @@ def check_suites(raw: Table, problems: list[str]) -> None:
         for value in entry["in_suite"].values():
             if not LIMIT_RE.fullmatch(value):
                 problems.append(f"limits.{name}: {value} is not a power of 2, or that less 1")
+        for key in ("counted_in", "origin_in_suite"):
+            if set(entry[key]) != set(entry["in_suite"]):
+                problems.append(f"limits.{name}: `{key}` does not name the suites of `in_suite`")
 
 
 def check_labels(raw: Table, problems: list[str]) -> None:
@@ -503,6 +551,8 @@ def errors(model: DataModel) -> list[str]:
     problems: list[str] = []
     raw = model.raw
     check_field_names(raw, problems)
+    if not problems:
+        check_fields(model, problems)
     if problems:
         return problems
     checks: Iterable[Any] = (

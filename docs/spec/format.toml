@@ -3,16 +3,18 @@
 
 # The bytes of the Ciphered Private Bus message format, in machine-readable form: named numbers,
 # cipher suites, structures, messages, packets, labels, key derivation and registries. This file is
-# a normative part of the specification: where it and docs/spec/format.md differ, this file is
-# right. .github/scripts/check_format.py builds docs/spec/format-schema.json from it and checks the
-# document against it. How a device acts on these bytes is said in docs/spec/format.md.
+# a normative part of the specification, and docs/spec/format-schema.json is built from it. How a
+# device acts on these bytes is said in docs/spec/format-rules.toml. Each `section` is a section of
+# docs/spec/format.md, which says in a few words what the section is for.
 #
 # How to read it:
 #   [numbers]      a number that means something, by its name. `schema = false` marks a number that
 #                  format-schema.json does not list.
 #   [lengths]      a length in bytes that the cipher suite sets, for each suite; a suite that is
 #                  left out does not define the length, nor anything that uses it.
-#   [limits]       a count that the cipher suite sets, for each suite.
+#   [limits]       a count that the cipher suite sets, for each suite. In `origin_in_suite`, v is the
+#                  number of failed packets, L the blocks of the longest of them, q and s are the
+#                  packets and blocks sealed, and P is `gost_longest_packet_blocks`.
 #   [suites]       the algorithms of a cipher suite and how their keys and signatures are written.
 #   [quantities]   what a number in a field means, once for every field that holds it. A field
 #                  holds the quantity of its own name, or the one its `quantity` names.
@@ -128,7 +130,7 @@ origin = "The longest name in D-Bus ([DBUS])."
 value = 1024
 unit = "bytes"
 says = "The longest payload of a data packet, one maximum for every group."
-origin = "The largest data payload of a high-speed USB endpoint ([USB2], Section 5.7.3); the whole packet then fits one UDP datagram at the minimum IPv6 MTU."
+origin = "The largest data payload of a high-speed USB endpoint ([USB2], Section 5.7.3); the whole packet then fits one UDP datagram at the minimum IPv6 MTU of 1280 bytes ([RFC8200], Section 5)."
 
 [numbers.default_kept_owner_key_updates]
 value = 255
@@ -357,13 +359,26 @@ in_suite = { 0x0005 = 32 }
 says = "The failed packets allowed under one key."
 in_suite = { 0x0001 = "2^46", 0x0002 = "2^46", 0x0003 = "2^46", 0x0004 = "2^63", 0x0005 = "2^21", 0x0006 = "2^63" }
 counted_in = { 0x0001 = "blocks", 0x0002 = "blocks", 0x0003 = "blocks", 0x0004 = "blocks", 0x0005 = "packets", 0x0006 = "blocks" }
-origin = "The chance of one forgery stays at or below 2^-57: [AEAD-LIMITS], Sections 6.2.2 and 6.3.2; [RFC9058], Section 6."
+origin = "The chance of one forgery stays at or below 2^-57, the target of [RFC9001], Appendix B. The count is in packets in suite 0x0005, because the bound of MGM grows with the square of the length."
+
+[limits.Nfail.origin_in_suite]
+0x0001 = "The chance is at most v × (L + 1) / 2^103 ([AEAD-LIMITS], Section 6.3.2), and 2^46 = 2^-57 × 2^103."
+0x0002 = "As in suite 0x0001."
+0x0003 = "As in suite 0x0001."
+0x0004 = "The chance is at most 2 × v × (L + 1) / 2^128 while s + q + v is below 2^64 ([AEAD-LIMITS], Section 6.2.2); with `Nseal` it stays so, and the chance is at most 2^-64."
+0x0005 = "A key of TLSTREE seals at most 8 packets, so one failed packet of at most P blocks succeeds with a chance of at most 3 × (9P + 35)^2 / 2^128 + 2^-127, below 2^-78.37 ([RFC9058], Section 6). This is derived from the bound of MGM; [RFC9367] states limits only for TLS records of at most 2^14 bytes."
+0x0006 = "As in suite 0x0004, on the assumption that SM4 behaves as a random permutation, which [AEAD-LIMITS], Section 6.2, makes for AES. There is no separate source for SM4."
 
 [limits.Nseal]
 says = "The blocks sealed under one key; a suite that is left out has no such limit."
 in_suite = { 0x0004 = "2^36 - 1", 0x0005 = "2^42", 0x0006 = "2^36 - 1" }
 counted_in = { 0x0004 = "blocks", 0x0005 = "blocks", 0x0006 = "blocks" }
-origin = "The chance to tell the packets from random data stays at or below 2^-57: [AEAD-LIMITS], Section 6.2.1; [RFC9058], Section 6."
+origin = "The chance to tell the packets from random data stays at or below 2^-57, the target of [RFC9001], Appendix B. ChaCha20-Poly1305 has no such limit ([AEAD-LIMITS], Section 6.3.1)."
+
+[limits.Nseal.origin_in_suite]
+0x0004 = "The chance is at most (s + q + 1)^2 / 2^129 ([AEAD-LIMITS], Section 6.2.1)."
+0x0005 = "The chance is at most 3 × (s + 4q)^2 / 2^128 for each key of TLSTREE ([RFC9058], Section 6), which seals at most 8 packets, and so at most 3 × (8P + 32) × (s + 4q) / 2^128 for all of them. Every packet has at least 2 blocks of associated data, so s + 4q is at most twice the count. This is derived from the bound of MGM; [RFC9367] states no such limit."
+0x0006 = "As in suite 0x0004, on the assumption that SM4 behaves as a random permutation, as for `Nfail`."
 
 # --------------------------------------------------------------------------------- cipher suites
 
@@ -394,17 +409,17 @@ authenticated_encryption = { algorithm = "ChaCha20-Poly1305", source = "[RFC8439
 hash = { algorithm = "SHA-256", source = "[FIPS180-4]" }
 key_derivation = { algorithm = "HKDF with SHA-256", source = "[RFC5869]" }
 short_code = { exchange = "spake2plus", ciphersuite = "P-256, SHA256, HKDF-SHA256, HMAC-SHA256", stretching = "PBKDF2 with HMAC-SHA256" }
-why = "Both private keys can be kept in the key storage of the hardware of a device ([APPLE-PQ], [ANDROID-PQ])."
+why = "Both private keys can be kept in the key storage of the hardware of a device ([APPLE-PQ], [ANDROID-PQ]). The owner key signs for the whole group, so it is of security category 5 and the device key of category 3 ([FIPS204], Section 4, Table 1)."
 
 [suites.0x0004]
 device_signature = { algorithm = "ML-DSA-87", source = "[FIPS204]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
 owner_signature = { algorithm = "ML-DSA-87", source = "[FIPS204]", public_key = "as_the_algorithm_gives_it", signature = "as_the_algorithm_gives_it" }
-key_encapsulation = { algorithm = "ML-KEM-1024", source = "[FIPS203]", public_key = "as_the_algorithm_gives_it" }
+key_encapsulation = { algorithm = "ML-KEM-1024", source = "[FIPS203], Sections 7.2 and 7.3", public_key = "as_the_algorithm_gives_it" }
 authenticated_encryption = { algorithm = "AEAD_AES_256_GCM", source = "[RFC5116], Section 5.2" }
 hash = { algorithm = "SHA-384", source = "[FIPS180-4]" }
 key_derivation = { algorithm = "HKDF with SHA-384", source = "[RFC5869]" }
 short_code = { exchange = "spake2plus", ciphersuite = "P-384, SHA512, HKDF-SHA512, HMAC-SHA512", stretching = "PBKDF2 with HMAC-SHA512" }
-why = "Only algorithms of the Commercial National Security Algorithm Suite 2.0 ([CNSA2])."
+why = "Only algorithms of the Commercial National Security Algorithm Suite 2.0 ([CNSA2]; [CNSA2-TLS], Section 3). ML-KEM-1024 stands alone; unlike a hybrid, it keeps no security if ML-KEM fails ([HPKE-PQ], Section 7.1)."
 
 [suites.0x0005]
 device_signature = { algorithm = "GOST R 34.10-2012 with a 256-bit key, scheme gostr34102012_256a, curve id-tc26-gost-3410-2012-256-paramSetA", source = "[RFC7091], Section 6.1; [RFC9367], Sections 5.1 and 5.2 and Appendix A.1.2", public_key = "x_y_little_endian", signature = "r_s_little_endian", hash_as_number = "little-endian; e is that number modulo q, or 1 if the result is 0" }
@@ -415,6 +430,7 @@ hash = { algorithm = "GOST R 34.11-2012 with a 256-bit output", source = "[RFC69
 key_derivation = { algorithm = "HKDF over HMAC with GOST R 34.11-2012, 256-bit", source = "[RFC7836], Section 4.1.1" }
 short_code = { exchange = "sespake", ciphersuite = "id-tc26-gost-3410-2012-256-paramSetA, GOST R 34.11-2012 256-bit, HMAC_GOSTR3411_2012_256", stretching = "F of [RFC8133] with HMAC_GOSTR3411_2012_512" }
 protects_against_a_quantum_attacker = false
+why = "The algorithms of the cipher suite TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S of TLS 1.3 ([RFC9367]). HPKE assigns no `kem_id` to this curve, so it is the number of the suite."
 
 [suites.0x0006]
 device_signature = { algorithm = "SM2 with SM3 on curveSM2, identifier 1234567812345678", source = "[RFC8998], Section 3.2.1", public_key = "uncompressed_point", signature = "r_s_big_endian" }
@@ -424,6 +440,7 @@ authenticated_encryption = { algorithm = "AEAD_SM4_GCM", source = "[RFC8998], Se
 hash = { algorithm = "SM3", source = "[RFC8998], Section 3.5" }
 key_derivation = { algorithm = "HKDF with SM3", source = "[RFC8998], Section 3.4" }
 protects_against_a_quantum_attacker = false
+why = "The algorithms of the cipher suite TLS_SM4_GCM_SM3 of TLS 1.3 ([RFC8998]), which fixes no encodings; they are those of suite 0x0001. HPKE assigns no `kem_id` to this curve, so it is the number of the suite. The key exchange of SM2 is not used, as in [RFC8998], Section 3.4."
 
 [encodings.uncompressed_point]
 says = "0x04, then the x and y coordinates, each big-endian."
@@ -1481,6 +1498,7 @@ fields = [
 section = "10.1"
 kind = "struct"
 says = "The `info` of HKDF-Expand."
+why = "The HkdfLabel of [RFC8446], Section 7.1. The context has a 2-byte length, because a KeyContext holds a public key of the group owner, which can exceed 255 bytes in a private-use suite."
 fields = [
   { name = "length", type = "uint16", quantity = "key_material_length" },
   { name = "label", type = "opaque", list = { size = "uint8", floor = "min_label_length" }, says = "A label of [labels]." },
@@ -1502,6 +1520,7 @@ short_code = 0x03
 section = "10.2"
 kind = "struct"
 says = "Everything that names one direction of an exchange, from the session `sender_session` to `receiver_session`."
+why = "A packet is opened only by the session it was made for, and the keys depend on both encapsulations whether or not the key encapsulation binds a shared secret to its encapsulation."
 fields = [
   { name = "exchange", type = "Exchange" },
   { name = "cipher_suite", type = "CipherSuite" },
@@ -1520,6 +1539,7 @@ fields = [
 section = "10.3"
 kind = "struct"
 says = "The input of the binder: the fields of the NewDeviceAnnouncement that it binds to the code secret."
+why = "The new device shows that it knows the code secret without sending it, as with the binder of a pre-shared key in [RFC8446], Section 4.2.11.2."
 fields = [
   { name = "label", type = "opaque", list = { size = "uint8", floor = "min_label_length" }, label = "binder" },
   { name = "device_key", type = "opaque", length = "Nkd" },
@@ -1739,7 +1759,7 @@ is = "HMAC(code_secret, BinderInput)"
 # -------------------------------------------------------------------- the short bootstrapping code
 
 [short_code.spake2plus]
-source = "[RFC9383]"
+source = "[RFC9383]; the points M and N of each ciphersuite are in its Section 4. PBKDF2 is that of [RFC8018], Section 5.2."
 prover = "The host, which knows the code."
 verifier = "The new device, which keeps `w0` and `L`, not the code."
 digits = "short_code_digits"
@@ -1756,6 +1776,7 @@ keys = "`K_main`, `K_confirmP`, `K_confirmV` and `K_shared` of [RFC9383], Sectio
 
 [short_code.sespake]
 source = "[RFC8133]"
+why = "No ciphersuite of SPAKE2+ uses a GOST curve ([RFC9383], Section 4)."
 subject_a = "The host, which knows the password."
 subject_b = "The new device, which keeps `ind`, `salt` and `Q_PW`, not the code."
 digits = "gost_short_code_digits"

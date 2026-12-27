@@ -2,9 +2,9 @@
 # Copyright (C) 2026 HunterEwok
 
 # Checks docs/spec/format.toml (names, kinds, labels, registries) and docs/spec/format-rules.toml (one
-# outcome for each state and input), that docs/spec/format.md (types, sizes, widths, kinds,
-# requirements, transitions, section references) says the same, and that docs/spec/format-schema.json
-# is the file built from format.toml, byte for byte.
+# outcome for each state and input) and the sizes that their texts state, that each section of
+# docs/spec/format.md names its data and states no other requirement, and that
+# docs/spec/format-schema.json is the file built from format.toml, byte for byte.
 
 name: format
 
@@ -28,5 +28,6 @@ jobs:
           python3 -m unittest discover -s .github/scripts -p 'test_check_format.py'
           python3 -m unittest discover -s .github/scripts -p 'test_format_data.py'
           python3 -m unittest discover -s .github/scripts -p 'test_format_rules.py'
+          python3 -m unittest discover -s .github/scripts -p 'test_format_sizes.py'
       - name: Check the message format and its schema file
         run: python3 .github/scripts/check_format.py

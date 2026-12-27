@@ -1232,9 +1232,9 @@ for and does what the core says; this section lists where an application can bre
 
 The table `docs/spec/api-trace.toml` connects the interface to the documents and models of the bus.
 It has a row for every step of the honest parties of the bus model, every rule of the honest
-parties of the key model, every message kind and packet kind, every row of the tables of format
-Sections 1.3 and 9.4, every sentence of the Goals that names the application or a report, some rules
-of the message format, and every rule of this document that the interface itself adds. Each row
+parties of the key model, every message kind and packet kind, every row of the table of format
+Section 1.3, every sender and receiver of a packet, every sentence of the Goals that names the
+application or a report, some rules of the message format, and every rule of this document that the interface itself adds. Each row
 names the elements of the interface by which an application drives or observes its item; steps and
 rules of the attacker are listed with a reason. `check_api.py` checks that every source has its
 rows, that every element a row names exists, and that every function, event, record and destination
@@ -1558,9 +1558,9 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `[[message_kind]]` | 28 | message kinds, format 16.1 |
 | `[[packet_kind]]` | 10 | packet kinds, format 16.2 |
 | `[[message_route]]` | 13 | rows of the table of format 1.3 |
-| `[[packet_route]]` | 8 | rows of the table of format 9.4 |
+| `[[packet_route]]` | 8 | senders and receivers of the packets, format.toml |
 | `[[goal]]` | 37 | sentences of goals.md |
-| `[[format_rule]]` | 17 | rules of format.md |
+| `[[format_rule]]` | 17 | rules of format-rules.toml |
 | `[[interface_rule]]` | 17 | rules of the C interface, api.md |
 
 <!-- END REFERENCE -->

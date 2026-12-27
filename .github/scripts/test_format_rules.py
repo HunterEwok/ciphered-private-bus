@@ -42,8 +42,8 @@ class RulesOfTheFormat(unittest.TestCase):
         for phrase in phrases:
             self.assertTrue(any(phrase in e for e in found), f"{phrase!r} is not in {found}")
 
-    def expect_difference(self, phrase: str, document: str | None = None) -> None:
-        found = f.compare(self.rules, document or self.document)
+    def expect_difference(self, phrase: str) -> None:
+        found = f.compare(self.raw, self.document)
         self.assertTrue(any(phrase in e for e in found), f"{phrase!r} is not in {found}")
 
 
@@ -142,12 +142,13 @@ class Data(RulesOfTheFormat):
 
 class Document(RulesOfTheFormat):
     def test_the_document_says_the_same(self):
-        self.assertEqual(f.compare(self.rules, self.document), [])
+        self.assertEqual(f.compare(self.raw, self.document), [])
 
     def test_requirement_in_other_words(self):
-        self.statement("R-001")["says"] = "A device takes every message."
-        self.expect_difference("R-001: format.md, Section 3.2, does not say")
-        self.expect_difference("format.md 3.2: 0 requirements of the data say")
+        said = next(s for s in f.statements(self.raw) if s.topic == "protection_of_a_device" and "level" in s.entry)
+        said.entry["says"] = "A device MUST NOT hold a key."
+        self.expect_difference(f"{said.entry['id']}: format.md, Section 15, does not say it")
+        self.expect_difference("format.md 15: 0 requirements of the data say")
 
     def test_section_references_and_topic_names_are_the_same_words(self):
         topics = {"host_line", "bootstrapping_code"}
@@ -156,24 +157,6 @@ class Document(RulesOfTheFormat):
             f.plain(said, topics), f.plain("**Checks.** checks it as Section 7.4 says (Section 8.1);", topics)
         )
         self.assertNotEqual(f.plain(said, topics), f.plain("Checks it as `other` says.", topics))
-
-    def test_states_and_inputs(self):
-        self.raw["states"]["stopped"]["name"] = "Halted"
-        self.expect_difference("do not list the same states")
-        self.raw["inputs"]["startup"]["kind"] = "message"
-        self.expect_difference("the input startup is a message in the data")
-
-    def test_row_of_other_states(self):
-        self.outcome("T-001")["states"].append("stopped")
-        self.expect_difference("T-001: format.md C.3 has no row with these states and inputs")
-
-    def test_event_next_state_and_section(self):
-        case = self.outcome("T-001")["cases"][0]
-        case.update(events=["CPB_EVENT_EPOCH_CHANGED"], next=["stopped"])
-        self.outcome("T-001")["see"] = ["host_line"]
-        self.expect_difference("names CPB_EVENT_EPOCH_CHANGED")
-        self.expect_difference("T-001: the next states are {'Stopped'}")
-        self.expect_difference("T-001: only one of format.md C.3 and the data cites Section")
 
 
 if __name__ == "__main__":

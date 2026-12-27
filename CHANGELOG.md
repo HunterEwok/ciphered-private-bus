@@ -8,13 +8,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
-- The bytes of the message format as data, `docs/spec/format.toml`: numbers, cipher suites, structures,
-  labels, key derivation and registries. It is a normative part of the specification and takes
-  precedence over the text of `docs/spec/format.md`; `docs/spec/format-schema.json` is built from it and
-  now gives the largest size of an AnnouncementWithState.
-- The rules of the message format as data, `docs/spec/format-rules.toml`: what a device checks, takes, keeps,
-  sends and reports, with one outcome for each pair of a state and an input. It is a normative part of the
-  specification and takes precedence over the text of `docs/spec/format.md`.
+- The message format as data, in two normative files: `docs/spec/format.toml` holds the bytes (numbers,
+  cipher suites, structures, labels, key derivation, registries), and `docs/spec/format-schema.json` is built
+  from it; `docs/spec/format-rules.toml` holds what a device checks, takes, keeps, sends and reports, with
+  one outcome for each pair of a state and an input. `docs/spec/format.md` keeps its sections and their
+  numbers, names the data of each, and holds how to read the data, the security considerations and the
+  references.
 - The core confirms the owner key of each epoch: every group state it writes carries the owner key
   confirmation, the first approval of an epoch asks for two signatures in turn, and a device takes no
   group state of an epoch signed with another owner key than the one it holds for that epoch.

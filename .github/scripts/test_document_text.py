@@ -45,20 +45,6 @@ class Units(unittest.TestCase):
     def test_sentence_with_a_key_word_outside_its_definition(self) -> None:
         self.assertEqual([unit.section for unit in d.keyword_units(FORMAT)], ["3.5"])
 
-    def test_what_a_receiver_checks(self) -> None:
-        found = [(unit.section, unit.text) for unit in d.receiver_check_units(FORMAT)]
-        self.assertEqual(
-            found,
-            [
-                ("3.5", "has a `kind` it does not know;"),
-                ("3.5", "has a signature that does not verify."),
-                ("3.5", "The bus has no error messages: a device that discards a message sends nothing."),
-                ("7.4", "The receiver checks it in this order, and discards it at the first check that fails:"),
-                ("7.4", "The signature verifies."),
-                ("7.4", "The line leads to the root."),
-            ],
-        )
-
     def test_section_numbers(self) -> None:
         self.assertEqual(d.section_number("3.5. Reading a Message"), "3.5")
         self.assertEqual(d.section_number("C.3. Transitions"), "C.3")

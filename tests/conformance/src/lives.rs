@@ -35,7 +35,7 @@ use crate::manage::{
     self, Change, FormerHost, approve_in_flight, approve_on_captured_host, approve_on_new_host, close_group_in_flight,
     move_host_to_captured_in_flight, update_owner_key_in_flight, update_owner_key_on,
 };
-use crate::owed::{stop_told_at_a_start, what_followed};
+use crate::owed::{reason_of_a_stop, what_followed};
 use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
 
@@ -1174,22 +1174,20 @@ pub fn a_transfer_passes(world: &mut World, test: &str, sender: &Member, receive
 const DATA_PACKETS: usize = 2;
 
 /// The calls since `mark` that returned a status the text does not give them: those that `admits` does not
-/// give in a running group, except `CPB_STATUS_STOPPED` of a device that has reported that it stopped or reports
-/// it at that start.
+/// give in a running group, except `CPB_STATUS_STOPPED` of a device that has stopped (`reason_of_a_stop`).
 #[must_use]
 pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_status) -> bool) -> Vec<String> {
     let mut stopped = BTreeSet::new();
     let mut found = Vec::new();
     for (place, entry) in world.history.iter().enumerate() {
         let Participant::Device(device) = entry.participant else { continue };
+        let after = world.history.get(place.saturating_add(1)..).unwrap_or_default();
+        if reason_of_a_stop(entry, after).is_some() {
+            stopped.insert(device);
+        }
         match &entry.happening {
-            Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_STOPPED => {
-                stopped.insert(device);
-            }
             Happening::Call(call) | Happening::Delivered { call, .. } if place >= mark => {
-                let after = world.history.get(place.saturating_add(1)..).unwrap_or_default();
-                let is_told = stopped.contains(&device) || stop_told_at_a_start(entry, after).is_some();
-                let is_of_a_stopped = is_told && call.status == cpb_status::CPB_STATUS_STOPPED;
+                let is_of_a_stopped = stopped.contains(&device) && call.status == cpb_status::CPB_STATUS_STOPPED;
                 if !is_of_a_stopped && !admits(call.function, call.status) {
                     found.push(format!("device {device}: {} returned {:?}", call.function, call.status));
                 }
@@ -1204,15 +1202,53 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
 mod tests {
     use std::collections::BTreeSet;
 
-    use cpb_simulator::{Random, World};
+    use cpb_simulator::device::{Call, DeviceConfig};
+    use cpb_simulator::interface::{Event, EventDetail};
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::{Entry, Happening, RecordMark};
+    use cpb_simulator::{Participant, Random, World};
+    use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status, cpb_stop_reason};
 
-    use super::{Life, Move, faults_of_a_life, next_move};
+    use super::{Life, Move, faults_of_a_life, next_move, unlawful_calls};
     use crate::{Failure, life_cycle_suite};
 
     const TEST: &str = "tests/conformance/src/lives.rs::lives_of_captured_devices_alone_go_on_and_end_in_quiet";
     const LIVES: u64 = 16;
     const STEPS: usize = 150;
     const CAPTURED_ALONE: usize = 4;
+
+    /// A former host that lost its power while it deleted its host records, after the record of its removal, gives
+    /// that it stopped at its next start, deletes the rest and only then reports the stop. Without that record and
+    /// that report it may not.
+    #[test]
+    fn a_removed_former_host_may_stop_before_it_reports_it() {
+        const SEED: u64 = 1;
+        const MARK: RecordMark = RecordMark { length: 1, hash: 1 };
+        let removed = RecordName { kind: cpb_record_kind::CPB_RECORD_REMOVED.0, index: 0 };
+        let hosted = RecordName { kind: cpb_record_kind::CPB_RECORD_HOSTED_GROUP.0, index: 1 };
+        let call = |function, status| Happening::Call(Call { function, status });
+        let start = || call("cpb_core_start_session", cpb_status::CPB_STATUS_STOPPED);
+        let deletes = || Happening::StoreAsked { store_id: 1, name: hosted, record: None };
+        let confirms = || call("cpb_core_confirm_store", cpb_status::CPB_STATUS_OK);
+        let held = |names: &[RecordName]| Happening::RecordsHeld(names.iter().map(|name| (*name, MARK)).collect());
+        let told = Happening::Event(Event {
+            kind: cpb_event_kind::CPB_EVENT_STOPPED,
+            state_version: 0,
+            detail: EventDetail::Stopped { reason: cpb_stop_reason::CPB_STOP_REMOVED.0 },
+        });
+        let found = |happenings: Vec<Happening>| {
+            let mut world = World::new(SEED);
+            world.add_device("former host", DeviceConfig::new(life_cycle_suite()));
+            let of_the_device = |happening| Entry { time: 0, participant: Participant::Device(0), happening };
+            world.history.extend(happenings.into_iter().map(of_the_device));
+            unlawful_calls(&world, 0, |_, status| status == cpb_status::CPB_STATUS_OK).len()
+        };
+        let both = [hosted, removed];
+        assert_eq!(found(vec![held(&both), start(), deletes(), confirms(), told.clone()]), 0);
+        assert_eq!(found(vec![held(&both), start(), deletes(), Happening::PowerLost]), 0);
+        assert_eq!(found(vec![held(&[hosted]), start(), deletes(), confirms(), told]), 0);
+        assert_eq!(found(vec![held(&[hosted]), start(), deletes(), confirms()]), 1);
+    }
 
     /// The moves that need no core.
     #[test]

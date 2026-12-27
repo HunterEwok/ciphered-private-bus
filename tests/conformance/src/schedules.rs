@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Choices, Faults, Participant, Start, World};
@@ -19,7 +18,7 @@ use crate::manage::{
     update_owner_key_on,
 };
 use crate::observe::{holds_record, suite_lengths};
-use crate::owed::stop_told_at_a_start;
+use crate::owed::reason_of_a_stop;
 use crate::{Claim, Failure, Strength, record};
 
 /// The bytes of an `epoch` (format 5).
@@ -200,8 +199,8 @@ pub fn make_host(world: &mut World, test: &str, group: &mut Group, device: usize
 }
 
 /// The calls since `mark` that returned a status `admits` does not give their function, by participant and
-/// function. A device that reported that the group owner removed it gives `CPB_STATUS_STOPPED` from then on,
-/// after a restart too, and at the start at which it reports it (api.md 3.3, 7.4).
+/// function. A device that stopped because the group owner removed it (`reason_of_a_stop`) gives
+/// `CPB_STATUS_STOPPED` from then on, after a restart too (api.md 3.3, 7.4).
 #[must_use]
 pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_status) -> bool) -> Vec<String> {
     let mut removed = BTreeSet::new();
@@ -209,15 +208,13 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
     let entries = world.history.get(mark..).unwrap_or_default();
     for (place, entry) in entries.iter().enumerate() {
         let participant = entry.participant;
+        let after = entries.get(place.saturating_add(1)..).unwrap_or_default();
+        if reason_of_a_stop(entry, after) == Some(cpb_stop_reason::CPB_STOP_REMOVED) {
+            removed.insert(participant);
+        }
         match &entry.happening {
-            Happening::Event(event) if tells_of_the_removal(event) => {
-                removed.insert(participant);
-            }
             Happening::Call(call) | Happening::Delivered { call, .. } => {
-                let after = entries.get(place.saturating_add(1)..).unwrap_or_default();
-                let is_told = removed.contains(&participant)
-                    || stop_told_at_a_start(entry, after).is_some_and(tells_of_the_removal);
-                let is_stopped = call.status == cpb_status::CPB_STATUS_STOPPED && is_told;
+                let is_stopped = call.status == cpb_status::CPB_STATUS_STOPPED && removed.contains(&participant);
                 let is_judged = !matches!(participant, Participant::Attacker | Participant::Captured(_));
                 if is_judged && !is_stopped && !admits(call.function, call.status) {
                     unlawful.push(format!("{participant:?}: {} returned {:?}", call.function, call.status));
@@ -227,11 +224,6 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
         }
     }
     unlawful
-}
-
-/// Whether a device reports with `event` that it stopped because the group owner removed it.
-fn tells_of_the_removal(event: &Event) -> bool {
-    matches!(event.detail, EventDetail::Stopped { reason } if reason == cpb_stop_reason::CPB_STOP_REMOVED.0)
 }
 
 /// Whether the host moved to its epoch by an owner key update and the group owner has approved no group
@@ -416,7 +408,7 @@ mod tests {
         starts_beside_a_kept_record(&world, 0, KIND)
     }
 
-    /// A stopped status is lawful from the report of the removal on, at the start that brings that report too, and
+    /// A stopped status is lawful from the report of the removal on, from the start that this report follows on, and
     /// for no other device.
     #[test]
     fn a_removed_device_alone_may_give_that_it_stopped() {
@@ -446,7 +438,8 @@ mod tests {
         assert_eq!(found(vec![stopped(0), told(removed)]), 0);
         assert_eq!(found(vec![stopped(0), told(copied)]), 1);
         assert_eq!(found(vec![stopped(0)]), 1);
-        assert_eq!(found(vec![stopped(0), not_a_start(), told(removed)]), 2);
+        assert_eq!(found(vec![stopped(0), not_a_start(), told(removed)]), 0);
+        assert_eq!(found(vec![not_a_start(), stopped(0), told(removed)]), 1);
         assert_eq!(found(vec![told(removed), stopped(1)]), 1);
         assert_eq!(found(vec![told(copied), stopped(0)]), 1);
     }

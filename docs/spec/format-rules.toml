@@ -343,7 +343,13 @@ rules = [
   { says = "The recovery key of an epoch is another key than its confirming key." },
   { says = "The update is signed with `confirming_key.public_key` over the `SignatureContent` of the cipher suite and the Group of epoch w.", see = ["signatures"] },
   { says = "An OwnerKeyUpdate does not state w + 1: the device counts it." },
-  { id = "R-016", says = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `confirming_key.cipher_suite` are the suite of its group, `RefHash(\"CPB recovery key\", confirming_key)` equals `G.recovery_key_hash`, the link's `recovery_key_hash` differs from `G.recovery_key_hash`, and the signature verifies with `confirming_key.public_key`." },
+  { id = "R-016", check = [
+    { name = "CPB_CHECK_NONE", when = "The update is the one approved on the device and not yet taken." },
+    { name = "CPB_CHECK_CAPACITY", when = "The device still records another change of its group, or has no room for this one." },
+    { name = "CPB_CHECK_EPOCH", when = "The `group` of the link is not the Group the device holds, or that Group is of the epoch `max_epoch`." },
+    { name = "CPB_CHECK_RECOVERY_KEY", when = "The key that the link reveals is not the one that the Group names, or the new recovery key is that same key." },
+    { name = "CPB_CHECK_SIGNATURE", when = "The signature does not verify." },
+  ], says = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `confirming_key.cipher_suite` are the suite of its group, `RefHash(\"CPB recovery key\", confirming_key)` equals `G.recovery_key_hash`, the link's `recovery_key_hash` differs from `G.recovery_key_hash`, and the signature verifies with `confirming_key.public_key`." },
   { says = "A device that has taken a link holds the Group of epoch w + 1, made of `confirming_key.public_key`, `G.epoch + 1` and the link's `recovery_key_hash`, and moves into that epoch." },
   { says = "A list of OwnerKeyUpdate values is in order of epoch, each link's `group` equal to the Group that the link before it reached." },
   { says = "By itself an owner key update changes neither the host, nor the group members, nor the permissions ([GOALS], Group Life Cycle, step 8)." },
@@ -517,6 +523,8 @@ rules = [
   { says = "A group member takes copied key evidence only about the key of a line it holds: its own, that of the host, or that of a device whose session it holds." },
   { says = "The host takes copied key evidence about the key of any line of its group state." },
   { says = "A device that has been bootstrapped takes no copied key evidence that another device has made; two announcements of its host that it took from messages, with the same `boot_count` and different `session_key` values, are evidence that it makes itself, holds and reports to the application.", see = ["bootstrap"] },
+  { says = "A bootstrapped device that has made such evidence does not stop: it keeps its group state, its Group and its state, ends the pipe with that host and takes no further announcement of it, but still takes a HostLine with its own line, an owner key update and the group closure." },
+  { says = "It sends the evidence once to the host of the group state it holds, which is that same device, and then keeps only the key reference; if it restarts before that, it sends the evidence only once another device is the host." },
   { id = "R-024", check = "CPB_CHECK_LINE_NOT_HELD", says = "A device discards other evidence without checking it." },
   { check = "CPB_CHECK_COPIED_KEY", says = "A group member that already keeps a key as copied discards further evidence about it without checking it." },
   { says = "A group member that takes evidence reports it to the application and, unless the evidence came from the host in an evidence packet, sends it at once to the host as a message of its own." },
@@ -636,7 +644,7 @@ checks = [
     { name = "CPB_CHECK_KEY_REVOKED", when = "The line is in `revoked`, which the device looks up only after the permission." },
   ], says = "It does not keep that key as copied, holds no evidence about it that it has checked, and the group state certificate it holds does not list that line in `revoked`.", see = ["copied_key_evidence", "group_state_certificate"] },
   { check = "CPB_CHECK_SESSION", says = "Its `boot_count` is not lower than that of the announcement of that device that the receiver holds; with a lower one the receiver looks only at what it checks before it sends that announcement back.", see = ["copied_key_evidence"] },
-  { check = "CPB_CHECK_EPOCH", says = "It is of the epoch that the receiver holds; one of a later epoch that comes with a later pair still draws the state request packet of the next check.", see = ["session_announcement"] },
+  { check = "CPB_CHECK_EPOCH", says = "It is of the epoch that the receiver holds; one of a later epoch that comes with a later pair fails not this check but the next one.", see = ["session_announcement"] },
   { id = "R-036", check = "CPB_CHECK_GROUP_STATE_NUMBER", says = "(`group_state_epoch`, `group_state_number`) is the pair of the group state it holds; with a later pair it discards the message and asks the host for that group state with a state request packet, and with an earlier one it discards the message.", see = ["group", "state_request"] },
   { check = "CPB_CHECK_MALFORMED", says = "The `permissions` of the line are well formed for the `line_count` of that group state.", see = ["line_set"] },
   { id = "R-037", check = [
@@ -682,7 +690,8 @@ rules = [
   { says = "If the group member holds no such session, it sends nothing and goes on with its own session." },
   { id = "R-034", says = "A group member checks the announcement of the host of the group state it holds with the line of that host it holds, and takes it only if it does not keep the host's key as copied.", see = ["host_line", "group_state_update", "copied_key_evidence"] },
   { says = "An announcement of an epoch other than its own never passes these checks, since the group member keeps no Group of that epoch.", see = ["session_announcement"] },
-  { says = "One of an earlier epoch draws no state request packet either, whatever its pair." },
+  { says = "One of an earlier epoch draws no state request packet either, whatever its pair, nor does one of a later epoch whose pair is not later than that of the receiver." },
+  { says = "The receiver sends the state request packet before it checks the signature of the announcement, but sends none while it stores that group state or a later one.", see = ["state_request"] },
 ]
 
 [topics.removal_notice]
@@ -704,6 +713,7 @@ rules = [
   { says = "A device that is the host itself answers a KeyNotInGroup too.", why = "The group owner may have made another device the host." },
   { id = "R-041", says = "A new device that no group state it held has named, a host without a group state and a host that has taken the group closure discard a KeyNotInGroup." },
   { says = "A device of an epoch older than the oldest update the host holds gets nothing from it.", see = ["host_line"] },
+  { says = "The host has bootstrapped a new device, as far as this topic goes, once it holds an admission request for it or the keys of a bootstrapping exchange with it; before that it answers its announcement as that of a device it does not know.", see = ["admission_request", "bootstrap"] },
   { says = "The host sends no KeyNotInGroup for an announcement with a lower `boot_count` than the one it remembers of that key, nor for one of a later epoch than that of its group state.", why = "It has no group state of that epoch to prove the absence with." },
   { says = "The host answers no session of a key again, in either step, while it remembers that it has answered it." },
   { says = "For that the host keeps only the key reference and the session reference of what it has answered in its own session, in volatile memory; it stores nothing else for a device it does not name." },
@@ -860,14 +870,15 @@ rules = [
     { name = "CPB_CHECK_DECAPSULATION", when = "ShortCodeDeviceAnnouncement: `Decap` rejects the encapsulation." },
     { name = "CPB_CHECK_BOOTSTRAPPING_CODE", when = "ShortCodeDeviceAnnouncement: a count of the code is at its limit." },
     { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeDeviceAnnouncement: the share or the key confirmation does not pass its check." },
-    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeConfirmation: no attempt awaits it." },
+    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeConfirmation: no window is open, or the session is not announced yet." },
     { name = "CPB_CHECK_ADDRESSEE", when = "ShortCodeConfirmation: `addressee` or `addressee_session` is another." },
-    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeConfirmation: the key confirmation does not verify." },
+    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeConfirmation: the device has not answered the host yet, so there is no attempt." },
     { name = "CPB_CHECK_ONCE", when = "ShortCodeConfirmation: the device has taken one already." },
+    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeConfirmation: the key confirmation does not verify, which ends the attempt." },
   ], says = "Each side takes the other's message only if its `addressee` and `addressee_session` name it and its session, `device`, `session_key` and `boot_count` of a ShortCodeDeviceAnnouncement repeat those of the ShortCodeAnnouncement, and its signature, where it has one, verifies; and it checks every element it receives as [RFC9383], Section 6, says." },
   { says = "Each side ends the attempt too if Z or V is the identity element." },
   { check = "CPB_CHECK_ONCE", says = "The host does not answer a ShortCodeAnnouncement while its code is in an exchange with another device that is not abandoned, one that the same device repeats too soon, or one whose salt gives the code number of an admission request that the host holds; to the same announcement, byte for byte, it sends the same answer again.", see = ["admission_request"] },
-  { says = "If the same ShortCodeDeviceAnnouncement comes again, the host sends its ShortCodeConfirmation again and after it the bootstrap packet, if it has sent one.", see = ["bootstrap"] },
+  { check = "CPB_CHECK_ONCE", says = "If a ShortCodeDeviceAnnouncement of the same exchange comes again and its signature verifies, the host discards it and counts nothing; if its encapsulation is the same and the bootstrap acknowledgement has not come yet, the host sends its ShortCodeConfirmation again and after it the bootstrap packet, if it has sent one.", see = ["bootstrap"] },
 ]
 
 [topics.short_code_attempts]
@@ -1510,7 +1521,7 @@ holds = [
   "Its device key, boot count and random seed, in nonvolatile memory.",
   "The group state of the bootstrap packet, the host's line and the Group of its epoch, in nonvolatile memory.",
   "After a group copy, the full group state, the recovery key proof and the owner key updates of the copy, and an owner key update that the group owner approved and it has not yet taken, in nonvolatile memory.",
-  "Copied key evidence that it has made itself of two announcements of its host, in nonvolatile memory.",
+  "Copied key evidence that it has made itself of two announcements of its host or, once it has sent it, only the key reference, in nonvolatile memory.",
   "Its session, its pipe with the host and the highest boot count it has taken from the host in that session, in volatile memory.",
 ]
 entered_by = ["Taking a bootstrap packet."]
@@ -2031,7 +2042,7 @@ see = ["copied_key_evidence", "sessions_of_other_devices"]
 
 [reactions.another_session_under_one_boot_count]
 when = "The device holds an announcement of the sender that it took from a message, with the same `boot_count` and another `session_key`, and the input passes the checks of `sessions_of_other_devices` that stand before that of the session."
-does = ["Takes the two announcements as copied key evidence, if it has room for it, and holds it in nonvolatile memory.", "As a group member, sends the evidence at once to the host, keeps only the key reference and drops that session.", "As the host, does with the evidence as with that of a message."]
+does = ["Takes the two announcements as copied key evidence, if it has room for it, and holds it in nonvolatile memory.", "As a group member, sends the evidence at once to the host, keeps only the key reference and drops that session.", "As a bootstrapped device, ends the pipe with the host, sends the evidence once to it, then keeps only the key reference, and goes on otherwise.", "As the host, does with the evidence as with that of a message."]
 check = [
   { name = "CPB_CHECK_CAPACITY", when = "There is no room for the evidence, and the device discards the input." },
 ]
@@ -2565,9 +2576,21 @@ does = ["Discards it and sends nothing."]
 why = "It failed a check that the device makes before it sends an announcement back."
 
 [[outcomes.cases]]
-when = "The input is not of the host, is of the epoch of the device or a later one, and has a later pair (`group_state_epoch`, `group_state_number`) than that of the group state the device holds."
-does = ["Discards it.", "Sends the host a state request packet."]
+when = "The input is not of the host and is of an earlier epoch than that of the device, whatever its pair (`group_state_epoch`, `group_state_number`)."
+does = ["Discards it and sends nothing."]
+check = "CPB_CHECK_EPOCH"
+
+[[outcomes.cases]]
+when = "The input is not of the host and has a later pair (`group_state_epoch`, `group_state_number`) than that of the group state the device holds."
+does = ["Discards it.", "Sends the host a state request packet, unless it already stores that group state or a later one."]
+check = "CPB_CHECK_GROUP_STATE_NUMBER"
 sends = ["state_request"]
+
+[[outcomes.cases]]
+when = "The input is not of the host and is of a later epoch than that of the device."
+does = ["Discards it and sends nothing."]
+check = "CPB_CHECK_EPOCH"
+why = "Its pair is not later: the sender has taken an owner key update and holds no group state of the new epoch yet."
 
 [[outcomes.cases]]
 when = "The device holds a session of the sender, which is not the host, and the line of the sender in the group state the device holds shows that no permission links the two any more."
@@ -2651,13 +2674,17 @@ check = "CPB_CHECK_EPOCH"
 why = "The host has no group state of that epoch to prove the absence with."
 
 [[outcomes.cases]]
-when = "`device` is neither the key reference of a line of the host's group state nor that of a new device that the host has bootstrapped, and the host does not remember that it has answered that session of that key."
+when = "`device` is neither the key reference of a line of the host's group state nor that of a new device that the host has bootstrapped, the host does not remember that it has answered that session of that key, and it has room for the answer."
 does = ["Answers with a KeyNotInGroup."]
 sends = ["key_not_in_group"]
 
 [[outcomes.cases]]
 when = "`device` is neither the key reference of a line of the host's group state nor that of a new device that the host has bootstrapped."
 does = ["Discards it."]
+check = [
+  { name = "CPB_CHECK_ONCE", when = "The host has answered that session of that key." },
+  { name = "CPB_CHECK_CAPACITY", when = "It has no room for the answer." },
+]
 
 [[outcomes.cases]]
 reaction = "lower_boot_count"
@@ -2679,7 +2706,8 @@ sends = ["host_line", "addressed_session_announcement", "certificate", "update_u
 
 [[outcomes.cases]]
 when = "`device` is the key reference of a new device that the host has bootstrapped, and the announcement verifies with the key of the new device announcement."
-does = ["Holds the session.", "Answers with an addressed session announcement, once for that pipe."]
+does = ["Holds the session, in place of an earlier one of a lower `boot_count`; if it is the session it holds already, keeps the announcement and leaves the pipe as it is.", "Once the admission request is stored, answers with an addressed session announcement, once for that pipe.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Sends no HostLine."]
+events = ["CPB_EVENT_PEER_SESSION_STARTED"]
 sends = ["addressed_session_announcement"]
 
 [[outcomes.cases]]
@@ -2757,6 +2785,11 @@ check = "CPB_CHECK_GROUP_CLOSED"
 when = "The input is the announcement of a group member, of an epoch the host serves."
 does = ["Answers it as a host does.", "Sends in the clear the owner key updates from the epoch of that group member on and then the group closure, or an update unavailable packet if it does not keep those updates."]
 sends = ["addressed_session_announcement", "owner_key_update", "group_closure", "update_unavailable"]
+
+[[outcomes.cases]]
+when = "The input is of a new device, which the host's group state does not name."
+does = ["Discards it and sends nothing."]
+check = "CPB_CHECK_LINE_NOT_HELD"
 
 [[outcomes.cases]]
 does = ["Discards it."]
@@ -3053,13 +3086,24 @@ inputs = ["short_code_device_announcement"]
 see = ["short_code", "short_code_attempts", "short_code_on_the_host", "short_code_in_suite_0x0005", "bootstrap"]
 
 [[outcomes.cases]]
-when = "The input does not answer the ShortCodeHostAnnouncement of the host."
+when = "The input does not answer the ShortCodeHostAnnouncement of the host, or fails a check of `short_code` up to that of its signature."
 does = ["Discards it."]
 
 [[outcomes.cases]]
-when = "The input is the one that the host has taken, byte for byte."
-does = ["Sends its ShortCodeConfirmation again, and after it the bootstrap packet, if it has sent one."]
+when = "The input comes again in the same exchange with the same encapsulation, and the bootstrap acknowledgement has not come yet."
+does = ["Discards it and counts nothing.", "Sends its ShortCodeConfirmation again, and after it the bootstrap packet, if it has sent one."]
+check = "CPB_CHECK_ONCE"
 sends = ["short_code_confirmation", "bootstrap"]
+
+[[outcomes.cases]]
+when = "The input comes again in the same exchange."
+does = ["Discards it and counts nothing."]
+check = "CPB_CHECK_ONCE"
+
+[[outcomes.cases]]
+when = "`Decap` rejects the encapsulation."
+does = ["Discards it."]
+check = "CPB_CHECK_DECAPSULATION"
 
 [[outcomes.cases]]
 when = "A count of the code is at its limit in suite 0x0005."
@@ -3156,7 +3200,7 @@ inputs = ["short_code_confirmation"]
 see = ["short_code", "short_code_attempts", "short_code_in_suite_0x0005"]
 
 [[outcomes.cases]]
-when = "The input does not answer the ShortCodeDeviceAnnouncement."
+when = "The input does not answer the ShortCodeDeviceAnnouncement, or the device has taken a ShortCodeConfirmation in this attempt already."
 does = ["Discards it."]
 
 [[outcomes.cases]]

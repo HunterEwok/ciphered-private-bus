@@ -230,6 +230,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   saved outside the host: until then it repeats the owner key update on another device if the new host is lost.
 - Message format: a `GroupState` begins with an `OwnerKeyConfirmation` (0x22) in place of its cipher suite and
   Group, and the first key of a `Group` is `confirming_key`.
+- Message format: `KeyContext` holds references to both encapsulations of the exchange, so the packet keys,
+  IVs and key pointers of every cipher suite change. In suite 0x0005 each failed packet adds 1 to the count
+  of its key, whatever its length, and the limit is 2^21 packets; a receiver discards a packet longer than
+  the longest of that suite without opening or counting it.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.

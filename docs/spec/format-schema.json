@@ -570,6 +570,51 @@
       }
     },
     {
+      "name": "EncapsulationRef",
+      "kind": "alias",
+      "section": "5",
+      "of": {
+        "name": "EncapsulationRef",
+        "type": "opaque",
+        "kind": "bytes",
+        "length": "Nh",
+        "length_in_suite": {
+          "0x0001": 32,
+          "0x0002": 32,
+          "0x0003": 32,
+          "0x0004": 48,
+          "0x0005": 32,
+          "0x0006": 32
+        }
+      },
+      "size": {
+        "0x0001": {
+          "min": 32,
+          "max": 32
+        },
+        "0x0002": {
+          "min": 32,
+          "max": 32
+        },
+        "0x0003": {
+          "min": 32,
+          "max": 32
+        },
+        "0x0004": {
+          "min": 48,
+          "max": 48
+        },
+        "0x0005": {
+          "min": 32,
+          "max": 32
+        },
+        "0x0006": {
+          "min": 32,
+          "max": 32
+        }
+      }
+    },
+    {
       "name": "Group",
       "kind": "struct",
       "section": "5",
@@ -4545,6 +4590,12 @@
           "width": 4
         },
         {
+          "name": "sender_encapsulation",
+          "type": "EncapsulationRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
           "name": "receiver",
           "type": "KeyRef",
           "alias": true,
@@ -4561,32 +4612,38 @@
           "type": "uint32",
           "kind": "number",
           "width": 4
+        },
+        {
+          "name": "receiver_encapsulation",
+          "type": "EncapsulationRef",
+          "alias": true,
+          "kind": "alias"
         }
       ],
       "size": {
         "0x0001": {
-          "min": 238,
-          "max": 238
+          "min": 302,
+          "max": 302
         },
         "0x0002": {
-          "min": 221,
-          "max": 221
+          "min": 285,
+          "max": 285
         },
         "0x0003": {
-          "min": 2765,
-          "max": 2765
+          "min": 2829,
+          "max": 2829
         },
         "0x0004": {
-          "min": 2845,
-          "max": 2845
+          "min": 2941,
+          "max": 2941
         },
         "0x0005": {
-          "min": 301,
-          "max": 301
+          "min": 365,
+          "max": 365
         },
         "0x0006": {
-          "min": 238,
-          "max": 238
+          "min": 302,
+          "max": 302
         }
       }
     },

@@ -32,7 +32,7 @@ from typing import Any
 from cpb_crypto import suites as crypto_suites
 from cpb_format import codec, rules, samples
 from cpb_format.errors import FormatError
-from cpb_format.schema import ROOT, Schema, load, suite_name
+from cpb_format.schema import ROOT, Schema, load, load_format_data, suite_name
 
 VECTOR_DIRECTORY = ROOT / "vectors" / "format"
 VECTOR_SCHEMA = "../schema.json"
@@ -117,25 +117,6 @@ CODES_ISSUED_BY_THE_HOST = {
     "code-issued-by-the-host": "bootstrapping_code",
     "code-naming-the-device": "bootstrapping_code_named_device",
 }
-
-FORMAT_TEXT = ROOT / "docs" / "spec" / "format.md"
-SECTION_HEADING = re.compile(r"^#{2,3} (?:Appendix )?([0-9A-Z]+(?:\.[0-9]+)?)\. ")
-STRUCTURE_END = re.compile(r"^\} (\w+);")
-
-
-@functools.cache
-def structure_sections() -> dict[str, str]:
-    """The section of format.md that defines each structure: where its `} Name;` stands."""
-    sections: dict[str, str] = {}
-    current = ""
-    for line in FORMAT_TEXT.read_text(encoding="utf-8").splitlines():
-        heading = SECTION_HEADING.match(line)
-        if heading:
-            current = heading.group(1)
-        end = STRUCTURE_END.match(line)
-        if end:
-            sections.setdefault(end.group(1), current)
-    return sections
 
 
 @dataclass(frozen=True)
@@ -537,7 +518,9 @@ SHORT_CODE_ANNOUNCEMENT = "ShortCodeAnnouncement"
 
 
 def section_of(type_name: str) -> str:
-    return structure_sections()[type_name]
+    """The section of the message format that defines a structure."""
+    section: str = load_format_data()["types"][type_name]["section"]
+    return section
 
 
 def with_length(data: bytes, length: int) -> bytes:

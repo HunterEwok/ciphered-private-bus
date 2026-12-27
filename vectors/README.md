@@ -79,8 +79,7 @@ state is of that Group too, or, in the case that says so, of the Group its updat
 `KeyContext` (Section 10.2) names, after `sender_boot_count` and after `receiver_boot_count`, the
 encapsulation that carried each side's secret, by its `EncapsulationRef`: the `RefHash` of the
 encapsulation under the label `"CPB encapsulation reference"`, Nh bytes (Section 10.4). Its length is
-13 + Nko + 7 × Nh bytes. `docs/spec/format-schema.json` does not have these two fields yet; every
-file here has them.
+13 + Nko + 7 × Nh bytes.
 
 ## Vectors of the Application Protocols
 

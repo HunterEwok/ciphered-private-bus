@@ -20,18 +20,13 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cpb_crypto import kem, suites
-from cpb_format.schema import ROOT, suite_name
+from cpb_format.schema import load_format_data, parse_suite_name
 from test_primitive_sources import HEXADECIMAL, raw, source_cases
 
-FORMAT_TEXT = ROOT / "docs" / "spec" / "format.md"
-# The kem_id that format.md names for the DHKEM of each suite that has one, by the section of the suite.
-SUITE_SECTIONS = {
-    suites.SUITE_0X0001: "### 4.3. ",
-    suites.SUITE_0X0005: "### 4.7. ",
-    suites.SUITE_0X0006: "### 4.8. ",
-}
-SECTION_START = "\n### "
-KEM_IDENTIFIER = re.compile(r"KEM (0x[0-9A-F]{4})|`kem_id`(?: is the number of the suite,)? (0x[0-9A-F]{4})")
+# The suites whose KEM is a DHKEM, as docs/spec/format.toml describes it. The number of a published KEM
+# stands in the source it names; a KEM of the bus itself has a `kem_id`.
+DHKEM = "DHKEM"
+PUBLISHED_KEM = re.compile(r"KEM (0x[0-9A-F]{4})")
 # The identifiers of [RFC9180], Section 7.1, and [HPKE-PQ], Section 8, that the cases use.
 KEMS: dict[int, Any] = {0x0010: kem.DHKEM_P256_HKDF_SHA256, 0x0042: kem.MLKEM1024, 0x647A: kem.XWING}
 
@@ -40,25 +35,30 @@ def kem_cases() -> list[dict[str, Any]]:
     return source_cases("rfc9180", "hpke") + source_cases("hpke_pq", "hpke")
 
 
-def format_kem_identifier(number: int) -> int:
-    text = FORMAT_TEXT.read_text(encoding="utf-8")
-    start = text.index(SUITE_SECTIONS[number])
-    section = " ".join(text[start : text.index(SECTION_START, start + 1)].split())
-    found = KEM_IDENTIFIER.search(section)
-    if found is None:
-        raise AssertionError(f"format.md names no kem_id in {SUITE_SECTIONS[number].strip('# ')}")
-    return int(found.group(1) or found.group(2), HEXADECIMAL)
+def format_kem_identifiers() -> dict[int, int]:
+    """The kem_id that the message format gives the DHKEM of each suite that has one."""
+    identifiers = {}
+    for name, suite in load_format_data()["suites"].items():
+        described = suite["key_encapsulation"]
+        if not described["algorithm"].startswith(DHKEM):
+            continue
+        published = PUBLISHED_KEM.search(described["source"])
+        if published is None and "kem_id" not in described:
+            raise AssertionError(f"format.toml names no kem_id in suite {name}")
+        identifiers[parse_suite_name(name)] = (
+            described["kem_id"] if published is None else int(published.group(1), HEXADECIMAL)
+        )
+    return identifiers
 
 
 class KemSources(unittest.TestCase):
     def test_identifiers_are_those_of_the_format(self) -> None:
         """The labels of a DHKEM hold its kem_id ([RFC9180], Section 4.1), so its number is in every
         shared secret."""
-        with_identifier = {number for number, suite in suites.SUITES.items() if isinstance(suite.kem, kem.Dhkem)}
-        self.assertEqual(with_identifier, set(SUITE_SECTIONS))
-        for number in sorted(with_identifier):
-            with self.subTest(suite=suite_name(number)):
-                self.assertEqual(suites.SUITES[number].kem.kem_id, format_kem_identifier(number))
+        of_suites = {
+            number: suite.kem.kem_id for number, suite in suites.SUITES.items() if isinstance(suite.kem, kem.Dhkem)
+        }
+        self.assertEqual(of_suites, format_kem_identifiers())
 
     def test_every_published_kem_is_that_of_a_suite(self) -> None:
         """The cases are of the KEM of a cipher suite: DHKEM(P-256), X-Wing and ML-KEM-1024."""

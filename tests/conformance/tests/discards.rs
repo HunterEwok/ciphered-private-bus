@@ -267,7 +267,7 @@ fn subject_and_catalog(
 /// device has erased those of its pipes. Empty for the rows with another reason.
 fn checks_of_the_state(row: &Row, kind: cpb_message_kind) -> Vec<cpb_check> {
     let of_the_state = match row.id {
-        "T-006" | "T-072" => cpb_check::CPB_CHECK_GROUP_CLOSED,
+        "T-006" | "T-072" | "T-139" => cpb_check::CPB_CHECK_GROUP_CLOSED,
         "T-007" | "T-073" => cpb_check::CPB_CHECK_STOPPED,
         _ => return Vec::new(),
     };

@@ -86,13 +86,14 @@ const TAG_BIT: u8 = 1;
 /// The longest weight these tests go by is P of suite 0x0005 as the format gives it (format 9.2).
 #[test]
 fn the_longest_weight_is_that_of_the_format() -> Result<(), String> {
-    const FORMAT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.md");
-    const BEFORE: &str = "blocks in the longest packet, ";
-    const AFTER: &str = " in that suite";
+    const FORMAT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.toml");
+    const NUMBER: &str = "[numbers.gost_longest_packet_blocks]\n";
+    const VALUE: &str = "value = ";
+    const DIGIT_SEPARATOR: char = '_';
     let text = std::fs::read_to_string(FORMAT).map_err(|error| format!("{FORMAT}: {error}"))?;
-    let (_, rest) = text.split_once(BEFORE).ok_or("section 9.2 gives no weight of the longest packet")?;
-    let (weight, _) = rest.split_once(AFTER).ok_or("section 9.2 names no suite after that weight")?;
-    if weight.replace(' ', "") == LONGEST_PACKET_WEIGHT.to_string() {
+    let (_, number) = text.split_once(NUMBER).ok_or("the format gives no weight of the longest packet")?;
+    let weight = number.lines().next().and_then(|line| line.strip_prefix(VALUE)).ok_or("that number has no value")?;
+    if weight.replace(DIGIT_SEPARATOR, "") == LONGEST_PACKET_WEIGHT.to_string() {
         return Ok(());
     }
     Err(format!("the format gives P = {weight}, these tests {LONGEST_PACKET_WEIGHT}"))

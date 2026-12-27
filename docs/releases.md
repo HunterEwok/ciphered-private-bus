@@ -56,6 +56,9 @@ The first shows that the release has not changed since it was published, the sec
 this tag with the workflow of this repository, and the third that the file arrived whole. With
 `--predicate-type https://cyclonedx.org/bom` the second shows the attested list of dependencies of an archive.
 
+The tag of a release carries the signature of the maintainer. GitHub verifies it before the files are built, and shows
+the result beside the tag.
+
 ## Build the same files
 
 An archive holds the same bytes when it is built again from its tag, on Linux with
@@ -79,7 +82,8 @@ These are the steps of the maintainer.
    changes in `CHANGELOG.md` by the version and the date.
 2. Rehearse: run the workflow `release` by hand on `main` (**Actions**, **release**, **Run workflow**). It does all
    of the above without a tag, and leaves the files as the artifact `release` of the run.
-3. Set the tag `vVERSION` on the commit of `main` and push it. The workflow makes a draft of the release.
+3. Set a signed tag `vVERSION` on the commit of `main` (`git tag -s vVERSION`) and push it. The workflow makes a draft
+   of the release; it stops at a tag without a signature that GitHub has verified.
 4. Read the draft and publish it. A published release cannot be changed; an error is corrected with a new version.
 5. Approve the run of the workflow `publish` in the environment `crates-io`. It sends the packages that crates.io does
    not have in this version, with a key that crates.io gives it for some minutes.
@@ -95,6 +99,7 @@ cargo logout
 
 What has to be set once:
 
+- in the GitHub account of the maintainer, the public key that signs the tags, GPG or SSH, added as a key that signs;
 - in the settings of the repository, immutable releases, a ruleset that forbids to change or delete a tag `v*`, and
   the environment `crates-io` with the maintainer as reviewer, for tags `v*` alone;
 - on crates.io, for each package after its first version, a trusted publisher: this repository, the workflow

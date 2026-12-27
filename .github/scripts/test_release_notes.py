@@ -61,7 +61,9 @@ class Notes(unittest.TestCase):
 
     def test_the_repository_names_its_versions(self):
         """The changelog and the format of this repository are read."""
-        self.assertTrue(n.changelog_section(n.CHANGELOG.read_text(encoding="utf-8"), n.UNRELEASED))
+        # The changes of the version in Cargo.toml: under its own heading once a release names it, unreleased before.
+        changelog = n.CHANGELOG.read_text(encoding="utf-8")
+        self.assertTrue(n.released_changes(changelog, n.release_version(), tagged=False))
         description = n.describe("1.0.0", "- Change.", n.read_versions())
         self.assertIn("| Message format | 1.0 |", description)
         self.assertIn("gh release verify v1.0.0 ", description)

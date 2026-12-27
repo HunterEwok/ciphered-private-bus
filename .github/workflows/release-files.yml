@@ -51,6 +51,11 @@ jobs:
       - name: Check that the commit of the tag is on the main branch
         if: github.ref_type == 'tag'
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Check that the tag is signed and GitHub has verified the signature
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/release_tag.py "$GITHUB_REF_NAME"
       - name: Compare the tag, Cargo.toml and the changelog, and write the description of the release
         id: notes
         env:

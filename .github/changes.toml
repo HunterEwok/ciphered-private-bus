@@ -21,6 +21,7 @@ paths = [
   ".github/release.toml",
   ".github/scripts/release_kit.py",
   ".github/scripts/release_notes.py",
+  ".github/scripts/release_tag.py",
   ".github/scripts/reproducible_build.py",
   ".github/scripts/try_archive.sh",
   ".github/workflows/release-files.yml",

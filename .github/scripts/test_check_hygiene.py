@@ -218,6 +218,30 @@ class BranchTests(unittest.TestCase):
         h.check_push([f"refs/heads/x {head} refs/heads/codex/new {head}"], errors)
         self.assertNotEqual(errors, [])
 
+    def test_a_release_tag_is_pushed_only_with_a_signature(self) -> None:
+        message = "object 0\ntype commit\ntag v1.0.0\n\nCiphered Private Bus 1.0.0\n"
+        for first_line in (
+            "-----BEGIN PGP SIGNATURE-----",
+            "-----BEGIN SSH SIGNATURE-----",
+            "-----BEGIN SIGNED MESSAGE-----",
+        ):
+            self.assertTrue(h.tag_is_signed("tag", f"{message}{first_line}\nAAAA\n"), first_line)
+        # An annotated tag without a signature, a signature quoted inside a line, and a tag that is no object.
+        self.assertFalse(h.tag_is_signed("tag", message))
+        self.assertFalse(h.tag_is_signed("tag", f"{message}see -----BEGIN PGP SIGNATURE----- above\n"))
+        self.assertFalse(h.tag_is_signed("commit", f"{message}-----BEGIN PGP SIGNATURE-----\n"))
+        head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        zero = "0" * h.GIT_SHA1_HEX_LENGTH
+        errors: list[str] = []
+        # The commit itself stands for a tag without an object of its own.
+        h.check_release_tag("refs/tags/v1.0.0", head, errors)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("git tag -s v1.0.0", errors[0])
+        # Taking a tag away from the remote repository is not a release.
+        errors = []
+        h.check_push([f"(delete) {zero} refs/tags/v1.0.0 {zero}"], errors)
+        self.assertEqual(errors, [])
+
 
 def term_errors(text: str) -> list[str]:
     errors: list[str] = []

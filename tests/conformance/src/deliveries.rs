@@ -88,7 +88,7 @@ impl Deliveries {
                     // The snapshots stand for the time of this delivery only if the device did nothing else.
                     if !busy.contains(&device) {
                         let shown = (shown.0.get(&device), shown.1.get(&device));
-                        first = first.or_else(|| self.certified_by_another(world, device, content, shown.1, &followed));
+                        first = first.or_else(|| self.ready_by_another(world, device, content, shown.1, &followed));
                         first = first.or_else(|| self.goes_on_beside_a_copy(world, device, *id, shown, &followed));
                     }
                 }
@@ -135,7 +135,7 @@ impl Deliveries {
     }
 
     /// A device that became ready by a message of a device other than the host it then shows.
-    fn certified_by_another(
+    fn ready_by_another(
         &self,
         world: &World,
         device: usize,

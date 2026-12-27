@@ -3,7 +3,7 @@
 
 //! The memory that the pointers of one call name, compared before the call writes anything: an
 //! output that overlaps another pointer of the same call is refused with
-//! `CPB_STATUS_INVALID_ARGUMENT`. Only addresses are compared; no slice is made of memory that may
+//! `CPB_STATUS_INVALID_ARGUMENT`, and so is anything in the memory of the core of the call. Only addresses are compared; no slice is made of memory that may
 //! be given twice.
 
 /// The addresses one pointer of a call names: `length` bytes from `first`.
@@ -40,7 +40,7 @@ impl Span {
     }
 
     /// Whether the two name a byte in common.
-    fn overlaps(self, other: Self) -> bool {
+    pub(crate) fn overlaps(self, other: Self) -> bool {
         match (self.last(), other.last()) {
             (Some(last), Some(other_last)) => self.first <= other_last && other.first <= last,
             _ => false,

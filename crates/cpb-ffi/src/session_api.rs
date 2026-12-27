@@ -11,8 +11,8 @@ use cpb::device::transmit::{Destination, TransmitPart, TransportAddress};
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, outputs_given_twice,
-    struct_size_of, structure_size, with_core, with_core_read,
+    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, memory_of,
+    outputs_given_twice, struct_size_of, structure_size, with_core, with_core_read,
 };
 use crate::fields::{lent, write_fields};
 use crate::spans::Span;
@@ -266,8 +266,10 @@ pub unsafe extern "C" fn cpb_core_supply_signature(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let bytes = given_bytes(signature, length).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let bytes =
+                given_bytes(memory, signature, length).map_err(|status| core.refuse(boundary(status, here!())))?;
             core.supply_signature(request_id, bytes)
         })
     }

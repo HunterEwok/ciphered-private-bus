@@ -12,6 +12,7 @@ use cpb::device::transmit::MAX_TRANSPORT_ADDRESS_LENGTH;
 
 use super::{given_address, given_reference};
 use crate::core_api::{KeyReferenceFields, TransferFields, TransportAddressFields};
+use crate::spans::Span;
 
 /// Bytes a structure of a test holds before the library writes into it.
 const EARLIER_BYTES: [u8; 2] = [0x00, 0xFF];
@@ -62,16 +63,20 @@ fn an_address_and_a_reference_are_read_up_to_their_length() {
     address.length = u8::try_from(ADDRESS.len()).unwrap();
     // SAFETY: structures of the test.
     unsafe {
-        assert_eq!(given_address(&raw const address), Some(ADDRESS));
+        assert_eq!(given_address(Span::NONE, &raw const address), Some(ADDRESS));
+        let last_byte = Span::value((&raw const address).cast::<u8>().byte_add(MAX_TRANSPORT_ADDRESS_LENGTH));
+        assert_eq!(given_address(last_byte, &raw const address), None, "an address that reaches into the core");
         address.length = u8::try_from(MAX_TRANSPORT_ADDRESS_LENGTH + 1).unwrap();
-        assert_eq!(given_address(&raw const address), None, "a length past the bytes");
-        assert_eq!(given_address(core::ptr::null()), None);
+        assert_eq!(given_address(Span::NONE, &raw const address), None, "a length past the bytes");
+        assert_eq!(given_address(Span::NONE, core::ptr::null()), None);
         let mut reference = KeyReferenceFields { length: 0, bytes: [u8::MAX; cpb::device::log::MAX_HASH_LENGTH] };
-        assert_eq!(given_reference(&raw const reference), Some(&[][..]));
+        assert_eq!(given_reference(Span::NONE, &raw const reference), Some(&[][..]));
         reference.length = u8::try_from(cpb::device::log::MAX_HASH_LENGTH).unwrap();
-        assert_eq!(given_reference(&raw const reference), Some(&reference.bytes[..]));
+        assert_eq!(given_reference(Span::NONE, &raw const reference), Some(&reference.bytes[..]));
+        let first_byte = Span::value((&raw const reference).cast::<u8>());
+        assert_eq!(given_reference(first_byte, &raw const reference), None, "a reference that begins in the core");
         reference.length = reference.length.checked_add(1).unwrap();
-        assert_eq!(given_reference(&raw const reference), None, "a length past the bytes");
-        assert_eq!(given_reference(core::ptr::null()), None);
+        assert_eq!(given_reference(Span::NONE, &raw const reference), None, "a length past the bytes");
+        assert_eq!(given_reference(Span::NONE, core::ptr::null()), None);
     }
 }

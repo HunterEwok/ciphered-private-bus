@@ -269,6 +269,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   of a length or a number, or a structure the call fills; the other pointer is anything the call reads,
   another output, or the memory of the core the call is made on. Before, such a call wrote the output over
   what it had not read yet, or over the core.
+- C interface: a call on a core that is given something to read in the memory of that core gives
+  `CPB_STATUS_INVALID_ARGUMENT`. Before, the core read it while it changed the memory it lies in. A buffer of
+  length 0 lies nowhere.
+- C interface: bytes the core lends in a `cpb_bytes` are copied before they are given back to the same core,
+  since they lie in its memory. The `code_number` and the `proposed_display_name` of an admission request, from
+  `cpb_core_get_admission_request` or from the event, were taken as they were lent by
+  `cpb_core_draft_add_member` and `cpb_core_drop_admission_request`, which now give
+  `CPB_STATUS_INVALID_ARGUMENT` for them.
 
 ### Fixed
 

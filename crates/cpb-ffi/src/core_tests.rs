@@ -706,7 +706,7 @@ fn a_structure_of_a_later_version_keeps_the_bytes_it_adds() {
 }
 
 /// The last error of a live core.
-fn last_error(handle: *mut CoreHandle) -> LogRecordFields {
+pub(super) fn last_error(handle: *mut CoreHandle) -> LogRecordFields {
     let mut record = empty_log_record();
     // SAFETY: a live core and a structure of the test.
     assert_eq!(unsafe { cpb_core_last_error(handle, &raw mut record) }, Status::Ok.value());

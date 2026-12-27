@@ -7,7 +7,9 @@ use core::ffi::CStr;
 
 use cpb::status::Status;
 
-use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, given_bytes, outputs_given_twice, with_core};
+use crate::core_api::{
+    CoreHandle, KeyReferenceFields, boundary, given_bytes, memory_of, outputs_given_twice, with_core,
+};
 use crate::fields::given_reference;
 use crate::spans::Span;
 
@@ -43,10 +45,11 @@ pub unsafe extern "C" fn cpb_core_open_transfer(
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         let number = Span::value(transfer_number.cast_const());
+        let memory = memory_of(core);
         let given_twice = outputs_given_twice(core, &[number], &[Span::value(receiver)]);
         with_core(core, |core| {
             let taken = !transfer_number.is_null() && transfer_number.is_aligned() && !given_twice;
-            let device = taken.then(|| given_reference(receiver)).flatten();
+            let device = taken.then(|| given_reference(memory, receiver)).flatten();
             let device = device.ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             let number = core.open_transfer(now, device, max_transfer_length, application_protocol)?;
             transfer_number.write(number);
@@ -76,11 +79,12 @@ pub unsafe extern "C" fn cpb_core_send_data(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let device = given_reference(receiver)
+            let device = given_reference(memory, receiver)
                 .ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
-            let payload =
-                given_bytes(payload, length).map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
+            let payload = given_bytes(memory, payload, length)
+                .map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
             core.send_data(now, device, transfer_number, packet_number, end_of_transfer, payload)
         })
     }
@@ -101,8 +105,9 @@ pub unsafe extern "C" fn cpb_core_cancel_transfer(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let device = given_reference(receiver)
+            let device = given_reference(memory, receiver)
                 .ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             core.cancel_transfer(now, device, transfer_number)
         })
@@ -139,9 +144,10 @@ pub unsafe extern "C" fn cpb_core_forget_transfers(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let device =
-                given_reference(sender).ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
+            let device = given_reference(memory, sender)
+                .ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
             core.forget_transfers(device, threshold)
         })
     }
@@ -162,9 +168,10 @@ pub unsafe extern "C" fn cpb_core_forget_packets(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let memory = memory_of(core);
         with_core(core, |core| {
-            let device =
-                given_reference(sender).ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
+            let device = given_reference(memory, sender)
+                .ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
             core.forget_packets(device, transfer_number, threshold)
         })
     }

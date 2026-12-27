@@ -48,15 +48,15 @@ const ITERATIONS: u32 = 1_000;
 const INSIDE: usize = 1;
 
 /// A core whose memory is longer than it needs, and the first byte past what it needs.
-struct Roomy {
+pub(super) struct Roomy {
     memory: Memory,
-    handle: *mut CoreHandle,
-    room: *mut c_void,
+    pub(super) handle: *mut CoreHandle,
+    pub(super) room: *mut c_void,
 }
 
 impl Roomy {
     /// The bytes past what the core needs.
-    fn room_bytes(&self) -> Vec<u8> {
+    pub(super) fn room_bytes(&self) -> Vec<u8> {
         let all = self.memory.bytes();
         all[all.len().checked_sub(ROOM).unwrap()..].to_vec()
     }
@@ -76,7 +76,7 @@ fn needed_memory(config: &CoreConfig) -> usize {
 }
 
 /// A core in memory with [`ROOM`] bytes more than it needs, each [`FILL`].
-fn core_with_room() -> Roomy {
+pub(super) fn core_with_room() -> Roomy {
     let suites = suite_values();
     let config = own_config(&suites);
     let needed = needed_memory(&config);
@@ -94,12 +94,12 @@ fn core_with_room() -> Roomy {
 }
 
 /// A key reference that names no device of a core.
-fn reference() -> KeyReferenceFields {
+pub(super) fn reference() -> KeyReferenceFields {
     KeyReferenceFields { length: REFERENCE_LENGTH, bytes: [REFERENCE_BYTE; MAX_HASH_LENGTH] }
 }
 
 /// The bytes of [`reference`].
-fn reference_bytes() -> Vec<u8> {
+pub(super) fn reference_bytes() -> Vec<u8> {
     let mut bytes = vec![REFERENCE_LENGTH];
     bytes.extend_from_slice(&[REFERENCE_BYTE; MAX_HASH_LENGTH]);
     bytes
@@ -117,6 +117,7 @@ macro_rules! call {
         unsafe { $function($($argument),*) }
     };
 }
+pub(super) use call;
 
 /// A call on a core with one of its outputs at the place given.
 type CallAt = fn(*mut CoreHandle, *mut c_void) -> u32;

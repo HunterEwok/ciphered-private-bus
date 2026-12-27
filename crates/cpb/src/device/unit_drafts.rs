@@ -187,6 +187,38 @@ fn a_draft_changes_the_name_and_the_lifetime_of_the_group_and_salts_only_new_nam
     });
 }
 
+/// The times the core is given the chance to go on while its generator gives nothing.
+const VAIN_CHANCES: usize = 3;
+/// Requests of the generator that are enough for the salts of a draft.
+const ENOUGH_REQUESTS: u64 = 16;
+
+#[test]
+fn a_name_waits_for_its_salt_while_the_generator_gives_none() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let host = &mut nodes[HOST];
+    host.core.draft_begin().unwrap();
+    host.core.draft_set_group_name(NEW_GROUP_NAME).unwrap();
+    // The approval takes the last request of the generator: none is left for the salt.
+    host.core.random.leave_requests_for_tests(1);
+    host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
+    for _ in 0..VAIN_CHANCES {
+        host.core.handle_timeout(START).unwrap();
+        assert!(host.core.poll_signature_request().unwrap().is_none(), "nothing is signed without the salt");
+    }
+    host.core.random.leave_requests_for_tests(ENOUGH_REQUESTS);
+    host.core.handle_timeout(START).unwrap();
+    keys.answer(&mut host.core);
+    storages[HOST].store_all(host);
+    let copy = storages[HOST].copy.clone().unwrap();
+    let copy = GroupCopy::read(&mut Reader::new(&copy), first_suite()).unwrap();
+    let name = copy.full_group_state.display_names.group_name;
+    assert_eq!(name.name.0, NEW_GROUP_NAME);
+    assert!(name.salt.iter().any(|byte| *byte != 0));
+}
+
 #[test]
 fn only_the_host_drafts_and_every_other_call_needs_a_draft() {
     let config = managing_config();

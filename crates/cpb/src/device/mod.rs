@@ -1005,7 +1005,7 @@ pub struct Core<'m> {
     pending_epoch: Option<epoch::PendingEpoch>,
     /// The message of the removal notice waiting to be sent (format 7.6).
     clear_reply: Option<removal::ClearReply>,
-    /// Host: the keys it answered in the removal notice in its session (format 7.6).
+    /// Host: the sessions of keys it answered in the removal notice in its session (format 7.6).
     answered: [removal::AnsweredKey; removal::ANSWERED_KEYS],
     /// The length of the group state certificate in the area of the next certificate.
     next_certificate_length: Option<usize>,
@@ -1574,14 +1574,21 @@ impl<'m> Core<'m> {
         if let Err(failure) = &taken
             && failure.status != Status::Internal
         {
-            self.phase = Phase::RecordRefused;
-            self.areas.erase_group();
-            self.group_records = GroupRecordLengths::default();
-            self.kept = kept::KeptEpochs::default();
-            self.hosted = None;
-            self.management = manage::Management::default();
+            self.refuse_records();
         }
         taken
+    }
+
+    /// The records given back do not agree with each other: the core goes no further and holds nothing
+    /// of the group they gave (`api.md` 5.2).
+    fn refuse_records(&mut self) {
+        self.phase = Phase::RecordRefused;
+        self.areas.erase_group();
+        self.group_records = GroupRecordLengths::default();
+        self.kept = kept::KeptEpochs::default();
+        self.group = None;
+        self.hosted = None;
+        self.management = manage::Management::default();
     }
 
     /// Takes the set of records of the group given back: as the host of the full group state it
@@ -2036,7 +2043,7 @@ impl<'m> Core<'m> {
         // host goes on for the group members behind (format 6.6).
         let closed = self.phase == Phase::Loading && self.group_records.group_closure.is_some();
         if closed && group.is_some_and(|held| held.is_host()) {
-            self.closure = closure::Closure::Taken;
+            self.take_closure_as_host();
         } else if closed {
             self.stop(StopReason::GroupClosed)?;
             return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
@@ -2047,18 +2054,19 @@ impl<'m> Core<'m> {
         if self.phase == Phase::Loading {
             let copied = self.check_copied_records(group.map(|held| held.suite));
             if copied.as_ref().is_err_and(|failure| failure.status != Status::Internal) {
-                self.phase = Phase::RecordRefused;
+                self.refuse_records();
             }
             if copied? {
                 self.stop(StopReason::OwnKeyCopied)?;
                 return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
             }
             if let Err(failure) = self.take_admission_requests(group) {
-                self.phase = Phase::RecordRefused;
+                self.refuse_records();
                 return Err(failure);
             }
         }
-        let Some(boot_count) = self.boot_count.checked_add(1) else {
+        let Ok(boot_count) = crate::limits::next_boot_count(self.boot_count).map(crate::limits::NextBootCount::count)
+        else {
             // The session with the largest boot count has ended: the device stops (format 13.2).
             self.stop(StopReason::BootCountExhausted)?;
             return Err(Failure::new(Status::Stopped, SECTION_NUMBERS, here!()));
@@ -2076,7 +2084,7 @@ impl<'m> Core<'m> {
         self.group = group;
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
-        // The keys answered and the message waiting belong to the session that ended.
+        // The sessions answered and the message waiting belong to the session that ended.
         self.clear_reply = None;
         self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.phase = Phase::Started;
@@ -2630,7 +2638,10 @@ impl<'m> Core<'m> {
             role,
             stop_reason,
             cipher_suite: group.map(|group| group.suite).or(without_state.map(|without| without.suite)),
-            epoch: group.map(|group| group.epoch).or(without_state.map(|without| without.epoch)).unwrap_or(0),
+            epoch: group
+                .map(|group| self.epoch_reported().unwrap_or(group.epoch))
+                .or(without_state.map(|without| without.epoch))
+                .unwrap_or(0),
             group_state_number: group.map_or(0, |group| group.group_state_number),
             host_number: match self.hosted.and_then(|hosted| hosted.issued) {
                 Some(issued) => issued.host_number,

@@ -61,7 +61,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::judge::{
     CodeReader, Confirmation, Genuine, Given, Lengths, code_fault, header_fault, lawful_answer, must_discard,
-    named_key, names_a_check, owes_a_check,
+    named_session, names_a_check, owes_a_check,
 };
 use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, recovery_keys};
 use cpb_conformance::observe::{epoch_of_group_state, suite_lengths, supported_suites};
@@ -280,7 +280,7 @@ struct FuzzedDevice {
     /// The messages made before the inputs. What the device sends to an input it discards is one of
     /// them or serves no later input, and after one it takes comes a device made anew.
     genuine: Genuine,
-    /// The keys it has answered with a `KeyNotInGroup` in its session.
+    /// The keys, each with a session of it, that it has answered with a `KeyNotInGroup` in its session.
     answered: BTreeSet<Vec<u8>>,
 }
 
@@ -324,7 +324,7 @@ impl FuzzedDevice {
             cpb_status::CPB_STATUS_OK => {
                 judged.is_spent |= delivery.more;
                 let is_answered = self.only_names_an_unknown_key(bytes, (&before, &after), &delivery);
-                self.keep_answered_keys(&delivery);
+                self.keep_answered_sessions(&delivery);
                 let reason = must_discard(bytes, self.subject.state, &self.own, &self.genuine);
                 if let Some(reason) = reason.filter(|_| !is_answered) {
                     judged.breaks(
@@ -390,11 +390,11 @@ impl FuzzedDevice {
         lawful_answer(&delivery.transmits, &given)
     }
 
-    /// Keeps the keys the device answered with a `KeyNotInGroup`: it answers each once in a session.
-    fn keep_answered_keys(&mut self, delivery: &QuietDelivery) {
+    /// Keeps the sessions of other keys the device answered with a `KeyNotInGroup`: each once in a session of its own.
+    fn keep_answered_sessions(&mut self, delivery: &QuietDelivery) {
         for answer in &delivery.transmits {
             if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) {
-                self.answered.extend(named_key(&answer.bytes, self.own.len()).map(<[u8]>::to_vec));
+                self.answered.extend(named_session(&answer.bytes).map(<[u8]>::to_vec));
             }
         }
     }
@@ -428,7 +428,7 @@ impl FuzzedDevice {
                 "a discarded message changes nothing: no write, event or signature request, the same state snapshot, \
                  and no message but one of the answers the format gives to a message the device does not take: the \
                  later announcement it holds, back to the device of an earlier one; a KeyNotInGroup of the host \
-                 naming the key of an announcement outside the group, once in a session; or the state request of a \
+                 naming the key and the session of an announcement outside the group, once in a session; or the state request of a \
                  group member to its host after a later group state number",
                 format!(
                     "discarded, checks {:?}, wrote, reported or asked {}, sent {kinds:?}, same snapshot {}",
@@ -438,7 +438,7 @@ impl FuzzedDevice {
                 ),
             );
         }
-        self.keep_answered_keys(delivery);
+        self.keep_answered_sessions(delivery);
     }
 
     /// Judges a discard whose log record names no check; `failed` is the check of the reading the message fails.
@@ -1302,7 +1302,7 @@ impl FuzzedHost {
         let begun = world.start_session(self.host)?;
         step_ok(world, test, "api.md 3.1, 4.3", begun)?;
         settle_network(world, test)?;
-        // It answers a key outside its group once in a session.
+        // It answers each session of a key outside its group once in a session of its own.
         self.side.answered.clear();
         Ok(judged)
     }

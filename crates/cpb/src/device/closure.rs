@@ -22,11 +22,6 @@ use crate::status::Status;
 /// The section of the group closure at the host.
 const SECTION_HOST_CLOSURE: &core::ffi::CStr = c"format 6.6";
 
-/// The events of the group closure at the host: `CPB_EVENT_GROUP_CLOSED`.
-const CLOSURE_EVENTS: usize = 1;
-/// The events of one that ends the session with the largest boot count: the one before and
-/// `CPB_EVENT_STOPPED`.
-const LAST_SESSION_EVENTS: usize = 2;
 /// The records of the new session: the boot count.
 const SESSION_RECORDS: usize = 1;
 
@@ -53,25 +48,38 @@ impl Core<'_> {
         matches!(self.closure, Closure::Taken)
     }
 
-    /// The host goes on after the group closure, whose record is written: it reports
-    /// `CPB_EVENT_GROUP_CLOSED`, drops the certificate it was making and what the group owner approved on
-    /// it and it has not taken (format 11.3, 11.4), and begins a new session; each session of a group
-    /// member it holds is owed the group closure. False while the tables have no room for that.
-    pub(super) fn close_as_host(&mut self) -> Result<bool, Failure> {
-        // The largest boot count has no session after it: the core stops (format 13.2).
-        let events = if self.boot_count.checked_add(1).is_none() { LAST_SESSION_EVENTS } else { CLOSURE_EVENTS };
-        let room = self.events.room(self.event_table);
-        if room < events.min(self.event_table.len()) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
-            return Ok(false);
-        }
+    /// The device is the host after the group closure from here on, as it takes the group closure or as
+    /// the record of it is given back: it drops what a host does only in a group that is open (format
+    /// 6.6). That is the certificate it was making, what the group owner approved on it and it has not
+    /// taken (format 11.3, 11.4), a group closure the group owner began on it, an owner key update that
+    /// has not gone to all devices, which the sessions of group members behind get from it, and the
+    /// admission requests the application was not told of.
+    pub(super) fn take_closure_as_host(&mut self) {
         self.closure = Closure::Taken;
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.draft = None;
         }
         StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
         self.drop_approved();
-        // A table of one event holds only that the core stopped.
-        if room >= events {
+        self.drop_closure_begun();
+        self.management.update_to_send = None;
+        self.end_unreported_requests();
+    }
+
+    /// The host goes on after the group closure, whose record is written: it reports
+    /// `CPB_EVENT_GROUP_CLOSED`, drops what it does only in a group that is open, and begins a new
+    /// session; each session of a group member it holds is owed the group closure. False while the
+    /// tables have no room for that.
+    pub(super) fn close_as_host(&mut self) -> Result<bool, Failure> {
+        // It reports `CPB_EVENT_GROUP_CLOSED`; the largest boot count has no session after it, and the
+        // core stops (format 13.2).
+        let room = self.events.room(self.event_table);
+        if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
+            return Ok(false);
+        }
+        let reports = self.reports_before_session();
+        self.take_closure_as_host();
+        if reports {
             self.report(Event::GroupClosed)?;
         }
         for slot in 0..self.peer_table.len() {

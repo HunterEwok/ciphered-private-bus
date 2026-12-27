@@ -445,7 +445,7 @@ fn host_answers_with_the_removal(
             &["T-033"],
             "format C.3, 7.6",
             "the host answers an AnnouncementWithState that passes the checks of step 3 with one HostLine, and the \
-             same key in the same session not again",
+             same session of the key in the same session of its own not again",
         ),
         &format!("HostLine sent for each delivery: {answers:?}"),
         answers == [1, 0],

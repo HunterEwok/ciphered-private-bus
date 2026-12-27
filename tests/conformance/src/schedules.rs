@@ -4,12 +4,13 @@
 //! What the fuzzers of schedules share: the steps that the devices of a group and its owner take in them,
 //! the calls judged from the history, and the group after its schedule, which works again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{Faults, Participant, Random, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status};
+use cpb_simulator::{Choices, Faults, Participant, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 use crate::account::{NamedDevice, account};
 use crate::group::{Group, begin_member_sessions, event_kinds, reported, settle_network, state_of, step, step_ok};
@@ -17,7 +18,7 @@ use crate::manage::{
     Change, FormerHost, GROUP_COPY_PART, approve, approve_draft, approve_on_new_host, last_group_copy, recovery_keys,
     update_owner_key_on,
 };
-use crate::observe::suite_lengths;
+use crate::observe::{holds_record, suite_lengths};
 use crate::{Claim, Failure, Strength, record};
 
 /// The bytes of an `epoch` (format 5).
@@ -37,6 +38,20 @@ const TRANSFER_PROTOCOL: u16 = 7;
 /// The display name in the group state that the group owner approves after a schedule that left the epoch
 /// without one.
 const FIRST_NAME_OF_THE_EPOCH: &[u8] = b"schedule, new epoch";
+/// The kinds of record that a former host deletes before it takes a group copy.
+const KEPT_AS_HOST: [cpb_record_kind; 8] = [
+    cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+    cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
+    cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
+    cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
+    cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
+    cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
+];
+/// How often a former host is started again before it has to take a group copy: once for the deletions that
+/// failed before, and once more for one that fails in that startup.
+const MOST_RESTARTS_BEFORE_A_COPY: usize = 2;
 
 /// The epoch of the latest Group of a group copy: that of the recovery key proof that ends the copy, in
 /// which the Group ends with its epoch and the hash of the recovery key, before the signature (format 5,
@@ -71,7 +86,12 @@ pub fn send_a_transfer(world: &mut World, device: usize, receiver: &[u8]) -> Res
 /// # Errors
 ///
 /// The host broke a rule of the interface.
-pub fn suspend_or_cancel(world: &mut World, random: &mut Random, host: usize, member: &[u8]) -> Result<(), String> {
+pub fn suspend_or_cancel(
+    world: &mut World,
+    random: &mut dyn Choices,
+    host: usize,
+    member: &[u8],
+) -> Result<(), String> {
     if random.chance(1, SUSPEND_ONE_IN) {
         world.suspend_member(host, member)?;
     } else {
@@ -96,7 +116,7 @@ pub fn approve_next_name(world: &mut World, group: &Group, host: usize, round: u
 }
 
 /// One of `count` things, at random.
-pub fn pick(random: &mut Random, count: usize) -> usize {
+pub fn pick(random: &mut dyn Choices, count: usize) -> usize {
     usize::try_from(random.below(u64::try_from(count).unwrap_or(1))).unwrap_or(0)
 }
 
@@ -112,9 +132,17 @@ pub fn powered(world: &World, device: usize) -> bool {
     world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered)
 }
 
+/// Whether the application of `device` holds a record that only a host keeps, or a device with a group copy
+/// (format 11.6; api.md A.3).
+fn holds_what_a_host_holds(world: &World, device: usize) -> bool {
+    KEPT_AS_HOST.iter().any(|kind| holds_record(world, device, *kind))
+}
+
 /// The group owner gives the group member `device` the group copy saved last with the public recovery
 /// key; gives whether the device took it. It does so unless it still holds
-/// itself the host: a former host that has not yet learned of the new one (api.md 8.5).
+/// itself the host: a former host that has not yet learned of the new one (api.md 8.5). A former host that has
+/// not deleted all it held as host may refuse the copy too; it finishes that after a restart (format 11.6), so
+/// it is started again and given the copy once more.
 ///
 /// # Errors
 ///
@@ -123,7 +151,25 @@ pub fn give_last_copy(world: &mut World, group: &Group, device: usize) -> Result
     let role = state_of(world, device)?.role;
     let copy = last_group_copy(world, group)?;
     let (next, _) = recovery_keys(world, group)?;
-    let status = world.take_group_copy(device, &copy, GROUP_COPY_PART, &next)?.status;
+    let mut status = cpb_status::CPB_STATUS_OK;
+    for _ in 0..=MOST_RESTARTS_BEFORE_A_COPY {
+        let still_deletes = role == cpb_role::CPB_ROLE_MEMBER && holds_what_a_host_holds(world, device);
+        status = world.take_group_copy(device, &copy, GROUP_COPY_PART, &next)?.status;
+        if !still_deletes || status != cpb_status::CPB_STATUS_WRONG_STATE {
+            break;
+        }
+        world.lose_power(device)?;
+        let started = world.start_device(device, Start::default())?;
+        if !started.is_ok() {
+            let error = format!(
+                "device {device}, a former host that has not deleted all it held as host, did not start again \
+                 (format 11.6): {} returned {:?}",
+                started.function, started.status
+            );
+            return Err(Failure::from(error));
+        }
+        world.observe()?;
+    }
     let wanted =
         if role == cpb_role::CPB_ROLE_HOST { cpb_status::CPB_STATUS_WRONG_STATE } else { cpb_status::CPB_STATUS_OK };
     if status != wanted {
@@ -153,20 +199,34 @@ pub fn make_host(world: &mut World, test: &str, group: &mut Group, device: usize
 }
 
 /// The calls since `mark` that returned a status `admits` does not give their function, by participant and
-/// function.
+/// function. A device that reported that the group owner removed it gives `CPB_STATUS_STOPPED` from then on,
+/// after a restart too (api.md 3.3, 7.4).
 #[must_use]
 pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_status) -> bool) -> Vec<String> {
-    let calls = world.history.get(mark..).unwrap_or_default().iter().filter_map(|entry| match &entry.happening {
-        Happening::Call(call) | Happening::Delivered { call, .. } => Some((entry.participant, call)),
-        _ => None,
-    });
-    calls
-        .filter(|(participant, call)| {
-            !matches!(participant, Participant::Attacker | Participant::Captured(_))
-                && !admits(call.function, call.status)
-        })
-        .map(|(participant, call)| format!("{participant:?}: {} returned {:?}", call.function, call.status))
-        .collect()
+    let mut removed = BTreeSet::new();
+    let mut unlawful = Vec::new();
+    for entry in world.history.get(mark..).unwrap_or_default() {
+        let participant = entry.participant;
+        match &entry.happening {
+            Happening::Event(event) if tells_of_the_removal(event) => {
+                removed.insert(participant);
+            }
+            Happening::Call(call) | Happening::Delivered { call, .. } => {
+                let is_stopped = call.status == cpb_status::CPB_STATUS_STOPPED && removed.contains(&participant);
+                let is_judged = !matches!(participant, Participant::Attacker | Participant::Captured(_));
+                if is_judged && !is_stopped && !admits(call.function, call.status) {
+                    unlawful.push(format!("{participant:?}: {} returned {:?}", call.function, call.status));
+                }
+            }
+            _ => {}
+        }
+    }
+    unlawful
+}
+
+/// Whether a device reports with `event` that it stopped because the group owner removed it.
+fn tells_of_the_removal(event: &Event) -> bool {
+    matches!(event.detail, EventDetail::Stopped { reason } if reason == cpb_stop_reason::CPB_STOP_REMOVED.0)
 }
 
 /// Whether the host moved to its epoch by an owner key update and the group owner has approved no group
@@ -323,12 +383,13 @@ pub fn tell_the_run(
 
 #[cfg(test)]
 mod tests {
+    use cpb_simulator::interface::{Event, EventDetail};
     use cpb_simulator::storage::RecordName;
     use cpb_simulator::world::{Entry, Happening, RecordMark};
-    use cpb_simulator::{DeviceConfig, Participant, World};
-    use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
+    use cpb_simulator::{Call, DeviceConfig, Participant, World};
+    use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_status, cpb_stop_reason};
 
-    use super::starts_beside_a_kept_record;
+    use super::{starts_beside_a_kept_record, unlawful_calls};
 
     const SEED: u64 = 1;
     const KIND: cpb_record_kind = cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST;
@@ -348,6 +409,38 @@ mod tests {
             happenings.into_iter().map(|happening| Entry { time: 0, participant: Participant::Device(0), happening });
         world.history.extend(entries);
         starts_beside_a_kept_record(&world, 0, KIND)
+    }
+
+    /// A stopped status is lawful from the report of the removal on, and for no other device.
+    #[test]
+    fn a_removed_device_alone_may_give_that_it_stopped() {
+        let stopped = |device| Entry {
+            time: 0,
+            participant: Participant::Device(device),
+            happening: Happening::Call(Call {
+                function: "cpb_core_start_session",
+                status: cpb_status::CPB_STATUS_STOPPED,
+            }),
+        };
+        let told = |reason: cpb_stop_reason| Entry {
+            time: 0,
+            participant: Participant::Device(0),
+            happening: Happening::Event(Event {
+                kind: cpb_event_kind::CPB_EVENT_STOPPED,
+                state_version: 0,
+                detail: EventDetail::Stopped { reason: reason.0 },
+            }),
+        };
+        let found = |entries: Vec<Entry>| {
+            let mut world = World::new(SEED);
+            world.history.extend(entries);
+            unlawful_calls(&world, 0, |_, status| status == cpb_status::CPB_STATUS_OK).len()
+        };
+        let (removed, copied) = (cpb_stop_reason::CPB_STOP_REMOVED, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED);
+        assert_eq!(found(vec![told(removed), stopped(0)]), 0);
+        assert_eq!(found(vec![stopped(0), told(removed)]), 1);
+        assert_eq!(found(vec![told(removed), stopped(1)]), 1);
+        assert_eq!(found(vec![told(copied), stopped(0)]), 1);
     }
 
     /// Only a start from both records counts, and only if the later one was asked for after the deletion.

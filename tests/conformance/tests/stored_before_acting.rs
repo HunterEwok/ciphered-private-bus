@@ -281,7 +281,7 @@ fn ends_where_the_step_leads(ready: &mut Ready, test: &str, step: Step, kept: bo
         Step::Certificate => state.role == cpb_role::CPB_ROLE_MEMBER && state.suspended,
         Step::Removal => {
             if state.role != cpb_role::CPB_ROLE_STOPPED {
-                tell_of_the_removal_again(world, test, group.host.device, *device)?;
+                tell_of_the_removal_again(world, test, *device)?;
             }
             state_of(world, *device)?.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
         }

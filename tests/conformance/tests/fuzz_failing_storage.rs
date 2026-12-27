@@ -12,8 +12,8 @@
 //! The oracle of the bus model checks its properties after every step, and every call returns a status the text
 //! gives it (`cpb_conformance::judge::a_group_with_failing_storage_admits`). Above all, a device whose
 //! application did all that api.md 5.2 asks starts again from the records it holds: every call of the startup
-//! returns `CPB_STATUS_OK`. A core that makes a request again at once each time it fails, and is never quiet, ends
-//! the schedule as well.
+//! returns `CPB_STATUS_OK`, but for a device that the group owner removed, which starts stopped. A core that makes
+//! a request again at once each time it fails, and is never quiet, ends the schedule as well.
 //!
 //! A second fuzzer adds new devices to such schedules: they are bootstrapped with codes of the host, and the
 //! group owner admits or refuses them while the records of their admission requests are written and deleted.
@@ -222,13 +222,16 @@ fn all_devices(group: &Group, new: &NewDevices) -> Vec<(usize, Vec<u8>)> {
     members.iter().cloned().chain(arrived).collect()
 }
 
-/// The power of `device` fails and it starts again from the records it holds.
+/// The power of `device` fails and it starts again from the records it holds; a device that holds the record of
+/// its removal by the group owner starts as the stopped device it was (api.md 3.3, 7.4).
 fn starts_again(world: &mut World, device: usize) -> Result<(), String> {
     world.lose_power(device)?;
     world.kept_at_deletion.retain(|(kept_by, _)| *kept_by != device);
     let records = world.devices.get(device).map(|holder| holder.store.names()).unwrap_or_default();
     let call = world.start_device(device, Start::default())?;
-    if call.is_ok() {
+    let is_removed = records.iter().any(|name| name.kind == cpb_record_kind::CPB_RECORD_REMOVED.0);
+    let expected = if is_removed { cpb_status::CPB_STATUS_STOPPED } else { cpb_status::CPB_STATUS_OK };
+    if call.status == expected {
         return Ok(());
     }
     let named: Vec<String> = records.iter().map(|name| format!("kind {} index {}", name.kind, name.index)).collect();
@@ -587,6 +590,12 @@ fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Resul
         answers.1
     );
     record(&world, claim, &observed, found.is_empty())?;
+    if found.is_empty() {
+        steps.push((world.mark(), format!("{schedule}, at rest")));
+        if let Err(failure) = world.end() {
+            found.push(format!("{schedule}, at rest: {failure}"));
+        }
+    }
     if is_asked && !found.is_empty() {
         found.push(tell_the_run(&mut world, test, &all_devices(&group, &new), &steps)?);
     }

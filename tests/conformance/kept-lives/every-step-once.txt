@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Every step once: a step that no longer does what it did shows here first.
+suite 0x0001
+beginning moved-host
+network reorders
+end closed
+seed 4
+transfer
+deliver-message
+lose-message
+rest
+suspension
+next-deadline
+permission 0 1
+bootstrapping
+rest
+admission
+rest
+new-session 1
+power-failure 1
+deliver-some 3
+next-group-state 1
+owner-key-update
+rest
+store-fault 0 1
+new-session 1
+rest
+removal 0
+new-host
+replay 0
+partition
+partition
+overtaken-packets
+copy 0 1
+heard-of-a-copy 0 0 1

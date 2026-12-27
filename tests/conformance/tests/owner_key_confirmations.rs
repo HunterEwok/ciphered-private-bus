@@ -720,8 +720,8 @@ fn checks_logged(world: &World, device: usize, mark: usize) -> Vec<cpb_check> {
 /// The host checks the group state in an `AnnouncementWithState` by its signatures and does not compare its
 /// owner key with that of the epoch: a group member that holds a group state of a thief of the confirming key,
 /// and that the group state of the host does not name, gets a `HostLine` once it announces itself. The group
-/// member has the owner key of the thief and discards it. The host answers a key once in each of its sessions,
-/// so nothing the group member sent before reaches it, and it begins a new session first.
+/// member has the owner key of the thief and discards it. The host answers each session of a key once, so the group
+/// member begins a new one.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_answers_a_group_state_shown_under_another_owner_key() -> Result<(), Failure> {
@@ -739,9 +739,6 @@ fn a_host_answers_a_group_state_shown_under_another_owner_key() -> Result<(), Fa
         scene.world.isolated.push(participant);
         let _ = scene.world.take_in_flight();
         approve(&mut scene.world, TEST, &scene.group, &[Change::Remove(&member.reference)])?;
-        let call = scene.world.start_session(host.device)?;
-        step_ok(&scene.world, TEST, "api.md 3.1", call)?;
-        settle_network(&mut scene.world, TEST)?;
         scene.world.isolated.retain(|isolated| *isolated != participant);
         let mark = scene.world.mark();
         let call = scene.world.start_session(member.device)?;

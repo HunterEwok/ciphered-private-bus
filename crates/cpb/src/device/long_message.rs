@@ -171,7 +171,7 @@ impl Core<'_> {
                 let tag = held.suite.lengths().aead_tag;
                 let Ok(packet) = PacketHeader::decode(header) else { return past_the_area };
                 let sealed_length = length.saturating_sub(PACKET_HEADER_LENGTH);
-                let Some(slot) = self.slot_with_pointer(packet.key_pointer) else {
+                let Some(slot) = self.host_slot_with_pointer(packet.key_pointer) else {
                     return LongMessage::dropped_by(Rule::PacketKey);
                 };
                 let Ok(stream) = self.opening_under(slot, packet.sequence_number, header) else { return past_the_area };
@@ -200,20 +200,38 @@ impl Core<'_> {
         if end < PACKET_HEADER_LENGTH {
             return Ok(());
         }
-        let (mut message, rest) = if start < PACKET_HEADER_LENGTH {
-            let mut message = self.begin_long_message(receiving);
-            if message.packet.is_none() {
-                // The first bytes of a message in the clear are part of what the area holds.
-                self.feed(&mut message, receiving.header())?;
-            }
-            (message, part.get(PACKET_HEADER_LENGTH.saturating_sub(start)..).unwrap_or(&[]))
+        let (mut message, header, rest) = if start < PACKET_HEADER_LENGTH {
+            let message = self.begin_long_message(receiving);
+            // The first bytes of a message in the clear are part of what the area holds.
+            let header = if message.packet.is_none() { receiving.header().as_slice() } else { &[] };
+            (message, header, part.get(PACKET_HEADER_LENGTH.saturating_sub(start)..).unwrap_or(&[]))
         } else {
             let internal = || Failure::new(Status::Internal, SECTION_PARTS, here!());
-            (self.long_message.take().ok_or_else(internal)?, part)
+            (self.long_message.take().ok_or_else(internal)?, &[][..], part)
         };
-        self.feed(&mut message, rest)?;
+        let fed = self.feed(&mut message, header).and_then(|()| self.feed(&mut message, rest));
+        // A message that the core failed to read is still the one being received: the caller drops both.
         self.long_message = Some(message);
-        Ok(())
+        fed
+    }
+
+    /// Lets the packet longer than the area being received have no more text that its key opens: a test
+    /// reaches that end without the text before it.
+    #[cfg(all(
+        test,
+        any(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005",
+            feature = "suite-0x0006"
+        )
+    ))]
+    pub(super) fn end_text_of_long_packet(&mut self) {
+        if let Some(packet) = self.long_message.as_mut().and_then(|message| message.packet.as_mut()) {
+            packet.stream.count_every_text();
+        }
     }
 
     /// Reads `bytes`, the next of `message`, into the area as far as they are to be held.
@@ -249,10 +267,19 @@ impl Core<'_> {
         let length = room.len().min(bytes.len()).min(message.left);
         let place = room.get_mut(..length).ok_or_else(|| internal(here!()))?;
         place.copy_from_slice(bytes.get(..length).ok_or_else(|| internal(here!()))?);
-        if let Some(packet) = message.packet.as_mut() {
-            packet.stream.open_part(place).map_err(|_| internal(here!()))?;
-        }
+        let opened = message.packet.as_mut().map_or(Ok(()), |packet| packet.stream.open_part(place));
         message.left = message.left.saturating_sub(length);
+        match opened {
+            Ok(()) => {}
+            // The packet has more text than its key opens, so no tag tells whether it is the one that was
+            // sealed: it is malformed, as one longer than any packet of its suite is (format 9.2).
+            Err(CryptoError::Length) => {
+                message.packet = None;
+                message.drop_by(Rule::Malformed, area);
+                return Ok(length);
+            }
+            Err(_) => return Err(internal(here!())),
+        }
         if message.dropped.is_some() {
             place.zeroize();
             return Ok(length);
@@ -388,7 +415,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
         // The pipe may have ended, or its key been dropped, since the first part came.
-        let Some(slot) = self.slot_with_pointer(packet.pointer) else {
+        let Some(slot) = self.host_slot_with_pointer(packet.pointer) else {
             return Err(discard(Rule::PacketKey, SECTION_POINTER, here!()));
         };
         if !self.has_room_for_failure(packet.pointer) {

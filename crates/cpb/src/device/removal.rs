@@ -12,9 +12,10 @@
 //! 3. The host checks it and answers with a `HostLine` of its group state with the proof that the
 //!    device's key is absent, which the device takes as format 7.4 says (see [`super::state`]).
 //!
-//! The host answers each key at most once in each of its sessions, in both steps, and keeps for
-//! that only the key references it answered, in volatile memory: at most [`ANSWERED_KEYS`] in a
-//! session. The messages go out one at a time; while one waits, another that would be answered is
+//! The host answers each session of a key at most once in each of its sessions, in both steps, and
+//! keeps for that only the key reference and the session reference of what it answered, in volatile
+//! memory: at most [`ANSWERED_KEYS`] in a session. A device that begins a new session is so answered
+//! again. The messages go out one at a time; while one waits, another that would be answered is
 //! discarded with `CPB_CHECK_CAPACITY`, and its sender asks again.
 
 use super::Core;
@@ -39,16 +40,19 @@ use crate::status::Status;
 /// The section of the removal notice.
 const SECTION_REMOVAL_NOTICE: &core::ffi::CStr = c"format 7.6";
 
-/// The keys a host answers in one of its sessions, in both steps (format 7.6).
+/// The sessions of keys a host remembers to have answered in one of its sessions, in both steps (format
+/// 7.6).
 pub(super) const ANSWERED_KEYS: usize = 4;
-/// The entries given up for a key answered when none is free: the one of the key answered first.
+/// The entries given up for a session answered when none is free: the one of the session answered first.
 const OLDEST_ANSWERED: usize = 1;
 
-/// A key the host answered in its session, and in which steps.
+/// A session of a key the host answered in its session, and in which steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct AnsweredKey {
     /// The key reference; none in a free entry.
     device: KeyReference,
+    /// The reference of the session of that key.
+    session: KeyReference,
     /// Whether the host sent it a `KeyNotInGroup`.
     not_in_group: bool,
     /// Whether the host sent it a `HostLine` with the proof that its key is absent.
@@ -104,8 +108,8 @@ enum Step {
 
 impl Core<'_> {
     /// Host: the answer to a session announcement from `from` of a device that no line of the
-    /// group state it hosts names: a `KeyNotInGroup`, once for the key in this session (format
-    /// 7.6, item 1). The host cannot check `announcement`: it has no key to check it with. One of a
+    /// group state it hosts names: a `KeyNotInGroup`, once for that session of the key in this session
+    /// (format 7.6, item 1). The host cannot check `announcement`: it has no key to check it with. One of a
     /// session before one it took in its own session gets no answer (format 7.5).
     pub(super) fn answer_not_in_group(
         &mut self,
@@ -118,24 +122,34 @@ impl Core<'_> {
         if self.hosted.is_none() {
             return Err(discard(Rule::LineNotHeld, here!()));
         }
-        if self.served_groups().group(announcement.epoch())?.is_none() {
+        if self.served_groups().group(announcement.epoch())?.is_none()
+            || !self.can_show_absence_in(announcement.epoch())
+        {
             return Err(discard(Rule::Epoch, here!()));
         }
         if self.is_before_session_taken(device, announcement.boot_count()) {
             return Err(discard(Rule::Session, here!()));
         }
-        self.check_answer_owed(device, Step::NotInGroup).map_err(|rule| discard(rule, here!()))?;
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
+        self.check_answer_owed(device, session, Step::NotInGroup).map_err(|rule| discard(rule, here!()))?;
         self.clear_reply = Some(ClearReply::NotInGroup { address: *from, device, session });
-        self.mark_answered(device, Step::NotInGroup);
+        self.mark_answered(device, session, Step::NotInGroup);
         self.step(SECTION_REMOVAL_NOTICE, here!());
         Ok(())
     }
 
-    /// Whether the host owes `device` an answer of `step`: not answered in this session as far as
-    /// the keys it keeps tell, and no message of the notice waiting.
-    fn check_answer_owed(&self, device: KeyReference, step: Step) -> Result<(), Rule> {
-        let entry = self.answered.iter().find(|entry| entry.device == device);
+    /// Whether the host can show a device whose session is of `epoch` that its group state does not name it:
+    /// that group state is of that epoch or a later one. A host that made an owner key update holds the group
+    /// state of the epoch before until the group owner approves the next one, and a device of the epoch
+    /// reached could not check that one over its Group (format 7.4).
+    fn can_show_absence_in(&self, epoch: u16) -> bool {
+        self.group.is_some_and(|held| epoch <= held.state_epoch)
+    }
+
+    /// Whether the host owes the session `session` of `device` an answer of `step`: not answered in this
+    /// session as far as the entries it keeps tell, and no message of the notice waiting.
+    fn check_answer_owed(&self, device: KeyReference, session: KeyReference, step: Step) -> Result<(), Rule> {
+        let entry = self.answered.iter().find(|entry| entry.is_of(device, session));
         let answered = entry.is_some_and(|entry| match step {
             Step::NotInGroup => entry.not_in_group,
             Step::Absence => entry.absence,
@@ -149,18 +163,20 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Notes that `device` was answered in `step` in this session. The keys are kept in the order
-    /// they were first answered, the free entries last; when none is free, the key answered first
-    /// gives its entry up: keys sent by anyone never keep the host from answering others.
-    fn mark_answered(&mut self, device: KeyReference, step: Step) {
-        if let Some(entry) = self.answered.iter_mut().find(|entry| entry.device == device) {
+    /// Notes that the session `session` of `device` was answered in `step` in this session. The entries
+    /// are kept in the order their sessions were first answered, the free ones last; when none is free, the
+    /// session answered first gives its entry up: keys and sessions sent by anyone never keep the host from
+    /// answering others.
+    fn mark_answered(&mut self, device: KeyReference, session: KeyReference, step: Step) {
+        if let Some(entry) = self.answered.iter_mut().find(|entry| entry.is_of(device, session)) {
             match step {
                 Step::NotInGroup => entry.not_in_group = true,
                 Step::Absence => entry.absence = true,
             }
             return;
         }
-        let fresh = AnsweredKey { device, not_in_group: step == Step::NotInGroup, absence: step == Step::Absence };
+        let fresh =
+            AnsweredKey { device, session, not_in_group: step == Step::NotInGroup, absence: step == Step::Absence };
         let place = if let Some(free) = self.answered.iter().position(|entry| entry.device == KeyReference::NONE) {
             free
         } else {
@@ -235,7 +251,7 @@ impl Core<'_> {
         let served = self.served_groups();
         let group = served.group(state_epoch)?.filter(|group| *group == message.group_state.group());
         let session_epoch = message.announcement.epoch;
-        if group.is_none() || !self.can_bring_from(session_epoch) {
+        if group.is_none() || !self.can_bring_from(session_epoch) || !self.can_show_absence_in(session_epoch) {
             return Err(discard(Rule::Epoch, here!()));
         }
         if (state_epoch, message.group_state.group_state_number) > (held.state_epoch, held.group_state_number) {
@@ -249,7 +265,8 @@ impl Core<'_> {
         if self.hosted_line_of(device.as_bytes()).is_some() {
             return Err(discard(Rule::LineNotHeld, here!()));
         }
-        self.check_answer_owed(device, Step::Absence).map_err(|rule| discard(rule, here!()))?;
+        let session = self.reference(label::SESSION_REFERENCE, message.announcement.session_key)?;
+        self.check_answer_owed(device, session, Step::Absence).map_err(|rule| discard(rule, here!()))?;
         // The owner signature of its group state, read where it stands in the message: after the
         // header, in its one encoding.
         let mut counter = crate::codec::Counter::new();
@@ -272,7 +289,7 @@ impl Core<'_> {
             return Err(discard(Rule::Signature, here!()));
         }
         self.clear_reply = Some(ClearReply::Absence { address: *from, device, epoch: session_epoch });
-        self.mark_answered(device, Step::Absence);
+        self.mark_answered(device, session, Step::Absence);
         self.step(SECTION_REMOVAL_NOTICE, here!());
         Ok(())
     }
@@ -470,6 +487,13 @@ fn internal(location: &'static core::ffi::CStr) -> Failure {
     Failure::new(Status::Internal, SECTION_REMOVAL_NOTICE, location)
 }
 
-/// A free entry of the keys answered.
+/// A free entry of the sessions answered.
 pub(super) const NO_ANSWER: AnsweredKey =
-    AnsweredKey { device: KeyReference::NONE, not_in_group: false, absence: false };
+    AnsweredKey { device: KeyReference::NONE, session: KeyReference::NONE, not_in_group: false, absence: false };
+
+impl AnsweredKey {
+    /// Whether it is the entry of the session `session` of `device`.
+    fn is_of(&self, device: KeyReference, session: KeyReference) -> bool {
+        self.device == device && self.session == session
+    }
+}

@@ -16,6 +16,7 @@
 
 use super::events::{EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_UPDATE_UNAVAILABLE};
 use super::names::{Role, Rule};
+use super::unit_behind::{UNAVAILABLE_LENGTH, sent_by};
 use super::unit_chain::{FIRST_LINE, host_line_with, links_of, ready_nodes_with, write_records};
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
 use super::unit_packets_support::sealed_by;
@@ -162,9 +163,18 @@ fn only_the_host_of_the_group_state_held_tells_of_missing_updates() {
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &packet), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::PacketKindForKey);
     assert!(!waits(&nodes));
-    // A state request is what the host answers with it again.
+    // The host answers a state request with that packet only while it keeps nothing that leads to its
+    // group state: here it keeps it, answers with the group state, and the group member does not wait.
     let host = nodes[HOST].device();
     let request = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: EARLIER });
     let request = sealed_by(&mut nodes[FIRST].core, &host, &request);
     give_to(&mut nodes, HOST, FIRST, &request).unwrap();
+    let answers = sent_by(&mut nodes[HOST]);
+    let [answer] = &answers[..] else { panic!("{} messages in answer", answers.len()) };
+    assert_ne!(answer.bytes.len(), UNAVAILABLE_LENGTH);
+    let before = nodes[FIRST].core.state();
+    give_to(&mut nodes, FIRST, HOST, &answer.bytes).unwrap();
+    assert_eq!(nodes[FIRST].core.state(), before);
+    assert!(nodes[FIRST].event_kinds().is_empty());
+    assert!(sent_by(&mut nodes[HOST]).is_empty(), "the request is answered once");
 }

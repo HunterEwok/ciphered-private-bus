@@ -886,6 +886,37 @@ fn a_certificate_is_issued_once_the_table_of_events_has_room_for_what_it_changes
     assert!(nodes[HOST].events.contains(&Event::SuspensionChanged { device: first, suspended: true }));
 }
 
+/// Fewer events than a certificate that suspends both group members reports.
+const ONE_QUEUED_OUTPUT: u32 = 1;
+
+#[test]
+fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_its_events_are_taken() {
+    let limits = Limits { max_queued_outputs: ONE_QUEUED_OUTPUT, ..*host_config().limits() };
+    let config = config_with(limits, KeyLocation::InLibrary);
+    let mut memories = memories(&config, DEVICES);
+    let mut nodes = nodes_in(&mut memories, config);
+    let group = group_of(&nodes, HOST_LINE);
+    host_starts(&mut nodes[HOST].core, &group);
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    nodes[HOST].take_events();
+    assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
+    nodes[HOST].events.clear();
+    // One certificate suspends both group members: the second is asked for before the record of the
+    // first is lent.
+    let members = [FIRST_LINE, SECOND_LINE].map(|line| member_of(&group, line));
+    for member in members {
+        nodes[HOST].core.suspend_member(LATER, member.as_bytes()).unwrap();
+    }
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    // Its suspensions come in force one by one as the application takes the events, and then it is issued.
+    nodes[HOST].take_events();
+    assert_eq!(nodes[HOST].events, members.map(|device| Event::SuspensionChanged { device, suspended: true }));
+    assert_eq!(nodes[HOST].core.state().host_number, THIRD_HOST_NUMBER);
+    for line in [FIRST_LINE, SECOND_LINE] {
+        assert_eq!(nodes[HOST].core.hosted_marks_of(line), (true, false));
+    }
+}
+
 #[test]
 fn an_external_device_key_is_asked_to_sign_the_certificate() {
     let config =

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+#
+# Suppressions for Valgrind Memcheck.
+#
+# Conditional jumps on uninitialised bytes that optimised builds of the core make and that decide nothing:
+# the bytes are the unwritten content of an `Option` that is `None`, compared before the test of whether it
+# is `None`, which then discards the result. Each place has one entry for a build with inline information
+# and one for a build without, where the report names the function the place is inlined into.
+{
+   cpb-advance-epoch-none-pending-epoch
+   Memcheck:Cond
+   fun:_RNv*3cpb6device5epoch*4Core13advance_epoch
+}
+{
+   cpb-take-group-set-none-record-length
+   Memcheck:Cond
+   fun:and_then<*cpb::device::*::take_group_set::*>
+   fun:take_group_set
+}
+{
+   cpb-take-group-set-none-record-length-inlined
+   Memcheck:Cond
+   fun:_RNv*3cpb6device*4Core16take_given_group
+}
+{
+   cpb-next-transfer-number-none-last-number
+   Memcheck:Cond
+   fun:next_transfer_number
+   fun:open_transfer_checked
+}
+{
+   cpb-next-transfer-number-none-last-number-inlined
+   Memcheck:Cond
+   fun:_RNv*3cpb6device9transfers*4Core13open_transfer
+}

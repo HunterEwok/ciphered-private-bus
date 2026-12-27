@@ -409,7 +409,7 @@ fn an_answer_taken_again_changes_nothing_at_its_receiver() {
 }
 
 #[test]
-fn an_answer_is_kept_until_a_packet_opens_and_neither_side_of_the_host_repeats_it_in_a_new_group_state() {
+fn an_answer_is_kept_until_a_packet_opens_and_goes_again_in_a_new_group_state_not_to_the_host() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = on_earlier(&mut memories);
     for node in 0..DEVICES {

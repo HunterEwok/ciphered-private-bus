@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use super::frame::read_whole;
-use super::unit_samples::{VecSink, add, keep};
+use super::unit_samples::{Samples, VecSink, add, keep, list_of};
 use super::*;
 
 const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-c4ce412/format");
@@ -430,16 +430,45 @@ fn read_element<T: Element<'static> + Json>(bytes: &'static [u8], suite: CipherS
 }
 
 /// The checks of a message that the core makes with working memory of its own, after reading it
-/// (format 6.2: no two lines of a `FullGroupState` with one key).
+/// (format 6.2: no two lines of a `FullGroupState` with one key, alone or in a `GroupCopy`).
 fn with_checks_of_the_core(
     message: &AnyMessage<'static>,
     suite: CipherSuite,
 ) -> Result<AnyMessage<'static>, DecodeError> {
-    if let AnyMessage::FullGroupState(full) = message {
-        let mut order = vec![0; full.lines.len()];
-        full.check_distinct_member_keys(suite, &mut order).unwrap()?;
-    }
+    let full = match message {
+        AnyMessage::FullGroupState(full) => full,
+        AnyMessage::GroupCopy(copy) => &copy.full_group_state,
+        _ => return Ok(*message),
+    };
+    let mut order = vec![0; full.lines.len()];
+    full.check_distinct_member_keys(suite, &mut order).unwrap()?;
     Ok(*message)
+}
+
+/// Lines of a group state that hold one key.
+const LINES_WITH_ONE_KEY: usize = 2;
+
+#[test]
+fn the_checks_of_the_core_refuse_a_key_held_by_two_lines_in_every_message_with_a_full_group_state() {
+    let samples = Samples::new(CipherSuite::P256ChaCha20Poly1305Sha256);
+    let suite = samples.suite;
+    let full_group_state = FullGroupState {
+        group_state: samples.group_state(u16::try_from(LINES_WITH_ONE_KEY).unwrap()),
+        lines: list_of(suite, &[samples.line(); LINES_WITH_ONE_KEY], MAX_MEMBER_LIST_ELEMENTS),
+        display_names: DisplayNames {
+            member_names: list_of(suite, &[Samples::salted_name(1); LINES_WITH_ONE_KEY], MAX_MEMBER_LIST_ELEMENTS),
+            ..samples.display_names(1)
+        },
+        ..samples.full_group_state()
+    };
+    let group_copy = GroupCopy { full_group_state, ..samples.group_copy(0) };
+    for message in [AnyMessage::FullGroupState(full_group_state), AnyMessage::GroupCopy(group_copy)] {
+        // The reading alone takes the message: the keys are compared with working memory of the core.
+        let mut bytes = VecSink::default();
+        message.encode(suite, &mut bytes).unwrap();
+        assert_eq!(AnyMessage::decode(keep(bytes.0), suite), Ok(message));
+        assert_eq!(with_checks_of_the_core(&message, suite).unwrap_err().check, Check::Malformed);
+    }
 }
 
 /// Reads the bytes of a vector the way its `read_as` says.

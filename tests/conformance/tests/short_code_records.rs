@@ -27,11 +27,11 @@ use cpb_conformance::short_codes::{
 };
 use cpb_conformance::{Failure, check, fail_if_any, record, skip};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::storage::{AfterPowerLoss, Record, RecordName};
-use cpb_simulator::{Participant, Start, World};
+use cpb_simulator::storage::{AfterPowerLoss, Record, RecordName, RecordStore};
+use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
-    cpb_record_kind, cpb_role,
+    cpb_record_kind, cpb_role, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -432,4 +432,53 @@ fn a_spent_code_stays_spent_when_its_deletion_is_undone() -> Result<(), Failure>
     );
     let observed = format!("new code {:?}, registration held {registered}, window {:?}", issued.status, opened.status);
     check(world, claim, &observed, issued.is_ok() && registered && opened.is_ok())
+}
+
+/// The count of failed attempts is no record of a device without a key, which no short code was tried on: given
+/// back with the random seed, the registration, both or neither, and without the device key, it makes the call
+/// that gives a device its key return `CPB_STATUS_INVALID_RECORD`, and the device has no key and asks for nothing.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_count_of_failed_attempts_without_a_device_key_is_refused() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/short_code_records.rs::a_count_of_failed_attempts_without_a_device_key_is_refused";
+    const SEED_RECORD: cpb_record_kind = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
+    const GIVEN: [&[cpb_record_kind]; 4] =
+        [&[FAILURES], &[SEED_RECORD, FAILURES], &[REGISTRATION, FAILURES], &[SEED_RECORD, REGISTRATION, FAILURES]];
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
+    let mut failed = Vec::new();
+    for suite in suites {
+        let Registered { mut world, device, .. } = registered(TEST, suite)?;
+        let held = world.devices.get(device).ok_or("no such device")?.store.clone();
+        for given in GIVEN {
+            let mut records = RecordStore::new();
+            for (name, bytes) in held.records().filter(|(name, _)| given.iter().any(|kind| kind.0 == name.kind)) {
+                records.put(*name, bytes.clone());
+            }
+            let another = world.add_device("device without a key", DeviceConfig::new(suite));
+            world.restore_records(another, &records)?;
+            let prepared = world.prepare_device(another, Start::default())?;
+            step_ok(&world, TEST, "api.md 3.1, 5.2", prepared)?;
+            let core = world.devices.get_mut(another).ok_or("no such device")?;
+            let answer = core.generate_device_key(suite)?.status;
+            world.settle(Participant::Device(another))?;
+            let unchanged = world.devices.get(another).ok_or("no such device")?.store.names() == records.names();
+            let claim = required(
+                TEST,
+                &[],
+                "format 8.6; api.md 3.1, 5.2, 7.3, A.3",
+                "given CPB_RECORD_SHORT_CODE_FAILURES back and no CPB_RECORD_DEVICE_KEY, \
+                 cpb_core_generate_device_key returns CPB_STATUS_INVALID_RECORD and the core asks to store nothing",
+            );
+            let observed = format!("{suite:?}, given {given:?}: {answer:?}; records unchanged: {unchanged}");
+            let refused = answer == cpb_status::CPB_STATUS_INVALID_RECORD && unchanged;
+            if record(&world, claim, &observed, refused)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

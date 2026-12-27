@@ -5,7 +5,8 @@
 //! of them, as after every input (api.md 3.2): in each role a device takes them all and is, once it has
 //! started, the device it is when the records come in the order of their names and nothing is polled between
 //! them. A command that the application calls between the first of them and the start, at which the core takes
-//! them, is refused and changes nothing of that.
+//! them, is refused and changes nothing of that. A call that gives a device its key takes the records too, where
+//! that of a key is not among them: such a device is new, and holds nothing but what is written when it is made.
 
 #![deny(
     clippy::unwrap_used,
@@ -27,12 +28,15 @@ use cpb_simulator::commands::{ShownGroupState, ShownLine};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{AfterPowerLoss, RecordName, RecordStore};
 use cpb_simulator::{Call, Participant, RecordOrder, Start, World};
-use cpb_sys::{cpb_group_state_source, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{cpb_group_state_source, cpb_key_location, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x414e_594f_5244_4552;
 
 const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
+const DEVICE_KEY: cpb_record_kind = cpb_record_kind::CPB_RECORD_DEVICE_KEY;
+const BOOT_COUNT_AND_SEED: cpb_record_kind = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
+const SHORT_CODE_REGISTRATION: cpb_record_kind = cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION;
 const WITHOUT_GROUP_STATE: cpb_role = cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE;
 
 /// The group states a device can show with all their lines (api.md 8.3).
@@ -343,6 +347,21 @@ fn given_since(world: &World, device: usize, mark: usize) -> Vec<String> {
     gave
 }
 
+/// The first `count` of the records `in_order` that `record_order` gives back, and the others.
+fn split_at(in_order: Vec<RecordName>, record_order: RecordOrder, count: usize) -> (Vec<RecordName>, Vec<RecordName>) {
+    let mut names = in_order;
+    if record_order == RecordOrder::Reversed {
+        names.reverse();
+    }
+    let others = names.split_off(count.min(names.len()));
+    (names, others)
+}
+
+/// Whether the record of the device key is among `names`.
+fn holds_the_key(names: &[RecordName]) -> bool {
+    names.iter().any(|name| name.kind == DEVICE_KEY.0)
+}
+
 /// The device gets the first `count` of its records back, then `command` is called, then it gets the others and
 /// starts.
 fn starts_with_a_command_between(
@@ -351,11 +370,7 @@ fn starts_with_a_command_between(
     command: Command,
     given: &Arguments,
 ) -> Result<AfterACommand, Failure> {
-    let in_order = off.records.names();
-    let others: Vec<RecordName> = match record_order {
-        RecordOrder::Reversed => in_order.into_iter().rev().skip(count).collect(),
-        _ => in_order.into_iter().skip(count).collect(),
-    };
+    let (_, others) = split_at(off.records.names(), record_order, count);
     let mut answer = cpb_status::CPB_STATUS_OK;
     let mut gave = Vec::new();
     let started = starts_after(off, |world, device| {
@@ -370,8 +385,18 @@ fn starts_with_a_command_between(
     Ok(AfterACommand { answer, gave, started })
 }
 
-/// Each device of `HOLDERS` gets `fewest` of its records back, then one more in each run up to all of them, then each of `commands` is called, then it gets the others and starts. Gives what was not as the text says.
-fn commands_before_the_start(test: &str, commands: &[Command], fewest: usize) -> Result<Vec<String>, Failure> {
+/// After which of the records given back a command is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum After {
+    /// Any number of them, none and all among them.
+    AnyNumber,
+    /// Any number that holds the record of the device key.
+    TheDeviceKey,
+}
+
+/// Each device of `HOLDERS` gets some of its records back, as many as `after` says, then each of `commands` is
+/// called, then it gets the others and starts. Gives what was not as the text says.
+fn commands_before_the_start(test: &str, commands: &[Command], after: After) -> Result<Vec<String>, Failure> {
     let has_short_code = short_code_digits(life_cycle_suite()) > 0;
     let commands: Vec<Command> =
         commands.iter().copied().filter(|command| has_short_code || !command.needs_short_code()).collect();
@@ -388,9 +413,13 @@ fn commands_before_the_start(test: &str, commands: &[Command], fewest: usize) ->
                 continue;
             }
         };
+        let names = off.records.names();
         let points = [RecordOrder::ByName, RecordOrder::Reversed]
             .into_iter()
-            .flat_map(|order| (fewest..=off.records.len()).map(move |count| (order, count)));
+            .flat_map(|order| (0..=names.len()).map(move |count| (order, count)))
+            .filter(|(order, count)| {
+                after == After::AnyNumber || holds_the_key(&split_at(names.clone(), *order, *count).0)
+            });
         let runs: Vec<_> = points.flat_map(|point| commands.iter().map(move |command| (point, *command))).collect();
         for (point, command) in runs {
             let (order, count) = point;
@@ -443,17 +472,99 @@ fn commands_before_the_start(test: &str, commands: &[Command], fewest: usize) ->
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_command_called_before_all_records_are_back_keeps_none_from_loading() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/record_orders.rs::a_command_called_before_all_records_are_back_keeps_none_from_loading";
-    const NO_RECORD: usize = 0;
-    fail_if_any(TEST, SEED, &commands_before_the_start(TEST, &FOR_A_NEW_DEVICE, NO_RECORD)?)
+    fail_if_any(TEST, SEED, &commands_before_the_start(TEST, &FOR_A_NEW_DEVICE, After::AnyNumber)?)
 }
 
-/// A device that got a record back makes no device key and takes none from outside before it starts, whichever
-/// record it is, and though the record of its key is not among those it got: its key may be in one of the
-/// others. A core that got none of them cannot know that the device has a key, so it may make or take another.
+/// A device that got the record of its device key back makes no other key and takes none from outside before it
+/// starts, whichever of its other records it got.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn no_device_key_is_made_or_taken_between_the_first_record_and_the_start() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/record_orders.rs::no_device_key_is_made_or_taken_between_the_first_record_and_the_start";
-    const FIRST_RECORD: usize = 1;
-    fail_if_any(TEST, SEED, &commands_before_the_start(TEST, &GIVE_A_KEY, FIRST_RECORD)?)
+    fail_if_any(TEST, SEED, &commands_before_the_start(TEST, &GIVE_A_KEY, After::TheDeviceKey)?)
+}
+
+/// Whether a new device without a device key can hold the record `name`: its random seed and the registration of a
+/// short code printed on it are written when it is made.
+fn written_when_made(name: RecordName) -> bool {
+    name.kind == BOOT_COUNT_AND_SEED.0 || name.kind == SHORT_CODE_REGISTRATION.0
+}
+
+/// The parts of the records `names` that lack the device key and hold a record that no device without a key holds:
+/// each such record alone, and the last ones by their names, from two on.
+fn parts_of_no_new_device(names: &[RecordName]) -> Vec<(RecordOrder, usize)> {
+    const ALONE: usize = 1;
+    let alone = names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| name.kind != DEVICE_KEY.0 && !written_when_made(**name))
+        .map(|(place, _)| (RecordOrder::First(place), ALONE));
+    let last =
+        (ALONE.saturating_add(1)..names.len()).map(|count| (RecordOrder::Reversed, count)).filter(|(order, count)| {
+            let part = split_at(names.to_vec(), *order, *count).0;
+            !holds_the_key(&part) && !part.into_iter().all(written_when_made)
+        });
+    alone.chain(last).collect()
+}
+
+/// A device got records back that no new device holds, and that of its device key is not among them. A call that
+/// gives it a key takes the records, as a start does, and finds that they do not agree: it returns
+/// `CPB_STATUS_INVALID_RECORD` and makes and takes no key, and no record can be given back after it.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_call_for_a_device_key_refuses_records_of_no_new_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/record_orders.rs::a_call_for_a_device_key_refuses_records_of_no_new_device";
+    const CALLS: [(Command, cpb_key_location); 2] = [
+        (Command::GenerateDeviceKey, cpb_key_location::CPB_KEY_IN_LIBRARY),
+        (Command::SetExternalDeviceKey, cpb_key_location::CPB_KEY_EXTERNAL),
+    ];
+    let mut failed = Vec::new();
+    for (state, with) in HOLDERS {
+        let mut off = off_after(TEST, state, with)?;
+        let codes = donor(&mut off.world, TEST, life_cycle_suite())?;
+        let given = arguments(&mut off.world, &off.subject, &codes)?;
+        let Off { world, device, records, .. } = &mut off;
+        let device = *device;
+        let names = records.names();
+        let Some(key) = names.iter().find(|name| name.kind == DEVICE_KEY.0).copied() else { continue };
+        for (record_order, count) in parts_of_no_new_device(&names) {
+            for (command, location) in CALLS {
+                world.lose_power_choosing(device, |_| AfterPowerLoss::Old)?;
+                world.restore_records(device, records)?;
+                world.devices.get_mut(device).ok_or("no such device")?.config.device_key_location = location;
+                let start = Start { record_order, first_records: count, ..Start::default() };
+                let prepared = world.prepare_device(device, start)?;
+                step_ok(world, TEST, "api.md 3.1, 5.2", prepared)?;
+                world.settle(Participant::Device(device))?;
+                let mark = world.mark();
+                let answer = invoke(world, device, command, &given)?.status;
+                let gave = given_since(world, device, mark);
+                let further = world.give_back(device, &[key])?.status;
+                let claim = required(
+                    TEST,
+                    &[],
+                    "api.md 3.1, 5.2, 5.4, A.4",
+                    "with records given back that no new device holds, and not that of the device key, \
+                     cpb_core_generate_device_key, or cpb_core_set_external_device_key where the key is held \
+                     outside, returns CPB_STATUS_INVALID_RECORD and gives rise to no store request, event, signature \
+                     request or message; cpb_core_load_record then returns CPB_STATUS_WRONG_STATE",
+                );
+                let observed = format!(
+                    "{}, {with:?}, after {count} of {} records, {record_order:?}: {} returned {answer:?} and gave \
+                     {gave:?}; the record of the key then {further:?}",
+                    state.name(),
+                    names.len(),
+                    command.function()
+                );
+                let held = answer == cpb_status::CPB_STATUS_INVALID_RECORD
+                    && gave.is_empty()
+                    && further == cpb_status::CPB_STATUS_WRONG_STATE;
+                if record(world, claim, &observed, held)? == Outcome::Failed {
+                    failed.push(observed);
+                }
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

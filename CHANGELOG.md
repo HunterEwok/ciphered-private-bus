@@ -275,6 +275,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- A `GroupState` whose `OwnerKeyConfirmation` had a header of another major version, of an unknown
+  kind or of another kind, or a length that ended it before its cipher suite, was discarded with
+  `CPB_CHECK_CIPHER_SUITE` when the two bytes after that header named another cipher suite. Those
+  bytes are now read as the cipher suite only behind the header of an `OwnerKeyConfirmation` and
+  within its length, and the message is discarded with the check its header breaks.
 - `cpb_core_forget_transfers` raised the threshold of transfer numbers of a sender on a device that
   takes no transfer: one that is bootstrapped and that no group state names yet, and the host after
   the group closure. The function changes nothing there now, as the reactions of the format say.

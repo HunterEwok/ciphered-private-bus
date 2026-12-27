@@ -20,6 +20,13 @@ const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
 /// The bytes of the `cipher_suite` field of a group state: the first field of its owner key confirmation,
 /// which is the first field of the group state (format 6.1, 6.10).
 const FIRST_SUITE_FIELD: core::ops::Range<usize> = 2 * MESSAGE_HEADER_LENGTH..2 * MESSAGE_HEADER_LENGTH + 2;
+/// Where the header of the owner key confirmation of a group state has its `major_version`, its
+/// `kind` and its `length` (format 3.1, 6.1).
+const NESTED_MAJOR_VERSION_AT: usize = MESSAGE_HEADER_LENGTH;
+const NESTED_KIND_AT: usize = MESSAGE_HEADER_LENGTH + 2;
+const NESTED_LENGTH_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH + 3..2 * MESSAGE_HEADER_LENGTH;
+/// A `length` that leaves a message one byte after its header.
+const ONE_BYTE_OF_CONTENT: u32 = 1;
 /// A value of `cipher_suite` that no suite has.
 const UNREGISTERED_SUITE: u16 = 0x0007;
 /// Message kinds that format 3.1 reserves, and two that it does not assign: the first past the
@@ -228,6 +235,45 @@ fn the_cipher_suite_of_a_nested_message_is_read_only_within_its_length() {
     let mut cut = header(MessageKind::GroupState, 0);
     cut.extend_from_slice(&CHACHA.value().to_be_bytes());
     assert_eq!(named_cipher_suite(&cut), None);
+}
+
+#[test]
+fn the_cipher_suite_of_a_group_state_is_read_only_behind_the_header_of_its_confirmation() {
+    let samples = Samples::new(CHACHA);
+    let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(samples.group_state(1)));
+    let with = |at: usize, value: u8| {
+        let mut changed = bytes.clone();
+        changed[at] = value;
+        changed
+    };
+    // The header of the owner key confirmation, which the bytes of the cipher suite follow, is
+    // of another major version, of a kind no message has, and of the kind of another message.
+    let other_major = with(NESTED_MAJOR_VERSION_AT, OWN_MAJOR_VERSION + 1);
+    let unknown_kind = with(NESTED_KIND_AT, UNASSIGNED_MESSAGE_KINDS[0]);
+    let other_kind = with(NESTED_KIND_AT, MessageKind::GroupClosure.value());
+    // The confirmation ends before its cipher suite does: the second byte is not its own.
+    let mut cut = bytes.clone();
+    cut[NESTED_LENGTH_FIELD].copy_from_slice(&ONE_BYTE_OF_CONTENT.to_be_bytes());
+    for changed in [&other_major, &unknown_kind, &other_kind, &cut] {
+        assert_eq!(named_cipher_suite(changed), None);
+    }
+    // In the suite of the message and in one whose signature is longer than the message, the rule
+    // is the one the header breaks, never the cipher suite those bytes would name.
+    for suite in [CHACHA, ML_DSA_87] {
+        assert_refused(&other_major, suite, Check::MajorVersion, "major_version");
+        assert_refused(&unknown_kind, suite, Check::UnknownKind, "kind");
+        assert_eq!(refused(&other_kind, suite).check, Check::Malformed);
+        assert_eq!(refused(&cut, suite).check, Check::Malformed);
+    }
+    // A confirmation whose length runs past the group state still names its suite, checked
+    // before that length.
+    let mut beyond = bytes.clone();
+    let length = u32::from_be_bytes(beyond[NESTED_LENGTH_FIELD].try_into().unwrap());
+    let whole = u32::try_from(bytes.len()).unwrap();
+    beyond[NESTED_LENGTH_FIELD].copy_from_slice(&(length + whole).to_be_bytes());
+    assert_eq!(named_cipher_suite(&beyond), Some(CHACHA));
+    assert_refused(&beyond, ML_DSA_87, Check::CipherSuite, "cipher_suite");
+    assert_eq!(refused(&beyond, CHACHA).check, Check::Length);
 }
 
 // Format 3.3, 3.5: the tail of a later minor version.

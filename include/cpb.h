@@ -3199,8 +3199,8 @@ cpb_status cpb_core_enter_short_code(
  * with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
  * with CPB_CODE_REVOKED (format 8.1, 8.6). The place of the code is then free for a new one, unless
  * a code that closed earlier in it is still to be reported. CPB_STATUS_INVALID_ARGUMENT for a
- * number of no open code, also of one that has closed already. Not thread-safe: call it for one
- * object from one thread at a time.
+ * number of no open code, also of one that has closed already; CPB_STATUS_GROUP_CLOSED on the host
+ * after the group closure. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

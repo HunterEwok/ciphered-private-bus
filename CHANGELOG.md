@@ -257,6 +257,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   what a device keeps of a group copy, and how it takes a packet longer than other devices send. Appendix C
   has the commands `cpb_core_cancel_transfer`, `cpb_core_revoke_bootstrapping_code` and
   `cpb_core_close_short_code_window`.
+- Application protocols: the specification now states that `max_transfer_length` in a device description is, for
+  a protocol of the form Request and Response, the longest request or notification that the device takes.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.

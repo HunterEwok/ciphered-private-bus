@@ -55,8 +55,8 @@ commands listed there. Second, independent models of the bus and of its keys and
 from the specification, are proved in Ivy and in ProVerif.
 The reference implementation in Rust is in development: it reads and writes every message and
 packet of the format and holds the cryptography of the six cipher suites. The core that drives a
-device on top of them runs the sessions, pipes and transfers of group members; hosting, updates of
-the group state and bootstrapping are being written.
+device on top of them runs the sessions, pipes and transfers of group members, and on the host also
+bootstrapping, updates of the group state, owner key updates and group closure.
 
 ## Repository layout
 

@@ -215,6 +215,11 @@ impl Storage {
         self.records[&(kind.value(), index)].clone()
     }
 
+    /// Takes the record of `kind` under `index` out of it.
+    pub(super) fn remove(&mut self, kind: RecordKind, index: u32) {
+        self.records.remove(&(kind.value(), index));
+    }
+
     /// Puts the record `bytes` of `kind` under `index` into it.
     pub(super) fn put(&mut self, kind: RecordKind, index: u32, bytes: Vec<u8>) {
         self.records.insert((kind.value(), index), bytes);

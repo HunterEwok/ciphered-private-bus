@@ -366,17 +366,19 @@ fn a_code_of_a_later_minor_version_that_is_too_long_for_its_place_begins_nothing
 fn a_device_whose_records_name_a_group_is_no_new_device_before_its_session() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut again = [HOST, NEW].map(|_| Memory::new(&bootstrap_config(), 0));
-    let (nodes, disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let (nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
     let [host_memory, new_memory] = &mut again;
     let mut host = disks[HOST].restart(host_memory, &nodes[HOST]);
     let mut out = vec![0; host.core.device_code_length().unwrap()];
-    // When the group is taken from the records, and after that.
-    for _ in 0..PAIR {
-        assert_eq!(host.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
-    }
-    // The records of the other device are of no group.
+    // Before the group is taken from the records, and after that.
+    assert_eq!(host.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    start_on(&mut host, &mut disks[HOST]).unwrap();
+    assert_eq!(host.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    // The records of the other device are of no group: it is a new device once they are taken.
     let mut new = disks[NEW].restart(new_memory, &nodes[NEW]);
-    assert_ne!(new.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    assert_eq!(new.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    start_on(&mut new, &mut disks[NEW]).unwrap();
+    assert_eq!(new.core.issue_device_bootstrapping_code(&mut out), Ok(out.len()));
 }
 
 #[test]
@@ -552,6 +554,7 @@ fn a_device_whose_exchange_ends_before_its_request_is_forgotten() {
             nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
         } else {
             nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+            start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
             start(&mut nodes[NEW], &code);
             let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
             assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));

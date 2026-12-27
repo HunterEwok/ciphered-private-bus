@@ -979,6 +979,8 @@ pub struct Core<'m> {
     /// start that is tried again after a failure the application can remedy: the records are
     /// taken once.
     group_taken: TakenGroup,
+    /// Whether a record was given back since the core was made.
+    records_given: bool,
     group: Option<HeldGroup>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
@@ -1088,6 +1090,7 @@ impl<'m> Core<'m> {
             management: manage::Management::default(),
             held_index: ONLY_INDEX,
             group_taken: TakenGroup::NOT_YET,
+            records_given: false,
             group: None,
             hosted: None,
             session: None,
@@ -1193,10 +1196,29 @@ impl<'m> Core<'m> {
         Ok(())
     }
 
+    /// Whether records were given back that the core has not taken yet: it takes them with its first
+    /// session, or with the time it is told next if they make it a host without a group state (`api.md`
+    /// 5.3). Until then more of them may come, in any order (`api.md` 3.1).
+    const fn holds_records_not_taken(&self) -> bool {
+        matches!(self.phase, Phase::Loading) && self.records_given && !self.group_taken.taken
+    }
+
+    /// Refuses a command that changes the device, its group, its codes or its records on a core that goes
+    /// no further, as [`Self::check_not_ended`] does, and with `CPB_STATUS_WRONG_STATE` on one that holds
+    /// records not taken yet: it would act on a part of what the device has stored, and nothing is queued
+    /// for it, the random seed neither, whose record may be among those still to come.
+    fn check_going(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
+        self.check_not_ended(section)?;
+        if self.holds_records_not_taken() {
+            return Err(Failure::new(Status::WrongState, section, here!()));
+        }
+        Ok(())
+    }
+
     /// Refuses a command on a core that goes no further: `CPB_STATUS_STOPPED` on a stopped core,
     /// `CPB_STATUS_WRONG_STATE` on a wiped core or one that refused a record (`api.md` 3.3, 9.2). A former
     /// host that only deletes its records before it stops goes no further either.
-    fn check_going(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
+    fn check_not_ended(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
         match self.phase {
             Phase::Loading | Phase::Started if self.ends_after_deletions() => {
                 Err(Failure::new(Status::Stopped, section, here!()))
@@ -1235,7 +1257,7 @@ impl<'m> Core<'m> {
     /// has served its last request.
     pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), Status> {
         let result = self
-            .check_going(SECTION_RANDOMNESS)
+            .check_not_ended(SECTION_RANDOMNESS)
             .and_then(|()| self.random.add_entropy(bytes).map_err(|not_ready| not_ready.failure(here!())));
         self.finish(result)?;
         self.step(SECTION_RANDOMNESS, here!());
@@ -1282,13 +1304,16 @@ impl<'m> Core<'m> {
     // Records given back (`api.md` 5.2).
 
     /// Takes one part of a record the core asked to store before (`cpb_core_load_record`), after
-    /// [`Self::new`] and before [`Self::start_session`], parts in order.
+    /// [`Self::new`] and before [`Self::start_session`], parts in order. The core takes the records
+    /// with its first session, or with the next [`Self::handle_timeout`] if they make the device a host
+    /// without a group state; until then a call that changes the device, its group, its codes or its
+    /// records gives `CPB_STATUS_WRONG_STATE` and changes nothing.
     ///
     /// # Errors
     ///
-    /// - `CPB_STATUS_WRONG_STATE` after the session started or a start of a session took the
-    ///   records given back, after a refused record, after [`Self::wipe`], or for the record of the
-    ///   random seed once the seed of this startup is made.
+    /// - `CPB_STATUS_WRONG_STATE` after the session started or the core took the records given
+    ///   back, after a refused record, after [`Self::wipe`], or for the record of the random seed
+    ///   once the seed of this startup is made.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order, past the length of the record or
     ///   of another record begun before, and for `CPB_RECORD_GROUP_COPY`, which is not given back;
     ///   the call changes nothing.
@@ -1305,6 +1330,7 @@ impl<'m> Core<'m> {
         bytes: &[u8],
     ) -> Result<(), Status> {
         let result = self.load_part(record_kind, record_index, record_length, offset, bytes);
+        self.records_given |= result.is_ok();
         if let Err(failure) = &result
             && matches!(failure.status, Status::InvalidRecord | Status::RecordTooNew | Status::UnsupportedCipherSuite)
         {
@@ -1313,7 +1339,7 @@ impl<'m> Core<'m> {
             if let Some(kind) = RecordKind::from_value(record_kind) {
                 self.areas.loading_area(kind, record_index).zeroize();
             }
-            self.phase = Phase::RecordRefused;
+            self.refuse_records();
         }
         self.finish(result)
     }
@@ -1579,8 +1605,8 @@ impl<'m> Core<'m> {
         taken
     }
 
-    /// The records given back do not agree with each other: the core goes no further and holds nothing
-    /// of the group they gave (`api.md` 5.2).
+    /// A record given back is refused, or the records do not agree with each other: the core goes no
+    /// further and holds nothing of the group they gave (`api.md` 5.2).
     fn refuse_records(&mut self) {
         self.phase = Phase::RecordRefused;
         self.areas.erase_group();
@@ -1645,9 +1671,12 @@ impl<'m> Core<'m> {
             // The next certificate starts from the sets of the one issued.
             self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
             if taken.hosted.issued.is_none() {
-                // The lines of the keys the host keeps as copied are found in the group held.
+                // The lines of the keys the host keeps as copied are found in the group held. The core
+                // holds it only from the session on (`api.md` 5.3).
                 self.group = Some(taken.held);
-                self.draft_first_certificate()?;
+                let drafted = self.draft_first_certificate();
+                self.group = None;
+                drafted?;
             }
             return Ok(Some(taken.held));
         }
@@ -1859,7 +1888,9 @@ impl<'m> Core<'m> {
             }
             Phase::Loading | Phase::Started => {}
         }
-        if self.config.device_key_location() != location || self.device_key.is_some() || self.loading.is_some() {
+        // The record of the device key may be among those still to come.
+        let given = self.loading.is_some() || self.holds_records_not_taken();
+        if self.config.device_key_location() != location || self.device_key.is_some() || given {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         }
         Ok(())
@@ -2150,8 +2181,6 @@ impl<'m> Core<'m> {
     pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
         let result = self
             .check_not_wiped()
-            // Such a host may have a change to go on with; records may still be given back to any other.
-            .and_then(|()| if self.is_given_without_state() { self.take_records_without_state() } else { Ok(()) })
             .map(|()| {
                 if !matches!(self.phase, Phase::Stopped(_)) {
                     let advanced = self.advance_management();

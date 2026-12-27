@@ -195,6 +195,7 @@ fn a_spent_code_of_sespake_leaves_its_counts_and_no_registration() {
         // After a start it asks for the deletion again, if it is owed, and the code stays spent.
         let mut memory = Memory::new(&bootstrap_config(), 0);
         let mut again = disk.restart(&mut memory, &nodes[NEW]);
+        again.core.start_session(START).unwrap();
         assert_eq!(open(&mut again), Err(Status::ShortCodeWindowClosed));
         let owed: &[RecordKind] = if deleted { &[] } else { &[RecordKind::ShortCodeRegistration] };
         assert_eq!(store_with_deletions(&mut again, &mut disk, Status::Ok), owed);
@@ -237,6 +238,7 @@ fn a_code_issued_while_the_registration_of_a_spent_one_is_deleted_stays() {
         open_window(&mut nodes[NEW]);
         let mut memory = Memory::new(&bootstrap_config(), 0);
         let mut again = disk.restart(&mut memory, &nodes[NEW]);
+        start_on(&mut again, &mut disk).unwrap();
         open_window(&mut again);
         assert_eq!(store_with_deletions(&mut again, &mut disk, Status::Ok), []);
     }
@@ -253,6 +255,7 @@ fn a_power_loss_in_the_attempt_that_spends_a_code_leaves_it_spent() {
     assert_eq!(code_records_on(&disk), CODE_RECORDS);
     let mut memory = Memory::new(&bootstrap_config(), 0);
     let mut again = disk.restart(&mut memory, &nodes[NEW]);
+    again.core.start_session(START).unwrap();
     let opened = again.core.open_short_code_window(START, WINDOW_SECONDS, PROPOSED_NAME);
     assert_eq!(opened, Err(Status::ShortCodeWindowClosed));
     let deleted = store_with_deletions(&mut again, &mut disk, Status::Ok);
@@ -279,6 +282,7 @@ fn a_window_closed_with_a_code_that_is_not_spent_leaves_its_records() {
         assert_eq!(code_records_on(&disk), CODE_RECORDS);
         let mut memory = Memory::new(&bootstrap_config(), 0);
         let mut again = disk.restart(&mut memory, &nodes[NEW]);
+        start_on(&mut again, &mut disk).unwrap();
         open_window(&mut again);
         assert_eq!(store_with_deletions(&mut again, &mut disk, Status::Ok), []);
     }
@@ -297,6 +301,7 @@ fn as_many_failed_attempts_as_may_be_spend_no_code_of_spake2() {
     assert_eq!(code_records_on(&disk), CODE_RECORDS);
     let mut memory = Memory::new(&bootstrap_config(), 0);
     let mut again = disk.restart(&mut memory, &nodes[NEW]);
+    start_on(&mut again, &mut disk).unwrap();
     // A person opens a new window with the same code.
     open_window(&mut again);
     assert_eq!(store_with_deletions(&mut again, &mut disk, Status::Ok), []);

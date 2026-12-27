@@ -359,7 +359,6 @@ impl Core<'_> {
     /// Who manages the group on this device, for a call of the group owner.
     pub(super) fn manager(&mut self, section: &'static core::ffi::CStr) -> Result<Manager, Failure> {
         self.check_going(section)?;
-        self.take_records_without_state()?;
         self.manager_now(section)
     }
 
@@ -472,8 +471,7 @@ impl Core<'_> {
     }
 
     /// Refuses a call for a device outside any group on one that holds a group, or is getting one.
-    fn check_outside_group(&mut self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
-        self.take_records_without_state()?;
+    fn check_outside_group(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
         let given = self.phase == Phase::Loading && self.group_records.group.is_some();
         let held = self.group.is_some() || self.management.without_state.is_some() || self.management.has_change();
         if held || given || self.removed_by.is_some() || self.loading.is_some() {

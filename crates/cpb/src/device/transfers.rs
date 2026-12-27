@@ -519,7 +519,7 @@ impl Core<'_> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.check_going(SECTION_SENDING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_SENDING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
             let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
@@ -548,7 +548,7 @@ impl Core<'_> {
     /// limit; `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
     pub fn set_receive_limit(&mut self, application_protocol: u16, max_packets: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
             let limits = &mut self.transfers.limits;
             let held =
                 limits.iter().position(|limit| limit.is_some_and(|l| l.application_protocol == application_protocol));
@@ -579,7 +579,7 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
     pub fn forget_transfers(&mut self, sender: &[u8], threshold: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let peer = self
@@ -624,7 +624,7 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
     pub fn forget_packets(&mut self, sender: &[u8], transfer_number: u32, threshold: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self

@@ -255,6 +255,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- `cpb_core_poll_store` took the records given back as soon as they made the device a host without
+  a group state: a record given back after it was refused with `CPB_STATUS_WRONG_STATE`, so the
+  records could not be given back in any order by an application that polls after every input. A
+  command called between two records did the same, and acted on the part of the records given so
+  far: a group could be created over records not read yet. The core now takes the records only with
+  the first `cpb_core_start_session`, or with the next `cpb_core_handle_timeout` when they make the
+  device a host without a group state. From the first record given back until then,
+  `cpb_core_load_record` is accepted whatever is polled in between, and a call that changes the
+  device, its group, its codes or its records gives `CPB_STATUS_WRONG_STATE`, changes nothing and
+  queues nothing, the record of the random seed neither. A new device that was given back its
+  records therefore calls `cpb_core_start_session` before it issues a code or begins its
+  bootstrapping.
+- After a `cpb_core_start_session` that failed, for want of random bytes or because the core could
+  not go on yet, the state snapshot of a host that had issued no group state certificate showed
+  the group of its records. A host without a group state whose records of copied keys were refused
+  kept that role in the snapshot. Both now show a device outside a group, as before the start.
 - A new device whose bootstrapping ended after it had written some of the records of the group state
   shown, by a loss of power, a record that failed, or a group created on it or a group copy given to
   it meanwhile, kept those records. Once a group was created on it or it took a group copy, the next

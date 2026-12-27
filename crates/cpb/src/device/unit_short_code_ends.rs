@@ -166,6 +166,7 @@ fn a_code_of_sespake_is_spent_after_all_its_failed_attempts() {
     store_to(&mut nodes[NEW], &mut disk);
     let mut memory = Memory::new(&bootstrap_config(), 0);
     let mut again = restarted(&disk, &mut memory, &nodes[NEW]);
+    start_on(&mut again, &mut disk).unwrap();
     let opened = again.core.open_short_code_window(START, WINDOW_SECONDS, PROPOSED_NAME);
     assert_eq!(opened, Err(Status::ShortCodeWindowClosed));
     issue_short(&mut again, &mut disk);
@@ -409,10 +410,6 @@ fn a_restart_of_the_new_device_closes_the_window_and_keeps_the_attempt_counted()
             let (mut nodes, disk, waiting) = stop_at(suite, &mut memories, kind);
             let again = restarted(&disk, &mut memory, &nodes[NEW]);
             nodes[NEW] = again;
-            let counted = matches!(kind, MessageKind::ShortCodeDeviceAnnouncement | MessageKind::ShortCodeConfirmation);
-            let failures = u32::from(counted);
-            assert_eq!(nodes[NEW].core.short_code.failures, all_in_a_row(suite, failures));
-            assert_eq!(nodes[NEW].core.close_short_code_window(START), Err(Status::ShortCodeWindowClosed));
             for message in waiting.iter().filter(|message| message.from == HOST) {
                 // A core that began no session yet reads no message.
                 let length = u64::try_from(message.bytes.len()).unwrap();
@@ -420,6 +417,11 @@ fn a_restart_of_the_new_device_closes_the_window_and_keeps_the_attempt_counted()
                 let taken = nodes[NEW].core.receive(START, &address, length, 0, &message.bytes);
                 assert_eq!(taken, Err(Status::WrongState));
             }
+            nodes[NEW].core.start_session(START).unwrap();
+            let counted = matches!(kind, MessageKind::ShortCodeDeviceAnnouncement | MessageKind::ShortCodeConfirmation);
+            let failures = u32::from(counted);
+            assert_eq!(nodes[NEW].core.short_code.failures, all_in_a_row(suite, failures));
+            assert_eq!(nodes[NEW].core.close_short_code_window(START), Err(Status::ShortCodeWindowClosed));
             // A new window with the same code bootstraps it.
             open_window(&mut nodes[NEW]);
             let (_, discarded) = settle_all(&mut nodes);
@@ -451,6 +453,7 @@ fn a_device_that_forgot_its_bootstrapping_begins_anew_at_a_host_without_its_ackn
         // Its storage lost what it wrote last, too.
         let again = restarted(&before, &mut memory, &nodes[NEW]);
         nodes[NEW] = again;
+        start_on(&mut nodes[NEW], &mut disk).unwrap();
         open_window(&mut nodes[NEW]);
         let announcement = next_message(&mut nodes, &mut disk);
         assert_eq!(pass(&mut nodes, &announcement), Ok(()));

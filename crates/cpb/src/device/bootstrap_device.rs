@@ -158,8 +158,6 @@ impl Core<'_> {
     pub(super) fn check_new_device_state(&mut self) -> Result<(CipherSuite, KeyReference), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
         self.check_going(SECTION_FUNCTIONS)?;
-        self.take_records_without_state()?;
-        self.check_going(SECTION_FUNCTIONS)?;
         let Some(key) = self.device_key.filter(|_| self.loading.is_none()) else {
             return Err(refuse(Status::WrongState, here!()));
         };

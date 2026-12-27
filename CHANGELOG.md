@@ -252,6 +252,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not know, and fills `Limits` and `LogRecord` starting from their defaults. New are
   `CipherSuite::is_built`, which says whether the build holds a suite, and `MessageKind::of_message`,
   which gives the kind of a message from its first bytes. The interface in C does not change.
+- C interface: `cpb_core_memory_size` and `cpb_core_init` give `CPB_STATUS_INVALID_ARGUMENT` for a
+  `max_queued_outputs` below 3 and for a `max_hosted_members` above 65535. Before, a core was made with a
+  table of one or two outputs, which has no room for the records of a group state it takes, and a larger
+  `max_hosted_members` counted as 65535.
 
 ### Fixed
 

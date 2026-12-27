@@ -14,13 +14,13 @@
     feature = "suite-0x0006"
 ))]
 
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::Event;
 use super::log::LogRecord;
 use super::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, Rule, StopReason};
 use super::random::MIN_ENTROPY_LENGTH;
 use super::records::{BOOT_COUNT_AND_SEED_LENGTH, RECORD_HEADER_LENGTH};
-use super::store::StoreSlot;
+use super::store::{StoreContent, StoreQueue, StoreSlot};
 use super::unit_support::*;
 use super::{Core, GivenRecords, Tables, TakenGroup};
 use crate::codec::CipherSuite;
@@ -384,8 +384,21 @@ fn confirmations_name_a_record_polled_whole() {
 }
 
 #[test]
+fn the_smallest_tables_hold_what_a_step_of_the_core_puts_in_them_together() {
+    let least = usize::try_from(MIN_QUEUED_OUTPUTS).unwrap();
+    let records = [
+        usize::from(super::state::GENERATION_RECORDS),
+        super::state::EPOCH_RECORDS,
+        super::former_host::MEMBER_RECORDS.len(),
+    ];
+    // A smaller table would never have room for them, and one of them fills the smallest.
+    assert_eq!(records.into_iter().max(), Some(least));
+    assert!(super::session::LAST_SESSION_EVENTS <= least);
+}
+
+#[test]
 fn a_full_table_of_records_refuses_and_changes_nothing() {
-    let limits = Limits { max_queued_outputs: u32::try_from(ONE).unwrap(), ..test_limits() };
+    let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..test_limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
     let mut memory = Memory::new(&config, FILL_BYTE);
     let mut core = memory.core(config);
@@ -394,7 +407,13 @@ fn a_full_table_of_records_refuses_and_changes_nothing() {
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     let seed = store_next(&mut core);
     core.generate_device_key(suite).unwrap();
-    assert_eq!(core.start_session(NOW), Err(Status::Capacity), "the key record waits");
+    // The key record waits, and records of another kind take the rest of the table.
+    let other = |content: &StoreContent| *content == StoreContent::CertificateNumber;
+    while StoreQueue::has_room(core.store_table, ONE) {
+        core.queue_record(StoreContent::CertificateNumber).unwrap();
+    }
+    assert_eq!(core.start_session(NOW), Err(Status::Capacity), "the table of records is full");
+    StoreQueue::unqueue(core.store_table, other);
     let key = store_next(&mut core);
     core.start_session(NOW).unwrap();
     assert_eq!(boot_count_of(&store_next(&mut core)), 1, "the refused call raised nothing");

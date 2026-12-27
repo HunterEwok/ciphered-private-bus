@@ -3,7 +3,9 @@
 
 //! Unit tests of a configuration in every build, also one without a cipher suite.
 
-use super::config::{Config, Limits, MAX_OBJECT_SIZE, MIN_ADDRESSES_PER_PEER, MIN_MESSAGE_PART};
+use super::config::{
+    Config, Limits, MAX_HOSTED_MEMBERS, MAX_OBJECT_SIZE, MIN_ADDRESSES_PER_PEER, MIN_MESSAGE_PART, MIN_QUEUED_OUTPUTS,
+};
 use super::names::KeyLocation;
 use crate::codec::{CipherSuite, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
@@ -11,7 +13,12 @@ use crate::status::Status;
 
 /// Limits a core can work with.
 fn working_limits() -> Limits {
-    Limits { max_message_part: MIN_MESSAGE_PART, max_addresses_per_peer: MIN_ADDRESSES_PER_PEER, ..Limits::default() }
+    Limits {
+        max_message_part: MIN_MESSAGE_PART,
+        max_addresses_per_peer: MIN_ADDRESSES_PER_PEER,
+        max_queued_outputs: MIN_QUEUED_OUTPUTS,
+        ..Limits::default()
+    }
 }
 
 #[test]
@@ -41,6 +48,23 @@ fn a_configuration_takes_each_built_suite_once_and_refuses_the_others() {
             assert_eq!(refused.status, Status::InvalidArgument, "{name}");
         }
     }
+}
+
+#[test]
+fn a_configuration_refuses_too_few_waiting_outputs_and_more_hosted_members_than_a_group_state_has_lines() {
+    let Some(suite) = REGISTERED_SUITES.into_iter().find(|suite| suite_crypto(*suite).is_some()) else {
+        return;
+    };
+    let made =
+        |limits| Config::new(&[suite], limits, KeyLocation::InLibrary, 0).map(|_| ()).map_err(|failure| failure.status);
+    for outputs in 0..MIN_QUEUED_OUTPUTS {
+        let limits = Limits { max_queued_outputs: outputs, ..working_limits() };
+        assert_eq!(made(limits), Err(Status::InvalidArgument), "{outputs}");
+    }
+    assert_eq!(made(Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..working_limits() }), Ok(()));
+    assert_eq!(made(Limits { max_hosted_members: MAX_HOSTED_MEMBERS, ..working_limits() }), Ok(()));
+    let one_more = MAX_HOSTED_MEMBERS.checked_add(1).unwrap();
+    assert_eq!(made(Limits { max_hosted_members: one_more, ..working_limits() }), Err(Status::InvalidArgument));
 }
 
 #[test]

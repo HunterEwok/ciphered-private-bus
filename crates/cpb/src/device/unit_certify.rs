@@ -16,7 +16,7 @@
 ))]
 
 use super::Core;
-use super::config::{Config, Limits};
+use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
 use super::host::{self, FIRST_HOST_NUMBER};
 use super::log::KeyReference;
@@ -886,14 +886,15 @@ fn a_certificate_is_issued_once_the_table_of_events_has_room_for_what_it_changes
     assert!(nodes[HOST].events.contains(&Event::SuspensionChanged { device: first, suspended: true }));
 }
 
-/// Fewer events than a certificate that suspends both group members reports.
-const ONE_QUEUED_OUTPUT: u32 = 1;
+/// Devices of a group whose host reports more events than the smallest table holds when it suspends
+/// every group member at once.
+const DEVICES_OF_A_LARGER_GROUP: usize = 5;
 
 #[test]
 fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_its_events_are_taken() {
-    let limits = Limits { max_queued_outputs: ONE_QUEUED_OUTPUT, ..*host_config().limits() };
+    let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..*host_config().limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
-    let mut memories = memories(&config, DEVICES);
+    let mut memories = memories(&config, DEVICES_OF_A_LARGER_GROUP);
     let mut nodes = nodes_in(&mut memories, config);
     let group = group_of(&nodes, HOST_LINE);
     host_starts(&mut nodes[HOST].core, &group);
@@ -901,18 +902,26 @@ fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_i
     nodes[HOST].take_events();
     assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
     nodes[HOST].events.clear();
-    // One certificate suspends both group members: the second is asked for before the record of the
-    // first is lent.
-    let members = [FIRST_LINE, SECOND_LINE].map(|line| member_of(&group, line));
-    for member in members {
+    // One certificate suspends every group member: the table of events is full while they are asked for,
+    // so that none is issued before the last is asked for, and each takes the next host number.
+    let lines: Vec<u16> = (0..group.line_count()).filter(|line| *line != HOST_LINE).collect();
+    let members: Vec<KeyReference> = lines.iter().map(|line| member_of(&group, *line)).collect();
+    assert!(members.len() > usize::try_from(MIN_QUEUED_OUTPUTS).unwrap());
+    fill_events(&mut nodes[HOST].core);
+    let waiting = nodes[HOST].core.event_table.len();
+    for member in &members {
         nodes[HOST].core.suspend_member(LATER, member.as_bytes()).unwrap();
     }
     records_with(&mut nodes[HOST].core, Status::Ok);
-    // Its suspensions come in force one by one as the application takes the events, and then it is issued.
+    assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
+    // Its suspensions come in force as the application takes the events, and then it is issued.
     nodes[HOST].take_events();
-    assert_eq!(nodes[HOST].events, members.map(|device| Event::SuspensionChanged { device, suspended: true }));
-    assert_eq!(nodes[HOST].core.state().host_number, THIRD_HOST_NUMBER);
-    for line in [FIRST_LINE, SECOND_LINE] {
+    let suspended: Vec<Event> =
+        members.iter().map(|device| Event::SuspensionChanged { device: *device, suspended: true }).collect();
+    assert_eq!(nodes[HOST].events.split_off(waiting), suspended);
+    let last_asked = FIRST_HOST_NUMBER.checked_add(u32::try_from(members.len()).unwrap()).unwrap();
+    assert_eq!(nodes[HOST].core.state().host_number, last_asked);
+    for line in lines {
         assert_eq!(nodes[HOST].core.hosted_marks_of(line), (true, false));
     }
 }

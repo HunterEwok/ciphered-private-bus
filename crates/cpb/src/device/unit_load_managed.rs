@@ -302,12 +302,14 @@ fn has_nothing_queued(core: &mut Core<'_>) -> bool {
 }
 
 /// Each call that changes the device, its group, its codes or its records, with the status `core` gives it.
+/// A device key is made only on a core that was given the record of one: without it the device is a new
+/// one, which takes what it was given as it makes its key.
 fn calls_that_change(core: &mut Core<'_>, keys: &OwnerKeys) -> Vec<(&'static str, Result<(), Status>)> {
     let suite = u32::from(first_suite().value());
     let length = u64::try_from(NOT_READ.len()).unwrap();
     let mut out = [0; CODE_ROOM];
-    vec![
-        ("generate_device_key", core.generate_device_key(suite)),
+    let key = core.device_public_key().is_some().then(|| ("generate_device_key", core.generate_device_key(suite)));
+    let others = [
         ("create_group", core.create_group(suite, keys.public(0), keys.public(1))),
         ("take_group_copy", core.take_group_copy(START, length, 0, &NOT_READ, keys.public(1))),
         ("start_bootstrapping", core.start_bootstrapping(START, &NOT_READ, &NOT_READ)),
@@ -317,7 +319,8 @@ fn calls_that_change(core: &mut Core<'_>, keys: &OwnerKeys) -> Vec<(&'static str
         ("draft_begin", core.draft_begin()),
         ("approve_draft", core.approve_draft(START, keys.public(2))),
         ("update_owner_key", core.update_owner_key(START, keys.public(1), keys.public(2))),
-    ]
+    ];
+    key.into_iter().chain(others).collect()
 }
 
 #[test]

@@ -12,6 +12,7 @@
     feature = "suite-0x0005"
 ))]
 
+use super::Core;
 use super::bootstrap_exchange::OWN_EXCHANGE;
 use super::names::{RecordKind, Rule};
 use super::short_code_device::WindowCloseReason;
@@ -23,7 +24,7 @@ use super::unit_group_support::Bytes;
 use super::unit_pipes_support::{Node, device_core_of, fill_events, memories};
 use super::unit_session_support::START;
 use super::unit_short_code_support::*;
-use super::unit_support::{Memory, Polled, built_suites, poll_record};
+use super::unit_support::{Memory, Polled, built_suites, entropy, load, poll_record, store_next};
 use crate::codec::{AnyMessage, CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind, ShortCodeContext};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -144,6 +145,35 @@ fn a_host_that_signs_a_session_key_that_is_none_is_not_answered() {
         assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
         assert!(nodes[NEW].core.group_records.next_group.is_none());
         assert!(nodes[NEW].core.areas.next_group.iter().all(|byte| *byte == 0));
+    }
+}
+
+#[test]
+fn a_device_made_with_the_registration_of_a_printed_code_makes_its_key_and_opens_a_window() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let mut disk = Disk::default();
+        issue_short(&mut nodes[NEW], &mut disk);
+        let registration = disk.bytes_mut(RecordKind::ShortCodeRegistration).clone();
+
+        // The maker gives the device that record and no device key: it is a new device, which takes the
+        // record as it makes its key, and none comes after that.
+        let mut memory = Memory::new(&bootstrap_config(), 0);
+        let mut core = memory.core(bootstrap_config());
+        let number = u32::from(suite.value());
+        let give =
+            |core: &mut Core<'_>| load(core, RecordKind::ShortCodeRegistration, &registration, registration.len());
+        give(&mut core).unwrap();
+        core.add_entropy(&entropy(NO_KEY_BYTE)).unwrap();
+        assert_eq!(core.generate_device_key(number), Err(Status::SeedNotStored));
+        assert_eq!(give(&mut core), Err(Status::WrongState));
+        store_next(&mut core);
+        core.generate_device_key(number).unwrap();
+        store_next(&mut core);
+        core.start_session(START).unwrap();
+        store_next(&mut core);
+        assert_eq!(core.open_short_code_window(START, WINDOW_SECONDS, PROPOSED_NAME), Ok(()));
     }
 }
 

@@ -828,6 +828,32 @@ impl TakenGroup {
     }
 }
 
+/// Which records were given back since the core was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum GivenRecords {
+    /// None.
+    #[default]
+    None,
+    /// Only what a device without a device key holds: the record of the boot count and the random seed,
+    /// which it writes before it makes its key (`api.md` 2.5), and the registration of a short
+    /// bootstrapping code that is printed, which it gets at manufacture (`api.md` 7.3).
+    OfNoKey,
+    /// Another one, alone or with others.
+    Others,
+}
+
+impl GivenRecords {
+    /// With a part of a record of `kind` given back too.
+    const fn with(self, kind: RecordKind) -> Self {
+        match (self, kind) {
+            (Self::None | Self::OfNoKey, RecordKind::BootCountAndSeed | RecordKind::ShortCodeRegistration) => {
+                Self::OfNoKey
+            }
+            _ => Self::Others,
+        }
+    }
+}
+
 /// The device key the core holds: its suite, where its private key is, and whether its record is
 /// stored. Its bytes are in the areas of the core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -979,8 +1005,8 @@ pub struct Core<'m> {
     /// start that is tried again after a failure the application can remedy: the records are
     /// taken once.
     group_taken: TakenGroup,
-    /// Whether a record was given back since the core was made.
-    records_given: bool,
+    /// Which records were given back since the core was made.
+    records_given: GivenRecords,
     group: Option<HeldGroup>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
@@ -1090,7 +1116,7 @@ impl<'m> Core<'m> {
             management: manage::Management::default(),
             held_index: ONLY_INDEX,
             group_taken: TakenGroup::NOT_YET,
-            records_given: false,
+            records_given: GivenRecords::None,
             group: None,
             hosted: None,
             session: None,
@@ -1200,7 +1226,9 @@ impl<'m> Core<'m> {
     /// session, or with the time it is told next if they make it a host without a group state (`api.md`
     /// 5.3). Until then more of them may come, in any order (`api.md` 3.1).
     const fn holds_records_not_taken(&self) -> bool {
-        matches!(self.phase, Phase::Loading) && self.records_given && !self.group_taken.taken
+        matches!(self.phase, Phase::Loading)
+            && !matches!(self.records_given, GivenRecords::None)
+            && !self.group_taken.taken
     }
 
     /// Refuses a command that changes the device, its group, its codes or its records on a core that goes
@@ -1307,7 +1335,9 @@ impl<'m> Core<'m> {
     /// [`Self::new`] and before [`Self::start_session`], parts in order. The core takes the records
     /// with its first session, or with the next [`Self::handle_timeout`] if they make the device a host
     /// without a group state; until then a call that changes the device, its group, its codes or its
-    /// records gives `CPB_STATUS_WRONG_STATE` and changes nothing.
+    /// records gives `CPB_STATUS_WRONG_STATE` and changes nothing. A device that was given no record of
+    /// a device key takes them as it makes or names its key ([`Self::generate_device_key`],
+    /// [`Self::set_external_device_key`]).
     ///
     /// # Errors
     ///
@@ -1330,7 +1360,9 @@ impl<'m> Core<'m> {
         bytes: &[u8],
     ) -> Result<(), Status> {
         let result = self.load_part(record_kind, record_index, record_length, offset, bytes);
-        self.records_given |= result.is_ok();
+        if let (Ok(()), Some(kind)) = (&result, RecordKind::from_value(record_kind)) {
+            self.records_given = self.records_given.with(kind);
+        }
         if let Err(failure) = &result
             && matches!(failure.status, Status::InvalidRecord | Status::RecordTooNew | Status::UnsupportedCipherSuite)
         {
@@ -1878,7 +1910,9 @@ impl<'m> Core<'m> {
     }
 
     /// Checks that a device key may be made or named now: the core is not wiped, stopped or
-    /// refused, holds no device key, and keeps it at `location`.
+    /// refused, holds no device key, none of whose record is being given back, and keeps it at
+    /// `location`. Records given back before do not stand in the way: a device that was given no
+    /// record of a device key is a new one (`api.md` 3.1).
     fn check_new_device_key(&self, location: KeyLocation) -> Result<(), Failure> {
         self.check_not_wiped()?;
         match self.phase {
@@ -1888,11 +1922,26 @@ impl<'m> Core<'m> {
             }
             Phase::Loading | Phase::Started => {}
         }
-        // The record of the device key may be among those still to come.
-        let given = self.loading.is_some() || self.holds_records_not_taken();
-        if self.config.device_key_location() != location || self.device_key.is_some() || given {
+        if self.config.device_key_location() != location || self.device_key.is_some() || self.loading.is_some() {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         }
+        Ok(())
+    }
+
+    /// Takes the records given back to a device that holds no device key, as it makes or names one: that
+    /// is when such a device takes them, as another does with its first session, and none comes after it
+    /// (`api.md` 3.1). A device without a device key holds no record but that of the boot count and the
+    /// random seed and the registration of a printed short bootstrapping code (`api.md` 2.5, 7.3): any
+    /// other set is refused, and the core goes no further.
+    fn take_records_without_a_key(&mut self) -> Result<(), Failure> {
+        if !self.holds_records_not_taken() {
+            return Ok(());
+        }
+        if self.records_given != GivenRecords::OfNoKey {
+            self.refuse_records();
+            return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()));
+        }
+        self.group_taken = TakenGroup::holding(None);
         Ok(())
     }
 
@@ -1904,6 +1953,10 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_WRONG_STATE` if the configuration keeps the key outside, the core holds a
     ///   device key, a record is being given back, a record was refused, or after [`Self::wipe`].
     /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
+    /// - `CPB_STATUS_INVALID_RECORD` if records were given back, no device key among them, and one
+    ///   of them is neither the record of the boot count and the random seed nor the registration
+    ///   of a short bootstrapping code; the core then takes no further step. Otherwise the call
+    ///   takes the records given back, and none is given back after it.
     /// - `CPB_STATUS_NEEDS_ENTROPY`, or `CPB_STATUS_SEED_NOT_STORED` until the record of the seed
     ///   of this startup is confirmed: the call then queued that record, if it was not queued yet.
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
@@ -1915,6 +1968,7 @@ impl<'m> Core<'m> {
     fn make_device_key(&mut self, cipher_suite: u32) -> Result<(), Failure> {
         self.check_new_device_key(KeyLocation::InLibrary)?;
         let suite = self.configured_suite(cipher_suite)?;
+        self.take_records_without_a_key()?;
         self.ready_random()?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
@@ -1960,6 +2014,7 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_WRONG_STATE` if the configuration keeps the key in the core, the core holds a
     ///   device key, a record is being given back, a record was refused, or after [`Self::wipe`].
     /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
+    /// - `CPB_STATUS_INVALID_RECORD` as for [`Self::generate_device_key`].
     /// - `CPB_STATUS_INVALID_ARGUMENT` if the key is not Nkd bytes; its bytes have no check of form
     ///   (a key that is not one fails every signature check).
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
@@ -1974,6 +2029,7 @@ impl<'m> Core<'m> {
         if public_key.len() != suite.lengths().device_key {
             return Err(Failure::new(Status::InvalidArgument, SECTION_START, here!()));
         }
+        self.take_records_without_a_key()?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }

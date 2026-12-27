@@ -266,7 +266,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   device, its group, its codes or its records gives `CPB_STATUS_WRONG_STATE`, changes nothing and
   queues nothing, the record of the random seed neither. A new device that was given back its
   records therefore calls `cpb_core_start_session` before it issues a code or begins its
-  bootstrapping.
+  bootstrapping. A device that was given no record of a device key takes what it was given with
+  `cpb_core_generate_device_key` or `cpb_core_set_external_device_key` instead: the record of the
+  boot count and the random seed, which it wrote before its key, and the registration of a printed
+  short bootstrapping code. Any other record without a device key gives
+  `CPB_STATUS_INVALID_RECORD` there.
 - After a `cpb_core_start_session` that failed, for want of random bytes or because the core could
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused

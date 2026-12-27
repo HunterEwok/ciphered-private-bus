@@ -15,7 +15,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::config::Limits;
+use super::config::{Limits, MIN_KEPT_OWNER_KEY_UPDATES};
 use super::events::{
     EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_CLOSED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED,
     EVENT_KIND_UPDATE_UNAVAILABLE,
@@ -232,28 +232,29 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_epoch_before_or_the_one_begun()
     assert_eq!(failed.iter().filter(|(_, held)| held.1 == TEST_EPOCH).count(), 1);
 }
 
-/// The owner key updates that the test makes one after the other.
-const UPDATES_IN_A_ROW: u32 = 2;
-
 #[test]
-fn updates_that_follow_one_another_all_go_to_all_devices_also_from_a_host_that_keeps_none() {
+fn updates_that_follow_one_another_all_go_to_all_devices_from_a_host_that_keeps_few_or_more() {
     let keys = OwnerKeys::new();
-    for kept in [0, 1, KEPT_UPDATES] {
+    for kept in [MIN_KEPT_OWNER_KEY_UPDATES, KEPT_UPDATES] {
         let limits = Limits { kept_owner_key_updates: kept, ..managing_limits() };
         let config = config_with(limits, KeyLocation::InLibrary);
         let mut memories = memories(&config, DEVICES);
         let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
-        update(&mut nodes[HOST], &keys, 0);
-        storages[HOST].store_all(&mut nodes[HOST]);
         // A group copy leads from its group state on, through no more updates than a device of these limits
-        // keeps: a host that keeps fewer than two makes no second one in a row.
+        // keeps, and the last of them is left to the device that takes the copy: a host makes one fewer
+        // in a row.
         let host = &mut nodes[HOST];
-        if kept < UPDATES_IN_A_ROW {
-            assert_eq!(host.core.update_owner_key(START, keys.next(1), keys.next(2)), Err(Status::Capacity));
-        } else {
-            update(host, &keys, 1);
+        let in_a_row = usize::try_from(kept).unwrap().checked_sub(1).unwrap();
+        for after in 0..in_a_row {
+            update(host, &keys, after);
             storages[HOST].store_all(host);
         }
+        let one_more = in_a_row.checked_add(1).unwrap();
+        assert_eq!(
+            host.core.update_owner_key(START, keys.next(in_a_row), keys.next(one_more)),
+            Err(Status::Capacity),
+            "{kept} kept"
+        );
         let last = nodes[HOST].core.state().epoch;
         // A member still writing the first update passes the second one with the group state after it.
         settle_stored(&mut nodes, &mut storages);

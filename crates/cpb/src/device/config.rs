@@ -97,6 +97,11 @@ pub const MIN_MESSAGE_PART: u32 = 1;
 #[doc(hidden)]
 pub const MIN_QUEUED_OUTPUTS: u32 = 3;
 
+/// The fewest owner key updates a configuration of a host may keep: the one a host makes itself, and the
+/// one a device that takes its group copy makes to become the host (format 11.6).
+#[doc(hidden)]
+pub const MIN_KEPT_OWNER_KEY_UPDATES: u32 = 2;
+
 /// The most group members a configuration may let the core host: a group state has no more lines
 /// (format 13.3).
 #[doc(hidden)]
@@ -126,7 +131,8 @@ impl Config {
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry;
     /// `CPB_STATUS_NOT_BUILT` for a device key in the library in a build that holds none (`api.md`
     /// 2.7); `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, a limit below its
-    /// least value, or more hosted group members than a group state has lines.
+    /// least value, more hosted group members than a group state has lines, or a host that keeps fewer
+    /// than two owner key updates.
     pub fn new(
         suites: &[CipherSuite],
         limits: Limits,
@@ -155,6 +161,9 @@ impl Config {
             return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
         }
         if limits.max_queued_outputs < MIN_QUEUED_OUTPUTS || limits.max_hosted_members > MAX_HOSTED_MEMBERS {
+            return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
+        }
+        if limits.max_hosted_members > 0 && limits.kept_owner_key_updates < MIN_KEPT_OWNER_KEY_UPDATES {
             return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
         }
         Ok(Self { suites: held, limits, device_key_location, default_receive_limit })

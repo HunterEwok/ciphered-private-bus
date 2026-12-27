@@ -256,6 +256,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   `max_queued_outputs` below 3 and for a `max_hosted_members` above 65535. Before, a core was made with a
   table of one or two outputs, which has no room for the records of a group state it takes, and a larger
   `max_hosted_members` counted as 65535.
+- C interface: `cpb_core_update_owner_key` leaves room in the group copy for the owner key update with which
+  another device becomes the host. Of the owner key updates after the full group state a device holds, a
+  device that took a group copy and made none on itself yet makes one while they are no more than
+  `kept_owner_key_updates` with it, and any other device while they are fewer; one more gives
+  `CPB_STATUS_CAPACITY` until a group state of the epoch reached is approved. Before, a host made as many
+  as it keeps, and no device that took the group copy saved then could make its own.
+  `cpb_core_memory_size` and `cpb_core_init` give `CPB_STATUS_INVALID_ARGUMENT` for a
+  `kept_owner_key_updates` below 2 with a `max_hosted_members` above 0.
 
 ### Fixed
 
@@ -437,8 +445,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - `cpb_core_update_owner_key` made one owner key update more after a group state than the device
   keeps, and the group copy saved then was refused with `CPB_STATUS_CAPACITY` by every device of the
   same limits: the latest copy could restore no device. The call now returns `CPB_STATUS_CAPACITY`
-  until a group state of the epoch reached is approved. A device that keeps no update still makes
-  the first one after its group state.
+  until a group state of the epoch reached is approved.
 - A host that took copied key evidence while it held a pipe with a device it had bootstrapped, which
   its group state did not name yet, returned `CPB_STATUS_INTERNAL` from every
   `cpb_core_poll_transmit` as long as that pipe lasted. It owes such a device no evidence now.

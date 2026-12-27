@@ -45,9 +45,10 @@ const MEMBER_NAME: &[u8] = b"kitchen lamp";
 const OWNER_KEYS: [u8; 4] = [0x20, 0x28, 0x30, 0x38];
 /// The key pairs of the group owner, each a private and a public key.
 type Keys = [(Vec<u8>, Vec<u8>); OWNER_KEYS.len()];
-/// The owner key updates the host makes, and keeps.
+/// The owner key updates the host makes in a row, and those each core keeps: one more, which a host leaves to
+/// the device that takes its group copy.
 const UPDATES: usize = 2;
-const KEPT_UPDATES: u32 = 2;
+const KEPT_UPDATES: u32 = 3;
 /// The epochs of the group: the first, that of the group copy the member takes, and the one after it.
 const FIRST_EPOCH: u16 = 0;
 const NEXT_EPOCH: u16 = 1;

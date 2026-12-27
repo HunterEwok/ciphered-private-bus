@@ -13,9 +13,10 @@ use cpb::status::Status;
 
 use crate::core_api::{
     ApplicationDataHashFields, CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out,
-    struct_size_of, with_core, with_core_read,
+    outputs_given_twice, struct_size_of, with_core, with_core_read,
 };
 use crate::fields::{given_reference, lent, write_fields};
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -190,7 +191,11 @@ pub unsafe extern "C" fn cpb_core_get_admission_request(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(request.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(request)?;
             let held = core.admission_request(position)?;
             write_fields!(
@@ -262,8 +267,10 @@ pub unsafe extern "C" fn cpb_core_draft_add_member(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let read = [Span::bytes(code_number, code_number_length), Span::bytes(display_name, name_length)];
+        let given_twice = outputs_given_twice(core, &[Span::value(line_index.cast_const())], &read);
         manage(core, None, |core| {
-            if !takes_index(line_index) {
+            if !takes_index(line_index) || given_twice {
                 return Err(refused(core, None, Status::InvalidArgument, here!()));
             }
             let given = given_bytes(code_number, code_number_length)
@@ -314,7 +321,11 @@ pub unsafe extern "C" fn cpb_core_get_group_state(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(group_state.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(group_state)?;
             let source = GroupStateSource::from_value(source).ok_or(Status::InvalidArgument)?;
             let held = core.whole_group_state(source)?;
@@ -353,7 +364,11 @@ pub unsafe extern "C" fn cpb_core_get_group_state_line(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(line.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(line)?;
             let source = GroupStateSource::from_value(source).ok_or(Status::InvalidArgument)?;
             let held = core.whole_group_state_line(source, line_index)?;
@@ -389,8 +404,11 @@ pub unsafe extern "C" fn cpb_core_draft_find_member(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let index = Span::value(line_index.cast_const());
+        let given_twice = outputs_given_twice(core, &[index], &[Span::value(device)]);
         with_core_read(core, |core| {
-            let device = given_reference(device).filter(|_| takes_index(line_index)).ok_or(Status::InvalidArgument)?;
+            let taken = takes_index(line_index) && !given_twice;
+            let device = taken.then(|| given_reference(device)).flatten().ok_or(Status::InvalidArgument)?;
             line_index.write(core.draft_find_member(device)?);
             Ok(())
         })

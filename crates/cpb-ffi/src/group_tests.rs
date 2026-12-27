@@ -22,6 +22,7 @@ use cpb::status::Status;
 use crate::core_api::*;
 use crate::device_tests::*;
 use crate::host_api::{cpb_core_cancel_suspension, cpb_core_certify_group_state, cpb_core_suspend_member};
+use crate::overlap_tests::Shared;
 use crate::peer_api::{PeerStateFields, cpb_core_get_peer, cpb_core_get_peer_address};
 use crate::session_api::{SignatureRequestFields, cpb_core_cancel_signature_request, cpb_core_poll_signature_request};
 use crate::transfer_api::{
@@ -221,6 +222,46 @@ fn check_the_peers_of_the_first_member(devices: &[Device]) {
     assert_eq!(named, [HOST, SECOND_MEMBER]);
 }
 
+/// Asks the first member for a peer and for its address with an output over another pointer of the
+/// call, or in the memory of the core: each call is refused, and writes nothing.
+fn refuse_the_peer_outputs_given_memory_twice(devices: &[Device]) {
+    /// The word of memory given twice at which a time lies inside the reference the memory starts with.
+    const INSIDE: usize = 1;
+    let first = devices[FIRST_MEMBER].core;
+    let host = devices[HOST].reference;
+    let mut start = vec![host.length];
+    start.extend_from_slice(&host.bytes);
+    let mut taken = Vec::new();
+    let mut note = |name: &'static str, given: u32, unchanged: bool| {
+        if status(given) != Status::InvalidArgument || !unchanged {
+            taken.push((name, status(given)));
+        }
+    };
+    let mut address = TransportAddressFields { length: 0, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
+    let mut last_received = 0;
+    // SAFETY: the core is live and every pointer is to memory of the test.
+    let address_of = |device, to, when| unsafe { cpb_core_get_peer_address(first, device, 0, to, when) };
+
+    let mut shared = Shared::starting_with(&start);
+    let given = address_of(shared.at(0), shared.at(0), &raw mut last_received);
+    note("the address over the device", given, shared.is_unchanged());
+    let given = address_of(shared.at(0), &raw mut address, shared.at(INSIDE));
+    note("the time in the device", given, shared.is_unchanged());
+    let mut shared = Shared::new();
+    let given = address_of(&raw const host, shared.at(0), shared.at(INSIDE));
+    note("the address over the time", given, shared.is_unchanged());
+    // The memory of a core starts where its handle points.
+    // SAFETY: the core is live.
+    let given = unsafe { cpb_core_get_peer(first, 0, first.cast()) };
+    note("a peer in the memory of the core", given, true);
+    let given = address_of(&raw const host, first.cast(), &raw mut last_received);
+    note("the address in the memory of the core", given, true);
+    let given = address_of(&raw const host, &raw mut address, first.cast());
+    note("the time in the memory of the core", given, true);
+    assert_eq!(taken, []);
+    assert_eq!((address.length, last_received), (0, 0));
+}
+
 /// A transfer of the first member to the second, with one data packet.
 fn send_a_transfer_to_the_second_member(devices: &[Device]) {
     let first = devices[FIRST_MEMBER].core;
@@ -328,6 +369,7 @@ fn a_group_lives_through_the_exported_functions() {
         assert!(kinds.contains(&EVENT_KIND_READY), "member {member}: {kinds:?}");
     }
     check_the_peers_of_the_first_member(&devices);
+    refuse_the_peer_outputs_given_memory_twice(&devices);
     send_a_transfer_to_the_second_member(&devices);
     suspend_and_lift_the_first_member(&devices);
 }

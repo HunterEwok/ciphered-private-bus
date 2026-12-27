@@ -11,10 +11,11 @@ use cpb::device::transmit::{MAX_TRANSPORT_ADDRESS_LENGTH, TransportAddress};
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
-    with_core, with_core_read,
+    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, outputs_given_twice,
+    struct_size_of, with_core, with_core_read,
 };
 use crate::fields::{given_address, given_reference, lent, put, write_fields};
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -128,7 +129,11 @@ pub unsafe extern "C" fn cpb_core_receive(
 pub unsafe extern "C" fn cpb_core_get_peer(core: *const CoreHandle, position: u32, peer: *mut PeerStateFields) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(peer.cast_const())], &[]);
         with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
             let struct_size = struct_size_of(peer)?;
             let state = core.peer(position)?;
             write_peer(peer, &state, struct_size);
@@ -155,9 +160,11 @@ pub unsafe extern "C" fn cpb_core_get_peer_address(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let outputs = [Span::value(address.cast_const()), Span::value(last_received.cast_const())];
+        let given_twice = outputs_given_twice(core, &outputs, &[Span::value(device)]);
         with_core_read(core, |core| {
             let pointers_given = !address.is_null() && !last_received.is_null();
-            if !pointers_given || !address.is_aligned() || !last_received.is_aligned() {
+            if !pointers_given || !address.is_aligned() || !last_received.is_aligned() || given_twice {
                 return Err(Status::InvalidArgument);
             }
             let hash = given_reference(device).ok_or(Status::InvalidArgument)?;

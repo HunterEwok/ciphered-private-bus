@@ -11,8 +11,9 @@ use cpb::device::failure::Failure;
 use cpb::status::Status;
 
 use crate::bootstrap_api::{CodeIdOutput, fill_code};
-use crate::core_api::{CoreHandle, boundary, given_bytes, left_out, with_core};
+use crate::core_api::{CoreHandle, boundary, given_bytes, left_out, outputs_given_twice, with_core};
 use crate::owner_key_api::Output;
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -47,8 +48,9 @@ pub unsafe extern "C" fn cpb_core_issue_short_code(
     let output = Output { bytes: digits.cast(), capacity, length };
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &output.spans(), &[]);
         with_core(core, |core| {
-            if !output.is_valid() {
+            if !output.is_valid() || given_twice {
                 return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
             }
             let needed = core.short_code_length();
@@ -116,8 +118,9 @@ pub unsafe extern "C" fn cpb_core_enter_short_code(
         if !cfg!(feature = "host") {
             return left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_SHORT_CODE, here!()));
         }
+        let given_twice = outputs_given_twice(core, &[number.span()], &[Span::bytes(digits, length)]);
         with_core(core, |core| {
-            if !number.is_valid() {
+            if !number.is_valid() || given_twice {
                 return Err(core.refuse_at(now, boundary(Status::InvalidArgument, here!())));
             }
             let typed =

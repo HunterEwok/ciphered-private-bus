@@ -264,6 +264,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   as it keeps, and no device that took the group copy saved then could make its own.
   `cpb_core_memory_size` and `cpb_core_init` give `CPB_STATUS_INVALID_ARGUMENT` for a
   `kept_owner_key_updates` below 2 with a `max_hosted_members` above 0.
+- C interface: a call whose output shares a byte with another pointer of the same call gives
+  `CPB_STATUS_INVALID_ARGUMENT` and writes nothing. An output is a buffer over its whole capacity, the place
+  of a length or a number, or a structure the call fills; the other pointer is anything the call reads,
+  another output, or the memory of the core the call is made on. Before, such a call wrote the output over
+  what it had not read yet, or over the core.
 
 ### Fixed
 

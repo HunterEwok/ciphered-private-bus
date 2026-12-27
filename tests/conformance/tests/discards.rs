@@ -28,7 +28,7 @@ use cpb_conformance::observe::announcement_of;
 use cpb_conformance::states::{
     DeviceState, discard_claim, discards, discards_naming_one_of, expect_state, message_kind, reach,
 };
-use cpb_conformance::{Claim, Failure, SUITES, Strength, fail_if_any, record, supports};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
@@ -336,7 +336,7 @@ fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<Strin
 fn devices_discard_what_their_state_does_not_take() -> Result<(), Failure> {
     let mut failed = Vec::new();
     let mut supported = 0usize;
-    for suite in SUITES.iter().copied().filter(|suite| supports(*suite).0) {
+    for suite in cpb_conformance::observe::supported_suites() {
         supported = supported.saturating_add(1);
         for state in DeviceState::ALL {
             run_state(suite, state, &mut failed)?;

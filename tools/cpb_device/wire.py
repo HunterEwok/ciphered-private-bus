@@ -12,6 +12,7 @@ import hashlib
 from typing import Any
 
 from cpb_crypto import suites
+from cpb_crypto.signatures import signature_of
 from cpb_crypto.suites import CipherSuite
 from cpb_format import codec, rules
 from cpb_format.schema import Schema, load
@@ -124,7 +125,7 @@ class Wire:
         unsigned = dict(copy.deepcopy(value), **{last: bytes(self.signature_length(type_name))})
         data = self.write(type_name, unsigned)
         scheme = self.suite.owner_signature if by_owner else self.suite.device_signature
-        signature = scheme.sign(private_key, self.signature_content(type_name, data, group, code_kind))
+        signature = signature_of(scheme, private_key, self.signature_content(type_name, data, group, code_kind))
         return self.to_be_signed(type_name, data) + signature
 
     def verifies(

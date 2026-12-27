@@ -44,6 +44,8 @@ INTERFACE = ROOT / "docs" / "spec" / "api.toml"
 COMMIT_NAME_DIGITS = 40
 
 OUTCOME_PASSED = "passed"
+# The status a test program prints for a test that passed.
+STATUS_PASSED = "ok"
 OUTCOME_FAILED = "failed"
 OUTCOME_DEVIATION = "deviation"
 OUTCOME_OPEN = "open"
@@ -114,6 +116,11 @@ class TestRun:
     # Tests the run left out: those another name filter would run, and the long ones unless asked.
     left_out: int = 0
 
+    def add_report(self, test: str, report: list[str]) -> None:
+        """Adds what a failed test printed to what it printed for another cipher suite, if it did."""
+        earlier = [self.reports[test]] if test in self.reports else []
+        self.reports[test] = "\n".join([*earlier, "\n".join(report).strip()])
+
 
 def parse_test_output(text: str) -> TestRun:
     """The tests of each test program, named `<program>::<test>`, with their status and reports."""
@@ -139,11 +146,11 @@ def parse_test_output(text: str) -> TestRun:
         header = FAILURE_HEADER.match(line)
         if header:
             if failing:
-                run.reports[failing] = "\n".join(report).strip()
+                run.add_report(failing, report)
             failing, report = f"{program}::{header.group('name')}", []
             continue
         if failing and FAILURE_END.match(line):
-            run.reports[failing] = "\n".join(report).strip()
+            run.add_report(failing, report)
             failing = None
             continue
         if failing:
@@ -151,9 +158,12 @@ def parse_test_output(text: str) -> TestRun:
             continue
         test = TEST_LINE.match(line)
         if test:
-            run.statuses[f"{program}::{test.group('name')}"] = test.group("status")
+            # A test that ran once for each cipher suite passed only if it passed for each.
+            name, status = f"{program}::{test.group('name')}", test.group("status")
+            if run.statuses.get(name, STATUS_PASSED) == STATUS_PASSED:
+                run.statuses[name] = status
     if failing:
-        run.reports[failing] = "\n".join(report).strip()
+        run.add_report(failing, report)
     return run
 
 

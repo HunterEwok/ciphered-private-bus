@@ -342,6 +342,12 @@ function; the rest, those with a captured host among them, check a group member 
 of its own, as many at once as `CPB_CONFORMANCE_JOBS` says or, without it, one for each processor.
 A test that crashes ends no other.
 
+`long-tests.toml` names the tests that take long, with their seconds. `tools/run_tests.py` starts the longest
+first, and one that goes through every cipher suite gets a process for each suite of the library; with
+`CPB_CONFORMANCE_ONLY_SUITE=0x0002` before a command the tests of every suite go through that one alone. At the end
+it prints a table of the longest tests: the seconds each took, those in which it waited for the library and for
+the captured devices, and the same for each cipher suite. The numbers of `long-tests.toml` come from that table.
+
 The long tests, whose names begin with `long_`, such as the one that brings a key of suite 0x0005
 to its limit of 2^21 failed packets, are left out of that run and are run with
 `CPB_CONFORMANCE_LONG=1` before the command.

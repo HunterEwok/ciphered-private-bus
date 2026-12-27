@@ -14,27 +14,40 @@ a time as there are jobs: a job takes the next test as soon as its last one has 
   --long    runs the long tests too, whose names begin with long_; they are started first
   --filter  runs only the tests whose names contain TEXT
   --part    runs one part of the tests chosen, such as 1/3, so that several machines share them: every
-            test is in one part, and the parts differ by at most one test
+            test is in one part, and the parts take about the same time
+
+tests/long-tests.toml names the tests that take long. They are started first, the longest before the
+others, and one that goes through every cipher suite gets a process for each suite the library supports,
+so that the suites run side by side; the test goes through the same suites as it does in one process.
 
 It prints for each test, once it has ended, what `cargo test` prints for a program with that test
-alone, and at the end the tests that failed, how many it ran and how many it left out. The exit status
+alone, and at the end the tests that took the longest, with the time they waited for the library and for
+the captured devices, those that failed, how many it ran and how many it left out. The exit status
 is that of `cargo test`: 0 if every test passed, 101 if one did not.
 """
 
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
+import math
 import os
 import signal
 import subprocess
 import sys
+import tempfile
+import time
+import tomllib
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-TESTS = Path(__file__).resolve().parents[1] / "tests"
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = ROOT / "tests"
+LONG_TESTS = TESTS / "long-tests.toml"
+INTERFACE = ROOT / "docs" / "spec" / "api.toml"
 BUILD = ("cargo", "test", "--no-run", "--message-format=json-render-diagnostics")
 # The packages of each suite: a library of include/cpb.h alone does not link the tests of the
 # application protocols.
@@ -44,6 +57,17 @@ SUITES = {
     "application-protocols": ("cpb-application-protocols-tests", "cpb-application-protocols-sys"),
 }
 LONG_TEST = "long_"
+# The folder of the library, as the build of the tests takes it, and the library in it.
+LIBRARY_FOLDER = "CPB_LIBRARY_DIR"
+LIBRARY = "libcpb.so"
+# The variables by which a test goes through one cipher suite alone and by which it says where its time went.
+ONLY_SUITE = "CPB_CONFORMANCE_ONLY_SUITE"
+TIMES_LOG = "CPB_TIMES_LOG"
+# About the seconds a test takes that tests/long-tests.toml does not name.
+SECONDS_OF_ANOTHER_TEST = 4
+# How many of the longest tests the table at the end names.
+LONGEST_NAMED = 25
+HEAD_OF_THE_TABLE = "the longest tests, in seconds: in all, in the library, in the captured devices"
 LISTED_TEST = ": test"
 # The exit statuses of a test program and of `cargo test`.
 ALL_PASSED = 0
@@ -106,9 +130,67 @@ def is_chosen(test: str, long_too: bool, text: str) -> bool:
     return text in test and (long_too or not is_long(test))
 
 
-def long_ones_first(tests: list[tuple[Program, str]]) -> list[tuple[Program, str]]:
-    """The same tests with the long ones first, so that the last of them does not run alone at the end."""
-    return sorted(tests, key=lambda each: not is_long(each[1]))
+@dataclass(frozen=True)
+class Task:
+    """A test for one process: with a cipher suite, the test goes through that suite alone."""
+
+    program: Program
+    test: str
+    cipher_suite: str | None = None
+    # About how long it takes; infinite for a long test that has not been measured, which starts first.
+    seconds: float = SECONDS_OF_ANOTHER_TEST
+
+    @property
+    def name(self) -> str:
+        suite = f" (cipher suite {self.cipher_suite})" if self.cipher_suite else ""
+        return f"{self.program.name}::{self.test}{suite}"
+
+
+@dataclass(frozen=True)
+class LongTests:
+    """What tests/long-tests.toml says: the seconds of a test by its name."""
+
+    each_suite_apart: Mapping[str, float] = field(default_factory=dict)
+    whole: Mapping[str, float] = field(default_factory=dict)
+
+    def tasks(self, program: Program, test: str, cipher_suites: list[str]) -> list[Task]:
+        """The processes of one test, for a library that supports `cipher_suites`."""
+        name = f"{program.name}::{test}"
+        seconds = self.each_suite_apart.get(name)
+        if seconds is not None and len(cipher_suites) > 1:
+            return [Task(program, test, suite, seconds / len(cipher_suites)) for suite in cipher_suites]
+        otherwise = math.inf if is_long(test) else SECONDS_OF_ANOTHER_TEST
+        return [Task(program, test, None, self.whole.get(name, otherwise) if seconds is None else seconds)]
+
+
+def long_tests() -> LongTests:
+    return LongTests(**tomllib.loads(LONG_TESTS.read_text(encoding="utf-8")))
+
+
+def supported_cipher_suites(folder: str | None) -> list[str]:
+    """The cipher suites that the library in `folder` supports, as cpb_get_suite_lengths says, each as a test
+    takes it, such as 0x0002; none without a library that this process can load."""
+    path = Path(folder or "") / LIBRARY
+    if not folder or not path.is_file():
+        return []
+    interface = tomllib.loads(INTERFACE.read_text(encoding="utf-8"))
+    structures = {structure["name"]: structure["fields"] for structure in interface["struct"]}
+    enumerations = {enumeration["name"]: enumeration["values"] for enumeration in interface["enum"]}
+    lengths_type = ctypes.c_uint32 * len(structures["cpb_suite_lengths"])
+    ok = next(each["value"] for each in enumerations["cpb_status"] if each["name"] == "CPB_STATUS_OK")
+    library = ctypes.CDLL(str(path.resolve()))
+    supported = []
+    for each in enumerations["cpb_cipher_suite"]:
+        # The first field is the size of the structure (docs/spec/api.md, Section 2.3).
+        lengths = lengths_type(ctypes.sizeof(lengths_type))
+        if library.cpb_get_suite_lengths(ctypes.c_uint32(each["value"]), ctypes.byref(lengths)) == ok:
+            supported.append(f"0x{each['value']:04X}")
+    return supported
+
+
+def longest_first(tasks: list[Task]) -> list[Task]:
+    """The same tasks with the long ones first, so that the last of them does not run alone at the end."""
+    return sorted(tasks, key=lambda task: -task.seconds)
 
 
 @dataclass(frozen=True)
@@ -128,11 +210,19 @@ def part(text: str) -> Part:
     return Part(int(number), int(parts))
 
 
-def tests_of_part(tests: list[tuple[Program, str]], chosen: Part) -> list[tuple[Program, str]]:
-    """The tests of one part. The tests of one program take about the same time, so they are dealt out in
-    turn; they are ordered by name first, since the order Cargo builds the programs in is not fixed."""
-    ordered = sorted(tests, key=lambda test: (str(test[0].folder), test[0].name, test[1]))
-    return ordered[chosen.number - 1 :: chosen.parts]
+def tasks_of_part(tasks: list[Task], chosen: Part) -> list[Task]:
+    """The tasks of one part. Each task goes to the part that has the least to do so far, the longest first; they are
+    ordered by name before that, since the order Cargo builds the programs in is not fixed."""
+    ordered = longest_first(sorted(tasks, key=lambda task: (str(task.program.folder), task.name)))
+    # A long test that has not been measured counts as the longest one that has.
+    longest = max((task.seconds for task in ordered if math.isfinite(task.seconds)), default=1)
+    parts: list[list[Task]] = [[] for _ in range(chosen.parts)]
+    loads = [0.0] * chosen.parts
+    for task in ordered:
+        least = loads.index(min(loads))
+        parts[least].append(task)
+        loads[least] += min(task.seconds, longest)
+    return parts[chosen.number - 1]
 
 
 def report(program: Program, test: str, status: int, output: str) -> str:
@@ -162,23 +252,85 @@ def run(program: Program, test: str, variables: Mapping[str, str] | None = None)
     return ended.returncode, report(program, test, ended.returncode, output)
 
 
-def run_all(tests: list[tuple[Program, str]], jobs: int) -> int:
-    """Runs the tests, `jobs` at once, and prints each as it ends, whole, and those that failed once more at the
-    end; gives the exit status."""
-    failed: list[str] = []
+@dataclass
+class Times:
+    """Where the time of a test went, in seconds."""
+
+    whole: float = 0
+    library: float = 0
+    captured_devices: float = 0
+
+    def add(self, line: Mapping[str, float]) -> None:
+        self.whole += line["all"]
+        self.library += line["library"]
+        self.captured_devices += line["captured_devices"]
+
+    def __str__(self) -> str:
+        return f"{self.whole:9.1f} {self.library:9.1f} {self.captured_devices:9.1f}"
+
+
+@dataclass
+class Ended:
+    """A task that ended: its exit status, what is printed of it and its times, in all and by cipher suite."""
+
+    task: Task
+    status: int
+    text: str
+    times: Times
+    by_suite: dict[str, Times]
+
+
+def run_task(task: Task) -> Ended:
+    with tempfile.TemporaryDirectory() as folder:
+        log = Path(folder) / "times.jsonl"
+        variables = {TIMES_LOG: str(log)}
+        if task.cipher_suite:
+            variables[ONLY_SUITE] = task.cipher_suite
+        begin = time.monotonic()
+        status, text = run(task.program, task.test, variables)
+        seconds = time.monotonic() - begin
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    times, by_suite = Times(), {}
+    for line in map(json.loads, lines):
+        times.add(line)
+        if line["suite"]:
+            by_suite.setdefault(line["suite"], Times()).add(line)
+    times.whole = seconds
+    return Ended(task, status, text, times, by_suite)
+
+
+def table_of_times(ended: list[Ended]) -> list[str]:
+    """The tests that took the longest: for each the seconds it took, those in which it waited for the library and
+    for the captured devices, and the same for each cipher suite of a test that went through several."""
+    lines = [HEAD_OF_THE_TABLE]
+    for each in sorted(ended, key=lambda each: -each.times.whole)[:LONGEST_NAMED]:
+        lines.append(f"{each.times} {each.task.name}")
+        if len(each.by_suite) > 1:
+            lines += [f"{times}     cipher suite {suite}" for suite, times in sorted(each.by_suite.items())]
+    every = Times()
+    for each in ended:
+        every.whole += each.times.whole
+        every.library += each.times.library
+        every.captured_devices += each.times.captured_devices
+    return [*lines, f"{every} all tests"]
+
+
+def run_all(tasks: list[Task], jobs: int) -> int:
+    """Runs the tasks, `jobs` at once, and prints each as it ends, whole, and at the end the times of the longest and
+    the names of those that failed; gives the exit status."""
+    done: list[Ended] = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        running = {pool.submit(run, program, test): f"{program.name}::{test}" for program, test in tests}
+        running = [pool.submit(run_task, task) for task in tasks]
         try:
-            for ended in as_completed(running):
-                test_status, text = ended.result()
-                print(text, flush=True)
-                if test_status:
-                    failed.append(running[ended])
+            for future in as_completed(running):
+                ended = future.result()
+                print(ended.text, flush=True)
+                done.append(ended)
         except KeyboardInterrupt:
             pool.shutdown(cancel_futures=True)
             return STOPPED
-    for test in sorted(failed):
-        print(f"failed: {test}")
+    failed = sorted(ended.task.name for ended in done if ended.status)
+    print("\n".join([*table_of_times(done), *(f"failed: {name}" for name in failed)]))
     return SOME_FAILED if failed else ALL_PASSED
 
 
@@ -197,12 +349,16 @@ def main(argv: list[str] | None = None) -> int:
         return SOME_FAILED
     tests = [(program, test) for program in programs for test in tests_of(program)]
     chosen = [(program, test) for program, test in tests if is_chosen(test, arguments.long, arguments.filter)]
+    cipher_suites = supported_cipher_suites(os.environ.get(LIBRARY_FOLDER))
+    named = long_tests()
+    tasks = [task for program, test in chosen for task in named.tasks(program, test, cipher_suites)]
     if arguments.part:
-        chosen = tests_of_part(chosen, arguments.part)
-        if not chosen:
+        tasks = tasks_of_part(tasks, arguments.part)
+        if not tasks:
             print(f"part {arguments.part.number} of {arguments.part.parts} has no test")
             return SOME_FAILED
-    status = run_all(long_ones_first(chosen), arguments.jobs)
+        chosen = list({(task.program, task.test): None for task in tasks})
+    status = run_all(longest_first(tasks), arguments.jobs)
     print(f"tests run: {len(chosen)}")
     print(f"tests left out: {len(tests) - len(chosen)}")
     return status

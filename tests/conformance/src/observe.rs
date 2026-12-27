@@ -21,10 +21,24 @@ use crate::{Claim, Failure, SUITES, Strength, supports};
 /// The record of the last group state certificate a host issued.
 pub const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
 
-/// The cipher suites the library supports, as `cpb_get_suite_lengths` says.
+/// The environment variable that names the one cipher suite the tests of every suite go through, as `0x0002`:
+/// `tools/run_tests.py` gives such a test a process for each suite, so that the suites of a long test run side by
+/// side.
+pub const ONLY_SUITE_VARIABLE: &str = "CPB_CONFORMANCE_ONLY_SUITE";
+
+/// The cipher suites the library supports, as `cpb_get_suite_lengths` says; only the one that
+/// `CPB_CONFORMANCE_ONLY_SUITE` names, if it is set, and none if the library does not support that one.
 #[must_use]
 pub fn supported_suites() -> Vec<cpb_cipher_suite> {
-    SUITES.iter().copied().filter(|suite| supports(*suite).0).collect()
+    let only = std::env::var(ONLY_SUITE_VARIABLE).ok().filter(|name| !name.is_empty());
+    let is_asked = |suite: cpb_cipher_suite| only.as_ref().is_none_or(|name| *name == suite_name(suite));
+    SUITES.iter().copied().filter(|suite| supports(*suite).0 && is_asked(*suite)).collect()
+}
+
+/// The number of a cipher suite as the format writes it, such as `0x0002` (format 4.1).
+#[must_use]
+pub fn suite_name(suite: cpb_cipher_suite) -> String {
+    format!("0x{:04X}", suite.0)
 }
 
 /// Fails when the library supports no cipher suite, so that a test that checked nothing does not

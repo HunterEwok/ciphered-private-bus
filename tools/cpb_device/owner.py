@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from cpb_crypto.signatures import key_pair_of, signature_of
 from cpb_format import rules
 from cpb_format.codec import (
     BYTE_ORDER,
@@ -138,7 +139,7 @@ class Owner:
     def new_key(self) -> bytes:
         """A new key pair of the owner signature algorithm; gives its public key."""
         scheme = self.wire.suite.owner_signature
-        private_key, public_key = scheme.key_pair(self.random.take("owner key", scheme.seed_length))
+        private_key, public_key = key_pair_of(scheme, self.random.take("owner key", scheme.seed_length))
         self.private_keys[public_key] = private_key
         return public_key
 
@@ -147,7 +148,7 @@ class Owner:
         private_key = self.private_keys.get(public_key)
         if private_key is None:
             return None
-        return self.wire.suite.owner_signature.sign(private_key, content)
+        return signature_of(self.wire.suite.owner_signature, private_key, content)
 
     def owner_key(self, which: str) -> bytes:
         """The public key that `which` names: NAMED_KEY, CONFIRMING_KEY, CURRENT_KEY, PREVIOUS_KEY or

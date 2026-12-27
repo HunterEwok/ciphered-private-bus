@@ -111,7 +111,7 @@ impl OwnerKeyPair {
         let mut signature = vec![UNWRITTEN; KEY_AND_SIGNATURE_CAPACITY];
         let mut length = 0usize;
         // SAFETY: the buffer holds the capacity given with it; everything outlives the call.
-        let status = unsafe {
+        let status = crate::times::of_library(|| unsafe {
             cpb_sys::cpb_sign_with_owner_key(
                 cipher_suite,
                 self.private_key.as_ptr(),
@@ -124,7 +124,7 @@ impl OwnerKeyPair {
                 signature.len(),
                 &raw mut length,
             )
-        };
+        });
         if status != cpb_status::CPB_STATUS_OK {
             return Err(format!("{FUNCTION} returned {status:?}"));
         }

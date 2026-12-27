@@ -3,6 +3,9 @@
 
 //! Device Description (application-protocols.md 5): what a device lists, and which descriptions it takes.
 
+use std::collections::BTreeSet;
+use std::sync::LazyLock;
+
 use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_notifications_taken, cpb_protocols_status};
 use cpb_application_protocols_tests::messages::{
     APPEARANCE_NOT_STATED, DEVICE_DESCRIPTION, Description, ECHO, Entry, ExchangeId, MAX_ASKED_PROTOCOLS,
@@ -32,10 +35,35 @@ const LINUX_LAMP: DeviceKind<'static> =
     DeviceKind { appearance: DESK_LIGHT, os_name: Some("linux"), os_version: Some("6.12") };
 /// Characters beside those a name of an operating system can have, and others it cannot.
 const NOT_IN_AN_OS_NAME: &str = " ,/:@AZ[^`{\x7f\u{ef}";
+/// The longest name of a protocol, in bytes.
+const LONGEST_NAME: usize = 255;
+/// A name one byte longer than that.
+const TOO_LONG_NAME: &str = text_of(&[b'n'; LONGEST_NAME + 1]);
+/// The longest text of a description.
+const LONGEST_TEXT: &str = text_of(&[b'm'; MAX_DESCRIPTION_TEXT_LENGTH]);
+/// Names of protocols of the greatest length, one for each protocol of `everything`.
+static LONGEST_NAMES: LazyLock<[String; 3]> =
+    LazyLock::new(|| ["0", "1", "2"].map(|number| format!("{:n<LONGEST_NAME$}", format!("com.example.{number}"))));
 /// The last three fields of a description that states none of them.
 const NOTHING_STATED: [u8; 4] = [0; 4];
 
 type Outcome = cpb_exchange_outcome;
+
+/// The text of `letters`, which are ASCII.
+const fn text_of(letters: &'static [u8]) -> &'static str {
+    match std::str::from_utf8(letters) {
+        Ok(text) => text,
+        Err(_) => "",
+    }
+}
+
+/// The texts and names made above are as long as they are said to be, and the names differ.
+#[test]
+fn the_long_texts_have_their_lengths() {
+    assert_eq!((TOO_LONG_NAME.len(), LONGEST_TEXT.len()), (LONGEST_NAME + 1, MAX_DESCRIPTION_TEXT_LENGTH));
+    assert_eq!(LONGEST_NAMES.each_ref().map(String::len), [LONGEST_NAME; 3]);
+    assert_eq!(LONGEST_NAMES.iter().collect::<BTreeSet<_>>().len(), everything().definitions.len());
+}
 
 /// What a device with `everything` lists for a device it takes every protocol from.
 fn every_entry() -> Vec<Entry> {
@@ -231,18 +259,15 @@ fn a_device_states_its_kind_and_its_operating_system() -> Result<(), Failure> {
 
 /// A device with long texts and names, whose description takes more than one data packet.
 fn wordy() -> Setup {
-    let text = "m".repeat(MAX_DESCRIPTION_TEXT_LENGTH);
-    let text: &'static str = Box::leak(text.into_boxed_str());
     let mut setup = everything();
-    setup.texts = [Some(text); 3];
+    setup.texts = [Some(LONGEST_TEXT); 3];
     setup.kind = Some(DeviceKind {
         appearance: DESK_LIGHT,
-        os_name: text.get(..MAX_OS_NAME_LENGTH),
-        os_version: text.get(..MAX_OS_VERSION_LENGTH),
+        os_name: LONGEST_TEXT.get(..MAX_OS_NAME_LENGTH),
+        os_version: LONGEST_TEXT.get(..MAX_OS_VERSION_LENGTH),
     });
-    for (number, definition) in (0..).zip(&mut setup.definitions) {
-        let name = format!("com.example.{number}{}", "n".repeat(242));
-        definition.private_name = Some(Box::leak(name.into_boxed_str()));
+    for (definition, name) in setup.definitions.iter_mut().zip(LONGEST_NAMES.iter()) {
+        definition.private_name = Some(name);
     }
     setup
 }
@@ -721,13 +746,12 @@ fn a_device_cannot_describe_itself_wrongly() -> Result<(), Failure> {
             status == refusal,
         )?;
     }
-    let long_name: &'static str = Box::leak("n".repeat(256).into_boxed_str());
     let wrong = [
         (0xF010, None, "a private number without a name"),
         (0xF010, Some(""), "a private number with an empty name"),
         (0xF010, Some("com.example lamp"), "a name with a space"),
         (0xF010, Some("com.example.l\u{e4}mp"), "a name that is not ASCII"),
-        (0xF010, Some(long_name), "a name of 256 bytes"),
+        (0xF010, Some(TOO_LONG_NAME), "a name of 256 bytes"),
         (0x0100, Some("com.example.lamp"), "a name for a number that is not private"),
     ];
     for (number, private_name, what) in wrong {

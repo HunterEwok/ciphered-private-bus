@@ -1073,7 +1073,7 @@ impl Life {
             step(
                 world,
                 test,
-                "goals, goal 10; format 6.6, 11.7",
+                "goals, goal 10; format 6.6, 11.3",
                 "a group member that is given the group closure of its epoch stops with CPB_STOP_GROUP_CLOSED",
                 &format!("device {}: {}", member.device, shown(&state)),
                 state.role == cpb_role::CPB_ROLE_STOPPED && state.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED,

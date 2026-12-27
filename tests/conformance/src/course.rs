@@ -51,7 +51,7 @@ pub enum Act {
     OwnerKeyUpdate,
     /// The group owner makes a group member the host with the group copy saved last (format 11.6).
     NewHost,
-    /// The group owner closes the group (format 6.6, 11.7).
+    /// The group owner closes the group (format 6.6, 11.3).
     Closure,
     /// The group owner approves a group state on the host, whose application cannot save the group copy: the host
     /// does not take the group state and keeps what was approved (format 11.3; api.md 8.3).
@@ -253,7 +253,7 @@ impl Course {
         step(
             world,
             test,
-            "format 6.6, 6.7, 7.1, 7.6, 9.5, 11.2 to 11.7; api.md 5.2",
+            "format 6.6, 6.7, 7.1, 7.6, 9.5, 11.2 to 11.6; api.md 5.2",
             "whatever store request failed and whenever a device lost its power, the act comes about once it is done \
              again, at the latest after every device started from the records it holds: the host and every group \
              member are where it leads",

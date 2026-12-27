@@ -508,6 +508,9 @@ bootstrapping code before each attempt (Section 7.3). After a failed write, or a
 confirmation, the application gives back the record it holds, old or new; both are whole, and the
 core continues from either without sending anything twice under one number. A failed write of the
 boot count and the random seed leaves the session unannounced and the core without random values.
+The session stays unannounced until the application calls `cpb_core_start_session` or the core takes
+an announcement under its own key with a higher boot count; `cpb_core_handle_timeout` does not ask
+again for the write that a session waits for.
 
 A record with `secret` set holds a private key or a random seed. The application SHOULD seal it with
 a key of the platform that never leaves it, and MAY seal every record. The core does not encrypt

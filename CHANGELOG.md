@@ -272,6 +272,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A core of the Rust crate that is dropped without `Core::wipe` erases its tables too, with the keys of its
+  pipes and the secrets of its codes, not only its areas: they stayed in the memory of the caller. The copies
+  of secrets on the stack that the core made while it read the record of the random seed and while it
+  encoded a point of suite 0x0005 are erased, and the random bytes waiting for the generator are erased
+  with writes the compiler may not remove. `cpb_core_wipe` erased the whole memory before and still does.
 - `cpb_core_poll_store` took the records given back as soon as they made the device a host without
   a group state: a record given back after it was refused with `CPB_STATUS_WRONG_STATE`, so the
   records could not be given back in any order by an application that polls after every input. A

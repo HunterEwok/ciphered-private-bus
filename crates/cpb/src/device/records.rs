@@ -38,6 +38,8 @@
 //! is not one the core asked to store. The records of the group are checked together when the first
 //! session starts (see [`super::group`]).
 
+use zeroize::Zeroizing;
+
 use crate::codec::{CipherSuite, Place, Reader, Sink, SliceWriter};
 use crate::crypto::drbg::{HmacDrbg, OUTPUT_LENGTH, RESEED_INTERVAL};
 use crate::status::Status;
@@ -423,10 +425,11 @@ pub fn decode_boot_count_and_seed(bytes: &[u8]) -> Result<(u32, HmacDrbg), Recor
     let mut reader = Reader::new(bytes);
     reader.bytes(RECORD_HEADER_LENGTH, seed_place("header")).map_err(refused)?;
     let boot_count = reader.u32(seed_place("boot_count")).map_err(refused)?;
-    let value = reader.array::<OUTPUT_LENGTH>(seed_place("value")).map_err(refused)?;
-    let key = reader.array::<OUTPUT_LENGTH>(seed_place("key")).map_err(refused)?;
+    // The working state of the generator is a secret: its copies here are erased when dropped.
+    let value = Zeroizing::new(reader.array::<OUTPUT_LENGTH>(seed_place("value")).map_err(refused)?);
+    let key = Zeroizing::new(reader.array::<OUTPUT_LENGTH>(seed_place("key")).map_err(refused)?);
     let reseed_counter = reader.u64(seed_place("reseed_counter")).map_err(refused)?;
-    let drbg = HmacDrbg::from_state(value, key, reseed_counter);
+    let drbg = HmacDrbg::from_state(*value, *key, reseed_counter);
     if !reader.is_empty() {
         return Err(RecordRefusal::invalid("end"));
     }

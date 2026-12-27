@@ -827,11 +827,9 @@ fn labels_are_those_of_the_text() {
     for label in &text {
         assert!(core.contains(label), "{} is in the text but not in the core", String::from_utf8_lossy(label));
     }
-    // The one label the core has beyond the table: the reference of an encapsulation in the
-    // key context (format 10.2).
-    let beyond: Vec<&Vec<u8>> = core.iter().filter(|label| !text.contains(label)).collect();
-    assert_eq!(beyond, [&label::ENCAPSULATION_REFERENCE.bytes().to_vec()]);
-    assert_eq!(label::ENCAPSULATION_REFERENCE.bytes(), b"CPB encapsulation reference");
+    for label in &core {
+        assert!(text.contains(label), "{} is in the core but not in the text", String::from_utf8_lossy(label));
+    }
 }
 
 #[test]

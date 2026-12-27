@@ -272,6 +272,7 @@ fn short_failed_packets_below_the_limit_leave_the_key() -> Result<(), Failure> {
 ///
 /// Requirement: F-028
 /// Requirement: F-029
+/// Requirement: F-046
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
@@ -308,7 +309,7 @@ fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
         let taken = transfer_taken(&mut world, TEST, &member, &host)?;
         let claim = required(
             TEST,
-            &["F-028", "F-029"],
+            &["F-028", "F-029", "F-046"],
             "format 9.2, 9.10",
             "two failed packets of weight P are discarded naming CPB_CHECK_PACKET_KEY and leave the key; \
              three heavier ones, the first by one byte, are discarded naming CPB_CHECK_MALFORMED in suite 0x0005 (before any key is looked \
@@ -646,7 +647,7 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
     );
     check(
         world,
-        required(test, &["T-085", "F-028", "F-029"], LIMIT_SECTION, &expected),
+        required(test, &["T-085", "F-028", "F-029", "F-046"], LIMIT_SECTION, &expected),
         first_failure.as_deref().unwrap_or("every packet discarded as expected"),
         first_failure.is_none(),
     )
@@ -731,6 +732,7 @@ fn flood_of_a_pipe(world: &mut World, test: &str, sender: &Member, receiver: &Me
 /// Requirement: T-085
 /// Requirement: F-028
 /// Requirement: F-029
+/// Requirement: F-046
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> {
@@ -749,6 +751,7 @@ fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> 
 /// Requirement: T-085
 /// Requirement: F-028
 /// Requirement: F-029
+/// Requirement: F-046
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn long_failed_packets_reach_the_limit_at_a_group_member() -> Result<(), Failure> {
@@ -802,6 +805,7 @@ const NOT_OPENED: [cpb_check; 2] = [cpb_check::CPB_CHECK_PACKET_KEY, cpb_check::
 /// heavier than the longest packet is not opened at all.
 ///
 /// Requirement: F-028
+/// Requirement: F-046
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_device_discards_a_packet_longer_than_it_takes() -> Result<(), Failure> {
@@ -825,7 +829,7 @@ fn a_new_device_discards_a_packet_longer_than_it_takes() -> Result<(), Failure> 
         }
         let claim = required(
             TEST,
-            &["F-028"],
+            &["F-028", "F-046"],
             "format 9.2, 9.9, 9.10",
             "a new device discards failed packets of 64 KiB and of weight P naming CPB_CHECK_PACKET_KEY \
              or CPB_CHECK_CAPACITY, and in suite 0x0005 one heavier than P by a byte naming CPB_CHECK_MALFORMED or \
@@ -891,6 +895,7 @@ fn a_new_device_bootstraps_after_a_long_packet_it_discarded() -> Result<(), Fail
 /// Requirement: T-085
 /// Requirement: F-028
 /// Requirement: F-029
+/// Requirement: F-046
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn long_failed_packets_reach_the_limit_at_a_new_device() -> Result<(), Failure> {

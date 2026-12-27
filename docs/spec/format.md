@@ -519,7 +519,7 @@ value 0x0000 is reserved, and the values from 0x0007 to 0xEFFF are unassigned (S
 | Npc | key confirmation tag of the host and shared key of that exchange (Section 8.6) | 32 | 32 | 32 | 64 | 32 | none |
 | Nvc | key confirmation tag in the short code device announcement: confirmV of SPAKE2+, none with SESPAKE (Section 8.6) | 32 | 32 | 32 | 64 | 0 | none |
 | Ndc | key confirmation tag of the short code device confirmation, sent only with SESPAKE (Section 8.6) | none | none | none | none | 32 | none |
-| Nfail | blocks of failed packets allowed under one key (a count, not a length) | 2^46 | 2^46 | 2^46 | 2^63 | 2^18 | 2^63 |
+| Nfail | failed packets allowed under one key, in blocks, in suite 0x0005 in packets (a count, not a length) | 2^46 | 2^46 | 2^46 | 2^63 | 2^21 | 2^63 |
 | Nseal | blocks sealed under one key (a count, not a length) | none | none | none | 2^36 - 1 | 2^42 | 2^36 - 1 |
 
 All lengths are in bytes. Sources: Sections 4.3 to 4.8 and 8.6. A length given as none is not
@@ -612,7 +612,7 @@ announcement or bootstrap announcement, as X-Wing's does.
 | Device signature | GOST R 34.10-2012 [RFC7091] with a 256-bit key, scheme gostr34102012_256a, curve id-tc26-gost-3410-2012-256-paramSetA ([RFC9367], Sections 5.1 and 5.2) | public key 64 ([RFC9215], Section 4.3); signature 64 ([RFC9367], Section 5.3) |
 | Owner signature | GOST R 34.10-2012 [RFC7091] with a 512-bit key, scheme gostr34102012_512a, curve id-tc26-gost-3410-12-512-paramSetA ([RFC9367], Sections 5.1 and 5.2) | public key 128 ([RFC9215], Section 4.3); signature 128 ([RFC9367], Section 5.3) |
 | Key encapsulation | DHKEM of [RFC9180], Section 4.1, over the ECDHE of [RFC9367], Section 6.1.1, on GC256A | public key 64, encapsulation 64 ([RFC9367], Section 6.1.1.3), shared secret 32 |
-| Authenticated encryption | Kuznyechik [RFC7801] in MGM [RFC9058], as in [RFC9367], Section 4.1.1, with the keys of TLSTREE ([RFC9367], Section 4.1.2) | key 32, nonce 16, tag 16; Nfail 2^18 (Section 9.10), Nseal 2^42 (Section 9.2) |
+| Authenticated encryption | Kuznyechik [RFC7801] in MGM [RFC9058], as in [RFC9367], Section 4.1.1, with the keys of TLSTREE ([RFC9367], Section 4.1.2) | key 32, nonce 16, tag 16; Nfail 2^21, in packets (Section 9.10), Nseal 2^42 (Section 9.2) |
 | Hash | GOST R 34.11-2012 with a 256-bit output [RFC6986] | 32 |
 | Key derivation | HKDF over HMAC with GOST R 34.11-2012, 256-bit ([RFC7836], Section 4.1.1) | |
 
@@ -680,10 +680,11 @@ quantum computer.
 A cipher suite in the range 0xF000-0xFFFF is defined by whoever uses it. It MUST give every value of
 Section 4.2 as a fixed number, Nfail included, or as none where Section 4.2 allows it: Nseal for a
 suite whose authenticated encryption needs no limit on what one key seals, and the lengths of the
-short bootstrapping code for a suite without one. A field whose length the cipher suite sets has one
-length, so an algorithm whose keys or signatures vary in length cannot be used unless it is padded
+short bootstrapping code for a suite without one. Its Nfail is in blocks, unless the suite says that
+it is in packets, as in suite 0x0005 (Section 9.10). A field whose length the cipher suite sets has
+one length, so an algorithm whose keys or signatures vary in length cannot be used unless it is padded
 to a fixed length by the suite's own rule. Its lengths MUST keep every message within its fields: a
-KeyContext (Section 10.2), of 13 + Nko + 5 × Nh bytes, MUST fit the 2-byte length of a context
+KeyContext (Section 10.2), of 13 + Nko + 7 × Nh bytes, MUST fit the 2-byte length of a context
 (Section 10.1), and a GroupCopy with 65 535 owner key updates, each of 13 + 2 × Nko + 2 × Nh + Nso
 bytes, and the largest FullGroupState (Section 13.1) MUST fit the 4-byte length of a message
 (Section 3.1). It MUST give a hash, an HKDF over that hash, and an authenticated encryption with a
@@ -711,6 +712,7 @@ implement ([RFC8446], Section 9.1).
 uint16 LineIndex;                  /* position of a line in the group state tree */
 opaque KeyRef[Nh];                 /* Section 10.4 */
 opaque SessionRef[Nh];             /* Section 10.4 */
+opaque EncapsulationRef[Nh];       /* Section 10.4 */
 
 struct {
     opaque confirming_key[Nko];        /* Section 6.10 */
@@ -2021,9 +2023,9 @@ to build the nonce, and to take at most once a packet whose content has no numbe
 (Section 9.12); otherwise acceptance goes by the numbers inside the packet.
 A sender that would need a sequence number above 2^64 - 1 begins a new session.
 
-A sender also counts, for each key, the packets it seals under it, each weighted by its length as a
-failed packet is (Section 9.10), and MUST NOT seal a packet that would bring the count above Nseal
-of the cipher suite; it begins a new session instead, which brings new keys. In suite 0x0005 it also
+A sender also counts, for each key, the packets it seals under it, each weighted by its length, with
+L + 1 of Section 9.10 in every suite, and MUST NOT seal a packet that would bring the count above
+Nseal of the cipher suite; it begins a new session instead, which brings new keys. In suite 0x0005 it also
 begins a new session before the sequence number exceeds 2^42 - 1, SNMAX of
 TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S ([RFC9367], Section 4.1.3). For AES-256-GCM the chance of
 telling q packets of s blocks in all from random data is at most (s + q + 1)^2 / 2^129
@@ -2327,20 +2329,25 @@ device.
 
 ### 9.10. Failed Authentication
 
-A receiver MUST count, for each key, the packets that fail `AEAD-Open` under it, each weighted by its
-length: a failed packet adds L + 1, where L is the number of 16-byte blocks of its associated data and
-of its plaintext, each rounded up (2 + ceil((length of `sealed` - Nt) / 16) for a packet). A packet
-whose key pointer matches several keys and opens under none counts against each of them. When the
-count for a key reaches Nfail of the cipher suite, the receiver MUST drop the key, take no further
-packet under it and report this to the application; it waits for a new session of the sender, which
-brings a new key.
+A receiver MUST count, for each key, the packets that fail `AEAD-Open` under it: a failed packet adds
+L + 1 to the count, where L is the number of 16-byte blocks of its associated data and of its
+plaintext, each rounded up (2 + ceil((length of `sealed` - Nt) / 16) for a packet), but in suite
+0x0005, whose Nfail is in packets, it adds 1, whatever its length. A packet whose key pointer matches
+several keys and opens under none counts against each of them. When the count for a key reaches Nfail
+of the cipher suite, the receiver MUST drop the key, take no further packet under it and report this
+to the application; it waits for a new session of the sender, which brings a new key.
+
+In suite 0x0005, with P = 1 889 940 blocks in the longest packet (Section 9.2), a receiver MUST
+discard a packet whose L is above P before `AEAD-Open`, and does not count it as a failed packet. No
+sender makes such a packet, and a later minor version does not make a packet of that suite longer
+than P blocks.
 
 This is the rule of DTLS 1.3, which ignores packets that fail authentication instead of closing the
 connection and so has to limit forgery attempts: "Implementations MUST count the number of received
 packets that fail authentication with each key" ([RFC9147], Section 4.5.3). DTLS counts packets,
 because its records are at most 2^14 bytes; a CPB packet that carries a group state can be far
-longer, so the count is in blocks. For ChaCha20-Poly1305 the chance that one of v forgeries of L
-blocks succeeds is at most v × (L + 1) / 2^103 ([AEAD-LIMITS], Section 6.3.2), so a count of
+longer, so the count is in blocks, except in suite 0x0005. For ChaCha20-Poly1305 the chance that one
+of v forgeries of L blocks succeeds is at most v × (L + 1) / 2^103 ([AEAD-LIMITS], Section 6.3.2), so a count of
 2^46 = 2^-57 × 2^103 keeps it at or below 2^-57, the target of [RFC9001], Appendix B. A data packet
 of the largest payload adds 68, so a key takes more than 2^39 failed data packets before it is
 dropped. For AES-256-GCM the chance is at most 2 × v × (L + 1) / 2^128 while s + q + v stays below
@@ -2349,12 +2356,10 @@ The count is 2^63 there: with at most 2^36 - 1 sealed (Section 9.2) it keeps s +
 and the chance at or below 2^-64; suite 0x0006 takes the same count for SM4-GCM (Section 4.8). For
 MGM in suite 0x0005 one forgery of l blocks under a key of TLSTREE that has sealed s blocks in q
 packets succeeds with chance at most (3(s + 4q + l + 3)^2 + 2) / 2^128 ([RFC9058], Section 6). A
-key of TLSTREE seals at most 8 packets, so with P = 1 889 940 blocks in the longest packet
-(Section 9.2) each failed packet has a chance of at most 3(9P + 35)^2 / 2^128 + 2^-127, below 2^-78.
-Every failed packet adds at least 3 to the count, so a count of 2^18 allows fewer than 2^16.5 of
-them and keeps the chance at or below 2^-57; a data packet of the largest payload adds 68, so a key
-takes about 3855 failed data packets before it is dropped. This too is a derivation from
-[RFC9058], not a limit of [RFC9367].
+key of TLSTREE seals at most 8 packets, so each failed packet, of at most P blocks, has a chance of
+at most 3(9P + 35)^2 / 2^128 + 2^-127, below 2^-78.37, and 2^21 of them keep the chance at or below
+2^-57. This bound grows with the square of the length, so the length has the limit P and the count
+is in packets. This too is a derivation from [RFC9058], not a limit of [RFC9367].
 
 ### 9.11. State Request Packet
 
@@ -2491,9 +2496,11 @@ struct {
     KeyRef sender;
     SessionRef sender_session;
     uint32 sender_boot_count;
+    EncapsulationRef sender_encapsulation;
     KeyRef receiver;
     SessionRef receiver_session;
     uint32 receiver_boot_count;
+    EncapsulationRef receiver_encapsulation;
 } KeyContext;
 
 ikm = secret_A || secret_B                        (pair exchange)
@@ -2507,13 +2514,16 @@ key_pointer = ExpandWithLabel(prk, "key pointer", KeyContext, Nkp)
 ```
 
 `secret_A` is the secret that A encapsulated to B's session and `secret_B` the one B encapsulated to
-A's session; each is Nss bytes. The salt is empty, which HKDF takes as Nh zero bytes ([RFC5869],
+A's session; each is Nss bytes. `sender_encapsulation` is the encapsulation reference (Section 10.4)
+of the encapsulation that carries `secret_A`, and `receiver_encapsulation` that of the one that
+carries `secret_B`. The salt is empty, which HKDF takes as Nh zero bytes ([RFC5869],
 Section 2.2). The direction from B to A swaps A and B in `ikm` and in `KeyContext`, so the two
 directions derive their keys, IVs and pointers from different inputs; two pointers coincide only by
 chance (Section 9.3). `K_shared` is the shared key of SPAKE2+, or K of SESPAKE in suite 0x0005 (Section 8.6), used only
 once the key confirmation has passed on the side that uses it. Every value that names the exchange, the group,
-the two devices, their sessions and their boot counts is in the key: a packet is opened only by the
-session it was made for.
+the two devices, their sessions, their boot counts and the two encapsulations is in the key: a packet
+is opened only by the session it was made for, and the keys depend on both encapsulations whether or
+not the key encapsulation mechanism binds a shared secret to its encapsulation.
 
 ### 10.3. Binder
 
@@ -2550,6 +2560,7 @@ This is the hash-based identifier of [RFC9420], Section 5.2, with lengths of fix
 | --- | --- | --- |
 | key reference | "CPB key reference" | the device's public key, Nkd bytes |
 | session reference | "CPB session reference" | the session public key, Nks bytes |
+| encapsulation reference | "CPB encapsulation reference" | the `encapsulation` field, Nenc bytes |
 | code number | "CPB code number" | the code secret; after a short bootstrapping code, `pbkdf_salt` (Section 8.5) |
 | display name hash | "CPB display name" | the SaltedName of a group member |
 | group name hash | "CPB group name" | the SaltedName of the group |
@@ -2907,7 +2918,9 @@ link at a time: it holds one OwnerKeyUpdate and one Group, checks the hash of th
 link reaches and drops the link. Each link is signed on its own, so the list can be read as a
 stream, without holding the whole message. In this version each link is at most 16 397 bytes; a tail
 of a later minor version (Section 3.3) makes it longer, and a device that reads such a link holds
-that link, not the list. A group member has no build parameter for the number of owner key updates.
+that link, not the list. In suite 0x0005 such tails do not make a group state update packet longer
+than P blocks (Section 9.10). A group member has no build parameter for the number of owner key
+updates.
 
 - **Group state update packet.** A group member takes the key and epoch it reaches while reading the
   list only once the tag of the packet verifies; until then it holds them as a candidate beside its
@@ -3137,8 +3150,8 @@ The values each place assigns are kept in the registries of Section 16.
   no short bootstrapping code in this version and uses the bootstrapping codes of Section 8.1.
 - **Forgery attempts.** A receiver discards a packet that fails authentication and goes on, so an
   attacker may try many forgeries under one key; the count of Section 9.10 bounds them by Nfail
-  blocks per key, computed for ChaCha20-Poly1305 and AES-256-GCM ([AEAD-LIMITS], Sections 6.3.2 and
-  6.2.2), as DTLS 1.3 bounds them by packets ([RFC9147], Section 4.5.3).
+  per key: in blocks, computed for ChaCha20-Poly1305 and AES-256-GCM ([AEAD-LIMITS], Sections 6.3.2
+  and 6.2.2), and in suite 0x0005 in packets, as DTLS 1.3 bounds them ([RFC9147], Section 4.5.3).
 - **Nonces.** A nonce never repeats under one key because the sequence number never repeats under one
   key (Section 9.2), and each direction of each pipe has its own key and IV
   (Section 10.2).
@@ -3176,8 +3189,9 @@ The values each place assigns are kept in the registries of Section 16.
   protect against an attacker with a quantum computer, including one who records packets now and
   reads them later (Sections 4.3, 4.7 and 4.8).
 - **Limits of suites 0x0005 and 0x0006.** Nfail and Nseal of suite 0x0005 are derived from the bounds
-  of MGM ([RFC9058], Section 6) with the length of the longest packet of the suite, so a key there is
-  dropped after far fewer failed packets than in the other suites (Section 9.10); an attacker who can
+  of MGM ([RFC9058], Section 6) with the length of the longest packet of the suite, and a receiver
+  opens no longer one. A key there is dropped after 2^21 failed packets of any length, where the
+  other suites allow more than 2^39 failed data packets (Section 9.10); an attacker who can
   send packets can make a sender begin new sessions more often, as it can by any forgery. The limits
   of suite 0x0006 rest on the assumption that SM4 behaves as a random permutation, and no source
   states them for SM4 (Section 4.8).
@@ -3640,7 +3654,7 @@ suite 0x0004, and with SESPAKE on id-tc26-gost-3410-2012-256-paramSetA in suite 
 | "CPB packet key", "CPB packet iv", "CPB key pointer" | ExpandWithLabel, Section 10.2 |
 | "CPB binder" | BinderInput, Section 10.3 |
 | "CPB short code" | ShortCodeContext, Section 8.6 |
-| "CPB key reference", "CPB session reference", "CPB code number", "CPB display name", "CPB group name", "CPB group state", "CPB group state certificate", "CPB recovery key" | RefHash, Section 10.4 |
+| "CPB key reference", "CPB session reference", "CPB encapsulation reference", "CPB code number", "CPB display name", "CPB group name", "CPB group state", "CPB group state certificate", "CPB recovery key" | RefHash, Section 10.4 |
 
 ### A.6. Key Exchanges
 
@@ -3702,7 +3716,7 @@ named in the table. In the code of the models the recovery key is named `next_ow
 | `'binder'` | `binder`, Section 10.3 | |
 | `'bootstrapannouncement'`, from the host | BootstrapHostAnnouncement (0x0F) | |
 | `'bootstrapannouncement'`, from the new device | BootstrapDeviceAnnouncement (0x10) | |
-| `'key'`, `'pair'`, `<'bootstrap', code_secret>` | KeyContext, Section 10.2 | |
+| `'key'`, `'pair'`, `<'bootstrap', code_secret>` | KeyContext, Section 10.2 | the model makes the key from both secrets and has no references to the encapsulations |
 | packet `'setup'` | setup (0x01) | sender, receiver and sessions are given by the key; no packet number |
 | packet `'data'` | data (0x02) | sender, receiver and sessions are given by the key |
 | packet `'data'` (`SendData`, `ReceiveData`) | line (0x09) | a packet of the pair exchange whose content is the sender's line and display name (Section 9.13); no new rule in the model, which sends it any number of times, so the line packet sent once more (Section 9.13) is within it |

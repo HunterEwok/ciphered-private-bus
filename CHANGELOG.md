@@ -230,6 +230,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   saved outside the host: until then it repeats the owner key update on another device if the new host is lost.
 - Message format: a `GroupState` begins with an `OwnerKeyConfirmation` (0x22) in place of its cipher suite and
   Group, and the first key of a `Group` is `confirming_key`.
+- Message format: the specification now states what the library does. `KeyContext` holds references to
+  both encapsulations of the exchange. In suite 0x0005 each failed packet adds 1 to the count of its key,
+  whatever its length, and the limit is 2^21 packets; a receiver discards a packet longer than the longest
+  of that suite without opening or counting it.
+- The builds of one post-quantum cipher suite with the implementation of ML-DSA for little memory have a
+  limit of the deepest stack on every measured target, which CI holds them to; the builds with the default
+  implementation are builds for computers and are measured without a limit.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.

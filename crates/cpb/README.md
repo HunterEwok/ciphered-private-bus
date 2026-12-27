@@ -58,7 +58,9 @@ CC=clang AR=llvm-ar RUSTFLAGS='--cfg cpb_mldsa_backend="mldsa_native"' \
 ```
 
 The builds of `.github/measurements.toml` whose names end in `mldsa-native` measure the stack of the
-library with it, beside the builds with the default:
+library with it, and each has a limit that CI holds it to: on a Cortex-M4 a group member with one of
+these cipher suites stays within 72 704 bytes of stack. The builds with the default implementation
+are builds for computers: their stack, several times deeper, is measured and has no limit.
 
 ```sh
 python3 .github/scripts/measure_library.py stack cortex-m4f without-host-suite-0x0003-mldsa-native

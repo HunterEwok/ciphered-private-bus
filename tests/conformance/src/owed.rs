@@ -14,6 +14,7 @@
 //! - both hold a group state certificate of the same group state, and none holds the other back (6.7, 7.3);
 //! - the receiver has the line of the sender without a line packet, since one of the two is the host, or has
 //!   taken a packet of a transfer of that sender before in that group state (7.4, 7.5, 9.13);
+//! - the receiver did not take the same packet before from another message: it takes each once (9.5);
 //! - the receiver has room for one more transfer, whatever became of those before, and its application raised no
 //!   threshold and changed no limit (9.5; api.md 6.1, 6.2).
 
@@ -103,8 +104,15 @@ struct Taken {
     sender_boot_count: u32,
     /// No packet above this number is accepted.
     limit: u64,
+    /// The data packets accepted, by their numbers.
+    packets: BTreeSet<u64>,
+}
+
+impl Taken {
     /// The highest packet number accepted.
-    highest: u64,
+    fn highest(&self) -> u64 {
+        self.packets.last().copied().unwrap_or_default()
+    }
 }
 
 /// What a device took since its session, its group state or its power last ended.
@@ -307,9 +315,14 @@ impl Owed {
         let is_within = |taken: &Taken| {
             taken.sender_boot_count == sent.sender.1
                 && number <= taken.limit
-                && number.saturating_add(before.window) > taken.highest
+                && number.saturating_add(before.window) > taken.highest()
         };
+        // The same packet may come once more in another message (format 9.5).
+        let was_taken = transfers.taken.get(&key).is_some_and(|taken| {
+            taken.sender_boot_count == sent.sender.1 && (is_setup || taken.packets.contains(&number))
+        });
         let of_the_transfer = [
+            (!was_taken, "the receiver took this packet before"),
             (!transfers.is_changed, "the application of the receiver changed what it takes"),
             (holds_the_line, "the receiver may lack the line of the sender"),
             (!is_setup || has_a_place, "the receiver may have no place"),
@@ -359,10 +372,10 @@ impl Owed {
                 if event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_OPENED {
                     let sender_boot_count = shown.peers.get(peer).map(|peer| peer.boot_count).unwrap_or_default();
                     let limit = number(OPENED_LENGTH).min(number(OPENED_LIMIT));
-                    transfers.taken.insert(key, Taken { sender_boot_count, limit, highest: 0 });
+                    transfers.taken.insert(key, Taken { sender_boot_count, limit, packets: BTreeSet::new() });
                 } else if event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED {
                     if let Some(taken) = transfers.taken.get_mut(&key) {
-                        taken.highest = taken.highest.max(number(ACCEPTED_NUMBER));
+                        taken.packets.insert(number(ACCEPTED_NUMBER));
                     }
                 }
             }
@@ -578,11 +591,16 @@ mod tests {
         }
 
         /// `sender` sends the packet `packet_number` as message `id`.
-        fn sends(&mut self, id: u64, (sender, receiver): (usize, usize), packet_number: u32) {
+        fn sends(&mut self, id: u64, pair: (usize, usize), packet_number: u32) {
+            self.sends_in(TRANSFER, id, pair, packet_number);
+        }
+
+        /// The same in another transfer.
+        fn sends_in(&mut self, transfer: u32, id: u64, (sender, receiver): (usize, usize), packet_number: u32) {
             let packet = TransferPacket {
                 sender,
                 receiver: reference(receiver),
-                transfer_number: TRANSFER,
+                transfer_number: transfer,
                 packet_number,
                 is_last: false,
             };
@@ -691,6 +709,22 @@ mod tests {
         assert_eq!(run.owed.count(), 1);
     }
 
+    /// The device takes the packet of the first message, and discards the same one in another.
+    #[test]
+    fn a_packet_taken_before_from_another_message_is_not_owed() {
+        let mut run = Run::with_a_certificate();
+        for (number, taken) in [(0, opened(HOST, MEMBER)), (1, accepted(HOST, MEMBER, 1))] {
+            let id = u64::from(number) * 2;
+            run.sends(id, (MEMBER, HOST), number);
+            run.sends(id + 1, (MEMBER, HOST), number);
+            assert!(run.keeps(&[delivered(HOST, id), taken]));
+            assert!(run.keeps(&[delivered(HOST, id + 1)]));
+        }
+        assert_eq!(run.owed.count(), 2);
+        run.sends(4, (MEMBER, HOST), 2);
+        assert!(!run.keeps(&[delivered(HOST, 4)]));
+    }
+
     #[test]
     fn a_member_owes_another_member_a_setup_packet_once_it_took_one() {
         let mut run = Run::new();
@@ -698,7 +732,7 @@ mod tests {
         assert!(run.keeps(&[delivered(MEMBER, 1)]));
         run.sends(2, (OTHER, MEMBER), 0);
         assert!(run.keeps(&[delivered(MEMBER, 2), opened(MEMBER, OTHER)]));
-        run.sends(3, (OTHER, MEMBER), 0);
+        run.sends_in(TRANSFER + 1, 3, (OTHER, MEMBER), 0);
         assert!(!run.keeps(&[delivered(MEMBER, 3)]));
         assert_eq!(run.owed.count(), 1);
     }

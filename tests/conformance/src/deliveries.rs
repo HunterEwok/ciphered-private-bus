@@ -75,13 +75,16 @@ impl Deliveries {
                 }
             }
             let Participant::Device(device) = entry.participant else { continue };
-            if let Happening::Delivered { id, .. } = happening {
+            if let Happening::Delivered { id, call } = happening {
                 let is_read = is_sound(device) && !is_quiet && !world.changed.contains(id);
                 let content = self.contents.get(id).copied().filter(|_| is_read);
                 if let Some(content) = content {
                     let after = entries.get(place.saturating_add(1)..).unwrap_or_default();
                     let followed = what_followed(after, entry.participant);
-                    first = first.or_else(|| self.taken_again(device, content, &followed));
+                    // Events of a device that was not asked for them for a while may follow a message it discarded.
+                    if call.is_ok() {
+                        first = first.or_else(|| self.taken_again(device, content, &followed));
+                    }
                     // The snapshots stand for the time of this delivery only if the device did nothing else.
                     if !busy.contains(&device) {
                         let shown = (shown.0.get(&device), shown.1.get(&device));
@@ -305,6 +308,31 @@ mod tests {
             let entries = given(id, Some(cpb_event_kind::CPB_EVENT_TRANSFER_OPENED));
             let found = deliveries.after_step(&world, &entries, (&shown, &shown), |_| true);
             assert_eq!(found.is_some(), is_seen);
+        }
+    }
+
+    /// A device that is not asked for its outputs reports what it took before, once it is, after a message that it
+    /// had no room for; that one may come again.
+    #[test]
+    fn a_message_discarded_before_the_events_of_others_is_not_taken() {
+        let mut world = world();
+        let mut deliveries = Deliveries::default();
+        let shown = shown();
+        let id = sent(&mut world, HOST, b"no room");
+        let mut entries = given(id, Some(cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED));
+        let mut finds =
+            |entries: &[Entry]| deliveries.after_step(&world, entries, (&shown, &shown), |_| true).is_some();
+        for (status, is_seen) in [
+            (cpb_status::CPB_STATUS_DISCARDED, false),
+            (cpb_status::CPB_STATUS_OK, false),
+            (cpb_status::CPB_STATUS_OK, true),
+        ] {
+            for entry in &mut entries {
+                if let Happening::Delivered { call, .. } = &mut entry.happening {
+                    call.status = status;
+                }
+            }
+            assert_eq!(finds(&entries), is_seen, "{status:?}");
         }
     }
 

@@ -2468,6 +2468,10 @@ impl<'m> Core<'m> {
                 if let StoreContent::Generation { kind, .. } = content {
                     self.note_member_record(kind, self.next_index(), written);
                 }
+                // Its bootstrapping ended while the record was being written.
+                if self.bootstrapping.is_none() {
+                    self.delete_shown_records();
+                }
             }
             (StoreContent::AdmissionRequest { slot }, written) => self.request_record_stored(slot, written),
             (StoreContent::DeleteAdmissionRequest { slot }, written) => self.request_record_deleted(slot, written),

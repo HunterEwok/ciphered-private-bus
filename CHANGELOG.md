@@ -255,6 +255,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A new device whose bootstrapping ended after it had written some of the records of the group state
+  shown, by a loss of power, a record that failed, or a group created on it or a group copy given to
+  it meanwhile, kept those records. Once a group was created on it or it took a group copy, the next
+  start read them as the records of a group member and `cpb_core_start_session` gave
+  `CPB_STATUS_INVALID_RECORD` from then on. The device now has what is left of them deleted, before
+  the first record of the group or of the group copy and before the records of the next group state
+  it is shown.
 - A former host on which the group owner had approved a group state that it did not take did not start
   again if it lost its power, or a record failed, while it wrote the records of the group state of the new
   host: `cpb_core_start_session` gave `CPB_STATUS_INTERNAL`. The start read the full group state of the

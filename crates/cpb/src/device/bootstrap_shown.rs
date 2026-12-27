@@ -54,6 +54,9 @@ impl Core<'_> {
             let approved = self.group_records.approved_change.is_some();
             self.drop_given_copy();
             self.management.leftovers.add(Leftover::Approved, approved);
+            // What was written of the group state shown would be read as the records of a group member
+            // beside those of a group created on the device, or of a group copy given to it.
+            self.management.leftovers.add(Leftover::Member, self.management.has_member_records());
             self.areas.erase_group();
             self.group_records = GroupRecordLengths::default();
             self.held_index = ONLY_INDEX;

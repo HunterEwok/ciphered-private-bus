@@ -573,6 +573,6 @@ pub(super) fn write_every_part_of_every_set(
 }
 
 /// The time at which a record that failed is tried again.
-const RETRY_TIME: u64 = START + 1;
+pub(super) const RETRY_TIME: u64 = START + 1;
 /// The rounds of answers, records and time that let a change go on to its end after a failure.
 const ROUNDS_AFTER_FAILURE: usize = 4;

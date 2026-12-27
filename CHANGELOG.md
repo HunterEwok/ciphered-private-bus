@@ -277,6 +277,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   of secrets on the stack that the core made while it read the record of the random seed and while it
   encoded a point of suite 0x0005 are erased, and the random bytes waiting for the generator are erased
   with writes the compiler may not remove. `cpb_core_wipe` erased the whole memory before and still does.
+- Suites 0x0005 and 0x0006: a signature whose random value `k`, or whose `r` or `s`, is zero is made again
+  with the next random bytes, as GOST R 34.10-2012 and SM2 have it, with at most three draws for one
+  signature. Before, such a draw, which has a probability of about `1 / q`, ended the call with
+  `CPB_STATUS_INTERNAL`. This holds for a signature with the device key held in the library and for
+  `cpb_sign_with_owner_key`.
 - `cpb_core_poll_store` took the records given back as soon as they made the device a host without
   a group state: a record given back after it was refused with `CPB_STATUS_WRONG_STATE`, so the
   records could not be given back in any order by an application that polls after every input. A

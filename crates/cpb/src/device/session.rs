@@ -25,7 +25,7 @@ use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
 };
-use crate::crypto::{Signer, SuiteCrypto, library_signer, suite_crypto};
+use crate::crypto::{Signer, SuiteCrypto, library_signer, sign_with_new_draws, suite_crypto};
 use crate::status::Status;
 
 /// The most bytes the core draws from its generator at once: the input of a session key pair or
@@ -195,7 +195,7 @@ pub(super) fn write_signature_content(
 }
 
 /// Signs `content` with the device key `private` held in the library into `signature`, with random
-/// input of the generator `random`.
+/// input of the generator `random`: new input while the signature asks for a new random value.
 pub(super) fn sign_in_library(
     crypto: &dyn SuiteCrypto,
     private: &[u8],
@@ -209,10 +209,13 @@ pub(super) fn sign_in_library(
     let randomness = drawn
         .get_mut(..lengths.randomness)
         .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
-    random.fill(randomness).map_err(|not_ready| not_ready.failure(here!()))?;
-    signer
-        .sign_as_device(private, &[content], randomness, signature)
-        .map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
+    // A signature that asks for a new random value gets the next bytes of the generator.
+    let made = sign_with_new_draws(
+        randomness,
+        &mut |bytes| random.fill(bytes).map_err(|not_ready| not_ready.failure(here!())),
+        &mut |bytes| signer.sign_as_device(private, &[content], bytes, signature),
+    )?;
+    made.map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
 }
 
 /// The event a step reports before it begins a new session: that of the group state, the epoch, the

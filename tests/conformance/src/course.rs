@@ -9,12 +9,12 @@
 //! `Course` holds the group; `Course::perform` takes one act to its end.
 
 use cpb_simulator::{AdmissionRequest, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_role, cpb_stop_reason};
+use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 use crate::Failure;
 use crate::group::{
     CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, group_with_members, new_device,
-    settle_network, state_of, step,
+    settle_network, state_of, step, step_ok,
 };
 use crate::manage::{GROUP_COPY_PART, approve_draft, last_group_copy, owner_goes_back_to, recovery_keys};
 use crate::runs::{FIRST_DATA_PACKET, transfers_taken};
@@ -151,6 +151,8 @@ pub struct Course {
     newcomers: Vec<Member>,
     /// The group member that the act at hand removes, or makes the host.
     chosen: Option<Member>,
+    /// The epoch of the group copy that the new host took last in the act at hand.
+    copied_epoch: Option<u16>,
     /// How many group states got a name so far: no two in a row have the same.
     names: usize,
     /// How many new devices there were.
@@ -179,7 +181,8 @@ impl Course {
         } else {
             group_with_members(world, test, suite, members)?
         };
-        let mut course = Self { group, newcomers: Vec::new(), chosen: None, names: 0, devices_made: 0 };
+        let mut course =
+            Self { group, newcomers: Vec::new(), chosen: None, copied_epoch: None, names: 0, devices_made: 0 };
         for act in scene.before {
             course.prepare(world, test, *act)?;
             course.perform(world, test, *act)?;
@@ -197,6 +200,7 @@ impl Course {
         if act == Act::Admission && self.newcomers.is_empty() {
             self.bring_a_device(world, test)?;
         }
+        self.copied_epoch = None;
         self.chosen = match act {
             Act::Removal => self.group.members.first().cloned(),
             Act::NewHost | Act::Suspension | Act::EndOfSuspension => self.group.members.last().cloned(),
@@ -350,7 +354,7 @@ impl Course {
     fn attempt(&mut self, world: &mut World, test: &str, act: Act, before: &Before) -> Result<(), Failure> {
         let host = self.group.host.device;
         match act {
-            Act::Founding => self.found(world),
+            Act::Founding => self.found(world, test),
             Act::Admission => self.admit(world, test),
             Act::NextGroupState | Act::GroupStateNotSaved => self.approve(world, host, Drafted::Name),
             Act::Suspension => {
@@ -421,7 +425,7 @@ impl Course {
     }
 
     /// The group owner creates the group on the first device and approves its first group state.
-    fn found(&mut self, world: &mut World) -> Result<(), Failure> {
+    fn found(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         const FIRST_EPOCH: u16 = 0;
         const NEXT_EPOCH: u16 = 1;
         let host = self.group.host.device;
@@ -429,7 +433,11 @@ impl Course {
         if role == cpb_role::CPB_ROLE_OUTSIDE {
             let confirming = world.confirming_key(self.group.owner, FIRST_EPOCH)?;
             let recovery = world.confirming_key(self.group.owner, NEXT_EPOCH)?;
-            world.create_group(host, self.group.suite, &confirming, &recovery)?;
+            let call = world.create_group(host, self.group.suite, &confirming, &recovery)?;
+            // A build without the part of the host creates no group, and there is no act to go through.
+            if call.status == cpb_status::CPB_STATUS_NOT_BUILT {
+                step_ok(world, test, "api.md 2.7, 8.2", call)?;
+            }
         }
         if state_of(world, host)?.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
             self.approve(world, host, Drafted::First)?;
@@ -486,7 +494,9 @@ impl Course {
                 .ok_or("the group copy is shorter than its recovery key proof")?;
             owner_goes_back_to(world, &self.group, epoch)?;
             let (next, after) = recovery_keys(world, &self.group)?;
-            world.take_group_copy(chosen.device, &copy, GROUP_COPY_PART, &next)?;
+            if world.take_group_copy(chosen.device, &copy, GROUP_COPY_PART, &next)?.is_ok() {
+                self.copied_epoch = Some(epoch);
+            }
             world.update_owner_key(chosen.device, &next, &after)?;
             settle_network(world, test)?;
         }
@@ -561,12 +571,15 @@ impl Course {
             self.take_in_the_newcomers(world)?;
         }
         let is_later = (host.epoch, host.group_state_number) > (before.epoch, before.group_state_number);
+        // The update on a new host follows the latest one in the copy it took (format 11.5, 11.6). A former host that
+        // could not save its own update may do so after a restart, and the next copy given then leads an epoch on.
+        let last_epoch = self.copied_epoch.filter(|_| act == Act::NewHost).unwrap_or(before.epoch).max(before.epoch);
         let needed = match act {
             Act::Founding | Act::Admission | Act::NextGroupState | Act::Removal => {
                 (!is_later).then_some("the host holds no later group state")
             }
             Act::OwnerKeyUpdate | Act::NewHost => {
-                (host.epoch != before.epoch.saturating_add(1)).then_some("the host is not in the next epoch")
+                (host.epoch != last_epoch.saturating_add(1)).then_some("the host is not in the next epoch")
             }
             _ => None,
         };

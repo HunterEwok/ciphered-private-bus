@@ -30,6 +30,7 @@ from slhdsa.lowlevel.xmss import XMSS
 
 from cpb_crypto.curves import CURVE_SM2, P256_ORDER, PointError, PrimeCurve
 from cpb_crypto.hashing import SM3, hmac
+from cpb_crypto.slhdsa_of_openssl import openssl_with
 
 P256_SCALAR_LENGTH = 32
 UNCOMPRESSED_POINT = 0x04
@@ -206,7 +207,9 @@ class MlDsa:
 @dataclass(frozen=True)
 class SlhDsaSha2192s:
     """SLH-DSA-SHA2-192s [FIPS205] in its pure form with an empty context, deterministic
-    (opt_rand = PK.seed, FIPS 205, Algorithm 19); the seed is SK.seed || SK.prf || PK.seed."""
+    (opt_rand = PK.seed, FIPS 205, Algorithm 19); the seed is SK.seed || SK.prf || PK.seed. OpenSSL makes keys and
+    signatures where the system has one with SLH-DSA, and the slh-dsa library, several times slower, elsewhere: both
+    give the same bytes."""
 
     name: str = "SLH-DSA-SHA2-192s"
     element_length: int = 24
@@ -214,21 +217,29 @@ class SlhDsaSha2192s:
     public_key_length: int = 48
     signature_length: int = 16224
 
-    def _parts(self, seed: bytes) -> tuple[bytes, bytes, bytes, bytes]:
-        n = self.element_length
-        secret_seed, secret_prf, public_seed = seed[:n], seed[n : 2 * n], seed[2 * n : 3 * n]
-        root = XMSS(sha2_192s).node(secret_seed, 0, sha2_192s.h_m, public_seed, Address(sha2_192s.d - 1, 0))
-        return secret_seed, secret_prf, public_seed, root
-
     def key_pair(self, seed: bytes) -> tuple[bytes, bytes]:
         """FIPS 205, Algorithm 18 (slh_keygen_internal)."""
-        secret_seed, secret_prf, public_seed, root = self._parts(seed)
-        return secret_seed + secret_prf + public_seed + root, public_seed + root
+        openssl = openssl_with(self.name)
+        public_key = openssl.public_key(seed, self.public_key_length) if openssl else self.public_key_by_library(seed)
+        # SK.seed || SK.prf || PK.seed || PK.root, and the public key is its second half.
+        return seed + public_key[self.element_length :], public_key
+
+    def public_key_by_library(self, seed: bytes) -> bytes:
+        n = self.element_length
+        secret_seed, public_seed = seed[:n], seed[2 * n :]
+        root = XMSS(sha2_192s).node(secret_seed, 0, sha2_192s.h_m, public_seed, Address(sha2_192s.d - 1, 0))
+        return public_seed + root
 
     def owner_key_pair(self, seed: bytes) -> tuple[bytes, bytes] | None:
         return self.key_pair(seed) if len(seed) == self.seed_length else None
 
     def sign(self, private_key: bytes, message: bytes) -> bytes:
+        openssl = openssl_with(self.name)
+        if openssl:
+            return openssl.sign(private_key, message, self.signature_length)
+        return self.sign_by_library(private_key, message)
+
+    def sign_by_library(self, private_key: bytes, message: bytes) -> bytes:
         secret = SlhDsaSecretKey.from_digest(private_key, sha2_192s)
         return secret.sign_pure(message, randomize=False)
 

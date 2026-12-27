@@ -294,7 +294,10 @@ them in a `cpb_bytes`. The bytes stay valid until the next call into the same ob
 application that needs them longer copies them, also to give them to that call: lent bytes lie in
 the memory of the object, so a call into the object that is given them returns
 `CPB_STATUS_INVALID_ARGUMENT` (Section 2.2). A code number that names an admission request for a
-later call is such a copy. Nothing that the library lends is freed by the application.
+later call is such a copy. `cpb_protocols_handle_event` of `cpb_application_protocols.h` is not a
+call into the core: it is made on the object of the application protocols, takes the core beside it
+and is given an event with the bytes that this core lent, which it reads before it calls the core.
+Nothing that the library lends is freed by the application.
 
 A message or record longer than `max_message_part` is lent in parts, each with the offset of its
 first byte and the length of the whole; the parts come in order. In the other direction, the

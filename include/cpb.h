@@ -2489,8 +2489,8 @@ cpb_status cpb_sign_with_owner_key(
 
 /**
  * Computes the memory a core with this configuration needs. The application allocates it, aligned
- * to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. Not thread-safe: call it for one
- * object from one thread at a time.
+ * to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. Thread-safe: may be called from
+ * any thread at any time.
  *
  * @param config The configuration.
  * @param size Receives the size in bytes.

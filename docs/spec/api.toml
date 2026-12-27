@@ -1137,6 +1137,7 @@ parameters = [
 [[function]]
 name = "cpb_core_memory_size"
 group = "core"
+thread_safe = true
 returns = "cpb_status"
 description = "Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core."
 parameters = [

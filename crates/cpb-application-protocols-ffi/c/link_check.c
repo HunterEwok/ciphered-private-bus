@@ -62,6 +62,8 @@
 
 /* The limits of the cores and of the protocols. */
 #define GROUP_SIZE 4u
+/* The owner key updates each core keeps: the fewest of a host. */
+#define KEPT_OWNER_KEY_UPDATES 2u
 #define OPEN_TRANSFERS 4u
 #define QUEUED_PACKETS 2u
 #define RECEIVE_WINDOW 64u
@@ -171,6 +173,7 @@ static int make_core(device *made, uint8_t line)
     config.limits.max_queued_packets = QUEUED_PACKETS;
     config.limits.receive_window = RECEIVE_WINDOW;
     config.limits.max_hosted_members = GROUP_SIZE;
+    config.limits.kept_owner_key_updates = KEPT_OWNER_KEY_UPDATES;
     config.limits.max_message_part = MESSAGE_PART;
     config.limits.max_queued_outputs = QUEUED_OUTPUTS;
     config.limits.max_log_records = QUEUED_OUTPUTS;

@@ -2135,10 +2135,11 @@ has stored the first group state certificate of the group state it hosts (Sectio
 transfer either, but takes one that a group member opens to it: the suspensions and key revocations
 in force are its own.
 
-A group member MUST NOT send a setup or data packet while the group state certificate it holds names
-its own line in `suspended`, and MUST discard a setup or data packet from a sender whose line that
-group state certificate names in `suspended` (Section 6.7); a suspension that a later group state
-certificate lifts no longer holds it back.
+A group member MUST NOT send a setup or data packet, to the host too, while the group state
+certificate it holds names its own line in `suspended`, whichever session it took that certificate
+in, and MUST discard a setup or data packet from a sender whose line that group state certificate
+names in `suspended` (Section 6.7); a suspension that a later group state certificate lifts no
+longer holds it back.
 
 A receiver takes a data packet only after the setup packet of its transfer, at most once for each
 `packet_number`, only if `packet_number` is not above `max_transfer_length` of that setup packet or

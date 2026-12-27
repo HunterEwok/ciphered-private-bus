@@ -221,12 +221,10 @@ impl Core<'_> {
         self.drop_next_group();
     }
 
-    /// A group member moves into `epoch`, the last one of a group copy taken, whose Group is written
-    /// (format 11.5).
+    /// A group member or a bootstrapped device moves into `epoch`, the last one of a group copy taken,
+    /// whose Group is written (format 11.5).
     pub(super) fn move_by_copy(&mut self, epoch: u16) {
-        // A bootstrapped device moves through all of them at once (C.3).
-        let through_each = self.group.filter(|_| !self.is_bootstrapped()).map(|held| held.epoch);
-        let reported = through_each.unwrap_or_else(|| epoch.saturating_sub(1));
+        let reported = self.group.map_or_else(|| epoch.saturating_sub(1), |held| held.epoch);
         self.pending_epoch =
             Some(PendingEpoch { epoch, member_records: 0, queued: true, stored: true, by_copy: true, reported });
     }
@@ -295,18 +293,16 @@ impl Core<'_> {
         })
     }
 
-    /// The epoch that the last `CPB_EVENT_EPOCH_CHANGED` reported while a group copy leads a group member
+    /// The epoch that the last `CPB_EVENT_EPOCH_CHANGED` reported while a group copy leads the device
     /// through several, which the snapshot of the state shows from that event on (`api.md` 5.3); `None`
-    /// if the device moves through no epoch now.
+    /// if it moves through no epoch now.
     pub(super) fn epoch_reported(&self) -> Option<u16> {
-        let pending = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy)?;
-        // A bootstrapped device moves through all of them at once.
-        (!self.is_bootstrapped()).then_some(pending.reported)
+        self.pending_epoch.filter(|pending| pending.stored && pending.by_copy).map(|pending| pending.reported)
     }
 
     /// Reports each epoch a group copy leads through before the last one, as the table of events has room:
-    /// a group member takes every owner key update of the copy as one that came alone (C.3, group member,
-    /// `cpb_core_take_group_copy`). Whether all are reported.
+    /// a group member or a bootstrapped device takes every owner key update of the copy as one that came
+    /// alone (C.3, `cpb_core_take_group_copy`). Whether all are reported.
     fn report_epochs_before(&mut self) -> Result<bool, Failure> {
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy) else {
             return Ok(true);

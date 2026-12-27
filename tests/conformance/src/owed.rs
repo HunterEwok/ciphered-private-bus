@@ -20,10 +20,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cpb_simulator::device::Call;
 use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::world::{Entry, Happening, SETUP_PACKET_NUMBER, TransferPacket};
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status, cpb_transfer_direction};
+use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status, cpb_stop_reason, cpb_transfer_direction};
 
 /// The functions that send in a transfer; a device that a step only sent with is where it was before.
 const OPEN_TRANSFER: &str = "cpb_core_open_transfer";
@@ -460,19 +461,62 @@ pub fn what_followed(after: &[Entry], participant: Participant) -> Vec<&Entry> {
     after.iter().take_while(of_the_delivery).filter(|later| later.participant == participant).collect()
 }
 
-/// The event by which a device tells at a start that it had stopped, with what `after` holds of the history after
-/// the call `entry`. The power of a device may fail once it stored why it stops and before it reported that; its
-/// next start then gives `CPB_STATUS_STOPPED`, and the event follows (api.md 3.3).
+/// Why a device has stopped, if `entry` shows that it has, with what `after` holds of the history after it. It shows
+/// it by `CPB_EVENT_STOPPED`, and after a power loss before that event also earlier: a device stores why it stops
+/// before it reports it, a former host then first deletes its host records, and every function that would act in the
+/// group gives `CPB_STATUS_STOPPED` after a restart too (api.md 3.3, 7.4). That it was removed, or that a device that
+/// is not the host took the group closure, shows in the records it starts from. That its own key is copied, or that
+/// its boot count can grow no more, does not: a record of evidence may be about another device, and the names of the
+/// records tell no boot count. A start that gives `CPB_STATUS_STOPPED` then shows it if the event follows.
 #[must_use]
-pub fn stop_told_at_a_start<'a>(entry: &Entry, after: &'a [Entry]) -> Option<&'a Event> {
-    let Happening::Call(call) = &entry.happening else { return None };
-    if call.function != START_SESSION || call.status != cpb_status::CPB_STATUS_STOPPED {
-        return None;
-    }
-    what_followed(after, entry.participant).into_iter().find_map(|later| match &later.happening {
-        Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_STOPPED => Some(event),
+pub fn reason_of_a_stop(entry: &Entry, after: &[Entry]) -> Option<cpb_stop_reason> {
+    match &entry.happening {
+        Happening::Event(event) => reason_told_by(event),
+        Happening::RecordsHeld(records) => {
+            let holds = |kind: cpb_record_kind| records.iter().any(|(name, _)| name.kind == kind.0);
+            if holds(cpb_record_kind::CPB_RECORD_REMOVED) {
+                Some(cpb_stop_reason::CPB_STOP_REMOVED)
+            } else if holds(cpb_record_kind::CPB_RECORD_GROUP_CLOSURE)
+                && !holds(cpb_record_kind::CPB_RECORD_HOSTED_GROUP)
+            {
+                Some(cpb_stop_reason::CPB_STOP_GROUP_CLOSED)
+            } else {
+                None
+            }
+        }
+        Happening::Call(call) if is_a_stopped_start(call) => stop_told_after_a_start(entry.participant, after),
         _ => None,
-    })
+    }
+}
+
+fn reason_told_by(event: &Event) -> Option<cpb_stop_reason> {
+    match event.detail {
+        EventDetail::Stopped { reason } => Some(cpb_stop_reason(reason)),
+        _ => None,
+    }
+}
+
+fn is_a_stopped_start(call: &Call) -> bool {
+    call.function == START_SESSION && call.status == cpb_status::CPB_STATUS_STOPPED
+}
+
+/// The reason in the `CPB_EVENT_STOPPED` that follows a start with `CPB_STATUS_STOPPED`, after the deletions the
+/// device still had to ask for and any further power loss, if it sent nothing before and no other start of it gave
+/// another status.
+fn stop_told_after_a_start(participant: Participant, after: &[Entry]) -> Option<cpb_stop_reason> {
+    let goes_on = |happening: &Happening| match happening {
+        Happening::Sent { .. } => true,
+        Happening::Call(call) => call.function == START_SESSION && !is_a_stopped_start(call),
+        _ => false,
+    };
+    after
+        .iter()
+        .filter(|later| later.participant == participant)
+        .take_while(|later| !goes_on(&later.happening))
+        .find_map(|later| match &later.happening {
+            Happening::Event(event) => reason_told_by(event),
+            _ => None,
+        })
 }
 
 /// Whether the session of a device ends or another begins with a happening. Its session ends before it asks for the
@@ -515,11 +559,11 @@ mod tests {
     use cpb_simulator::storage::RecordName;
     use cpb_simulator::world::RecordMark;
     use cpb_simulator::{Envelope, World};
-    use cpb_sys::{cpb_record_kind, cpb_status};
+    use cpb_sys::{cpb_record_kind, cpb_status, cpb_stop_reason};
 
     use super::{
         BTreeMap, Entry, EventDetail, Happening, OPEN_TRANSFER, Owed, Participant, PeerShown, Shown, TransferPacket,
-        cpb_event_kind, cpb_transfer_direction,
+        cpb_event_kind, cpb_transfer_direction, reason_of_a_stop,
     };
 
     const HOST: usize = 0;
@@ -555,6 +599,59 @@ mod tests {
     fn delivered(device: usize, id: u64) -> Entry {
         let call = Call { function: "cpb_core_receive", status: cpb_status::CPB_STATUS_DISCARDED };
         of(device, Happening::Delivered { id, call })
+    }
+
+    const CONFIRM_STORE: &str = "cpb_core_confirm_store";
+    const MARK: RecordMark = RecordMark { length: 1, hash: 1 };
+
+    fn call(device: usize, function: &'static str, status: cpb_status) -> Entry {
+        of(device, Happening::Call(Call { function, status }))
+    }
+
+    fn told(device: usize, reason: cpb_stop_reason) -> Entry {
+        event(device, cpb_event_kind::CPB_EVENT_STOPPED, EventDetail::Stopped { reason: reason.0 })
+    }
+
+    fn starts_from(kinds: &[cpb_record_kind]) -> Entry {
+        let named = |kind: &cpb_record_kind| (RecordName { kind: kind.0, index: 0 }, MARK);
+        of(MEMBER, Happening::RecordsHeld(kinds.iter().map(named).collect()))
+    }
+
+    /// The records a device starts from show that it was removed, and that it took the group closure unless it is
+    /// the host; a record of evidence does not show about which device it is.
+    #[test]
+    fn the_records_of_a_start_show_a_stop() {
+        let (removed, closed) = (cpb_stop_reason::CPB_STOP_REMOVED, cpb_stop_reason::CPB_STOP_GROUP_CLOSED);
+        let closure = cpb_record_kind::CPB_RECORD_GROUP_CLOSURE;
+        let hosted = cpb_record_kind::CPB_RECORD_HOSTED_GROUP;
+        let shown = |kinds: &[cpb_record_kind]| reason_of_a_stop(&starts_from(kinds), &[]);
+        assert_eq!(shown(&[hosted, cpb_record_kind::CPB_RECORD_REMOVED]), Some(removed));
+        assert_eq!(shown(&[cpb_record_kind::CPB_RECORD_GROUP, closure]), Some(closed));
+        assert_eq!(shown(&[hosted, closure]), None);
+        assert_eq!(shown(&[cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE]), None);
+        assert_eq!(shown(&[]), None);
+    }
+
+    /// The report of a stop may follow its start only after deletions and one more power loss. It does not count
+    /// after a message of the device, after a start that went well, or if another device makes it.
+    #[test]
+    fn a_stopped_start_counts_if_the_report_follows() {
+        let copied = cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED;
+        let start = |status| call(MEMBER, super::START_SESSION, status);
+        let (stopped, ok) = (cpb_status::CPB_STATUS_STOPPED, cpb_status::CPB_STATUS_OK);
+        let shown = |after: &[Entry]| reason_of_a_stop(&start(stopped), after);
+        let confirmed = || call(MEMBER, CONFIRM_STORE, ok);
+        let lost = || of(MEMBER, Happening::PowerLost);
+        let sent = |device| of(device, Happening::Sent { id: 0, length: 1 });
+        assert_eq!(shown(&[told(MEMBER, copied)]), Some(copied));
+        assert_eq!(shown(&[confirmed(), lost(), start(stopped), confirmed(), told(MEMBER, copied)]), Some(copied));
+        assert_eq!(shown(&[sent(OTHER), told(MEMBER, copied)]), Some(copied));
+        assert_eq!(shown(&[confirmed(), lost()]), None);
+        assert_eq!(shown(&[sent(MEMBER), told(MEMBER, copied)]), None);
+        assert_eq!(shown(&[lost(), start(ok), told(MEMBER, copied)]), None);
+        assert_eq!(shown(&[told(OTHER, copied)]), None);
+        assert_eq!(reason_of_a_stop(&start(ok), &[told(MEMBER, copied)]), None);
+        assert_eq!(reason_of_a_stop(&confirmed(), &[told(MEMBER, copied)]), None);
     }
 
     fn of_transfer(device: usize, sender: usize, kind: cpb_event_kind, numbers: Vec<u64>) -> Entry {

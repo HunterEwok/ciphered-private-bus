@@ -437,6 +437,16 @@ impl Device {
         self.powered.as_ref().map(|powered| powered.memory.size()).ok_or_else(|| format!("{} has no power", self.name))
     }
 
+    /// `cpb_core_memory_size` for the configuration of the device: the call and the size it gave.
+    #[must_use]
+    pub fn asked_memory(&self) -> (Call, usize) {
+        let config = self.config.as_interface();
+        let mut size = 0usize;
+        // SAFETY: both pointers are valid for the call; the library copies what it keeps.
+        let status = unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) };
+        (call("cpb_core_memory_size", status), size)
+    }
+
     /// Asks the size, gives the memory and makes the core (api.md 3.1, step 1).
     ///
     /// # Errors
@@ -447,13 +457,11 @@ impl Device {
             return Err(format!("{} already has power", self.name));
         }
         self.is_quiet_now();
-        let config = self.config.as_interface();
-        let mut size = 0usize;
-        // SAFETY: both pointers are valid for the call; the library copies what it keeps.
-        let status = unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) };
-        if status != cpb_status::CPB_STATUS_OK {
-            return Ok(call("cpb_core_memory_size", status));
+        let (asked, size) = self.asked_memory();
+        if !asked.is_ok() {
+            return Ok(asked);
         }
+        let config = self.config.as_interface();
         let mut memory = Memory::new(size).ok_or_else(|| format!("no memory of {size} bytes for {}", self.name))?;
         let mut core: *mut cpb_core = std::ptr::null_mut();
         // SAFETY: the memory is `size` bytes aligned to CPB_MEMORY_ALIGNMENT and outlives the core.
@@ -485,13 +493,11 @@ impl Device {
     ///
     /// The configuration has no size, or the allocator gives no memory.
     pub fn init_refused(&self, offered: UnfitMemory) -> Result<Call, String> {
-        let config = self.config.as_interface();
-        let mut size = 0usize;
-        // SAFETY: both pointers are valid for the call; the library copies what it keeps.
-        let status = unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) };
-        if status != cpb_status::CPB_STATUS_OK {
-            return Err(format!("cpb_core_memory_size gives {status:?} for {}", self.name));
+        let (asked, size) = self.asked_memory();
+        if !asked.is_ok() {
+            return Err(format!("cpb_core_memory_size gives {:?} for {}", asked.status, self.name));
         }
+        let config = self.config.as_interface();
         // One byte more than the size, so that the memory beyond a shifted start is there too.
         let room = size.checked_add(ONE_BYTE).ok_or("a size beyond the address space")?;
         let mut memory = Memory::new(room).ok_or_else(|| format!("no memory of {room} bytes for {}", self.name))?;

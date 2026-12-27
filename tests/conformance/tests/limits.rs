@@ -57,6 +57,9 @@ const SECOND_MOST_RECENT: u32 = 1;
 const CODES_OPEN: u32 = 2;
 /// The outputs a receiver with little room holds between two polls.
 const FEW_OUTPUTS: u32 = 32;
+/// The fewest outputs a core is made to hold, and the most group members one is made to host.
+const FEWEST_QUEUED_OUTPUTS: u32 = 3;
+const MOST_HOSTED_MEMBERS: u32 = 65_535;
 /// The data packets given to it between two polls: more than it can report, fewer than its limit of
 /// packets of one transfer.
 const PACKETS_GIVEN: u32 = 48;
@@ -654,4 +657,92 @@ fn a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message() -> Result<(
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// A core is made with room for no fewer than `FEWEST_QUEUED_OUTPUTS` outputs and for no more than
+/// `MOST_HOSTED_MEMBERS` group members: past either, the application gets no core and
+/// `CPB_STATUS_INVALID_ARGUMENT`. For the most group members the core gives the size of its memory, which the
+/// test does not allocate.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_core_is_not_made_with_limits_it_cannot_keep() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/limits.rs::a_core_is_not_made_with_limits_it_cannot_keep";
+    let mut world = World::new(SEED);
+    let mut failed = Vec::new();
+    let suite = run_suite(TEST)?;
+    let refused = (0..FEWEST_QUEUED_OUTPUTS)
+        .map(|outputs| (outputs, MOST_HOSTED_MEMBERS))
+        .chain([MOST_HOSTED_MEMBERS.saturating_add(1), u32::MAX].map(|members| (FEWEST_QUEUED_OUTPUTS, members)));
+    for (outputs, members) in refused {
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_queued_outputs = outputs;
+        if members > MOST_HOSTED_MEMBERS {
+            config.limits.max_hosted_members = members;
+        }
+        let hosted = config.limits.max_hosted_members;
+        let position = world.add_device("device with limits past the bounds", config);
+        let call = world.devices.get_mut(position).ok_or("no such device")?.power_on()?;
+        let observed = format!(
+            "max_queued_outputs {outputs}, max_hosted_members {hosted}: {} returned {:?}",
+            call.function, call.status
+        );
+        let claim = required(
+            TEST,
+            &[],
+            "api.md 2.2, 10, A.4; cpb_core_limits",
+            "with max_queued_outputs below 3, or max_hosted_members above 65535, no core is made: \
+             cpb_core_memory_size or cpb_core_init returns CPB_STATUS_INVALID_ARGUMENT",
+        );
+        if record(&world, claim, &observed, call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT)? == Outcome::Failed
+        {
+            failed.push(observed);
+        }
+    }
+    let mut config = DeviceConfig::new(suite);
+    config.limits.max_hosted_members = MOST_HOSTED_MEMBERS;
+    let position = world.add_device("host of the most members", config);
+    let (asked, size) = world.devices.get(position).ok_or("no such device")?.asked_memory();
+    let observed = format!("max_hosted_members {MOST_HOSTED_MEMBERS}: {:?}, {size} bytes", asked.status);
+    let claim = required(
+        TEST,
+        &[],
+        "api.md 2.2, 10; cpb_core_limits.max_hosted_members",
+        "with max_hosted_members of 65535, cpb_core_memory_size returns CPB_STATUS_OK and the size of the memory",
+    );
+    if record(&world, claim, &observed, asked.is_ok() && size > 0)? == Outcome::Failed {
+        failed.push(observed);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A host and a group member whose cores hold the fewest outputs, each polled after every input: the group is
+/// made, the new device is bootstrapped and admitted, and both take the owner key update.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_group_works_with_the_fewest_queued_outputs() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/limits.rs::a_group_works_with_the_fewest_queued_outputs";
+    let mut world = World::new(SEED);
+    let mut config = DeviceConfig::new(run_suite(TEST)?);
+    config.limits.max_queued_outputs = FEWEST_QUEUED_OUTPUTS;
+    let mut group = hosted_group_with(&mut world, TEST, config.clone())?;
+    let device = new_device_with(&mut world, TEST, "member", config)?;
+    bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+    admit_held_devices(&mut world, TEST, &mut group)?;
+    let mark = world.mark();
+    update_owner_key(&mut world, TEST, &group)?;
+    let host = group.host.device;
+    let epoch = state_of(&mut world, host)?.epoch;
+    let changed = [host, device].map(|changing| epochs_changed_to(&world, Participant::Device(changing), mark));
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "api.md 3.2, 10, A.2; cpb_core_limits.max_queued_outputs",
+            "a host and a group member with room for 3 outputs, polled after every input, each report \
+             CPB_EVENT_EPOCH_CHANGED once after an owner key update",
+        ),
+        &format!("the host is in epoch {epoch}; epochs reported by the host and the group member {changed:?}"),
+        changed.iter().all(|epochs| *epochs == [epoch]),
+    )
 }

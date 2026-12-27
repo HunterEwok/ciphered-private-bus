@@ -18,7 +18,7 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::world::{Entry, Happening};
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_suite_lengths, cpb_transfer_direction};
+use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_suite_lengths, cpb_transfer_direction};
 
 use crate::observe::{AnnouncedSession, announced_epoch, announced_session, session_named, suite_lengths};
 use crate::owed::{Finding, Shown, what_followed};
@@ -196,7 +196,7 @@ impl Deliveries {
             || followed.iter().any(|entry| {
                 matches!(&entry.happening, Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_STOPPED)
             });
-        (is_of_a_copy && !has_stopped).then(|| Finding {
+        (is_of_a_copy && !has_stopped && !lacks_its_next_boot_count(followed)).then(|| Finding {
             section: "format 7.2, 7.3; goals, goal 8",
             expected: "a device given an announcement, to all or to another device, of another session under its \
                            own key with a boot count not below its own stops",
@@ -217,6 +217,23 @@ pub(crate) fn is_taken(followed: &[&Entry]) -> bool {
                 && matches!(&event.detail, EventDetail::Transfer { direction, .. }
                     if *direction == cpb_transfer_direction::CPB_TRANSFER_INCOMING.0)
         }
+        _ => false,
+    })
+}
+
+/// Whether the write of the next boot count failed that a device asked for upon a message. Its own announcement under
+/// the boot count of its copy would be the evidence, and it announces none before that write: it goes on without a
+/// session until its application starts one, and stops when it hears the copy again (format 7.3; api.md 5.2).
+fn lacks_its_next_boot_count(followed: &[&Entry]) -> bool {
+    let mut asked = BTreeSet::new();
+    followed.iter().any(|entry| match &entry.happening {
+        Happening::StoreAsked { store_id, name, record: Some(_) }
+            if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
+        {
+            asked.insert(*store_id);
+            false
+        }
+        Happening::Stored { store_id, written } => asked.contains(store_id) && !written,
         _ => false,
     })
 }
@@ -252,13 +269,15 @@ fn lengths_of(world: &World, device: usize) -> Option<cpb_suite_lengths> {
 mod tests {
     use cpb_simulator::device::Call;
     use cpb_simulator::interface::{Destination, Event};
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::RecordMark;
     use cpb_simulator::{DeviceConfig, Envelope, World};
     use cpb_sys::cpb_status;
 
     use super::{
         AnnouncedSession, BTreeMap, Content, Deliveries, Entry, EventDetail, Happening, Participant, Shown, content_of,
-        cpb_event_kind, cpb_message_kind, cpb_suite_lengths, cpb_transfer_direction, session_of_a_copy,
-        tells_of_a_copy,
+        cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_suite_lengths, cpb_transfer_direction,
+        lacks_its_next_boot_count, session_of_a_copy, tells_of_a_copy,
     };
     use crate::life_cycle_suite;
     use crate::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, announcement_like};
@@ -403,6 +422,33 @@ mod tests {
         ] {
             assert_eq!(session_of_a_copy(&bytes, &lengths, &own, epoch).is_some(), is_heard, "{bytes:?}, {epoch}");
         }
+    }
+
+    /// Only the failed write of the boot count itself lets a device go on beside its copy.
+    #[test]
+    fn a_device_without_its_next_boot_count_may_go_on() {
+        const STORE: u32 = 1;
+        const OTHER_STORE: u32 = 2;
+        const RECORD: RecordMark = RecordMark { length: 1, hash: 1 };
+        let boot_count = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
+        let group = cpb_record_kind::CPB_RECORD_GROUP;
+        for (kind, record, answered, written, may_go_on) in [
+            (boot_count, Some(RECORD), STORE, false, true),
+            (boot_count, Some(RECORD), STORE, true, false),
+            (boot_count, Some(RECORD), OTHER_STORE, false, false),
+            (boot_count, None, STORE, false, false),
+            (group, Some(RECORD), STORE, false, false),
+        ] {
+            let name = RecordName { kind: kind.0, index: 0 };
+            let entries = [
+                Happening::StoreAsked { store_id: STORE, name, record },
+                Happening::Stored { store_id: answered, written },
+            ]
+            .map(|happening| Entry { time: 0, participant: Participant::Device(MEMBER), happening });
+            let followed: Vec<&Entry> = entries.iter().collect();
+            assert_eq!(lacks_its_next_boot_count(&followed), may_go_on, "{entries:?}");
+        }
+        assert!(!lacks_its_next_boot_count(&[]));
     }
 
     /// `message` with the length of what follows its header in the header.

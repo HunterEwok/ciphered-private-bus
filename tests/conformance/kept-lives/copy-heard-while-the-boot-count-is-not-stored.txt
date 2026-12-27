@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A group member hears a copy of itself, and the write of the raised boot count fails: it announces no session,
+# holds no evidence yet and does not stop (format 7.3; api.md 5.2).
+suite 0x0004
+beginning moved-host
+network
+end working
+seed 710353033
+transfer 189 214 178 94 144 77 43
+transfer 252 96 225 224 235 249 165
+deliver-some 144 252 24 125 249 221 220
+deliver-some 193 92 226 156 95 180 57
+deliver-some 61 53 174 59 135 245 94
+rest 28 73 207 30 202 247 59
+deliver-some 102 150 119 68 233 79 73
+deliver-some 126 133 25 103 146 41 191
+deliver-some 69 203 210 214 253 255 229
+lose-message 172 121 153 126 60 148 126
+deliver-some 164 245 127 158 78 237 171
+admission 162 125 38 102 88 78 167
+bootstrapping 153 73 28 97 204 217 234
+removal 156 41 186 211 95 205 208
+deliver-some 129 24 66 35 10 35 177
+deliver-some 206 112 39 11 150 212 162
+rest 179 3 125 156 93 138 190
+admission 228 233 169 235 14 88 206
+store-fault 255 18 120 211 236 248 159
+new-host 26 198 236 184 92 194 52
+deliver-some 233 103 255 143 43 114 208
+deliver-some 236 106 127 113 57 133 35
+deliver-some 116 88 205 191 123 247 220
+deliver-some 172 209 30 231 255 92 197
+rest 58 48 156 137 72 218 34
+new-session 82 153 221 65 148 28 222
+next-deadline 179 245 250 227 246 119 4
+new-session 43 255 12 219 58 214 62
+deliver-some 102 136 96 1 63 241 146
+next-group-state 155 182 176 169 0 104 166
+deliver-some 113 14 172 90 19 33 218
+deliver-message 193 228 159 124 148 244 51
+next-deadline 133 73 174 154 56 47 237
+deliver-some 80 148 93 143 30 248 134
+power-failure 224 188 144 240 151 68 32
+next-deadline 30 1 151 110 12 50 92
+rest 180 127 227 204 133 76 219
+deliver-some 233 185 255 99 193 32
+deliver-some 102 25 121 200 181 234 69
+replay 184 175 80 138 133 222 140
+replay 86 178 231 242 206 236 2
+copy 38 247 189 228 226 42 160
+replay 204 134 60 191 252 121 26
+bootstrapping 113 220 151 8 42 246 96
+deliver-some 214 114 250 184 5 132 92
+rest 159 22 9 94 251 129 12
+deliver-some 10 184 246 161 223 194 233
+suspension 234 143 237 15 166 155 230
+deliver-some 40 192 84 194 111 47 168
+new-host 247 89 32 222 93 176 61
+deliver-some 226 212 192 38 50 32 100
+deliver-some 11 82 224 233 100 35 182
+suspension 237 146 233 219 177 239 135
+deliver-some 34 86 49 5 158 219 119
+admission 151 129 65 19 180 37 139
+admission 61 32 120 159 124 112 249
+deliver-some 119 224 214 201 246 175 132
+rest 69 253 243 108 231 215 152
+permission 25 156 209 83 86 18 33
+deliver-some 166 103 142 45 46 112 144
+deliver-some 247 128 109 12 207 37 244
+removal 79 139 88 230 130 214 115
+new-host 156 146 92 79 109 194 231
+power-failure 140 156 1 150 127 120 163

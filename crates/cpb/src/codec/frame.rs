@@ -350,9 +350,9 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
     let too_long = EncodeError::new(EncodeProblem::TooLong, LENGTH_PLACE);
     let mut counter = Counter::new();
     fields(&mut counter)?;
+    let fields_length = counter.total();
     let signature_length = signature.map_or(0, |field| field.length);
-    let content_length = counter
-        .total()
+    let content_length = fields_length
         .checked_add(tail.len())
         .and_then(|length| length.checked_add(signature_length))
         .ok_or(too_long)?;
@@ -361,8 +361,9 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
     put_u8(sink, minor_version, MAJOR_PLACE)?;
     put_u8(sink, kind.value(), KIND_PLACE)?;
     put_u32(sink, length, LENGTH_PLACE)?;
-    let mut forward = Forward(sink);
+    let mut forward = Forward::to(sink);
     fields(&mut forward)?;
+    forward.check_written(fields_length, LENGTH_PLACE)?;
     forward.put(tail, TAIL_PLACE)?;
     match (signature, extent) {
         (Some(field), Extent::Whole) => put_fixed(&mut forward, field.bytes, field.length, field.place),
@@ -378,12 +379,33 @@ pub(crate) fn message_header_bytes(kind: MessageKind, length: u32) -> [u8; MESSA
     [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value(), first, second, third, fourth]
 }
 
-/// Passes `dyn Sink` writes through to a sink of any type.
-struct Forward<'s, S: Sink + ?Sized>(&'s mut S);
+/// Passes `dyn Sink` writes through to a sink of any type, and counts their bytes.
+pub(super) struct Forward<'s, S: Sink + ?Sized> {
+    sink: &'s mut S,
+    written: usize,
+}
+
+impl<'s, S: Sink + ?Sized> Forward<'s, S> {
+    /// Nothing passed through yet.
+    pub(super) const fn to(sink: &'s mut S) -> Self {
+        Self { sink, written: 0 }
+    }
+
+    /// Checks that as many bytes passed through as `counted`, the number a length field already
+    /// written says: fields counted and then written must give the same bytes both times.
+    ///
+    /// # Errors
+    ///
+    /// Another number of bytes, at `place`: what was written is no message.
+    pub(super) fn check_written(&self, counted: usize, place: Place) -> Result<(), EncodeError> {
+        if self.written == counted { Ok(()) } else { Err(EncodeError::new(EncodeProblem::FieldLength, place)) }
+    }
+}
 
 impl<S: Sink + ?Sized> Sink for Forward<'_, S> {
     fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
-        self.0.put(bytes, place)
+        self.written = self.written.checked_add(bytes.len()).ok_or(EncodeError::new(EncodeProblem::TooLong, place))?;
+        self.sink.put(bytes, place)
     }
 }
 

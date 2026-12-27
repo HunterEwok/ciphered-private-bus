@@ -27,6 +27,8 @@ const NESTED_KIND_AT: usize = MESSAGE_HEADER_LENGTH + 2;
 const NESTED_LENGTH_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH + 3..2 * MESSAGE_HEADER_LENGTH;
 /// A `length` that leaves a message one byte after its header.
 const ONE_BYTE_OF_CONTENT: u32 = 1;
+/// The number of the pass that counts the bytes of the fields of a message.
+const FIRST_PASS: u8 = 0;
 /// A value of `cipher_suite` that no suite has.
 const UNREGISTERED_SUITE: u16 = 0x0007;
 /// Message kinds that format 3.1 reserves, and two that it does not assign: the first past the
@@ -979,6 +981,27 @@ fn line_set(indexes: &[u16], line_count: u16) -> LineSet<'static> {
     let mut sink = VecSink::default();
     encode_line_set(&mut sink, indexes, line_count).unwrap();
     LineSet::read(&mut Reader::new(keep(sink.0))).unwrap()
+}
+
+#[test]
+fn a_message_whose_fields_change_between_the_count_and_the_writing_is_not_written() {
+    // The fields are written twice: once to count the length the header says, once into the sink.
+    // Fields that have another length the second time would leave a message with a wrong length.
+    let passes = core::cell::Cell::new(FIRST_PASS);
+    let fields = |sink: &mut dyn Sink| {
+        let pass = passes.get();
+        passes.set(pass + 1);
+        let longer = pass != FIRST_PASS;
+        sink.put(&WRITTEN_VALUE[..WRITTEN_VALUE.len() - usize::from(!longer)], Place::new("t", "t", "t"))
+    };
+    let mut sink = VecSink::default();
+    let written = write_message(&mut sink, MessageKind::HostLine, OWN_MINOR_VERSION, &[], None, Extent::Whole, &fields);
+    assert_eq!(written.unwrap_err().problem, EncodeProblem::FieldLength);
+    // The same for a list that is written behind its length in bytes.
+    passes.set(FIRST_PASS);
+    let mut sink = VecSink::default();
+    let written = group_state::write_counted(&mut sink, Place::new("t", "t", "t"), &fields);
+    assert_eq!(written.unwrap_err().problem, EncodeProblem::FieldLength);
 }
 
 /// The bytes of `message` as its fields stand, without the checks of its writer.

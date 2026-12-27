@@ -617,13 +617,14 @@ The receiver finds the key of a packet by a pointer derived with it.
 The content of a packet begins with its kind. Each content says who sends it to whom and in which
 exchange.
 
-*Types:* `PacketKind`. *Topics:* `packet_kinds`.
+*Types:* `PacketKind`. *Topics:* `packet_checks`, `packet_kinds`.
 
 ### 9.5. Setup Packet and Data Packet
 
 A transfer is one setup packet and the data packets after it, one way from sender to receiver.
 
-*Types:* `SetupPacketContent`, `DataPacketContent`. *Topics:* `transfers`, `setup_packet`.
+*Types:* `SetupPacketContent`, `DataPacketContent`. *Topics:* `transfers`, `setup_packet`,
+`data_packet`.
 
 ### 9.6. Certificate Packet
 
@@ -1252,7 +1253,6 @@ A specification version is assigned only by this specification.
   `src/app/server/CommissioningWindowManager.cpp`, `src/setup_payload/SetupPayload.cpp` and
   `src/crypto/CHIPCryptoPAL.h`, branch master as of 14 December 2026,
   <https://github.com/project-chip/connectedhomeip>.
-- [MBEDTLS] Mbed TLS, `include/mbedtls/mbedtls_config.h`, `MBEDTLS_SSL_IN_CONTENT_LEN`.
 - [ROARING] Chambi, S., Lemire, D., Kaser, O., and R. Godin, "Better bitmap performance with Roaring
   bitmaps", arXiv:1402.6407v10, 2016, Section 2.
 - [ROARING-RUNS] Lemire, D., Ssi-Yan-Kai, G., and O. Kaser, "Consistently faster and smaller
@@ -1265,11 +1265,8 @@ A specification version is assigned only by this specification.
   September 2025.
 - [USB2] USB Implementers Forum, "Universal Serial Bus Specification", Revision 2.0,
   27 April 2000.
-- [RFC791] Postel, J., "Internet Protocol", STD 5, RFC 791, DOI 10.17487/RFC0791, September 1981.
 - [RFC3552] Rescorla, E. and B. Korver, "Guidelines for Writing RFC Text on Security
   Considerations", BCP 72, RFC 3552, DOI 10.17487/RFC3552, July 2003.
-- [RFC4033] Arends, R., Austein, R., Larson, M., Massey, D., and S. Rose, "DNS Security Introduction
-  and Requirements", RFC 4033, DOI 10.17487/RFC4033, March 2005.
 - [RFC4034] Arends, R., Austein, R., Larson, M., Massey, D., and S. Rose, "Resource Records for the
   DNS Security Extensions", RFC 4034, DOI 10.17487/RFC4034, March 2005.
 - [RFC4211] Schaad, J., "Internet X.509 Public Key Infrastructure Certificate Request Message Format
@@ -1281,12 +1278,8 @@ A specification version is assigned only by this specification.
   RFC 5280, DOI 10.17487/RFC5280, May 2008.
 - [RFC7252] Shelby, Z., Hartke, K., and C. Bormann, "The Constrained Application Protocol (CoAP)",
   RFC 7252, DOI 10.17487/RFC7252, June 2014.
-- [RFC7959] Bormann, C. and Z. Shelby, Ed., "Block-Wise Transfers in the Constrained Application
-  Protocol (CoAP)", RFC 7959, DOI 10.17487/RFC7959, August 2016.
 - [RFC8200] Deering, S. and R. Hinden, "Internet Protocol, Version 6 (IPv6) Specification", STD 86,
   RFC 8200, DOI 10.17487/RFC8200, July 2017.
-- [RFC9000] Iyengar, J., Ed. and M. Thomson, Ed., "QUIC: A UDP-Based Multiplexed and Secure
-  Transport", RFC 9000, DOI 10.17487/RFC9000, May 2021.
 - [RFC9001] Thomson, M., Ed. and S. Turner, Ed., "Using TLS to Secure QUIC", RFC 9001,
   DOI 10.17487/RFC9001, May 2021.
 - [RFC9053] Schaad, J., "CBOR Object Signing and Encryption (COSE): Initial Algorithms", RFC 9053,

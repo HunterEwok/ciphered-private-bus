@@ -101,6 +101,29 @@ class Data(RulesOfTheFormat):
         self.statement("F-002")["id"] = "R-999"
         self.expect("R-1 is not the form of an identifier", "R-999 is a statement with the prefix F")
 
+    def test_list_of_checks_gives_a_known_name_and_a_condition_for_each(self):
+        self.statement("R-001")["check"] = [
+            {"name": "CPB_CHECK_EPOCH", "when": "The epoch is another."},
+            {"name": "CPB_CHECK_NO_SUCH", "when": "Never."},
+        ]
+        self.expect("the check CPB_CHECK_NO_SUCH is not defined")
+        self.statement("R-001")["check"] = [{"name": "CPB_CHECK_EPOCH"}]
+        self.expect("`check` is a name, or a list in which each name has its `when`")
+        self.statement("R-001")["check"] = []
+        self.expect("`check` is a name, or a list in which each name has its `when`")
+
+    def test_status_and_event_that_the_interface_does_not_have(self):
+        self.outcome("T-120")["cases"][0]["status"] = "CPB_STATUS_NO_SUCH"
+        self.raw["actions"]["begin_a_session"]["events"] = ["CPB_EVENT_NO_SUCH"]
+        self.expect(
+            "the status CPB_STATUS_NO_SUCH is not defined",
+            "actions.begin_a_session: the event CPB_EVENT_NO_SUCH is not defined",
+        )
+
+    def test_condition_of_a_check_that_is_no_sentence(self):
+        self.statement("R-001")["check"] = [{"name": "CPB_CHECK_EPOCH", "when": "another epoch"}]
+        self.expect("not a sentence: another epoch")
+
     def test_key_word_without_identifier_or_with_another_level(self):
         del self.statement("F-001")["id"]
         self.statement("F-002")["level"] = "MAY"

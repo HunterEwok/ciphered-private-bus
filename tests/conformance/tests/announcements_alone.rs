@@ -674,11 +674,13 @@ fn takes_a_host_line(test: &str, scene: &mut Scene, group: &mut Group) -> Result
 /// A new device announces its session to all devices once its host holds its admission request. The host knows the
 /// session from the bootstrapping exchange: it discards an announcement with a lower boot count and one with the
 /// same boot count and another session public key. It takes the one of that session, and one with a higher boot
-/// count in its place, and has sent one addressed session announcement to each of the two sessions (format 7.2, 7.5,
-/// 9.9).
+/// count in its place, and has sent one addressed session announcement to each of the two sessions. While no line of
+/// its group state names the device, an announcement it took changes nothing in what it refuses: it sends back none
+/// and makes no evidence (format 7.2, 7.3, 7.5, 9.9).
 ///
 /// Requirement: R-033
 /// Requirement: T-018
+/// Requirement: T-019
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Failure> {
@@ -710,12 +712,34 @@ fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Fai
             let found = scene.finds((TEST, &["R-033", "T-018"]), section, &expected, (observed, held))?;
             failed.extend(found.map(|found| format!("{suite:?}, {which}: {found}")));
             settle_network(&mut scene.world, TEST)?;
+            for given in [(Form::ToAll, "T-018"), (Form::Addressed, "T-019")] {
+                let found = refuses_what_differs_from_the_one_it_took(TEST, &mut scene, given)?;
+                failed.extend(found.into_iter().map(|found| format!("{suite:?}, {which}, taken: {found}")));
+            }
             since = scene.world.mark();
             let Scene { world, captured, sender, .. } = &mut scene;
             captured.quietly(world, sender, "start_session", [])?;
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host has taken an announcement of the current session of a new device that no line of its group state names:
+/// it discards one with a lower boot count and one with the same boot count and another session public key. Gives
+/// what went another way.
+fn refuses_what_differs_from_the_one_it_took(
+    test: &str,
+    scene: &mut Scene,
+    (form, row): (Form, &str),
+) -> Result<Vec<String>, Failure> {
+    const WHY: &str = "a host took an announcement of a new device that no line of its group state names, so it sends \
+                       back none and makes no copied key evidence";
+    let mut failed = Vec::new();
+    for session in [Session::Lower, Session::AnotherKey] {
+        let given = (form, session);
+        failed.extend(scene.discards((test, &["R-033", row]), given, cpb_check::CPB_CHECK_SESSION, WHY)?);
+    }
+    Ok(failed)
 }
 
 /// A new device announces its session to all devices before its host holds its admission request. Before the host
@@ -771,6 +795,8 @@ fn a_host_answers_a_device_it_bootstraps_once_it_holds_the_request() -> Result<(
             (format!("{status:?}, sent {sent:?}"), status == cpb_status::CPB_STATUS_OK && sent.is_empty()),
         )?;
         failed.extend(found.map(|found| format!("{suite:?}, before the request: {found}")));
+        let found = refuses_what_differs_from_the_one_it_took(TEST, &mut scene, (Form::ToAll, "T-018"))?;
+        failed.extend(found.into_iter().map(|found| format!("{suite:?}, before the request, taken: {found}")));
         let found = answers_with_the_request(TEST, &mut scene)?;
         failed.extend(found.map(|found| format!("{suite:?}, with the request: {found}")));
     }

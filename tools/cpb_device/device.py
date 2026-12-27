@@ -260,8 +260,8 @@ class Device:
         # Send each group member the group state certificate when a pipe with it is ready; a test
         # turns this off to hold members without one.
         self.send_certificates = True
-        # Answer a session it takes with an addressed session announcement; a test turns this off
-        # to make the addressed announcement itself.
+        # Answer a session it takes, and the host that has bootstrapped it, with an addressed session
+        # announcement; a test turns this off to make the addressed announcement itself.
         self.answer_announcements = True
         # As the host: send new devices their group state update packet and answer state requests,
         # and send the bootstrap packet when a bootstrapping exchange is ready; a test turns these
@@ -1244,7 +1244,7 @@ class Device:
         self.tell("bootstrapped", host_line=line_index)
         # The host and the new device then exchange addressed session announcements (Section 9.9).
         pair = self.pipe_for(pipe.peer, PAIR, pipe.group)
-        if pair.sent_encapsulation is None:
+        if pair.sent_encapsulation is None and self.answer_announcements:
             self.send(device_for(pipe.peer.device, pipe.peer.address), self.addressed_announcement(pair))
 
     # As the host (Sections 6.7, 7.4, 8, 9.6 to 9.9, 11).

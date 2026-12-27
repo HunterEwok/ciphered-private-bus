@@ -11,12 +11,12 @@
 //!
 //! The other device discards an answer beside a line of another group state than its own (format 7.5).
 //! So the core keeps the encapsulation and the signature of its answer until a packet of the pipe opens,
-//! and sends the same announcement again beside its own line, each once for a group state:
+//! and sends the same announcement again beside its own line each time:
 //!
-//! 1. when it takes a later group state in the session, except to its host, which takes an answer beside
-//!    any line;
-//! 2. when the other device sends the `SessionAnnouncement` of the same session again beside its line in
-//!    the group state held.
+//! 1. it takes a later group state in the session, except to its host, which takes an answer beside any
+//!    line;
+//! 2. it takes the `SessionAnnouncement` of the session answered again. One repetition waits for each device
+//!    at a time, however often its announcement comes before the application polls it.
 //!
 //! When the own announcement is signed and the secret of the other device is decapsulated, the
 //! core derives the keys of the two directions over a `KeyContext` that names both encapsulations,
@@ -31,8 +31,8 @@ use super::failure::{Failure, SECTION_SIGNATURES, here};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{KeyLocation, LogLevel, Rule};
 use super::peers::{
-    Answer, KeptAnswer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, answer_signature,
-    peer_bytes, peer_part,
+    Answer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, answer_signature, peer_bytes,
+    peer_part,
 };
 use super::receive::Discard;
 use super::session::{Announcing, MAX_DRAWN_BYTES, sign_in_library, write_signature_content};
@@ -380,30 +380,15 @@ impl Core<'_> {
         }
     }
 
-    /// Notes `announcement` of `device`, taken beside its line in the group state held: a
-    /// `SessionAnnouncement` of the session held has the answer sent before go once more in this group
-    /// state, as the device may have discarded it (format 7.2, 7.4, 7.5).
-    pub(super) fn note_session_announced(
-        &mut self,
-        device: KeyReference,
-        announcement: &Announcement<'_>,
-    ) -> Result<(), Failure> {
-        let held = self.group.ok_or_else(|| internal(here!()))?;
-        let Some(slot) = self.peer_slot(device.as_bytes()) else { return Ok(()) };
-        let bytes = peer_bytes(self.areas.peer_bytes, held.suite, slot).ok_or_else(|| internal(here!()))?;
-        // One with another session public key was taken as copied key evidence.
-        if !matches!(announcement, Announcement::Session(_)) || *bytes.session_key != *announcement.session_key() {
-            return Ok(());
-        }
-        let state = Some((held.state_epoch, held.group_state_number));
-        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
-            && peer.pipe.kept_answer != KeptAnswer::Nothing
-            && peer.pipe.repeated_in != state
+    /// The device of slot `slot` announced the session held with `announcement`: if that is its
+    /// `SessionAnnouncement`, the answer sent to it before goes again, as the device may have discarded it or
+    /// not got it (format 7.2, 7.4, 7.5).
+    pub(super) fn answer_again_to_announced(&mut self, slot: usize, announcement: &Announcement<'_>) {
+        if matches!(announcement, Announcement::Session(_))
+            && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
         {
-            peer.pipe.repeated_in = state;
             peer.pipe.send_again();
         }
-        Ok(())
     }
 
     /// Erases the two secrets of slot `slot`.

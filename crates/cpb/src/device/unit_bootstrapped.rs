@@ -620,3 +620,31 @@ fn a_bootstrapped_device_discards_what_only_a_group_member_takes() {
     assert_eq!(give_new(&mut nodes, &announced.bytes), Ok(()));
     assert_eq!(settle_on(&mut nodes, &mut disks).1, []);
 }
+
+#[test]
+fn a_bootstrapped_device_and_its_host_send_a_kept_answer_again_for_the_same_announcement() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    bootstrap(&mut nodes, NEW);
+    for (answers, announces) in [(HOST, NEW), (NEW, HOST)] {
+        // A new session of the other device, whose own answer is lost.
+        nodes[announces].core.start_session(START).unwrap();
+        store_all(&mut nodes[announces]);
+        let sent = sent(&mut nodes[announces..=announces]);
+        let announcement = &sent.iter().find(|message| kind_of(&message.bytes) == MessageKind::SessionAnnouncement);
+        let announcement = announcement.unwrap().bytes.clone();
+        deliver(&mut nodes, answers, announces, &announcement).unwrap();
+        let answer = addressed_by(&mut nodes, answers);
+        assert_eq!(answer.len(), 1);
+        for _ in 0..PAIR {
+            deliver(&mut nodes, answers, announces, &announcement).unwrap();
+            assert_eq!(addressed_by(&mut nodes, answers), answer);
+        }
+    }
+}
+
+/// The addressed session announcements node `node` sends now.
+fn addressed_by(nodes: &mut [Node<'_>], node: usize) -> Vec<Vec<u8>> {
+    let messages = sent(&mut nodes[node..=node]).into_iter().map(|message| message.bytes);
+    messages.filter(|bytes| kind_of(bytes) == MessageKind::AddressedSessionAnnouncement).collect()
+}

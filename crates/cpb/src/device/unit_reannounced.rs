@@ -357,14 +357,61 @@ fn an_answer_beside_a_later_line_comes_again_once_the_other_holds_that_group_sta
     }
     takes_from_host_line(&mut nodes, SECOND, &later, SECOND_LINE);
     let from_second = collect(&mut nodes[SECOND..=SECOND]);
-    // The announcement of its session again and its answer again; the second has the answer of the first
-    // sent again once, however often it comes.
-    for expected in [&answers[..], &[]] {
-        for message in &from_second {
+    // Each time the announcement of its session comes again, the first sends it the same answer again; once
+    // for those that come before the application polls.
+    for _ in 0..DEVICES {
+        for message in from_second.iter().chain(&from_second) {
             give_to(&mut nodes, FIRST, SECOND, &message.bytes).unwrap();
         }
-        assert_eq!(answers_of(&mut nodes, FIRST), expected);
+        assert_eq!(answers_of(&mut nodes, FIRST), answers);
     }
+}
+
+#[test]
+fn an_announcement_beside_a_line_its_device_does_not_hold_yet_leaves_it_the_answer_afterwards() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_to_answer(&mut memories);
+    takes_from_host_line(&mut nodes, FIRST, &later, FIRST_LINE);
+    let answers = answers_of(&mut nodes, FIRST);
+    // Another hand joins the announcement of the second and its line in the later group state, which the
+    // second has not taken: it discards the answer.
+    let joined = second_beside_line(&nodes, &later, SECOND_LINE);
+    give_to(&mut nodes, FIRST, SECOND, &joined).unwrap();
+    for message in collect(&mut nodes[FIRST..=FIRST]) {
+        assert_eq!(give_to(&mut nodes, SECOND, FIRST, &message.bytes), Err(Status::Discarded));
+    }
+    takes_from_host_line(&mut nodes, SECOND, &later, SECOND_LINE);
+    let announcement = announcements_from(&mut nodes, SECOND);
+    give_to(&mut nodes, FIRST, SECOND, &announcement).unwrap();
+    let again = collect(&mut nodes[FIRST..=FIRST]);
+    assert_eq!(again.iter().filter_map(|message| answered(&message.bytes)).collect::<Vec<_>>(), answers);
+    for message in &again {
+        give_to(&mut nodes, SECOND, FIRST, &message.bytes).unwrap();
+    }
+    assert!(held_of(&nodes, SECOND, FIRST).pipe.their_secret || hold_keys(&nodes).1);
+}
+
+/// The announcement of its session that node `node` sends to every device now.
+fn announcements_from(nodes: &mut [Node<'_>], node: usize) -> Vec<u8> {
+    let sent = collect(&mut nodes[node..=node]);
+    sent.into_iter().find(|message| message.destination == Destination::AllDevices).unwrap().bytes
+}
+
+#[test]
+fn a_new_session_answers_the_session_held_of_another_member_at_once() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    nodes[FIRST].event_kinds();
+    nodes[FIRST].core.start_session(START).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    let second = nodes[SECOND].device();
+    let sent = collect(&mut nodes[FIRST..=FIRST]);
+    let to_second = sent.iter().filter(|message| {
+        matches!(message.destination, Destination::Device { device, .. } if device == second)
+            && answered(&message.bytes).is_some()
+    });
+    assert_eq!(to_second.count(), 1, "without a message of the other member");
+    assert_eq!(held_of(&nodes, FIRST, SECOND).pipe.answer, Answer::Made);
 }
 
 #[test]

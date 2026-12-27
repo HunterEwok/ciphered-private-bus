@@ -185,17 +185,13 @@ fn each_answer_goes_to_its_device_and_is_made_once_for_each_pipe() {
         assert_eq!(read_message_header(&message.bytes).unwrap().kind, MessageKind::Packet, "no second answer");
     }
     assert_pipes_match(&nodes);
-    // The same announcements again change nothing. No packet reached its device yet: each answer to a
-    // member is sent once more, the same bytes, and then no more. The host announces itself without a line
-    // and is sent none again.
-    let host = nodes[HOST].device();
-    answers.retain(|message| !matches!(message.destination, Destination::Device { device, .. } if device == host));
+    // The same announcements again change nothing. No packet reached its device yet: each time every
+    // answer is sent again, the same bytes.
     let keys = pipe_key(&nodes[FIRST].core, &nodes[SECOND].device(), true);
     let bytes_of = |passed: &[Passed]| -> std::collections::BTreeSet<Vec<u8>> {
         passed.iter().map(|message| message.bytes.clone()).collect()
     };
-    let sent_again = bytes_of(&answers);
-    for again in [sent_again, bytes_of(&[])] {
+    for _ in 0..DEVICES {
         for message in first_round.iter().chain(&answers) {
             for to in 0..DEVICES {
                 if reaches(&nodes, message, to) {
@@ -203,7 +199,7 @@ fn each_answer_goes_to_its_device_and_is_made_once_for_each_pipe() {
                 }
             }
         }
-        assert_eq!(bytes_of(&collect(&mut nodes)), again);
+        assert_eq!(bytes_of(&collect(&mut nodes)), bytes_of(&answers));
     }
     assert_eq!(pipe_key(&nodes[FIRST].core, &nodes[SECOND].device(), true), keys);
     for node in &nodes {

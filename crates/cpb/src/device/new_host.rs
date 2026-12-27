@@ -13,9 +13,9 @@
 //!    issued no certificate for its group state, or holds only a group state of an epoch before that of
 //!    the session, which the member could not check, it is owed to the session. It goes once the host has
 //!    both, unless the member shows its line in the host's group state before.
-//!    The member may discard the addressed announcement, as it does not know its host yet; once it
-//!    announces the same session beside its line in the host's group state, the host sends it the
-//!    same bytes again, as every device does (see `pipes`).
+//!    The member may discard the addressed announcement, as it does not know its host yet; each time
+//!    it announces the same session, the host sends it the same bytes again, as every device does (see
+//!    `pipes`).
 //!
 //! What is owed is kept in memory alone. A member owed or sent a `HostLine` for its session is not
 //! told a second time as one of the other group members of a new host. A device whose key the host

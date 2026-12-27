@@ -26,20 +26,25 @@ use super::session::SIGNING_KEY_RECOVERY;
 use super::transmit::Destination;
 use super::unit_behind::sent_by;
 use super::unit_bootstrap_support::kind_of;
+use super::unit_former_host::with_new_host;
 use super::unit_group_support::{Bytes, TEST_EPOCH};
 use super::unit_manage_support::*;
+use super::unit_pipes::pipe_key;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, Sent, poll_message};
-use super::unit_state::{EARLIER, LATER};
+use super::unit_state::{EARLIER, LATER, anyone, host_line_message};
 use super::unit_support::*;
 use crate::codec::{
-    Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate,
-    Reader,
+    Announcement, AnyMessage, Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, MessageKind,
+    OWN_MINOR_VERSION, OwnerKeyUpdate, Reader,
 };
 use crate::status::Status;
 
 /// The first epoch of the tests as the index of a record.
 const FIRST_INDEX: u32 = 2;
+/// The lines of the first member and of the host.
+const FIRST_LINE: u16 = 0;
+const FORMER_HOST_LINE: u16 = 2;
 /// The epoch after it.
 const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 /// The records of an owner key update before the core takes it.
@@ -145,7 +150,7 @@ fn a_member_is_told_of_no_group_state_of_an_epoch_before_that_of_its_session() {
 
 /// The address of a device that only carries messages.
 fn anyone_at() -> super::transmit::TransportAddress {
-    super::unit_state::anyone()
+    anyone()
 }
 
 #[test]
@@ -529,6 +534,71 @@ fn discards_all(nodes: &mut [Node<'_>], device: &KeyReference, session: &KeyRefe
         assert!(matches!(taken, Ok(()) | Err(Status::Discarded)), "{:?}: {taken:?}", kind_of(&message.bytes));
     }
     assert!(poll_message(&mut nodes[FIRST].core).is_none());
+}
+
+#[test]
+fn a_host_that_learns_of_the_host_of_its_epoch_sends_its_answers_again_beside_its_line() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = started_devices(&mut memories, config);
+    let later = with_new_host(group.in_next_epoch(LATER));
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let sent = sent_by(&mut nodes[HOST]);
+    let update = sent.iter().find(|sent| kind_of(&sent.bytes) == MessageKind::OwnerKeyUpdate).unwrap();
+    give_to(&mut nodes, FIRST, HOST, &update.bytes).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    let announcement = sent_by(&mut nodes[FIRST]).remove(0).bytes;
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    let answer = the_one_answer(&sent_by(&mut nodes[HOST]));
+
+    // The member learns first that the group state of the epoch names another host, and discards the answer
+    // that has no line beside it.
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &answer), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
+    let session = nodes[HOST].core.session.unwrap();
+    assert_eq!(nodes[HOST].core.state().role, Role::Host);
+    give(&mut nodes[HOST].core, &anyone(), &host_line_message(&later, FORMER_HOST_LINE)).unwrap();
+    storages[HOST].store_all(&mut nodes[HOST]);
+    assert_eq!((nodes[HOST].core.state().role, nodes[HOST].core.state().epoch), (Role::Member, NEXT_EPOCH));
+    assert_eq!(nodes[HOST].core.session.unwrap().reference, session.reference, "its session goes on");
+
+    // The same answer goes beside its line, and the member takes it.
+    let sent = sent_by(&mut nodes[HOST]);
+    assert_eq!(the_one_answer(&sent), answer);
+    for message in &sent {
+        let taken = give_to(&mut nodes, FIRST, HOST, &message.bytes);
+        assert!(taken.is_ok() || kind_of(&message.bytes) == MessageKind::Packet, "{taken:?}");
+    }
+    for message in sent_by(&mut nodes[FIRST]) {
+        let taken = give_to(&mut nodes, HOST, FIRST, &message.bytes);
+        assert!(matches!(taken, Ok(()) | Err(Status::Discarded)), "{taken:?}");
+    }
+    let (first, former) = (nodes[FIRST].device(), nodes[HOST].device());
+    let sending = pipe_key(&nodes[HOST].core, &first, true);
+    assert!(sending.is_some());
+    assert_eq!(sending, pipe_key(&nodes[FIRST].core, &former, false));
+}
+
+/// The one addressed session announcement in `sent`, without the line that may be beside it.
+fn the_one_answer(sent: &[Sent]) -> Vec<u8> {
+    let answers = sent.iter().filter_map(|sent| {
+        let announcement = match AnyMessage::decode(&sent.bytes, first_suite()).unwrap() {
+            AnyMessage::AnnouncementWithLine(with_line) => with_line.announcement,
+            AnyMessage::AddressedSessionAnnouncement(answer) => Announcement::Addressed(answer),
+            _ => return None,
+        };
+        let Announcement::Addressed(answer) = announcement else { return None };
+        let mut bytes = Bytes::default();
+        answer.write(first_suite(), &mut bytes).unwrap();
+        Some(bytes.0)
+    });
+    let answers: Vec<_> = answers.collect();
+    let [answer] = answers.as_slice() else { panic!("{} answers", answers.len()) };
+    answer.clone()
 }
 
 /// The Groups of earlier epochs the host of the next test keeps: one, beside that of its own epoch.

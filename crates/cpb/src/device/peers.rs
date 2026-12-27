@@ -247,9 +247,6 @@ pub(super) struct Pipe {
     pub(super) keys: Option<PipeKeys>,
     /// What is kept of the own addressed session announcement once it is sent.
     pub(super) kept_answer: KeptAnswer,
-    /// The epoch and the number of the group state in which the answer went again because the other device
-    /// announced its session again.
-    pub(super) repeated_in: Option<(u16, u32)>,
     /// The threshold of the transfer numbers of the other device in this pipe (goal 4).
     pub(super) transfer_threshold: u32,
 }
@@ -265,7 +262,6 @@ impl Pipe {
             their_encapsulation: [0; MAX_HASH_LENGTH],
             keys: None,
             kept_answer: KeptAnswer::Nothing,
-            repeated_in: None,
             transfer_threshold: 0,
         }
     }

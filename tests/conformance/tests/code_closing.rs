@@ -25,9 +25,9 @@ use cpb_conformance::manage::{recovery_keys, update_owner_key_in_flight};
 use cpb_conformance::observe::{asks_to_store, first_of_kind, names_kind, relay, required, run_for};
 use cpb_conformance::open_codes::{MOST_CODES, closed_codes, fill_with_issued_codes};
 use cpb_conformance::runs::run_suite;
+use cpb_conformance::short_codes::short_code_events;
 use cpb_conformance::states::{DeviceState, discard_claim, discards_naming_one_of, message_kind, reach};
 use cpb_conformance::{Failure, check, fail_if_any, record};
-use cpb_simulator::interface::EventDetail;
 use cpb_simulator::owner::OwnerAnswer;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
@@ -681,24 +681,6 @@ fn hold_the_device_announcement(
         held,
     )?;
     Ok(world.take_in_flight())
-}
-
-/// The counts of failed attempts of a new device, all and in a row, and why its window closed.
-type ShortCodeCounts = (u32, u32, u32);
-
-/// What the events of `kind` a new device reported since `mark` say of its short code.
-fn short_code_events(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Vec<ShortCodeCounts> {
-    world
-        .events_since(Participant::Device(device), mark)
-        .iter()
-        .filter(|event| event.kind == kind)
-        .filter_map(|event| match &event.detail {
-            EventDetail::ShortCode { failures, failures_in_a_row, close_reason } => {
-                Some((*failures, *failures_in_a_row, *close_reason))
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// How the window of a short code stands when it closes.

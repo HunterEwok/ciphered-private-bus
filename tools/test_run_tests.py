@@ -9,6 +9,7 @@ import argparse
 import contextlib
 import io
 import math
+import re
 import signal
 import stat
 import tempfile
@@ -94,16 +95,19 @@ class ChoiceTest(unittest.TestCase):
 class TaskTest(unittest.TestCase):
     def setUp(self) -> None:
         self.program = run_tests.Program("/target/start", PACKAGE, "tests/start.rs")
-        self.long = run_tests.LongTests({"tests/start.rs::every_suite": 60}, {"tests/start.rs::one_suite": 30})
+        self.long = run_tests.LongTests(
+            {"tests/start.rs::every_suite": {"0x0002": 60}}, {"tests/start.rs::one_suite": 30}
+        )
 
     def tasks(self, test: str, cipher_suites: list[str]) -> list[tuple[str | None, float]]:
         tasks = self.long.tasks(self.program, test, cipher_suites)
         return [(task.cipher_suite, task.seconds) for task in tasks]
 
     def test_a_long_test_of_every_suite_gets_a_process_for_each(self) -> None:
-        self.assertEqual(self.tasks("every_suite", CIPHER_SUITES), [("0x0001", 30), ("0x0002", 30)])
+        another = run_tests.SECONDS_OF_ANOTHER_TEST
+        self.assertEqual(self.tasks("every_suite", CIPHER_SUITES), [("0x0001", another), ("0x0002", 60)])
         self.assertEqual(self.tasks("one_suite", CIPHER_SUITES), [(None, 30)])
-        self.assertEqual(self.tasks("another", CIPHER_SUITES), [(None, run_tests.SECONDS_OF_ANOTHER_TEST)])
+        self.assertEqual(self.tasks("another", CIPHER_SUITES), [(None, another)])
 
     def test_a_library_of_one_suite_or_none_gives_nothing_to_split(self) -> None:
         for cipher_suites in ([], CIPHER_SUITES[:1]):
@@ -126,6 +130,13 @@ class TaskTest(unittest.TestCase):
                 self.assertTrue(found)
                 if name in named.each_suite_apart:
                     self.assertRegex(rest.partition("\n}\n")[0], r"supported_suites\(|both_ways\(")
+
+    def test_every_test_run_only_when_asked_for_has_its_seconds(self) -> None:
+        named = run_tests.long_tests()
+        for source in sorted((run_tests.TESTS / "conformance" / "tests").glob("*.rs")):
+            for test in re.findall(r"\nfn (long_\w+)\(\) ", source.read_text(encoding="utf-8")):
+                with self.subTest(test):
+                    self.assertIn(f"tests/{source.name}::{test}", {**named.each_suite_apart, **named.whole})
 
     def test_no_library_supports_no_suite(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -201,7 +212,8 @@ class RunTest(unittest.TestCase):
             self.assertEqual(write_results.parse_test_output(text).statuses, {"tests/start.rs::by_suite": "FAILED"})
 
     def test_the_table_says_where_the_time_of_a_test_went(self) -> None:
-        lines = self.printed_of([None]).splitlines()
+        with mock.patch.object(run_tests, "LISTED_FROM", 0):
+            lines = self.printed_of([None]).splitlines()
         table = lines[lines.index(run_tests.HEAD_OF_THE_TABLE) + 1 :]
         self.assertRegex(table[0], r"^ +\d+\.\d +4\.0 +2\.0 tests/start\.rs::by_suite$")
         of_suites = [f"      3.0       2.0       1.0     cipher suite {suite}" for suite in CIPHER_SUITES]

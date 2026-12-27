@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      bus-ivy: ${{ steps.parts.outputs.bus-ivy }}
       keys-proverif: ${{ steps.parts.outputs.keys-proverif }}
       release-rehearsal: ${{ steps.parts.outputs.release-rehearsal }}
     steps:
@@ -50,9 +51,6 @@ jobs:
 
   api:
     uses: ./.github/workflows/api.yml
-
-  bus-ivy:
-    uses: ./.github/workflows/bus-ivy.yml
 
   citation:
     uses: ./.github/workflows/citation.yml
@@ -112,6 +110,11 @@ jobs:
 
   workflow-audit:
     uses: ./.github/workflows/workflow-audit.yml
+
+  bus-ivy:
+    needs: changes
+    if: needs.changes.outputs.bus-ivy == 'true'
+    uses: ./.github/workflows/bus-ivy.yml
 
   keys-proverif:
     needs: changes

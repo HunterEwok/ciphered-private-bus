@@ -410,13 +410,16 @@ pub(crate) struct NewLine<'a> {
     pub(crate) name: SaltedName<'a>,
 }
 
+const NEW_LINE_PERMISSIONS: Place = Place::new("GroupStateLine", "permissions", "6.2");
+
 /// Writes a `FullGroupState` of this minor version whose lines are not encoded yet: `line` gives each of
 /// the `line_count` lines of `group_state`, the same each time it is called, and `name_hash` writes the
 /// `display_name_hash` of a name (format 6.2, 6.3, 6.4).
 ///
 /// # Errors
 ///
-/// `line` has no line of an index, a field has no encoding, or the sink is full.
+/// `line` has no line of an index, a line may send to itself or the line of the host may send (format
+/// 6.2), a field has no encoding, or the sink is full.
 pub(crate) fn write_new_full_group_state<'a, S: Sink + ?Sized>(
     sink: &mut S,
     group_state: &GroupState<'_>,
@@ -430,6 +433,12 @@ pub(crate) fn write_new_full_group_state<'a, S: Sink + ?Sized>(
     let write_lines = |sink: &mut dyn Sink| -> Result<(), EncodeError> {
         for index in 0..line_count {
             let new = line(index)?;
+            // What a reader refuses is not written: a line that may send to itself, a host that may send.
+            let to_itself = bitmap_indexes(new.permissions).any(|receiver| receiver == index);
+            let from_the_host = index == group_state.host && bitmap_indexes(new.permissions).next().is_some();
+            if to_itself || from_the_host {
+                return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_LINE_PERMISSIONS));
+            }
             put_fixed(sink, new.member_key, suite.lengths().device_key, FULL_GROUP_STATE_LINES)?;
             encode_line_set_of(sink, || bitmap_indexes(new.permissions), line_count)?;
             name_hash(&new.name, sink)?;

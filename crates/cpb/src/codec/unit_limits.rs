@@ -29,6 +29,11 @@ const NESTED_LENGTH_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH + 3..
 const ONE_BYTE_OF_CONTENT: u32 = 1;
 /// The number of the pass that counts the bytes of the fields of a message.
 const FIRST_PASS: u8 = 0;
+/// Bitmaps of the lines a line may send to: none, the first line and the second (format 5: bit 0 is
+/// the highest bit of the first byte).
+const NO_LINE_BITS: &[u8] = &[];
+const FIRST_LINE_BITS: &[u8] = &[0x80];
+const SECOND_LINE_BITS: &[u8] = &[0x40];
 /// A value of `cipher_suite` that no suite has.
 const UNREGISTERED_SUITE: u16 = 0x0007;
 /// Message kinds that format 3.1 reserves, and two that it does not assign: the first past the
@@ -1002,6 +1007,31 @@ fn a_message_whose_fields_change_between_the_count_and_the_writing_is_not_writte
     let mut sink = VecSink::default();
     let written = group_state::write_counted(&mut sink, Place::new("t", "t", "t"), &fields);
     assert_eq!(written.unwrap_err().problem, EncodeProblem::FieldLength);
+}
+
+#[test]
+fn a_full_group_state_with_a_line_that_may_send_to_itself_or_a_host_that_may_send_is_not_written() {
+    let samples = Samples::new(CHACHA);
+    let state = samples.group_state(u16::try_from(TWO_LINES).unwrap());
+    let name = Samples::salted_name(1);
+    let keys = DISTINCT_KEY_BYTES.map(|byte| keep(vec![byte; CHACHA.lengths().device_key]));
+    let hash = samples.hash();
+    let name_hash = |_: &SaltedName<'_>, sink: &mut dyn Sink| sink.put(hash, Place::new("t", "t", "t"));
+    let written = |permissions: [&'static [u8]; TWO_LINES]| {
+        let line = |index: u16| {
+            let index = usize::from(index);
+            Some(NewLine { member_key: keys.get(index)?, permissions: permissions.get(index)?, name })
+        };
+        let mut sink = VecSink::default();
+        write_new_full_group_state(&mut sink, &state, &name, &line, &name_hash).map(|()| sink.0)
+    };
+    // The host, at the first line, sends to no line, and the other line may send to it.
+    let bytes = written([NO_LINE_BITS, FIRST_LINE_BITS]).unwrap();
+    assert!(matches!(AnyMessage::decode(&bytes, CHACHA), Ok(AnyMessage::FullGroupState(_))));
+    // A line that names itself and a host with a permission have no encoding a reader takes (format 6.2).
+    for permissions in [[NO_LINE_BITS, SECOND_LINE_BITS], [SECOND_LINE_BITS, NO_LINE_BITS]] {
+        assert_eq!(written(permissions).unwrap_err().problem, EncodeProblem::ValueOutOfRange);
+    }
 }
 
 /// The bytes of `message` as its fields stand, without the checks of its writer.

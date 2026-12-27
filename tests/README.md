@@ -345,7 +345,7 @@ A test that crashes ends no other.
 `long-tests.toml` names the tests that take long, with their seconds. `tools/run_tests.py` starts the longest
 first, and one that goes through every cipher suite gets a process for each suite of the library; with
 `CPB_CONFORMANCE_ONLY_SUITE=0x0002` before a command the tests of every suite go through that one alone. At the end
-it prints a table of the longest tests: the seconds each took, those in which it waited for the library and for
+it prints a table of the tests that took five seconds or more: the seconds each took, those in which it waited for the library and for
 the captured devices, and the same for each cipher suite. The numbers of `long-tests.toml` come from that table.
 
 The long tests, whose names begin with `long_`, such as the one that brings a key of suite 0x0005

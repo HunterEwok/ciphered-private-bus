@@ -122,10 +122,11 @@ quicksort = 31
 # 8191, 1023, 127, 15 and 1.
 median3_rec = 5
 
-# The builds that are measured without a limit, on every target: they hold ML-DSA, whose crate
-# ml-dsa keeps expanded keys on the stack, 57344 bytes for the matrix A of one key of ML-DSA-87
-# alone; those with the implementation for little memory stand beside them for comparison. Their
-# numbers are printed.
+# The builds that are measured without a limit, on every target: they hold ML-DSA of the crate
+# ml-dsa, which keeps expanded keys on the stack, 57344 bytes for the matrix A of one key of
+# ML-DSA-87 alone. They are builds for computers; their numbers are printed. A device with a small
+# stack takes a post-quantum cipher suite with the implementation of ML-DSA for little memory, whose
+# builds have limits below.
 [stack_without_limit]
 builds = [
   "full",
@@ -136,12 +137,6 @@ builds = [
   "without-host-external-key-suite-0x0002",
   "without-host-external-key-suite-0x0003",
   "without-host-external-key-suite-0x0004",
-  "without-host-suite-0x0002-mldsa-native",
-  "without-host-suite-0x0003-mldsa-native",
-  "without-host-suite-0x0004-mldsa-native",
-  "without-host-external-key-suite-0x0002-mldsa-native",
-  "without-host-external-key-suite-0x0003-mldsa-native",
-  "without-host-external-key-suite-0x0004-mldsa-native",
 ]
 
 # The limits in bytes, by the names of the target and the build: a tenth more than was measured,
@@ -149,12 +144,30 @@ builds = [
 # measured but does not pass the check.
 [deepest_stack_limit_bytes.x86_64]
 without-host-suite-0x0001 = 56320
+without-host-suite-0x0002-mldsa-native = 70656
+without-host-suite-0x0003-mldsa-native = 70656
+without-host-suite-0x0004-mldsa-native = 87040
+without-host-external-key-suite-0x0002-mldsa-native = 70656
+without-host-external-key-suite-0x0003-mldsa-native = 70656
+without-host-external-key-suite-0x0004-mldsa-native = 87040
 
 [deepest_stack_limit_bytes.cortex-m4f]
 without-host-suite-0x0001 = 36864
+without-host-suite-0x0002-mldsa-native = 56320
+without-host-suite-0x0003-mldsa-native = 56320
+without-host-suite-0x0004-mldsa-native = 72704
+without-host-external-key-suite-0x0002-mldsa-native = 56320
+without-host-external-key-suite-0x0003-mldsa-native = 56320
+without-host-external-key-suite-0x0004-mldsa-native = 72704
 
 [deepest_stack_limit_bytes.riscv32imac]
 without-host-suite-0x0001 = 33792
+without-host-suite-0x0002-mldsa-native = 57344
+without-host-suite-0x0003-mldsa-native = 56320
+without-host-suite-0x0004-mldsa-native = 72704
+without-host-external-key-suite-0x0002-mldsa-native = 56320
+without-host-external-key-suite-0x0003-mldsa-native = 56320
+without-host-external-key-suite-0x0004-mldsa-native = 72704
 
 # The operations of the library whose instructions are counted, each as `program` of tools/speed repeats
 # it `times` times with data of `bytes` bytes. `counts` names the functions of the library that are

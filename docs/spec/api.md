@@ -322,7 +322,10 @@ No panic or other failure of the library crosses the interface: a defect of the 
 
 The deepest stack that any call of the library uses is a requirement on the implementation: it is a
 parameter of the build, stated for every build target, and CI measures it for every target and
-fails when a call exceeds it. A device whose stack is small chooses the build accordingly.
+fails when a call exceeds it. A device whose stack is small chooses the build accordingly. A build
+with a post-quantum cipher suite has such a limit with the implementation of ML-DSA for little
+memory; with the default implementation it is a build for computers, whose stack is measured and has
+no limit.
 
 ## 3. Life of a Core
 

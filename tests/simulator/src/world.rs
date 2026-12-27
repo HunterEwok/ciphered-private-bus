@@ -1178,9 +1178,11 @@ impl World {
         wrong.map_or(Ok(()), |violation| Err(self.broken(sender, violation)))
     }
 
-    /// Whether `message` was first put in flight by another participant than `sender`.
+    /// Whether the announcement `message` was first put in flight by another participant than `sender`, alone or
+    /// at the end of an announcement with line (format 7.5).
     fn is_of_another(&self, sender: Participant, message: &[u8]) -> bool {
-        self.seen.iter().find(|envelope| envelope.bytes == message).is_some_and(|envelope| envelope.from != sender)
+        let first = self.seen.iter().find(|envelope| envelope.bytes.ends_with(message));
+        first.is_some_and(|envelope| envelope.from != sender)
     }
 
     /// Checks that `address`, unless it is empty, is one from which `sender` was given a message of
@@ -2422,6 +2424,19 @@ mod tests {
         let held = ShownPeer { latest, ..held };
         assert!(held.wrong_address(OTHER, OTHER_ADDRESS).is_none());
         assert!(held.wrong_address(OTHER, OTHER).is_some());
+    }
+
+    #[test]
+    fn an_announcement_sent_back_is_of_the_device_that_made_it_with_its_line() -> Result<(), String> {
+        const LINE_BEFORE: &[u8] = b"line";
+        let (mut world, host) = world_with_a_device()?;
+        let maker = Participant::Device(world.add_device("maker", DeviceConfig::new(SUITE)));
+        let with_line = [LINE_BEFORE, &ANNOUNCEMENT].concat();
+        world.put_in_flight(maker, OTHER_ADDRESS, Destination::AllDevices, with_line);
+        assert!(world.is_of_another(Participant::Device(host), &ANNOUNCEMENT));
+        assert!(!world.is_of_another(maker, &ANNOUNCEMENT));
+        assert!(!world.is_of_another(Participant::Device(host), &EVIDENCE));
+        Ok(())
     }
 
     #[test]

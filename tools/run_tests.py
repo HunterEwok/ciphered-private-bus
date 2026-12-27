@@ -11,7 +11,7 @@ a time as there are jobs: a job takes the next test as soon as its last one has 
     CPB_LIBRARY_DIR=DIR python3 tools/run_tests.py [--jobs NUMBER] [--long] [--filter TEXT] [--part PART/PARTS]
 
   --jobs    how many tests run at once; without it, one for each processor this process may use
-  --long    runs the long tests too, whose names begin with long_
+  --long    runs the long tests too, whose names begin with long_; they are started first
   --filter  runs only the tests whose names contain TEXT
   --part    runs one part of the tests chosen, such as 1/3, so that several machines share them: every
             test is in one part, and the parts differ by at most one test
@@ -98,9 +98,17 @@ def tests_of(program: Program) -> list[str]:
     return [line.removesuffix(LISTED_TEST) for line in listed.stdout.splitlines() if line.endswith(LISTED_TEST)]
 
 
+def is_long(test: str) -> bool:
+    return test.rsplit("::", 1)[-1].startswith(LONG_TEST)
+
+
 def is_chosen(test: str, long_too: bool, text: str) -> bool:
-    is_long = test.rsplit("::", 1)[-1].startswith(LONG_TEST)
-    return text in test and (long_too or not is_long)
+    return text in test and (long_too or not is_long(test))
+
+
+def long_ones_first(tests: list[tuple[Program, str]]) -> list[tuple[Program, str]]:
+    """The same tests with the long ones first, so that the last of them does not run alone at the end."""
+    return sorted(tests, key=lambda each: not is_long(each[1]))
 
 
 @dataclass(frozen=True)
@@ -194,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         if not chosen:
             print(f"part {arguments.part.number} of {arguments.part.parts} has no test")
             return SOME_FAILED
-    status = run_all(chosen, arguments.jobs)
+    status = run_all(long_ones_first(chosen), arguments.jobs)
     print(f"tests run: {len(chosen)}")
     print(f"tests left out: {len(tests) - len(chosen)}")
     return status

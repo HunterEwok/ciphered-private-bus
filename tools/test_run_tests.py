@@ -70,6 +70,11 @@ class ProgramTest(unittest.TestCase):
 
 
 class ChoiceTest(unittest.TestCase):
+    def test_long_tests_run_first_and_the_others_keep_their_order(self) -> None:
+        tests = [("one", "start"), ("one", "long_life"), ("two", "tests::again"), ("two", "tests::long_search")]
+        first = [("one", "long_life"), ("two", "tests::long_search"), ("one", "start"), ("two", "tests::again")]
+        self.assertEqual(run_tests.long_ones_first(tests), first)
+
     def test_long_tests_run_only_when_asked(self) -> None:
         self.assertFalse(run_tests.is_chosen("long_run", long_too=False, text=""))
         self.assertFalse(run_tests.is_chosen("tests::long_run", long_too=False, text=""))

@@ -73,8 +73,8 @@ pub(super) const GENERATION_RECORDS: u8 = 3;
 /// are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
 
-/// The records a group state of a later epoch asks to write once it is held: the boot count of the new
-/// session, the Group, and the number of the group state certificate that came with it.
+/// The most records a group state that begins a new session asks to write once it is held: the boot count
+/// of that session, the Group of a later epoch, and the number of the group state certificate that came with it.
 pub(super) const EPOCH_RECORDS: usize = 3;
 
 /// The display names a group state gives: the own one and the group's (format 7.4).
@@ -733,7 +733,7 @@ impl Core<'_> {
     }
 
     /// Takes the group state whose records are all written, once the table of events has room
-    /// for what it reports; one of a later epoch also waits for room for the records it
+    /// for what it reports; one that begins a new session also waits for room for the records it
     /// asks to write.
     pub(super) fn advance_group_state(&mut self) -> Result<(), Failure> {
         let Some(pending) = self.pending_state.filter(|pending| pending.unconfirmed == 0) else {
@@ -742,9 +742,9 @@ impl Core<'_> {
         if !self.stop_hosting()? {
             return Ok(());
         }
-        let later_epoch = self.group.is_some_and(|held| held.epoch != pending.epoch);
+        let begins_session = self.begins_session(pending);
         if self.events.room(self.event_table) < self.commit_events(pending)?
-            || (later_epoch && !StoreQueue::has_room(self.store_table, EPOCH_RECORDS))
+            || (begins_session && !StoreQueue::has_room(self.store_table, EPOCH_RECORDS))
         {
             return Ok(());
         }
@@ -757,9 +757,9 @@ impl Core<'_> {
     fn commit_events(&self, pending: PendingState) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        if pending.epoch != held.epoch {
-            // The certificate that came is taken in no session of the epoch before (format 7.4); the
-            // largest boot count has no session after it (format 13.2).
+        if self.begins_session(pending) {
+            // The certificate that came is taken in no session that ends (format 7.4); the largest boot
+            // count has no session after it (format 13.2).
             return Ok(self.events_before_session());
         }
         let acceptance = if pending.names_only { 0 } else { ACCEPTANCE_EVENTS };
@@ -786,12 +786,20 @@ impl Core<'_> {
         Ok(acceptance.saturating_add(events).min(self.event_table.len()))
     }
 
+    /// Whether a new session begins with `pending`: with a group state of a later epoch, and with a later
+    /// one of the epoch held after a pipe that a withdrawn permission ended (format 7.1).
+    fn begins_session(&self, pending: PendingState) -> bool {
+        self.group.is_some_and(|held| held.epoch != pending.epoch)
+            || !pending.names_only && self.next_state_begins_session()
+    }
+
     /// Holds the next generation as the group state held (format 7.4, 9.5, 9.7, 9.13).
     fn commit_group_state(&mut self, pending: PendingState) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let key = self.device_key.ok_or_else(|| internal(here!()))?;
         let before = self.group;
         let later_epoch = before.is_some_and(|before| before.epoch != pending.epoch);
+        let begins_session = self.begins_session(pending);
         self.pending_state = None;
         if later_epoch {
             self.take_next_group();
@@ -839,8 +847,8 @@ impl Core<'_> {
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
             self.go_on_as_member(held);
-            if later_epoch {
-                return self.enter_epoch(pending, held);
+            if begins_session {
+                return self.go_on_in_new_session(pending, held, later_epoch);
             }
             self.report_acceptance(held)?;
             self.place_peers_anew()?;
@@ -916,11 +924,17 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Goes on in the later epoch of the group state `held`, just taken from `pending`: every session
-    /// known was of the epoch before, and a new session begins (format 7.1, 7.4). The group state
+    /// Goes on in a new session with the group state `held`, just taken from `pending`: one of a
+    /// `later_epoch`, as every session known was of the epoch before, or one after a pipe that a withdrawn
+    /// permission ended, in which the sessions of the other devices stay (format 7.1, 7.4). The group state
     /// certificate that came with the group state is the first of it (format 6.7): its number is
     /// kept, and the session begun takes it again from the host, which makes the core ready.
-    fn enter_epoch(&mut self, pending: PendingState, held: HeldGroup) -> Result<(), Failure> {
+    fn go_on_in_new_session(
+        &mut self,
+        pending: PendingState,
+        held: HeldGroup,
+        later_epoch: bool,
+    ) -> Result<(), Failure> {
         let accepted = match pending.certificate {
             Some(length) => self.next_certificate_accepted(length)?,
             None => None,
@@ -928,7 +942,11 @@ impl Core<'_> {
         self.areas.next_certificate.zeroize();
         self.next_certificate_length = None;
         self.report_acceptance(held)?;
-        self.forget_peers();
+        if later_epoch {
+            self.forget_peers();
+        } else {
+            self.place_peers_anew()?;
+        }
         // A group state taken without names asks the host for them (format 7.4, 9.11).
         self.state_request_owed = !held.names;
         self.step(SECTION_UPDATE, here!());
@@ -936,10 +954,12 @@ impl Core<'_> {
             Err(failure) if failure.status == Status::Stopped => return Ok(()),
             begun => begun?,
         }
-        // The two records say nothing the core needs after a restart: the record of the group state
+        // The records say nothing the core needs after a restart: the record of the group state
         // carries its Group, and the host gives its certificate again. No record of an earlier Group
         // is still to be polled: it was queued before those of this group state.
-        self.queue_record(StoreContent::Group)?;
+        if later_epoch {
+            self.queue_record(StoreContent::Group)?;
+        }
         if let Some(accepted) = accepted {
             let store_id = Some(self.queue_record(StoreContent::CertificateNumber)?);
             self.certificate.taken = Some(CertificateTaken { accepted, length: None, store_id });

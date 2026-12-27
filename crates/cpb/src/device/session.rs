@@ -21,6 +21,8 @@ use super::failure::{Failure, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME,
 use super::group;
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel};
+use super::peers::Answer;
+use super::pipes::AnswerStage;
 use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
@@ -108,6 +110,9 @@ pub(super) struct OwnSession {
     pub(super) reference: KeyReference,
     /// Group member: whether it answered a `KeyNotInGroup` in this session (format 7.6).
     pub(super) state_shown: bool,
+    /// Group member: whether this session made its answer for a pipe that ended because no permission links
+    /// the two devices any more: the next group state of the epoch begins a new session (format 7.1).
+    pub(super) answer_outlived_pipe: bool,
 }
 
 impl OwnSession {
@@ -122,6 +127,7 @@ impl OwnSession {
             signature: AnnouncementSignature::Session,
             reference: KeyReference::NONE,
             state_shown: false,
+            answer_outlived_pipe: false,
         }
     }
 }
@@ -443,6 +449,27 @@ impl Core<'_> {
         }
         self.state_version = state_version;
         Ok(())
+    }
+
+    /// Group member: forgets the device of slot `slot`, with which no permission of the group state held
+    /// links it: their pipe ends. If the own answer was made for it, sent or given to be signed, the next
+    /// group state of the epoch begins a new session (format 7.1): the other device may have taken that
+    /// answer and still hold the keys made with it, and a second one in this session leads to others.
+    pub(super) fn forget_unlinked_peer(&mut self, slot: usize) {
+        let answer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).map(|peer| peer.pipe.answer);
+        let being_signed = self.answering.is_some_and(|answering| {
+            answering.slot == slot && matches!(answering.stage, AnswerStage::SignatureRequested(_))
+        });
+        self.forget_peer(slot);
+        if let Some(session) = self.session.as_mut() {
+            session.answer_outlived_pipe |= answer == Some(Answer::Made) || being_signed;
+        }
+    }
+
+    /// Whether the next group state of the epoch begins a new session instead of announcing the one held
+    /// again (format 7.1).
+    pub(super) fn next_state_begins_session(&self) -> bool {
+        self.session.is_some_and(|session| session.answer_outlived_pipe)
     }
 
     /// Whether the session held is the one with the largest boot count, which has no session after it:

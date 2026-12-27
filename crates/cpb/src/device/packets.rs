@@ -728,7 +728,7 @@ impl Core<'_> {
     ) -> Result<bool, Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         if !link.lets_packets_pass() {
-            self.forget_peer(slot);
+            self.forget_unlinked_peer(slot);
             return Ok(false);
         }
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;

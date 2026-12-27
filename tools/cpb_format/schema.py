@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""The structures, named numbers and cipher suites of docs/spec/format-schema.json."""
+"""The structures, named numbers and cipher suites of docs/spec/format-schema.json, and
+docs/spec/format.toml, which it is built from, for what the schema leaves out."""
 
 from __future__ import annotations
 
 import json
+import tomllib
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = ROOT / "docs" / "spec" / "format-schema.json"
+FORMAT_DATA = ROOT / "docs" / "spec" / "format.toml"
 HEX_BASE = 16
 
 
@@ -55,3 +58,9 @@ def load(path: Path = SCHEMA) -> Schema:
         numbers=dict(raw["named_numbers"]),
         version=raw["specification_version"],
     )
+
+
+@cache
+def load_format_data(path: Path = FORMAT_DATA) -> dict[str, Any]:
+    """The bytes of the message format as docs/spec/format.toml gives them, by section and name."""
+    return tomllib.loads(path.read_text(encoding="utf-8"))

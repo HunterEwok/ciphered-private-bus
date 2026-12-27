@@ -246,6 +246,27 @@ class GroupLifeTest(unittest.TestCase):
             self.assertEqual("bootstrapped" in kinds(device), is_given)
             self.assertEqual("admission_request_held" in kinds(host), is_given)
 
+    def test_a_silent_side_of_a_bootstrapping_announces_no_session(self) -> None:
+        """The host and the new device exchange addressed session announcements once the bootstrapping is over
+        (Section 9.9); one whose answers are turned off sends none, so that they hold no pipe."""
+        for silent in (None, HOST_ADDRESS, MEMBER_ADDRESS):
+            with self.subTest(silent=silent):
+                host, device, network = self.short_code_group(STATE_SUITE, b"")
+                if silent is not None:
+                    network.devices[silent].answer_announcements = False
+                device.accept_code(host.issue_code(), b"device")
+                network.run()
+                self.assertIn("bootstrapped", kinds(device))
+                self.assertIn("admission_request_held", kinds(host))
+                announced = {
+                    sender
+                    for sender, data in network.sent
+                    if host.wire.read_any(data)[0] == "AddressedSessionAnnouncement"
+                }
+                self.assertNotIn(silent, announced)
+                self.assertEqual(device.pipes[(host.reference, "pair")].ready, silent is None)
+                self.assertTrue(device.announcement(host.reference, {}))
+
     def test_a_bootstrap_packet_with_later_tails_is_taken(self) -> None:
         """A group state, its owner key confirmation or both with the tail of a later minor version: each is
         signed over its tail, and a new device reads the same fields as without it (Section 3.3)."""

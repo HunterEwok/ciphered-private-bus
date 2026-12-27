@@ -11,7 +11,9 @@
 //! limit of the run (`CPB_FUZZ_INPUT_SECONDS`, 5 unless set).
 //!
 //! While messages are lost, the group need not get anywhere. After the steps the network loses
-//! nothing, the group owner approves a group state if the epoch has none yet, and every device begins a
+//! nothing. At rest every two devices that are ready in one group state, and that missed nothing of each other
+//! that they need, take transfers of each other in the sessions they are in
+//! (`cpb_conformance::full_load::check_common_keys`). Then the group owner approves a group state if the epoch has none yet, and every device begins a
 //! session: then every group member is ready in the epoch and the group state of the host, and a transfer
 //! passes between two of them.
 //!
@@ -36,8 +38,9 @@
 
 use std::collections::HashMap;
 
+use cpb_conformance::full_load::check_common_keys;
 use cpb_conformance::fuzz::{self, Watchdog};
-use cpb_conformance::group::{Group, group_with_members};
+use cpb_conformance::group::{Group, group_with_members, settle_network};
 use cpb_conformance::judge::{Lengths, a_running_group_admits, group_state_brought};
 use cpb_conformance::manage::{owner_moved, recovery_keys};
 use cpb_conformance::observe::{announced_epoch, announced_session, suite_lengths, supported_suites};
@@ -269,6 +272,15 @@ fn schedules_of_the_run(seed: u64, asked: Option<u64>) -> Vec<u64> {
     schedules
 }
 
+/// The network loses nothing any more: once it is at rest, every two devices that are to have common keys in the
+/// sessions the schedule left them in have them; then the group works again in new sessions, which would hide it.
+fn ends_working(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    world.faults = Faults::default();
+    settle_network(world, test)?;
+    check_common_keys(world, test)?;
+    works_again(world, test, group)
+}
+
 /// Random schedules of a group: the oracle of the bus model holds after every step, every call
 /// returns a status the text gives it, and the group works again once the network does.
 #[test]
@@ -349,7 +361,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         record(&world, claim, &observed, found.is_empty())?;
         steps.push((world.mark(), format!("{schedule}, after its steps")));
         if world.violations().is_empty() && !is_broken {
-            if let Err(failure) = works_again(&mut world, TEST, &group) {
+            if let Err(failure) = ends_working(&mut world, TEST, &group) {
                 failed.push(format!("{schedule}, after its steps: {failure:?}"));
             }
         }

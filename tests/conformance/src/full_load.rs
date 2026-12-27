@@ -8,7 +8,9 @@
 //! behind in a table shows as a transfer, a code or a session that has no place.
 //!
 //! Transfers are filled first in the sessions the run left, with the places that open transfers still take,
-//! between devices that heard each other's announcements there, and then in new sessions.
+//! and then in new sessions. Before that every two devices that a permission links open the packets of each other
+//! in the sessions the run left, unless a loss may have left them without keys (`crate::unheard`). A life of a group
+//! ends with new sessions, so its devices do so before these begin (`check_common_keys`).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +26,7 @@ use cpb_sys::{
 use crate::at_rest::{said, state_if_any};
 use crate::group::{CODE_VALID_SECONDS, settle_network};
 use crate::observe::milliseconds;
-use crate::unheard::announcement_was_lost;
+use crate::unheard::{Missed, may_lack};
 use crate::{Claim, Failure, Strength, check};
 
 /// The runs of one test that end with a full load: one for each cipher suite and a few more. A fuzzer ends
@@ -36,6 +38,8 @@ const RANDOM_RUNS: [&str; 2] = ["::fuzz_", "::long_"];
 const MOST_TRANSFERS: usize = 64;
 /// The most codes opened at once, whatever the limits.
 const MOST_CODES: usize = 16;
+/// The transfers opened at once to see whether two devices have common keys.
+const ONE_TRANSFER: usize = 1;
 /// How often each table is filled within one session: what the first load left behind shows in the second.
 const ROUNDS: usize = 2;
 /// The declared length of each transfer, its only data packet and its application protocol.
@@ -242,16 +246,35 @@ const fn is_barred(peer: &cpb_peer_state, state: &cpb_core_state) -> bool {
 /// Whether `sender` may open a transfer that `receiver` has to take: both ready in one group state that
 /// permits it, each with the session of the other, and none held back (format 9.5).
 fn may_send(world: &mut World, sender: &Loaded, receiver: &Loaded) -> Result<bool, Failure> {
+    Ok(permitted_by(world, sender, receiver)? == Some([true, true]))
+}
+
+/// As `may_send`, but whether the sender and whether the receiver shows the permission; none if another condition
+/// is not met. A device that lacks the line of the other in the group state it holds may not know of a permission.
+fn permitted_by(world: &mut World, sender: &Loaded, receiver: &Loaded) -> Result<Option<[bool; 2]>, Failure> {
     let (Some(from), Some(to)) = (state_if_any(world, sender.device)?, state_if_any(world, receiver.device)?) else {
-        return Ok(false);
+        return Ok(None);
     };
     if !are_together(&from, &to) || from.suspended {
-        return Ok(false);
+        return Ok(None);
     }
     let shown = world.devices.get_mut(sender.device).ok_or("no such device")?.peer_named(&receiver.reference)?;
     let back = world.devices.get_mut(receiver.device).ok_or("no such device")?.peer_named(&sender.reference)?;
-    Ok(shown.is_some_and(|peer| peer.may_send_to && !is_barred(&peer, &to))
-        && back.is_some_and(|peer| peer.may_receive_from && !peer.suspended && !is_barred(&peer, &from)))
+    let (Some(shown), Some(back)) = (shown, back) else { return Ok(None) };
+    let is_free = !is_barred(&shown, &to) && !is_barred(&back, &from) && !back.suspended;
+    Ok(is_free.then_some([shown.may_send_to, back.may_receive_from]))
+}
+
+/// Whether the sender has to reach the receiver in the sessions both are in: a permission lets it, as one of the
+/// two shows at least, and nothing was lost that the other did not learn of it for, or that left one without keys.
+fn has_to_reach(world: &mut World, sender: &Loaded, receiver: &Loaded) -> Result<bool, Failure> {
+    let Some(permitted) = permitted_by(world, sender, receiver)? else { return Ok(false) };
+    let missed = missed_of_each_other(world, sender, receiver)?;
+    Ok(match permitted {
+        [true, true] => !missed.keys,
+        [false, false] => false,
+        _ => !missed.line,
+    })
 }
 
 /// The places for transfers that a device has left.
@@ -292,11 +315,68 @@ fn open_the_pipe(world: &mut World, test: &str, sender: &Loaded, receiver: &Load
     Ok(())
 }
 
-/// Whether an announcement that one of the two made for the other never took effect there, so that only one of them
-/// may have the keys of their pipe.
-fn missed_each_other(world: &World, one: &Loaded, other: &Loaded) -> bool {
-    let (one, other) = ((one.device, one.reference.as_slice()), (other.device, other.reference.as_slice()));
-    announcement_was_lost(world, one, other) || announcement_was_lost(world, other, one)
+/// What the two may lack of each other, since something of one for the other was lost.
+fn missed_of_each_other(world: &mut World, one: &Loaded, other: &Loaded) -> Result<Missed, Failure> {
+    let mut is_with_the_host = false;
+    for loaded in [one, other] {
+        let state = state_if_any(world, loaded.device)?;
+        is_with_the_host |= state.is_some_and(|state| state.role == cpb_role::CPB_ROLE_HOST);
+    }
+    let [one, other] = [one, other].map(|loaded| (loaded.device, loaded.reference.as_slice()));
+    Ok(may_lack(world, one, other, is_with_the_host))
+}
+
+/// The boot counts of the two: another one is that of a new session.
+fn boot_counts(world: &mut World, devices: [&Loaded; 2]) -> Result<Vec<Option<u32>>, Failure> {
+    let of = |loaded: &Loaded| Ok(state_if_any(world, loaded.device)?.map(|state| state.boot_count));
+    devices.into_iter().map(of).collect()
+}
+
+/// Every two devices ready in one group state that permits it, each with the session of the other and none held
+/// back, open the packets of each other without a new session, once whatever they announced since they are in that
+/// group state has arrived. Gives how many ways between two devices were tried.
+///
+/// # Errors
+///
+/// Two devices did not, or a device broke a rule of the interface.
+pub fn check_common_keys(world: &mut World, test: &str) -> Result<usize, Failure> {
+    let devices = sound_devices(world)?;
+    let mut found = Vec::new();
+    let mut ways = 0usize;
+    for sender in &devices {
+        for receiver in devices.iter().filter(|receiver| receiver.device != sender.device) {
+            let places = places_left(world, sender.device)?.min(places_left(world, receiver.device)?);
+            if places == 0 || !has_to_reach(world, sender, receiver)? {
+                continue;
+            }
+            let before = boot_counts(world, [sender, receiver])?;
+            open_the_pipe(world, test, sender, receiver)?;
+            found.extend(fill_with_transfers(world, test, (sender, receiver), ONE_TRANSFER)?);
+            let after = boot_counts(world, [sender, receiver])?;
+            if after != before {
+                found.push(format!(
+                    "from device {} to device {}: their boot counts went from {before:?} to {after:?}",
+                    sender.device, receiver.device
+                ));
+            }
+            ways = ways.saturating_add(1);
+        }
+    }
+    if ways == 0 {
+        return Ok(ways);
+    }
+    let claim = Claim {
+        test,
+        requirements: &["R-105"],
+        section: "format 7.1, 7.2, 7.5, 9.5",
+        expected: "at rest two devices that are ready in one group state, that a permission links and that heard each \
+                   other's announcements there have the keys of their pipe and take the transfers of each other, \
+                   without a new session",
+        strength: Strength::Required,
+    };
+    let is_right = found.is_empty();
+    check(world, claim, &format!("{ways} ways between two devices: {}", said(&found)), is_right)?;
+    Ok(ways)
 }
 
 /// Opens `places` transfers at once, ends them all and does it again; gives what did not go through.
@@ -362,7 +442,7 @@ fn load_with_transfers(world: &mut World, test: &str, when: When) -> Result<usiz
             if places == 0 || !may_send(world, sender, receiver)? {
                 continue;
             }
-            if when == When::InTheSessionsOfTheRun && missed_each_other(world, sender, receiver) {
+            if when == When::InTheSessionsOfTheRun && missed_of_each_other(world, sender, receiver)?.keys {
                 continue;
             }
             open_the_pipe(world, test, sender, receiver)?;
@@ -532,6 +612,8 @@ fn find_missing_sessions(world: &mut World, test: &str, host: usize, devices: &[
 /// What a full load filled: a run that filled nothing shows nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Load {
+    /// The ways between two devices whose transfers went through in the sessions of the run.
+    pub ways: usize,
     /// The devices that took as many transfers as they have places for in the sessions of the run.
     pub receivers: usize,
     /// The places for bootstrapping codes the host filled.
@@ -548,8 +630,9 @@ pub struct Load {
 ///
 /// A device had no room for what its limits state.
 pub fn check_full_load(world: &mut World, test: &str) -> Result<Load, Failure> {
-    let mut load =
-        Load { receivers: load_with_transfers(world, test, When::InTheSessionsOfTheRun)?, ..Load::default() };
+    let ways = check_common_keys(world, test)?;
+    let receivers = load_with_transfers(world, test, When::InTheSessionsOfTheRun)?;
+    let mut load = Load { ways, receivers, ..Load::default() };
     let devices = sound_devices(world)?;
     let Some(host) = host_among(world, &devices)? else { return Ok(load) };
     load.codes = load_with_codes(world, test, host)?;

@@ -28,11 +28,11 @@ use cpb_conformance::group::{
     hosted_group, new_device_with, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{Change, approve, approve_in_flight};
+use cpb_conformance::manage::{Change, approve_in_flight};
 use cpb_conformance::observe::{deliver_holding, required};
 use cpb_conformance::states::{discard_claim, discards_naming, message_kind};
-use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record, skip};
-use cpb_simulator::interface::{Destination, EventDetail};
+use cpb_conformance::{Failure, fail_if_any, record, skip};
+use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
@@ -55,14 +55,6 @@ const ONE_NEW_SESSION: u32 = 1;
 const LATER_GROUP_NAME: &[u8] = b"later name";
 /// The number of the transfer another member opens.
 const FIRST_TRANSFER: i128 = 1;
-
-/// Whether `device` reported, since `mark`, that it now holds a session of the device `reference`.
-fn holds_session_of(world: &World, device: usize, mark: usize, reference: &[u8]) -> bool {
-    world.events_since(Participant::Device(device), mark).iter().any(|event| {
-        event.kind == cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED
-            && matches!(&event.detail, EventDetail::Device { device, .. } if device == reference)
-    })
-}
 
 /// A group whose one core member has room for few sessions; the other members are captured devices.
 struct Room {
@@ -181,6 +173,38 @@ impl Room {
             )?;
         }
         joined.try_into().map_err(|_| Failure::from("a device did not join"))
+    }
+
+    /// The group owner approves a group state in which neither the core member nor any of `parted` may send to the
+    /// other. The core member takes it and the lines of `parted` in it, but no announcement of `unheard`, and holds the
+    /// sessions of `parted` no more.
+    fn part_from(&mut self, test: &str, parted: &[CapturedDevice], unheard: &[CapturedDevice]) -> Result<(), Failure> {
+        let own = self.member.reference.clone();
+        let changes: Vec<_> = parted
+            .iter()
+            .flat_map(|other| [(&own, &other.reference), (&other.reference, &own)])
+            .map(|(sender, receiver)| Change::Permission { sender, receiver, allowed: false })
+            .collect();
+        let before = self.own_boot_count()?;
+        approve_in_flight(&mut self.world, test, &self.group, &changes)?;
+        self.deliver(&unheard.iter().collect::<Vec<_>>(), None)?;
+        let mut held = Vec::new();
+        for other in parted {
+            // It may have shown its line before the core member took the group state.
+            let shown = self.announcement(other, [])?;
+            let _ = self.world.inject(Participant::Device(self.member.device), &other.address, shown)?;
+            held.push(self.held(&other.reference)?);
+        }
+        let sessions_begun = self.own_boot_count()?.saturating_sub(before);
+        step(
+            &self.world,
+            test,
+            "format 7.1, 7.2, 7.5; api.md cpb_peer_state",
+            "a group member holds no session of another once the group state it holds no longer links the two, and goes \
+             on with its own",
+            &format!("boot counts of the sessions held {held:?}; sessions the member began {sessions_begun}"),
+            sessions_begun == 0 && held.iter().all(Option::is_none),
+        )
     }
 
     /// An announcement of its session that `request` asks of `device`, with its line in the group state it
@@ -671,77 +695,61 @@ impl Room {
     }
 }
 
-/// A group member with room for the sessions of the host and of one other device meets one other member
-/// after another. Before the next one joins, the group owner parts the two by their permissions, so that
-/// the member holds the session no more, and then leaves the other out: the member holds at most two
-/// sessions but remembers the boot count of each key it met. It has room for two keys at least. When
-/// it has none for one more, it discards the announcement and begins a new session, in which it takes
-/// that member's session; it never holds the session without a trace of what it forgot (format 7.5).
+/// A group member holds the sessions of as many others as it has room for. One group state admits as many again, whose
+/// announcements do not arrive yet, and the next parts it from the earlier ones by their permissions: it holds none of
+/// their sessions any more but remembers the boot count of each key. Then the later ones announce themselves one after
+/// another, all in that group state, since the next one begins a new session. The member has room for as many keys as
+/// sessions at least. When it has none for one more, it discards the announcement and begins a new session, in which it
+/// takes that member's session; it never holds the session without a trace of what it forgot (format 7.1, 7.5).
 ///
 /// Requirement: R-093
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn no_room_for_one_more_boot_count_begins_a_new_session() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/peer_capacity.rs::no_room_for_one_more_boot_count_begins_a_new_session";
-    /// The other members the member meets; how many keys a device remembers is the implementation's choice.
-    const KEYS_TRIED: usize = 16;
+    const EARLIER_ONES: [&str; 3] = ["first earlier member", "second earlier member", "third earlier member"];
+    const LATER_ONES: [&str; 3] = ["first later member", "second later member", "third later member"];
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
-        let Room { mut world, captured, mut group, member } = room_for(TEST, suite, HOST_AND_ONE_OTHER)?;
-        let participant = Participant::Device(member.device);
+        let mut room = room_for(TEST, suite, HOST_AND_THREE_OTHERS)?;
+        let mut earlier = Vec::new();
+        for name in EARLIER_ONES {
+            earlier.push(room.join_and_pair(TEST, name)?);
+        }
+        let later = room.join_unheard(TEST, LATER_ONES, None)?;
+        room.part_from(TEST, &earlier, &later)?;
         let mut lacked_room = false;
-        for met in 1..=KEYS_TRIED {
-            let before = state_of(&mut world, member.device)?;
-            let mark = world.mark();
-            // The key of a captured device comes from its name: each of these has its own.
-            let other = join(&mut world, TEST, &captured, &mut group, &format!("other member {met}"))?;
-            // The announcement it made as it joined may name a group state the member did not hold yet.
-            captured.command(&mut world, &other, "start_session", [])?;
-            settle_network(&mut world, TEST)?;
-            let after = state_of(&mut world, member.device)?;
-            let sessions_begun = after.boot_count.saturating_sub(before.boot_count);
-            let took = holds_session_of(&world, member.device, mark, &other.reference);
-            let discarded: Vec<_> = world
-                .logs_since(participant, mark)
-                .iter()
-                .filter(|log| log.status == cpb_status::CPB_STATUS_DISCARDED)
-                .map(|log| (log.check, log.message_kind, log.packet_kind))
-                .collect();
+        for (device, name) in later.iter().zip(LATER_ONES) {
+            let announcement = room.announcement(device, [])?;
+            let before = room.own_boot_count()?;
+            let given = room.give(&device.address, announcement)?;
+            settle_network(&mut room.world, TEST)?;
+            let held = room.held(&device.reference)?;
+            let sessions_begun = room.own_boot_count()?.saturating_sub(before);
             lacked_room = sessions_begun > 0;
-            let claim = Claim {
-                test: TEST,
-                requirements: &["R-093"],
-                section: "format 7.1, 7.5; api.md cpb_core_limits.max_peers",
-                expected: "a group member with room for the sessions of the host and of one other device takes the \
-                           session of one other member after another, each parted from it by the permissions before \
-                           the next one joins: in the session it is in, or, if it has no room to remember one more \
-                           device key, by discarding the announcement and beginning one new session; there is room \
-                           for the first",
-                strength: Strength::Required,
-            };
-            let observed = format!(
-                "{suite:?}: other member {met}: session taken {took}; sessions the member began {sessions_begun}; \
-                 sessions of others it held before {}, after {}; what it discarded, by check, message and packet \
-                 {discarded:?}; events: {}",
-                before.peer_count,
-                after.peer_count,
-                event_kinds(&world, participant, mark)
+            let claim = required(
+                TEST,
+                &["R-093"],
+                "format 7.1, 7.5; api.md cpb_core_limits.max_peers",
+                "a group member that remembers the boot counts of devices whose sessions it no longer holds, and has \
+                 places for more sessions, takes the session of one device after another: in the session it is in, or, if \
+                 it has no room to remember one more device key, by discarding the announcement and beginning one new \
+                 session",
             );
-            let held = took
-                && match sessions_begun {
-                    0 => true,
-                    ONE_NEW_SESSION => met > 1 && !discarded.is_empty(),
-                    _ => false,
-                };
-            if record(&world, claim, &observed, held)? == Outcome::Failed {
+            let observed = format!(
+                "{suite:?}: {name}: boot count of its session held {held:?}; sessions the member began {sessions_begun}; \
+                 at the announcement: {}",
+                given.observed
+            );
+            let in_the_new_one = given.began_anew && sessions_begun == ONE_NEW_SESSION;
+            if record(&room.world, claim, &observed, held.is_some() && (!lacked_room || in_the_new_one))?
+                == Outcome::Failed
+            {
                 failed.push(observed);
             }
             if lacked_room {
                 break;
             }
-            part(&mut world, TEST, &group, &captured, &member, &other)?;
-            let left_out = group.captured.first().cloned().ok_or("the group has no captured member")?;
-            remove_member(&mut world, TEST, &mut group, &left_out)?;
         }
         if !lacked_room {
             skip(
@@ -749,36 +757,13 @@ fn no_room_for_one_more_boot_count_begins_a_new_session() -> Result<(), Failure>
                 TEST,
                 "format 7.5",
                 "a group member that has no room to remember one more device key",
-                &format!("{suite:?}: it remembers the boot counts of more than {KEYS_TRIED} other members"),
+                &format!(
+                    "{suite:?}: with room for {HOST_AND_THREE_OTHERS} sessions it remembers the boot counts of all the \
+                     {} others that one group state lets it meet",
+                    EARLIER_ONES.len().saturating_add(LATER_ONES.len())
+                ),
             )?;
         }
     }
     fail_if_any(TEST, SEED, &failed)
-}
-
-/// The group owner approves a group state in which neither the group member nor the captured one may send
-/// to the other. The captured one shows the member its line in it, and the member holds its session no more.
-fn part(
-    world: &mut World,
-    test: &str,
-    group: &Group,
-    captured: &Captured,
-    member: &Member,
-    other: &CapturedDevice,
-) -> Result<(), Failure> {
-    let changes = [(&member.reference, &other.reference), (&other.reference, &member.reference)]
-        .map(|(sender, receiver)| Change::Permission { sender, receiver, allowed: false });
-    approve(world, test, group, &changes)?;
-    let announcement = bytes_of(&captured.command(world, other, "announcement", [])?, "bytes")?;
-    world.inject(Participant::Device(member.device), &other.address, announcement)?;
-    settle_network(world, test)?;
-    let held = held_boot_count(world, member.device, &other.reference)?;
-    step(
-        world,
-        test,
-        "format 7.2, 7.5; api.md cpb_peer_state",
-        "a group member holds no session of another once the group state it holds no longer links the two",
-        &format!("boot count of the session held {held:?}"),
-        held.is_none(),
-    )
 }

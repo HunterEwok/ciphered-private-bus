@@ -65,6 +65,9 @@ SECOND_SIGNER = "second_signer"
 # The change that flips the last bit of bytes (`merge`).
 FLIP = {"flip": True}
 LAST_BIT = 0x01
+# The occasions on which a device sends an answer it keeps again (format.md, Section 7.2).
+STATE_TAKEN = "state_taken"
+SESSION_ANNOUNCED_AGAIN = "session_announced_again"
 BOOTSTRAPPING = "bootstrapping"
 SHORT_CODE = "short_code"
 # The exchanges that carry the bootstrap packet and its acknowledgment (format.md, Section 9.4).
@@ -150,9 +153,8 @@ class PeerSession:
     line: dict[str, Any] | None = None
     line_of_state: StateOrder | None = None
     # As the host: whether this session was sent a HostLine for an announcement of an earlier group
-    # state, and whether the addressed announcement went out again after it.
+    # state.
     host_line_sent: bool = False
-    answered_again: bool = False
     # As the host: the epoch of the announcement it owes a HostLine for, while the group state it holds
     # is of an earlier epoch, which the device could not check (Section 7.4).
     host_line_owed_from: int | None = None
@@ -180,8 +182,10 @@ class Pipe:
     sent_encapsulation: bytes | None = None
     taken_secret: bytes | None = None
     taken_encapsulation: bytes | None = None
-    # The addressed session announcement of this device, as it was sent.
+    # The addressed session announcement of this device, as it was sent: its answer, which it keeps until it
+    # opens the first packet (Section 7.2).
     sent_announcement: bytes = b""
+    opened: bool = False
     # What a second addressed announcement to the session of a ready pipe encapsulates.
     second_secret: bytes | None = None
     second_encapsulation: bytes | None = None
@@ -240,6 +244,9 @@ class Device:
         self.peers: dict[bytes, PeerSession] = {}
         self.pipes: dict[tuple[bytes, str], Pipe] = {}
         self.ended_pipes: dict[tuple[bytes, str], Pipe] = {}
+        # Whether a pipe for which it made an answer in its session ended because no permission links the two
+        # devices any more.
+        self.lost_a_permission = False
         # As a new device: the code it took and what the bootstrap packet gave.
         self.code: dict[str, Any] | None = None
         self.proposed_name = name
@@ -339,6 +346,7 @@ class Device:
         self.ended_pipes.update(self.pipes)
         self.pipes.clear()
         self.certificate_in_session = False
+        self.lost_a_permission = False
         self.answered_sessions.clear()
         return self.session
 
@@ -380,11 +388,28 @@ class Device:
 
     def announce_again(self) -> None:
         """Sends the session announcement of its session again, the same bytes, with its line in the
-        group state it has just taken: the other devices then hold that line."""
+        group state it has just taken: the other devices then hold that line. If a group state ended a pipe
+        for which it made an answer in the session, it begins a new one instead: the other device may hold the
+        keys made with that answer (Section 7.1)."""
         if self.session is None or self.own_line is None or self.is_host:
+            return
+        if self.lost_a_permission:
+            self.start_session()
             return
         self.send(ALL_DEVICES, self.with_line(self.session_announcement()))
         self.tell("session_announced_again", boot_count=self.boot_count)
+        for pipe in list(self.pipes.values()):
+            # What a device sends its host, and the host it, is discarded for no group state number.
+            if not self.is_held_host(pipe.peer.device):
+                self.send_answer_again(pipe, STATE_TAKEN)
+
+    def send_answer_again(self, pipe: Pipe, occasion: str) -> None:
+        """Sends the addressed session announcement it keeps for `pipe` once more, the same bytes with its
+        line in the group state it holds, as often as an `occasion` comes (Section 7.2)."""
+        if pipe.exchange != PAIR or not pipe.sent_announcement or pipe.opened:
+            return
+        self.send(device_for(pipe.peer.device, pipe.peer.address), self.with_line(pipe.sent_announcement))
+        self.tell("answer_sent_again", device=pipe.peer.device, occasion=occasion)
 
     def require_session(self) -> OwnSession:
         if self.session is None:
@@ -517,11 +542,16 @@ class Device:
         if not self.exchanges_with(peer, line):
             if line is not None and (peer.device, PAIR) in self.pipes:
                 # A group state that no longer lets the two exchange packets ends their pipe (Section 7.2).
-                self.ended_pipes[(peer.device, PAIR)] = self.pipes.pop((peer.device, PAIR))
+                ended = self.pipes.pop((peer.device, PAIR))
+                self.ended_pipes[(peer.device, PAIR)] = ended
+                self.lost_a_permission |= ended.sent_encapsulation is not None
+                self.tell("pipe_ended_by_a_group_state", device=peer.device)
             return
         pipe = self.pipe_for(peer, PAIR, group or self.require_group())
-        self.bring_forward(pipe, value["epoch"], line_state)
+        self.bring_forward(peer, value["epoch"], line_state)
         addressed = type_name == "AddressedSessionAnnouncement"
+        if not addressed:
+            self.send_answer_again(pipe, SESSION_ANNOUNCED_AGAIN)
         if addressed and value["addressee"] == self.reference and value["addressee_session"] == self.session.reference:
             secret = self.wire.suite.kem.decap(value["encapsulation"], self.session.private_key)
             if secret is None:
@@ -596,15 +626,12 @@ class Device:
             self.send(reply_to(from_address), self.host_line_message(value["device"], {"owner_key_updates": updates}))
             self.tell("removal_shown", device=value["device"])
 
-    def bring_forward(self, pipe: Pipe, epoch: int, line_state: StateOrder | None) -> None:
+    def bring_forward(self, peer: PeerSession, epoch: int, line_state: StateOrder | None) -> None:
         """As the host that has issued its certificate: brings a group member that announces itself
         with its line in an earlier group state, or without a line, to the latest one with a HostLine,
         once for each of its sessions, before it answers. A new device that this host bootstrapped gets
-        its first group state in an update packet instead (Section 9.9). When the member then
-        announces the same session with its line in the latest group state, sends it the same addressed
-        announcement again: it may have discarded the first one, not knowing yet that this device is
-        the host."""
-        peer, held = pipe.peer, self.state_order
+        its first group state in an update packet instead (Section 9.9)."""
+        held = self.state_order
         if (
             self.host is None
             or self.host.certificate is None
@@ -621,9 +648,6 @@ class Device:
             peer.host_line_owed_from = None
         if behind and not peer.host_line_sent:
             self.send_owed_host_line(peer, epoch)
-        elif not behind and peer.host_line_sent and not peer.answered_again and pipe.sent_announcement:
-            self.send(device_for(peer.device, peer.address), pipe.sent_announcement)
-            peer.answered_again = True
 
     def send_owed_host_line(self, peer: PeerSession, epoch: int) -> None:
         """Sends the session `peer`, which announced itself in `epoch`, the HostLine this host owes it.
@@ -741,6 +765,7 @@ class Device:
             content = self.wire.open(pipe.receive.key, pipe.receive.iv, data)
             if content is None:
                 continue
+            pipe.opened = True
             try:
                 type_name, value = self.wire.read_packet_content(content)
             except FormatError as error:

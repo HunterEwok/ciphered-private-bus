@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A removed device takes an owner key update, the write of its boot count and random seed fails, and it is given a
+# KeyNotInGroup: it discards the message, naming CPB_CHECK_ADDRESSEE (format 7.6; api.md 5.2, A.5).
+suite 0x0001
+beginning new-group
+network
+end closed
+seed 228874443
+removal 181 52 25 12 126 36 200
+store-fault 148 72 138 152 61 205 194
+new-session 19 40 198 90 11 35 115
+owner-key-update 121 41 241 0 246 69 16
+rest 136 69 236 251 71 71 64

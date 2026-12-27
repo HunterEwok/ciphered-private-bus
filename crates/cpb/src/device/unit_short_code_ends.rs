@@ -375,6 +375,9 @@ fn counts_that_cannot_be_written_after_the_tag_of_the_host_verified_end_no_attem
         assert_ne!(store_failing(&mut nodes[NEW], &mut disk, RecordKind::ShortCodeFailures), 0);
         assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_some());
         assert_eq!(short_code_events(&mut nodes[NEW]), []);
+        // The counts are those of nonvolatile memory, which still holds the attempt as a failed one.
+        assert_eq!(counts_on(&mut disk), all_in_a_row(suite, 1));
+        assert_eq!(nodes[NEW].core.short_code.failures, counts_on(&mut disk));
     }
 }
 
@@ -495,7 +498,9 @@ fn an_attempt_whose_count_is_not_written_ends_before_anything_is_sent() {
         assert_eq!(pass(&mut nodes, &host_announcement), Ok(()));
         assert_eq!(store_failing(&mut nodes[NEW], &mut disk, RecordKind::ShortCodeFailures), 1);
         assert!(collect(&mut nodes).is_empty());
-        assert_eq!(short_code_events(&mut nodes[NEW]), [(all_in_a_row(suite, 1), None)]);
+        // Nonvolatile memory holds the counts before the attempt, and so does the device from then on.
+        assert_eq!(short_code_events(&mut nodes[NEW]), [(all_in_a_row(suite, 0), None)]);
+        assert_eq!(nodes[NEW].core.short_code.failures, counts_on(&mut disk));
         assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
         // It announces itself again, and the next attempt, which is counted in nonvolatile memory, succeeds.
         let next = START + super::bootstrap_device::FIRST_REPEAT_INTERVAL;

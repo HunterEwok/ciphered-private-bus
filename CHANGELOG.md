@@ -271,6 +271,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- A new device kept its count of failed attempts with a short bootstrapping code raised after the
+  record of that count could not be written, although the attempt ended with nothing sent and
+  nonvolatile memory held the count before it. In the suite with SESPAKE the twentieth such attempt
+  was reported with `CPB_SHORT_CODE_SPENT` and no window opened any more, while the registration
+  stayed and the code worked again after a restart. After a failed write the device now holds the
+  counts that nonvolatile memory holds: `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` gives the counts
+  before the attempt, and the window stays open. Counts lowered after the tag of the host verified
+  go back to the raised ones in the same way when their record cannot be written.
 - The core gave the request for a record while an earlier request for the record of the same kind
   and index was not confirmed: two records of the boot count of sessions started one after the
   other, two records of the count of failed attempts with a short bootstrapping code, or of the

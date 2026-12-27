@@ -136,6 +136,11 @@ pub(super) struct OwnShortCode {
     record_owed: bool,
     /// The version of the counts in nonvolatile memory, as far as this startup wrote it.
     stored_version: u32,
+    /// The counts before the first change that no record written holds yet, if there is one: the device
+    /// goes back to them if the record of those it holds cannot be written.
+    settled: Option<ShortCodeFailures>,
+    /// The counts in the record of them that was lent last.
+    lent: ShortCodeFailures,
     /// The time at which the open window closes, in milliseconds.
     window: Option<u64>,
     /// Whether an attempt is in progress: it is counted, and the bootstrap packet did not come yet, with
@@ -150,6 +155,9 @@ pub(super) struct OwnShortCode {
 impl OwnShortCode {
     /// Sets the counts, whose record is to be written.
     const fn set_failures(&mut self, failures: ShortCodeFailures) {
+        if self.settled.is_none() {
+            self.settled = Some(self.failures);
+        }
         self.failures = failures;
         self.version = self.version.wrapping_add(1);
         self.record_owed = true;
@@ -775,6 +783,7 @@ impl Core<'_> {
         if matches!(content, StoreContent::ShortCodeFailures { .. }) {
             let length = encode_short_code_failures(self.short_code.failures, self.areas.record_out)?;
             self.short_code.record_owed = false;
+            self.short_code.lent = self.short_code.failures;
             return Ok((StoreContent::ShortCodeFailures { version: self.short_code.version }, length));
         }
         let length = self.short_code.registration.ok_or(Status::Internal)?.length;
@@ -803,16 +812,27 @@ impl Core<'_> {
         }
     }
 
-    /// Takes the confirmation of the record of the counts of `version`: an attempt whose count could not be
-    /// written ends, and nothing of it is sent (format 8.6).
+    /// Takes the confirmation of the record of the counts of `version`. If it could not be written and the
+    /// counts did not change since, nonvolatile memory holds the counts before the change, and so does the
+    /// device from then on: an attempt that waits for the record ends without an answer, and it is not what
+    /// spends the code.
     pub(super) fn short_code_failures_stored(&mut self, version: u32, written: bool) {
+        let is_latest = version == self.short_code.version;
         if written {
             self.short_code.stored_version = version;
             self.short_code.records.failures = RecordPlace::Held;
+            self.short_code.settled = (!is_latest).then_some(self.short_code.lent);
+            return;
+        }
+        if !is_latest {
             return;
         }
         let waits = self.exchange(OWN_EXCHANGE).is_some_and(|exchange| exchange.answer == OwnAnswer::Counted);
-        if waits && version == self.short_code.version {
+        if let Some(settled) = self.short_code.settled.take() {
+            self.short_code.failures = settled;
+        }
+        self.short_code.stored_version = version;
+        if waits {
             self.end_own_attempt();
         }
     }

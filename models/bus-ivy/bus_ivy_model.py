@@ -113,6 +113,15 @@ def part_of(model: str, first_words: str) -> tuple[int, int]:
     return begin, model.index(end_mark, begin)
 
 
+def without_rule(model: str, part: str, rule: str, instead: str) -> str:
+    """Gives the model with one rule of a declaration taken away or replaced."""
+    begin, end = part_of(model, part)
+    text = model[begin:end]
+    if text.count(rule) != 1:
+        raise ModelError(f"{part} does not have once: {rule.strip()}")
+    return model[:begin] + text.replace(rule, instead) + model[end:]
+
+
 def read_checks(source: str, output: Iterator[str]) -> Iterator[Check]:
     """Reads the output of the tool line by line, so that each check is given once it is done."""
     lines = source.split("\n")

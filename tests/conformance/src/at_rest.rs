@@ -122,6 +122,8 @@ enum Cause {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Past {
     marks: BTreeSet<Mark>,
+    /// The epoch it reported last; none before the first report since its power failed.
+    epoch: Option<u16>,
     copy: GroupCopy,
     /// The devices whose key it reported copied.
     copied: BTreeSet<Vec<u8>>,
@@ -188,6 +190,7 @@ impl Past {
                     past.mark(Mark::LostPower, true);
                     past.mark(Mark::Runs, false);
                     has_its_records = false;
+                    past.epoch = None;
                     waiting.clear();
                     if past.copy == GroupCopy::Held {
                         past.copy = GroupCopy::Unclear;
@@ -267,7 +270,25 @@ impl Past {
             }
             // A device that stops keeps what it holds of a copy.
             (cpb_event_kind::CPB_EVENT_HOST_LOST, _) => self.copy = GroupCopy::None,
+            // The host leads a member to a later epoch without the event of an owner key update.
+            (cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, EventDetail::GroupState { epoch, role, .. })
+                if *role == cpb_role::CPB_ROLE_MEMBER.0 && self.copy == GroupCopy::Held =>
+            {
+                self.copy = match (cause, self.epoch) {
+                    (Cause::Call, _) => GroupCopy::Held,
+                    (_, Some(known)) if *epoch <= known => GroupCopy::Held,
+                    (Cause::Message, Some(_)) => GroupCopy::None,
+                    (Cause::Message, None) | (Cause::LateAnswer, _) => GroupCopy::Unclear,
+                };
+            }
             _ => {}
+        }
+        if let (
+            cpb_event_kind::CPB_EVENT_EPOCH_CHANGED | cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
+            EventDetail::GroupState { epoch, .. },
+        ) = (kind, detail)
+        {
+            self.epoch = Some(*epoch);
         }
     }
 }
@@ -861,15 +882,39 @@ mod tests {
 
     /// The event of a device that came to the next epoch.
     fn in_the_next_epoch(role: cpb_role) -> Happening {
+        told_of(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, EPOCH, role)
+    }
+
+    /// An event with the group state of a device in `epoch`.
+    fn told_of(kind: cpb_event_kind, epoch: u16, role: cpb_role) -> Happening {
         let detail = EventDetail::GroupState {
-            epoch: EPOCH,
+            epoch,
             group_state_number: 0,
             role: role.0,
             own_display_name: Vec::new(),
             group_display_name: Vec::new(),
             application_data_hash: Vec::new(),
         };
-        Happening::Event(Event { kind: cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, state_version: 0, detail })
+        Happening::Event(Event { kind, state_version: 0, detail })
+    }
+
+    /// A group state of a later epoch that the host brings ends what a member holds of a copy; one of the same
+    /// epoch does not, and neither does one that its application gave it.
+    #[test]
+    fn a_group_copy_lasts_until_a_group_state_of_a_later_epoch() {
+        let accepted =
+            |epoch| told_of(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, epoch, cpb_role::CPB_ROLE_MEMBER);
+        let taken = [accepted(EPOCH), call(TAKE_GROUP_COPY), call(CONFIRM_STORE)];
+        for (then, copy) in [
+            (vec![delivered(), accepted(EPOCH)], GroupCopy::Held),
+            (vec![delivered(), accepted(EPOCH + 1)], GroupCopy::None),
+            (vec![accepted(EPOCH + 1)], GroupCopy::Held),
+            (vec![Happening::PowerLost, delivered(), accepted(EPOCH + 1)], GroupCopy::Unclear),
+            (vec![Happening::PowerLost, call(TAKE_GROUP_COPY), delivered(), accepted(EPOCH + 1)], GroupCopy::Unclear),
+        ] {
+            let happenings = taken.iter().cloned().chain(then.iter().cloned()).collect();
+            assert_eq!(past_of(happenings).copy, copy, "{then:?}");
+        }
     }
 
     /// The update made on the device leaves it a host without a group state, whatever message came while its

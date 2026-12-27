@@ -12,6 +12,7 @@ use cpb_sys::{
     cpb_signature_request, cpb_status, cpb_store, cpb_store_operation, cpb_transmit, cpb_transport_address,
 };
 
+use crate::flow::Flow;
 use crate::interface::{
     Destination, Event, EventDetail, LogRecord, Part, Parts, SignatureRequest, Transmit, UNWRITTEN, Violation,
     address_bytes, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, transport_address,
@@ -319,6 +320,8 @@ pub struct Device {
     /// Its application takes every output of the core but the events, which stay queued there until it
     /// takes them again (api.md 5.3).
     pub leaves_events: bool,
+    /// What its core gave since it was last quiet.
+    flow: Flow,
     powered: Option<Powered>,
 }
 
@@ -358,6 +361,7 @@ impl Device {
             layer: None,
             now: 0,
             leaves_events: false,
+            flow: Flow::default(),
             powered: None,
         }
     }
@@ -396,6 +400,7 @@ impl Device {
         if self.powered.is_some() {
             return Err(format!("{} already has power", self.name));
         }
+        self.is_quiet_now();
         let config = self.config.as_interface();
         let mut size = 0usize;
         // SAFETY: both pointers are valid for the call; the library copies what it keeps.
@@ -641,9 +646,24 @@ impl Device {
                     self.check_snapshot_version()?;
                     self.check_application_data_hash(&outputs.events)?;
                 }
+                if outputs.stores.is_empty() {
+                    self.is_quiet_now();
+                }
                 return Ok(outputs);
             }
         }
+    }
+
+    /// The core gave all that the last input gave rise to, and no store request of it is about to be answered:
+    /// what it gives from now on is counted anew.
+    pub(crate) fn is_quiet_now(&mut self) {
+        self.flow = Flow::default();
+    }
+
+    /// Counts an output of `function`, with `bytes` bytes of a message or a record: a core is quiet at some
+    /// time after every input (api.md 3.2).
+    fn count_output(&mut self, function: &'static str, bytes: usize) -> Result<(), String> {
+        self.flow.count(function, bytes).map_err(|violation| self.record(violation))
     }
 
     /// An event carries the `state_version` after it, which grows by one with every event that
@@ -756,6 +776,7 @@ impl Device {
                 unsafe { LogRecord::from_interface("cpb_core_poll_log", record) }
             })?
         {
+            self.flow.note(&record);
             outputs.logs.push(record);
         }
         outputs.deadline = self.poll_deadline()?;
@@ -780,7 +801,10 @@ impl Device {
         match status {
             cpb_status::CPB_STATUS_EMPTY => Ok(None),
             cpb_status::CPB_STATUS_OK => match copy(&value) {
-                Ok(copied) => Ok(Some(copied)),
+                Ok(copied) => {
+                    self.count_output(function, 0)?;
+                    Ok(Some(copied))
+                }
                 Err(violation) => {
                     let message = violation.to_string();
                     self.violations.push(violation);
@@ -841,6 +865,7 @@ impl Device {
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
             let name = RecordName { kind: store.record_kind.0, index: store.record_index };
+            self.count_output(FUNCTION, store.part.length)?;
             if store.operation == cpb_store_operation::CPB_STORE_DELETE {
                 self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STORE_DELETE")?;
                 return Ok(Some(StoreRequest { store_id: store.store_id, name, operation: Operation::Delete }));
@@ -897,6 +922,7 @@ impl Device {
                 cpb_status::CPB_STATUS_OK => {}
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
+            self.count_output(FUNCTION, transmit.part.length)?;
             let destination = Destination::from_interface(FUNCTION, &transmit.destination)
                 .map_err(|violation| self.record(violation))?;
             // SAFETY: lent by the call that just returned.
@@ -1011,8 +1037,10 @@ impl Device {
                 unsafe { LogRecord::from_interface("cpb_core_poll_log", record) }
             })?
         {
+            self.flow.note(&record);
             records.push(record);
         }
+        self.is_quiet_now();
         Ok(records)
     }
 

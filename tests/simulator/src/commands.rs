@@ -655,8 +655,9 @@ impl World {
     pub fn admission_requests(&mut self, position: usize) -> Result<(Call, Vec<AdmissionRequest>), String> {
         let mut requests = Vec::new();
         loop {
-            let place = u32::try_from(requests.len()).map_err(|_| "more admission requests than positions")?;
-            match self.admission_request(position, place)? {
+            // Far more than the limits of any test let a host hold.
+            let place = u16::try_from(requests.len()).map_err(|_| "a host gives admission requests without end")?;
+            match self.admission_request(position, u32::from(place))? {
                 (_, Some(request)) => requests.push(request),
                 (call, None) => return Ok((call, requests)),
             }

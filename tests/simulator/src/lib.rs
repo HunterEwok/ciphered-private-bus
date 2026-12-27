@@ -12,6 +12,7 @@
 pub mod captured;
 pub mod commands;
 pub mod device;
+pub mod flow;
 pub mod interface;
 pub mod memory;
 pub mod network;

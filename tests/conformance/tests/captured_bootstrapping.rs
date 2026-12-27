@@ -580,24 +580,46 @@ impl Answered {
     }
 }
 
+/// Delivers what is in flight until the network is quiet, which it is after a few messages: an exchange that
+/// goes on is an error that tells the first log records of `device` since `mark`.
+fn settle_in_few_deliveries(world: &mut World, device: usize, mark: usize) -> Result<(), Failure> {
+    /// More deliveries than a device and its host need after one packet or one start.
+    const MOST_DELIVERIES: usize = 200;
+    const LOG_RECORDS_TOLD: usize = 5;
+    if world.run_messages(MOST_DELIVERIES)? < MOST_DELIVERIES {
+        return Ok(());
+    }
+    let logs = world.logs_since(Participant::Device(device), mark);
+    let first: Vec<String> = logs
+        .iter()
+        .take(LOG_RECORDS_TOLD)
+        .map(|log| format!("{:?}, {:?}, {}, {:?}", log.status, log.check, log.section, log.message_kind))
+        .collect();
+    Err(Failure::from(format!(
+        "the network is not quiet after {MOST_DELIVERIES} deliveries (api.md 3.2); the device gave {} log records, \
+         the first: [{}]",
+        logs.len(),
+        first.join("; ")
+    )))
+}
+
 /// Gives `device` the packet `packet` of the captured device `host`, then takes its power away and starts it
 /// from its records.
 fn takes_and_starts_again(
     world: &mut World,
-    test: &str,
     device: usize,
     (host, packet): (&CapturedDevice, Vec<u8>),
 ) -> Result<Answered, Failure> {
     let participant = Participant::Device(device);
     let mark = world.mark();
     let status = world.inject(participant, &host.address, packet)?.status;
-    settle_network(world, test)?;
+    settle_in_few_deliveries(world, device, mark)?;
     let is_bootstrapped = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
     let names_capacity =
         world.logs_since(participant, mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_CAPACITY);
     world.lose_power(device)?;
     let start = world.start_device(device, Start::default())?.status;
-    settle_network(world, test)?;
+    settle_in_few_deliveries(world, device, mark)?;
     let role = state_of(world, device)?.role;
     let internal = cpb_status::CPB_STATUS_INTERNAL;
     let fails_internally = world.calls_since(participant, mark).iter().any(|call| call.status == internal)
@@ -626,13 +648,13 @@ fn a_bootstrap_packet_of_a_later_minor_version_is_taken_or_has_no_room() -> Resu
             let content = captured.bootstrap_with_tails(&owner, &host, (tail, inner_tail))?;
             let reference = world.key_reference_of(device)?;
             let packet = sealed_bytes_under(&mut world, &captured, (&host, BOOTSTRAPPING), &reference, &content)?;
-            let answered = takes_and_starts_again(&mut world, TEST, device, (&host, packet));
+            let answered = takes_and_starts_again(&mut world, device, (&host, packet));
             let held = answered.as_ref().is_ok_and(Answered::is_allowed);
             let expected = "a new device given a bootstrap packet whose GroupState or its OwnerKeyConfirmation is of a \
                             later minor version, with a tail that its signature covers, takes it and reports \
                             CPB_EVENT_BOOTSTRAPPED, or discards it with CPB_CHECK_CAPACITY in the log; no call and no \
-                            log record gives CPB_STATUS_INTERNAL, and after a power loss it starts from the records it \
-                            asked to write with CPB_STATUS_OK, bootstrapped or outside a group";
+                            log record gives CPB_STATUS_INTERNAL, the exchange ends, and after a power loss it starts \
+                            from the records it asked to write with CPB_STATUS_OK, bootstrapped or outside a group";
             let observed = format!(
                 "{suite:?}, {tail} bytes after the fields of the GroupState, {inner_tail} after those of its \
                  OwnerKeyConfirmation: {answered:?}"

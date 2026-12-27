@@ -318,6 +318,10 @@ The long tests, whose names begin with `long_`, such as the one that brings a ke
 to its limit of 2^21 failed packets, are left out of that run and are run with
 `CPB_CONFORMANCE_LONG=1` before the command.
 
+A core that gives outputs without end, such as one log record again and again, breaks a rule of the interface:
+the simulator stops polling it after 65536 outputs or 256 MiB of messages and records, and the result line tells
+how many of each kind it gave and its first log records.
+
 With `CPB_CHECK_ONE_STORE_REQUEST=1` before the command, the simulator checks in every test that a core asks
 to write or delete a record only once its earlier request for that record is confirmed; a core that asks before
 fails each check made after it in that run, and the result line names the record.

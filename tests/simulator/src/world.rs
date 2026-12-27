@@ -15,6 +15,7 @@ use cpb_sys::{
 
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
+use crate::flow::MOST_BYTES_BEFORE_QUIET;
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
 use crate::network::{Envelope, Network, Participant};
 use crate::owner::{GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
@@ -34,6 +35,8 @@ const NO_PLATFORM_CODE: i32 = 0;
 /// The most store requests of a device that fail before it is quiet: a core that asks again each time at once
 /// would never be.
 const MOST_FAILURES_WITHOUT_QUIET: usize = 64;
+/// How many senders of the last messages an exchange without end is told with.
+const SENDERS_TOLD: usize = 4;
 /// With this variable set to 1, a store request for a record whose earlier request is not confirmed breaks a
 /// rule of the interface in every world.
 pub const ONE_STORE_REQUEST_VARIABLE: &str = "CPB_CHECK_ONE_STORE_REQUEST";
@@ -760,6 +763,7 @@ impl World {
             let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
                 self.failures_without_quiet = 0;
+                self.device(position)?.is_quiet_now();
                 return Ok(());
             }
             for store in &stores {
@@ -1149,6 +1153,7 @@ impl World {
             let stores = self.device(position)?.poll_stores()?;
             if stores.is_empty() {
                 self.failures_without_quiet = 0;
+                self.device(position)?.is_quiet_now();
                 return Ok(());
             }
             for store in &stores {
@@ -1426,6 +1431,7 @@ impl World {
             let asked = self.take_device_outputs(position, outputs)?;
             let stores = self.answered_at_once(position, asked)?;
             if stores.is_empty() {
+                self.device(position)?.is_quiet_now();
                 return Ok(delivery);
             }
             for store in stores {
@@ -1514,14 +1520,28 @@ impl World {
     ///
     /// # Errors
     ///
-    /// A participant broke a rule of the interface.
+    /// A participant broke a rule of the interface, or the messages of these steps together are longer than
+    /// `MOST_BYTES_BEFORE_QUIET`.
     pub fn run_messages(&mut self, steps: usize) -> Result<usize, String> {
+        let mut counted = self.seen.len();
+        let mut bytes = 0_usize;
         for taken in 0..steps {
             if self.network.is_empty() {
                 self.observe()?;
                 return Ok(taken);
             }
             self.step()?;
+            let sent = self.seen.get(counted..).unwrap_or_default();
+            bytes = sent.iter().fold(bytes, |sum, envelope| sum.saturating_add(envelope.bytes.len()));
+            counted = self.seen.len();
+            if bytes > MOST_BYTES_BEFORE_QUIET {
+                let last: Vec<Participant> =
+                    self.seen.iter().rev().take(SENDERS_TOLD).map(|envelope| envelope.from).collect();
+                return Err(format!(
+                    "the network is not quiet after {taken} deliveries, which gave rise to {bytes} bytes of messages, \
+                     the last of them from {last:?}"
+                ));
+            }
         }
         Ok(steps)
     }

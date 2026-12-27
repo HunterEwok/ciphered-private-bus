@@ -22,7 +22,7 @@ proved = [
 
 [bus-ivy]
 checks = "python3 check_bus_ivy.py"
-code_sha256 = "c3d4ea07cafe2333afbb0de4dd69d032e4023fab38118e61eb310fc35eafb0c8"
+code_sha256 = "ff2b4ba745a1380ed6ae38c5df7765ccafedcc80523dc087b9524c2751d7cd3d"
 tools = [
   "Ivy 1.8.26",
   "Z3 5.5.0",

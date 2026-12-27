@@ -111,9 +111,10 @@ pub(super) fn public_key(private: &[u8], public: &mut [u8]) -> Result<(), Crypto
     write_public(&expand(private)?, public)
 }
 
-/// `DeriveKeyPair(ikm)` (\[XWING\], Section 5.6).
+/// `DeriveKeyPair(ikm)` (\[XWING\], Section 5.6). The input keying material has at least the
+/// bytes of the private key it becomes (RFC 9180, Section 7.1.3), else [`CryptoError::Length`].
 pub(super) fn derive_key_pair(ikm: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
-    if private.len() != PRIVATE_KEY_LENGTH || public.len() != PUBLIC_KEY_LENGTH {
+    if ikm.len() < PRIVATE_KEY_LENGTH || private.len() != PRIVATE_KEY_LENGTH || public.len() != PUBLIC_KEY_LENGTH {
         return Err(CryptoError::Length);
     }
     let mut hash = Shake256::default();

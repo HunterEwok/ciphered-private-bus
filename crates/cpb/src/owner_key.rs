@@ -16,7 +16,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::codec::CipherSuite;
 use crate::crypto::drbg::HmacDrbg;
-use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, library_signer, suite_crypto};
+use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, library_signer, sign_with_new_draws, suite_crypto};
 use crate::device::random::MIN_ENTROPY_LENGTH;
 use crate::status::Status;
 
@@ -241,8 +241,13 @@ fn sign(
     let mut generator = generator_of(random_bytes, SIGNATURE_PURPOSE)?;
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let randomness = drawn.get_mut(..lengths.randomness).ok_or(Status::Internal)?;
-    generator.generate(randomness, &[]).map_err(|_| Status::Internal)?;
-    signer.sign_as_owner(private, &[content], randomness, signature).map_err(|error| match error {
+    // A signature that asks for a new random value gets the next bytes of the same generator.
+    let made = sign_with_new_draws(
+        randomness,
+        &mut |bytes| generator.generate(bytes, &[]).map_err(|_| Status::Internal),
+        &mut |bytes| signer.sign_as_owner(private, &[content], bytes, signature),
+    )?;
+    made.map_err(|error| match error {
         CryptoError::Encoding => Status::InvalidArgument,
         _ => Status::Internal,
     })

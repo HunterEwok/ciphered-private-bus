@@ -87,6 +87,29 @@ fn a_wiped_core_holds_nothing_of_bootstrapping() {
 }
 
 #[test]
+fn a_core_dropped_without_a_wipe_leaves_nothing_in_its_tables_nor_in_its_areas() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    {
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        bootstrap_on(&mut nodes, &mut disks);
+        issue(&mut nodes[HOST], None);
+        let host = &nodes[HOST].core;
+        assert!(host.peer_table.iter().any(|slot| !is_new(slot)), "the host holds a pipe");
+        assert!(host.code_table.iter().any(|slot| !is_new(slot)), "the host holds a code");
+        assert!(host.areas.device_private.iter().any(|byte| *byte != 0));
+    }
+    for memory in &memories {
+        assert!(memory.bytes.iter().all(|byte| *byte == 0), "every area is zero");
+        assert!(memory.store.iter().all(is_new) && memory.events.iter().all(is_new) && memory.log.iter().all(is_new));
+        assert!(memory.peers.iter().all(is_new) && memory.addresses.iter().all(is_new));
+        assert!(memory.copied.iter().all(is_new) && memory.taken_sessions.iter().all(is_new));
+        assert!(memory.transfers.iter().all(is_new) && memory.queue.iter().all(is_new));
+        assert!(memory.codes.iter().all(is_new), "no code stays");
+        assert!(memory.exchanges.iter().all(is_new) && memory.requests.iter().all(is_new));
+    }
+}
+
+#[test]
 fn a_new_device_wiped_in_its_bootstrapping_holds_no_code() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);

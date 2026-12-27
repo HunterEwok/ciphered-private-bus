@@ -66,7 +66,7 @@ fn derived_key_pairs_and_hedged_signatures_round_trip() {
     let crypto = crypto();
     let lengths = crypto.private_lengths();
     let (mut private, mut public) = ([0; XWING_PRIVATE_KEY], [0; XWING_PUBLIC_KEY]);
-    crypto.kem_derive_key_pair(b"input keying material", &mut private, &mut public).unwrap();
+    crypto.kem_derive_key_pair(&vec![SEED_BYTE; lengths.kem_seed], &mut private, &mut public).unwrap();
     let (mut shared, mut enc) = ([0; SHARED_SECRET], [0; XWING_CIPHERTEXT]);
     crypto
         .kem_encap(

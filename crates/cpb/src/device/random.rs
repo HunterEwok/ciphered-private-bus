@@ -27,7 +27,7 @@
 
 use core::ffi::CStr;
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::failure::{Failure, SECTION_RANDOMNESS};
 use crate::crypto::CryptoError;
@@ -173,7 +173,7 @@ impl RandomSource {
         }
         if self.gathered_length == MIN_ENTROPY_LENGTH {
             let mut pool = HmacDrbg::instantiate(self.gathered.as_slice(), &[], &[]);
-            self.gathered.fill(0);
+            self.gathered.zeroize();
             self.gathered_length = 0;
             take_in(&mut pool, rest)?;
             self.pool = Pool::Generator(pool);
@@ -216,7 +216,7 @@ impl RandomSource {
             .generate(seed.as_mut_slice(), additional.get(..additional_length).unwrap_or(&[]))
             .map_err(exhausted)?;
         self.pool = Pool::Gathering;
-        self.gathered.fill(0);
+        self.gathered.zeroize();
         self.gathered_length = 0;
         self.startup = Startup::Made { generator: HmacDrbg::instantiate(seed.as_slice(), &[], &[]), seed_number };
         self.made_seeds = seed_number;

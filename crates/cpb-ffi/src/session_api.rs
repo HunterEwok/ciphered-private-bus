@@ -11,10 +11,11 @@ use cpb::device::transmit::{Destination, TransmitPart, TransportAddress};
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
-    structure_size, with_core, with_core_read,
+    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, outputs_given_twice,
+    struct_size_of, structure_size, with_core, with_core_read,
 };
 use crate::fields::{lent, write_fields};
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -184,8 +185,9 @@ pub unsafe extern "C" fn cpb_core_handle_timeout(core: *mut CoreHandle, now: u64
 pub unsafe extern "C" fn cpb_core_poll_deadline(core: *const CoreHandle, deadline: *mut u64) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(deadline.cast_const())], &[]);
         with_core_read(core, |core| {
-            if deadline.is_null() || !deadline.is_aligned() {
+            if deadline.is_null() || !deadline.is_aligned() || given_twice {
                 return Err(Status::InvalidArgument);
             }
             let time = core.poll_deadline()?.ok_or(Status::Empty)?;
@@ -206,7 +208,11 @@ pub unsafe extern "C" fn cpb_core_poll_deadline(core: *const CoreHandle, deadlin
 pub unsafe extern "C" fn cpb_core_poll_transmit(core: *mut CoreHandle, transmit: *mut Transmit) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(transmit.cast_const())], &[]);
         with_core(core, |core| {
+            if given_twice {
+                return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
+            }
             let struct_size =
                 struct_size_of(transmit).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let part = core.poll_transmit()?.ok_or(Status::Empty)?;
@@ -231,7 +237,11 @@ pub unsafe extern "C" fn cpb_core_poll_signature_request(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(request.cast_const())], &[]);
         with_core(core, |core| {
+            if given_twice {
+                return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
+            }
             let struct_size = struct_size_of(request).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let polled = core.poll_signature_request()?.ok_or(Status::Empty)?;
             write_request(request, &polled, struct_size);

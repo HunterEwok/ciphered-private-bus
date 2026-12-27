@@ -309,8 +309,19 @@ fn event_kinds_of_the_core_are_those_of_the_header() {
         (kinds::EVENT_KIND_KEY_DROPPED, "CPB_EVENT_KEY_DROPPED"),
         (kinds::EVENT_KIND_TRANSFER_WRITABLE, "CPB_EVENT_TRANSFER_WRITABLE"),
         (kinds::EVENT_KIND_KEY_REVOCATION_CHANGED, "CPB_EVENT_KEY_REVOCATION_CHANGED"),
+        (kinds::EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED, "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED"),
+        (kinds::EVENT_KIND_SHORT_CODE_WINDOW_CLOSED, "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED"),
+        (kinds::EVENT_KIND_UPDATE_UNAVAILABLE, "CPB_EVENT_UPDATE_UNAVAILABLE"),
     ];
     for (kind, name) in cases {
         assert_eq!(kind, enumerated(name), "{name}");
     }
+    // Every kind of the header is among them: each has a number, which the last value of the
+    // enumeration, the one that gives it its width, has not.
+    let in_header = HEADER.lines().map(str::trim).filter(|line| {
+        line.strip_prefix("CPB_EVENT_")
+            .and_then(|rest| rest.split_once(" = "))
+            .is_some_and(|(_, value)| value.trim_end_matches(',').parse::<u32>().is_ok())
+    });
+    assert_eq!(in_header.count(), cases.len());
 }

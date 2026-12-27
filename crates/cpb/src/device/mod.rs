@@ -2905,10 +2905,12 @@ pub fn erase_memory(memory: &mut [MaybeUninit<u8>]) {
 }
 
 impl Drop for Core<'_> {
-    /// Erases the keys and the records in the areas of the core, also when it is dropped without
-    /// [`Core::wipe`]; the generators erase themselves.
+    /// Erases what the core holds in the memory its caller gave, also when it is dropped without
+    /// [`Core::wipe`]: the keys and the records in its areas, and every table with the keys of its
+    /// pipes and the secrets of its codes. The generators erase themselves.
     fn drop(&mut self) {
         self.areas.erase();
+        self.clear_tables();
     }
 }
 

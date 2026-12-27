@@ -7,8 +7,9 @@ use core::ffi::CStr;
 
 use cpb::status::Status;
 
-use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, given_bytes, with_core};
+use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, given_bytes, outputs_given_twice, with_core};
 use crate::fields::given_reference;
+use crate::spans::Span;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -41,9 +42,11 @@ pub unsafe extern "C" fn cpb_core_open_transfer(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        let number = Span::value(transfer_number.cast_const());
+        let given_twice = outputs_given_twice(core, &[number], &[Span::value(receiver)]);
         with_core(core, |core| {
-            let device =
-                given_reference(receiver).filter(|_| !transfer_number.is_null() && transfer_number.is_aligned());
+            let taken = !transfer_number.is_null() && transfer_number.is_aligned() && !given_twice;
+            let device = taken.then(|| given_reference(receiver)).flatten();
             let device = device.ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             let number = core.open_transfer(now, device, max_transfer_length, application_protocol)?;
             transfer_number.write(number);

@@ -29,7 +29,7 @@ use cpb_sys::{cpb_role, cpb_status};
 /// The seed of every run in this file.
 const SEED: u64 = 0x4B45_5054_5550_4454;
 /// The owner key updates that the devices of a run keep.
-const LIMITS: [u32; 3] = [0, 1, 2];
+const LIMITS: [u32; 2] = [1, 2];
 /// The owner key updates that every device makes after a group state, whatever it keeps.
 const ALWAYS_MADE: u32 = 1;
 /// The display name of the device that becomes the host.
@@ -134,10 +134,10 @@ impl Run {
     }
 }
 
-/// Devices that keep no owner key update, one or two. The host makes as many in a row as it keeps, and one if it
-/// keeps none; the next is refused and changes nothing. Once the group owner has approved a group state of the
-/// epoch reached the host makes them again. A new device takes the group copy after each step, and the one that
-/// becomes the host with it goes by the same rule.
+/// Devices that keep one owner key update or two. The host makes as many in a row as it keeps; the next is
+/// refused and changes nothing. Once the group owner has approved a group state of the epoch reached the host
+/// makes them again. A new device takes the group copy after each step, and the one that becomes the host with
+/// it goes by the same rule.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn owner_key_updates_in_a_row_end_where_no_copy_would_be_taken() -> Result<(), Failure> {

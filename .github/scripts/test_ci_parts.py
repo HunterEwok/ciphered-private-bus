@@ -135,20 +135,46 @@ class ResultTest(unittest.TestCase):
                 self.assert_failures(self.needs(rust=outcome), [f"rust: {outcome}"])
                 self.assert_failures(self.needs(model=outcome), [f"model: {outcome}"])
 
+    def test_a_job_that_is_not_required_does_not_fail_the_run(self) -> None:
+        for outcome in ("failure", "cancelled", c.SKIPPED):
+            with self.subTest(outcome):
+                needs = self.needs(rust=outcome)
+                self.assertEqual(c.failures(needs, [MODEL], ["rust"]), [])
+                self.assertEqual(c.warnings(needs, ["rust"]), [f"rust: {outcome}, which does not fail the run"])
+        self.assertEqual(c.warnings(self.needs(), ["rust"]), [])
+        self.assertEqual(c.failures(self.needs(model="failure"), [MODEL], ["rust"]), ["model: failure"])
+
     def test_nothing_may_be_left_out_when_the_changes_are_not_known(self) -> None:
         needs = self.needs(changes="failure", model=c.SKIPPED)
         needs[c.CHANGES_JOB]["outputs"] = {}
         self.assert_failures(needs, ["changes: failure", "model: skipped"])
 
+    def status(self, needs: dict[str, dict[str, object]], spared: tuple[str, ...] = ()) -> tuple[int, str]:
+        """The status of the program and what it prints for a run, with the jobs that are not required."""
+        printed = io.StringIO()
+        with (
+            mock.patch.dict("os.environ", {c.NEEDS_VARIABLE: json.dumps(needs)}),
+            mock.patch.object(c, "parts", return_value={MODEL: {}}),
+            mock.patch.object(c, "not_required", return_value=dict.fromkeys(spared, "a reason")),
+            contextlib.redirect_stdout(printed),
+        ):
+            return c.main(["result"]), printed.getvalue()
+
     def test_the_status_of_the_program_is_that_of_the_run(self) -> None:
         for needs, status in ((self.needs(), 0), (self.needs(rust="failure"), 1), ({}, 1)):
-            with (
-                self.subTest(status=status),
-                mock.patch.dict("os.environ", {c.NEEDS_VARIABLE: json.dumps(needs)}),
-                mock.patch.object(c, "parts", return_value={MODEL: {}}),
-                contextlib.redirect_stdout(io.StringIO()),
-            ):
-                self.assertEqual(c.main(["result"]), status)
+            with self.subTest(status=status):
+                self.assertEqual(self.status(needs)[0], status)
+
+    def test_a_failed_job_that_is_not_required_only_gives_a_warning(self) -> None:
+        status, printed = self.status(self.needs(rust="failure"), spared=("rust",))
+        self.assertEqual(status, 0)
+        self.assertIn("::warning::rust: failure", printed)
+        self.assertNotIn("::error::", printed)
+
+    def test_the_last_job_has_to_wait_for_a_job_that_is_not_required(self) -> None:
+        status, printed = self.status(self.needs(), spared=("links",))
+        self.assertEqual(status, 1)
+        self.assertIn("::error::links:", printed)
 
 
 class RepositoryTest(unittest.TestCase):

@@ -31,3 +31,10 @@ paths = [
   "crates/cpb-ffi/c/",
   "crates/cpb-ffi/testdata/group-of-four.bin",
 ]
+
+# The jobs of .github/workflows/ci.yml whose failure does not fail `ci-ok`, each with the reason. `ci-ok` still waits
+# for such a job and says when it did not pass, and the job shows its own result in a pull request.
+[not-required]
+links = """\
+It asks servers elsewhere, and one that does not answer says nothing about the change. The run of links.yml once a \
+week, which fails as before, is the check that the links hold."""

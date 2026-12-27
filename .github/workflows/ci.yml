@@ -9,6 +9,9 @@
 # `hygiene` stays on its own and is required too: it reads the title and the description of the pull request and runs
 # again when they change, which here would start everything again.
 #
+# The job `links` asks servers elsewhere, so its failure does not fail `ci-ok` (the table `not-required` of
+# .github/changes.toml): it shows its own result, and `ci-ok` says when it did not pass.
+#
 # The parts in .github/changes.toml run only when their files change. That is a condition of a job and not a filter
 # `paths` of a workflow, since a required check that never starts would block the merge.
 

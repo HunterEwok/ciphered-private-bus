@@ -425,6 +425,30 @@ fn only_the_side_of_a_function_calls_it() {
 }
 
 #[test]
+fn a_code_of_a_new_device_with_the_code_number_of_an_admission_request_held_is_not_accepted() {
+    let mut memories = memories(&bootstrap_config(), THREE);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let own = issue_own(&mut nodes[NEW]);
+    nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &own).unwrap();
+    start(&mut nodes[NEW], &own);
+    assert_eq!(settle_all(&mut nodes).1, []);
+    let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
+    // The code of another device with the same secret has the same code number.
+    let secret = CodeSecret::new(read_code(&own, first_suite()).unwrap().secret).unwrap();
+    let other = nodes[OTHER].device();
+    let mut of_other = Bytes::default();
+    write_code(first_suite(), &secret, &CodeNames::ByDevice { new_device: other.as_bytes() }, &mut of_other).unwrap();
+    let host = &mut nodes[HOST].core;
+    for code in [&own, &of_other.0] {
+        assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, code), Err(Status::InvalidArgument));
+        assert_eq!(host.last_error().unwrap().rule, Rule::Once);
+    }
+    // Once the group owner has refused the device, the number is that of no request.
+    host.drop_admission_request(&number).unwrap();
+    assert!(host.accept_bootstrapping_code(START, VALID_SECONDS, &of_other.0).is_ok());
+}
+
+#[test]
 fn the_codes_open_at_once_are_limited_and_one_is_open_once() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);

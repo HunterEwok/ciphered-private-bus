@@ -178,6 +178,14 @@ impl Core<'_> {
         decode_admission_request(self.areas.admission_requests.get(self.request_place(slot)?)?, &self.config).ok()
     }
 
+    /// Whether the host holds an admission request with `code_number`, written or not. The application names
+    /// a request by its code number (`api.md` 8.3), so the host holds no two with one number: what would
+    /// make the second is refused, and its code stays open.
+    pub(super) fn holds_request_with_number(&self, code_number: &[u8]) -> bool {
+        self.request_slots()
+            .any(|slot| self.read_request(slot).is_some_and(|request| request.code_number == code_number))
+    }
+
     /// Whether the host can hold the admission request of one more new device (format 8.5).
     pub(super) fn has_room_for_request(&self) -> bool {
         self.request_table.iter().any(RequestSlot::is_free)
@@ -219,11 +227,17 @@ impl Core<'_> {
     }
 
     /// Takes the first bootstrap acknowledgement that came in the exchange of slot `slot`, with the display
-    /// name `name`: it makes the admission request and closes the code (format 9.9).
+    /// name `name`: it makes the admission request and closes the code (format 9.9). One whose request would
+    /// have the code number of a request held is discarded with `CPB_CHECK_ONCE`, and its code stays open.
     pub(super) fn take_bootstrap_ack(&mut self, slot: usize, name: DisplayName<'_>) -> Result<(), Refusal> {
         let (suite, _) = self.group_crypto()?;
         let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
         let (device, code_number) = (exchange.device, exchange.code_number);
+        // Two new devices can come to one code number: that of a short code is made from the salt, which
+        // each of them chooses and sends in the clear (format 8.6).
+        if self.holds_request_with_number(code_number.as_bytes()) {
+            return Err(Discard::new(Rule::Once, SECTION_REQUESTS, here!()).of(device).into());
+        }
         let discard = Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device);
         let free = self.request_table.iter().position(RequestSlot::is_free).ok_or(discard)?;
         let order = self.requests.next.ok_or(discard)?;

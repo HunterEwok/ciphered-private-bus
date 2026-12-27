@@ -271,6 +271,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- A host could hold two admission requests with one code number, which is how the application names
+  a request: the code number of a short code comes from the salt that the new device chooses and
+  sends in the clear, and a code issued by a new device could be accepted again after it was used.
+  `cpb_core_draft_add_member` and `cpb_core_drop_admission_request` then took the first of the two.
+  The host now discards with `CPB_CHECK_ONCE` a short code announcement and a bootstrap
+  acknowledgement whose admission request would have the code number of one it holds, and the code
+  stays open; `cpb_core_accept_bootstrapping_code` gives `CPB_STATUS_INVALID_ARGUMENT` for such a
+  code.
 - A new device took a group state shown to it in a bootstrap packet that was longer than the core
   holds, one of a later minor version with more fields, when the record had room for it without the
   display name of the group. The core then could not read its own record: it queued log records with

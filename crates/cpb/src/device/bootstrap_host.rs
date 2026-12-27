@@ -211,8 +211,8 @@ impl Core<'_> {
     /// # Errors
     ///
     /// As [`Self::issue_bootstrapping_code`]; `CPB_STATUS_INVALID_ARGUMENT` also for bytes that are no
-    /// bootstrapping code of a new device in the cipher suite of the group, or for a code open
-    /// already.
+    /// bootstrapping code of a new device in the cipher suite of the group, for a code open
+    /// already, or for one whose code number an admission request held has.
     pub fn accept_bootstrapping_code(&mut self, now: u64, valid_seconds: u32, code: &[u8]) -> Result<u32, Status> {
         if self.phase != Phase::Wiped {
             self.time = now;
@@ -236,6 +236,9 @@ impl Core<'_> {
             return Err(invalid(here!()).with_rule(Rule::BootstrappingCode));
         };
         let number = code_number(crypto, read.secret).map_err(|_| internal(here!()))?;
+        if self.holds_request_with_number(number.as_bytes()) {
+            return Err(invalid(here!()).with_rule(Rule::Once));
+        }
         let new = NewCode {
             form: CodeForm::ByDevice,
             new_device: KeyReference::new(new_device).ok_or_else(|| internal(here!()))?,

@@ -784,6 +784,7 @@ fn hand_packets(world: &mut World, sender: usize, mark: usize, device: &Member) 
 /// 9.13). A transfer between them then goes through.
 ///
 /// Requirement: R-060
+/// Requirement: R-101
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more() -> Result<(), Failure> {

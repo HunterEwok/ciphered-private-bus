@@ -100,6 +100,8 @@ pub enum Command {
     OpenTransfer,
     /// `cpb_core_send_data`.
     SendData,
+    /// `cpb_core_cancel_transfer`.
+    CancelTransfer,
     /// `cpb_core_set_receive_limit`.
     SetReceiveLimit,
     /// `cpb_core_forget_transfers`.
@@ -116,6 +118,8 @@ pub enum Command {
     IssueBootstrappingCode,
     /// `cpb_core_accept_bootstrapping_code`.
     AcceptBootstrappingCode,
+    /// `cpb_core_revoke_bootstrapping_code`.
+    RevokeBootstrappingCode,
     /// `cpb_core_enter_short_code`.
     EnterShortCode,
     /// `cpb_core_issue_device_bootstrapping_code`.
@@ -126,10 +130,6 @@ pub enum Command {
     IssueShortCode,
     /// `cpb_core_open_short_code_window`.
     OpenShortCodeWindow,
-    /// `cpb_core_cancel_transfer`.
-    CancelTransfer,
-    /// `cpb_core_revoke_bootstrapping_code`.
-    RevokeBootstrappingCode,
     /// `cpb_core_close_short_code_window`.
     CloseShortCodeWindow,
     /// `cpb_core_generate_device_key`.
@@ -144,7 +144,7 @@ pub enum Command {
 
 impl Command {
     /// Every command that is an input of C.3, in the order of its row for a stopped device.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 33] = [
         Self::CreateGroup,
         Self::TakeGroupCopy,
         Self::DraftBegin,
@@ -162,6 +162,7 @@ impl Command {
         Self::SetSessionLifetime,
         Self::OpenTransfer,
         Self::SendData,
+        Self::CancelTransfer,
         Self::SetReceiveLimit,
         Self::ForgetTransfers,
         Self::ForgetPackets,
@@ -170,24 +171,19 @@ impl Command {
         Self::CertifyGroupState,
         Self::IssueBootstrappingCode,
         Self::AcceptBootstrappingCode,
+        Self::RevokeBootstrappingCode,
         Self::EnterShortCode,
         Self::IssueDeviceBootstrappingCode,
         Self::StartBootstrapping,
         Self::IssueShortCode,
         Self::OpenShortCodeWindow,
+        Self::CloseShortCodeWindow,
     ];
 
     /// The commands of the header that a state of the device may refuse and that no row of C.3
     /// names as an input.
-    pub const BESIDE_THE_TABLE: [Self; 7] = [
-        Self::CancelTransfer,
-        Self::RevokeBootstrappingCode,
-        Self::CloseShortCodeWindow,
-        Self::GenerateDeviceKey,
-        Self::SetExternalDeviceKey,
-        Self::SupplySignature,
-        Self::CancelSignatureRequest,
-    ];
+    pub const BESIDE_THE_TABLE: [Self; 4] =
+        [Self::GenerateDeviceKey, Self::SetExternalDeviceKey, Self::SupplySignature, Self::CancelSignatureRequest];
 
     /// The function of `include/cpb.h`.
     #[must_use]

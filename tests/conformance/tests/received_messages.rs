@@ -319,6 +319,10 @@ fn discarded_message_vectors_change_nothing() -> Result<(), Failure> {
 /// Requirement: R-021
 /// Requirement: R-022
 /// Requirement: R-025
+/// Requirement: R-097
+/// Requirement: R-098
+/// Requirement: R-100
+/// Requirement: R-102
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn discarded_message_vectors_change_nothing_in_a_group_member() -> Result<(), Failure> {
@@ -343,6 +347,10 @@ fn discarded_message_vectors_change_nothing_in_a_group_member() -> Result<(), Fa
 /// Requirement: R-021
 /// Requirement: R-022
 /// Requirement: R-025
+/// Requirement: R-097
+/// Requirement: R-098
+/// Requirement: R-100
+/// Requirement: R-102
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn discarded_message_vectors_change_nothing_in_a_host() -> Result<(), Failure> {

@@ -15,13 +15,15 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{Group, Member, begin_member_sessions, group_with_members, settle_network};
-use cpb_conformance::observe::required;
+use cpb_conformance::group::{
+    Group, Member, begin_member_sessions, group_with_members, reported, settle_network, state_of, step_ok,
+};
+use cpb_conformance::observe::{deliver_holding, required};
 use cpb_conformance::runs::{FIRST_DATA_PACKET, RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL, member_at, run_suite};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{CPB_MAX_PAYLOAD_LENGTH, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
@@ -92,6 +94,8 @@ fn writable_events(world: &World, sender: &Member, mark: usize, transfer: u32) -
 /// `CPB_STATUS_OK`, the queued packet is never sent, a later `cpb_core_send_data` returns
 /// `CPB_STATUS_UNKNOWN_TRANSFER`, and the place of the transfer among `max_open_transfers` is free
 /// again: with every place taken, a cancel lets the next transfer open.
+///
+/// Requirement: T-141
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_cancelled_transfer_is_forgotten_and_frees_its_place() -> Result<(), Failure> {
@@ -116,8 +120,8 @@ fn a_cancelled_transfer_is_forgotten_and_frees_its_place() -> Result<(), Failure
         &world,
         required(
             TEST,
-            &[],
-            "api.md 6.1, A.1",
+            &["T-141"],
+            "format C.3, 9.5; api.md 6.1, A.1",
             "the sender cancels a transfer whose first data packet is still queued: CPB_STATUS_OK, the queued packet \
              is not sent, and cpb_core_send_data for the transfer then returns CPB_STATUS_UNKNOWN_TRANSFER",
         ),
@@ -170,6 +174,107 @@ fn a_cancelled_transfer_is_forgotten_and_frees_its_place() -> Result<(), Failure
             && freed == Some(cpb_status::CPB_STATUS_OK)
             && again.is_ok(),
     )
+}
+
+/// Who cancels the transfer it opened, and with whom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Canceller {
+    /// A group member, of a transfer to another.
+    Member,
+    /// A group member that holds no group state certificate in its session yet, of a transfer to the host.
+    MemberWithoutCertificate,
+    /// The host, of a transfer to a group member.
+    Host,
+}
+
+impl Canceller {
+    const ALL: [Self; 3] = [Self::Member, Self::MemberWithoutCertificate, Self::Host];
+}
+
+/// Whether `receiver` reported since `mark` that it accepted a data packet of `transfer`.
+fn accepted_one_of(world: &World, receiver: &Member, mark: usize, transfer: u32) -> bool {
+    world.events_since(Participant::Device(receiver.device), mark).iter().any(|event| {
+        event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED
+            && matches!(&event.detail, EventDetail::Transfer { transfer_number, .. } if *transfer_number == transfer)
+    })
+}
+
+/// A group member, one without a group state certificate and the host each cancel a transfer whose setup packet
+/// the receiver took, while its first data packet is under way: the call returns `CPB_STATUS_OK` and the sender
+/// sends nothing about it. The receiver, which no message tells, keeps the transfer: it accepts the data packet
+/// that arrives after the cancel. To cancel the transfer again returns `CPB_STATUS_UNKNOWN_TRANSFER`.
+///
+/// Requirement: T-141
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_cancelled_transfer_stays_with_its_receiver() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/sender_commands.rs::a_cancelled_transfer_stays_with_its_receiver";
+    for canceller in Canceller::ALL {
+        let mut world = World::new(SEED);
+        let (group, first, second) = two_members(&mut world, TEST)?;
+        let (sender, receiver) = match canceller {
+            Canceller::Member => (first, second),
+            Canceller::MemberWithoutCertificate => (first, group.host.clone()),
+            Canceller::Host => (group.host.clone(), first),
+        };
+        let from_host = Participant::Device(group.host.device);
+        let waits = canceller == Canceller::MemberWithoutCertificate;
+        let is_held = |envelope: &Envelope| {
+            waits
+                && envelope.from == from_host
+                && message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+        };
+        if waits {
+            let call = world.start_session(sender.device)?;
+            step_ok(&world, TEST, "api.md 3.1", call)?;
+            deliver_holding(&mut world, is_held)?;
+        }
+        let ready = state_of(&mut world, sender.device)?.ready;
+        let begun = world.mark();
+        let (opened, transfer) =
+            world.open_transfer(sender.device, &receiver.reference, RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL)?;
+        deliver_holding(&mut world, is_held)?;
+        let taken =
+            reported(&world, Participant::Device(receiver.device), begun, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+        let given =
+            world.send_data(sender.device, &receiver.reference, transfer, FIRST_DATA_PACKET, false, PAYLOAD)?.status;
+        let under_way = world.take_in_flight();
+        let mark = world.mark();
+        let cancelled = world.cancel_transfer(sender.device, &receiver.reference, transfer)?.status;
+        let again = world.cancel_transfer(sender.device, &receiver.reference, transfer)?.status;
+        settle_network(&mut world, TEST)?;
+        let sent = packets_to(&world, &sender, &receiver, mark);
+        for envelope in under_way.into_iter().filter(|envelope| envelope.from == Participant::Device(sender.device)) {
+            let _ = world.inject(Participant::Device(receiver.device), &envelope.from_address, envelope.bytes)?;
+        }
+        let accepted = accepted_one_of(&world, &receiver, mark, transfer);
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-141"],
+                "format C.3, 9.5; api.md 6.1, A.1",
+                "a group member, also one without a group state certificate, and the host cancel a transfer they \
+                 opened: CPB_STATUS_OK, no packet is sent to the receiver, and to cancel it again returns \
+                 CPB_STATUS_UNKNOWN_TRANSFER; the receiver keeps the transfer and accepts the data packet that was \
+                 under way",
+            ),
+            &format!(
+                "{canceller:?}: ready {ready}; open {:?}, taken by the receiver {taken}; data packet {given:?}; cancel \
+                 {cancelled:?}, again {again:?}; packets sent after the cancel {sent}; data packet accepted {accepted}",
+                opened.status
+            ),
+            ready != waits
+                && opened.is_ok()
+                && taken
+                && given == cpb_status::CPB_STATUS_OK
+                && cancelled == cpb_status::CPB_STATUS_OK
+                && again == cpb_status::CPB_STATUS_UNKNOWN_TRANSFER
+                && sent == 0
+                && accepted,
+        )?;
+    }
+    Ok(())
 }
 
 /// A transfer reports `CPB_EVENT_TRANSFER_WRITABLE` when it is opened, with room for

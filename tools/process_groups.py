@@ -96,6 +96,13 @@ class Processes:
             if group in self.running:
                 end_group(group)
 
+    def ask_to_end(self) -> None:
+        """Asks every process to end by itself, and starts no other."""
+        with self.lock:
+            self.is_stopped = True
+            for group in self.running:
+                end_group(group, signal.SIGTERM)
+
     def stop(self) -> None:
         """Ends every process, and starts no other."""
         with self.lock:
@@ -115,9 +122,9 @@ class Processes:
         say(f"MEMORY: the runs held {sum(held.values()) / BYTES_OF_A_GIB:.1f} GiB; the largest was ended")
 
 
-def end_group(group: int) -> None:
+def end_group(group: int, by: signal.Signals = signal.SIGKILL) -> None:
     try:
-        os.killpg(group, signal.SIGKILL)
+        os.killpg(group, by)
     except ProcessLookupError:
         return
 

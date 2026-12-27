@@ -19,7 +19,10 @@
 # AddressSanitizer too. With CPB_LIBRARY_BUILD=unoptimized the compiler leaves the code of this repository's packages
 # as it is written, for a checker that takes a decision of optimized code for one of the source, as Valgrind can; the
 # packages they depend on, the cryptography among them, are optimized as in the released library, since such a checker
-# is too slow for them otherwise. RUSTFLAGS reach every build: --cfg cpb_mldsa_backend="mldsa_native" chooses the
+# is too slow for them otherwise. With CPB_LIBRARY_BUILD=instrumented it builds the library for tools/run_guided_group.py:
+# the code of this repository's packages counts which of its branches run (tools/instrumented_rustc.sh), and the library
+# has no names of functions and no places of the sources beside those that its messages hold. Only a program with
+# libFuzzer in it can load such a library. RUSTFLAGS reach every build: --cfg cpb_mldsa_backend="mldsa_native" chooses the
 # other implementation of ML-DSA.
 #
 #   sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER [PART_LEFT_OUT]
@@ -88,7 +91,15 @@ case ${CPB_LIBRARY_BUILD:-released} in
         optimized_packages='profile.release.package."*".opt-level=3'
         export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
         ;;
-    *) echo "CPB_LIBRARY_BUILD is released, sanitized or unoptimized" >&2; exit 2 ;;
+    instrumented)
+        export RUSTC_WORKSPACE_WRAPPER="$root/tools/instrumented_rustc.sh"
+        # The packages stay apart, so that only those of the workspace count.
+        export CARGO_PROFILE_RELEASE_LTO=off
+        export CARGO_PROFILE_RELEASE_DEBUG=none
+        # The functions of libFuzzer are in the program that loads the library.
+        undefined_symbols="-Wl,-z,undefs -Wl,--strip-all"
+        ;;
+    *) echo "CPB_LIBRARY_BUILD is released, sanitized, unoptimized or instrumented" >&2; exit 2 ;;
 esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

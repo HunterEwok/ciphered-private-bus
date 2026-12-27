@@ -109,7 +109,9 @@ The rest of this file records the conventions the maintainer follows.
   records. CI runs them every night; `python3 tools/run_fuzzers.py SECONDS FOLDER` runs them here
   ([tools/fuzz/README.md](tools/fuzz/README.md)). The fuzzers of the conformance suite run every night too,
   with new inputs; `tools/run_suite_fuzzers.py` says how to run them here. `tools/run_random_tests.py` runs both
-  until it is stopped, on all processors. An input at which a fuzzer failed becomes a test in the change that
+  until it is stopped, on all processors. `tools/run_guided_group.py` searches among the lives of a whole group and
+  goes on from those that reach new code of the library ([tools/fuzz-group/README.md](tools/fuzz-group/README.md)). An
+  input at which a fuzzer failed becomes a test in the change that
   corrects the fault.
 - **Checks of memory.** `tools/run_memory_checks.py` runs every test of the conformance suite with AddressSanitizer or
   Valgrind and says of each report whether it names the library or the tests. With Valgrind and a library built with

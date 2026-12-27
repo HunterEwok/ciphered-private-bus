@@ -8,7 +8,8 @@
 # and tools/make_application_protocol_vectors.py write; that every algorithm of the cipher suites in
 # tools/cpb_crypto passes the vectors of its defining text and of the published collections; that
 # the cryptographic vectors of the bus are what tools/make_crypto_vectors.py writes; and that the
-# simulator and the tests of the bus and of the application protocols build and run on the stub library.
+# simulator and the tests of the bus and of the application protocols build and run on the stub library, and so does
+# the guided search among the lives of a group (tools/fuzz-group).
 
 name: conformance
 
@@ -139,3 +140,20 @@ jobs:
         env:
           CPB_PYTHON: ${{ runner.temp }}/crypto/bin/python
         run: cargo test --workspace --locked
+      - name: Formatting and Clippy of the target of the guided search
+        working-directory: tools/fuzz-group
+        run: |
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
+      # The stub supports no cipher suite, so no life is played: this shows that the parts work together.
+      - name: Run the guided search and make its corpus smaller, on a stub library that counts what it reaches
+        working-directory: .
+        env:
+          CPB_LIBRARY_DIR: ${{ runner.temp }}/instrumented-stub
+          SECONDS_OF_SEARCH: 10
+        run: |
+          CPB_LIBRARY_BUILD=instrumented sh tools/build_stub.sh "$CPB_LIBRARY_DIR"
+          python3 tools/run_guided_group.py "$SECONDS_OF_SEARCH" --without-a-group \
+            --corpus "$RUNNER_TEMP/lives" --findings "$RUNNER_TEMP/found-in-the-search"
+          python3 tools/run_guided_group.py --merge --without-a-group \
+            --corpus "$RUNNER_TEMP/lives" --findings "$RUNNER_TEMP/found-in-the-merge"

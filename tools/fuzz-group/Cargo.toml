@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The search among the lives of a group that is guided by the code of the library they reach: libFuzzer, the
+# simulator and a library of include/cpb.h, which CPB_LIBRARY_DIR names. README.md says how to run it. It is a
+# workspace of its own, since the workspace of the tests has no dependencies from elsewhere.
+
+[workspace]
+
+[package]
+name = "cpb-guided-group"
+description = "A search among the lives of a group of core devices, guided by the code they reach"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+authors = ["HunterEwok"]
+publish = false
+build = "../../tests/rpath.rs"
+
+[dependencies]
+cpb-conformance = { path = "../../tests/conformance" }
+cpb-simulator = { path = "../../tests/simulator" }
+cpb-sys = { path = "../../tests/cpb-sys" }
+libfuzzer-sys = "=0.4.13"
+
+[[bin]]
+name = "guided-group"
+path = "src/main.rs"
+test = false
+doc = false
+bench = false
+
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

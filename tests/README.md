@@ -470,7 +470,8 @@ rest
 
 A life begins from the records of a group that is made once, so that short lives are quick. The choices of a step
 stand in its own line alone: a line changed, added or taken out leaves the other steps as they were. A script
-has a form of bytes too, in which any bytes are one, for a search that changes them.
+has a form of bytes too, in which any bytes are one: `tools/run_guided_group.py` searches among them for lives that
+reach new code of the library ([`tools/fuzz-group/README.md`](../tools/fuzz-group/README.md)).
 
 `kept_lives_of_a_group` plays the files of `conformance/kept-lives`. The finding of each test of `kept_lives.rs`
 ends with the script of its life: saved as a file of that folder, it is played from then on, and

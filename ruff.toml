@@ -42,6 +42,7 @@ allowed-confusables = ["×", "–", "‘", "’"]
 "tools/run_tests.py" = ["S603"]
 # It runs the test programs Cargo built, and cargo-fuzz.
 "tools/run_random_tests.py" = ["S603"]
+"tools/run_guided_group.py" = ["S603"]
 "tools/process_groups.py" = ["S603"]
 # It runs nm and rustc.
 "tools/run_memory_checks.py" = ["S603", "S607"]
@@ -53,4 +54,4 @@ allowed-confusables = ["×", "–", "‘", "’"]
 "tools/run_fuzzers.py" = ["S603", "S607"]
 "tools/measure_corpus_coverage.py" = ["S603", "S607"]
 # It runs git and the script under test.
-"tools/test_build_core_library.py" = ["S603"]
+"tools/test_build_core_library.py" = ["S603", "S607"]

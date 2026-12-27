@@ -45,15 +45,27 @@ name = "dependency"
 version = "0.0.0"
 """
 SOURCE = """#[unsafe(no_mangle)]
-pub extern "C" fn cpb_interface_version() -> u32 {
+pub extern "C" fn cpb_api_version() -> u32 {
     0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cpb_core_poll_deadline(number: u32) -> u32 {
+    if number > 3 { dependency::other(number) } else { number }
 }
 
 #[unsafe(no_mangle)]
 pub static OPTIMIZATION: [&str; 2] = [concat!("the package at level ", env!("LEVEL")), dependency::OPTIMIZATION];
 """
 SOURCE_OF_DEPENDENCY = """pub const OPTIMIZATION: &str = concat!("the dependency at level ", env!("LEVEL"));
+
+#[inline(never)]
+pub fn other(number: u32) -> u32 {
+    if number > 9 { number / 2 } else { number + 1 }
+}
 """
+# The function of libFuzzer that a module calls whose branches are counted.
+COUNTING = "__sanitizer_cov_8bit_counters_init"
 # Tells a package at which level of optimization it is built.
 BUILD_SCRIPT = """fn main() {
     println!("cargo::rustc-env=LEVEL={}", std::env::var("OPT_LEVEL").unwrap());
@@ -107,6 +119,23 @@ class BuildOfTheLibraryTest(unittest.TestCase):
     def test_the_released_library_is_optimized_whole(self) -> None:
         self.assertIn("build: released", self.build())
         self.assertEqual(self.levels(), [b"the dependency at level 3", b"the package at level 3"])
+
+    def test_only_the_package_of_an_instrumented_library_counts(self) -> None:
+        self.assertIn("build: instrumented", self.build(CPB_LIBRARY_BUILD="instrumented"))
+        counting = [line for line in self.names("libcpb.a", "-A").splitlines() if line.endswith(COUNTING)]
+        self.assertTrue(counting)
+        self.assertTrue(all("cpb_ffi" in line and "dependency-" not in line for line in counting), counting)
+        self.assertIn(f"U {COUNTING}", self.names("libcpb.so", "--dynamic"))
+        self.assertEqual(self.names("libcpb.so"), "")
+
+    def test_the_released_library_counts_nothing(self) -> None:
+        self.build()
+        self.assertNotIn(COUNTING, self.names("libcpb.a"))
+
+    def names(self, library: str, *options: str) -> str:
+        """The names in a file of the built library, as nm lists them."""
+        command = ["nm", *options, str(self.output / library)]
+        return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
     def test_the_system_libraries_are_read_without_the_codes_of_colours(self) -> None:
         lines = self.build(CARGO_TERM_COLOR="always")

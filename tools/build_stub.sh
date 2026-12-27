@@ -8,6 +8,9 @@
 #
 #   sh tools/build_stub.sh OUTPUT_FOLDER
 #   cd tests && CPB_LIBRARY_DIR=OUTPUT_FOLDER cargo test --workspace
+#
+# With CPB_LIBRARY_BUILD=instrumented the stubs count which of their branches run, as a library for
+# tools/run_guided_group.py does; that takes clang.
 
 set -eu
 
@@ -19,12 +22,24 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$1"
 output=$(cd "$1" && pwd)
 compiler=${CC:-cc}
+counting=
+undefined_symbols=
+case ${CPB_LIBRARY_BUILD:-released} in
+    released) ;;
+    instrumented)
+        compiler=clang
+        counting=-fsanitize-coverage=inline-8bit-counters,pc-table
+        # The functions of libFuzzer are in the program that loads the library.
+        undefined_symbols=-Wl,-z,undefs
+        ;;
+    *) echo "CPB_LIBRARY_BUILD is released or instrumented for the stub" >&2; exit 2 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 for stub in cpb_stub cpb_application_protocols_stub; do
-    "$compiler" -std=c11 -Wall -Wextra -Werror -pedantic -fPIC -I"$root/include" \
+    "$compiler" -std=c11 -Wall -Wextra -Werror -pedantic -fPIC ${counting:+"$counting"} -I"$root/include" \
         -c "$root/tests/stub/$stub.c" -o "$work/$stub.o"
 done
 ar rcs "$work/libcpb.a" "$work/cpb_stub.o" "$work/cpb_application_protocols_stub.o"
-sh "$root/tools/wrap_library.sh" "$work/libcpb.a" "$output" cpb-application-protocols-sys
+NATIVE_LIBRARIES=$undefined_symbols sh "$root/tools/wrap_library.sh" "$work/libcpb.a" "$output" cpb-application-protocols-sys

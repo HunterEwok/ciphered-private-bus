@@ -604,6 +604,11 @@ fn a_record_of_the_group_read_alone_is_refused_when_it_is_given_back() {
     let mut tailed = group_of(&public);
     tailed.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
     assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
+    // The core writes no record of such a group state: the fields before the message are those of the
+    // record it writes of the group state without the tail.
+    let written = group.group_state_record();
+    let before_message = written.len() - group.state.len();
+    let tailed_record = [&written[..before_message], &tailed.state[..]].concat();
     // A value that names no suite: a registered suite this configuration lacks is refused as
     // unsupported instead (see `records_of_another_suite_than_the_device_key_are_refused`).
     let mut other_suite = group.host_line_record();
@@ -612,7 +617,7 @@ fn a_record_of_the_group_read_alone_is_refused_when_it_is_given_back() {
     let cases = [
         (RecordKind::Group, longer, Status::InvalidRecord),
         (RecordKind::OwnLine, shorter, Status::InvalidRecord),
-        (RecordKind::GroupState, tailed.group_state_record(), Status::InvalidRecord),
+        (RecordKind::GroupState, tailed_record, Status::InvalidRecord),
         (RecordKind::HostLine, other_suite, Status::InvalidRecord),
     ];
     for (kind, bytes, status) in cases {

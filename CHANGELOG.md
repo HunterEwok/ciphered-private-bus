@@ -271,6 +271,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   not go on yet, the state snapshot of a host that had issued no group state certificate showed
   the group of its records. A host without a group state whose records of copied keys were refused
   kept that role in the snapshot. Both now show a device outside a group, as before the start.
+- A new device took a group state shown to it in a bootstrap packet that was longer than the core
+  holds, one of a later minor version with more fields, when the record had room for it without the
+  display name of the group. The core then could not read its own record: it queued log records with
+  `CPB_STATUS_INTERNAL` at every call, and after a restart refused the record with
+  `CPB_STATUS_INVALID_RECORD`. Such a packet is now discarded with `CPB_CHECK_CAPACITY` and nothing of
+  it is written. A group state that long offered to a group member is discarded with
+  `CPB_CHECK_CAPACITY` too, where the log record named `CPB_CHECK_MALFORMED`.
 - `cpb_core_approve_draft` gave `CPB_STATUS_OK` while the record of the random seed of this startup
   was not confirmed, and the approval then waited for it without telling the application; if that
   record failed, a host without a group state stayed there until it was told the time. It now gives

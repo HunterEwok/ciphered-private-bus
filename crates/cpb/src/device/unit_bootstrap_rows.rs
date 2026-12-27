@@ -19,16 +19,19 @@ use serde_json::Value;
 use super::Core;
 use super::bootstrap_codes::CodeCloseReason;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
+use super::group::TAIL_ALLOWANCE;
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::seal_into;
 use super::unit_bootstrap_support::*;
 use super::unit_copied::evidence_of;
-use super::unit_packets_support::{device_private, sealed_by};
+use super::unit_group_support::TestGroup;
+use super::unit_packets_support::{LATER_MINOR_VERSION, device_private, sealed_by};
 use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, signed_with};
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{
-    Element, LinePacketContent, MessageKind, NamedLine, PACKET_HEADER_LENGTH, PacketContent, PacketKind, Reader,
+    AnyMessage, BootstrapPacketContent, Element, LinePacketContent, MessageKind, NamedLine, PACKET_HEADER_LENGTH,
+    PacketContent, PacketKind, ProvenLine, Reader,
 };
 use crate::crypto::suite_crypto;
 use crate::limits::FailedOpenCounter;
@@ -170,6 +173,66 @@ fn sealed_in_exchange(core: &mut Core<'_>, content: &PacketContent<'_>) -> Vec<u
     let length = seal_into(suite_crypto(suite).unwrap(), suite, keys, content, &mut out).unwrap().unwrap();
     out.truncate(length);
     out
+}
+
+/// More log records than a device queues for one message.
+const MOST_LOG_RECORDS: usize = 64;
+/// The fields of a later minor version at the end of a message: one byte more than the core holds
+/// (`group::TAIL_ALLOWANCE`).
+const ONE_BYTE_TAIL: &[u8] = &[0];
+
+/// The group state of `group` signed again with a field of a later minor version: in the group state itself
+/// or, if `in_confirmation`, in its owner key confirmation.
+fn group_state_with_a_tail(group: &TestGroup, in_confirmation: bool) -> TestGroup {
+    let mut longer = group.clone();
+    if in_confirmation {
+        longer.confirmation_tail = ONE_BYTE_TAIL.to_vec();
+        longer.sign();
+    } else {
+        longer.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
+    }
+    longer
+}
+
+#[test]
+fn a_group_state_shown_that_is_longer_than_the_device_holds_is_discarded_and_nothing_of_it_written() {
+    assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
+    for in_confirmation in [false, true] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+        let longer = group_state_with_a_tail(&group, in_confirmation);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        let shown = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+        let Ok(AnyMessage::GroupState(group_state)) = AnyMessage::decode(&longer.state, first_suite()) else {
+            panic!("the group state with a tail is well formed")
+        };
+        let line = longer.proven_line(HOST_LINE);
+        let line = ProvenLine::read(&mut Reader::new(&line), first_suite()).unwrap();
+        let content = PacketContent::Bootstrap(BootstrapPacketContent {
+            group_state,
+            host_line: line.line,
+            host_line_proof: line.proof,
+        });
+        let packet = sealed_in_exchange(&mut nodes[HOST].core, &content);
+        // The device holds no group state that long: it writes no record of it, and reports no error of
+        // its own.
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &packet), Err(Rule::Capacity));
+        assert_eq!(store_on(&mut nodes[NEW], &mut disks[NEW]), []);
+        let logged: Vec<_> =
+            core::iter::from_fn(|| nodes[NEW].core.poll_log().unwrap()).take(MOST_LOG_RECORDS).collect();
+        assert!(logged.len() < MOST_LOG_RECORDS, "log records without end");
+        assert!(logged.iter().all(|record| record.status != Status::Internal), "{logged:?}");
+        // It starts from what it wrote, outside any group.
+        let mut memory = Memory::new(&bootstrap_config(), 0);
+        let mut restarted = disks[NEW].restart(&mut memory, &nodes[NEW]);
+        assert_eq!(start_on(&mut restarted, &mut disks[NEW]), Ok(()));
+        assert_eq!(restarted.core.state().role, Role::Outside);
+        // Without a restart its bootstrapping goes on: it takes the group state that its host holds.
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &shown.bytes), Ok(()));
+        settle_on(&mut nodes, &mut disks);
+        assert_eq!(nodes[NEW].core.state().group_state_number, SHOWN);
+    }
 }
 
 #[test]

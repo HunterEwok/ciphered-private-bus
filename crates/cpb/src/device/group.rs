@@ -50,8 +50,8 @@
 //! group state update packet of the same group state (format 9.7).
 
 use crate::codec::{
-    CipherSuite, DecodeError, Element, EncodeError, Group, GroupState, GroupStateLine, InclusionProof, Label,
-    MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, Place, ProvenLine, Reader,
+    CipherSuite, DecodeError, Element, EncodeError, EncodeProblem, Group, GroupState, GroupStateLine, InclusionProof,
+    Label, MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, Place, ProvenLine, Reader,
     RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter, bitmap_length, label, split_signature,
 };
 use crate::crypto::schedule::ref_hash;
@@ -519,7 +519,7 @@ pub fn decode_host_line<'a>(bytes: &'a [u8], config: &Config) -> Result<HostLine
 ///
 /// # Errors
 ///
-/// As [`encode_group_record`].
+/// As [`encode_group_state_record_with`].
 pub(crate) fn encode_group_state_record(
     suite: CipherSuite,
     generation: u32,
@@ -536,12 +536,30 @@ pub(crate) fn encode_group_state_record(
     )
 }
 
+/// Passes on to a sink no more bytes than the core holds of one message.
+struct AtMost<'s> {
+    /// Where the bytes go.
+    sink: &'s mut dyn Sink,
+    /// The bytes it still passes on.
+    left: usize,
+}
+
+impl Sink for AtMost<'_> {
+    fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
+        let longer = EncodeError::new(EncodeProblem::BufferTooSmall, place);
+        self.left = self.left.checked_sub(bytes.len()).ok_or(longer)?;
+        self.sink.put(bytes, place)
+    }
+}
+
 /// Writes the record of a group state of `generation` whose `GroupState` message `write` writes,
 /// with the group's display name if the core holds it.
 ///
 /// # Errors
 ///
-/// As [`encode_group_record`].
+/// As [`encode_group_record`], and for a group state longer than the core holds, the longest of this
+/// minor version and [`TAIL_ALLOWANCE`] more (format 3.3): the core would not read the record of it,
+/// whatever room the area has.
 pub(crate) fn encode_group_state_record_with(
     suite: CipherSuite,
     generation: u32,
@@ -555,7 +573,7 @@ pub(crate) fn encode_group_state_record_with(
         &|sink| {
             sink.put(&generation.to_be_bytes(), place(GROUP_STATE_RECORD, "generation"))?;
             write_optional_name(sink, suite, group_name, GROUP_STATE_RECORD)?;
-            write(sink)
+            write(&mut AtMost { sink, left: group_state_length(suite).saturating_add(TAIL_ALLOWANCE) })
         },
         out,
     )

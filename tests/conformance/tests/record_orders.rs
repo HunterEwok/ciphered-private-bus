@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use cpb_conformance::catalog::short_code_digits;
-use cpb_conformance::core_commands::{Arguments, Command, arguments, donor, invoke};
+use cpb_conformance::core_commands::{Arguments, Command, Refusal, arguments, donor, invoke};
 use cpb_conformance::group::{application_data_hash_of, draft_first_state, state_of, step, step_ok};
 use cpb_conformance::manage::{approve_draft, give_group_copy, last_group_copy, update_owner_key_on};
 use cpb_conformance::observe::{asks_to_store, required};
@@ -319,8 +319,27 @@ fn records_given_back_with_polls_between_them_start_the_same_device() -> Result<
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The status of a command called while records were given back, and what the device then started as.
-type AfterACommand = (cpb_status, Result<Started, String>);
+/// What a command called while records were given back did, and what the device then started as.
+struct AfterACommand {
+    answer: cpb_status,
+    /// What the core gave after the command and before the next record: store requests, events, signature
+    /// requests and messages, in words.
+    gave: Vec<String>,
+    started: Result<Started, String>,
+}
+
+/// What `device` gave since `mark` beside log records.
+fn given_since(world: &World, device: usize, mark: usize) -> Vec<String> {
+    let participant = Participant::Device(device);
+    let mut gave = Vec::new();
+    if !world.stores_asked_since(participant, mark).is_empty() {
+        gave.push(asked_while_loading(world, device, mark));
+    }
+    gave.extend(world.events_since(participant, mark).iter().map(|event| format!("{:?}", event.kind)));
+    gave.extend(world.signature_requests_since(participant, mark).iter().map(|id| format!("signature request {id}")));
+    gave.extend(world.sent_since(participant, mark).iter().map(|sent| format!("message {}", sent.id)));
+    gave
+}
 
 /// The device gets the first `count` of its records back, then `command` is called, then it gets the others and
 /// starts.
@@ -336,28 +355,29 @@ fn starts_with_a_command_between(
         _ => in_order.into_iter().skip(count).collect(),
     };
     let mut answer = cpb_status::CPB_STATUS_OK;
+    let mut gave = Vec::new();
     let started = starts_after(off, |world, device| {
         let first = world.prepare_device(device, Start { record_order, first_records: count, ..Start::default() })?;
+        // What the records alone give rise to is not the work of the command.
+        world.settle(Participant::Device(device))?;
+        let mark = world.mark();
         answer = invoke(world, device, command, given)?.status;
+        gave = given_since(world, device, mark);
         Ok(vec![first, world.give_back(device, &others)?])
     })?;
-    Ok((answer, started))
+    Ok(AfterACommand { answer, gave, started })
 }
 
-/// Whether the text lets the application call `command` once the first `count` records of `off` are back. A core
-/// that was not given the device key yet cannot know that the device has one, so it may make or take another.
-fn can_be_called(off: &Off, (record_order, count): (RecordOrder, usize), command: Command) -> bool {
+/// Whether the text says what `command` does once the first `count` records are back. A core that was given
+/// none of them cannot know that the device has a key, so it may make or take another.
+fn can_be_called(count: usize, command: Command) -> bool {
     let gives_a_key = matches!(command, Command::GenerateDeviceKey | Command::SetExternalDeviceKey);
-    let mut names = off.records.names();
-    if record_order == RecordOrder::Reversed {
-        names.reverse();
-    }
-    let has_a_key = names.iter().take(count).any(|name| name.kind == cpb_record_kind::CPB_RECORD_DEVICE_KEY.0);
-    (!gives_a_key || has_a_key) && (!command.needs_short_code() || short_code_digits(life_cycle_suite()) > 0)
+    (!gives_a_key || count > 0) && (!command.needs_short_code() || short_code_digits(life_cycle_suite()) > 0)
 }
 
 /// Each device of `HOLDERS` gets some of its records back, then a command for a new device is called, then it
-/// gets the others: it takes them all and is the device it is without that command.
+/// gets the others: it takes them all and is the device it is without that command. Once a record is back, the
+/// core refuses the command and gives nothing.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_command_called_before_all_records_are_back_keeps_none_from_loading() -> Result<(), Failure> {
@@ -380,20 +400,27 @@ fn a_command_called_before_all_records_are_back_keeps_none_from_loading() -> Res
             .flat_map(|order| (0..off.records.len()).map(move |count| (order, count)));
         let runs: Vec<_> = points.flat_map(|point| FOR_A_NEW_DEVICE.map(|command| (point, command))).collect();
         for (point, command) in runs {
-            if !can_be_called(&off, point, command) {
+            let (order, count) = point;
+            if !can_be_called(count, command) {
                 continue;
             }
             let came = starts_with_a_command_between(&mut off, point, command, &given);
             let (told, held) = match &came {
-                Ok((answer, Ok(started))) => {
+                Ok(AfterACommand { answer, gave, started: Ok(started) }) => {
                     let differs = started.differs_in(&expected);
-                    let held = differs.is_empty() && *answer != cpb_status::CPB_STATUS_INTERNAL;
-                    (format!("{answer:?}; then role {:?}; it differs in {differs:?}", started.role), held)
+                    let is_refused = Refusal::AnyRefusal.admits(*answer) && gave.is_empty();
+                    let is_lawful = if count > 0 { is_refused } else { *answer != cpb_status::CPB_STATUS_INTERNAL };
+                    let told = format!(
+                        "{answer:?} and gave {gave:?}; then role {:?}; it differs in {differs:?}",
+                        started.role
+                    );
+                    (told, differs.is_empty() && is_lawful)
                 }
-                Ok((answer, Err(refused))) => (format!("{answer:?}; then {refused}"), false),
+                Ok(AfterACommand { answer, gave, started: Err(refused) }) => {
+                    (format!("{answer:?} and gave {gave:?}; then {refused}"), false)
+                }
                 Err(failure) => (format!("{failure:?}"), false),
             };
-            let (order, count) = point;
             let observed = format!(
                 "{}, {with:?}, after {count} of {} records, {order:?}, {} returned {told}",
                 state.name(),
@@ -404,10 +431,11 @@ fn a_command_called_before_all_records_are_back_keeps_none_from_loading() -> Res
                 TEST,
                 &[],
                 "api.md 3.1, 5.2, 5.3, A.1; format C.3 startup",
-                "a command for a new device, called after some of the records are given back, whatever it returns, \
-                 keeps no other record from being given back: each cpb_core_load_record returns CPB_STATUS_OK and \
-                 the device then starts as the one it is without that command: the same role, epoch, group state, \
-                 boot count and records",
+                "a command for a new device, called before all of the records are given back, keeps no other record \
+                 from being given back: each cpb_core_load_record returns CPB_STATUS_OK and the device then starts as \
+                 the one it is without that command: the same role, epoch, group state, boot count and records; once \
+                 a record is given back, the command is refused and gives rise to no store request, event, signature \
+                 request or message",
             );
             if record(&off.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);

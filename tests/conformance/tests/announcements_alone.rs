@@ -20,7 +20,8 @@ use std::collections::BTreeSet;
 use cpb_conformance::announcements::{all_announced, alone};
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, bootstrap_captured_device, bootstrap_with_captured_code,
-    bytes_of, captured_host_group, captured_host_with_members, join, sealed, start_and_pair, supported_suites,
+    bytes_of, captured_host_group, captured_host_with_members, join, sealed, start_and_pair, steps_since,
+    supported_suites, took_step,
 };
 use cpb_conformance::group::{
     Group, approve_held_devices, begin_member_sessions, event_kinds, group_with_members, hosted_group, new_device,
@@ -29,7 +30,9 @@ use cpb_conformance::group::{
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{deliver_holding, holds_record, reported_kind, required, sent_kinds, sent_to};
-use cpb_conformance::states::{DeviceState, discard_claim, discards_naming, expect_state, message_kind, sends_back};
+use cpb_conformance::states::{
+    DeviceState, discard_claim, done_in_place_of_a_discard, expect_state, message_kind, sends_back,
+};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
@@ -104,6 +107,15 @@ struct Scene {
     sender: CapturedDevice,
     /// The announcements the captured device sent in its current session, each without a line.
     sent: Vec<Vec<u8>>,
+}
+
+/// What a device did with an announcement.
+struct Taken {
+    status: cpb_status,
+    /// The kinds of the messages it sent at once.
+    sent: Vec<cpb_message_kind>,
+    /// All of it, for a result line.
+    observed: String,
 }
 
 /// The next session of the captured device has a boot count that leaves room for lower ones.
@@ -181,6 +193,22 @@ impl Scene {
         Ok((Self { world, captured, receiver, reference, sender, sent: Vec::new() }, group))
     }
 
+    /// A core host that has the keys of a bootstrapping exchange with the captured new device and no admission
+    /// request of it: the device held its bootstrap acknowledgement back.
+    fn before_the_request(test: &str, suite: cpb_cipher_suite) -> Result<Self, Failure> {
+        let (mut scene, _) = Self::before_a_bootstrapping(test, suite)?;
+        let Self { world, captured, sender, .. } = &mut scene;
+        captured.set(world, sender, "send_bootstrap_ack", Value::Bool(false))?;
+        let mark = world.mark();
+        scene.accepts_a_code(test)?;
+        settle_network(&mut scene.world, test)?;
+        let steps = steps_since(&scene.world, &scene.sender, mark);
+        let expected = "a host bootstraps a new device: the device takes its bootstrap packet";
+        let is_shown = took_step(&scene.world, &scene.sender, mark, "bootstrapped");
+        step(&scene.world, test, "format 8.4, 9.9", expected, &steps, is_shown)?;
+        Ok(scene)
+    }
+
     /// The captured new device accepts a code of the core host; what follows is in flight.
     fn accepts_a_code(&mut self, test: &str) -> Result<(), Failure> {
         let Self { world, captured, receiver, sender, .. } = self;
@@ -191,13 +219,24 @@ impl Scene {
         Ok(())
     }
 
-    /// The receiver is given a `SessionAnnouncement` of the current session of the captured device. Gives the
-    /// status of the call and the kinds of the messages the receiver sent at once.
-    fn is_given_the_current_session(&mut self) -> Result<(cpb_status, Vec<cpb_message_kind>), Failure> {
+    /// Whether the receiver keeps evidence or the reference of a copied key.
+    fn copied_key_kept(&self) -> bool {
+        COPIED_KEY_RECORDS.into_iter().any(|kind| holds_record(&self.world, self.receiver, kind))
+    }
+
+    /// The receiver is given a `SessionAnnouncement` of the current session of the captured device.
+    fn is_given_the_current_session(&mut self) -> Result<Taken, Failure> {
         let bytes = self.announcement(Form::ToAll, Session::Current)?;
+        let participant = Participant::Device(self.receiver);
         let mark = self.world.mark();
-        let call = self.world.inject(Participant::Device(self.receiver), &self.sender.address, bytes)?;
-        Ok((call.status, sent_kinds(&self.world, self.receiver, mark)))
+        let call = self.world.inject(participant, &self.sender.address, bytes)?;
+        let sent = sent_kinds(&self.world, self.receiver, mark);
+        let checks: Vec<_> = self.world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+        let events = event_kinds(&self.world, participant, mark);
+        let kept = self.copied_key_kept();
+        let observed =
+            format!("{:?}; checks {checks:?}; sent {sent:?}; events: {events}; copied key kept {kept}", call.status);
+        Ok(Taken { status: call.status, sent, observed })
     }
 
     /// The different addressed session announcements the receiver sent to the captured device since `mark`: one
@@ -243,7 +282,8 @@ impl Scene {
         alone(world, captured, sender, bytes_of(&answer, "bytes")?)
     }
 
-    /// The receiver discards the announcement by `check` and does nothing else. Gives what was given if not so.
+    /// The receiver discards the announcement by `check` and does nothing else. Gives what was given and what the
+    /// receiver did if not so.
     fn discards(
         &mut self,
         (test, requirements): (&str, &[&str]),
@@ -257,8 +297,12 @@ impl Scene {
              CPB_STATUS_DISCARDED, the log names {check:?}, nothing sent, stored or reported"
         );
         let claim = discard_claim(test, requirements, "format 7.2, 7.3, 7.5, C.3; api.md A.5", &expected);
-        let held = discards_naming(&mut self.world, claim, self.receiver, &self.sender.address, bytes, check)?;
-        Ok((!held).then(|| format!("{form:?}, session {session:?}: not discarded as {check:?} says, or answered")))
+        let message = (self.sender.address.as_slice(), bytes);
+        let done = done_in_place_of_a_discard(&mut self.world, claim, self.receiver, message, check)?;
+        let kept = self.copied_key_kept();
+        Ok(done.map(|done| {
+            format!("{form:?}, session {session:?}, in place of a discard by {check:?}: {done}; copied key kept {kept}")
+        }))
     }
 
     /// The receiver sends back the announcement it holds for one with a lower boot count, and its log names
@@ -321,7 +365,7 @@ impl Scene {
             .filter(|log| log.status == cpb_status::CPB_STATUS_DISCARDED)
             .map(|log| log.check)
             .collect();
-        let kept = COPIED_KEY_RECORDS.into_iter().any(|kind| holds_record(&self.world, self.receiver, kind));
+        let kept = self.copied_key_kept();
         let claim = required(
             test,
             requirements,
@@ -498,10 +542,9 @@ fn holds_the_key_of_its_host_as_copied(
     suite: cpb_cipher_suite,
 ) -> Result<(Scene, Group, Vec<String>), Failure> {
     let (mut scene, group) = Scene::of_a_bootstrapped_device(test, suite)?;
-    let (status, _) = scene.is_given_the_current_session()?;
-    let taken = format!("{status:?}");
+    let Taken { status, observed, .. } = scene.is_given_the_current_session()?;
     let expected = "a bootstrapped device takes a SessionAnnouncement of its host";
-    step(&scene.world, test, "format 7.5, C.3", expected, &taken, status == cpb_status::CPB_STATUS_OK)?;
+    step(&scene.world, test, "format 7.5, C.3", expected, &observed, status == cpb_status::CPB_STATUS_OK)?;
     let mark = scene.world.mark();
     let mut failed = Vec::new();
     failed.extend(scene.takes_evidence(test, &["T-012"], Form::ToAll, true)?);
@@ -689,6 +732,7 @@ fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Fai
     const WHY: &str = "a host knows the session of a new device from the bootstrapping exchange alone";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
+        failed.extend(refuses_after_two_sessions(TEST, suite)?);
         // The host makes its announcement to the session with the end of the exchange or in answer to the device.
         let mut scene = Scene::of_an_exchange(TEST, suite, Receiver::Host)?;
         for session in [Session::Lower, Session::AnotherKey] {
@@ -698,13 +742,13 @@ fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Fai
         }
         let mut since = START_OF_THE_RUN;
         for which in ["the session of the exchange", "a session with a higher boot count"] {
-            let (status, sent) = scene.is_given_the_current_session()?;
+            let Taken { status, sent, observed } = scene.is_given_the_current_session()?;
             let addressed = scene.addressed_since(since);
             let expected = format!(
                 "a host takes a SessionAnnouncement of a new device it bootstrapped, of {which}: CPB_STATUS_OK, \
                  nothing sent but the addressed session announcement of the pipe, which it has made once"
             );
-            let observed = format!("{status:?}, sent {sent:?}; addressed session announcements made {addressed}");
+            let observed = format!("{observed}; addressed session announcements made {addressed}");
             let held = status == cpb_status::CPB_STATUS_OK
                 && sent.iter().all(|kind| *kind == ADDRESSED)
                 && addressed == ONE_FOR_THE_PIPE;
@@ -712,10 +756,6 @@ fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Fai
             let found = scene.finds((TEST, &["R-033", "T-018"]), section, &expected, (observed, held))?;
             failed.extend(found.map(|found| format!("{suite:?}, {which}: {found}")));
             settle_network(&mut scene.world, TEST)?;
-            for given in [(Form::ToAll, "T-018"), (Form::Addressed, "T-019")] {
-                let found = refuses_what_differs_from_the_one_it_took(TEST, &mut scene, given)?;
-                failed.extend(found.into_iter().map(|found| format!("{suite:?}, {which}, taken: {found}")));
-            }
             since = scene.world.mark();
             let Scene { world, captured, sender, .. } = &mut scene;
             captured.quietly(world, sender, "start_session", [])?;
@@ -724,19 +764,41 @@ fn a_host_takes_the_announcement_of_a_device_it_bootstrapped() -> Result<(), Fai
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// The part of `a_host_takes_the_announcement_of_a_device_it_bootstrapped` in which the host is given what differs
+/// from an announcement it took, in a run of its own: a wrong answer to that changes what the host does after it.
+fn refuses_after_two_sessions(test: &str, suite: cpb_cipher_suite) -> Result<Vec<String>, Failure> {
+    let mut failed = Vec::new();
+    let mut scene = Scene::of_an_exchange(test, suite, Receiver::Host)?;
+    let every_form = [(Form::ToAll, "T-018"), (Form::Addressed, "T-019")];
+    scene.is_given_the_current_session()?;
+    settle_network(&mut scene.world, test)?;
+    let found = refuses_what_differs_from_the_one_it_took(test, &mut scene, Session::Lower, &every_form)?;
+    failed.extend(found.into_iter().map(|found| format!("{suite:?}, the session of the exchange, taken: {found}")));
+    let Scene { world, captured, sender, .. } = &mut scene;
+    captured.quietly(world, sender, "start_session", [])?;
+    scene.is_given_the_current_session()?;
+    settle_network(&mut scene.world, test)?;
+    for session in [Session::Lower, Session::AnotherKey] {
+        let found = refuses_what_differs_from_the_one_it_took(test, &mut scene, session, &every_form)?;
+        failed.extend(found.into_iter().map(|found| format!("{suite:?}, a later session, taken: {found}")));
+    }
+    Ok(failed)
+}
+
 /// The host has taken an announcement of the current session of a new device that no line of its group state names:
-/// it discards one with a lower boot count and one with the same boot count and another session public key. Gives
+/// it discards one of `session`, with a lower boot count or with the same one and another session public key. Gives
 /// what went another way.
 fn refuses_what_differs_from_the_one_it_took(
     test: &str,
     scene: &mut Scene,
-    (form, row): (Form, &str),
+    session: Session,
+    forms: &[(Form, &str)],
 ) -> Result<Vec<String>, Failure> {
     const WHY: &str = "a host took an announcement of a new device that no line of its group state names, so it sends \
                        back none and makes no copied key evidence";
     let mut failed = Vec::new();
-    for session in [Session::Lower, Session::AnotherKey] {
-        let given = (form, session);
+    for (form, row) in forms {
+        let given = (*form, session);
         failed.extend(scene.discards((test, &["R-033", row]), given, cpb_check::CPB_CHECK_SESSION, WHY)?);
     }
     Ok(failed)
@@ -766,37 +828,40 @@ fn a_host_answers_a_device_it_bootstraps_once_it_holds_the_request() -> Result<(
         if held.is_empty() {
             return Err(Failure::from(format!("{TEST}: the captured device sent no bootstrap device announcement")));
         }
-        let (status, sent) = scene.is_given_the_current_session()?;
+        let Taken { sent, observed, .. } = scene.is_given_the_current_session()?;
         let found = scene.finds(
             (TEST, &["T-018"]),
             "format 7.6, C.3",
             "a host without the keys of a bootstrapping exchange answers a SessionAnnouncement of the new device with \
              one KeyNotInGroup",
-            (format!("{status:?}, sent {sent:?}"), sent == [cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP]),
+            (observed, sent == [cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP]),
         )?;
         failed.extend(found.map(|found| format!("{suite:?}, before the keys: {found}")));
 
-        let (mut scene, _) = Scene::before_a_bootstrapping(TEST, suite)?;
-        let Scene { world, captured, sender, .. } = &mut scene;
-        captured.set(world, sender, "send_bootstrap_ack", Value::Bool(false))?;
-        scene.accepts_a_code(TEST)?;
-        settle_network(&mut scene.world, TEST)?;
+        let mut scene = Scene::before_the_request(TEST, suite)?;
         for session in [Session::Lower, Session::AnotherKey] {
             let given = (Form::ToAll, session);
             let found = scene.discards((TEST, &["R-033", "T-018"]), given, cpb_check::CPB_CHECK_SESSION, WHY)?;
             failed.extend(found.map(|found| format!("{suite:?}, before the request: {found}")));
         }
-        let (status, sent) = scene.is_given_the_current_session()?;
+        scene.is_given_the_current_session()?;
+        for session in [Session::Lower, Session::AnotherKey] {
+            let forms = [(Form::ToAll, "T-018")];
+            let found = refuses_what_differs_from_the_one_it_took(TEST, &mut scene, session, &forms)?;
+            failed.extend(found.into_iter().map(|found| format!("{suite:?}, before the request, taken: {found}")));
+        }
+
+        // In a run of its own, since a wrong answer above changes what the host does after it.
+        let mut scene = Scene::before_the_request(TEST, suite)?;
+        let Taken { status, sent, observed } = scene.is_given_the_current_session()?;
         let found = scene.finds(
             (TEST, &["R-033", "T-018"]),
             "format 7.5, 9.9, C.3",
             "a host that has the keys of a bootstrapping exchange and no admission request yet takes a \
              SessionAnnouncement of the new device, of the session of the exchange: CPB_STATUS_OK, nothing sent",
-            (format!("{status:?}, sent {sent:?}"), status == cpb_status::CPB_STATUS_OK && sent.is_empty()),
+            (observed, status == cpb_status::CPB_STATUS_OK && sent.is_empty()),
         )?;
         failed.extend(found.map(|found| format!("{suite:?}, before the request: {found}")));
-        let found = refuses_what_differs_from_the_one_it_took(TEST, &mut scene, (Form::ToAll, "T-018"))?;
-        failed.extend(found.into_iter().map(|found| format!("{suite:?}, before the request, taken: {found}")));
         let found = answers_with_the_request(TEST, &mut scene)?;
         failed.extend(found.map(|found| format!("{suite:?}, with the request: {found}")));
     }

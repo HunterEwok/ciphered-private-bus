@@ -141,10 +141,21 @@ pub fn reported(world: &World, participant: Participant, mark: usize, kind: cpb_
 /// in the order it reported them; an event without the group state member gives none.
 #[must_use]
 pub fn epochs_changed_to(world: &World, participant: Participant, mark: usize) -> Vec<u16> {
+    epochs_told(world, participant, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+}
+
+/// The epoch of each group state a participant reported as accepted since `mark`, in order.
+#[must_use]
+pub fn epochs_accepted(world: &World, participant: Participant, mark: usize) -> Vec<u16> {
+    epochs_told(world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+}
+
+/// The epochs that the events of `kind` a participant reported since `mark` tell, in order.
+fn epochs_told(world: &World, participant: Participant, mark: usize, kind: cpb_event_kind) -> Vec<u16> {
     world
         .events_since(participant, mark)
         .iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+        .filter(|event| event.kind == kind)
         .filter_map(|event| match event.detail {
             EventDetail::GroupState { epoch, .. } => Some(epoch),
             _ => None,

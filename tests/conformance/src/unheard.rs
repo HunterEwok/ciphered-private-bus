@@ -1,22 +1,25 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Whether a loss may have left two devices without the keys of their pipe. A device answers the session
-//! announcement of another with one addressed session announcement for each pipe, which the other discards if the two
-//! hold different group states. The device therefore sends its answer again when it takes a later group state, and
-//! when the other announces its session in the group state both hold (format 7.2, 7.4, 7.5): once both are in one
-//! group state, whatever they announce from then on gives both the keys, unless something of it does not arrive. The
-//! interface does not show the keys, so this reads the history.
+//! Whether a loss may have left two devices without the keys of their pipe, or one without the line of the other. A
+//! device answers the session announcement of another with one addressed session announcement for each pipe, which the
+//! other discards if the two hold different group states. The device therefore sends its answer again when it takes a
+//! later group state, and when the other announces its session in the group state both hold (format 7.2, 7.5): once
+//! both are in one group state, whatever they announce from then on gives both the keys, unless something of it does
+//! not arrive. A host and a group member send nothing again for a group state they take, and discard nothing for its
+//! number: between them everything counts that they announced since both are in their sessions. The interface does not
+//! show the keys, so this reads the history.
 
 use std::collections::BTreeMap;
 
 use cpb_simulator::interface::Destination;
 use cpb_simulator::world::{Entry, Happening};
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_check, cpb_event_kind, cpb_record_kind, cpb_status};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_status};
 
 use crate::observe::own_announcement;
 use crate::owed::what_followed;
+use crate::states::message_kind;
 
 /// The records whose writes come before a device holds a group state: that of a group member, and that of a host.
 const OF_A_GROUP_STATE: [cpb_record_kind; 2] =
@@ -25,17 +28,38 @@ const OF_A_GROUP_STATE: [cpb_record_kind; 2] =
 /// A device and its key reference.
 pub type Named<'world> = (usize, &'world [u8]);
 
+/// What the two may lack of each other for a reason the text allows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Missed {
+    /// The keys of their pipe: something they announced did not arrive.
+    pub keys: bool,
+    /// The line of the other in the group state both hold: a packet or something they announced did not arrive.
+    pub line: bool,
+}
+
 /// What the history says of the two since their sessions began.
 #[derive(Clone, Debug, Default)]
 struct Heard {
+    /// Where in the history each of the two began the session it is in.
+    sessions: [usize; 2],
     /// Where in the history each of the two began to be in the session and the group state it is in.
     begins: [usize; 2],
     /// Where each asked for the write of a group state it does not hold yet.
     asked: [Option<usize>; 2],
     /// The announcements of one for the other: where each was sent, and whether it was taken in.
     announced: BTreeMap<u64, (usize, bool)>,
-    /// One of the two ended their pipe, since a group state permitted no packets between them.
-    is_ended: bool,
+    /// As `announced`, the packets of one for the other.
+    packets: BTreeMap<u64, (usize, bool)>,
+}
+
+/// The later of two places.
+fn later_of(places: [usize; 2]) -> usize {
+    places.into_iter().max().unwrap_or_default()
+}
+
+/// Whether one of `messages` that was sent at `place` or later was not taken in.
+fn is_one_lost(messages: &BTreeMap<u64, (usize, bool)>, place: usize) -> bool {
+    messages.values().any(|(sent, is_heard)| *sent >= place && !is_heard)
 }
 
 impl Heard {
@@ -48,7 +72,9 @@ impl Heard {
     /// The session of the device on `side` ends, and with it their pipe.
     fn end_session(&mut self, side: usize, place: usize) {
         self.begin(side, place);
-        self.is_ended = false;
+        if let Some(session) = self.sessions.get_mut(side) {
+            *session = place;
+        }
         if let Some(asked) = self.asked.get_mut(side) {
             *asked = None;
         }
@@ -61,18 +87,23 @@ impl Heard {
         }
     }
 
-    /// Whether an announcement that came after both were where they are now was not taken in, or their pipe had
-    /// ended. A device whose pipe ended so makes a new answer to a session the other has answered already, and the
-    /// text says nothing that gives the two keys again.
-    fn is_lacking(&self) -> bool {
-        let both = self.begins.iter().max().copied().unwrap_or_default();
-        self.is_ended || self.announced.values().any(|(sent, is_heard)| *sent >= both && !is_heard)
+    /// Where the message `id` was sent, and whether it was taken in.
+    fn message(&mut self, id: u64) -> Option<&mut (usize, bool)> {
+        self.announced.get_mut(&id).or_else(|| self.packets.get_mut(&id))
+    }
+
+    /// What may be lacking since something did not arrive that was sent once both were where they are now.
+    fn missed(&self, is_with_the_host: bool) -> Missed {
+        let both = later_of(self.begins);
+        let keys = is_one_lost(&self.announced, if is_with_the_host { later_of(self.sessions) } else { both });
+        Missed { keys, line: keys || is_one_lost(&self.packets, both) }
     }
 }
 
-/// Whether one of the two may lack the keys of their pipe for a reason the text allows.
+/// What the two may lack of each other, one of them being the host of the group state both hold if
+/// `is_with_the_host`.
 #[must_use]
-pub fn may_lack_keys(world: &World, one: Named<'_>, other: Named<'_>) -> bool {
+pub fn may_lack(world: &World, one: Named<'_>, other: Named<'_>, is_with_the_host: bool) -> Missed {
     let sides = [(one, other), (other, one)];
     let side_of =
         |entry: &Entry| sides.iter().position(|((device, _), _)| entry.participant == Participant::Device(*device));
@@ -101,29 +132,31 @@ pub fn may_lack_keys(world: &World, one: Named<'_>, other: Named<'_>) -> bool {
             }
             Happening::Sent { id, .. } => {
                 let Some((sender, receiver)) = sides.get(side) else { continue };
-                let is_announcement = sent.get(id).is_some_and(|envelope| {
-                    is_for(world, envelope, *receiver) && own_announcement(&envelope.bytes, sender.1).is_some()
-                });
-                if is_announcement {
+                let Some(envelope) = sent.get(id).filter(|envelope| is_for(world, envelope, *receiver)) else {
+                    continue;
+                };
+                if own_announcement(&envelope.bytes, sender.1).is_some() {
                     heard.announced.insert(*id, (place, false));
+                } else if message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET) {
+                    heard.packets.insert(*id, (place, false));
                 }
             }
             Happening::Delivered { id, call } => {
                 let original = copies.get(id).copied().unwrap_or(*id);
-                let Some((_, is_heard)) = heard.announced.get_mut(&original) else { continue };
+                let is_a_packet = heard.packets.contains_key(&original);
+                let Some((_, is_heard)) = heard.message(original) else { continue };
                 if world.changed.contains(id) || world.changed.contains(&original) {
                     continue;
                 }
                 let after = world.history.get(place.saturating_add(1)..).unwrap_or_default();
                 let checks = checks_named(after, entry.participant);
-                let is_open = call.is_ok() || call.status == cpb_status::CPB_STATUS_DISCARDED;
+                let is_open = call.is_ok() || (call.status == cpb_status::CPB_STATUS_DISCARDED && !is_a_packet);
                 *is_heard |= is_open && !checks.iter().any(|check| depends_on_more(world, entry.participant, *check));
-                heard.is_ended |= checks.contains(&cpb_check::CPB_CHECK_PERMISSION);
             }
             _ => {}
         }
     }
-    heard.is_lacking()
+    heard.missed(is_with_the_host)
 }
 
 /// The checks that the log records of `participant` name for the message it was given before `after`.
@@ -166,11 +199,11 @@ mod tests {
     use cpb_simulator::interface::{Event, EventDetail, LogRecord};
     use cpb_simulator::storage::RecordName;
     use cpb_simulator::world::RecordMark;
-    use cpb_sys::{cpb_diagnostics_mode, cpb_log_level, cpb_message_kind, cpb_packet_kind};
+    use cpb_sys::{cpb_diagnostics_mode, cpb_log_level, cpb_packet_kind};
 
     use super::{
-        Destination, Entry, Envelope, Happening, Named, Participant, World, cpb_check, cpb_event_kind, cpb_record_kind,
-        cpb_status, may_lack_keys,
+        Destination, Entry, Envelope, Happening, Missed, Named, Participant, World, cpb_check, cpb_event_kind,
+        cpb_message_kind, cpb_record_kind, cpb_status, may_lack,
     };
     use crate::observe::announcement_like;
 
@@ -193,8 +226,12 @@ mod tests {
 
         /// The first of the two answers the session of the second; gives the number of the message.
         fn answer(&mut self) -> u64 {
+            self.send(cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT)
+        }
+
+        fn send(&mut self, kind: cpb_message_kind) -> u64 {
             let id = u64::try_from(self.0.seen.len()).unwrap_or_default();
-            let bytes = announcement_like(cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT, FIRST.1);
+            let bytes = announcement_like(kind, FIRST.1);
             self.tell(FIRST, Happening::Sent { id, length: bytes.len() });
             let destination = Destination::Device { key_reference: SECOND.1.to_vec(), address: Vec::new() };
             let from = Participant::Device(FIRST.0);
@@ -224,7 +261,11 @@ mod tests {
         }
 
         fn may_lack_keys(&self) -> bool {
-            may_lack_keys(&self.0, FIRST, SECOND)
+            self.missed(false).keys
+        }
+
+        fn missed(&self, is_with_the_host: bool) -> Missed {
+            may_lack(&self.0, FIRST, SECOND, is_with_the_host)
         }
     }
 
@@ -300,15 +341,40 @@ mod tests {
         }
     }
 
+    /// A device whose pipe a group state ended begins a new session with the next one.
     #[test]
-    fn a_pipe_that_a_group_state_ended_may_lack_its_keys_until_a_new_session() {
+    fn a_pipe_that_a_group_state_ended_is_no_reason() {
         let mut told = Told::new();
         let id = told.answer();
         told.give(id, Some(cpb_check::CPB_CHECK_PERMISSION));
-        told.take_group_state(SECOND);
-        assert!(told.may_lack_keys());
-        told.ask_to_write(SECOND, BOOT_COUNT);
         assert!(!told.may_lack_keys());
+    }
+
+    /// The host and a group member send nothing again for a group state they take.
+    #[test]
+    fn a_loss_before_a_group_state_counts_between_a_host_and_a_group_member() {
+        let mut told = Told::new();
+        let _lost = told.answer();
+        told.take_group_state(SECOND);
+        assert_eq!([false, true].map(|is_with_the_host| told.missed(is_with_the_host).keys), [false, true]);
+        told.ask_to_write(SECOND, BOOT_COUNT);
+        assert!(!told.missed(true).keys);
+    }
+
+    /// Without a packet that did not arrive, or was discarded, a device may lack the line of the other but not the
+    /// keys.
+    #[test]
+    fn a_lost_packet_is_a_reason_to_lack_the_line_alone() {
+        let line_alone = Missed { keys: false, line: true };
+        let mut told = Told::new();
+        let id = told.send(cpb_message_kind::CPB_MESSAGE_PACKET);
+        assert_eq!(told.missed(false), line_alone);
+        told.give(id, Some(cpb_check::CPB_CHECK_PACKET_KEY));
+        assert_eq!(told.missed(false), line_alone);
+        told.give(id, None);
+        assert_eq!(told.missed(false), Missed::default());
+        let _lost = told.answer();
+        assert_eq!(told.missed(false), Missed { keys: true, line: true });
     }
 
     #[test]

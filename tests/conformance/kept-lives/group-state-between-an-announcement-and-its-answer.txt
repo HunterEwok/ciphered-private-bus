@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The host sends the next group state, and a group member begins a session before the group state arrives. The other
+# group members answer it from the earlier group state, while the host has already told it of the later one: it discards
+# their answers. They send them again once they have taken the group state too, so that all have common keys
+# (format 7.2, 7.5).
+suite 0x0001
+beginning new-group
+end working
+seed 4
+next-group-state 1
+new-session 1
+rest

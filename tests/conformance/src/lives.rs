@@ -26,6 +26,7 @@ use crate::captured::{
     join_captured_host, owner_held_group, sealed,
 };
 use crate::deliveries::is_taken;
+use crate::full_load::check_common_keys;
 use crate::group::{
     CODE_VALID_SECONDS, Group, Member, add_admitted, admit_held_devices, bootstrap_with_host_code, group_with_members,
     held_admission_requests, new_device, settle_network, state_of, step, step_ok,
@@ -973,7 +974,8 @@ impl Life {
         Ok(())
     }
 
-    /// The group after its random life, in quiet: the group owner lets every group member send to every other,
+    /// The group after its random life, in quiet: in the sessions it left every two devices that are to have common
+    /// keys have them (`check_common_keys`). Then the group owner lets every group member send to every other,
     /// the host suspends nobody, and every device begins a session; then the core group members that were not
     /// copied are ready in the group state of the host and transfers pass among them.
     ///
@@ -983,6 +985,7 @@ impl Life {
     pub fn works_again(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         const SECTION: &str = "goals 3, 9; format 7.1, 9.5, 9.6, 9.7";
         self.quiet(world, test)?;
+        check_common_keys(world, test)?;
         self.begin_sessions(world, test)?;
         self.link_all(world, test)?;
         settle_network(world, test)?;
@@ -1063,6 +1066,7 @@ impl Life {
     /// A step did not give what the text says.
     pub fn closes(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         self.quiet(world, test)?;
+        check_common_keys(world, test)?;
         self.link_all(world, test)?;
         settle_network(world, test)?;
         self.begin_sessions(world, test)?;

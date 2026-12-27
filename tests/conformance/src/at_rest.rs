@@ -15,10 +15,7 @@ use cpb_simulator::interface::EventDetail;
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{
-    cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_key_location, cpb_record_kind, cpb_role,
-    cpb_stop_reason,
-};
+use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_key_location, cpb_record_kind, cpb_role, cpb_stop_reason};
 
 use crate::group::{CODE_VALID_SECONDS, settle_network, state_of};
 use crate::observe::milliseconds;
@@ -28,8 +25,10 @@ use crate::{Claim, Failure, Strength, check, full_load};
 const REST_SECONDS: u32 = CODE_VALID_SECONDS + 1;
 /// The most deadlines passed on the way: a session may be as short as a second.
 const MOST_DEADLINES: usize = 64;
-/// The functions of a startup that follow the loading of the records (api.md 3.1).
-const STARTS: [&str; 2] = ["cpb_core_start_session", "cpb_core_handle_timeout"];
+/// The functions of a startup that follow the loading of the records, the second on a host without a group state
+/// (api.md 3.1, 8.3).
+const START_SESSION: &str = "cpb_core_start_session";
+const HANDLE_TIMEOUT: &str = "cpb_core_handle_timeout";
 const TAKE_GROUP_COPY: &str = "cpb_core_take_group_copy";
 const CONFIRM_STORE: &str = "cpb_core_confirm_store";
 
@@ -105,8 +104,18 @@ enum Mark {
     Runs,
     /// The group copy made last could not be saved.
     CopyNotSaved,
-    /// The answer to a store request came later than the request.
-    AnswersWaited,
+}
+
+/// What an event of a device came from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Cause {
+    /// A message it was given.
+    Message,
+    /// The answer to a store request that had waited: the message or the call it belongs to is an earlier one.
+    LateAnswer,
+    /// A call of its application, or the time.
+    #[default]
+    Call,
 }
 
 /// What the history says of one device and its records.
@@ -167,29 +176,40 @@ impl Past {
     fn of(world: &World, device: usize) -> Self {
         let mut past = Self::default();
         let mut requests: BTreeMap<u32, (RecordName, bool)> = BTreeMap::new();
-        // Whether the last thing the device was given, but for answers about its records, is a message.
-        let mut follows_a_message = false;
+        let mut waiting: BTreeSet<u32> = BTreeSet::new();
+        let mut cause = Cause::default();
+        // Whether the device was given its records since its power failed last.
+        let mut has_its_records = false;
         let entries = world.history.iter().filter(|entry| entry.participant == Participant::Device(device));
         for entry in entries {
             match &entry.happening {
                 Happening::RecordsRestored => past.mark(Mark::Restored, true),
                 Happening::PowerLost => {
                     past.mark(Mark::LostPower, true);
+                    past.mark(Mark::Runs, false);
+                    has_its_records = false;
+                    waiting.clear();
                     if past.copy == GroupCopy::Held {
                         past.copy = GroupCopy::Unclear;
                     }
                 }
                 Happening::RecordsHeld(held) => {
                     past.mark(Mark::Runs, false);
+                    has_its_records = true;
                     let held: Vec<RecordName> = held.iter().map(|(name, _)| *name).collect();
                     // A request that the last run left without an answer interrupted what it was doing.
                     past.starts_with(&held, !requests.is_empty());
                     requests.clear();
                 }
-                Happening::Delivered { .. } => follows_a_message = true,
+                Happening::Delivered { .. } => cause = Cause::Message,
                 Happening::Call(call) => {
-                    follows_a_message &= call.function == CONFIRM_STORE;
-                    if call.is_ok() && STARTS.contains(&call.function) {
+                    if call.function != CONFIRM_STORE {
+                        cause = Cause::Call;
+                    }
+                    // A core without its records is told the time too.
+                    let is_start =
+                        call.function == START_SESSION || (call.function == HANDLE_TIMEOUT && has_its_records);
+                    if call.is_ok() && is_start {
                         past.mark(Mark::Runs, true);
                     }
                     if call.is_ok() && call.function == TAKE_GROUP_COPY {
@@ -202,11 +222,16 @@ impl Past {
                     past.not_deleted.remove(name);
                     past.left_by_a_startup.remove(name);
                 }
-                Happening::StoreWaits { .. } => past.mark(Mark::AnswersWaited, true),
+                Happening::StoreWaits { store_id } => {
+                    waiting.insert(*store_id);
+                }
                 Happening::Stored { store_id, written } => {
+                    if waiting.remove(store_id) {
+                        cause = Cause::LateAnswer;
+                    }
                     past.answered(requests.remove(store_id), *written);
                 }
-                Happening::Event(event) => past.reported(event.kind, &event.detail, follows_a_message),
+                Happening::Event(event) => past.reported(event.kind, &event.detail, cause),
                 _ => {}
             }
         }
@@ -223,16 +248,20 @@ impl Past {
         }
     }
 
-    fn reported(&mut self, kind: cpb_event_kind, detail: &EventDetail, follows_a_message: bool) {
+    fn reported(&mut self, kind: cpb_event_kind, detail: &EventDetail, cause: Cause) {
         match (kind, detail) {
             (cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE, EventDetail::Device { device, .. }) => {
                 self.copied.insert(device.clone());
             }
-            // An owner key update that came in a message was not made on the device (format 11.5).
-            (cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, _) if follows_a_message => self.copy = GroupCopy::None,
-            // Of an answer that waited, the message it belongs to may be an earlier one.
+            // The owner key update made on the device itself, after which it is still to become the host with the
+            // copy (format 11.6).
+            (cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, EventDetail::GroupState { role, .. })
+                if *role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE.0 => {}
+            // One that came in a message was not made on the device (format 11.5).
+            (cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, _) if cause == Cause::Message => self.copy = GroupCopy::None,
+            // The links of the copy lead to a later epoch too.
             (cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, _)
-                if self.has(Mark::AnswersWaited) && self.copy == GroupCopy::Held =>
+                if cause == Cause::LateAnswer && self.copy == GroupCopy::Held =>
             {
                 self.copy = GroupCopy::Unclear;
             }
@@ -497,8 +526,10 @@ impl Holding {
         }
     }
 
-    /// The updates a host keeps are the latest, and the Groups are of epochs it reached.
+    /// The updates a host keeps are the latest, and the Groups are of epochs it reached. The first update after
+    /// its group state it makes also if it keeps none, and its group copy leads on by it.
     fn compare_the_epochs(&mut self, kept_updates: u32, hosted_epochs: u32) {
+        const ALWAYS_MADE: u32 = 1;
         if self.state.role != cpb_role::CPB_ROLE_HOST && self.state.role != cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE {
             return;
         }
@@ -511,7 +542,7 @@ impl Holding {
         {
             return;
         }
-        if count > kept_updates || updates != latest {
+        if count > kept_updates.max(ALWAYS_MADE) || updates != latest {
             let text = format!("in epoch {epoch} keeps the owner key updates {updates:?}, at most {kept_updates}");
             self.find("format 13.3", &text);
         }
@@ -528,9 +559,11 @@ impl Holding {
     }
 
     /// At most one evidence and one reference for each device whose key the device reported copied, and evidence
-    /// only where it has still to be sent, or on the host for the devices of its group state. A device that
-    /// became the host may hold both of one device: the reference is of the time when it was a group member.
-    fn compare_the_copied_keys(&mut self, lines: &BTreeSet<Vec<u8>>, holds_the_host: bool) {
+    /// only where it has still to be sent, or on the host. A host has to keep that of a device of its group state;
+    /// of the evidence of a removed device the text says nothing, and the host bootstraps no device with a key it
+    /// keeps as copied. A device that became the host may hold both of one device: the reference is of the time
+    /// when it was a group member.
+    fn compare_the_copied_keys(&mut self, holds_the_host: bool) {
         // After a power loss the device may hold evidence that it had no time to report.
         if self.past.has(Mark::LostPower) {
             return;
@@ -544,11 +577,6 @@ impl Holding {
         }
         if evidence > copied || references > copied {
             let text = format!("holds {evidence} evidence and {references} references of {copied} copied keys");
-            self.find("format 7.3", &text);
-        }
-        let of_the_group = self.past.copied.intersection(lines).count();
-        if self.state.role == cpb_role::CPB_ROLE_HOST && evidence > of_the_group {
-            let text = format!("as host holds evidence about {evidence} devices, {of_the_group} of them in the group");
             self.find("format 7.3", &text);
         }
         if self.state.role == cpb_role::CPB_ROLE_MEMBER && self.state.ready && holds_the_host && evidence > 0 {
@@ -566,7 +594,6 @@ fn holding(world: &mut World, device: usize) -> Result<Option<Holding>, Failure>
     holding.compare_the_kinds();
     let limits = world.devices.get(device).ok_or("no such device")?.config.limits;
     holding.compare_the_epochs(limits.kept_owner_key_updates, limits.max_hosted_epochs);
-    let mut lines = BTreeSet::new();
     if holding.state.role == cpb_role::CPB_ROLE_HOST {
         let (_, requests) = world.admission_requests(device)?;
         let held = holding.indexes(cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
@@ -575,11 +602,9 @@ fn holding(world: &mut World, device: usize) -> Result<Option<Holding>, Failure>
             let text = format!("holds {} records of the {} admission requests it gives", held.len(), requests.len());
             holding.find("format 8.5", &text);
         }
-        let (_, shown) = world.shown_lines(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_HOSTED)?;
-        lines.extend(shown.into_iter().map(|line| line.device));
     }
     let holds_the_host = holds_its_host(world, device, holding.state.peer_count)?;
-    holding.compare_the_copied_keys(&lines, holds_the_host);
+    holding.compare_the_copied_keys(holds_the_host);
     Ok(Some(holding))
 }
 
@@ -705,7 +730,9 @@ mod tests {
     use cpb_simulator::{Participant, World};
     use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
-    use super::{CONFIRM_STORE, GroupCopy, Holding, KINDS, Mark, Past, Place, Standing, TAKE_GROUP_COPY};
+    use super::{
+        CONFIRM_STORE, GroupCopy, HANDLE_TIMEOUT, Holding, KINDS, Mark, Past, Place, Standing, TAKE_GROUP_COPY,
+    };
 
     const EPOCH: u16 = 3;
     const KEPT_UPDATES: u32 = 2;
@@ -742,10 +769,6 @@ mod tests {
 
     fn delivered() -> Happening {
         Happening::Delivered { id: 0, call: Call { function: "receive", status: cpb_status::CPB_STATUS_OK } }
-    }
-
-    fn event(kind: cpb_event_kind) -> Happening {
-        Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None })
     }
 
     fn holding(role: cpb_role, held: &[(cpb_record_kind, u32)]) -> Holding {
@@ -827,7 +850,7 @@ mod tests {
     /// Only an owner key update that came in a message ends what a device holds of a group copy.
     #[test]
     fn a_group_copy_lasts_until_an_owner_key_update_from_the_network() {
-        let changed = event(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
+        let changed = in_the_next_epoch(cpb_role::CPB_ROLE_MEMBER);
         let taken = vec![delivered(), call(TAKE_GROUP_COPY), call(CONFIRM_STORE), changed.clone()];
         assert_eq!(past_of(taken.clone()).copy, GroupCopy::Held);
         let mut from_the_network = taken.clone();
@@ -836,6 +859,44 @@ mod tests {
         let mut without_power = taken;
         without_power.push(Happening::PowerLost);
         assert_eq!(past_of(without_power).copy, GroupCopy::Unclear);
+    }
+
+    /// The event of a device that came to the next epoch.
+    fn in_the_next_epoch(role: cpb_role) -> Happening {
+        let detail = EventDetail::GroupState {
+            epoch: EPOCH,
+            group_state_number: 0,
+            role: role.0,
+            own_display_name: Vec::new(),
+            group_display_name: Vec::new(),
+            application_data_hash: Vec::new(),
+        };
+        Happening::Event(Event { kind: cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, state_version: 0, detail })
+    }
+
+    /// The update made on the device leaves it a host without a group state, whatever message came while its
+    /// record waited to be saved; what a waiting answer to another brings may be of the copy or of the network.
+    #[test]
+    fn an_owner_key_update_made_on_the_device_keeps_its_group_copy() {
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_GROUP_COPY.0, index: 0 };
+        let waited = vec![
+            call(TAKE_GROUP_COPY),
+            Happening::StoreAsked { store_id: STORE, name, record: Some(MARK) },
+            Happening::StoreWaits { store_id: STORE },
+            delivered(),
+            Happening::Stored { store_id: STORE, written: true },
+            call(CONFIRM_STORE),
+        ];
+        for (role, copy) in [
+            (cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE, GroupCopy::Held),
+            (cpb_role::CPB_ROLE_MEMBER, GroupCopy::Unclear),
+        ] {
+            let mut happenings = waited.clone();
+            happenings.push(in_the_next_epoch(role));
+            assert_eq!(past_of(happenings.clone()).copy, copy);
+            happenings.extend([delivered(), in_the_next_epoch(cpb_role::CPB_ROLE_MEMBER)]);
+            assert_eq!(past_of(happenings).copy, GroupCopy::None);
+        }
     }
 
     /// The happenings of a device that writes the record `name` and then fails to delete it.
@@ -958,23 +1019,37 @@ mod tests {
         ];
         let mut host = holding(cpb_role::CPB_ROLE_HOST, &both);
         host.past.copied.insert(b"copied device".to_vec());
-        host.compare_the_copied_keys(&host.past.copied.clone(), true);
+        host.compare_the_copied_keys(true);
         assert_eq!(host.found, Vec::<String>::new());
     }
 
     #[test]
-    fn evidence_stays_only_with_the_host_while_the_device_is_in_the_group() {
-        const COPIED: &[u8] = b"copied device";
+    fn evidence_stays_only_with_the_host_and_of_copied_keys_alone() {
         let evidence = [(cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE, 0)];
-        let found = |role, lines: &[&[u8]]| {
+        let found = |role, is_copied: bool| {
             let mut holding = holding(role, &evidence);
             holding.state.ready = true;
-            holding.past.copied.insert(COPIED.to_vec());
-            holding.compare_the_copied_keys(&lines.iter().map(|line| line.to_vec()).collect(), true);
+            holding.past.copied.extend(is_copied.then(|| b"copied device".to_vec()));
+            holding.compare_the_copied_keys(true);
             holding.found.len()
         };
-        assert_eq!(found(cpb_role::CPB_ROLE_HOST, &[COPIED]), 0);
-        assert_eq!(found(cpb_role::CPB_ROLE_HOST, &[]), 1);
-        assert_eq!(found(cpb_role::CPB_ROLE_MEMBER, &[]), 1);
+        assert_eq!(found(cpb_role::CPB_ROLE_HOST, true), 0);
+        assert_eq!(found(cpb_role::CPB_ROLE_HOST, false), 1);
+        assert_eq!(found(cpb_role::CPB_ROLE_MEMBER, true), 1);
+    }
+
+    /// A device that its application powers on without its records, or with a few of them, is not in the state they
+    /// are of, also when it is told the time.
+    #[test]
+    fn a_device_runs_only_from_the_records_it_was_given() {
+        let started = started_with(&[]).to_vec();
+        assert!(past_of(started.clone()).has(Mark::Runs));
+        let mut without_records = started;
+        without_records.push(Happening::PowerLost);
+        assert!(!past_of(without_records.clone()).has(Mark::Runs));
+        without_records.push(call(HANDLE_TIMEOUT));
+        assert!(!past_of(without_records.clone()).has(Mark::Runs));
+        without_records.extend([Happening::RecordsHeld(Vec::new()), call(HANDLE_TIMEOUT)]);
+        assert!(past_of(without_records).has(Mark::Runs));
     }
 }

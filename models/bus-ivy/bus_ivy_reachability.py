@@ -611,7 +611,7 @@ RUNS = (
         + """
             attacker_steals_owner_key(first_group, first_owner_key)
             attacker_updates_key(first_group, forged_group)
-            attacker_proves_next_owner_key(forged_group)
+            attacker_proves_recovery_key(forged_group)
             attacker_confirms_owner_key(forged_group, first_owner_key)
             attacker_approves_state(forged_state, first_owner_key)
             take_state_as_member(lamp, first_group, forged_state, first_owner_key,
@@ -642,7 +642,7 @@ RUNS = (
         " & ~verifies_with(lamp, second_group, second_owner_key)",
     ),
     Run(
-        name="next_update_cures_a_stolen_next_owner_key",
+        name="next_update_cures_a_stolen_recovery_key",
         address="Assumption 1: a group member led away inside an epoch takes the next owner key update and"
         " the group state of the group owner",
         steps=CONFIRM_FORGED_KEY

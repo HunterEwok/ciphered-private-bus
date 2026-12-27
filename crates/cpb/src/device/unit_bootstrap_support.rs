@@ -105,12 +105,21 @@ pub(super) fn host_and_new(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup
 /// The cores of a test in `memories`, with device keys of `suite`: a host whose group holds it alone, and
 /// new devices.
 pub(super) fn host_and_new_of(suite: CipherSuite, memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+    host_and_new_with(suite, memories, |group| group)
+}
+
+/// As [`host_and_new_of`], with the group of the host as `change` makes it.
+pub(super) fn host_and_new_with(
+    suite: CipherSuite,
+    memories: &mut [Memory],
+    change: fn(TestGroup) -> TestGroup,
+) -> (Vec<Node<'_>>, TestGroup) {
     let mut nodes: Vec<Node<'_>> = memories
         .iter_mut()
         .enumerate()
         .map(|(position, memory)| device_core_of(suite, memory, bootstrap_config(), position))
         .collect();
-    let group = TestGroup::new(suite, &[nodes[HOST].public.clone()], HOST_LINE);
+    let group = change(TestGroup::new(suite, &[nodes[HOST].public.clone()], HOST_LINE));
     join_as_host(&mut nodes[HOST].core, &group);
     settle_all(&mut nodes);
     nodes[HOST].event_kinds();

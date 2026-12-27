@@ -2256,8 +2256,8 @@ struct {
   as Section 6.7 says; one it does not take is neither an error nor a second acceptance.
   If `group_state` is earlier than the one the receiver holds, it takes nothing from
   the packet. If it is another group state with the epoch and number of the one the receiver holds,
-  the receiver MUST discard the packet and MUST report it to the application, whatever the rest of
-  the packet holds (Section 7.4).
+  the receiver MUST discard the packet and MUST report it to the application, whatever `host_line`,
+  `own_line` and `own_absence` hold (Section 7.4).
 
 The certificate packet and the group state update packet are two kinds, so that the host does not
 send a GroupState with an owner signature (32 734 bytes in suite 0x0002) in answer to every session

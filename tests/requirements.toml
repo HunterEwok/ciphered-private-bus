@@ -252,7 +252,7 @@ tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_
 id = "F-049"
 document = "format"
 section = "9.7"
-phrase = "If it is another group state with the epoch and number of the one the receiver holds, the receiver MUST discard the packet and MUST report it to the application, whatever the rest of the packet holds (Section 7.4)."
+phrase = "If it is another group state with the epoch and number of the one the receiver holds, the receiver MUST discard the packet and MUST report it to the application, whatever `host_line`, `own_line` and `own_absence` hold (Section 7.4)."
 party = "core"
 tests = ["tests/conformance/tests/conflicting_group_states.rs::a_bootstrapped_device_reports_another_group_state", "tests/conformance/tests/conflicting_group_states.rs::a_member_reports_another_group_state_in_an_update_packet"]
 

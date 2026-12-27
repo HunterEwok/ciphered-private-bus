@@ -64,9 +64,9 @@ LIBRARY = "libcpb.so"
 ONLY_SUITE = "CPB_CONFORMANCE_ONLY_SUITE"
 TIMES_LOG = "CPB_TIMES_LOG"
 # About the seconds a test takes that tests/long-tests.toml does not name.
-SECONDS_OF_ANOTHER_TEST = 4
-# How many of the longest tests the table at the end names.
-LONGEST_NAMED = 25
+SECONDS_OF_ANOTHER_TEST = 2
+# The table at the end names the tests that took this many seconds or more.
+LISTED_FROM = 5
 HEAD_OF_THE_TABLE = "the longest tests, in seconds: in all, in the library, in the captured devices"
 LISTED_TEST = ": test"
 # The exit statuses of a test program and of `cargo test`.
@@ -148,19 +148,22 @@ class Task:
 
 @dataclass(frozen=True)
 class LongTests:
-    """What tests/long-tests.toml says: the seconds of a test by its name."""
+    """What tests/long-tests.toml says: the seconds of a test by its name, and by cipher suite too where each suite
+    has a process of its own."""
 
-    each_suite_apart: Mapping[str, float] = field(default_factory=dict)
+    each_suite_apart: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
     whole: Mapping[str, float] = field(default_factory=dict)
 
     def tasks(self, program: Program, test: str, cipher_suites: list[str]) -> list[Task]:
         """The processes of one test, for a library that supports `cipher_suites`."""
         name = f"{program.name}::{test}"
-        seconds = self.each_suite_apart.get(name)
-        if seconds is not None and len(cipher_suites) > 1:
-            return [Task(program, test, suite, seconds / len(cipher_suites)) for suite in cipher_suites]
-        otherwise = math.inf if is_long(test) else SECONDS_OF_ANOTHER_TEST
-        return [Task(program, test, None, self.whole.get(name, otherwise) if seconds is None else seconds)]
+        by_suite = self.each_suite_apart.get(name)
+        if by_suite is None:
+            otherwise = math.inf if is_long(test) else SECONDS_OF_ANOTHER_TEST
+            return [Task(program, test, None, self.whole.get(name, otherwise))]
+        if len(cipher_suites) > 1:
+            return [Task(program, test, suite, by_suite.get(suite, SECONDS_OF_ANOTHER_TEST)) for suite in cipher_suites]
+        return [Task(program, test, None, sum(by_suite.values()))]
 
 
 def long_tests() -> LongTests:
@@ -303,7 +306,8 @@ def table_of_times(ended: list[Ended]) -> list[str]:
     """The tests that took the longest: for each the seconds it took, those in which it waited for the library and
     for the captured devices, and the same for each cipher suite of a test that went through several."""
     lines = [HEAD_OF_THE_TABLE]
-    for each in sorted(ended, key=lambda each: -each.times.whole)[:LONGEST_NAMED]:
+    listed = [each for each in ended if each.times.whole >= LISTED_FROM]
+    for each in sorted(listed, key=lambda each: -each.times.whole):
         lines.append(f"{each.times} {each.task.name}")
         if len(each.by_suite) > 1:
             lines += [f"{times}     cipher suite {suite}" for suite, times in sorted(each.by_suite.items())]

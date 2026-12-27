@@ -165,6 +165,11 @@ fn an_owner_key_update_needs_the_key_the_group_names_and_no_other_change() {
         assert_eq!(host.core.last_error().map(|record| record.rule), Some(Rule::RecoveryKey));
         assert_eq!(host.core.sign_group_closure(wrong), Err(Status::InvalidArgument));
     }
+    // The key that the update reveals is no recovery key of the epoch it begins: nothing is to be signed.
+    assert_eq!(refused(host, next, next), Status::InvalidArgument);
+    assert_eq!(host.core.last_error().map(|record| record.rule), Some(Rule::RecoveryKey));
+    assert!(host.core.poll_signature_request().unwrap().is_none());
+    assert_eq!(host.core.state().epoch, TEST_EPOCH);
     let short = |key: &[u8]| key.split_last().unwrap().1.to_vec();
     assert_eq!(refused(host, &short(next), after), Status::InvalidArgument);
     assert_eq!(refused(host, next, &short(after)), Status::InvalidArgument);

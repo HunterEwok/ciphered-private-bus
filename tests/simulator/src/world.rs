@@ -1427,9 +1427,9 @@ impl World {
             Participant::Device(position) => {
                 let core = self.device(position)?.core()?;
                 // SAFETY: the core is live; the signature is valid for the call.
-                let status = unsafe {
+                let status = crate::times::of_library(|| unsafe {
                     cpb_sys::cpb_core_supply_signature(core, request_id, signature.as_ptr(), signature.len())
-                };
+                });
                 Call { function: "cpb_core_supply_signature", status }
             }
             Participant::Attacker | Participant::Owner(_) | Participant::Captured(_) => return Ok(()),

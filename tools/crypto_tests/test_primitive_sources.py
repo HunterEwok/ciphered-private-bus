@@ -13,6 +13,7 @@ A file that was not fetched is a skipped test that says "source unavailable", no
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import sys
@@ -26,6 +27,7 @@ sys.path.insert(0, str(TOOLS))
 
 import fetch_vector_sources  # noqa: E402
 from cpb_crypto import aead, curves, hashing, kem, signatures  # noqa: E402
+from cpb_crypto.slhdsa_of_openssl import openssl_with  # noqa: E402
 from cryptography.exceptions import InvalidSignature  # noqa: E402
 from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87  # noqa: E402
 from gmssl import sm3 as gmssl_sm3  # noqa: E402
@@ -438,6 +440,20 @@ class Signatures(unittest.TestCase):
                 signature = secret.sign_pure(raw(case["message"]), randomize=False, ctx=raw(case["context"]))
                 self.assertEqual(signature.hex().upper(), case["signature"])
         self.check_signing_of_the_suite(signatures.SLHDSA_SHA2_192S, document)
+
+    def test_slhdsa_of_openssl_gives_the_bytes_of_the_library(self) -> None:
+        scheme = signatures.SLHDSA_SHA2_192S
+        openssl = openssl_with(scheme.name)
+        if not openssl:
+            self.skipTest("the system has no OpenSSL with SLH-DSA")
+        for message in (b"", b"a message", bytes(scheme.signature_length)):
+            seed = hashlib.shake_256(message).digest(scheme.seed_length)
+            with self.subTest(length=len(message)):
+                private, public = scheme.key_pair(seed)
+                self.assertEqual(public, scheme.public_key_by_library(seed))
+                signature = openssl.sign(private, message, scheme.signature_length)
+                self.assertEqual(signature, scheme.sign_by_library(private, message))
+                self.assertTrue(scheme.verify(public, message, signature))
 
     def test_acvp_slhdsa_verification(self) -> None:
         document = external(self, "SLH-DSA-sigVer-FIPS205")

@@ -246,6 +246,14 @@ impl TestGroup {
         self
     }
 
+    /// The same group, whose Group names its own confirming key as its recovery key, which no device takes
+    /// (format 6.5).
+    pub(super) fn naming_confirming_key(mut self) -> Self {
+        self.recovery_key_hash = self.next_hash_of(&self.confirming_public);
+        self.sign();
+        self
+    }
+
     /// `RefHash("CPB recovery key", recovery_key)` of the key `public_key`.
     fn next_hash_of(&self, public_key: &[u8]) -> Vec<u8> {
         let mut encoded = Bytes::default();

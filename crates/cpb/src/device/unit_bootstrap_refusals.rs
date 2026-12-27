@@ -382,6 +382,31 @@ fn a_device_whose_records_name_a_group_is_no_new_device_before_its_session() {
 }
 
 #[test]
+fn a_new_device_takes_no_group_that_names_its_own_confirming_key_as_its_recovery_key() {
+    for suite in built_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_with(suite, &mut memories, TestGroup::naming_confirming_key);
+        // A code of the host names the Group, with the new device or without it: no session begins with it.
+        let new_device = nodes[NEW].device();
+        for named in [None, Some(&new_device)] {
+            let (code, code_id) = issue(&mut nodes[HOST], named);
+            nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
+            let new = &mut nodes[NEW].core;
+            assert_eq!(new.start_bootstrapping(START, &code, PROPOSED_NAME), Err(Status::InvalidArgument));
+            assert_eq!(new.last_error().unwrap().rule, Rule::RecoveryKey);
+            assert_eq!(new.state().boot_count, 0, "no session began");
+        }
+        // With a code of the new device, the announcement of the host is the first to name the Group.
+        let own = issue_own(&mut nodes[NEW]);
+        nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &own).unwrap();
+        start(&mut nodes[NEW], &own);
+        let answer = message_of_bootstrapping(&mut nodes, HOST, MessageKind::BootstrapHostAnnouncement);
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &answer.bytes), Err(Rule::RecoveryKey));
+        assert!(nodes[NEW].core.group_records.next_group.is_none());
+    }
+}
+
+#[test]
 fn a_stopped_host_refuses_the_functions_of_the_codes_as_stopped() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);

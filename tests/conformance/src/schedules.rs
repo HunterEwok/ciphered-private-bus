@@ -19,6 +19,7 @@ use crate::manage::{
     update_owner_key_on,
 };
 use crate::observe::{holds_record, suite_lengths};
+use crate::owed::stop_told_at_a_start;
 use crate::{Claim, Failure, Strength, record};
 
 /// The bytes of an `epoch` (format 5).
@@ -200,19 +201,23 @@ pub fn make_host(world: &mut World, test: &str, group: &mut Group, device: usize
 
 /// The calls since `mark` that returned a status `admits` does not give their function, by participant and
 /// function. A device that reported that the group owner removed it gives `CPB_STATUS_STOPPED` from then on,
-/// after a restart too (api.md 3.3, 7.4).
+/// after a restart too, and at the start at which it reports it (api.md 3.3, 7.4).
 #[must_use]
 pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_status) -> bool) -> Vec<String> {
     let mut removed = BTreeSet::new();
     let mut unlawful = Vec::new();
-    for entry in world.history.get(mark..).unwrap_or_default() {
+    let entries = world.history.get(mark..).unwrap_or_default();
+    for (place, entry) in entries.iter().enumerate() {
         let participant = entry.participant;
         match &entry.happening {
             Happening::Event(event) if tells_of_the_removal(event) => {
                 removed.insert(participant);
             }
             Happening::Call(call) | Happening::Delivered { call, .. } => {
-                let is_stopped = call.status == cpb_status::CPB_STATUS_STOPPED && removed.contains(&participant);
+                let after = entries.get(place.saturating_add(1)..).unwrap_or_default();
+                let is_told = removed.contains(&participant)
+                    || stop_told_at_a_start(entry, after).is_some_and(tells_of_the_removal);
+                let is_stopped = call.status == cpb_status::CPB_STATUS_STOPPED && is_told;
                 let is_judged = !matches!(participant, Participant::Attacker | Participant::Captured(_));
                 if is_judged && !is_stopped && !admits(call.function, call.status) {
                     unlawful.push(format!("{participant:?}: {} returned {:?}", call.function, call.status));
@@ -411,17 +416,17 @@ mod tests {
         starts_beside_a_kept_record(&world, 0, KIND)
     }
 
-    /// A stopped status is lawful from the report of the removal on, and for no other device.
+    /// A stopped status is lawful from the report of the removal on, at the start that brings that report too, and
+    /// for no other device.
     #[test]
     fn a_removed_device_alone_may_give_that_it_stopped() {
-        let stopped = |device| Entry {
+        let stopped_at = |function, device| Entry {
             time: 0,
             participant: Participant::Device(device),
-            happening: Happening::Call(Call {
-                function: "cpb_core_start_session",
-                status: cpb_status::CPB_STATUS_STOPPED,
-            }),
+            happening: Happening::Call(Call { function, status: cpb_status::CPB_STATUS_STOPPED }),
         };
+        let stopped = |device| stopped_at("cpb_core_start_session", device);
+        let not_a_start = || stopped_at("cpb_core_draft_begin", 0);
         let told = |reason: cpb_stop_reason| Entry {
             time: 0,
             participant: Participant::Device(0),
@@ -438,7 +443,10 @@ mod tests {
         };
         let (removed, copied) = (cpb_stop_reason::CPB_STOP_REMOVED, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED);
         assert_eq!(found(vec![told(removed), stopped(0)]), 0);
-        assert_eq!(found(vec![stopped(0), told(removed)]), 1);
+        assert_eq!(found(vec![stopped(0), told(removed)]), 0);
+        assert_eq!(found(vec![stopped(0), told(copied)]), 1);
+        assert_eq!(found(vec![stopped(0)]), 1);
+        assert_eq!(found(vec![stopped(0), not_a_start(), told(removed)]), 2);
         assert_eq!(found(vec![told(removed), stopped(1)]), 1);
         assert_eq!(found(vec![told(copied), stopped(0)]), 1);
     }

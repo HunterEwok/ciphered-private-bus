@@ -609,8 +609,8 @@ const ALWAYS_TAKEN: [&str; 11] = [
 /// Whether the text lets `function` return `status` in a running group whose members have power,
 /// memory and storage, and lose nothing but messages and power: a call that opens a transfer waits
 /// for a session, a certificate or the end of a suspension, is not permitted, or is to a device whose key the
-/// core keeps as copied (api.md 4, 5.3, 6.1); a
-/// data packet right after it waits only for room (6.1); a message is taken or discarded (4.1); the host gives
+/// core keeps as copied or its group state certificate revokes, as it does until the device is given the
+/// certificate that lifts the revocation (api.md 4, 5.3, 6.1); a data packet right after it waits only for room (6.1); a message is taken or discarded (4.1); the host gives
 /// `CPB_STATUS_EMPTY` past its last admission request (Appendix B).
 #[must_use]
 pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
@@ -626,6 +626,7 @@ pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
             cpb_status::CPB_STATUS_NOT_READY,
             cpb_status::CPB_STATUS_NO_PEER_SESSION,
             cpb_status::CPB_STATUS_PEER_KEY_COPIED,
+            cpb_status::CPB_STATUS_PEER_KEY_REVOKED,
             cpb_status::CPB_STATUS_CAPACITY,
         ]
         .contains(&status),
@@ -830,6 +831,8 @@ mod tests {
         assert!(admits("cpb_core_draft_begin", cpb_status::CPB_STATUS_WRONG_STATE));
         assert!(!a_running_group_admits("cpb_core_draft_begin", cpb_status::CPB_STATUS_WRONG_STATE));
         assert!(!admits("cpb_core_receive", cpb_status::CPB_STATUS_WRONG_STATE));
+        assert!(a_running_group_admits("cpb_core_open_transfer", cpb_status::CPB_STATUS_PEER_KEY_REVOKED));
+        assert!(!a_running_group_admits("cpb_core_send_data", cpb_status::CPB_STATUS_PEER_KEY_REVOKED));
         assert!(admits("cpb_core_get_admission_request", cpb_status::CPB_STATUS_EMPTY));
         assert!(!admits("cpb_core_receive", cpb_status::CPB_STATUS_EMPTY));
         assert!(!admits("cpb_core_update_owner_key", cpb_status::CPB_STATUS_INVALID_ARGUMENT));

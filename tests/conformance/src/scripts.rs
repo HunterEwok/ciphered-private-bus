@@ -528,12 +528,13 @@ impl Player {
         Ok((world, life.clone()))
     }
 
-    /// Plays the life of `script` and records what came of it. If `is_told`, a finding has the account of the run.
+    /// Plays the life of `script` and records what came of it. The result line and a finding begin with `name`,
+    /// which says how to play that life alone. If `is_told`, a finding has the account of the run.
     ///
     /// # Errors
     ///
     /// The group could not be brought to its beginning, or the result line cannot be written.
-    pub fn play(&mut self, script: &Script, judged: Judged, is_told: bool) -> Result<Played, Failure> {
+    pub fn play(&mut self, name: &str, script: &Script, judged: Judged, is_told: bool) -> Result<Played, Failure> {
         let began = Instant::now();
         let (world, life) = self.begin(script)?;
         let times = Times { beginning: began.elapsed(), ..Times::default() };
@@ -553,8 +554,8 @@ impl Player {
             strength: Strength::Required,
         };
         let observed = match &outcome {
-            Ok(()) => format!("the life came to its end; {met:?}; its script:\n{script}"),
-            Err(failure) => format!("{failure:?}; {met:?}; its script:\n{script}"),
+            Ok(()) => format!("{name}: the life came to its end; {met:?}; its script:\n{script}"),
+            Err(failure) => format!("{name}: {failure:?}; {met:?}; its script:\n{script}"),
         };
         record(&run.world, claim, &observed, outcome.is_ok())?;
         let mut finding = outcome.is_err().then_some(observed);

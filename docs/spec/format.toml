@@ -385,7 +385,7 @@ origin = "The chance to tell the packets from random data stays at or below 2^-5
 [suites.0x0001]
 device_signature = { algorithm = "ECDSA over P-256 with SHA-256", source = "[FIPS186-5]", public_key = "uncompressed_point", signature = "r_s_big_endian" }
 owner_signature = { algorithm = "ECDSA over P-256 with SHA-256", source = "[FIPS186-5]", public_key = "uncompressed_point", signature = "r_s_big_endian" }
-key_encapsulation = { algorithm = "DHKEM(P-256, HKDF-SHA256)", source = "[RFC9180], Section 4.1, KEM 0x0010", public_key = "uncompressed_point" }
+key_encapsulation = { algorithm = "DHKEM(P-256, HKDF-SHA256)", source = "[RFC9180], Section 4.1, KEM 0x0010", public_key = "uncompressed_point", kem_id = 0x0010 }
 authenticated_encryption = { algorithm = "ChaCha20-Poly1305", source = "[RFC8439], Section 2.8" }
 hash = { algorithm = "SHA-256", source = "[FIPS180-4]" }
 key_derivation = { algorithm = "HKDF with SHA-256", source = "[RFC5869]" }

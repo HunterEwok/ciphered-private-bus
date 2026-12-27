@@ -9,7 +9,8 @@
   * every topic, action, reaction and state that an entry names is defined, and every action and
     reaction is used;
   * every message and packet it names is one of docs/spec/format.toml, every message and packet kind
-    is an input, and every command, check and event is one of docs/spec/api.toml;
+    is an input, and every command, check, status and event is one of docs/spec/api.toml;
+  * a list of checks or statuses gives the condition of each, and holds no bare name;
   * every identifier of a requirement stands once, and every statement with a key word of BCP 14 has
     an identifier and names that word;
   * a statement is a sentence, and names no section of docs/spec/format.md by its number;
@@ -39,13 +40,13 @@ Pair = tuple[str, str]
 SECTIONS = ("topics", "states", "inputs", "actions", "reactions", "outcomes")
 GROUPS = ("faults", "checks", "steps", "rules")
 STATEMENT_KEYS = {"id", "level", "quotation", "check", "any", "why", "see"}
-CASE_KEYS = {"when", "first", "does", "then", "events", "sends", "check", "next", "why"}
+CASE_KEYS = {"when", "first", "does", "then", "events", "sends", "check", "status", "next", "why"}
 # The keys an entry of a section needs, and the others it may have.
 KEYS: dict[str, tuple[set[str], set[str]]] = {
     "topics": ({"section", "says"}, {"before_checks", *GROUPS}),
     "states": ({"name", "holds", "entered_by", "see"}, set()),
     "inputs": ({"kind", "see"}, {"says"}),
-    "actions": ({"does", "see"}, {"sends"}),
+    "actions": ({"does", "see"}, {"sends", "events"}),
     "reactions": ({"when", "does", "see"}, CASE_KEYS),
 }
 OUTCOME_KEYS = {"id", "states", "inputs", "see", "cases"}
@@ -75,6 +76,7 @@ class Rules:
     packets: set[str]
     commands: set[str]
     checks: set[str]
+    statuses: set[str]
     events: set[str]
 
 
@@ -91,6 +93,7 @@ def read(path: Path, format_data: Table, api: Table) -> Rules:
         packets={entry["packet_kind"] for entry in types if "packet_kind" in entry},
         commands={function["name"] for function in api["function"]},
         checks=enums["cpb_check"],
+        statuses=enums["cpb_status"],
         events=enums["cpb_event_kind"],
     )
 
@@ -162,6 +165,9 @@ def check_keys(raw: Table, problems: list[str]) -> None:
     if not problems:
         for statement in statements(raw):
             entry_keys(statement.where, statement.entry, {"says"}, STATEMENT_KEYS)
+            check_conditions(statement.where, statement.entry, problems)
+        for where, case in cases(raw):
+            check_conditions(where, case, problems)
 
 
 def cases(raw: Table) -> Iterator[tuple[str, Table]]:
@@ -175,6 +181,19 @@ def cases(raw: Table) -> Iterator[tuple[str, Table]]:
 
 def whole_case(raw: Table, case: Table) -> Table:
     return {**raw["reactions"].get(case.get("reaction"), {}), **case}
+
+
+def given(entry: Table, key: str) -> list[Table]:
+    """The names under `check` or `status` of an entry, each with its condition if it has one."""
+    value = entry.get(key, [])
+    return [{"name": value}] if isinstance(value, str) else value
+
+
+def check_conditions(where: str, entry: Table, problems: list[str]) -> None:
+    for key in ("check", "status"):
+        value = entry.get(key, "")
+        if not isinstance(value, str) and (not value or any(set(part) != {"name", "when"} for part in value)):
+            problems.append(f"{where}: `{key}` is a name, or a list in which each name has its `when`")
 
 
 def check_names(rules: Rules, problems: list[str]) -> None:
@@ -193,14 +212,10 @@ def check_names(rules: Rules, problems: list[str]) -> None:
             problems.append(f"inputs.{name}: kind {entry['kind']} is not one of {', '.join(INPUT_KINDS)}")
     for statement in statements(raw):
         known(statement.where, "topic", statement.entry.get("see", []), topics)
-        known(
-            statement.where,
-            "check",
-            [statement.entry[key] for key in ("check",) if key in statement.entry],
-            rules.checks,
-        )
+        known(statement.where, "check", [part["name"] for part in given(statement.entry, "check")], rules.checks)
     for name, action in raw["actions"].items():
         known(f"actions.{name}", "message", action.get("sends", []), kinds)
+        known(f"actions.{name}", "event", action.get("events", []), rules.events)
     used: set[str] = set()
     for outcome in raw["outcomes"]:
         where = f"outcome {outcome['id']}"
@@ -215,7 +230,8 @@ def check_names(rules: Rules, problems: list[str]) -> None:
         known(where, "action", actions, set(raw["actions"]))
         known(where, "message", case.get("sends", []), kinds)
         known(where, "event", case.get("events", []), rules.events)
-        known(where, "check", [case[key] for key in ("check",) if key in case], rules.checks)
+        known(where, "check", [part["name"] for part in given(case, "check")], rules.checks)
+        known(where, "status", [part["name"] for part in given(case, "status")], rules.statuses)
         known(where, "state", case.get("next", []), {*raw["states"], THE_SAME})
         used.update(actions)
     unused = (set(raw["reactions"]) | set(raw["actions"])) - used
@@ -263,6 +279,8 @@ def every_text(raw: Table) -> Iterator[tuple[str, str]]:
     for statement in statements(raw):
         for text in (statement.entry["says"], *statement.entry.get("any", []), statement.entry.get("why", "")):
             yield statement.where, text
+        for part in given(statement.entry, "check"):
+            yield statement.where, part.get("when", "")
     for section in ("topics", "inputs"):
         for name, entry in raw[section].items():
             yield f"{section}.{name}", entry.get("says", "")
@@ -275,6 +293,8 @@ def every_text(raw: Table) -> Iterator[tuple[str, str]]:
     for where, case in cases(raw):
         for text in (case.get("when", ""), *case["does"], case.get("why", "")):
             yield where, text
+        for part in (*given(case, "check"), *given(case, "status")):
+            yield where, part.get("when", "")
 
 
 def check_texts(raw: Table, problems: list[str]) -> None:

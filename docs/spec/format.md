@@ -2610,9 +2610,10 @@ give, changes nothing.
 The group is created on the device that will be its first host ([GOALS], Group Life Cycle, step 1).
 The application gives a new device the cipher suite, the public confirming key of epoch 0 and the
 public recovery key. The confirming key of epoch 0 signs nothing but the confirmation of the owner
-key of that epoch (Section 6.10). The device makes the Group of epoch 0 from them and asks for the
-RecoveryKeyProof of that Group (Section 6.9). Once the proof verifies, the device keeps the cipher
-suite, the Group and the proof in nonvolatile memory. It is then a host without a group state
+key of that epoch (Section 6.10). If the two are one key, the device refuses to create the group
+(Section 6.5) and asks for no signature. The device makes the Group of epoch 0 from them and asks for
+the RecoveryKeyProof of that Group (Section 6.9). Once the proof verifies, the device keeps the
+cipher suite, the Group and the proof in nonvolatile memory. It is then a host without a group state
 (Appendix C): it holds no session, announces nothing and takes nothing from the network.
 
 The first group state has one line, that of the device itself, and names it as host. The group owner

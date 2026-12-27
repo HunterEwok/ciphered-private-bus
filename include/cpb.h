@@ -3163,7 +3163,9 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint
  * Creates a group on a new device, which will be its first host (format 11.2). The core makes the
  * Group of epoch 0 and asks the recovery key for the recovery key proof of that Group. Once that
  * signature is given and the records are confirmed, the core is a host without a group state: the
- * group owner begins a draft, adds this device and approves the first group state.
+ * group owner begins a draft, adds this device and approves the first group state. A recovery key
+ * that is the confirming key of epoch 0 gives CPB_STATUS_INVALID_ARGUMENT, with
+ * CPB_CHECK_RECOVERY_KEY in the log record, and asks for no signature (format 6.5).
  * CPB_STATUS_WRONG_STATE on a core that holds a group. Not thread-safe: call it for one object from
  * one thread at a time.
  *

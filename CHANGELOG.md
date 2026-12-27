@@ -231,8 +231,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Message format: a `GroupState` begins with an `OwnerKeyConfirmation` (0x22) in place of its cipher suite and
   Group, and the first key of a `Group` is `confirming_key`.
 - Message format: a device takes no Group that names its own confirming key as its recovery key, so an owner key
-  update names a new recovery key, never the one it reveals. `cpb_core_update_owner_key` gives
-  `CPB_STATUS_INVALID_ARGUMENT` for the same key.
+  update names a new recovery key, never the one it reveals, and a group is created with two different keys.
+  `cpb_core_update_owner_key` and `cpb_core_create_group` give `CPB_STATUS_INVALID_ARGUMENT` for the same key.
 - C interface: `CPB_EVENT_CONFLICTING_GROUP_STATE` is new. The core gives it when it discards a group state that
   is validly signed under the number of the group state it holds and differs from it, which shows a stolen owner
   key or an error of the group owner.

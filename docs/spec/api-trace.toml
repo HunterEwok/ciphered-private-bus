@@ -788,7 +788,7 @@ elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb
 [[goal]]
 section = "2. Group Integrity"
 phrase = "The group owner approves a group state, which is given a unique number."
-elements = ["cpb_core_receive", "cpb_core_poll_log", "CPB_CHECK_CONFLICTING_GROUP_STATE"]
+elements = ["cpb_core_receive", "cpb_core_poll_event", "cpb_core_poll_log", "CPB_EVENT_CONFLICTING_GROUP_STATE", "CPB_CHECK_CONFLICTING_GROUP_STATE"]
 
 [[goal]]
 section = "2. Group Integrity"

@@ -474,6 +474,12 @@ record whole and atomically, replacing the record of the same kind and index, an
 `cpb_core_confirm_store` with its `store_id`. A write that failed is confirmed with
 `CPB_STATUS_STORAGE_FAILED` and the code of the platform.
 
+The core asks again for a write or a deletion that failed at the next `cpb_core_handle_timeout`, at
+`cpb_core_start_session` and, after a restart, once the records are loaded. `cpb_core_poll_deadline`
+gives no time for it: the application calls `cpb_core_handle_timeout` with the time when it can
+write again. A host without a group state has no session, so only that call and a restart bring the
+request again.
+
 The core sends nothing that depends on a record before the application confirms it ([GOALS],
 assumptions 4 to 6). The boot count and the random seed are stored before the session is announced,
 and the random seed before any key or random value is made (Section 2.5); a group state, a group
@@ -544,10 +550,22 @@ state, which starts no session, differs: once its records are loaded, the role i
 `CPB_ROLE_HOST_WITHOUT_GROUP_STATE`, and the snapshot also gives its epoch after the next
 `cpb_core_handle_timeout`.
 
-The snapshot has a version, `state_version`, that grows by one with every event that changes it,
-and every event carries the `state_version` after it. An application that shows the state reads
-the snapshot once, then applies the events; an event with a version above the one it holds plus one
-means it missed one, and it reads the snapshot again. The events are listed in Appendix A.2.
+The snapshot has a version, `state_version`, that grows by one with every event, and every event
+carries the `state_version` after it. An application that shows the state reads the snapshot once,
+then applies the events; an event with a version above the one it holds plus one means it missed
+one, and it reads the snapshot again. The events are listed in Appendix A.2.
+
+`CPB_EVENT_CONFLICTING_GROUP_STATE` tells the application that two different group states exist under
+one number: the core discarded one whose owner signature verifies with the owner key it holds for the
+epoch and which differs from the group state it holds under that epoch and number ([FORMAT],
+Sections 7.4 and 9.7). The event describes the group state the core holds; the core does not give
+the application the one it discarded. The device keeps what it held, and sessions and transfers go
+on. The group owner does not approve two group states with the same number ([GOALS], Assumptions,
+1), so the owner key of the epoch is stolen or the group owner has made an error, and the application
+tells the group owner, who answers with an owner key update (Section 8.4). The core gives the event
+at most once for each group state it holds, until a restart, and a log record with
+`CPB_CHECK_CONFLICTING_GROUP_STATE` every time. While its queue of events has no room, the core gives
+only the log record, and the next such group state brings the event.
 
 Two things keep a group member away from another device ([GOALS], goal 8). The group state
 certificate may revoke the key of the device (`key_revoked` of `cpb_peer_state`): while it does, the
@@ -936,7 +954,8 @@ log record. The call approves the draft in this order ([FORMAT], Section 11.3):
 Until step 3 the core begins no draft, no owner key update and no group closure, and refuses no new
 device that the approved group state names: these calls give `CPB_STATUS_WRONG_STATE`. If the group
 copy could not be saved, the core gives the same copy again at the next call of
-`cpb_core_handle_timeout` and, after a restart, once the records are loaded, and goes on from there.
+`cpb_core_handle_timeout` and, after a restart, once the records are loaded (Section 5.2), and goes on
+from there.
 On a host without a group state, which begins its first session in step 3, the application calls
 `cpb_core_handle_timeout` with the time before it confirms such a copy after a restart. If the core
 meanwhile moves to another epoch by an owner key update that was not made on it, stops being the
@@ -946,7 +965,9 @@ host, takes the group closure or stops, it drops what was approved ([FORMAT], Se
 
 The owner key update follows pre-rotation: each Group names the hash of the recovery key ([FORMAT],
 Section 6.5). The application gives `cpb_core_update_owner_key` the public recovery key, which the
-update reveals, and the public key of a new recovery key. The core asks each of the two for one
+update reveals, and the public key of a new recovery key, which is another key ([FORMAT], Section
+6.5): the same key gives `CPB_STATUS_INVALID_ARGUMENT` with `CPB_CHECK_RECOVERY_KEY` in the log
+record, and the core asks for no signature and changes nothing. The core asks each of the two for one
 signature and then goes on in the order of Section 8.3; once the group copy is confirmed, it takes
 the update and reports `CPB_EVENT_EPOCH_CHANGED`. The host then sends the update to all devices; a
 device that took a group copy sends nothing and is from then on a host without a group state
@@ -1303,7 +1324,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_draft_set_group_name` | The CPB logical device | one | Sets the display name of the group (goal 2). |
 | `cpb_core_draft_set_application_data_hash` | The CPB logical device | one | Sets the application data hash of the group state (format 5, 6.1). The core takes any value; Nh zero bytes mean that there is no such data. CPB_STATUS_INVALID_ARGUMENT for a length other than Nh of the cipher suite of the group. |
 | `cpb_core_approve_draft` | The CPB logical device | one | The group owner approves the draft (format 11.3). The core gives the group state its number (format 6.1). In the first approval of an epoch it asks the confirming key for the signature of the owner key confirmation (format 6.10); it then asks the owner key for the signature of the group state. Then it asks to store CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the group copy, CPB_RECORD_GROUP_COPY; and once the copy is confirmed it takes the group state as its host, with the first group state certificate at once. It sends nothing of the group state before that. CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_OWNER_KEY in the log record, for an owner key that format 11.3 excludes. CPB_STATUS_WRONG_STATE without a draft that holds a line of this device, a session lifetime and the display name of the group. |
-| `cpb_core_update_owner_key` | The CPB logical device | one | The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made with the update would leave a device of the same limits no room for the update that a change of the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the last of those the device keeps after the group state it holds in full (kept_owner_key_updates); on a device that took a group copy and has made no update on it yet, when it would be one more than the device keeps. The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken. |
+| `cpb_core_update_owner_key` | The CPB logical device | one | The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names, or a new recovery key that is that same key, gives CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_RECOVERY_KEY in the log record, and asks for no signature. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made with the update would leave a device of the same limits no room for the update that a change of the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the last of those the device keeps after the group state it holds in full (kept_owner_key_updates); on a device that took a group copy and has made no update on it yet, when it would be one more than the device keeps. The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken. |
 | `cpb_core_sign_group_closure` | The CPB logical device | one | Makes the group closure of the current epoch, to close the group or in advance (goal 10, format 6.6). The core asks the recovery key for the signature and gives the finished message with cpb_core_poll_transmit to CPB_DESTINATION_APPLICATION; it does not keep it and does not take it. The group closes when the application gives the message to the host or to any group member, as a message from the transport. A group member or a bootstrapped device makes it only after it took a group copy (format 11.6), and gives CPB_STATUS_NOT_HOST otherwise. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT; CPB_STATUS_WRONG_STATE while something the group owner approved is not yet taken. |
 
 ### A.2. Events of the Core
@@ -1314,6 +1335,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_READY` | 1 | The core holds a group state certificate in this session and may open transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1); until it holds a group state of the new epoch, it opens none to a group member of that epoch (CPB_STATUS_NOT_READY, format 9.5). |
 | `CPB_EVENT_GROUP_STATE_ACCEPTED` | 2 | The core accepted a newer group state: number, epoch, role, own display name, the group's display name and the application data hash. |
 | `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch. |
+| `CPB_EVENT_CONFLICTING_GROUP_STATE` | 24 | The core discarded a group state with the epoch, the number and the owner key of the one it holds, and with a valid owner signature, that is another group state: the owner key of the epoch is stolen or the group owner has made an error. The core keeps the group state it holds and goes on. Given at most once for each group state the core holds, until a restart (goal 2, format 7.4, 9.7). |
 | `CPB_EVENT_PEER_SESSION_STARTED` | 4 | A session of a device linked by a permission, or of the host, is now held; transfers with it can begin. |
 | `CPB_EVENT_PEER_DISPLAY_NAME` | 5 | The display name of a device the core exchanges packets with, checked against the hash in its line. |
 | `CPB_EVENT_TRANSFER_OPENED` | 6 | A setup packet was accepted: sender, transfer number, length and application protocol (goal 3). |
@@ -1421,7 +1443,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_CHECK_CERTIFICATE_FIRST` | 14 | No group state certificate yet in this session, and the sender is not the host (goal 9). |
 | `CPB_CHECK_SESSION` | 15 | The packet is for another session of the receiver, or from a session of the sender older than the one held or than the last one taken (goal 7, format 7.5). |
 | `CPB_CHECK_GROUP_STATE_NUMBER` | 16 | The packet was made under another group state, or a group state or group state certificate is older than the one held (goals 2, 9; format 6.7). |
-| `CPB_CHECK_CONFLICTING_GROUP_STATE` | 17 | A group state differs from one accepted under the same number (goal 2). |
+| `CPB_CHECK_CONFLICTING_GROUP_STATE` | 17 | A group state differs from one accepted under the same number (goal 2, format 7.4, 9.7). If its owner signature verifies with the owner key the core holds for that epoch, the core also gives CPB_EVENT_CONFLICTING_GROUP_STATE. |
 | `CPB_CHECK_EPOCH` | 18 | A message of another epoch than the one the core can take (goal 10, format 6.5). |
 | `CPB_CHECK_THRESHOLD` | 19 | A transfer or packet number at or below a threshold of the receiver (goal 4). |
 | `CPB_CHECK_TRANSFER_LENGTH` | 20 | A packet beyond the transfer length or the receiver's limit (goal 4). |
@@ -1436,7 +1458,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_CHECK_KEY_REVOKED` | 31 | The group state certificate the core holds revokes the sender's key (goal 8, format 6.7). |
 | `CPB_CHECK_SHORT_CODE` | 32 | A key confirmation of a short bootstrapping code did not verify, or its window is closed (format 8.6). |
 | `CPB_CHECK_ABSENCE_PROOF` | 33 | A proof of absence in a HostLine or a group state update packet does not verify (format 6.8, 7.4, 9.7). |
-| `CPB_CHECK_RECOVERY_KEY` | 34 | The recovery key that an owner key update or a group closure reveals, or that the application gives, does not have the recovery key hash of the Group (format 6.5, 6.6, 6.9, 11.1). |
+| `CPB_CHECK_RECOVERY_KEY` | 34 | The recovery key that an owner key update or a group closure reveals, or that the application gives, does not have the recovery key hash of the Group, or a Group names its own confirming key as its recovery key (format 6.5, 6.6, 6.9, 11.1). |
 | `CPB_CHECK_OTHER_HOST_IN_EPOCH` | 35 | A group state names another host than the group state of the same epoch that the device holds (format 6.1, 7.4, 9.7). |
 | `CPB_CHECK_OWNER_KEY` | 36 | The owner key of a group state, or the one that the application gives with an approval, is not the owner key that the device holds for the epoch; or, in the first approval of an epoch, it is a key that the group owner already uses for something else (format 6.1, 7.4, 9.7, 11.3). |
 | `CPB_CHECK_CAPACITY` | 30 | A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no room for the session or the boot count of one more device, after which the core may begin a new session (format 7.5). |

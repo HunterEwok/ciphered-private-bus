@@ -363,7 +363,7 @@ values = [
   { name = "CPB_CHECK_CERTIFICATE_FIRST", value = 14, description = "No group state certificate yet in this session, and the sender is not the host (goal 9)." },
   { name = "CPB_CHECK_SESSION", value = 15, description = "The packet is for another session of the receiver, or from a session of the sender older than the one held or than the last one taken (goal 7, format 7.5)." },
   { name = "CPB_CHECK_GROUP_STATE_NUMBER", value = 16, description = "The packet was made under another group state, or a group state or group state certificate is older than the one held (goals 2, 9; format 6.7)." },
-  { name = "CPB_CHECK_CONFLICTING_GROUP_STATE", value = 17, description = "A group state differs from one accepted under the same number (goal 2)." },
+  { name = "CPB_CHECK_CONFLICTING_GROUP_STATE", value = 17, description = "A group state differs from one accepted under the same number (goal 2, format 7.4, 9.7). If its owner signature verifies with the owner key the core holds for that epoch, the core also gives CPB_EVENT_CONFLICTING_GROUP_STATE." },
   { name = "CPB_CHECK_EPOCH", value = 18, description = "A message of another epoch than the one the core can take (goal 10, format 6.5)." },
   { name = "CPB_CHECK_THRESHOLD", value = 19, description = "A transfer or packet number at or below a threshold of the receiver (goal 4)." },
   { name = "CPB_CHECK_TRANSFER_LENGTH", value = 20, description = "A packet beyond the transfer length or the receiver's limit (goal 4)." },
@@ -378,7 +378,7 @@ values = [
   { name = "CPB_CHECK_KEY_REVOKED", value = 31, description = "The group state certificate the core holds revokes the sender's key (goal 8, format 6.7)." },
   { name = "CPB_CHECK_SHORT_CODE", value = 32, description = "A key confirmation of a short bootstrapping code did not verify, or its window is closed (format 8.6)." },
   { name = "CPB_CHECK_ABSENCE_PROOF", value = 33, description = "A proof of absence in a HostLine or a group state update packet does not verify (format 6.8, 7.4, 9.7)." },
-  { name = "CPB_CHECK_RECOVERY_KEY", value = 34, description = "The recovery key that an owner key update or a group closure reveals, or that the application gives, does not have the recovery key hash of the Group (format 6.5, 6.6, 6.9, 11.1)." },
+  { name = "CPB_CHECK_RECOVERY_KEY", value = 34, description = "The recovery key that an owner key update or a group closure reveals, or that the application gives, does not have the recovery key hash of the Group, or a Group names its own confirming key as its recovery key (format 6.5, 6.6, 6.9, 11.1)." },
   { name = "CPB_CHECK_OTHER_HOST_IN_EPOCH", value = 35, description = "A group state names another host than the group state of the same epoch that the device holds (format 6.1, 7.4, 9.7)." },
     { name = "CPB_CHECK_OWNER_KEY", value = 36, description = "The owner key of a group state, or the one that the application gives with an approval, is not the owner key that the device holds for the epoch; or, in the first approval of an epoch, it is a key that the group owner already uses for something else (format 6.1, 7.4, 9.7, 11.3)." },
   { name = "CPB_CHECK_CAPACITY", value = 30, description = "A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no room for the session or the boot count of one more device, after which the core may begin a new session (format 7.5)." },
@@ -618,6 +618,7 @@ values = [
   { name = "CPB_EVENT_READY", value = 1, description = "The core holds a group state certificate in this session and may open transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1); until it holds a group state of the new epoch, it opens none to a group member of that epoch (CPB_STATUS_NOT_READY, format 9.5)." },
   { name = "CPB_EVENT_GROUP_STATE_ACCEPTED", value = 2, description = "The core accepted a newer group state: number, epoch, role, own display name, the group's display name and the application data hash." },
   { name = "CPB_EVENT_EPOCH_CHANGED", value = 3, description = "The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch." },
+  { name = "CPB_EVENT_CONFLICTING_GROUP_STATE", value = 24, description = "The core discarded a group state with the epoch, the number and the owner key of the one it holds, and with a valid owner signature, that is another group state: the owner key of the epoch is stolen or the group owner has made an error. The core keeps the group state it holds and goes on. Given at most once for each group state the core holds, until a restart (goal 2, format 7.4, 9.7)." },
   { name = "CPB_EVENT_PEER_SESSION_STARTED", value = 4, description = "A session of a device linked by a permission, or of the host, is now held; transfers with it can begin." },
   { name = "CPB_EVENT_PEER_DISPLAY_NAME", value = 5, description = "The display name of a device the core exchanges packets with, checked against the hash in its line." },
   { name = "CPB_EVENT_TRANSFER_OPENED", value = 6, description = "A setup packet was accepted: sender, transfer number, length and application protocol (goal 3)." },
@@ -811,7 +812,7 @@ fields = [
   { name = "suspended", type = "bool", description = "The host suspended this device's outgoing transfers (goal 9)." },
   { name = "waits_for_owner_key_updates", type = "bool", description = "The host reported that it no longer keeps the owner key updates this device needs to reach the current epoch; the core waits for them (goal 10, format 9.8)." },
   { name = "device", type = "cpb_key_reference", description = "This device." },
-  { name = "state_version", type = "uint64_t", description = "Grows by one with every event that changes anything this structure or cpb_core_get_peer shows." },
+  { name = "state_version", type = "uint64_t", description = "Grows by one with every event." },
   { name = "peer_count", type = "uint32_t", description = "The devices whose sessions the core holds now; cpb_core_get_peer gives each." },
   { name = "application_data_hash", type = "cpb_application_data_hash", description = "The application data hash of the group state the core holds, also after a restart; length 0 if it holds none (format 5, 6.1)." },
 ]
@@ -889,7 +890,7 @@ fields = [
 [[struct]]
 name = "cpb_event_group_state"
 group = "core"
-description = "Detail of CPB_EVENT_GROUP_STATE_ACCEPTED and CPB_EVENT_EPOCH_CHANGED."
+description = "Detail of CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_CONFLICTING_GROUP_STATE. For the last it describes the group state the core holds, not the one it discarded."
 fields = [
   { name = "epoch", type = "uint16_t", description = "The epoch." },
   { name = "group_state_number", type = "uint32_t", description = "The group state number." },
@@ -948,7 +949,7 @@ fields = [
   { name = "packet_accepted", type = "cpb_event_packet_accepted", description = "For CPB_EVENT_PACKET_ACCEPTED." },
   { name = "transfer_writable", type = "cpb_event_transfer_writable", description = "For CPB_EVENT_TRANSFER_WRITABLE." },
   { name = "transfer_ended", type = "cpb_event_transfer_ended", description = "For CPB_EVENT_TRANSFER_ENDED." },
-  { name = "group_state", type = "cpb_event_group_state", description = "For CPB_EVENT_GROUP_STATE_ACCEPTED and CPB_EVENT_EPOCH_CHANGED." },
+  { name = "group_state", type = "cpb_event_group_state", description = "For CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_CONFLICTING_GROUP_STATE." },
   { name = "device", type = "cpb_event_device", description = "For the events about one other device." },
   { name = "stopped", type = "cpb_event_stopped", description = "For CPB_EVENT_STOPPED." },
   { name = "bootstrapping", type = "cpb_event_bootstrapping", description = "For the bootstrapping events." },
@@ -1824,7 +1825,7 @@ parameters = [
 name = "cpb_core_update_owner_key"
 group = "core"
 returns = "cpb_status"
-description = "The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made with the update would leave a device of the same limits no room for the update that a change of the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the last of those the device keeps after the group state it holds in full (kept_owner_key_updates); on a device that took a group copy and has made no update on it yet, when it would be one more than the device keeps. The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken."
+description = "The group owner moves the group to the next epoch, in which the first approval confirms a new owner key (goal 10, format 6.5, 11.3, 11.4). The core asks for two signatures: of the recovery key, for the owner key update that reveals it, and of the new recovery key, for its recovery key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices and closes the bootstrapping codes that this host issued (CPB_CODE_OWNER_KEY_UPDATED). A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A recovery key that is not the one the Group names, or a new recovery key that is that same key, gives CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_RECOVERY_KEY in the log record, and asks for no signature. CPB_STATUS_CAPACITY, and nothing changes, when the group copy made with the update would leave a device of the same limits no room for the update that a change of the host needs (format 11.6, 13.3): on the host, when the update would be the last or beyond the last of those the device keeps after the group state it holds in full (kept_owner_key_updates); on a device that took a group copy and has made no update on it yet, when it would be one more than the device keeps. The group owner first approves a group state of the current epoch. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },

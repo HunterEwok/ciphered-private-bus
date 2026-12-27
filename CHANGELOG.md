@@ -230,6 +230,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   saved outside the host: until then it repeats the owner key update on another device if the new host is lost.
 - Message format: a `GroupState` begins with an `OwnerKeyConfirmation` (0x22) in place of its cipher suite and
   Group, and the first key of a `Group` is `confirming_key`.
+- Message format: a device takes no Group that names its own confirming key as its recovery key, so an owner key
+  update names a new recovery key, never the one it reveals. `cpb_core_update_owner_key` gives
+  `CPB_STATUS_INVALID_ARGUMENT` for the same key.
+- C interface: `CPB_EVENT_CONFLICTING_GROUP_STATE` is new. The core gives it when it discards a group state that
+  is validly signed under the number of the group state it holds and differs from it, which shows a stolen owner
+  key or an error of the group owner.
 - C interface: `cpb_core_approve_draft` takes the owner key of the epoch, `cpb_core_create_group` takes the
   confirming key of epoch 0, and `CPB_SIGNING_KEY_CONFIRMING`, `CPB_MESSAGE_OWNER_KEY_CONFIRMATION` and
   `CPB_CHECK_OWNER_KEY` are new.

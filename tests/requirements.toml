@@ -825,7 +825,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_l
 id = "R-033"
 section = "7.5"
 phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; with the same `boot_count` and another `session_key` the two are copied key evidence, and with a lower `boot_count` the device sends back the one it holds (Section 7.3)."
-tests = ["tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence", "tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/announcements_alone.rs::a_host_takes_the_announcement_of_a_device_it_bootstrapped", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence", "tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
 
 [[receiver_check]]
 id = "R-034"
@@ -1211,7 +1211,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-003"
 state = "Bootstrapped"
 input = "`group_closure`"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_copied_key_of_the_host_does_not_keep_the_group_owner_out", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[transition]]
 id = "T-004"
@@ -1247,7 +1247,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-008"
 state = "Bootstrapped"
 input = "`owner_key_update`"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_copied_key_of_the_host_does_not_keep_the_group_owner_out", "tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[transition]]
 id = "T-009"
@@ -1265,7 +1265,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_
 id = "T-012"
 state = "Bootstrapped"
 input = "`session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements_alone.rs::a_session_known_from_a_bootstrapping_exchange_is_no_evidence"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements_alone.rs::a_bootstrapped_device_refuses_a_host_whose_key_is_copied", "tests/conformance/tests/announcements_alone.rs::a_session_known_from_a_bootstrapping_exchange_is_no_evidence"]
 
 [[transition]]
 id = "T-013"
@@ -1277,7 +1277,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-014"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::a_member_takes_an_announcement_without_a_line_from_its_host_alone", "tests/conformance/tests/announcements_alone.rs::a_session_known_from_a_bootstrapping_exchange_is_no_evidence", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
+tests = ["tests/conformance/tests/announcements.rs::an_announcement_of_a_copy_addressed_to_another_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements_alone.rs::a_bootstrapped_device_refuses_a_host_whose_key_is_copied", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::a_member_takes_an_announcement_without_a_line_from_its_host_alone", "tests/conformance/tests/announcements_alone.rs::a_session_known_from_a_bootstrapping_exchange_is_no_evidence", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-015"
@@ -1301,7 +1301,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-018"
 state = "Host"
 input = "`session_announcement`, `announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members", "tests/conformance/tests/removal_notice.rs::a_host_answers_a_session_of_a_removed_device_once", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device", "tests/conformance/tests/removal_notice.rs::a_removed_device_that_changed_its_session_meanwhile_learns_its_removal"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::either_announcement_of_a_copy_under_its_boot_count_stops_a_device", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members", "tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/announcements_alone.rs::a_host_takes_the_announcement_of_a_device_it_bootstrapped", "tests/conformance/tests/removal_notice.rs::a_host_answers_a_session_of_a_removed_device_once", "tests/conformance/tests/removal_notice.rs::a_host_answers_each_session_of_a_removed_device", "tests/conformance/tests/removal_notice.rs::a_removed_device_that_changed_its_session_meanwhile_learns_its_removal"]
 
 [[transition]]
 id = "T-019"
@@ -1313,7 +1313,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_host_that_started_again_ta
 id = "T-020"
 state = "Host after the group closure"
 input = "`session_announcement`, `addressed_session_announcement`, `announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end", "tests/conformance/tests/announcements.rs::host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end", "tests/conformance/tests/announcements.rs::host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch", "tests/conformance/tests/announcements_alone.rs::a_host_after_the_closure_answers_no_device_it_bootstrapped", "tests/conformance/tests/announcements_alone.rs::a_lower_boot_count_brings_back_the_announcement_held", "tests/conformance/tests/announcements_alone.rs::an_addressed_announcement_of_another_key_is_evidence"]
 
 [[transition]]
 id = "T-021"
@@ -1337,7 +1337,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 id = "T-025"
 state = "Bootstrapped"
 input = "`host_line`"
-tests = ["tests/conformance/tests/captured_group_states.rs::a_bootstrapped_device_shown_its_absence_waits_to_be_named", "tests/conformance/tests/captured_host_lines.rs::a_bootstrapped_device_takes_a_host_line_that_names_it", "tests/conformance/tests/conflicting_group_states.rs::a_bootstrapped_device_reports_another_group_state", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_copied_key_of_the_host_does_not_keep_the_group_owner_out", "tests/conformance/tests/captured_group_states.rs::a_bootstrapped_device_shown_its_absence_waits_to_be_named", "tests/conformance/tests/captured_host_lines.rs::a_bootstrapped_device_takes_a_host_line_that_names_it", "tests/conformance/tests/conflicting_group_states.rs::a_bootstrapped_device_reports_another_group_state", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-026"
@@ -1583,7 +1583,7 @@ tests = ["tests/conformance/tests/captured_sender.rs::host_discards_packets_that
 id = "T-075"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap_ack`"
-tests = ["tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
+tests = ["tests/conformance/tests/announcements_alone.rs::a_host_answers_a_device_it_bootstraps_once_it_holds_the_request", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
 
 [[transition]]
 id = "T-076"

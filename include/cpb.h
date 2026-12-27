@@ -3046,11 +3046,12 @@ cpb_status cpb_core_issue_device_bootstrapping_code(
 /**
  * New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one
  * this device issued, and sends the new device announcement (format 8.2). A code that names the key
- * of another device gives CPB_STATUS_INVALID_ARGUMENT, and a code of a later minor version (format
- * 3.3) that together with the proposed display name exceeds the space the core has for them gives
- * CPB_STATUS_CAPACITY; nothing is sent in either case. The proposed display name goes to the host
- * in the bootstrap acknowledgement. Not thread-safe: call it for one object from one thread at a
- * time.
+ * of another device gives CPB_STATUS_INVALID_ARGUMENT; so does a code whose Group names its own
+ * confirming key as its recovery key (format 6.5), with CPB_CHECK_RECOVERY_KEY in the log record. A
+ * code of a later minor version (format 3.3) that together with the proposed display name exceeds
+ * the space the core has for them gives CPB_STATUS_CAPACITY. In each of these cases nothing is sent
+ * and nothing changes. The proposed display name goes to the host in the bootstrap acknowledgement.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

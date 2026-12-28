@@ -5,9 +5,36 @@
 """For the variants of bus_mutants.py whose named property is still preserved step by step (the removed rule
 breaks an auxiliary fact first): a run of the variant in which the named property itself is violated.
 Each run must be found on its variant and must be absent on the model.
+A run may name what it speaks of by the constants of bus_traces_axioms.pyv.part, which no axiom of the model speaks of,
+and say at its start how many devices, group states and sessions there are: a run found so is a run of the variant.
 usage: python3 bus_mutant_traces.py <dir-with-mut_*.pyv>   (writes harm_<name>__<property>.pyv, the run on the
 variant, and sound_<name>__<property>.pyv, the same run on the model, and prints 'name property')"""
+import re
 import sys
+NAMES = "".join(re.findall(r"^immutable constant (?!\w*_epoch:).*\n", open("bus_traces_axioms.pyv.part").read(), re.M))
+# two members of one epoch and the host the group states name, none of them captured, each in its first session
+MEMBERS = """  assert (forall D. D = the_host | D = the_member | D = another_member) & (forall S. S = boot(the_member))
+  assert the_host != the_member & the_host != another_member & the_member != another_member & (forall D. !bad(D))
+  assert (forall D, E. oepoch(D) = g_epoch(E))
+"""
+# a permission between two members is taken away and given back; the other member never holds the group state between
+LOST_PERMISSION = """sat trace {
+""" + MEMBERS + """  assert (forall E. E = zero | E = approved_state | E = next_state | E = later_state)
+  owner_decide(approved_state, the_host)
+  owner_decide(next_state, the_host)
+  owner_decide(later_state, the_host)
+  bind(the_member)
+  bind(another_member)
+  take_state(the_member, approved_state)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, another_member, *)
+  take_state(the_member, next_state)
+  see_line(the_member, another_member)
+  take_state(the_member, later_state)
+  take_announce_again(the_member, another_member, *)
+  assert made_twice(the_member, boot(the_member), another_member, boot(another_member)) & !cut_off(the_member, boot(the_member), another_member, boot(another_member))
+}"""
 T = [
  # the adversary makes an update unavailable packet for a device and a host neither of them captured: an uncaptured
  #   device takes one the host never sent
@@ -239,6 +266,7 @@ T = [
   owner_decide
   bind
   take_state
+  compromise
   adv_announce
   take_announce
   adv_announce
@@ -252,7 +280,7 @@ T = [
   owner_decide
   bind
   take_state
-  adv_announce
+  announce
   take_announce
   setup
   assert late_to
@@ -328,9 +356,61 @@ T = [
   take_state
   assert exists D, H, E, W, K1, K2. bootstrapped(D, H, E) & took_key(D, W, K1) & took_key(D, W, K2) & K1 != K2 & !bad(D)
 }"""),
+ # the keys of a pipe. A member sends its answer again only when the announcement comes again: the other member takes
+ #   the next group state first, discards the answer and announces its session before the first one can take that
+ #   announcement; nothing is on its way any more, and it has no keys
+ ('an_answer_is_not_sent_again_in_a_new_group_state', 'linked_group_members_have_common_keys', """sat trace {
+""" + MEMBERS + """  assert (forall E. E = zero | E = approved_state | E = next_state)
+  owner_decide(approved_state, the_host)
+  owner_decide(next_state, the_host)
+  bind(the_member)
+  bind(another_member)
+  take_state(the_member, approved_state)
+  take_state(another_member, approved_state)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, another_member, *)
+  take_announce(another_member, the_member, *)
+  take_state(another_member, next_state)
+  drop_answer(another_member, the_member, *, approved_state, *)
+  announce(another_member)
+  drop_announcement(the_member, another_member, *, next_state)
+  take_state(the_member, next_state)
+  announce(the_member)
+  take_announce_again(another_member, the_member, *)
+  take_answer(the_member, another_member, *)
+  assert linked_members(the_member, another_member) & !announcement_open(the_member, another_member) & !announcement_open(another_member, the_member) & !answer_open(the_member, another_member) & !answer_open(another_member, the_member) & !holds_keys(another_member, the_member)
+}"""),
+ # ... a member that ended a pipe for a lost permission goes on in its session: a later group state gives the
+ #   permission back, and the member makes a second answer for the same two sessions
+ ('a_lost_permission_begins_no_new_session', 'second_answer_only_after_the_host_left_the_device_out', LOST_PERMISSION),
+ # ... also where the pipe had no keys yet
+ ('a_lost_permission_begins_a_new_session_only_after_the_keys', 'second_answer_only_after_the_host_left_the_device_out',
+  LOST_PERMISSION),
+ # ... a device that the host left out is bootstrapped again in the same session: the host makes a second answer for the
+ #   same two sessions
+ ('a_device_left_out_is_bootstrapped_again_in_the_same_session', 'group_member_and_its_host_have_common_keys', """sat trace {
+""" + MEMBERS.replace("S = boot(the_member)", "S = boot(the_member) | S = later_session") + """  assert (forall E. E = zero | E = approved_state | E = next_state)
+  owner_decide(approved_state, the_host)
+  owner_decide(next_state, the_host)
+  create_group(the_host, *)
+  take_state(the_host, approved_state)
+  restart(the_host, later_session)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_host, the_member, *)
+  take_state(the_host, next_state)
+  bootstrap(the_host, the_member)
+  announce(the_member)
+  take_announce(the_host, the_member, *)
+  take_announce(the_member, the_host, *)
+  take_answer(the_host, the_member, *)
+  take_answer(the_member, the_host, *)
+  assert served(the_member, the_host) & exchange(the_host, the_member) & !announcement_open(the_member, the_host) & !announcement_open(the_host, the_member) & !answer_to_host_due(the_member, boot(the_member), the_host, boot(the_host)) & !answer_open(the_host, the_member) & made_twice(the_host, boot(the_host), the_member, boot(the_member))
+}"""),
 ]
 for name, prop, tr in T:
     src = open(f"{sys.argv[1]}/mut_{name}.pyv").read()
-    open(f"{sys.argv[1]}/harm_{name}__{prop}.pyv", "w").write(src + "\n" + tr + "\n")
-    open(f"{sys.argv[1]}/sound_{name}__{prop}.pyv", "w").write(open('bus.pyv').read() + "\n" + tr + "\n")
+    open(f"{sys.argv[1]}/harm_{name}__{prop}.pyv", "w").write(src + "\n" + NAMES + tr + "\n")
+    open(f"{sys.argv[1]}/sound_{name}__{prop}.pyv", "w").write(open('bus.pyv').read() + "\n" + NAMES + tr + "\n")
     print(name, prop)

@@ -566,8 +566,7 @@ fn announcement_sent(
 /// names it again in the next. Given the captured member's earlier session again under the group state
 /// it holds, the group member takes no announcement of it and sends the captured member, as it is, the
 /// announcement of the later session it took in its own session (run
-/// `session_taken_once_is_remembered_across_group_states`, where the format is stricter than the model:
-/// format 7.3, 7.5), and accepts no setup packet made in that earlier session (impossible run
+/// `session_taken_once_is_remembered_across_group_states`; format 7.3, 7.5), and accepts no setup packet made in that earlier session (impossible run
 /// `no_transfer_of_an_old_session_after_the_sender_is_named_again`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]

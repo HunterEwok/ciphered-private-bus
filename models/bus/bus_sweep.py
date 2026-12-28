@@ -18,8 +18,9 @@ GHOST = {'max_known','sent_setup','sent_d','sent_d_len','acc_setup','acc_d','acc
          'updated','upd_suite','own_upd','own_closed','moved','left','ended','acted','stop_used','close_used','closed_from',
          'bootstrapped','base_l','signed','answered','own_raised','evidence','from_copied','to_copied','susp_used','unready',
          'ever_copied','ref_taken','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','unav_num','beyond_window','unav_off','unav_not_host','rm_by','hev_sent','ev_other',
-         'mark_used','begun_on','updated_on','held_host','other_host_taken','host_used','hunav_low','first_l','acc_state','substituted','ann_taken','not_held','other_epoch','back_state','host_revoked','host_suspended',
-         'sealed','sealed_twice','own_ann','forged','count_twice','own_issued','adv_conf','took_key','key_on'}
+         'mark_used','begun_on','updated_on','held_host','other_host_taken','host_used','hunav_low','first_l','acc_state','substituted','taken','not_held','other_epoch','back_state','host_revoked','host_suspended',
+         'sealed','sealed_twice','own_ann','forged','count_twice','own_issued','adv_conf','took_key','key_on',
+         'answer_made','made_twice','had_keys','announcement_due','answer_due','answer_to_host_due','cut_off','mark_seen'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:

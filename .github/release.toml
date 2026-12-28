@@ -85,26 +85,27 @@ target = "aarch64-unknown-linux-ohos"
 build = "full"
 
 # A microcontroller holds a device that never hosts a group, in one cipher suite. The post-quantum cipher suites
-# are built with the implementation of ML-DSA for little memory (crates/cpb/README.md).
+# are built with the implementation of ML-DSA for little memory (crates/cpb/README.md), and all with the profile of
+# Cargo.toml for little flash (crates/cpb-ffi/README.md).
 [archive.cortex-m4f]
 system = "microcontrollers with Arm Cortex-M4F or Cortex-M7F"
 target = "thumbv7em-none-eabihf"
 
 [archive.cortex-m4f.builds]
-suite-0x0001-classic = "without-host-suite-0x0001"
-suite-0x0002-post-quantum = "without-host-suite-0x0002-mldsa-native"
-suite-0x0003-post-quantum = "without-host-suite-0x0003-mldsa-native"
-suite-0x0004-post-quantum = "without-host-suite-0x0004-mldsa-native"
+suite-0x0001-classic = "without-host-suite-0x0001-microcontroller"
+suite-0x0002-post-quantum = "without-host-suite-0x0002-mldsa-native-microcontroller"
+suite-0x0003-post-quantum = "without-host-suite-0x0003-mldsa-native-microcontroller"
+suite-0x0004-post-quantum = "without-host-suite-0x0004-mldsa-native-microcontroller"
 
 [archive.riscv32]
 system = "microcontrollers with 32-bit RISC-V, such as ESP32-C6"
 target = "riscv32imac-unknown-none-elf"
 
 [archive.riscv32.builds]
-suite-0x0001-classic = "without-host-suite-0x0001"
-suite-0x0002-post-quantum = "without-host-suite-0x0002-mldsa-native"
-suite-0x0003-post-quantum = "without-host-suite-0x0003-mldsa-native"
-suite-0x0004-post-quantum = "without-host-suite-0x0004-mldsa-native"
+suite-0x0001-classic = "without-host-suite-0x0001-microcontroller"
+suite-0x0002-post-quantum = "without-host-suite-0x0002-mldsa-native-microcontroller"
+suite-0x0003-post-quantum = "without-host-suite-0x0003-mldsa-native-microcontroller"
+suite-0x0004-post-quantum = "without-host-suite-0x0004-mldsa-native-microcontroller"
 
 # The devices for which the README of an archive for microcontrollers gives the memory that the core asks for
 # (`cpb_core_memory_size`). It is counted when the archive is packed, for each build of the archive. `target` is

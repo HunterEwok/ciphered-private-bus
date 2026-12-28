@@ -57,7 +57,8 @@ cargo rustc --package cpb-ffi --crate-type staticlib --profile microcontroller \
 ```
 
 Cargo writes the library where it writes that of `release`, in a folder with the name of the profile
-instead. The profile `release` and the libraries of a release are built as before.
+instead. The archives of a release for microcontrollers are built with this profile, and all others with
+`release`.
 
 The profile gives flash and takes speed. Measured on the build above, a group member that never
 hosts a group, with the cipher suite 0x0001:

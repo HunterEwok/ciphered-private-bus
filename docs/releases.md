@@ -24,12 +24,13 @@ The archives with ready libraries are in `.github/release.toml`:
 | `android` | Android, a folder for each of its four processors | The same |
 | `ios` | iOS and iPadOS with their simulators, as XCFrameworks | The same |
 | `harmonyos-arm64` | HarmonyOS and OpenHarmony, 64-bit Arm | The same |
-| `cortex-m4f`, `riscv32` | Microcontrollers: Arm Cortex-M4F and Cortex-M7F, 32-bit RISC-V | A device that never hosts a group, a build for each cipher suite; the post-quantum ones with ML-DSA for little memory |
+| `cortex-m4f`, `riscv32` | Microcontrollers: Arm Cortex-M4F and Cortex-M7F, 32-bit RISC-V | A device that never hosts a group, a build for each cipher suite, optimized for size; the post-quantum ones with ML-DSA for little memory |
 
-The README of an archive names its files, and for a microcontroller the memory a device needs: the deepest stack
-of a call, from `.github/measurements.toml`, and the memory of the core for two devices, which the library itself
-counts when the archive is packed. Every other target of [Platforms](platforms.md) builds the libraries from the
-source.
+The README of an archive names its files, and for a microcontroller what a device needs: the flash of the library
+and the deepest stack of a call, from `.github/measurements.toml`, and the memory of the core for two devices, which
+the library itself counts when the archive is packed. The archives for microcontrollers are built with the Cargo
+profile `microcontroller`; what it costs in speed is in the [README of the library](../crates/cpb-ffi/README.md).
+Every other target of [Platforms](platforms.md) builds the libraries from the source.
 
 A program in Rust takes the packages from [crates.io](https://crates.io) instead:
 

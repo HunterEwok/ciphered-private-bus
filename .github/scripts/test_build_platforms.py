@@ -19,12 +19,15 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import build_platforms as p
+import measure_library as m
 import reproducible_build as r
 
 WORKFLOW = p.ROOT / ".github" / "workflows" / "platforms.yml"
 READY = p.Platform("x86_64-unknown-linux-gnu", "Linux", "linux")
 FROM_SOURCE = p.Platform("mips-unknown-linux-musl", "MIPS", "linux", standard_library="source")
 XTENSA = p.Platform("xtensa-esp32s3-none-elf", "ESP32-S3", "esp", compiler="xtensa")
+# The profile of Cargo.toml that optimizes a whole library at once.
+PROFILE = "microcontroller"
 
 
 def matrix_values(key):
@@ -76,6 +79,14 @@ class Commands(unittest.TestCase):
         command = p.build_command(XTENSA)
         self.assertEqual(command[1], "+xtensa")
         self.assertEqual(command[-1], "build-std=core,alloc")
+
+    def test_a_library_optimized_at_once_is_asked_for_alone(self):
+        commands = p.whole_library_commands(READY, PROFILE)
+        self.assertEqual(len(commands), len(p.LIBRARY_PACKAGES))
+        for command, package in zip(commands, p.LIBRARY_PACKAGES, strict=True):
+            self.assertEqual(command[:4], ["cargo", "rustc", "--crate-type", "staticlib"])
+            self.assertEqual([word for word in command if word in p.LIBRARY_PACKAGES], [package])
+            self.assertEqual(command[command.index("--profile") + 1], PROFILE)
 
     def test_only_what_is_needed_is_installed(self):
         self.assertEqual(p.prepare_commands([READY]), [["rustup", "target", "add", READY.triple]])
@@ -157,6 +168,26 @@ class ReproducibleBuild(unittest.TestCase):
         first = {"same.o": b"1", "changed.o": b"1", "only-first.o": b"1"}
         second = {"same.o": b"1", "changed.o": b"2", "only-second.o": b"1"}
         self.assertEqual(r.differing_members(first, second), ["changed.o", "only-first.o", "only-second.o"])
+
+    def test_the_libraries_stand_in_the_folder_of_their_profile(self):
+        place = r.Place(Path("/work/repository"), Path("/work/cargo-folder"))
+        for wanted, count in ((r.WHOLE_INTERFACE, 1), (m.Build(["--no-default-features"], [], PROFILE, True), 2)):
+            with (
+                self.subTest(profile=wanted.profile),
+                mock.patch.object(r, "run") as run,
+                mock.patch.object(r, "build_environment", return_value={}),
+                mock.patch.object(r, "library_files", side_effect=lambda folder: [folder]),
+            ):
+                files = r.build(READY, place, wanted)
+                self.assertEqual(files, [place.source / "target" / "reproducible" / READY.triple / wanted.profile])
+                self.assertEqual(run.call_count, count)
+                for call in run.call_args_list:
+                    self.assertLessEqual(set(wanted.cargo_arguments), set(call.args[0]))
+
+    def test_a_profile_that_leaves_the_library_in_parts_is_refused(self):
+        place = r.Place(Path("/work/repository"), Path("/work/cargo-folder"))
+        with self.assertRaisesRegex(r.BuildError, PROFILE):
+            r.build(READY, place, m.Build([], [], PROFILE))
 
     def test_a_missing_library_is_an_error(self):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(r.BuildError):

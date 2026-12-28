@@ -32,8 +32,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - The archives of a release are named by what they are for, such as `linux-x86_64`, `macos-arm64` and
   `windows-x86_64`, not by the target of Rust.
 - An archive for a microcontroller holds a build for each cipher suite, in a folder of its own. The post-quantum
-  ones are built with ML-DSA for little memory, and the README of the archive gives the memory that a device needs:
-  the deepest stack of a call and the memory of the core.
+  ones are built with ML-DSA for little memory, all of them with the Cargo profile `microcontroller`, and the README
+  of the archive gives what a device needs: the flash of the library, the deepest stack of a call and the memory of
+  the core.
 - The library takes less flash on a microcontroller. A build without the host part no longer holds the code of a host:
   with the cipher suite 0x0001 it takes 570 KB on an Arm Cortex-M4F instead of 806 KB, and its deepest stack is 19 KB
   instead of 32 KB.

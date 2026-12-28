@@ -31,6 +31,7 @@ TABLE_BEGIN = "<!-- The table is built from .github/platforms.toml by .github/sc
 TABLE_END = "<!-- End of the table. -->"
 
 LIBRARY_PACKAGES = ("cpb-ffi", "cpb-application-protocols-ffi")
+RELEASE_PROFILE = "release"
 FROM_SOURCE = "source"
 XTENSA = "xtensa"
 XTENSA_TOOLCHAIN = "+xtensa"
@@ -85,13 +86,26 @@ def read_platforms(text: str) -> list[Platform]:
     return platforms
 
 
-def build_command(platform: Platform) -> list[str]:
-    """The command that builds both libraries for a platform."""
+def cargo_command(platform: Platform, asked: list[str], packages: Iterable[str], profile: str) -> list[str]:
+    """What Cargo is told for a platform: the subcommand `asked` for the packages, with a profile of Cargo.toml."""
     toolchain = [XTENSA_TOOLCHAIN] if platform.compiler == XTENSA else []
-    packages = [argument for package in LIBRARY_PACKAGES for argument in ("--package", package)]
+    named = [argument for package in packages for argument in ("--package", package)]
     libraries = platform.libraries_from_source()
     from_source = ["-Z", f"build-std={libraries}"] if libraries else []
-    return ["cargo", *toolchain, "build", "--release", "--locked", *packages, "--target", platform.triple, *from_source]
+    chosen = ["--profile", profile, "--locked", *named, "--target", platform.triple]
+    return ["cargo", *toolchain, *asked, *chosen, *from_source]
+
+
+def build_command(platform: Platform) -> list[str]:
+    """The command that builds both libraries for a platform."""
+    return cargo_command(platform, ["build"], LIBRARY_PACKAGES, RELEASE_PROFILE)
+
+
+def whole_library_commands(platform: Platform, profile: str) -> list[list[str]]:
+    """The commands that build both libraries with a profile that optimizes a whole library at once: Cargo does so
+    only when it is asked for one static library alone."""
+    asked = ["rustc", "--crate-type", "staticlib"]
+    return [cargo_command(platform, asked, [package], profile) for package in LIBRARY_PACKAGES]
 
 
 def build_environment(platform: Platform) -> dict[str, str]:

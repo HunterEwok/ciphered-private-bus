@@ -62,23 +62,29 @@ class Listed(unittest.TestCase):
             self.assertLessEqual(set(archive.builds), self.config.builds.keys() & k.BUILDS.keys())
 
     def test_a_device_has_the_memory_of_every_build(self):
-        """The README of an archive for microcontrollers gives the stack and the memory of the core of each
-        build."""
+        """The README of an archive for microcontrollers gives the flash, the stack and the memory of the core of
+        each build."""
         memory = k.read_memory(self.text)
         devices = [archive for archive in self.archives.values() if archive.device]
         self.assertEqual({archive.name for archive in devices}, {DEVICE, "riscv32"})
         for archive in devices:
-            for each in archive.libraries:
-                self.assertGreater(k.stack_limit(self.config, each.triples[0], each.build), 0)
             counted = counted_for(archive, memory)
             text = k.memory_text(archive, memory, self.config, counted)
             for each in archive.libraries:
-                stack = k.stack_limit(self.config, each.triples[0], each.build)
+                flash = k.limit_on(self.config, self.config.flash_limits, each.triples[0], each.build)
+                stack = k.limit_on(self.config, self.config.limits, each.triples[0], each.build)
+                self.assertGreater(flash, stack)
                 core = " | ".join(str(counted[device.name, each.build]) for device in memory.devices)
-                self.assertIn(f"| `{each.folder}` | {stack} | {core} |", text)
+                self.assertIn(f"| `{each.folder}` | {flash} | {stack} | {core} |", text)
         self.assertEqual(k.memory_text(self.archives[LINUX], memory, self.config, {}), "")
         with self.assertRaisesRegex(k.KitError, "no limit"):
-            k.stack_limit(self.config, "thumbv7em-none-eabihf", "full")
+            k.limit_on(self.config, self.config.limits, "thumbv7em-none-eabihf", "full")
+
+    def test_only_microcontrollers_get_the_build_for_little_flash(self):
+        for archive in self.archives.values():
+            for build in archive.builds:
+                with self.subTest(archive=archive.name, build=build):
+                    self.assertEqual(self.config.builds[build].is_whole_at_once, archive.device)
 
     def test_the_limits_of_a_device_are_those_of_the_interface(self):
         """The program that asks the core takes the limits in the order of `cpb_core_limits`."""

@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Messages and commands that reach a core while the records of the ones before them are not confirmed yet.
+//!
+//! `interleave` gives a device its inputs one after another and answers its store requests in between: a request
+//! is carried out or fails before the next input, or waits behind it, and after a failure the application tells
+//! the core the time, at which the core asks again (api.md 5.2). `Ways` goes through every such order in turn.
+//! `come_to_rest` then lets everything that waits be carried out. `Application` says how the application of the
+//! device treats the outputs of its core besides.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use cpb_simulator::device::Call;
+use cpb_simulator::interface::{Event, EventDetail};
+use cpb_simulator::storage::RecordName;
+use cpb_simulator::{Participant, World};
+use cpb_sys::{cpb_event_kind, cpb_status};
+
+use crate::Failure;
+use crate::group::settle_network;
+
+/// The fewest outputs a core holds (`cpb_core_limits.max_queued_outputs`).
+pub const FEWEST_QUEUED_OUTPUTS: u32 = 3;
+/// `StorePolicy::failure_one_in` under which every request fails.
+const EVERY_REQUEST: u64 = 1;
+/// More ways than a test means to go through: a core whose store requests do not end.
+const MOST_WAYS: usize = 5000;
+/// How often a device is told the time, at most, until it asks to store nothing more.
+const MOST_CALLS_OF_TIME: usize = 8;
+
+/// Every order of the inputs number 0 to `count` - 1, that of the numbers first.
+#[must_use]
+pub fn orders(count: usize) -> Vec<Vec<usize>> {
+    let Some(last) = count.checked_sub(1) else { return vec![Vec::new()] };
+    let shorter = orders(last);
+    let places = (0..count).rev();
+    places
+        .flat_map(|place| {
+            shorter.iter().map(move |order| {
+                let mut longer = order.clone();
+                longer.insert(place, last);
+                longer
+            })
+        })
+        .collect()
+}
+
+/// A choice that a way made: which, and among how many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Choice {
+    chosen: usize,
+    among: usize,
+}
+
+/// Every way through a run that chooses at each step among the actions possible there, one way after another.
+#[derive(Clone, Debug, Default)]
+pub struct Ways {
+    choices: Vec<Choice>,
+    place: usize,
+    gone: usize,
+}
+
+impl Ways {
+    /// The choice of the next step of this way among `among` actions.
+    pub fn choose(&mut self, among: usize) -> usize {
+        let place = self.place;
+        self.place = place.saturating_add(1);
+        if let Some(choice) = self.choices.get(place).filter(|choice| choice.among == among) {
+            return choice.chosen;
+        }
+        self.choices.truncate(place);
+        self.choices.push(Choice { chosen: 0, among });
+        0
+    }
+
+    /// Goes on to the next way; false once all were gone through.
+    ///
+    /// # Errors
+    ///
+    /// The ways do not end.
+    pub fn go_on(&mut self) -> Result<bool, Failure> {
+        self.choices.truncate(self.place);
+        self.place = 0;
+        self.gone = self.gone.saturating_add(1);
+        if self.gone >= MOST_WAYS {
+            return Err(Failure::from(format!("more than {MOST_WAYS} orders of the inputs and the store requests")));
+        }
+        while let Some(Choice { chosen, among }) = self.choices.pop() {
+            let next = chosen.saturating_add(1);
+            if next < among {
+                self.choices.push(Choice { chosen: next, among });
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// How many ways were gone through.
+    #[must_use]
+    pub const fn gone(&self) -> usize {
+        self.gone
+    }
+}
+
+/// How the application of a device treats the outputs of its core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Application {
+    /// Whether its core holds the fewest outputs there can be, and not the default number.
+    pub holds_few: bool,
+    /// Whether it takes the events only once all is at rest, and not after every input.
+    pub leaves_events: bool,
+}
+
+impl Application {
+    /// Makes the core of `device` hold as many outputs as it says from the next start on.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist.
+    pub fn configure(self, world: &mut World, device: usize) -> Result<(), Failure> {
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        if self.holds_few {
+            holder.config.limits.max_queued_outputs = FEWEST_QUEUED_OUTPUTS;
+        }
+        Ok(())
+    }
+}
+
+/// What a device did in one way.
+#[derive(Clone, Debug, Default)]
+pub struct Way {
+    /// The steps, for a result line.
+    pub told: String,
+    /// The inputs that it took, in this order.
+    pub taken: Vec<usize>,
+    /// The inputs that it refused or discarded, with the status, in this order.
+    pub refused: Vec<(usize, cpb_status)>,
+    /// How many of its store requests failed.
+    pub failures: usize,
+    /// Whether an input came after a failure and before the time was told.
+    pub input_after_a_failure: bool,
+}
+
+/// One step of a way.
+#[derive(Clone, Copy, Debug)]
+enum Act {
+    /// The device is given its next input.
+    Input,
+    /// The store request with this number is carried out.
+    Store(u32, RecordName),
+    /// The store request with this number fails.
+    Fail(u32, RecordName),
+    /// The application tells the time, since it can write again.
+    Time,
+}
+
+/// Each record of `device` that waits, with the first request for it, oldest first.
+fn waiting_requests(world: &World, device: usize) -> Vec<(u32, RecordName)> {
+    let mut named = BTreeSet::new();
+    let pending = world.devices.get(device).map(|holder| holder.store.pending()).unwrap_or_default();
+    let first = pending.iter().filter(|pending| named.insert(pending.name));
+    first.map(|pending| (pending.store_id, pending.name)).collect()
+}
+
+/// The device answers a store request, which fails if `fails`; the ones that follow wait.
+fn answer(world: &mut World, device: usize, store_id: u32, fails: bool) -> Result<(), Failure> {
+    world.store_policy.failure_one_in = if fails { EVERY_REQUEST } else { 0 };
+    let answered = world.answer_picked_stores(device, |pending| pending.store_id == store_id);
+    world.store_policy.failure_one_in = 0;
+    Ok(answered?)
+}
+
+/// Gives `device` the inputs number 0 to `inputs` - 1 with `give`, one after another, as `ways` says: any number
+/// of its store requests is answered between two of them and after the last, at most `most_failures` of which
+/// fail. All of them are answered in the end, and the time was told after the last failure. `way` gets what the
+/// device did, also if an error ends it.
+///
+/// # Errors
+///
+/// The device broke a rule of the interface, or `give` failed.
+pub fn interleave(
+    world: &mut World,
+    ways: &mut Ways,
+    (device, application): (usize, Application),
+    (inputs, most_failures): (usize, usize),
+    way: &mut Way,
+    mut give: impl FnMut(&mut World, usize) -> Result<Call, Failure>,
+) -> Result<(), Failure> {
+    let mut given = 0_usize;
+    let mut has_failed = false;
+    world.store_policy.hold = true;
+    world.devices.get_mut(device).ok_or("no such device")?.leaves_events = application.leaves_events;
+    loop {
+        let waiting = waiting_requests(world, device);
+        let mut acts: Vec<Act> = (given < inputs).then_some(Act::Input).into_iter().collect();
+        acts.extend(waiting.iter().map(|(store_id, name)| Act::Store(*store_id, *name)));
+        if way.failures < most_failures {
+            acts.extend(waiting.first().map(|(store_id, name)| Act::Fail(*store_id, *name)));
+        }
+        acts.extend(has_failed.then_some(Act::Time));
+        if acts.is_empty() {
+            return Ok(());
+        }
+        let act = acts.get(ways.choose(acts.len())).copied().ok_or("a way chose no step")?;
+        let _ = write!(way.told, "{}{}", if way.told.is_empty() { "" } else { ", " }, name_of(act, given));
+        match act {
+            Act::Input => {
+                let status = give(world, given)?.status;
+                way.input_after_a_failure |= has_failed;
+                if status == cpb_status::CPB_STATUS_OK {
+                    way.taken.push(given);
+                } else {
+                    way.refused.push((given, status));
+                    let _ = write!(way.told, " ({status:?})");
+                }
+                given = given.saturating_add(1);
+            }
+            Act::Store(store_id, _) => answer(world, device, store_id, false)?,
+            Act::Fail(store_id, _) => {
+                answer(world, device, store_id, true)?;
+                way.failures = way.failures.saturating_add(1);
+                has_failed = true;
+            }
+            Act::Time => {
+                world.tell_time(device, world.now)?;
+                has_failed = false;
+            }
+        }
+    }
+}
+
+/// A step for a result line; the inputs are counted from 1 there.
+fn name_of(act: Act, given: usize) -> String {
+    match act {
+        Act::Input => format!("input {}", given.saturating_add(1)),
+        Act::Store(_, name) => format!("record {} stored", name.kind),
+        Act::Fail(_, name) => format!("record {} failed", name.kind),
+        Act::Time => "time told".to_owned(),
+    }
+}
+
+/// From now on the application of `device` takes every output, and storage works: what waits is carried out, the
+/// device is told the time until it asks to store nothing more, and the messages are delivered.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface, or the device goes on asking.
+pub fn come_to_rest(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    world.devices.get_mut(device).ok_or("no such device")?.leaves_events = false;
+    world.store_policy.hold = false;
+    world.store_policy.failure_one_in = 0;
+    world.answer_held_stores(device)?;
+    for _ in 0..MOST_CALLS_OF_TIME {
+        let mark = world.mark();
+        world.tell_time(device, world.now)?;
+        settle_network(world, test)?;
+        if world.stores_asked_since(Participant::Device(device), mark).is_empty() {
+            return Ok(());
+        }
+    }
+    Err(Failure::from(format!(
+        "the device still asks to store records after it was told the time {MOST_CALLS_OF_TIME} times (api.md 5.2)"
+    )))
+}
+
+/// The marks of a group state certificate (format 6.7), as the key references of the devices they stand on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Marks {
+    /// The devices whose transfers it suspends.
+    pub suspended: BTreeSet<Vec<u8>>,
+    /// The devices whose keys it revokes.
+    pub revoked: BTreeSet<Vec<u8>>,
+}
+
+impl Marks {
+    /// The marks that an application which knew `self` knows after `events`: each reports a change of one mark
+    /// (api.md A.2, `CPB_EVENT_SUSPENSION_CHANGED` and `CPB_EVENT_KEY_REVOCATION_CHANGED`).
+    ///
+    /// # Errors
+    ///
+    /// An event reports no change: the mark was already so.
+    pub fn after<'a>(&self, events: impl IntoIterator<Item = &'a Event>) -> Result<Self, String> {
+        let mut known = self.clone();
+        for event in events {
+            let EventDetail::Device { device, suspended: is_set, .. } = &event.detail else { continue };
+            let marked = match event.kind {
+                cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED => &mut known.suspended,
+                cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED => &mut known.revoked,
+                _ => continue,
+            };
+            let has_changed = if *is_set { marked.insert(device.clone()) } else { marked.remove(device) };
+            if !has_changed {
+                return Err(format!("{:?} with the flag {is_set}, which the application knew", event.kind));
+            }
+        }
+        Ok(known)
+    }
+
+    /// The marks but those on `devices`.
+    #[must_use]
+    pub fn without(&self, devices: &BTreeSet<Vec<u8>>) -> Self {
+        let left = |marked: &BTreeSet<Vec<u8>>| marked.difference(devices).cloned().collect();
+        Self { suspended: left(&self.suspended), revoked: left(&self.revoked) }
+    }
+
+    /// The marks for a result line, each device as `names` calls it.
+    #[must_use]
+    pub fn told(&self, names: &BTreeMap<Vec<u8>, &str>) -> String {
+        let listed = |devices: &BTreeSet<Vec<u8>>| -> Vec<String> {
+            let name =
+                |device: &Vec<u8>| names.get(device).map_or_else(|| "another device".into(), ToString::to_string);
+            devices.iter().map(name).collect()
+        };
+        format!("suspended {:?}, revoked {:?}", listed(&self.suspended), listed(&self.revoked))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use cpb_simulator::interface::{Event, EventDetail};
+    use cpb_sys::cpb_event_kind;
+
+    use super::{Marks, Ways, orders};
+    use crate::Failure;
+
+    const DEVICE: &[u8] = b"device";
+
+    /// The ways through a run of two steps, the second of which has as many actions as the first chose.
+    #[test]
+    fn ways_go_through_every_order_once() -> Result<(), Failure> {
+        const ACTIONS: usize = 3;
+        let mut ways = Ways::default();
+        let mut gone = Vec::new();
+        loop {
+            let first = ways.choose(ACTIONS);
+            let second = if first == 0 { None } else { Some(ways.choose(first)) };
+            gone.push((first, second));
+            if !ways.go_on()? {
+                break;
+            }
+        }
+        assert_eq!(gone, [(0, None), (1, Some(0)), (2, Some(0)), (2, Some(1))]);
+        assert_eq!(ways.gone(), gone.len());
+        Ok(())
+    }
+
+    #[test]
+    fn orders_begin_with_that_of_the_numbers() {
+        const INPUTS: usize = 3;
+        let all = orders(INPUTS);
+        let expected = [[0, 1, 2], [1, 0, 2], [0, 2, 1], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+        assert_eq!(all, expected.map(Vec::from));
+    }
+
+    #[test]
+    fn marks_follow_the_events_and_refuse_one_that_changes_nothing() {
+        let event = |kind, suspended| Event {
+            kind,
+            state_version: 1,
+            detail: EventDetail::Device { device: DEVICE.to_vec(), display_name: Vec::new(), suspended },
+        };
+        let suspended = event(cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED, true);
+        let revoked = event(cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED, true);
+        let released = event(cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED, false);
+        let known = Marks::default().after([&suspended, &revoked, &released]);
+        let of_the_device = BTreeSet::from([DEVICE.to_vec()]);
+        assert_eq!(known, Ok(Marks { suspended: BTreeSet::new(), revoked: of_the_device }));
+        assert!(Marks::default().after([&suspended, &suspended]).is_err());
+        assert!(Marks::default().after([&released]).is_err());
+    }
+}

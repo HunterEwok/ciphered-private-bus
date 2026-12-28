@@ -729,7 +729,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epoch
 id = "R-018"
 section = "6.7"
 phrase = "For the group state it holds, it takes a group state certificate only if its `host_number` is above that number, or equals it with the same hash while it has taken none in its current session, so that no host can swap one group state certificate for another under the same number."
-tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_certificate_it_discards", "tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
+tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_certificate_it_discards", "tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number", "tests/conformance/tests/certificates_in_a_row.rs::a_member_ends_with_the_last_certificate_whatever_waits", "tests/conformance/tests/certificates_in_a_row.rs::a_member_whose_events_wait_ends_with_the_last_certificate", "tests/conformance/tests/certificates_in_a_row.rs::a_member_with_few_outputs_ends_with_the_last_certificate", "tests/conformance/tests/certificates_in_a_row.rs::a_member_with_few_outputs_whose_events_wait_ends_with_the_last_certificate"]
 
 [[receiver_check]]
 id = "R-019"
@@ -1343,7 +1343,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 id = "T-023"
 state = "Host without a group state certificate, Host"
 input = "`copied_key_evidence`"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy", "tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
+tests = ["tests/conformance/tests/certificates_in_a_row.rs::a_host_certifies_all_that_was_ordered_whatever_waits", "tests/conformance/tests/certificates_in_a_row.rs::a_host_whose_events_wait_certifies_all_that_was_ordered", "tests/conformance/tests/certificates_in_a_row.rs::a_host_with_few_outputs_certifies_all_that_was_ordered", "tests/conformance/tests/certificates_in_a_row.rs::a_host_with_few_outputs_whose_events_wait_certifies_all", "tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy", "tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
 
 [[transition]]
 id = "T-025"

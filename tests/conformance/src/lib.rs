@@ -49,6 +49,7 @@ pub mod short_codes;
 pub mod states;
 pub mod unheard;
 pub mod vectors;
+pub mod waiting;
 
 use cpb_simulator::World;
 use cpb_simulator::results::{CheckResult, Outcome};

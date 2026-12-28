@@ -43,3 +43,49 @@ rustup component add rust-src
 python3 .github/scripts/measure_library.py stack cortex-m4f without-host
 python3 .github/scripts/measure_library.py size cortex-m4f without-host
 ```
+
+## A smaller library
+
+For a microcontroller with little flash the workspace has the Cargo profile `microcontroller` beside
+`release`: the crates of this repository are optimized for size, the whole library at once, and
+their dependencies, which are the cryptography, stay optimized for speed. Cargo optimizes a whole
+library at once only when it is asked for the static library alone:
+
+```sh
+cargo rustc --package cpb-ffi --crate-type staticlib --profile microcontroller \
+    --target thumbv7em-none-eabihf --no-default-features --features key-in-library,suite-0x0001
+```
+
+Cargo writes the library where it writes that of `release`, in a folder with the name of the profile
+instead. The profile `release` and the libraries of a release are built as before.
+
+The profile gives flash and takes speed. Measured on the build above, a group member that never
+hosts a group, with the cipher suite 0x0001:
+
+| | `release` | `microcontroller` |
+| --- | ---: | ---: |
+| Flash on an Arm Cortex-M4F, bytes | 569 764 | 341 980 |
+| Flash on a 32-bit RISC-V, bytes | 674 166 | 421 912 |
+| Deepest stack of a call on an Arm Cortex-M4F, bytes | 19 320 | 18 312 |
+| Deepest stack of a call on a 32-bit RISC-V, bytes | 19 024 | 17 744 |
+| Packet of 16 bytes, millions of instructions | 0.662 | 0.852 |
+| Packet of 1024 bytes, millions of instructions | 0.739 | 1.019 |
+| New session, millions of instructions | 39.471 | 46.492 |
+| New group state, millions of instructions | 31.742 | 37.893 |
+
+The instructions are those of a 64-bit x86 processor for the operations of
+`.github/measurements.toml`, counted as `.github/scripts/measure_speed.py` counts them, in a library
+with every cipher suite. In the post-quantum cipher suites 0x0003 and 0x0004 the profile takes more:
+a new session costs 55 and 62 percent more instructions than with `release`, a new group state 46
+and 49 percent more, a packet 11 to 25 percent more. The deepest stack of a call grows there
+too, by 6 and 11 percent on both microcontrollers, and by 49 percent in the suite 0x0002, all with
+the implementation of ML-DSA for little memory. The size and the stack are measured by:
+
+```sh
+python3 .github/scripts/measure_library.py size cortex-m4f without-host-suite-0x0001-microcontroller
+python3 .github/scripts/measure_library.py stack cortex-m4f without-host-suite-0x0001-microcontroller
+```
+
+Cargo reads profiles only from the workspace it builds. A Rust program, which uses the crate `cpb`
+directly, sets the same in the profile of its own `Cargo.toml`, with `opt-level = "z"` for the
+packages of this repository it depends on.

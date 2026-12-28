@@ -95,6 +95,27 @@ rustflags = ['--cfg cpb_mldsa_backend="mldsa_native"']
 cargo_arguments = ["--no-default-features", "--features", "suite-0x0004"]
 rustflags = ['--cfg cpb_mldsa_backend="mldsa_native"']
 
+# The builds of a group member on a microcontroller, with the profile of Cargo.toml for little flash
+# (crates/cpb-ffi/README.md). `profile` names a profile; a build without it is of `release`.
+[build.without-host-suite-0x0001-microcontroller]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0001"]
+profile = "microcontroller"
+
+[build.without-host-suite-0x0002-mldsa-native-microcontroller]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0002"]
+rustflags = ['--cfg cpb_mldsa_backend="mldsa_native"']
+profile = "microcontroller"
+
+[build.without-host-suite-0x0003-mldsa-native-microcontroller]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0003"]
+rustflags = ['--cfg cpb_mldsa_backend="mldsa_native"']
+profile = "microcontroller"
+
+[build.without-host-suite-0x0004-mldsa-native-microcontroller]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0004"]
+rustflags = ['--cfg cpb_mldsa_backend="mldsa_native"']
+profile = "microcontroller"
+
 # Functions that call themselves, directly or through others: at most how many activations of the
 # function are on the stack at once. A name stands with the parts of its path that tell it from
 # other functions; the name of a type stands for all its methods. A circle of calls that holds none
@@ -121,6 +142,9 @@ quicksort = 31
 # The choice of a pivot for that sorting, `core`: every activation takes an eighth of the elements,
 # 8191, 1023, 127, 15 and 1.
 median3_rec = 5
+# The record of a group state is handed a function that writes its message, and no message holds such a
+# record.
+encode_group_state_record_with = 1
 
 # The builds that are measured without a limit, on every target: they hold ML-DSA of the crate
 # ml-dsa, which keeps expanded keys on the stack, 57344 bytes for the matrix A of one key of
@@ -143,31 +167,43 @@ builds = [
 # rounded up to a multiple of 1024. A build with neither a limit nor a place in the list above is
 # measured but does not pass the check.
 [deepest_stack_limit_bytes.x86_64]
-without-host-suite-0x0001 = 56320
+without-host-suite-0x0001 = 29696
 without-host-suite-0x0002-mldsa-native = 70656
 without-host-suite-0x0003-mldsa-native = 70656
 without-host-suite-0x0004-mldsa-native = 87040
 without-host-external-key-suite-0x0002-mldsa-native = 70656
 without-host-external-key-suite-0x0003-mldsa-native = 70656
 without-host-external-key-suite-0x0004-mldsa-native = 87040
+without-host-suite-0x0001-microcontroller = 30720
+without-host-suite-0x0002-mldsa-native-microcontroller = 89088
+without-host-suite-0x0003-mldsa-native-microcontroller = 69632
+without-host-suite-0x0004-mldsa-native-microcontroller = 91136
 
 [deepest_stack_limit_bytes.cortex-m4f]
-without-host-suite-0x0001 = 36864
+without-host-suite-0x0001 = 21504
 without-host-suite-0x0002-mldsa-native = 56320
 without-host-suite-0x0003-mldsa-native = 56320
 without-host-suite-0x0004-mldsa-native = 72704
 without-host-external-key-suite-0x0002-mldsa-native = 56320
 without-host-external-key-suite-0x0003-mldsa-native = 56320
 without-host-external-key-suite-0x0004-mldsa-native = 72704
+without-host-suite-0x0001-microcontroller = 20480
+without-host-suite-0x0002-mldsa-native-microcontroller = 83968
+without-host-suite-0x0003-mldsa-native-microcontroller = 59392
+without-host-suite-0x0004-mldsa-native-microcontroller = 80896
 
 [deepest_stack_limit_bytes.riscv32imac]
-without-host-suite-0x0001 = 33792
+without-host-suite-0x0001 = 21504
 without-host-suite-0x0002-mldsa-native = 57344
 without-host-suite-0x0003-mldsa-native = 56320
 without-host-suite-0x0004-mldsa-native = 72704
 without-host-external-key-suite-0x0002-mldsa-native = 56320
 without-host-external-key-suite-0x0003-mldsa-native = 56320
 without-host-external-key-suite-0x0004-mldsa-native = 72704
+without-host-suite-0x0001-microcontroller = 20480
+without-host-suite-0x0002-mldsa-native-microcontroller = 84992
+without-host-suite-0x0003-mldsa-native-microcontroller = 59392
+without-host-suite-0x0004-mldsa-native-microcontroller = 80896
 
 # The operations of the library whose instructions are counted, each as `program` of tools/speed repeats
 # it `times` times with data of `bytes` bytes. `counts` names the functions of the library that are

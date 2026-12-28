@@ -448,6 +448,14 @@ python3 bus_flags.py > $T/flags.out || bad "bus_flags.py: $(tail -n 1 $T/flags.o
 python3 bus_axioms.py > $T/axioms.out || bad "bus_axioms.py: $(tail -n 1 $T/axioms.out)"
 python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list; made $T/alarm.list
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
+# mypyvy starts a run at any state, not at the initial one, if its first line is an `assert` other than `assert init`:
+# such a run shows nothing about the bus
+python3 - $T/*.pyv <<'P' || bad "a run that does not start at the initial state"
+import re, sys
+for name in sys.argv[1:]:
+    for run in re.finditer(r'^(?:un)?sat trace \{\n(?:[ \t]*(?:#.*)?\n)*(?P<first>.*)', open(name).read(), re.M):
+        assert not re.match(r'\s*assert\b(?!\s+init\s*$)', run['first']), (name, run['first'])
+P
 mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list
 # a single removal that gives the same model as a removal written by hand (the two texts are equal once comments
 # and runs of blanks read as one blank) is not asked a second time: its line follows from the line of that removal

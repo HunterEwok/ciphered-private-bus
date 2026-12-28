@@ -84,7 +84,7 @@ jobs:
           done
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
-          cargo build -p ciphered-private-bus-application-protocols --target thumbv7em-none-eabihf --release --locked
+          cargo build -p ciphered-private-bus-protocols --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-application-protocols-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-application-protocols-ffi --target thumbv7em-none-eabihf --release --locked \
             --no-default-features
@@ -168,7 +168,7 @@ jobs:
           cargo test -p cpb-application-protocols-ffi --locked --no-default-features
       # Whether an error tells the other device its cause follows the build.
       - name: Test the application protocols in a release build
-        run: cargo test -p ciphered-private-bus-application-protocols --release --locked
+        run: cargo test -p ciphered-private-bus-protocols --release --locked
       # Whether an error shows its cause on the screen follows the build too.
       - name: Test the example application in a release build
         run: cargo test -p cpb-tcp-example --release --locked
@@ -245,8 +245,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The tests that give the calls of a core buffers in its memory make a core for each call, which
-        # takes Miri long, so they run beside the others.
+        # The tests that give the calls of a core buffers in its memory make a core for each call, and those of
+        # bootstrapping make the keys of a code, which takes Miri long, so they run beside the others.
         include:
           - package: cpb-ffi
             tests: buffers a call reads
@@ -255,8 +255,11 @@ jobs:
             tests: buffers a call writes
             filter: core_overlap_tests
           - package: cpb-ffi
+            tests: bootstrapping
+            filter: bootstrap_tests
+          - package: cpb-ffi
             tests: the others
-            filter: --skip core_input_tests --skip core_overlap_tests
+            filter: --skip core_input_tests --skip core_overlap_tests --skip bootstrap_tests
           - package: cpb-application-protocols-ffi
             tests: all
             filter: ""

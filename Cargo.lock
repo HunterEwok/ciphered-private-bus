@@ -116,13 +116,13 @@ dependencies = [
 
 [[package]]
 name = "ciphered-private-bus"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "aes-gcm",
  "chacha20",
  "chacha20poly1305",
  "cipher",
- "ciphered-private-bus-mldsa-native",
+ "ciphered-private-bus-lowmem",
  "crypto-bigint",
  "ctr",
  "ecdsa",
@@ -150,17 +150,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "ciphered-private-bus-application-protocols"
-version = "1.0.0-rc.1"
+name = "ciphered-private-bus-lowmem"
+version = "1.0.0-rc.2"
 dependencies = [
- "ciphered-private-bus",
+ "cc",
 ]
 
 [[package]]
-name = "ciphered-private-bus-mldsa-native"
-version = "1.0.0-rc.1"
+name = "ciphered-private-bus-protocols"
+version = "1.0.0-rc.2"
 dependencies = [
- "cc",
+ "ciphered-private-bus",
 ]
 
 [[package]]
@@ -177,26 +177,26 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "cpb-application-protocols-ffi"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "ciphered-private-bus",
- "ciphered-private-bus-application-protocols",
+ "ciphered-private-bus-protocols",
  "cpb-ffi",
 ]
 
 [[package]]
 name = "cpb-ffi"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "ciphered-private-bus",
 ]
 
 [[package]]
 name = "cpb-tcp-example"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "ciphered-private-bus",
- "ciphered-private-bus-application-protocols",
+ "ciphered-private-bus-protocols",
 ]
 
 [[package]]

@@ -23,8 +23,8 @@ A program in Rust takes the packages from [crates.io](https://crates.io) instead
 | Package | Name in the code | What it is |
 | --- | --- | --- |
 | `ciphered-private-bus` | `cpb` | The core of the bus |
-| `ciphered-private-bus-application-protocols` | `cpb_application_protocols` | The standard application protocols |
-| `ciphered-private-bus-mldsa-native` | `cpb_mldsa_native` | ML-DSA for little memory, a dependency of the core |
+| `ciphered-private-bus-protocols` | `cpb_application_protocols` | The standard application protocols |
+| `ciphered-private-bus-lowmem` | `cpb_mldsa_native` | ML-DSA for little memory, a dependency of the core |
 
 ## What was tested
 

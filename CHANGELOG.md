@@ -6,6 +6,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-28
+
+### Changed
+
+- Shorter names of two packages for crates.io, the first version of which is this one: `ciphered-private-bus-protocols`
+  is the crate `cpb_application_protocols`, and `ciphered-private-bus-lowmem` is ML-DSA for little memory, the crate
+  `cpb_mldsa_native`, on which the core depends. The names in the code stay, and so does the package
+  `ciphered-private-bus`.
+
 ## [1.0.0-rc.1] - 2026-12-28
 
 ### Added

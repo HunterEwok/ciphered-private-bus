@@ -25,6 +25,8 @@ import release_kit as k
 LINUX = "linux-x86_64"
 WINDOWS = "windows-x86_64"
 DEVICE = "cortex-m4f"
+# The first of the stand-in counts of memory.
+FIRST_COUNT = 100000
 ANDROID = "android"
 APPLE = "ios"
 MOMENT = 1_800_000_000
@@ -33,6 +35,12 @@ ONE_ARCHIVE = """
 [archive.some]
 {keys}
 """
+
+
+def counted_for(archive, memory):
+    """Bytes of memory for every device and build of an archive, each different, as if the core were asked."""
+    pairs = [(device.name, build) for device in memory.devices for build in archive.builds]
+    return {pair: FIRST_COUNT + place for place, pair in enumerate(pairs)}
 
 
 class Listed(unittest.TestCase):
@@ -55,21 +63,20 @@ class Listed(unittest.TestCase):
 
     def test_a_device_has_the_memory_of_every_build(self):
         """The README of an archive for microcontrollers gives the stack and the memory of the core of each
-        build, and release.toml gives the memory of no other build."""
+        build."""
         memory = k.read_memory(self.text)
         devices = [archive for archive in self.archives.values() if archive.device]
         self.assertEqual({archive.name for archive in devices}, {DEVICE, "riscv32"})
         for archive in devices:
             for each in archive.libraries:
                 self.assertGreater(k.stack_limit(self.config, each.triples[0], each.build), 0)
-            for device in memory.devices:
-                self.assertEqual(sorted(device.core_bytes), sorted(archive.builds))
-            text = k.memory_text(archive, memory, self.config)
+            counted = counted_for(archive, memory)
+            text = k.memory_text(archive, memory, self.config, counted)
             for each in archive.libraries:
                 stack = k.stack_limit(self.config, each.triples[0], each.build)
-                core = " | ".join(str(device.core_bytes[each.build]) for device in memory.devices)
+                core = " | ".join(str(counted[device.name, each.build]) for device in memory.devices)
                 self.assertIn(f"| `{each.folder}` | {stack} | {core} |", text)
-        self.assertEqual(k.memory_text(self.archives[LINUX], memory, self.config), "")
+        self.assertEqual(k.memory_text(self.archives[LINUX], memory, self.config, {}), "")
         with self.assertRaisesRegex(k.KitError, "no limit"):
             k.stack_limit(self.config, "thumbv7em-none-eabihf", "full")
 
@@ -91,6 +98,7 @@ class Listed(unittest.TestCase):
         """An archive without a machine is built and runs nothing; one with an XCFramework is read on a Mac."""
         jobs = k.job_lists(self.archives)
         self.assertEqual([each["archive"] for each in jobs["archives"]], list(self.archives))
+        self.assertEqual([each["archive"] for each in jobs["archives"] if each["device"]], [DEVICE, "riscv32"])
         self.assertNotIn(DEVICE, json.dumps([jobs["programs"], jobs["suites"]]))
         self.assertIn({"archive": LINUX, "machine": "ubuntu-24.04"}, jobs["suites"])
         self.assertEqual(jobs["frameworks"], [{"archive": APPLE}])
@@ -121,7 +129,8 @@ class Listed(unittest.TestCase):
     def test_readme(self):
         """The README names every library where the archive has it, and no mark of the text is left."""
         for archive in self.archives.values():
-            text = k.readme_text(archive, archive.system or "a system", "1.0.0-rc.1")
+            counted = counted_for(archive, k.read_memory(self.text))
+            text = k.readme_text(archive, archive.system or "a system", "1.0.0-rc.1", counted)
             for each in archive.libraries:
                 file = k.library_name(each.triples[0], "cpb_ffi")
                 wanted = "CipheredPrivateBus.xcframework" if archive.framework else f"{each.folder}/{file}"

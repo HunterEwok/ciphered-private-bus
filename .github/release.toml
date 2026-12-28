@@ -106,9 +106,9 @@ suite-0x0002-post-quantum = "without-host-suite-0x0002-mldsa-native"
 suite-0x0003-post-quantum = "without-host-suite-0x0003-mldsa-native"
 suite-0x0004-post-quantum = "without-host-suite-0x0004-mldsa-native"
 
-# The memory that the core of a device asks for (`cpb_core_memory_size`), for the README of the archives for
-# microcontrollers: of each build in the list above, for the devices below. `target` is where it is counted, a
-# platform with 32-bit pointers that an emulator runs; `release_kit.py memory` counts it again and compares.
+# The devices for which the README of an archive for microcontrollers gives the memory that the core asks for
+# (`cpb_core_memory_size`). It is counted when the archive is packed, for each build of the archive. `target` is
+# where it is counted, a platform with 32-bit pointers that an emulator runs; `release_kit.py memory` prints it.
 [memory]
 target = "armv7-unknown-linux-gnueabihf"
 
@@ -132,12 +132,6 @@ max_queued_outputs = 3
 max_log_records = 1
 max_addresses_per_peer = 1
 
-[memory.device.core_bytes]
-without-host-suite-0x0001 = 165556
-without-host-suite-0x0002-mldsa-native = 411334
-without-host-suite-0x0003-mldsa-native = 335015
-without-host-suite-0x0004-mldsa-native = 364019
-
 [[memory.device]]
 name = "A group member with four peers"
 default_receive_limit = 64
@@ -157,9 +151,3 @@ max_message_part = 512
 max_queued_outputs = 8
 max_log_records = 8
 max_addresses_per_peer = 1
-
-[memory.device.core_bytes]
-without-host-suite-0x0001 = 183051
-without-host-suite-0x0002-mldsa-native = 476875
-without-host-suite-0x0003-mldsa-native = 420902
-without-host-suite-0x0004-mldsa-native = 472766

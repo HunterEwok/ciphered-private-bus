@@ -92,11 +92,14 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add llvm-tools
-      # The builds with ML-DSA for little memory hold a library in C.
-      - name: Install Clang and the archiver of LLVM
+      # The builds with ML-DSA for little memory hold a library in C. The memory of the core that the README
+      # gives is counted by a program for 32-bit Arm, which an emulator runs.
+      - name: Install Clang, the archiver of LLVM, a C compiler for 32-bit Arm and an emulator of its programs
+        if: matrix.device
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends clang llvm
+          sudo apt-get install --yes --no-install-recommends clang llvm \
+            qemu-user gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
       - name: Build the libraries twice, compare them and pack the archive
         env:
           ARCHIVE: ${{ matrix.archive }}
@@ -202,26 +205,6 @@ jobs:
       - name: Read each framework with the tools of Xcode and link a program in C with each of its libraries
         run: sh .github/scripts/try_framework.sh files/*
 
-  memory:
-    name: memory of the core on a device
-    needs: version
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install toolchain from rust-toolchain.toml
-        run: rustup toolchain install
-      - name: Install a C compiler for 32-bit Arm and an emulator of its programs
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends qemu-user gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
-      - name: Count the memory of the core again and compare it with the README of the archives
-        run: python3 .github/scripts/release_kit.py memory
-
   core-suite:
     name: conformance suite (${{ matrix.kit.archive }}, ${{ matrix.part }} of 4)
     needs: [version, archives]
@@ -298,7 +281,7 @@ jobs:
 
   checksums:
     name: checksums
-    needs: [version, archives, source, packages, programs, frameworks, memory, core-suite, protocols-suite]
+    needs: [version, archives, source, packages, programs, frameworks, core-suite, protocols-suite]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

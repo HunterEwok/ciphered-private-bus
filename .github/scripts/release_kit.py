@@ -6,15 +6,15 @@
 
   release_kit.py archives                 writes the lists of archives for the jobs of release-files.yml
   release_kit.py pack ARCHIVE FOLDER      builds the libraries twice, compares them and packs an archive
-  release_kit.py memory                   counts the memory of the core again and compares it with release.toml
+  release_kit.py memory                   prints the memory of the core that the README of an archive gives
   release_kit.py source FOLDER            packs the files of the commit
   release_kit.py dependencies FOLDER      writes the list of dependencies in the format CycloneDX
   release_kit.py checksums FOLDER         writes SHA256SUMS of every file in the folder
 
 The same commit gives the same bytes: the libraries are those of reproducible_build.py, and an archive
 holds its files in the order of their names, with the time of the commit and without the names of a user.
-`pack` needs the component llvm-tools of the toolchain, and Clang with the archiver of LLVM for a build that
-holds a library in C; `memory` needs a C compiler and an emulator of its platform; `dependencies` needs
+`pack` needs the component llvm-tools of the toolchain, and for an archive for microcontrollers Clang with the
+archiver of LLVM and what `memory` needs, a C compiler and an emulator of its platform; `dependencies` needs
 cargo-cyclonedx.
 """
 
@@ -135,6 +135,8 @@ BUS_PACKAGE = "cpb-ffi"
 SUITE_FEATURE = "suite-"
 # The compiler of C and the emulator of a platform, by its target.
 MEMORY_TOOLS = {"armv7-unknown-linux-gnueabihf": ("arm-linux-gnueabihf-gcc", "qemu-arm")}
+# The bytes of memory that the core asks for, by the name of a device of release.toml and the build.
+Counted = dict[tuple[str, str], int]
 
 
 class KitError(Exception):
@@ -186,7 +188,6 @@ class Device:
     name: str
     limits: dict[str, int]
     default_receive_limit: int
-    core_bytes: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -258,18 +259,15 @@ def read_archives(text: str) -> dict[str, Archive]:
 def read_memory(text: str) -> Memory:
     """Reads the table `memory` of the text of release.toml."""
     table = tomllib.loads(text)["memory"]
-    devices = [
-        Device(each["name"], each["limits"], each["default_receive_limit"], each["core_bytes"])
-        for each in table["device"]
-    ]
+    devices = [Device(each["name"], each["limits"], each["default_receive_limit"]) for each in table["device"]]
     return Memory(table["target"], tuple(devices))
 
 
-def job_lists(archives: dict[str, Archive]) -> dict[str, list[dict[str, str]]]:
+def job_lists(archives: dict[str, Archive]) -> dict[str, list[dict[str, Any]]]:
     """The archives of each job of the workflow: those that are built, run a program, run the suite, and hold
     an XCFramework."""
     return {
-        "archives": [{"archive": name} for name in archives],
+        "archives": [{"archive": each.name, "device": each.device} for each in archives.values()],
         "programs": [{"archive": each.name, "machine": each.machine} for each in archives.values() if each.machine],
         "suites": [{"archive": each.name, "machine": each.machine} for each in archives.values() if each.suite],
         "frameworks": [{"archive": each.name} for each in archives.values() if each.framework],
@@ -324,14 +322,15 @@ def stack_limit(config: measure_library.Config, triple: str, build: str) -> int:
     raise KitError(f"{triple}, {build}: {measure_library.CONFIG.name} sets no limit for the stack")
 
 
-def memory_text(archive: Archive, memory: Memory, config: measure_library.Config) -> str:
-    """The part of the README about the memory of a device; empty for an archive with an operating system."""
+def memory_text(archive: Archive, memory: Memory, config: measure_library.Config, counted: Counted) -> str:
+    """The part of the README about the memory of a device, from the bytes counted for each device and build;
+    empty for an archive with an operating system."""
     if not archive.device:
         return ""
     names = " | ".join(device.name for device in memory.devices)
     rows = [f"| Libraries | Stack of a call, at most | {names} |", f"| --- | --- |{' --- |' * len(memory.devices)}"]
     for each in archive.libraries:
-        cores = " | ".join(str(device.core_bytes[each.build]) for device in memory.devices)
+        cores = " | ".join(str(counted[device.name, each.build]) for device in memory.devices)
         rows.append(f"| `{each.folder}` | {stack_limit(config, each.triples[0], each.build)} | {cores} |")
     devices = [
         f"{device.name}: "
@@ -342,8 +341,8 @@ def memory_text(archive: Archive, memory: Memory, config: measure_library.Config
     return MEMORY.format(table="\n".join(rows), devices="\n\n".join(devices))
 
 
-def readme_text(archive: Archive, system: str, version: str) -> str:
-    """The README of an archive."""
+def readme_text(archive: Archive, system: str, version: str, counted: Counted) -> str:
+    """The README of an archive; `counted` is the memory of the core, for an archive for microcontrollers."""
     interfaces = release_notes.read_versions()
     config = measure_library.read_config(measure_library.CONFIG.read_text(encoding="utf-8"))
     triples = archive.triples
@@ -364,7 +363,7 @@ def readme_text(archive: Archive, system: str, version: str) -> str:
         format_version=interfaces.message_format,
         libraries="\n".join(library_rows(archive)),
         use=USE[kind],
-        memory=memory_text(archive, read_memory(TARGETS.read_text(encoding="utf-8")), config),
+        memory=memory_text(archive, read_memory(TARGETS.read_text(encoding="utf-8")), config, counted),
         repository=release_notes.REPOSITORY,
     )
 
@@ -538,8 +537,11 @@ def pack(archive: Archive, folder: Path) -> Path:
     version = release_notes.release_version()
     builds = measure_library.read_config(measure_library.CONFIG.read_text(encoding="utf-8")).builds
     packages, holds_c_library = archive_dependencies(archive, builds)
+    counted: Counted = {}
+    if archive.device:
+        counted = count_memory(read_memory(TARGETS.read_text(encoding="utf-8")), builds, archive.builds)
     files = {
-        "README.md": readme_text(archive, archive.system or chosen[0].system, version).encode(),
+        "README.md": readme_text(archive, archive.system or chosen[0].system, version, counted).encode(),
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
         LICENSES: licenses_text(packages, holds_c_library=holds_c_library).encode(),
         **{f"include/{header.name}": header.read_bytes() for header in HEADERS},
@@ -579,14 +581,14 @@ def suite_of(build: measure_library.Build) -> str:
     return features[0].removeprefix(SUITE_FEATURE)
 
 
-def count_memory(memory: Memory, builds: dict[str, measure_library.Build]) -> dict[tuple[str, str], int]:
-    """Builds the library of the bus for the target of `memory` in every build its devices name, and runs the
-    program that asks the core for its memory; gives the bytes by the name of the device and the build."""
+def count_memory(memory: Memory, builds: dict[str, measure_library.Build], names: Iterable[str]) -> Counted:
+    """Builds the library of the bus for the target of `memory` in each of the builds named, and runs the program
+    that asks the core for its memory; gives the bytes by the name of the device and the build."""
     compiler, emulator = MEMORY_TOOLS[memory.triple]
     reproducible_build.run(["rustup", "target", "add", memory.triple], ROOT)
     counted = {}
     with tempfile.TemporaryDirectory() as temporary:
-        for build in dict.fromkeys(build for device in memory.devices for build in device.core_bytes):
+        for build in dict.fromkeys(names):
             command = ["cargo", "build", "--release", "--locked", "--package", BUS_PACKAGE, "--target", memory.triple]
             folder = Path(temporary, build)
             flags = {"RUSTFLAGS": " ".join(builds[build].rustflags)}
@@ -604,22 +606,15 @@ def count_memory(memory: Memory, builds: dict[str, measure_library.Build]) -> di
     return counted
 
 
-def check_memory() -> int:
-    """Counts the memory of the core again and names what release.toml has otherwise."""
+def print_memory() -> int:
+    """Counts the memory of the core for the builds of the archives for microcontrollers, and prints it."""
     memory = read_memory(TARGETS.read_text(encoding="utf-8"))
     builds = measure_library.read_config(measure_library.CONFIG.read_text(encoding="utf-8")).builds
-    counted = count_memory(memory, builds)
-    wrong = 0
-    for device in memory.devices:
-        for build, written in device.core_bytes.items():
-            now = counted[device.name, build]
-            print(f"{device.name}, {build}: {now} bytes")
-            if now != written:
-                wrong += 1
-                print(
-                    f"{TARGETS.name}: {device.name}, {build}: has {written}, the core asks for {now}", file=sys.stderr
-                )
-    return 1 if wrong else 0
+    archives = read_archives(TARGETS.read_text(encoding="utf-8"))
+    names = [build for archive in archives.values() if archive.device for build in archive.builds]
+    for (device, build), count in count_memory(memory, builds, names).items():
+        print(f"{device}, {build}: {count} bytes")
+    return 0
 
 
 def pack_source(folder: Path) -> Path:
@@ -698,7 +693,7 @@ def main(arguments: list[str]) -> int:
             print(f"{name}={json.dumps(entries)}")
         return 0
     if options.command == "memory":
-        return check_memory()
+        return print_memory()
     if options.command == "pack":
         written = pack(archives[options.archive], options.folder)
     else:

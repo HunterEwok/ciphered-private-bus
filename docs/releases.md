@@ -26,8 +26,10 @@ The archives with ready libraries are in `.github/release.toml`:
 | `harmonyos-arm64` | HarmonyOS and OpenHarmony, 64-bit Arm | The same |
 | `cortex-m4f`, `riscv32` | Microcontrollers: Arm Cortex-M4F and Cortex-M7F, 32-bit RISC-V | A device that never hosts a group, a build for each cipher suite; the post-quantum ones with ML-DSA for little memory |
 
-The README of an archive names its files, and for a microcontroller the memory a device needs. Every other target
-of [Platforms](platforms.md) builds the libraries from the source.
+The README of an archive names its files, and for a microcontroller the memory a device needs: the deepest stack
+of a call, from `.github/measurements.toml`, and the memory of the core for two devices, which the library itself
+counts when the archive is packed. Every other target of [Platforms](platforms.md) builds the libraries from the
+source.
 
 A program in Rust takes the packages from [crates.io](https://crates.io) instead:
 
@@ -47,7 +49,6 @@ A release is made only after these checks have passed with the very files it hol
   protocols run with the libraries of the archives;
 - on Linux, macOS and Windows, on x86-64 and on 64-bit Arm, a program in C runs with each library of the archive;
 - on a Mac, the tools of Xcode read each XCFramework, and a program in C is linked with each of its libraries;
-- the memory of the core that the README of an archive for microcontrollers gives is counted again;
 - the packages build from what is sent to crates.io.
 
 The other archives are built and not run: those for Linux on 32-bit processors, for Android, for HarmonyOS and for
@@ -94,7 +95,8 @@ python3 .github/scripts/release_kit.py pack linux-x86_64 ../files
 ```
 
 The archives for microcontrollers also need Clang and the archiver of LLVM, `llvm-ar`, for the library in C that
-their post-quantum builds hold.
+their post-quantum builds hold, and a C compiler for 32-bit Arm with the emulator `qemu-arm`, for the program that
+counts the memory of the core.
 
 The bytes of the compressed files also depend on the version of zlib in Python. If only those differ, compare
 the unpacked files.

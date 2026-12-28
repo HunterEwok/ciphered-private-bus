@@ -616,7 +616,8 @@ description = "What the core reports to the application."
 values = [
   { name = "CPB_EVENT_SESSION_STARTED", value = 0, description = "A new session began and was announced; transfers of the previous session ended." },
   { name = "CPB_EVENT_READY", value = 1, description = "The core now holds a group state certificate of the group state it holds, taken in this session, and may open transfers (goal 9), a group member also to other devices than the host. A new session or a later group state ends this, and the event comes again with the next such certificate; when one packet brings both, it comes after CPB_EVENT_GROUP_STATE_ACCEPTED. The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1); until it holds a group state of the new epoch, it opens none to a group member of that epoch (CPB_STATUS_NOT_READY, format 9.5)." },
-  { name = "CPB_EVENT_GROUP_STATE_ACCEPTED", value = 2, description = "The core accepted a newer group state: number, epoch, role, own display name, the group's display name and the application data hash." },
+  { name = "CPB_EVENT_GROUP_STATE_ACCEPTED", value = 2, description = "The core accepted a newer group state: number, epoch, role, own display name, the group's display name and the application data hash. A HostLine carries no names (format 7.4): after one, both are empty, and CPB_EVENT_GROUP_DISPLAY_NAMES gives them later." },
+  { name = "CPB_EVENT_GROUP_DISPLAY_NAMES", value = 25, description = "Group member: the display names of the group and of the device in the group state the core holds, checked against the hashes in it (goal 2, format 6.3). The core reports them once, when the host has given them, for a group state whose CPB_EVENT_GROUP_STATE_ACCEPTED gave none." },
   { name = "CPB_EVENT_EPOCH_CHANGED", value = 3, description = "The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch." },
   { name = "CPB_EVENT_CONFLICTING_GROUP_STATE", value = 24, description = "The core discarded a group state with the epoch, the number and the owner key of the one it holds, and with a valid owner signature, that is another group state: the owner key of the epoch is stolen or the group owner has made an error. The core keeps the group state it holds and goes on. Given at most once for each group state the core holds, until a restart (goal 2, format 7.4, 9.7)." },
   { name = "CPB_EVENT_PEER_SESSION_STARTED", value = 4, description = "A session of a device linked by a permission, or of the host, is now held; transfers with it can begin." },
@@ -890,13 +891,13 @@ fields = [
 [[struct]]
 name = "cpb_event_group_state"
 group = "core"
-description = "Detail of CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_CONFLICTING_GROUP_STATE. For the last it describes the group state the core holds, not the one it discarded."
+description = "Detail of CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_GROUP_DISPLAY_NAMES, CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_CONFLICTING_GROUP_STATE. For the last it describes the group state the core holds, not the one it discarded."
 fields = [
   { name = "epoch", type = "uint16_t", description = "The epoch." },
   { name = "group_state_number", type = "uint32_t", description = "The group state number." },
   { name = "role", type = "cpb_role", description = "What the core is in this group state." },
-  { name = "own_display_name", type = "cpb_bytes", description = "The device's display name, UTF-8." },
-  { name = "group_display_name", type = "cpb_bytes", description = "The group's display name, UTF-8." },
+  { name = "own_display_name", type = "cpb_bytes", description = "The device's display name, UTF-8; empty while the core does not hold it." },
+  { name = "group_display_name", type = "cpb_bytes", description = "The group's display name, UTF-8; empty while the core does not hold it." },
   { name = "application_data_hash", type = "cpb_bytes", description = "The application data hash of the group state the core holds, Nh bytes; empty if it holds none (format 5, 6.1)." },
 ]
 
@@ -949,7 +950,7 @@ fields = [
   { name = "packet_accepted", type = "cpb_event_packet_accepted", description = "For CPB_EVENT_PACKET_ACCEPTED." },
   { name = "transfer_writable", type = "cpb_event_transfer_writable", description = "For CPB_EVENT_TRANSFER_WRITABLE." },
   { name = "transfer_ended", type = "cpb_event_transfer_ended", description = "For CPB_EVENT_TRANSFER_ENDED." },
-  { name = "group_state", type = "cpb_event_group_state", description = "For CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_CONFLICTING_GROUP_STATE." },
+  { name = "group_state", type = "cpb_event_group_state", description = "For CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_GROUP_DISPLAY_NAMES, CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_CONFLICTING_GROUP_STATE." },
   { name = "device", type = "cpb_event_device", description = "For CPB_EVENT_PEER_SESSION_STARTED, CPB_EVENT_PEER_DISPLAY_NAME, CPB_EVENT_SUSPENSION_CHANGED, whose device may be this one, CPB_EVENT_COPIED_KEY_EVIDENCE, CPB_EVENT_KEY_REVOCATION_CHANGED and CPB_EVENT_KEY_DROPPED." },
   { name = "stopped", type = "cpb_event_stopped", description = "For CPB_EVENT_STOPPED." },
   { name = "bootstrapping", type = "cpb_event_bootstrapping", description = "For CPB_EVENT_BOOTSTRAPPED, CPB_EVENT_ADMISSION_REQUEST_HELD and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED." },

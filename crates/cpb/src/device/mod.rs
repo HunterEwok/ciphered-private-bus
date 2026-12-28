@@ -2099,6 +2099,17 @@ impl<'m> Core<'m> {
         self.finish(result)
     }
 
+    /// Begins a new session that a message or a command being refused calls for. That it cannot begin, for
+    /// want of room for its record or of a boot count, which stops the core, is no other answer to that
+    /// message or command (`api.md` 4.1). Gives whether it began.
+    fn begin_session_if_possible(&mut self) -> Result<bool, Failure> {
+        match self.begin_session() {
+            Ok(()) => Ok(true),
+            Err(failure) if matches!(failure.status, Status::Stopped | Status::Capacity) => Ok(false),
+            Err(failure) => Err(failure),
+        }
+    }
+
     fn begin_session(&mut self) -> Result<(), Failure> {
         self.check_not_wiped()?;
         if self.ends_after_deletions() {

@@ -369,7 +369,7 @@ impl Core<'_> {
         };
         let Ok(transfer_number) = next_transfer_number(self.transfers.last_number) else {
             // Every transfer number of the session is used: a new session begins (format 13.2).
-            self.begin_session()?;
+            self.begin_session_if_possible()?;
             return Err(refuse(Status::NumberExhausted, here!()));
         };
         self.make_place(place);
@@ -691,9 +691,11 @@ impl Core<'_> {
             return Err(discard(Rule::CertificateFirst, SECTION_TRANSFERS, here!()));
         }
         // The host's line is held with the group state, and the host holds every line of the group state
-        // it hosts (format 7.5); to a group member another sender's line comes in its line packet.
-        let holds_every_line = held.is_host() && !peer.is_bootstrapped();
-        if !peer.link.is_host && !peer.line_held && !holds_every_line {
+        // it hosts (format 7.5); to a group member another sender's line comes beside its announcement or in
+        // its line packet (format 7.5, 9.13).
+        let holds_line =
+            if held.is_host() { !peer.is_bootstrapped() } else { peer.link.is_host || !peer.place_unknown };
+        if !holds_line {
             return Err(discard(Rule::LineNotHeld, SECTION_LINE, here!()));
         }
         if !peer.link.may_receive_from {

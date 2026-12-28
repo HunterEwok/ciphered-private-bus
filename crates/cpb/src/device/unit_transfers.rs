@@ -398,11 +398,14 @@ fn a_setup_packet_is_taken_only_as_the_text_allows() {
     let early = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &early), Err(Status::Discarded));
     assert_eq!(refused(&nodes, SECOND), Rule::CertificateFirst);
-    // Before the receiver holds the sender's line: the sender, not certified, sent none.
+    // While the receiver does not know the line of the sender in the group state it holds.
     certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), SECOND);
+    let first_slot = slot_of(&nodes[SECOND].core, &nodes[FIRST].device());
+    nodes[SECOND].core.peer_table[first_slot].peer.as_mut().unwrap().place_unknown = true;
     let no_line = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &no_line), Err(Status::Discarded));
     assert_eq!(refused(&nodes, SECOND), Rule::LineNotHeld);
+    nodes[SECOND].core.peer_table[first_slot].peer.as_mut().unwrap().place_unknown = false;
     certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST);
     assert_eq!(settle(&mut nodes), []);
     // Of another group state.
@@ -446,6 +449,38 @@ fn a_setup_packet_is_taken_only_as_the_text_allows() {
     give_to(&mut nodes, SECOND, FIRST, &packet).unwrap();
     let own = nodes[SECOND].device();
     assert_eq!(nodes[SECOND].core.forget_transfers(own.as_bytes(), number), Err(Status::NoPeerSession));
+}
+
+#[test]
+fn a_member_takes_a_setup_packet_with_the_line_that_came_beside_the_announcement() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, transfer_config());
+    assert_eq!(settle(&mut nodes), []);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), SECOND);
+    // The sender, not certified, has sent no line packet: its line came beside its session announcement.
+    let first = nodes[FIRST].device();
+    let slot = slot_of(&nodes[SECOND].core, &first);
+    assert!(!nodes[SECOND].core.peer_table[slot].peer.as_ref().unwrap().line_held);
+    let packet = setup_packet(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &packet), Ok(()));
+    assert!(reported(&mut nodes, SECOND, EVENT_KIND_TRANSFER_OPENED));
+}
+
+#[test]
+fn a_command_past_the_last_transfer_number_says_so_also_when_no_session_can_begin() {
+    for last_session in [false, true] {
+        let mut memories = memories(&transfer_config(), DEVICES);
+        let (mut nodes, _) = ready(&mut memories);
+        let core = &mut nodes[FIRST].core;
+        core.transfers.last_number = Some(u32::MAX);
+        if last_session {
+            core.boot_count = u32::MAX;
+        } else {
+            fill_records(core);
+        }
+        assert_eq!(open(&mut nodes, FIRST, SECOND), Err(Status::NumberExhausted), "last session: {last_session}");
+        assert_eq!(nodes[FIRST].core.state().role == super::names::Role::Stopped, last_session);
+    }
 }
 
 #[test]

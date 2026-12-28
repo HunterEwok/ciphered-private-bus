@@ -1376,6 +1376,42 @@ fn a_host_leaves_room_in_its_copy_for_the_update_that_a_device_with_the_copy_mak
 }
 
 #[test]
+fn a_long_message_discarded_while_a_copy_is_taken_leaves_no_group_it_reached() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    // A copy of a later group state of the epoch of the member, and one of the epoch after it.
+    approve_state(host, storage, &keys);
+    let same_epoch = copy_of(storage);
+    update(host, &keys, 0);
+    storage.store_all(host);
+    let one = copy_of(storage);
+    let link = &one[PREFIX_LENGTH..after_message(&one, PREFIX_LENGTH)];
+    let member = &mut nodes[FIRST];
+    let length = member.core.areas.message_in.len().checked_add(1).unwrap();
+    let content = length.checked_sub(MESSAGE_HEADER_LENGTH).unwrap();
+    let list = u32::try_from(content.checked_sub(LIST_LENGTH).unwrap()).unwrap().to_be_bytes();
+    let header = [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, MessageKind::HostLine.value(), 0, 0, 0, 0];
+    let start = [&with_length(header.to_vec(), content)[..], &list, link].concat();
+    let rest = vec![0; length.checked_sub(start.len()).unwrap()];
+    let length = u64::try_from(length).unwrap();
+    member.core.receive(MESSAGE_TIME, &anyone(), length, 0, &start).unwrap();
+    assert!(member.core.group_records.next_group.is_some(), "the link leads to the Group of the next epoch");
+    give_copy(&mut member.core, &same_epoch, keys.next(0), same_epoch.len()).unwrap();
+    assert!(member.core.changes_group());
+    // The rest is no owner key update.
+    let offset = u64::try_from(start.len()).unwrap();
+    assert_eq!(member.core.receive(MESSAGE_TIME, &anyone(), length, offset, &rest), Err(Status::Discarded));
+    assert!(member.core.group_records.next_group.is_none());
+    storages[FIRST].store_all(member);
+    // The host's own message with that update is taken afterwards.
+    settle_stored(&mut nodes, &mut storages);
+    assert_eq!(nodes[FIRST].core.state().epoch, NEXT_EPOCH);
+}
+
+#[test]
 fn a_copy_taken_between_the_parts_of_a_long_message_keeps_its_group() {
     let keys = OwnerKeys::new();
     let config = managing_config();

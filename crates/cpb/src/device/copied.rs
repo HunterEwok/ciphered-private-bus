@@ -424,7 +424,7 @@ impl Core<'_> {
         }
         if self.session.is_none() && self.awaited_boot_count().is_some() {
             // The evidence is held, and the boot count it waits for could not be written: once more.
-            return Ok(self.begin_session()?);
+            return if self.begin_session_if_possible()? { Ok(()) } else { Err(discard(Rule::Capacity, here!())) };
         }
         if self.copied_table.iter().any(|slot| slot.device == own && slot.state != CopiedState::Free) {
             return Err(discard(Rule::CopiedKey, here!()));
@@ -442,11 +442,14 @@ impl Core<'_> {
         *entry = CopiedSlot { device: own, state: CopiedState::AwaitingOwn { boot_count, written } };
         // The boot count is raised to that of the announcement, and a session announced with it (format
         // 7.3): the next session takes the boot count the evidence waits for.
-        if boot_count > own_boot_count
-            && let Err(failure) = self.begin_session()
-        {
-            self.free_own_slot();
-            return Err(failure.into());
+        if boot_count > own_boot_count {
+            match self.begin_session_if_possible() {
+                Ok(true) => {}
+                begun => {
+                    self.free_own_slot();
+                    return Err(begun.map_or_else(Refusal::from, |_| capacity()));
+                }
+            }
         }
         self.step(SECTION_EVIDENCE, here!());
         Ok(self.complete_own_evidence()?)
@@ -841,6 +844,7 @@ impl Core<'_> {
                 CopiedState::Acting { length, to_host } if self.events.has_room(self.event_table) => {
                     self.report(Event::CopiedKeyEvidence { device: entry.device })?;
                     self.drop_copied_session(entry.device);
+                    self.delete_requests_of_copied_keys();
                     // A device that left the place of the host by an owner key update knows no other host
                     // yet (format 11.6).
                     let waits = self.group.is_some_and(|held| held.names_itself_host());

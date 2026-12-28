@@ -761,7 +761,7 @@ impl Core<'_> {
         // Without room to remember this session, the device begins a new session of its own, in which
         // nothing is remembered yet; the other device announces its session again to that one.
         if !self.remember_taken(device, boot_count) {
-            self.begin_session()?;
+            self.begin_session_if_possible()?;
             return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
         }
         // The line of a session held, which came in the announcement, gives the place of the
@@ -819,7 +819,9 @@ impl Core<'_> {
             return Ok(());
         }
         // First the session, which may have no room for its record: then nothing is forgotten.
-        self.begin_session()?;
+        if !self.begin_session_if_possible()? {
+            return Ok(());
+        }
         for slot in 0..self.peer_table.len() {
             if self.place_unknown(slot) {
                 self.forget_peer(slot);

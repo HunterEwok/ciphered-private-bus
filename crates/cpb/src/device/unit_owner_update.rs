@@ -389,6 +389,40 @@ fn a_host_that_takes_the_group_closure_asks_for_no_signature_of_another_closure(
 }
 
 #[test]
+fn a_group_closure_begun_ends_with_the_epoch_it_would_close() {
+    // Whether the group owner has signed the closure, which the application has not polled.
+    for signed in [false, true] {
+        let keys = OwnerKeys::new();
+        let config = managing_config();
+        let mut memories = memories(&config, DEVICES);
+        let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+        let host = &mut nodes[HOST];
+        host.core.sign_group_closure(keys.next(0)).unwrap();
+        if signed {
+            keys.answer(&mut host.core);
+        }
+        let mut storage = core::mem::take(&mut storages[HOST]);
+        host.core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+        while let Some(request) = host.core.poll_signature_request().unwrap() {
+            let (id, kind) = (request.request_id, request.message_kind);
+            let signature = keys.sign(request.public_key, request.signed_content);
+            if kind == MessageKind::GroupClosure {
+                break;
+            }
+            host.core.supply_signature(id, &signature).unwrap();
+        }
+        storage.store_all(host);
+        assert_eq!(host.core.state().epoch, NEXT_EPOCH, "signed: {signed}");
+        assert!(host.core.poll_signature_request().unwrap().is_none(), "signed: {signed}");
+        let sent: Vec<Sent> = core::iter::from_fn(|| poll_message(&mut host.core)).collect();
+        assert!(sent.iter().all(|sent| kind_of(&sent.bytes) != MessageKind::GroupClosure), "signed: {signed}");
+        // The group owner closes the group in the epoch reached.
+        host.core.sign_group_closure(keys.next(1)).unwrap();
+        assert_eq!(keys.answer(&mut host.core), [(MessageKind::GroupClosure, SIGNING_KEY_RECOVERY)]);
+    }
+}
+
+#[test]
 fn an_owner_key_update_not_sent_yet_goes_to_no_device_after_the_group_closure() {
     let keys = OwnerKeys::new();
     let config = managing_config();
@@ -413,7 +447,7 @@ fn an_owner_key_update_not_sent_yet_goes_to_no_device_after_the_group_closure() 
 }
 
 /// A `KeyNotInGroup` that names the key of `device` and its session `session`.
-fn key_not_in_group(device: &KeyReference, session: &KeyReference) -> Vec<u8> {
+pub(super) fn key_not_in_group(device: &KeyReference, session: &KeyReference) -> Vec<u8> {
     let notice = KeyNotInGroup {
         minor_version: OWN_MINOR_VERSION,
         device: device.as_bytes(),

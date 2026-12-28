@@ -153,6 +153,7 @@ impl Core<'_> {
             return self.begin_session_of_change();
         }
         self.place_hosted_peers(held, before)?;
+        self.drop_reply_to_admitted();
         // The devices it names are group members now (format 8.5, 11.3).
         self.delete_admitted_requests();
         Ok(())
@@ -283,6 +284,8 @@ impl Core<'_> {
         self.take_next_group();
         self.management.proof = Some(ProofHeld { length: proof_length, made_here: true });
         self.end_change(true);
+        // A group closure closes the epoch it was made in, which the group leaves (format 6.6).
+        self.drop_closure_begun();
         if hosts {
             return self.go_on_as_host(epoch, left);
         }
@@ -380,6 +383,7 @@ impl Core<'_> {
         areas.recovery_key_proof.fill(0);
         areas.recovery_key_proof.get_mut(..proof_length).ok_or_else(|| internal(here!()))?.copy_from_slice(proof);
         if moves {
+            self.drop_closure_begun();
             let epoch = self.write_group_reached(change)?;
             if self.group.is_some() {
                 self.move_by_copy(epoch);

@@ -393,6 +393,30 @@ fn a_bootstrapped_device_holds_the_session_of_its_host_as_a_group_member_does() 
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
 }
 
+#[test]
+fn a_host_that_keeps_the_key_of_a_device_as_copied_holds_no_admission_request_of_it() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    assert!(disks[HOST].holds(RecordKind::AdmissionRequest));
+    // Two sessions of the device under one boot count are evidence about its key.
+    nodes[NEW].core.start_session(START).unwrap();
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let announced = poll_message(&mut nodes[NEW].core).unwrap();
+    let mut session = session_in(&announced.bytes);
+    let mut other_key = session.session_key.to_vec();
+    *other_key.last_mut().unwrap() ^= FLIPPED_BIT;
+    session.session_key = &other_key;
+    let copied = signed_with(&device_private(&nodes[NEW].core), &group, &session);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announced.bytes), Ok(()));
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &copied), Ok(()));
+    store_on(&mut nodes[HOST], &mut disks[HOST]);
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+    assert!(!disks[HOST].holds(RecordKind::AdmissionRequest));
+    // Nor does a session it begins bring the device back.
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announced.bytes), Err(Rule::CopiedKey));
+}
+
 /// A host, a device it bootstrapped and a group member.
 const THREE: usize = 3;
 

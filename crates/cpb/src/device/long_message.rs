@@ -439,9 +439,10 @@ impl Core<'_> {
     }
 
     /// Drops the Group beside the one held if the owner key updates of a message longer than the area
-    /// `reached` it: it stays only for a group state being written.
+    /// `reached` it: it stays only for a group state being written. A change the group owner makes on this
+    /// device writes its Group there only as it is taken.
     fn drop_group_reached(&mut self, reached: bool) {
-        if reached && !self.changes_group() {
+        if reached && !self.writes_group_change() {
             self.drop_next_group();
         }
     }

@@ -18,6 +18,7 @@ use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST, EVENT
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
+use super::unit_copied::reference_record;
 use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::{Node, Passed, memories, session_in, signed_with};
@@ -542,6 +543,24 @@ fn the_host_keeps_its_admission_requests_over_a_restart() {
     store_on(&mut nodes[HOST], &mut disks[HOST]);
     assert!(!disks[HOST].holds(RecordKind::AdmissionRequest));
     assert_eq!(nodes[HOST].core.drop_admission_request(&number), Err(Status::InvalidArgument));
+}
+
+/// The place of the first copied key.
+const FIRST_COPIED: u32 = 0;
+
+#[test]
+fn a_request_of_a_device_whose_key_is_kept_as_copied_is_deleted_at_a_start() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let mut disk = disks[HOST].clone();
+    disk.records.push((RecordKind::CopiedKeyReference, FIRST_COPIED, reference_record(&nodes[NEW])));
+    nodes[HOST] = disk.restart(&mut again, &nodes[HOST]);
+    start_on(&mut nodes[HOST], &mut disk).unwrap();
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+    store_on(&mut nodes[HOST], &mut disk);
+    assert!(!disk.holds(RecordKind::AdmissionRequest));
 }
 
 #[test]

@@ -808,6 +808,7 @@ impl Core<'_> {
             self.retry_managed_records();
             self.retry_kept_records();
             self.retry_certificate_records();
+            self.retry_evidence_records();
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();

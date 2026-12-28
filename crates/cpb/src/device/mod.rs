@@ -2185,6 +2185,7 @@ impl<'m> Core<'m> {
         self.retry_managed_records();
         self.retry_kept_records();
         self.retry_certificate_records();
+        self.retry_evidence_records();
         self.transmit = None;
         self.boot_count = boot_count;
         self.group = group;

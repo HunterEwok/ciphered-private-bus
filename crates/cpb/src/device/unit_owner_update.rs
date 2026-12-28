@@ -217,7 +217,7 @@ fn an_update_whose_signature_does_not_come_leaves_the_epoch_and_the_draft() {
 }
 
 #[test]
-fn a_loss_of_power_or_a_failed_record_leaves_the_epoch_before_or_the_one_begun() {
+fn a_lost_or_failed_record_leaves_no_half_of_an_owner_key_update() {
     let keys = OwnerKeys::new();
     let config = managing_config();
     let mut memories = memories(&config, DEVICES);
@@ -237,10 +237,9 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_epoch_before_or_the_one_begun()
 
     let failed = fail_every_record(&config, &keys, &storages[HOST], &begin);
     for (kind, held) in &failed {
-        let undone = *kind == RecordKind::ApprovedChange && held.1 == TEST_EPOCH;
-        assert!(undone || held == after, "{kind:?} {held:?}");
+        assert_eq!(held, after, "{kind:?}");
     }
-    assert_eq!(failed.iter().filter(|(_, held)| held.1 == TEST_EPOCH).count(), 1);
+    assert_eq!(failed.first().map(|(kind, _)| *kind), Some(RecordKind::ApprovedChange));
 }
 
 #[test]

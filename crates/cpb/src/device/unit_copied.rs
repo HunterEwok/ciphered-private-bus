@@ -512,7 +512,25 @@ fn evidence_about_its_own_key_stops_the_device_also_after_a_restart() {
 }
 
 #[test]
-fn a_record_of_evidence_that_fails_to_be_written_frees_its_slot() {
+fn evidence_about_its_own_key_not_written_stops_the_device_once_it_is() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    give_to(&mut nodes, SECOND, HOST, &evidence).unwrap();
+    let core = &mut nodes[SECOND].core;
+    let failed = poll_record(core).unwrap();
+    core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(poll_record(core).is_none());
+    assert_eq!(core.state().role, Role::Member);
+    core.handle_timeout(MESSAGE_TIME).unwrap();
+    let again = poll_record(core).unwrap();
+    assert_evidence_record(&again, OWN_SLOT, &evidence);
+    written(&mut nodes[SECOND], &again);
+    assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::OwnKeyCopied);
+}
+
+#[test]
+fn a_record_of_evidence_that_fails_to_be_written_is_asked_for_again() {
     let mut memories = memories(&copied_config(), DEVICES);
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let evidence = evidence_about_second(&nodes, &group, &first_round);
@@ -521,7 +539,12 @@ fn a_record_of_evidence_that_fails_to_be_written_frees_its_slot() {
     nodes[FIRST].core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
     assert!(!events_of(&mut nodes[FIRST]).iter().any(|event| matches!(event, Event::CopiedKeyEvidence { .. })));
     assert!(poll_message(&mut nodes[FIRST].core).is_none());
-    // The same evidence is taken again, into the slot freed.
+    // It is asked for again as time passes, or at once when the same evidence comes again.
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
+    let again = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_evidence_record(&again, FIRST_SLOT, &evidence);
+    nodes[FIRST].core.confirm_store(again.store_id, Status::StorageFailed.value(), 0).unwrap();
     give_to(&mut nodes, FIRST, HOST, &evidence).unwrap();
     let again = poll_record(&mut nodes[FIRST].core).unwrap();
     assert_evidence_record(&again, FIRST_SLOT, &evidence);

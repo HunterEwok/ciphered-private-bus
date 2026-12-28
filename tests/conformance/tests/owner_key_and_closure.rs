@@ -13,10 +13,10 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, owner_held_group};
+use cpb_conformance::captured::{Captured, OwnerKeys, owner_held_group};
 use cpb_conformance::catalog::{rename_group, restart};
 use cpb_conformance::group::{
-    epochs_changed_to, event_kinds, group_with_members, next_group_state, settle_network, state_of, step_ok,
+    Group, epochs_changed_to, event_kinds, group_with_members, next_group_state, settle_network, state_of, step_ok,
 };
 use cpb_conformance::json;
 use cpb_conformance::manage::{
@@ -31,6 +31,7 @@ use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
+use cpb_simulator::world::Happening;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
     CPB_FIRST_GROUP_STATE_NUMBER, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
@@ -52,6 +53,7 @@ const EPOCH_AFTER_NEXT: u16 = 2;
 const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
 const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
 const OWNER_KEY_UPDATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE;
+const GROUP_CLOSURE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE;
 
 /// The owner key update made on the host asks for two signatures, each of a key kept apart: of the
 /// recovery key for the update, which reveals it, and of the new recovery key for its proof. The
@@ -418,6 +420,130 @@ fn the_host_certifies_the_group_state_it_holds_after_its_update() -> Result<(), 
         next_group_state(&mut world, TEST, &group)?;
         let section = "format 11.3, 11.4, 9.5";
         transfer_goes_through(&mut world, TEST, section, &group.host, &member)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Where the owner key update comes from that the host takes after the group closure was begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateMade {
+    /// On another device, and it reaches the host from the network.
+    Elsewhere,
+    /// On the host itself.
+    OnTheHost,
+}
+
+/// What became of the request for the signature of the closure before the update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClosureRequest {
+    /// The application has not taken it out of the core.
+    LeftInTheCore,
+    /// The application took it, and the group owner has not signed.
+    NotSigned,
+}
+
+/// The cases of a closure begun and left behind. The host cannot take an update made on it while the application
+/// takes no signature request.
+const CLOSURES_LEFT_BEHIND: [(UpdateMade, ClosureRequest); 3] = [
+    (UpdateMade::Elsewhere, ClosureRequest::LeftInTheCore),
+    (UpdateMade::Elsewhere, ClosureRequest::NotSigned),
+    (UpdateMade::OnTheHost, ClosureRequest::NotSigned),
+];
+
+/// How often `device` asked since `mark` to sign a group closure.
+fn closures_to_sign(world: &World, device: usize, mark: usize) -> usize {
+    world
+        .history
+        .iter()
+        .skip(mark)
+        .filter(|entry| entry.participant == Participant::Device(device))
+        .filter(|entry| {
+            matches!(entry.happening, Happening::SignatureRequest { message_kind, .. } if message_kind == GROUP_CLOSURE)
+        })
+        .count()
+}
+
+/// The group owner moves to the next epoch, by an update made as `made` says; gives the status of its last call.
+fn host_takes_the_update(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    (group, owner): (&Group, &OwnerKeys),
+    made: UpdateMade,
+) -> Result<cpb_status, Failure> {
+    let host = group.host.device;
+    let (next, after_next) = recovery_keys(world, group)?;
+    let call = match made {
+        UpdateMade::Elsewhere => {
+            let update = captured.owner_message(owner, "owner_key_update", [("after", json::hex(&after_next))])?;
+            world.inject(Participant::Device(host), FOREIGN_ADDRESS, update)?
+        }
+        UpdateMade::OnTheHost => world.update_owner_key(host, &next, &after_next)?,
+    };
+    step_ok(world, test, "format 6.5, api.md 8.4", call)?;
+    settle_network(world, test)?;
+    owner_moved(world, group, &after_next)?;
+    Ok(call.status)
+}
+
+/// The group owner begins the group closure on the host, which then takes an owner key update before the closure is
+/// signed: a closure of the epoch it left is of no use any more, and the host asks for no signature of one, neither
+/// at once nor when it is told the time, begins a session or starts again (format 6.6; api.md 5.4, 8.4).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn no_signature_is_asked_for_a_closure_of_an_epoch_left_behind() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/owner_key_and_closure.rs::no_signature_is_asked_for_a_closure_of_an_epoch_left_behind";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for (suite, (made, request)) in suites.into_iter().flat_map(|suite| CLOSURES_LEFT_BEHIND.map(|case| (suite, case)))
+    {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let host = group.host.device;
+        if request == ClosureRequest::LeftInTheCore {
+            world.devices.get_mut(host).ok_or("no such device")?.leaves_signature_requests = true;
+        } else {
+            captured.sign_all_but(&mut world, GROUP_CLOSURE);
+        }
+        let begun = world.mark();
+        let (recovery_key, _) = recovery_keys(&mut world, &group)?;
+        let call = world.sign_group_closure(host, &recovery_key)?;
+        step_ok(&world, TEST, "api.md 8.4, format 6.6", call)?;
+        settle_network(&mut world, TEST)?;
+        let asked_before = closures_to_sign(&world, host, begun);
+        let update = host_takes_the_update(&mut world, TEST, &captured, (&group, &owner), made)?;
+        let epoch = state_of(&mut world, host)?.epoch;
+        let moved = world.mark();
+        world.devices.get_mut(host).ok_or("no such device")?.leaves_signature_requests = false;
+        world.settle(Participant::Device(host))?;
+        let call = world.tell_time(host, world.now)?;
+        step_ok(&world, TEST, "api.md 4.2", call)?;
+        settle_network(&mut world, TEST)?;
+        let call = world.start_session(host)?;
+        settle_network(&mut world, TEST)?;
+        restart(&mut world, TEST, host)?;
+        let asked_after = closures_to_sign(&world, host, moved);
+        let observed = format!(
+            "{suite:?}, update made {made:?}, request {request:?} (asked {asked_before} times before): update \
+             {update:?}, epoch {epoch}, new session {:?}; signatures of a closure asked for afterwards {asked_after}",
+            call.status
+        );
+        let is_begun = asked_before == usize::from(request == ClosureRequest::NotSigned);
+        let held = is_begun && epoch == NEXT_EPOCH && asked_after == 0;
+        let claim = required(
+            TEST,
+            &[],
+            "format 6.6; api.md 5.4, 8.4",
+            "a host that takes an owner key update after cpb_core_sign_group_closure, before the closure is signed, \
+             asks for no signature of a closure of the epoch it left, nor when it is told the time, begins a session \
+             or starts again",
+        );
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
     }
     fail_if_any(TEST, SEED, &failed)
 }

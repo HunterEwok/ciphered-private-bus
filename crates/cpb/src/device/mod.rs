@@ -71,6 +71,7 @@ mod short_code_host;
 pub mod short_code_records;
 mod state;
 pub mod store;
+mod take_certificate;
 mod take_change;
 mod take_copy;
 pub mod taken_sessions;
@@ -372,6 +373,8 @@ struct Areas<'m> {
     hosted_marks: &'m mut [u8],
     draft_marks: &'m mut [u8],
     signed_marks: &'m mut [u8],
+    /// The bitmap of the lines the host reported as suspended last.
+    reported_suspensions: &'m mut [u8],
     session_private: &'m mut [u8],
     session_public: &'m mut [u8],
     session_signature: &'m mut [u8],
@@ -386,11 +389,13 @@ struct Areas<'m> {
     /// Bytes of the place of one copied key in `evidence`.
     evidence_stride: usize,
     peer_bytes: &'m mut [u8],
+    /// One whole group state certificate: that which came with a group state being taken, or the latest that
+    /// came while the number of the one before was being written.
     certificate: &'m mut [u8],
-    /// The group state certificate that came with a group state being taken.
-    next_certificate: &'m mut [u8],
     /// The bitmaps of the suspended and of the revoked lines of the group state certificate in force.
     marks_in_force: &'m mut [u8],
+    /// The same of the one whose number is being stored.
+    marks_being_stored: &'m mut [u8],
     windows: &'m mut [u8],
     queued_payloads: &'m mut [u8],
     event_payloads: &'m mut [u8],
@@ -485,21 +490,20 @@ impl<'m> Areas<'m> {
             split_each(rest, [areas.owner_closure, areas.draft, areas.owner_scratch, areas.copy_updates])?;
         let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
         let (signed_certificate, rest) = rest.split_at_mut_checked(areas.signed_certificate)?;
-        let ([hosted_marks, draft_marks, signed_marks], rest) =
-            split_each(rest, [areas.hosted_marks, areas.draft_marks, areas.signed_marks])?;
-        let (session_private, rest) = rest.split_at_mut_checked(areas.session_private)?;
-        let (session_public, rest) = rest.split_at_mut_checked(areas.session_public)?;
-        let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
-        let (signature_content, rest) = rest.split_at_mut_checked(areas.signature_content)?;
-        let (message_out, rest) = rest.split_at_mut_checked(areas.message_out)?;
-        let (message_part, rest) = rest.split_at_mut_checked(areas.message_part)?;
-        let (message_in, rest) = rest.split_at_mut_checked(areas.message_in)?;
-        let (answer_signatures, rest) = rest.split_at_mut_checked(areas.answer_signatures)?;
-        let ([evidence, peer_bytes, certificate], rest) =
-            split_each(rest, [areas.evidence, areas.peer_bytes, areas.certificate])?;
-        let (certificate, next_certificate) = halves(certificate)?;
-        let ([marks_in_force, windows, queued_payloads, event_payloads], rest) =
-            split_each(rest, [areas.marks_in_force, areas.windows, areas.queued_payloads, areas.event_payloads])?;
+        let ([hosted_marks, draft_marks, signed_marks, reported_suspensions], rest) =
+            split_each(rest, [areas.hosted_marks, areas.draft_marks, areas.signed_marks, areas.reported_suspensions])?;
+        let ([session_private, session_public, session_signature, signature_content], rest) = split_each(
+            rest,
+            [areas.session_private, areas.session_public, areas.session_signature, areas.signature_content],
+        )?;
+        let ([message_out, message_part, message_in, answer_signatures], rest) =
+            split_each(rest, [areas.message_out, areas.message_part, areas.message_in, areas.answer_signatures])?;
+        let ([evidence, peer_bytes, certificate, certificate_marks], rest) =
+            split_each(rest, [areas.evidence, areas.peer_bytes, areas.certificate, areas.certificate_marks])?;
+        let marks_length = certificate_marks.len().checked_div(take_certificate::MARKS_KEPT)?;
+        let (marks_in_force, marks_being_stored) = certificate_marks.split_at_mut_checked(marks_length)?;
+        let ([windows, queued_payloads, event_payloads], rest) =
+            split_each(rest, [areas.windows, areas.queued_payloads, areas.event_payloads])?;
         let ([exchange_bytes, own_code, own_short_code, admission_requests], rest) =
             split_each(rest, [areas.exchange_bytes, areas.own_code, areas.own_short_code, areas.admission_requests])?;
         rest.is_empty().then_some(Self {
@@ -534,6 +538,7 @@ impl<'m> Areas<'m> {
             hosted_marks,
             draft_marks,
             signed_marks,
+            reported_suspensions,
             session_private,
             session_public,
             session_signature,
@@ -546,8 +551,8 @@ impl<'m> Areas<'m> {
             evidence_stride: areas.evidence.checked_div(plan.copied_slots).unwrap_or(0),
             peer_bytes,
             certificate,
-            next_certificate,
             marks_in_force,
+            marks_being_stored,
             windows,
             queued_payloads,
             event_payloads,
@@ -599,8 +604,8 @@ impl<'m> Areas<'m> {
         self.certificate_number.zeroize();
         self.group_closure.zeroize();
         self.certificate.zeroize();
-        self.next_certificate.zeroize();
         self.marks_in_force.zeroize();
+        self.marks_being_stored.zeroize();
         self.kept_updates.zeroize();
         self.hosted_groups.zeroize();
         self.erase_hosted();
@@ -633,8 +638,8 @@ impl<'m> Areas<'m> {
     fn erase_member(&mut self) {
         self.erase_member_records();
         self.certificate.zeroize();
-        self.next_certificate.zeroize();
         self.marks_in_force.zeroize();
+        self.marks_being_stored.zeroize();
     }
 
     /// Erases what a host holds of the group state it hosts.
@@ -646,6 +651,7 @@ impl<'m> Areas<'m> {
         self.hosted_marks.zeroize();
         self.draft_marks.zeroize();
         self.signed_marks.zeroize();
+        self.reported_suspensions.zeroize();
     }
 
     /// Erases the records of the other generation.
@@ -1029,6 +1035,11 @@ pub struct Core<'m> {
     /// The kind of the opened packet being taken, for the log record of its discard.
     receiving_packet_kind: Option<crate::codec::PacketKind>,
     state_request_owed: bool,
+    /// A record of the group state or of the Group being written failed: it is asked for again at the next
+    /// timeout or with the next session.
+    next_records_wait: bool,
+    /// The number of the group state held, if its display names came after it and are not reported yet.
+    names_to_report: Option<u32>,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
     /// An end of the part the device has in the group, whose record is being written (see
@@ -1042,7 +1053,7 @@ pub struct Core<'m> {
     answered: [removal::AnsweredKey; removal::ANSWERED_KEYS],
     /// The length of the group state certificate in the area of the next certificate.
     next_certificate_length: Option<usize>,
-    certificate: packets::CertificateHeld,
+    certificate: take_certificate::CertificateHeld,
     loading: Option<Loading>,
     store: StoreQueue,
     events: EventQueue,
@@ -1137,13 +1148,15 @@ impl<'m> Core<'m> {
             receiving_kind: None,
             receiving_packet_kind: None,
             state_request_owed: false,
+            next_records_wait: false,
+            names_to_report: None,
             pending_state: None,
             pending_ending: None,
             pending_epoch: None,
             clear_reply: None,
             answered: [removal::NO_ANSWER; removal::ANSWERED_KEYS],
             next_certificate_length: None,
-            certificate: packets::CertificateHeld::default(),
+            certificate: take_certificate::CertificateHeld::default(),
             loading: None,
             store: StoreQueue::default(),
             events: EventQueue::default(),
@@ -1707,8 +1720,7 @@ impl<'m> Core<'m> {
             self.group_records.certificate_number = None;
             self.hosted = Some(host::Hosted { became_host, ..taken.hosted });
             self.former_host = former_host::FormerHost::host(lengths.issued_certificate.is_some());
-            // The next certificate starts from the sets of the one issued.
-            self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
+            self.take_marks_given()?;
             if taken.hosted.issued.is_none() {
                 // The lines of the keys the host keeps as copied are found in the group held. The core
                 // holds it only from the session on (`api.md` 5.3).
@@ -2091,6 +2103,17 @@ impl<'m> Core<'m> {
         self.finish(result)
     }
 
+    /// Begins a new session that a message or a command being refused calls for. That it cannot begin, for
+    /// want of room for its record or of a boot count, which stops the core, is no other answer to that
+    /// message or command (`api.md` 4.1). Gives whether it began.
+    fn begin_session_if_possible(&mut self) -> Result<bool, Failure> {
+        match self.begin_session() {
+            Ok(()) => Ok(true),
+            Err(failure) if matches!(failure.status, Status::Stopped | Status::Capacity) => Ok(false),
+            Err(failure) => Err(failure),
+        }
+    }
+
     fn begin_session(&mut self) -> Result<(), Failure> {
         self.check_not_wiped()?;
         if self.ends_after_deletions() {
@@ -2159,8 +2182,8 @@ impl<'m> Core<'m> {
                 return Err(failure);
             }
         }
-        let Ok(boot_count) = crate::limits::next_boot_count(self.boot_count).map(crate::limits::NextBootCount::count)
-        else {
+        let next = || crate::limits::next_boot_count(self.boot_count).map(crate::limits::NextBootCount::count).ok();
+        let Some(boot_count) = self.awaited_boot_count().or_else(next) else {
             // The session with the largest boot count has ended: the device stops (format 13.2).
             self.stop(StopReason::BootCountExhausted)?;
             return Err(Failure::new(Status::Stopped, SECTION_NUMBERS, here!()));
@@ -2175,6 +2198,9 @@ impl<'m> Core<'m> {
         // Records that failed are tried again in the new session.
         self.retry_managed_records();
         self.retry_kept_records();
+        self.retry_certificate_records();
+        self.next_records_wait = false;
+        self.retry_evidence_records();
         self.transmit = None;
         self.boot_count = boot_count;
         self.group = group;
@@ -2588,14 +2614,12 @@ impl<'m> Core<'m> {
             (StoreContent::BootCountAndSeed { boot_count, seed_number }, written) => {
                 self.boot_count_stored(store_id, boot_count, seed_number, written);
             }
-            (StoreContent::IssuedCertificate { host_number }, written) => {
-                self.issued_record_stored(host_number, written);
-            }
+            (StoreContent::IssuedCertificate { .. }, written) => self.issued_record_stored(store_id, written)?,
             (StoreContent::Generation { kind, generation }, written) => {
                 if written {
                     self.note_member_record(kind, self.next_index(), true);
                 }
-                self.generation_record_stored(generation, written);
+                self.generation_record_stored(kind, generation, written);
             }
             (StoreContent::NextGroup, written) => self.next_group_stored(written),
             (StoreContent::Managed(record), written) => self.managed_record_stored(record, written),
@@ -2610,7 +2634,7 @@ impl<'m> Core<'m> {
                 written,
             ) => self.kept_record_stored(content, written),
             (StoreContent::DeleteShownGroupState, written) => self.shown_record.deleted(written),
-            (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written),
+            (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written)?,
             // The record of the group state held carries its Group too: one not stored changes nothing. A
             // record of the short code whose deletion failed is given back after the next start, and its
             // deletion is asked for again then.
@@ -2841,13 +2865,15 @@ impl<'m> Core<'m> {
         self.receiving_kind = None;
         self.receiving_packet_kind = None;
         self.state_request_owed = false;
+        self.next_records_wait = false;
+        self.names_to_report = None;
         self.pending_state = None;
         self.drop_ending();
         self.drop_next_group();
         self.clear_reply = None;
         self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.next_certificate_length = None;
-        self.certificate = packets::CertificateHeld::default();
+        self.certificate = take_certificate::CertificateHeld::default();
         self.loading = None;
         self.store = StoreQueue::default();
         self.events = EventQueue::default();

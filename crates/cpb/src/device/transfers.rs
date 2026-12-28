@@ -325,6 +325,7 @@ impl Core<'_> {
             .peer_slot(device.as_bytes())
             .and_then(|slot| self.peer_table.get(slot))
             .and_then(|entry| entry.peer.as_ref());
+        self.check_own_state()?;
         // A device whose key the core keeps as copied is refused for good, with or without a
         // session held (`api.md` 5.3).
         if self.is_copied(device) || peer.is_some_and(|peer| peer.marks.key_copied) {
@@ -353,9 +354,6 @@ impl Core<'_> {
         if peer.is_some_and(|peer| peer.place_unknown) {
             return Err(refuse(Status::NotReady, here!()));
         }
-        if self.sends_suspended() {
-            return Err(refuse(Status::Suspended, here!()));
-        }
         let peer =
             peer.filter(|peer| peer.pipe.keys.is_some()).ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
         if peer.marks.key_revoked {
@@ -369,7 +367,7 @@ impl Core<'_> {
         };
         let Ok(transfer_number) = next_transfer_number(self.transfers.last_number) else {
             // Every transfer number of the session is used: a new session begins (format 13.2).
-            self.begin_session()?;
+            self.begin_session_if_possible()?;
             return Err(refuse(Status::NumberExhausted, here!()));
         };
         self.make_place(place);
@@ -446,10 +444,7 @@ impl Core<'_> {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
-        // What the state of this device refuses comes before what the transfer does.
-        if self.sends_suspended() {
-            return Err(refuse(Status::Suspended, here!()));
-        }
+        self.check_own_state()?;
         let slot = self
             .find_transfer(&device, Direction::Outgoing, transfer_number)
             .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
@@ -691,9 +686,11 @@ impl Core<'_> {
             return Err(discard(Rule::CertificateFirst, SECTION_TRANSFERS, here!()));
         }
         // The host's line is held with the group state, and the host holds every line of the group state
-        // it hosts (format 7.5); to a group member another sender's line comes in its line packet.
-        let holds_every_line = held.is_host() && !peer.is_bootstrapped();
-        if !peer.link.is_host && !peer.line_held && !holds_every_line {
+        // it hosts (format 7.5); to a group member another sender's line comes beside its announcement or in
+        // its line packet (format 7.5, 9.13).
+        let holds_line =
+            if held.is_host() { !peer.is_bootstrapped() } else { peer.link.is_host || !peer.place_unknown };
+        if !holds_line {
             return Err(discard(Rule::LineNotHeld, SECTION_LINE, here!()));
         }
         if !peer.link.may_receive_from {
@@ -752,7 +749,7 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let peer =
             self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
-        if data.group_state_number != held.group_state_number {
+        if data.group_state_number != held.group_state_number || peer.epoch != held.state_epoch {
             return Err(discard(Rule::GroupStateNumber, SECTION_TRANSFERS, here!()));
         }
         // The line and the permission checked with the setup packet hold while the transfer does:
@@ -1172,6 +1169,20 @@ impl Core<'_> {
             .flatten()
             .find(|limit| limit.application_protocol == application_protocol)
             .map_or(self.config.default_receive_limit(), |limit| limit.max_packets)
+    }
+
+    /// Refuses a command of sending for the state of this device, before what the other device or the transfer
+    /// refuses (`api.md` 4.3): one that no group state names yet, or that holds none of its epoch, sends no
+    /// transfer (format 6.5, 9.5), nor does one that the host suspends.
+    fn check_own_state(&self) -> Result<(), Failure> {
+        let between_epochs = |held: super::HeldGroup| !held.is_host() && held.epoch != held.state_epoch;
+        if self.is_bootstrapped() || self.group.is_some_and(between_epochs) {
+            return Err(Failure::new(Status::NotReady, SECTION_SENDING, here!()));
+        }
+        if self.sends_suspended() {
+            return Err(Failure::new(Status::Suspended, SECTION_SENDING, here!()));
+        }
+        Ok(())
     }
 
     /// Refuses a command of sending outside a started session.

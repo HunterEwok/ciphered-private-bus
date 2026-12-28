@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Ciphered Private Bus {version}
 
-Static libraries of the C interfaces of Ciphered Private Bus for the target `{target}`: {system}.
+Static libraries of the C interfaces of Ciphered Private Bus for {system}, built for the Rust
+{targets}.
 
 | File | What it is |
 | --- | --- |
@@ -15,6 +16,6 @@ Static libraries of the C interfaces of Ciphered Private Bus for the target `{ta
 `cpb_ffi`; a program that does not use the application protocols links `cpb_ffi` alone.
 
 {use}
-
+{memory}
 The libraries work with devices that speak version {format_version} of the message format. The source, the
 specification and the documentation are at <{repository}/tree/v{version}>.

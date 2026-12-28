@@ -435,6 +435,20 @@ fn a_certificate_being_made_as_the_closure_comes_is_not_issued() {
 }
 
 #[test]
+fn a_certificate_being_written_as_the_closure_comes_is_not_issued() {
+    let mut memories = memories(&closing_config(), DEVICES);
+    let (mut nodes, group, _) = settled(&mut memories, one_epoch);
+    let host = &mut nodes[HOST];
+    host.core.certify_group_state(MESSAGE_TIME).unwrap();
+    let certificate = poll_record(&mut host.core).unwrap();
+    assert_eq!(certificate.kind, RecordKind::GroupStateCertificate);
+    let host_number = host.core.state().host_number;
+    host_closes(host, &group);
+    host.core.confirm_store(certificate.store_id, Status::Ok.value(), 0).unwrap();
+    assert_eq!(host.core.state().host_number, host_number);
+}
+
+#[test]
 fn a_signature_asked_for_before_the_closure_issues_no_certificate() {
     let config = config_with(*closing_config().limits(), KeyLocation::External);
     let mut memory = Memory::new(&config, 0);

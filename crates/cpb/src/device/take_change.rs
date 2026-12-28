@@ -18,8 +18,7 @@ use super::kept::Epochs;
 use super::manage::{Change, ProofHeld, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{RecordKind, Role};
-use super::packets::CertificateHeld;
-use super::peers::PeerLink;
+use super::peers::{MarksReported, PeerLink};
 use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::waiting::MissingUpdates;
@@ -144,8 +143,7 @@ impl Core<'_> {
         self.end_change(true);
         self.host_epoch(held.suite, held.epoch)?;
         self.missing_updates = MissingUpdates::None;
-        self.certificate = CertificateHeld::default();
-        self.areas.certificate.zeroize();
+        self.forget_certificates();
         self.end_transfers(None, EndReason::GroupStateChanged);
         self.restart_transfer_numbers();
         self.draft_first_certificate()?;
@@ -155,6 +153,7 @@ impl Core<'_> {
             return self.begin_session_of_change();
         }
         self.place_hosted_peers(held, before)?;
+        self.drop_reply_to_admitted();
         // The devices it names are group members now (format 8.5, 11.3).
         self.delete_admitted_requests();
         Ok(())
@@ -244,6 +243,7 @@ impl Core<'_> {
             peer.line_index = line_index;
             peer.link = rights;
             peer.marks.suspended = false;
+            peer.reported = MarksReported::default();
             peer.marks.key_revoked = key_revoked;
             peer.line_held = false;
             peer.lines_sent = 0;
@@ -284,6 +284,8 @@ impl Core<'_> {
         self.take_next_group();
         self.management.proof = Some(ProofHeld { length: proof_length, made_here: true });
         self.end_change(true);
+        // A group closure closes the epoch it was made in, which the group leaves (format 6.6).
+        self.drop_closure_begun();
         if hosts {
             return self.go_on_as_host(epoch, left);
         }
@@ -343,15 +345,14 @@ impl Core<'_> {
         let suite = self.managed_suite();
         self.management.without_state = suite.map(|suite| WithoutState { suite, epoch: 0 });
         self.group = None;
-        self.certificate = CertificateHeld::default();
+        self.forget_certificates();
         self.missing_updates = MissingUpdates::None;
         self.state_request_owed = false;
+        self.names_to_report = None;
         self.transmit = None;
         self.clear_reply = None;
         self.abandon_long_message();
-        StoreQueue::unqueue(self.store_table, |content| {
-            matches!(content, StoreContent::CertificateNumber | StoreContent::Group)
-        });
+        StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::Group);
         self.areas.erase_member();
         self.group_records = GroupRecordLengths {
             group: self.group_records.group,
@@ -382,6 +383,7 @@ impl Core<'_> {
         areas.recovery_key_proof.fill(0);
         areas.recovery_key_proof.get_mut(..proof_length).ok_or_else(|| internal(here!()))?.copy_from_slice(proof);
         if moves {
+            self.drop_closure_begun();
             let epoch = self.write_group_reached(change)?;
             if self.group.is_some() {
                 self.move_by_copy(epoch);

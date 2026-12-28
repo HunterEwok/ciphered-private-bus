@@ -28,14 +28,18 @@ use cpb_conformance::group::{
     hosted_group, new_device_with, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::largest_boot_count::{
+    reach_the_largest_boot_count, record_near_the_largest_boot_count, start_near_the_largest_boot_count,
+};
 use cpb_conformance::manage::{Change, approve_in_flight};
 use cpb_conformance::observe::{deliver_holding, required};
 use cpb_conformance::states::{discard_claim, discards_naming, message_kind};
 use cpb_conformance::{Failure, fail_if_any, record, skip};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
+use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5045_4552_5331;
@@ -81,12 +85,25 @@ struct Failing {
 
 /// A group whose one core member has room for the sessions of `sessions` devices.
 fn room_for(test: &str, suite: cpb_cipher_suite, sessions: u32) -> Result<Room, Failure> {
+    room_started_with(test, suite, sessions, None)
+}
+
+/// As `room_for`; the core member starts with `boot_count`, if it is given, in place of the record of its own.
+fn room_started_with(
+    test: &str,
+    suite: cpb_cipher_suite,
+    sessions: u32,
+    boot_count: Option<(RecordName, Record)>,
+) -> Result<Room, Failure> {
     let mut world = World::new(SEED);
     let captured = Captured::attach(&mut world)?;
     let mut group = hosted_group(&mut world, test, suite)?;
     let mut config = DeviceConfig::new(suite);
     config.limits.max_peers = sessions;
     let member = new_device_with(&mut world, test, "member", config)?;
+    if let Some(boot_count) = boot_count {
+        start_near_the_largest_boot_count(&mut world, test, member, boot_count)?;
+    }
     bootstrap_with_host_code(&mut world, test, &group, member, MEMBER_NAME)?;
     let admitted = admit_held_devices(&mut world, test, &mut group)?;
     let member = admitted.first().cloned().ok_or("the member was not admitted")?;
@@ -479,6 +496,78 @@ fn every_pipe_is_made_again_after_a_new_session_for_want_of_room() -> Result<(),
         let paired = held.silent.is_some() && held.shown.is_some() && held.fourth.is_some();
         let right = begun == ONE_NEW_SESSION && paired && held.left_out.is_none() && taken.iter().all(|taken| *taken);
         if record(&crowd.room.world, claim, &observed, right)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member in the session under the largest boot count holds the sessions of the host and of a device that
+/// was left out, and has room for no more. For the announcement of another device it would begin a new session, and
+/// there is none left: it stops (format 7.5, 13.2). It has discarded the announcement as always, and says so.
+///
+/// Requirement: F-033
+/// Requirement: R-094
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_without_room_and_without_a_session_left_stops() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/peer_capacity.rs::a_member_without_room_and_without_a_session_left_stops";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let near_the_largest = record_near_the_largest_boot_count(TEST, suite)?;
+        let mut room = room_started_with(TEST, suite, HOST_AND_ONE_OTHER, Some(near_the_largest))?;
+        let device = room.member.device;
+        reach_the_largest_boot_count(&mut room.world, TEST, device)?;
+        let first = room.join_and_pair(TEST, "first other member")?;
+        room.leave_out(TEST, &first)?;
+        let [second] = room.join_unheard(TEST, ["second other member"], None)?;
+        let before = state_of(&mut room.world, device)?;
+        let first_held = room.held(&first.reference)?;
+        step(
+            &room.world,
+            TEST,
+            "format 7.5, 13.2",
+            "the group member goes on in its session under the largest boot count and holds the session of the device \
+             that was left out",
+            &format!("role {:?}, boot count {}; of the first held {first_held:?}", before.role, before.boot_count),
+            before.role == cpb_role::CPB_ROLE_MEMBER && before.boot_count == u32::MAX && first_held.is_some(),
+        )?;
+        let announcement = room.announcement(&second, [])?;
+        let participant = Participant::Device(device);
+        let mark = room.world.mark();
+        let given = room.give(&second.address, announcement)?;
+        let state = state_of(&mut room.world, device)?;
+        let is_logged =
+            room.world.logs_since(participant, mark).iter().any(|log| {
+                log.status == cpb_status::CPB_STATUS_DISCARDED && log.check == cpb_check::CPB_CHECK_CAPACITY
+            });
+        let is_discarded = room
+            .world
+            .deliveries_since(participant, mark)
+            .iter()
+            .all(|(_, call)| call.status == cpb_status::CPB_STATUS_DISCARDED);
+        let sent = room.world.sent_since(participant, mark).len();
+        let claim = required(
+            TEST,
+            &["F-033", "R-094"],
+            "format 7.5, 13.2; api.md 3.3, 4.1",
+            "a group member in the session under the largest boot count that has no room for the session of one more \
+             device discards its announcement: CPB_STATUS_DISCARDED, the log names CPB_CHECK_CAPACITY; it can begin \
+             no new session and stops: CPB_EVENT_STOPPED, CPB_ROLE_STOPPED with CPB_STOP_BOOT_COUNT_EXHAUSTED, \
+             nothing sent",
+        );
+        let observed = format!(
+            "{}; role {:?}, stop reason {:?}; messages sent {sent}",
+            given.observed, state.role, state.stop_reason
+        );
+        let right = is_discarded
+            && is_logged
+            && sent == 0
+            && state.role == cpb_role::CPB_ROLE_STOPPED
+            && state.stop_reason == cpb_stop_reason::CPB_STOP_BOOT_COUNT_EXHAUSTED
+            && reported(&room.world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED);
+        if record(&room.world, claim, &observed, right)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
     }

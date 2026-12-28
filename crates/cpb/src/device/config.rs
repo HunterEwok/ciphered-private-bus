@@ -255,6 +255,7 @@ impl Config {
             hosted_marks: host::hosted_marks_length(hosted),
             draft_marks: host::hosted_marks_length(hosted),
             signed_marks: host::hosted_marks_length(hosted),
+            reported_suspensions: host::hosted_bitmap_length(hosted),
             session_private: largest(session_private_length),
             session_public: largest(|suite| suite.lengths().session_key),
             session_signature: largest(|suite| suite.lengths().device_signature),
@@ -280,8 +281,8 @@ impl Config {
             )?,
             evidence: product(copied_slots, largest(copied::held_evidence_room))?,
             peer_bytes: product(count(self.limits.max_peers)?, largest(peers::peer_bytes_length))?,
-            certificate: generations(largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE)),
-            marks_in_force: host::hosted_marks_length(MAX_MEMBERS),
+            certificate: largest(super::take_certificate::certificate_length),
+            certificate_marks: product(super::take_certificate::MARKS_KEPT, host::hosted_marks_length(MAX_MEMBERS))?,
             windows: product(count(self.limits.max_open_transfers)?, window::bits_length(self.limits.receive_window))?,
             queued_payloads: product(count(self.limits.max_queued_packets)?, MAX_PAYLOAD_LENGTH)?,
             event_payloads: product(count(self.limits.max_queued_outputs)?, MAX_PAYLOAD_LENGTH)?,
@@ -404,6 +405,8 @@ pub struct ByteAreas {
     pub draft_marks: usize,
     /// Host: the bitmaps of the group state certificate it signed, until its record is confirmed.
     pub signed_marks: usize,
+    /// Host: the bitmap of the lines it reported as suspended last.
+    pub reported_suspensions: usize,
     /// The private key of the session key pair.
     pub session_private: usize,
     /// The public key of the session key pair.
@@ -428,11 +431,11 @@ pub struct ByteAreas {
     /// The bytes of each device whose session the core holds, `max_peers` times the longest
     /// `peers::peer_bytes_length`.
     pub peer_bytes: usize,
-    /// The group state certificate taken for the group state held (format 6.7), its tail
-    /// included, until it is in force, and the one that came with a group state being taken.
+    /// One group state certificate that waits whole (format 6.7), with its tail:
+    /// `take_certificate::certificate_length`.
     pub certificate: usize,
-    /// The bitmaps of the group state certificate in force.
-    pub marks_in_force: usize,
+    /// The bitmaps of the group state certificate in force, and of the one whose number is being stored.
+    pub certificate_marks: usize,
     /// The bits of the window of each transfer, `max_open_transfers` times
     /// `window::bits_length` of `receive_window`.
     pub windows: usize,
@@ -494,6 +497,7 @@ impl ByteAreas {
             self.hosted_marks,
             self.draft_marks,
             self.signed_marks,
+            self.reported_suspensions,
             self.session_private,
             self.session_public,
             self.session_signature,
@@ -505,7 +509,7 @@ impl ByteAreas {
             self.evidence,
             self.peer_bytes,
             self.certificate,
-            self.marks_in_force,
+            self.certificate_marks,
             self.windows,
             self.queued_payloads,
             self.event_payloads,

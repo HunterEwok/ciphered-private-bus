@@ -228,12 +228,8 @@ fn a_group_state_offered_that_is_longer_than_the_device_holds_is_discarded_for_i
     assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
 }
 
-/// Events the first member has room for when the later group state is written: fewer than the
-/// acceptance, the readiness and its own suspension.
-const ROOM_FOR_TWO: usize = 2;
-
 #[test]
-fn a_new_group_state_and_its_certificate_wait_for_room_for_every_event_they_report() {
+fn a_new_group_state_waits_for_room_for_its_acceptance_alone() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = on_earlier(&mut memories);
     nodes[FIRST].take_events();
@@ -246,19 +242,17 @@ fn a_new_group_state_and_its_certificate_wait_for_room_for_every_event_they_repo
     });
     let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
     fill_events(&mut nodes[FIRST].core);
-    for _ in 0..ROOM_FOR_TWO {
-        nodes[FIRST].core.poll_event().unwrap();
-    }
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true), "nothing changes without room");
-    // Polled, the events make room: the group state is taken, and its certificate applied once its
-    // number is written.
-    nodes[FIRST].take_events();
+    // With room for one event the group state is taken, and its certificate is in force once its number
+    // is written.
+    nodes[FIRST].core.poll_event().unwrap();
+    nodes[FIRST].core.advance_and_log();
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
     write_certificate_number(&mut nodes[FIRST].core);
-    nodes[FIRST].take_events();
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    nodes[FIRST].take_events();
     let events = &nodes[FIRST].events;
     let accepted = events.iter().position(|event| event.kind() == EVENT_KIND_GROUP_STATE_ACCEPTED).unwrap();
     let after = &events[accepted..];

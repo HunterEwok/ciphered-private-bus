@@ -23,6 +23,7 @@ use cpb_conformance::captured::{
     bytes_of, captured_host_group, captured_host_with_members, join, sealed, start_and_pair, steps_since,
     supported_suites, took_step,
 };
+use cpb_conformance::catalog::restart;
 use cpb_conformance::group::{
     Group, approve_held_devices, begin_member_sessions, event_kinds, group_with_members, hosted_group, new_device,
     settle_network, state_of, step, step_ok,
@@ -35,7 +36,7 @@ use cpb_conformance::states::{
 };
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
     cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status,
     cpb_stop_reason,
@@ -976,6 +977,125 @@ fn a_host_after_the_closure_answers_no_device_it_bootstrapped() -> Result<(), Fa
             )?;
             failed.extend(found.map(|found| format!("{suite:?}: {found}")));
         }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// When the host learns that the key of the device it bootstraps is copied, and whether it can then delete a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Learnt {
+    /// While it holds the admission request.
+    AfterTheRequest,
+    /// The same, but the deletion of the request fails until the host has started again.
+    AfterTheRequestThatStays,
+    /// Before the bootstrap acknowledgement, which is delivered afterwards.
+    BeforeTheAcknowledgement,
+}
+
+const TIMES_TO_LEARN: [Learnt; 3] =
+    [Learnt::AfterTheRequest, Learnt::AfterTheRequestThatStays, Learnt::BeforeTheAcknowledgement];
+
+/// The admission requests the host holds with the key of the captured device.
+fn requests_with_the_key(scene: &mut Scene) -> Result<usize, Failure> {
+    let key = scene.sender.key.clone();
+    let (_, requests) = scene.world.admission_requests(scene.receiver)?;
+    Ok(requests.iter().filter(|request| request.device_key == key).count())
+}
+
+/// The device bootstraps again with the copied key: whether the host answers it nothing and names the reason. Gives
+/// what was observed too.
+fn is_not_bootstrapped(scene: &mut Scene, test: &str) -> Result<(bool, String), Failure> {
+    let host = Participant::Device(scene.receiver);
+    let mark = scene.world.mark();
+    scene.accepts_a_code(test)?;
+    settle_network(&mut scene.world, test)?;
+    let answers = sent_kinds(&scene.world, scene.receiver, mark)
+        .iter()
+        .filter(|kind| **kind == cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT)
+        .count();
+    let checks: Vec<_> = scene.world.logs_since(host, mark).iter().map(|log| log.check).collect();
+    let is_bootstrapped = took_step(&scene.world, &scene.sender, mark, "bootstrapped");
+    let is_held = reported_kind(&scene.world, scene.receiver, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+    let is_refused = answers == 0 && !is_bootstrapped && !is_held && checks.contains(&cpb_check::CPB_CHECK_COPIED_KEY);
+    let observed = format!(
+        "bootstrapping again: answers {answers}, bootstrapped {is_bootstrapped}, admission request held {is_held}, \
+         checks {checks:?}"
+    );
+    Ok((is_refused, observed))
+}
+
+/// A host learns that the key of a device it bootstraps is copied, at the time `learnt`; gives the scene.
+fn learns_of_the_copy(test: &str, suite: cpb_cipher_suite, learnt: Learnt) -> Result<Scene, Failure> {
+    if learnt == Learnt::BeforeTheAcknowledgement {
+        let mut scene = Scene::before_the_request(test, suite)?;
+        let taken = scene.is_given_the_current_session()?;
+        step(&scene.world, test, "format 7.5, 9.9", "the host takes the announcement", &taken.observed, {
+            taken.status == cpb_status::CPB_STATUS_OK
+        })?;
+        scene.takes_evidence(test, &["R-033", "T-018"], Form::ToAll, true)?;
+        let content = Content::under("BootstrapAckPacketContent", BOOTSTRAPPING, json::object([]));
+        let ack = sealed(&mut scene.world, &scene.captured, &scene.sender, &scene.reference, content)?;
+        let _ = scene.world.inject(Participant::Device(scene.receiver), &scene.sender.address, ack)?;
+        settle_network(&mut scene.world, test)?;
+        return Ok(scene);
+    }
+    let mut scene = Scene::of_an_exchange(test, suite, Receiver::Host)?;
+    let held = requests_with_the_key(&mut scene)?;
+    let expected = "the host holds one admission request with the key of the device it bootstrapped";
+    step(&scene.world, test, "format 8.5, 9.9", expected, &format!("{held} admission requests"), held == 1)?;
+    let _ = scene.is_given_the_current_session()?;
+    settle_network(&mut scene.world, test)?;
+    if learnt == Learnt::AfterTheRequestThatStays {
+        scene.world.kept_at_deletion.push((scene.receiver, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST));
+    }
+    scene.takes_evidence(test, &["R-033", "T-018"], Form::ToAll, true)?;
+    settle_network(&mut scene.world, test)?;
+    Ok(scene)
+}
+
+/// A host that takes two announcements of a new device as copied key evidence holds no admission request with that
+/// key any more, whether it learns of the copy while it holds the request or before the device acknowledges its
+/// bootstrap packet. It is the same after a restart, also if the record of the request could not be deleted before,
+/// and it bootstraps no device with that key again (format 7.3, 8.5).
+///
+/// Requirement: T-018
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_holds_no_admission_request_with_a_copied_key() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/announcements_alone.rs::a_host_holds_no_admission_request_with_a_copied_key";
+    let mut failed = Vec::new();
+    for (suite, learnt) in
+        supported_suites(TEST, &mut failed).into_iter().flat_map(|suite| TIMES_TO_LEARN.map(|learnt| (suite, learnt)))
+    {
+        let mut scene = learns_of_the_copy(TEST, suite, learnt)?;
+        let at_once = requests_with_the_key(&mut scene)?;
+        let host = scene.receiver;
+        if learnt == Learnt::AfterTheRequestThatStays {
+            scene.world.lose_power(host)?;
+            scene.world.kept_at_deletion.clear();
+            let call = scene.world.start_device(host, Start::default())?;
+            step_ok(&scene.world, TEST, "api.md 3.1, 5.2", call)?;
+            settle_network(&mut scene.world, TEST)?;
+        } else {
+            restart(&mut scene.world, TEST, host)?;
+        }
+        let after_a_restart = requests_with_the_key(&mut scene)?;
+        let is_recorded = holds_record(&scene.world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
+        let (is_refused, observed) = is_not_bootstrapped(&mut scene, TEST)?;
+        let observed = format!(
+            "{suite:?}, {learnt:?}: admission requests with the key {at_once}, after a restart {after_a_restart}, a \
+             record of one {is_recorded}; {observed}"
+        );
+        let held = at_once == 0 && after_a_restart == 0 && !is_recorded && is_refused;
+        failed.extend(scene.finds(
+            (TEST, &["T-018"]),
+            "format 7.3, 8.5, C.3; api.md 5.2",
+            "a host that keeps the key of a new device as copied holds no admission request with it, neither at once \
+             nor after a restart, and keeps no record of one; it answers no announcement of a new device with that \
+             key, and its log names CPB_CHECK_COPIED_KEY",
+            (observed, held),
+        )?);
     }
     fail_if_any(TEST, SEED, &failed)
 }

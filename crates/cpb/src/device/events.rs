@@ -49,6 +49,8 @@ pub const EVENT_KIND_KEY_DROPPED: u32 = 12;
 pub const EVENT_KIND_COPIED_KEY_EVIDENCE: u32 = 10;
 /// `CPB_EVENT_KEY_REVOCATION_CHANGED`.
 pub const EVENT_KIND_KEY_REVOCATION_CHANGED: u32 = 18;
+/// `CPB_EVENT_GROUP_DISPLAY_NAMES`.
+pub const EVENT_KIND_GROUP_DISPLAY_NAMES: u32 = 25;
 /// `CPB_EVENT_CONFLICTING_GROUP_STATE`.
 pub const EVENT_KIND_CONFLICTING_GROUP_STATE: u32 = 24;
 
@@ -161,6 +163,23 @@ pub enum Event {
         /// Its own display name in that group state; empty if the core holds none.
         own_name: PayloadPlace,
         /// The group's display name in that group state; empty if the core holds none.
+        group_name: PayloadPlace,
+        /// The application data hash of that group state; empty if the core holds none.
+        application_data_hash: PayloadPlace,
+    },
+    /// `CPB_EVENT_GROUP_DISPLAY_NAMES`: the host gave the display names of the group state the core holds,
+    /// whose `CPB_EVENT_GROUP_STATE_ACCEPTED` had none (format 7.4, 9.7), with its application data hash
+    /// ([`super::Core::event_bytes`]).
+    GroupDisplayNames {
+        /// The epoch of the group state held.
+        epoch: u16,
+        /// Its number.
+        group_state_number: u32,
+        /// What the core is in it.
+        role: super::names::Role,
+        /// Its own display name in that group state.
+        own_name: PayloadPlace,
+        /// The group's display name in that group state.
         group_name: PayloadPlace,
         /// The application data hash of that group state; empty if the core holds none.
         application_data_hash: PayloadPlace,
@@ -327,6 +346,7 @@ impl Event {
             Self::Ready => EVENT_KIND_READY,
             Self::GroupStateAccepted { .. } => EVENT_KIND_GROUP_STATE_ACCEPTED,
             Self::EpochChanged { .. } => EVENT_KIND_EPOCH_CHANGED,
+            Self::GroupDisplayNames { .. } => EVENT_KIND_GROUP_DISPLAY_NAMES,
             Self::ConflictingGroupState { .. } => EVENT_KIND_CONFLICTING_GROUP_STATE,
             Self::PeerDisplayName { .. } => EVENT_KIND_PEER_DISPLAY_NAME,
             Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,

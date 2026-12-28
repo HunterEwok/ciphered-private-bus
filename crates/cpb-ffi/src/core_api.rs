@@ -1126,10 +1126,10 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EventLent<'a> {
     /// The display name of the device or the payload the event names; the own display name for
-    /// `CPB_EVENT_GROUP_STATE_ACCEPTED` and `CPB_EVENT_EPOCH_CHANGED`.
+    /// `CPB_EVENT_GROUP_STATE_ACCEPTED`, `CPB_EVENT_GROUP_DISPLAY_NAMES` and `CPB_EVENT_EPOCH_CHANGED`.
     pub(crate) bytes: &'a [u8],
-    /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED`, `CPB_EVENT_EPOCH_CHANGED` and
-    /// `CPB_EVENT_CONFLICTING_GROUP_STATE`.
+    /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED`, `CPB_EVENT_GROUP_DISPLAY_NAMES`,
+    /// `CPB_EVENT_EPOCH_CHANGED` and `CPB_EVENT_CONFLICTING_GROUP_STATE`.
     pub(crate) group_name: &'a [u8],
     /// The application data hash, for the same events.
     pub(crate) application_data_hash: &'a [u8],
@@ -1252,6 +1252,7 @@ pub(crate) unsafe fn write_event(
         };
         match event {
             Event::GroupStateAccepted { epoch, group_state_number, role, .. }
+            | Event::GroupDisplayNames { epoch, group_state_number, role, .. }
             | Event::EpochChanged { epoch, group_state_number, role, .. }
             | Event::ConflictingGroupState { epoch, group_state_number, role, .. } => {
                 write_group_state(&raw mut (*detail).group_state, epoch, group_state_number, role, &lent_by_core);
@@ -1351,6 +1352,7 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
                     EventLent { code_number: core.event_code_number().as_bytes(), ..EventLent::default() }
                 }
                 Event::GroupStateAccepted { own_name, group_name, application_data_hash, .. }
+                | Event::GroupDisplayNames { own_name, group_name, application_data_hash, .. }
                 | Event::EpochChanged { own_name, group_name, application_data_hash, .. }
                 | Event::ConflictingGroupState { own_name, group_name, application_data_hash, .. } => EventLent {
                     bytes: core.event_bytes(own_name),

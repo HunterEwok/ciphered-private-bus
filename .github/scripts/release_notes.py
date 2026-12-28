@@ -8,7 +8,8 @@
   release_notes.py FILE             the same without a tag, for a rehearsal: if the changelog has no section of
                                     the version yet, the description has that of the unreleased changes
 
-The description is the section of the changelog, the versions inside the release, and how to check its files.
+The description is the section of the changelog, the archives of the release, the versions inside it, and how to
+check its files.
 What the workflow needs of the version goes to the standard output: `version` and `candidate`.
 """
 
@@ -22,11 +23,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import build_platforms
 import check_versions
 
 ROOT = Path(__file__).resolve().parents[2]
 CHANGELOG = ROOT / "CHANGELOG.md"
 FORMAT = ROOT / "docs" / "spec" / "format.md"
+ARCHIVES = ROOT / ".github" / "release.toml"
+PROJECT = "ciphered-private-bus"
 REPOSITORY = "https://github.com/HunterEwok/ciphered-private-bus"
 UNRELEASED = "Unreleased"
 SECTION = re.compile(r"^## \[(?P<version>[^\]]+)\](?: - (?P<date>\d{4}-\d{2}-\d{2}))?$", re.MULTILINE)
@@ -88,11 +92,36 @@ def released_changes(changelog: str, version: str, *, tagged: bool) -> str:
     return changes
 
 
+def as_a_cell(words: str) -> str:
+    """Words as the text of a cell: a common first word gets its capital, a name such as iOS keeps its letters."""
+    first = words.split(maxsplit=1)[0]
+    return words.capitalize()[: len(first)] + words[len(first) :] if first.islower() else words
+
+
+def archives_table(version: str) -> str:
+    """The archives of a release, each with what it is for (.github/release.toml)."""
+    text = build_platforms.PLATFORMS.read_text(encoding="utf-8")
+    systems = {platform.triple: platform.system for platform in build_platforms.read_platforms(text)}
+    rows = ["| Archive | For |", "| --- | --- |"]
+    for name, table in tomllib.loads(ARCHIVES.read_text(encoding="utf-8"))["archive"].items():
+        suffix = ".zip" if table.get("zip") else ".tar.gz"
+        system = table.get("system") or systems[table["target"]]
+        rows.append(f"| `{PROJECT}-{version}-{name}{suffix}` | {as_a_cell(system)} |")
+    return "\n".join(rows)
+
+
 def describe(version: str, changes: str, versions: Versions) -> str:
     """The description of a release."""
     tag = f"{check_versions.TAG_PREFIX}{version}"
     repository = REPOSITORY.removeprefix("https://github.com/")
     return f"""{changes}
+
+## Archives
+
+An archive holds the static libraries of both C interfaces and their headers. Its README names the files, and for a
+microcontroller the memory a device needs. A program in Rust takes the packages from crates.io instead.
+
+{archives_table(version)}
 
 ## Versions
 

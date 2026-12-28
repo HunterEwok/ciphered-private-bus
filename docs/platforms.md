@@ -11,6 +11,7 @@ platform below. Each pull request builds all of them.
 | Linux with glibc, x86-64 | `x86_64-unknown-linux-gnu` | Built; tests run on this platform |
 | Linux with glibc, 64-bit Arm | `aarch64-unknown-linux-gnu` | Built |
 | Linux with glibc, 32-bit Arm (ARMv7) | `armv7-unknown-linux-gnueabihf` | Built; tests run on an emulator |
+| Linux with glibc, 32-bit x86 | `i686-unknown-linux-gnu` | Built |
 | Linux with musl, x86-64 | `x86_64-unknown-linux-musl` | Built |
 | Linux with musl, 64-bit Arm | `aarch64-unknown-linux-musl` | Built |
 | Linux with musl, 32-bit Arm (ARMv7) | `armv7-unknown-linux-musleabihf` | Built |

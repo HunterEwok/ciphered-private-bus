@@ -162,7 +162,7 @@ pub(super) enum Answer {
     Cancelled,
 }
 
-/// What is kept of the own addressed session announcement once it is sent (format 7.2).
+/// What is kept of the own addressed session announcement once it is signed (format 7.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum KeptAnswer {
     /// Nothing: it is not sent yet, or a packet of the pipe opened, which shows that the device took it.
@@ -171,7 +171,8 @@ pub(super) enum KeptAnswer {
     /// Its encapsulation and signature, to send the same announcement again: the device may have
     /// discarded it, holding another group state or not knowing its host yet.
     Kept,
-    /// The same, to be sent again now.
+    /// The same, to be sent now: again, or for the first time after the key of the device was revoked while
+    /// it waited to be sent.
     Again,
 }
 
@@ -304,6 +305,18 @@ pub struct PeerMarks {
     pub key_copied: bool,
 }
 
+/// What the events said last of a device: of what the group state certificate in force says of it, and of its
+/// line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct MarksReported {
+    /// Whether it is suspended.
+    pub(super) suspended: bool,
+    /// Whether its key is revoked.
+    pub(super) key_revoked: bool,
+    /// Whether its display name, taken with its line, is still to be reported.
+    pub(super) name_owed: bool,
+}
+
 impl PeerMarks {
     /// Whether the core exchanges nothing with the device: it keeps its key as copied (format 7.3), or the
     /// group state certificate held revokes it (format 6.7).
@@ -367,8 +380,19 @@ pub(super) struct Peer {
     pub(super) host_line: HostLineAnswer,
     /// What keeps this device from it.
     pub(super) marks: PeerMarks,
+    /// Group member: what the events said of those last.
+    pub(super) reported: MarksReported,
     /// The pipe with that session.
     pub(super) pipe: Pipe,
+}
+
+impl Peer {
+    /// Whether the events have still to say something of the device: of its marks or of its display name.
+    pub(super) const fn owes_report(&self) -> bool {
+        self.reported.name_owed
+            || self.marks.suspended != self.reported.suspended
+            || self.marks.key_revoked != self.reported.key_revoked
+    }
 }
 
 /// One entry of the table of peers: a device whose session the core holds, or nothing.

@@ -25,6 +25,7 @@ use super::Core;
 use super::bootstrap::NO_LINE;
 use super::bootstrap_codes::{CodeCloseReason, OpenCodes};
 use super::bootstrap_exchange::{exchange_view, internal};
+use super::bootstrap_host::SECTION_COPIED;
 use super::bootstrap_requests::{AdmissionRequest, decode_admission_request, encode_admission_request};
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, SECTION_RECORDS, here};
@@ -228,17 +229,25 @@ impl Core<'_> {
 
     /// Takes the first bootstrap acknowledgement that came in the exchange of slot `slot`, with the display
     /// name `name`: it makes the admission request and closes the code (format 9.9). One whose request would
-    /// have the code number of a request held is discarded with `CPB_CHECK_ONCE`, and its code stays open.
+    /// have the code number of a request held is discarded with `CPB_CHECK_ONCE`, and one that comes while the
+    /// table of events has no room to tell of the request with `CPB_CHECK_CAPACITY`: its code stays open.
     pub(super) fn take_bootstrap_ack(&mut self, slot: usize, name: DisplayName<'_>) -> Result<(), Refusal> {
         let (suite, _) = self.group_crypto()?;
         let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
         let (device, code_number) = (exchange.device, exchange.code_number);
+        // The host holds no request of a device whose key it keeps as copied, also since it answered it.
+        if self.is_copied(device) {
+            return Err(Discard::new(Rule::CopiedKey, SECTION_COPIED, here!()).of(device).into());
+        }
         // Two new devices can come to one code number: that of a short code is made from the salt, which
         // each of them chooses and sends in the clear (format 8.6).
         if self.holds_request_with_number(code_number.as_bytes()) {
             return Err(Discard::new(Rule::Once, SECTION_REQUESTS, here!()).of(device).into());
         }
         let discard = Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device);
+        if !self.events.has_room(self.event_table) {
+            return Err(discard.into());
+        }
         let free = self.request_table.iter().position(RequestSlot::is_free).ok_or(discard)?;
         let order = self.requests.next.ok_or(discard)?;
         let area = place(self.areas.request_stride, free)
@@ -588,6 +597,16 @@ impl Core<'_> {
         }
     }
 
+    /// Host: deletes the admission requests of the devices whose key it keeps as copied: it bootstraps none of
+    /// them (format 7.3).
+    pub(super) fn delete_requests_of_copied_keys(&mut self) {
+        for slot in self.request_slots() {
+            if self.held_request(slot).is_some_and(|request| self.is_copied(request.device)) {
+                self.delete_request(slot, false);
+            }
+        }
+    }
+
     /// Ends every admission request the application was not told of, with the session of its device: the
     /// host bootstraps no device after the group closure (format 6.6).
     pub(super) fn end_unreported_requests(&mut self) {
@@ -635,9 +654,9 @@ impl Core<'_> {
     }
 
     /// Checks the admission requests given back against `group`, the group of the first session, which the
-    /// core does not hold yet: a host keeps those of its cipher suite that its group state does not name,
-    /// and any other device deletes them. One that the group state names is the request of a group member
-    /// whose record was not deleted before the restart (format 8.5).
+    /// core does not hold yet: a host keeps those of its cipher suite that its group state does not name and
+    /// whose key it does not keep as copied, and any other device deletes them. One that the group state
+    /// names is the request of a group member whose record was not deleted before the restart (format 8.5).
     pub(super) fn take_admission_requests(&mut self, group: Option<HeldGroup>) -> Result<(), Failure> {
         let Some(held) = group.filter(|_| self.hosted.is_some()) else {
             self.delete_admission_requests();
@@ -649,6 +668,7 @@ impl Core<'_> {
             return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()).with_rule(Rule::CipherSuite));
         }
         self.delete_requests_admitted_in(held);
+        self.delete_requests_of_copied_keys();
         Ok(())
     }
 }

@@ -14,7 +14,7 @@ use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_role, cpb_status, cpb_stop_
 use crate::Failure;
 use crate::group::{
     CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, group_with_members, new_device,
-    settle_network, state_of, step, step_ok,
+    one_for_each_device, settle_network, state_of, step, step_ok,
 };
 use crate::manage::{GROUP_COPY_PART, approve_draft, last_group_copy, owner_goes_back_to, recovery_keys};
 use crate::runs::{FIRST_DATA_PACKET, transfers_taken};
@@ -469,7 +469,7 @@ impl Course {
                 settle_network(world, test)?;
             }
         }
-        let (_, requests) = world.admission_requests(host)?;
+        let requests = one_for_each_device(world.admission_requests(host)?.1);
         if requests.is_empty() {
             return Ok(());
         }

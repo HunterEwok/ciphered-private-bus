@@ -6,6 +6,8 @@
 //! format Appendix C.1. Every step checks what the text says the step gives; a step that fails ends
 //! the test with a result line that names the step.
 
+use std::collections::BTreeSet;
+
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{AdmissionRequest, DeviceConfig, IssuedCode, Participant, Start, World};
@@ -428,6 +430,7 @@ pub fn approve_held_devices_in_flight(
         &format!("{} admission requests", requests.len()),
         !requests.is_empty(),
     )?;
+    let requests = one_for_each_device(requests);
     if group.captured_host.is_some() {
         let lines: Vec<_> = requests
             .iter()
@@ -479,6 +482,15 @@ pub fn held_admission_requests(world: &mut World, group: &Group) -> Result<Vec<A
         (Some(host), Some(store)) => store.captured.take_admission_requests(world, host),
         _ => Ok(world.admission_requests(group.host.device)?.1),
     }
+}
+
+/// Of `requests`, the first one of each device key. A host can hold two of one device: it came with two codes, or a
+/// captured host took its bootstrap acknowledgement twice. The group owner admits a key once: no two lines of a
+/// group state have the same `member_key` (format 6.2).
+#[must_use]
+pub fn one_for_each_device(requests: Vec<AdmissionRequest>) -> Vec<AdmissionRequest> {
+    let mut keys = BTreeSet::new();
+    requests.into_iter().filter(|request| keys.insert(request.device_key.clone())).collect()
 }
 
 /// Puts the devices of `requests`, each with its line, among the group members of `group`; gives
@@ -583,4 +595,29 @@ pub fn begin_member_sessions(world: &mut World, test: &str, group: &Group) -> Re
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_simulator::AdmissionRequest;
+
+    use super::one_for_each_device;
+
+    fn request(device_key: &[u8], code_number: &[u8]) -> AdmissionRequest {
+        AdmissionRequest {
+            device: device_key.to_vec(),
+            device_key: device_key.to_vec(),
+            proposed_display_name: code_number.to_vec(),
+            code_number: code_number.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_device_is_admitted_by_its_first_request_alone() {
+        let first = request(b"one device", b"first code");
+        let other = request(b"another device", b"second code");
+        let later = request(b"one device", b"third code");
+        let held = vec![first.clone(), first.clone(), other.clone(), later];
+        assert_eq!(one_for_each_device(held), [first, other]);
+    }
 }

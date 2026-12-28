@@ -2,7 +2,7 @@
 # Copyright (C) 2026 HunterEwok
 
 # Linters installed from PyPI; requirements.txt pins them and their dependencies with hashes.
-ruff==0.17.7
+ruff==0.17.8
 flake8==7.5.0
 wemake-python-styleguide==1.9.1
 typos==1.53.0

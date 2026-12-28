@@ -837,7 +837,7 @@ elements = ["cpb_core_init", "cpb_core_memory_size"]
 [[goal]]
 section = "2. Group Integrity"
 phrase = "The group owner gives the group and each group member a display name for people to use"
-elements = ["cpb_core_draft_set_group_name", "cpb_core_draft_add_member", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_PEER_DISPLAY_NAME"]
+elements = ["cpb_core_draft_set_group_name", "cpb_core_draft_add_member", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_GROUP_DISPLAY_NAMES", "CPB_EVENT_PEER_DISPLAY_NAME"]
 
 [[goal]]
 section = "3. Direct Exchange and Transfer Independence"

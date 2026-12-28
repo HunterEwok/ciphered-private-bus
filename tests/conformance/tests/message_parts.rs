@@ -19,7 +19,7 @@
 use cpb_conformance::group::{begin_member_sessions, group_with_members, reported, settle_network, step_ok};
 use cpb_conformance::manage::{Change, approve_in_flight};
 use cpb_conformance::observe::{held_group_state_update, suite_lengths};
-use cpb_conformance::states::{message_kind, snapshot};
+use cpb_conformance::states::{DeviceState, message_kind, reach, snapshot};
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::Call;
@@ -55,6 +55,8 @@ const LENGTH_AT: std::ops::Range<usize> = 3..7;
 const START: u64 = 0;
 /// One byte, for an offset or a length one off.
 const ONE_BYTE: u64 = 1;
+/// The mark before everything of a run.
+const WHOLE_RUN: usize = 0;
 /// The group members of the group in which a member is given a message in parts.
 const ONE_MEMBER: usize = 1;
 /// The display name of the group in the next group state.
@@ -296,6 +298,68 @@ fn a_message_too_long_to_hold_is_discarded_at_its_last_part() -> Result<(), Fail
     );
     let held = not_taken == 0 && last == Some(cpb_status::CPB_STATUS_DISCARDED) && capacity && unchanged && session;
     check(&world, claim, &observed, held)
+}
+
+/// A device that has stopped is given a message in parts, a short one and one longer than its memory. It takes no
+/// step for either (api.md 3.3): the last part says that the message is not taken, as `CPB_STATUS_DISCARDED` or
+/// `CPB_STATUS_STOPPED`, no part is called out of order, and nothing changes.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_stopped_device_takes_no_message_in_parts() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/message_parts.rs::a_stopped_device_takes_no_message_in_parts";
+    let suite = life_cycle_suite();
+    let mut world = World::new(SEED);
+    let subject = reach(&mut world, TEST, DeviceState::Stopped, suite)?;
+    let participant = Participant::Device(subject.device);
+    let short = discarded_message()?;
+    let announcement = world
+        .sent_since(Participant::Device(subject.group.host.device), WHOLE_RUN)
+        .into_iter()
+        .find(|sent| message_kind(&sent.bytes) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT))
+        .map(|sent| sent.bytes.clone())
+        .ok_or("the host announced no session")?;
+    let signature = usize::try_from(suite_lengths(suite).ok_or("the suite has no lengths")?.device_signature)
+        .map_err(|_| "a signature is longer than the memory of this machine")?;
+    let size = world.devices.get(subject.device).ok_or("no such device")?.memory_size()?;
+    let long = announcement_longer_than(&announcement, signature, size)?;
+    let [ok, discarded, stopped] =
+        [cpb_status::CPB_STATUS_OK, cpb_status::CPB_STATUS_DISCARDED, cpb_status::CPB_STATUS_STOPPED];
+    for (message, part_length) in [(short, FIRST_PART_LENGTH), (long, LONG_MESSAGE_PART)] {
+        let before = snapshot(&mut world, subject.device)?;
+        let mark = world.mark();
+        let now = world.now;
+        let core = world.devices.get_mut(subject.device).ok_or("no such device")?;
+        let mut offset = START;
+        let mut statuses = Vec::new();
+        for part in message.chunks(part_length) {
+            statuses.push(core.receive_part(now, SENDER_ADDRESS, length_of(&message), offset, part)?.status);
+            offset += length_of(part);
+        }
+        let last = statuses.pop();
+        world.settle(participant)?;
+        let unexpected: Vec<_> = statuses.iter().filter(|status| ![ok, stopped].contains(status)).collect();
+        let is_unchanged = snapshot(&mut world, subject.device)? == before
+            && world.sent_since(participant, mark).is_empty()
+            && world.events_since(participant, mark).is_empty();
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 2.6, 3.3, 4.1; cpb_core_receive",
+            expected: "a device that has stopped is given a message in parts: each part but the last returns \
+                       CPB_STATUS_OK or CPB_STATUS_STOPPED, the last CPB_STATUS_DISCARDED or CPB_STATUS_STOPPED; it \
+                       sends and reports nothing, and its snapshot and records stay as they were",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "{} bytes; {} parts before the last, with another status {unexpected:?}; last {last:?}; unchanged \
+             {is_unchanged}",
+            message.len(),
+            statuses.len()
+        );
+        let is_refused = last.is_some_and(|status| [discarded, stopped].contains(&status));
+        check(&world, claim, &observed, unexpected.is_empty() && is_refused && is_unchanged)?;
+    }
+    Ok(())
 }
 
 /// How the group member is given the packet of its host in parts.

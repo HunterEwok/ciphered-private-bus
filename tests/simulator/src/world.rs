@@ -764,6 +764,7 @@ impl World {
         for (position, device) in self.devices.iter_mut().enumerate() {
             device.leaves_events = false;
             device.leaves_transmits = false;
+            device.leaves_signature_requests = false;
             if !device.gives_a_state() {
                 device.power_off();
                 if let Some(deadline) = self.deadlines.get_mut(position) {

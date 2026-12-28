@@ -35,6 +35,7 @@ pub mod group;
 pub mod json;
 pub mod judge;
 pub mod kept_group;
+pub mod largest_boot_count;
 pub mod lives;
 pub mod manage;
 pub mod observe;

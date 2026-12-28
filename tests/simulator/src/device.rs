@@ -297,6 +297,9 @@ pub struct Device {
     /// Its application takes every output of the core but the messages to send, which stay queued there until it
     /// takes them again.
     pub leaves_transmits: bool,
+    /// Its application takes every output of the core but the signature requests, which stay queued there until it
+    /// takes them again.
+    pub leaves_signature_requests: bool,
     /// What its core gave since it was last quiet.
     flow: Flow,
     powered: Option<Powered>,
@@ -341,6 +344,7 @@ impl Device {
             now: 0,
             leaves_events: false,
             leaves_transmits: false,
+            leaves_signature_requests: false,
             flow: Flow::default(),
             powered: None,
             refused: None,
@@ -368,6 +372,7 @@ impl Device {
             now: self.now,
             leaves_events: self.leaves_events,
             leaves_transmits: self.leaves_transmits,
+            leaves_signature_requests: self.leaves_signature_requests,
             flow: Flow::default(),
             powered: None,
             refused: None,
@@ -763,6 +768,21 @@ impl Device {
         }))
     }
 
+    fn poll_signature_requests(&mut self) -> Result<Vec<SignatureRequest>, String> {
+        let mut requests = Vec::new();
+        while let Some(request) = self.poll_one(
+            "cpb_core_poll_signature_request",
+            cpb_sys::cpb_core_poll_signature_request,
+            |request: &cpb_signature_request| {
+                // SAFETY: filled by the call that just returned.
+                unsafe { SignatureRequest::from_interface("cpb_core_poll_signature_request", request) }
+            },
+        )? {
+            requests.push(request);
+        }
+        Ok(requests)
+    }
+
     fn poll_round(&mut self) -> Result<Outputs, String> {
         let mut outputs = Outputs { stores: self.poll_stores()?, ..Outputs::default() };
         if !self.leaves_transmits {
@@ -778,15 +798,8 @@ impl Device {
         if let Some(polled) = self.layer.as_mut().map(|layer| layer.poll()) {
             outputs.layer = polled.map_err(|violation| self.record(violation))?;
         }
-        while let Some(request) = self.poll_one(
-            "cpb_core_poll_signature_request",
-            cpb_sys::cpb_core_poll_signature_request,
-            |request: &cpb_signature_request| {
-                // SAFETY: filled by the call that just returned.
-                unsafe { SignatureRequest::from_interface("cpb_core_poll_signature_request", request) }
-            },
-        )? {
-            outputs.signature_requests.push(request);
+        if !self.leaves_signature_requests {
+            outputs.signature_requests = self.poll_signature_requests()?;
         }
         while let Some(record) =
             self.poll_one("cpb_core_poll_log", cpb_sys::cpb_core_poll_log, |record: &cpb_log_record| {

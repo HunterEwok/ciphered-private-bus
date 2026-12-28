@@ -649,6 +649,7 @@ impl Oracle {
                 || holder.layer.is_some()
                 || holder.leaves_events
                 || holder.leaves_transmits
+                || holder.leaves_signature_requests
                 || world.unpolled.contains(&Participant::Device(device));
             shown.places = usize::try_from(holder.config.limits.max_open_transfers).unwrap_or(0);
             shown.window = u64::from(holder.config.limits.receive_window);

@@ -19,9 +19,11 @@
 # At the end the seconds of the proof are printed by steps, each solver apart, and those of all checks by parts: the
 # proof, the runs, the breakages.
 # With CVC4, the check has two results. The first rests on those first answers. Then each question about a run or a
-# variant is put to the solver whose answer was not taken (`bus_other.py`), so that each solver has answered it by itself;
-# the check passes only if both answers are there and are the same. That solver has no limit, so the second result may take
-# long: every minute the check names the questions open for longest, and stopped by hand the check prints what has two answers.
+# variant is put to the solver whose answer was not taken (`bus_other.py`), so that each solver has answered it by
+# itself; the check passes only if both answers are there and are the same. A run that was found is asked for in a
+# world of the size it was found in (`bus_world.py`). That solver has no limit, so the second result may take long:
+# every minute the check names the questions open for longest, and stopped by hand the check prints what has two
+# answers.
 # A forbidden run (check 3) that is found is printed step by step (`bus_show.py`), in lines that begin with "found run".
 # No printed line is longer than a terminal shows well, and the lines of one run have a limit too (`bus_print.py`).
 # FULL_OUT=/path/to/folder gets the whole of each line and run that was cut; without it, a folder of the check does.
@@ -79,7 +81,9 @@ answer_of() {   # $o = what a solver printed: the answer in one word (`bus_other
 noted() {   # $1 = the solver whose answer is taken, $2 = trace or verify, the rest = the question, $o = what it printed
   [ -n "$CVC4" ] || return 0
   _who=$1; _kind=$2; shift 2; for _file; do :; done; _said=$(answer_of $_kind "$_file")
-  [ -z "$_said" ] || printf '%s\t%s\t%s\t%s\t%s\n' "$CHECK" $_who $_kind $_said "$*" >> $T/asked
+  # a run that is found goes to the other solver with the size of the world it was found in (`bus_world.py`)
+  if [ "$_kind $_said" = "trace found" ]; then _asked=$(printf '%s\n' "$o" | python3 bus_world.py "$_file"); else _asked="$*"; fi
+  [ -z "$_said" ] || printf '%s\t%s\t%s\t%s\t%s\n' "$CHECK" $_who $_kind $_said "$_asked" >> $T/asked
 }
 ANSWER="checked 1 traces and found 0 errors|trace declared (sat but was unsat|unsat but was sat)"
 X=search

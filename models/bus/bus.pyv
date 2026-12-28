@@ -161,9 +161,9 @@
 #     when a group state it takes no longer names the sender, and when its own session ends: the device then erases
 #     the keys of the pipe and the secrets of both encapsulations, and a pipe it opens again with the same
 #     session of the sender has keys of its own. So in one session of the receiver nothing of a session of the sender
-#     older than one whose announcement it took is accepted again: the model keeps that session of the sender for the
-#     whole session of the receiver (`taken`, which names that session), in the place of the erased keys, and every
-#     step that takes a packet checks it. The erasure is a rule of the format at the end of a pipe, not a step here;
+#     older than one whose announcement it took is accepted again: the model keeps the latest session taken of each
+#     sender for the whole session of the receiver (`last_taken`), in the place of the erased keys, no announcement of
+#     an older one is taken, and every step that takes a packet takes it only from the session held. The erasure is a rule of the format at the end of a pipe, not a step here;
 #     the model of the keys has it as a rule of a device and states what it gives as a lemma: nothing is taken under
 #     a key of an ended pipe (`../keys/keys.spthy`, `no_packet_is_accepted_under_an_ended_pipe`);
 # 12. the group owner names in a group state only a key the group state before it named or one the host has
@@ -203,7 +203,7 @@
 # here given by the sender, its session, the receiver and the session of the receiver (`key_of`), and the sequence
 # number of a packet is any number above the last one the sender sealed with that key (`last_n`). In the bus a pipe
 # that two sessions open again has keys of its own and numbers from zero; here the numbers of the two sessions go on,
-# and the receiver keeps the number it took for its whole session, in the place of the erased keys (as `taken`, 11).
+# and the receiver keeps the number it took for its whole session, in the place of the erased keys (as `last_taken`, 11).
 # Two sessions have one pipe at a time, one after the other, so every run of the bus is a run of the model, with the
 # numbers of a later pipe above those of an earlier one. A sender never seals two packets with one key and one
 # sequence number (`no_two_packets_are_sealed_with_one_key_and_sequence_number`). A packet whose content has no number
@@ -583,8 +583,7 @@ mutable relation announced(dev, sess)         # session numbers announced on the
 mutable relation peer(dev, dev, sess)     # receiver, sender: the one session of the sender the receiver holds
 mutable relation has_peer(dev, dev)       # memory of the session: the receiver holds the line of the sender, taken with its announcement in this session
 mutable relation adopted(dev, dev, sess)  # ghost: sessions of a sender whose announcement the receiver took in this session
-mutable relation taken(dev, sess, dev, sess)  # memory of a session: receiver, its session, sender: the sessions of the sender whose announcement the receiver took in that session, kept also when a group state drops the sender (11)
-mutable relation ann_taken(dev, sess, dev, sess)  # ghost: ... the same, written by the same step
+mutable relation taken(dev, sess, dev, sess)  # ghost: receiver, its session, sender: the sessions of the sender whose announcement the receiver took in that session, kept also when a group state drops the sender
 mutable relation evidence(dev)            # evidence that the key of a device is copied, made and on the network
 mutable relation copied(dev, dev)         # persistent: holder, device: the holder knows that the key of the device is copied: it took the evidence and keeps the key reference
 mutable relation held_ev(dev, dev)        # persistent: host, device: the host keeps the evidence itself that the key of the device is copied
@@ -635,7 +634,7 @@ mutable relation announcement_due(dev, sess, gstate, dev)  # ghost: an announcem
 mutable relation answer_due(dev, sess, gstate, dev, sess)  # ghost: ... the same of an addressed session announcement to a session of the receiver
 mutable relation cut_off(dev, sess, dev, sess)  # ghost: a host, its session, a device, its session: the host refused what the device sent or ended their pipe because its group state does not name the device
 mutable relation mark_seen(dev, dev)      # ghost: in this session and group state a device held a certified group state that revokes the key of the other one
-mutable function last_taken(dev, dev): sess  # memory of a session: the latest session of a sender whose announcement the device took in its session, kept also when a group state drops the session held; read with has_last
+mutable function last_taken(dev, dev): sess  # memory of a session: the latest session of a sender whose announcement the device took in its session, kept also when a group state drops the session held (11); read with has_last
 mutable relation has_last(dev, dev)       # memory of a session: ... there is one
 mutable relation answer_to_host_due(dev, sess, dev, sess)  # ghost: the last answer sent to a session of the receiver, with whatever line, neither taken nor discarded by the receiver as the host yet
 mutable relation own_raised(dev, sess)    # ghost: a device took an announcement signed with its own key under that boot count, above the one it kept
@@ -822,7 +821,6 @@ init !announced(D, S)
 init !peer(D, F, S)
 init !adopted(D, F, S)
 init !taken(D, N, F, S)
-init !ann_taken(D, N, F, S)
 init !has_peer(D, F)
 init !susp(E, R)
 init ltop(E) = zero_l
@@ -1349,20 +1347,20 @@ transition adv_announce(d: dev, s: sess)
 # device of whose key it holds evidence that it is copied, or whose key the certified group state it holds revokes.
 # The certified group state a device holds never revokes the key of its host
 # (`held_certificate_never_revokes_the_key_of_its_host`), so this guard never holds back an announcement of the host.
-# The device keeps the session it took for the rest of its own session (`taken`, 11), and takes no older one of that
-# device, also after a group state dropped the session held (`last_taken`; format 7.1). The announcement counts only
+# The device keeps the latest session it took for the rest of its own session (`last_taken`, 11), and takes no older
+# one of that device, also after a group state dropped the session held (format 7.1). The session it holds it takes
+# again only as in `take_announce_again`, which drops nothing. The announcement counts only
 # when it is signed with the key of the device (format 7.2, R-040).
 # If the two exchange packets, the device answers: it makes one answer for the two sessions, keeps it and sends it. The
 # host answers also when the line beside the announcement is of an earlier group state than its own (format 7.4, R-072).
 transition take_announce(d: dev, f: dev, s: sess)
-  modifies mark_used, peer, has_peer, adopted, taken, ann_taken, open, seen, threshold_t, forgot_t, from_copied, acted, stop_used, close_used, answer_made, made_twice, answer_due, answer_to_host_due, announcement_due, cut_off, own_answer, answer_kept, other_answer, last_taken, has_last
-  signed(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &
+  modifies mark_used, peer, has_peer, adopted, taken, open, seen, threshold_t, forgot_t, from_copied, acted, stop_used, close_used, answer_made, made_twice, answer_due, answer_to_host_due, announcement_due, cut_off, own_answer, answer_kept, other_answer, last_taken, has_last
+  signed(f, s) & !peer(d, f, s) & d != f &
   !copied(d, f) &
   (new(from_copied) <-> from_copied | copied(d, f)) &
   (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = d & F = f) | D = d & F = f & S = s) &
   (new(adopted(D, F, S)) <-> adopted(D, F, S) | D = d & F = f & S = s) &
   (new(taken(D, N, F, S)) <-> taken(D, N, F, S) | D = d & N = boot(d) & F = f & S = s) &
-  (new(ann_taken(D, N, F, S)) <-> ann_taken(D, N, F, S) | D = d & N = boot(d) & F = f & S = s) &
   (new(has_peer(D, F)) <-> has_peer(D, F) | D = d & F = f) &
   (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & k_from(K) = f)) &
   (new(seen(K, Q)) <-> seen(K, Q) & !(k_to(K) = d & k_from(K) = f)) &
@@ -1704,7 +1702,7 @@ transition adv_certify(h: dev, l: cstate)
 # carries them.
 transition host_send_state(h: dev, d: dev, n: sess, l: cstate, p: sealnum)
   modifies state_packet, hstate_packet, hstate, to_copied, acted, beyond_window, stop_used, close_used, host_used, last_n, sealed, sealed_twice
-  hosting(h) & announced(d, n) & d != h & member(known(h), d) & l_honest(l) & l_gstate(l) = known(h) &
+  hosting(h) & d != h & member(known(h), d) & l_honest(l) & l_gstate(l) = known(h) &
   l_num(l) = ltop(known(h)) &
   le_e(hlow(h), s_epoch(d, n)) &
   (new(beyond_window) <-> beyond_window | !le_e(hlow(h), s_epoch(d, n))) &
@@ -1758,8 +1756,7 @@ transition take_cstate(d: dev, n: sess, m: sess, l: cstate)
   (new(substituted) <-> substituted | ever_l(d, l_num(l)) & l != the_l(d)) &
   (exists H. host(known(d), H) & peer(d, H, m)) &
   (new(not_held) <-> not_held | !(exists H. host(known(d), H) & peer(d, H, m))) &
-  (forall H, X. host(known(d), H) & taken(d, n, H, X) -> le_s(X, m)) &
-  (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & ann_taken(d, n, H, X) & !le_s(X, m))) &
+  (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & taken(d, n, H, X) & !le_s(X, m))) &
   (forall H. host(known(d), H) -> !l_copied(l, H)) &
   (new(host_revoked) <-> host_revoked | (exists H. host(known(d), H) & l_copied(l, H))) &
   (forall H. host(known(d), H) -> !l_susp(l, H)) &
@@ -1839,8 +1836,7 @@ transition take_unavailable(d: dev, h: dev, n: sess, m: sess, p: sealnum)
   unavail(d, n, h, m, p) & host(known(d), h) &
   peer(d, h, m) &
   (new(not_held) <-> not_held | !peer(d, h, m)) &
-  (forall X. taken(d, n, h, X) -> le_s(X, m)) &
-  (new(old_peer) <-> old_peer | (exists X. ann_taken(d, n, h, X) & !le_s(X, m))) &
+  (new(old_peer) <-> old_peer | (exists X. taken(d, n, h, X) & !le_s(X, m))) &
   (new(from_copied) <-> from_copied | copied(d, h)) &
   (new(unav_not_host) <-> unav_not_host | !host(known(d), h)) &
   (new(unav_taken(D, N, H, M)) <-> unav_taken(D, N, H, M) | D = d & N = n & H = h & M = m) &
@@ -1950,9 +1946,8 @@ transition compromise(d: dev)
 
 # Accepting a setup packet opens the transfer. It is taken only from the session of the sender the receiver holds, from
 # a sender the receiver does not know as suspended and whose key its certified group state does not revoke; from
-# the host it is taken also before the receiver holds a certified group state. None is taken from a session of the
-# sender older than one the receiver took in this session (11), and none while the group state the receiver holds is
-# not of its epoch. In the same step the receiver may raise its threshold for the sender to `t`, dropping nothing: a
+# the host it is taken also before the receiver holds a certified group state. None is taken while the group state the
+# receiver holds is not of its epoch. In the same step the receiver may raise its threshold for the sender to `t`, dropping nothing: a
 # receiver makes room so, freeing the record of a finished transfer whose number the threshold now refuses again; the
 # transfers it holds open stay open. The model keeps that record in `open`: a receiver without it accepts nothing the
 # model does not, it only refuses more. This is not the forgetting of `forget_t`, which drops every transfer up to its
@@ -1962,7 +1957,6 @@ transition recv_setup(k: key, len: seqn, t: tid)
   net_setup(k, len) & k_gstate(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   peer(k_to(k), k_from(k), k_ss(k)) &
   (new(not_held) <-> not_held | !peer(k_to(k), k_from(k), k_ss(k))) &
-  (forall X. taken(k_to(k), k_rs(k), k_from(k), X) -> le_s(X, k_ss(k))) &
   g_epoch(known(k_to(k))) = oepoch(k_to(k)) &
   (new(other_epoch) <-> other_epoch | g_epoch(known(k_to(k))) != oepoch(k_to(k))) &
   (host(known(k_to(k)), k_from(k)) | hosting(k_to(k)) | has_l(k_to(k))) &
@@ -1978,7 +1972,7 @@ transition recv_setup(k: key, len: seqn, t: tid)
   (new(acc_setup(K, L)) <-> acc_setup(K, L) | K = k & L = len) &
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_gstate(k) != known(k_to(k))) &
-  (new(old_peer) <-> old_peer | (exists X. ann_taken(k_to(k), k_rs(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
+  (new(old_peer) <-> old_peer | (exists X. taken(k_to(k), k_rs(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
   (new(from_copied) <-> from_copied | copied(k_to(k), k_from(k))) &
   (new(dup) <-> dup | (exists L. acc_setup(k, L))) &
   !stopped(k_to(k)) &
@@ -2049,7 +2043,7 @@ transition recv_d(k: key, q: seqn, len: seqn, c: cnt, m: mark)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_gstate(k) != known(k_to(k))) &
   (new(not_held) <-> not_held | !peer(k_to(k), k_from(k), k_ss(k))) &
-  (new(old_peer) <-> old_peer | (exists X. ann_taken(k_to(k), k_rs(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
+  (new(old_peer) <-> old_peer | (exists X. taken(k_to(k), k_rs(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
   (new(from_copied) <-> from_copied | copied(k_to(k), k_from(k))) &
   (new(dup) <-> dup | (exists C. acc_d(k, q, C))) &
   !stopped(k_to(k)) &
@@ -2705,9 +2699,8 @@ invariant [held_session_of_a_sender_is_the_latest_one_taken] adopted(D, F, X) ->
 # helps `evidence_is_taken_only_about_a_device_whose_entry_is_held`
 invariant [entry_of_a_sender_comes_with_its_session_or_its_copied_key] has_peer(D, F) -> copied(D, F) | (exists S. peer(D, F, S))
 # helps `no_packet_from_an_older_session_of_the_sender`
-invariant [session_taken_from_a_sender_is_remembered] ann_taken(D, N, F, X) -> taken(D, N, F, X)
 # helps `no_packet_from_an_older_session_of_the_sender`
-invariant [open_transfer_is_of_the_latest_session_taken_from_its_sender] open(K, L) & ann_taken(k_to(K), k_rs(K), k_from(K), X) -> le_s(X, k_ss(K))
+invariant [open_transfer_is_of_the_latest_session_taken_from_its_sender] open(K, L) & taken(k_to(K), k_rs(K), k_from(K), X) -> le_s(X, k_ss(K))
 # a copied key
 # helps `key_is_held_as_copied_only_if_its_device_is_compromised`
 invariant [evidence_exists_only_about_a_compromised_device] evidence(F) -> bad(F)

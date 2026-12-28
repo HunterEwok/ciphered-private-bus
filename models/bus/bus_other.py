@@ -12,7 +12,9 @@ FOLDER/asked: the check, the solver, the kind of question (`trace` or `verify`),
 question itself, with tabs between them. The answers are `found` and `absent` for a run, `lost` and
 `kept` for the proof of a property. This program then puts each question to the solver whose answer was
 not taken, PLACES solvers at a time, so that every such question is answered by each of the two by
-itself. It starts from nothing: the solver is told neither the first answer nor that there is one.
+itself. It starts from nothing: the solver is told neither the first answer nor that there is one. Only the
+question on a run that was found has been narrowed to a world of the size it was found in (`bus_world.py`),
+so the solver finds a run of its own there, or says that there is none, and then the two differ.
 
 No question has a limit. Every question is asked once before any is asked again, those that took longest
 first: by the seconds of an earlier check (EARLIER is the TIMES_FILE of one, and a question that had no

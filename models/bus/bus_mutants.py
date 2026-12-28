@@ -119,11 +119,10 @@ MUTS = {
   'another_certificate_under_the_same_number_is_taken': ('device_never_takes_another_certificate_under_the_same_number', tc(("  (ever_l(d, l_num(l)) -> l = the_l(d)) &\n", ""))),
   'a_certificate_is_taken_from_a_device_that_is_not_the_host': ('packet_is_accepted_only_from_the_session_held_of_its_sender', tc(("  (exists H. host(known(d), H) & peer(d, H, m)) &\n", "  (exists H. peer(d, H, m)) &\n"))),
   # a group state certificate that revokes the key of its own host; one taken while the group state the device holds
-  # is not of its epoch, after a move by the record alone; one from a session of the host older than one taken
+  # is not of its epoch, after a move by the record alone
   'a_certificate_that_revokes_the_key_of_its_host_is_taken': ('certificate_that_revokes_the_key_of_its_host_is_refused held_certificate_never_revokes_the_key_of_its_host', tc(("  (forall H. host(known(d), H) -> !l_copied(l, H)) &\n", ""))),
   'a_certificate_that_suspends_its_host_is_taken': ('certificate_that_suspends_its_own_host_is_refused held_certificate_never_suspends_its_host', tc(("  (forall H. host(known(d), H) -> !l_susp(l, H)) &\n", ""))),
   'a_certificate_is_taken_for_a_group_state_of_a_left_epoch': ('no_transfer_until_the_group_state_is_of_the_current_epoch', tc(("  g_epoch(known(d)) = oepoch(d) &\n", ""))),
-  'a_certificate_is_taken_from_an_older_session_of_the_host': ('no_packet_from_an_older_session_of_the_sender', tc(("  (forall H, X. host(known(d), H) & taken(d, n, H, X) -> le_s(X, m)) &\n", ""))),
   # the epochs of the owner keys
   'an_epoch_is_entered_without_an_owner_key_update': ('device_enters_an_epoch_only_with_its_owner_key_update missed_epochs_are_passed_one_by_one_in_order', [(CHAINED, "  le_e(a, b)\n", 1)]),
   'an_epoch_is_entered_with_any_cipher_suite': ('device_enters_an_epoch_only_with_its_owner_key_update missed_epochs_are_passed_one_by_one_in_order', [(CHAINED, CHAINED.replace(" & upd_suite(W) = g_suite", ""), 1)]),
@@ -203,16 +202,14 @@ MUTS = {
   'a_sender_goes_on_after_the_end_of_a_transfer': ('sender_sends_nothing_after_the_end_of_a_transfer', [(END, "  (m = last -> !le_q(q, last_q(k))) &\n", 1)]),
   'a_sender_ends_a_transfer_below_its_highest_packet': ('sender_sends_nothing_after_the_end_of_a_transfer', [(END, "  !fin(k) &\n", 1)]),
   # the one session of a sender
-  'a_setup_packet_is_accepted_from_any_session_of_the_sender': ('transfer_is_accepted_only_from_an_announced_session packet_is_accepted_only_from_the_session_held_of_its_sender', [("  peer(k_to(k), k_from(k), k_ss(k)) &\n", "", 1)]),
-  'a_device_takes_an_older_announcement': ('no_packet_is_sent_to_an_older_session_of_the_receiver', [("  signed(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &\n", "  signed(f, s) & d != f &\n", 1)]),
-  'a_device_takes_its_own_announcement_as_of_another_device': ('device_holds_no_session_with_itself', [("  signed(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &\n", "  signed(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) &\n", 1)]),
+  'a_setup_packet_is_accepted_from_any_session_of_the_sender': ('transfer_is_accepted_only_from_an_announced_session packet_is_accepted_only_from_the_session_held_of_its_sender no_packet_from_an_older_session_of_the_sender', [("  peer(k_to(k), k_from(k), k_ss(k)) &\n", "", 1)]),
+  'a_device_takes_an_older_announcement': ('no_packet_is_sent_to_an_older_session_of_the_receiver', [(" &\n  (has_last(d, f) -> le_s(last_taken(d, f), s))\n", "\n", 1)]),
+  'a_device_takes_its_own_announcement_as_of_another_device': ('device_holds_no_session_with_itself', [("  signed(f, s) & !peer(d, f, s) & d != f &\n", "  signed(f, s) & !peer(d, f, s) &\n", 1)]),
   # a certificate packet of the host is a packet of a session of the host
   'a_certificate_is_taken_from_any_session': ('packet_is_accepted_only_from_the_session_held_of_its_sender', [("  (exists H. host(known(d), H) & peer(d, H, m)) &\n", "", 1)]),
   'the_attacker_sends_certificates_in_ended_sessions': ('no_forged_certificate_packet_in_an_ended_session_of_the_host accepted_certificate_packet_was_made_by_the_host', [("  l_legit(l) & host(l_gstate(l), h) & (bad(h) & !gone(h, m) | bad(d)) &\n", "  l_legit(l) & host(l_gstate(l), h) & (bad(h) | bad(d)) &\n", 1)]),
-  'the_host_sends_a_certificate_to_itself': ('host_sends_no_certificate_to_itself', [("announced(d, n) & d != h & member(known(h), d) & l_honest(l)", "announced(d, n) & member(known(h), d) & l_honest(l)", 1)]),
+  'the_host_sends_a_certificate_to_itself': ('host_sends_no_certificate_to_itself', [("d != h & member(known(h), d) & l_honest(l)", "member(known(h), d) & l_honest(l)", 1)]),
   'the_host_sends_a_certificate_to_a_device_outside_the_group': ('certificate_is_sent_only_to_a_group_member', step('host_send_state', (" & member(known(h), d) &", " &"))),
-  # a pipe that ended: a packet of an older session of the sender than one the receiver took in its session
-  'a_setup_packet_is_accepted_from_an_older_session': ('no_packet_from_an_older_session_of_the_sender', step('recv_setup', ("  (forall X. taken(k_to(k), k_rs(k), k_from(k), X) -> le_s(X, k_ss(k))) &\n", ""))),
   # the one session of a receiver
   'a_sender_names_any_session_of_the_receiver': ('no_packet_is_sent_to_an_older_session_of_the_receiver', [(NAME, "definition may_name(d: dev, t: dev, x: sess) = !copied(d, t)\n", 1)]),
   # a copied key
@@ -269,7 +266,6 @@ MUTS = {
   # the adversary makes it from a session the host ended before it was captured; a device takes one made for an
   # older session of its own; a device other than the host of the group state it names makes one, or for itself
   'the_attacker_makes_update_unavailable_in_an_ended_session': ('update_unavailable_taken_was_made_by_the_host', [("  (bad(h) & !gone(h, m) | bad(d)) &\n  (new(unavail(D, N, H, M, P))", "  (bad(h) | bad(d)) &\n  (new(unavail(D, N, H, M, P))", 1)]),
-  'update_unavailable_is_taken_from_an_older_session': ('no_packet_from_an_older_session_of_the_sender', step('take_unavailable', ("  (forall X. taken(d, n, h, X) -> le_s(X, m)) &\n", ""))),
   'update_unavailable_for_another_session_is_taken': ('accepted_packet_is_of_the_current_session_of_the_receiver', step('take_unavailable', ("  n = boot(d) &\n", ""))),
   # the host sends a certificate packet to a session nobody signed, or an update unavailable packet to a device that has
   # not fallen behind
@@ -325,7 +321,7 @@ MUTS = {
   'a_host_without_a_group_state_takes_another_host': ('new_host_takes_only_a_group_state_that_names_it', ts(("  (stateless(d) -> host(e, d)) &\n", ""))),
   # a step of the host taken by the host of the group state it holds, though the group owner has not begun its epoch
   # on it
-  'the_former_host_still_sends_certificates': ('only_the_current_host_acts_as_the_host', step('host_send_state', ("  hosting(h) & announced", "  host(known(h), h) & announced"))),
+  'the_former_host_still_sends_certificates': ('only_the_current_host_acts_as_the_host', step('host_send_state', ("  hosting(h) & d != h", "  host(known(h), h) & d != h"))),
   # a group copy without an owner key update between the first one it brings and the epoch it names
   'a_new_device_takes_a_group_copy_with_a_missing_update': ('host_keeps_every_owner_key_update_up_to_its_epoch', step('create_group', (" & chained(low, oepoch(d)) &", " & le_e(low, oepoch(d)) &"))),
   'a_member_takes_a_group_copy_with_a_missing_update': ('host_keeps_every_owner_key_update_up_to_its_epoch', step('continue_group', (" & chained(low, oepoch(d)) &", " & le_e(low, oepoch(d)) &"))),

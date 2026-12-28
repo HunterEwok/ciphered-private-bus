@@ -262,8 +262,12 @@ taken, which gives a first result of the whole check early. A run is asked of Z3
 way described below, and of CVC4 beside it (`bus_race.py`): at once for a run that is looked for, which
 CVC4 finds by finite model finding, and after twenty seconds for a run that must not exist. In the
 second pass `bus_other.py` puts each of these questions to the solver whose answer was not taken, from
-nothing. The check passes only if both solvers have answered every question and their answers are the
-same: a run found or absent, a property lost or kept. No question has a limit of time. Every question is
+nothing. A run that one solver found the other one looks for in a world of the same size: `bus_world.py`
+adds to the question how many devices, group states, sessions and elements of the other sorts there are
+at most, and nothing of the run itself. Such a fact only leaves worlds out, so what is found is again a run
+of the model; if there is none, the two answers differ and the check fails. The check passes only if both
+solvers have answered every question and their answers are the same: a run found or absent, a property
+lost or kept. No question has a limit of time. Every question is
 asked once before any is asked again, the longest questions of an earlier check first (`TIMES`), those
 that had no answer there before all others. While questions wait for a place, an attempt has a limit,
 short at first and longer each time. An attempt at its limit goes on as long as such attempts hold no

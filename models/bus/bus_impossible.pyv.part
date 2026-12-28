@@ -95,7 +95,7 @@ unsat trace {
 #   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
 #   cancel the suspension."
 #   the honest host suspended a member and still accepts a setup packet of that member
-#   guard: recv_setup__g8
+#   guard: recv_setup__g7
 unsat trace {
   owner_decide
   create_group
@@ -114,7 +114,7 @@ unsat trace {
 #   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
 #   cancel the suspension."
 #   a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender
-#   guard: recv_setup__g8
+#   guard: recv_setup__g7
 unsat trace {
   owner_decide
   create_group
@@ -192,7 +192,7 @@ unsat trace {
 #   cancel the suspension."
 #   a member holds a group state certificate of the honest host that suspends the host or a device outside the group
 #   guard: host_suspend__g2
-#   guard: take_cstate__g10
+#   guard: take_cstate__g9
 unsat trace {
   owner_decide
   create_group
@@ -216,7 +216,7 @@ unsat trace {
 #   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
 #   after a restart a member accepts a setup packet of a device that is not the host before it holds a group state
 #   certificate
-#   guard: recv_setup__g7
+#   guard: recv_setup__g6
 unsat trace {
   owner_decide
   create_group
@@ -264,7 +264,7 @@ unsat trace {
 # setup_packet_is_not_accepted_twice
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
 #   two setup packets of one transfer (all fields equal) are both accepted
-#   guard: recv_setup__g11
+#   guard: recv_setup__g10
 unsat trace {
   owner_decide
   bind
@@ -282,7 +282,7 @@ unsat trace {
 #   goal 4: "It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or
 #   transfer whose number is at or below that threshold."
 #   the setup packet of a transfer the receiver has forgotten is accepted again
-#   guard: recv_setup__g12
+#   guard: recv_setup__g11
 unsat trace {
   owner_decide
   bind
@@ -429,7 +429,6 @@ unsat trace {
 #   the receiver took the announcement of a newer session of a sender and still accepts a setup packet of its older
 #   session
 #   guard: recv_setup__g4
-#   guard: recv_setup__g5
 unsat trace {
   owner_decide
   create_group
@@ -454,7 +453,6 @@ unsat trace {
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
 #   a setup packet is accepted again after the receiver took the announcement of a newer session of its sender
 #   guard: recv_setup__g4
-#   guard: recv_setup__g5
 unsat trace {
   owner_decide
   bind
@@ -483,7 +481,6 @@ unsat trace {
 #   a device took the announcement of a newer session of the host and still accepts a certificate packet made in the
 #   session the host ended
 #   guard: take_cstate__g7
-#   guard: take_cstate__g8
 unsat trace {
   owner_decide
   create_group
@@ -576,7 +573,7 @@ unsat trace {
 # host_makes_no_certificate_packet_for_itself
 #   goal 3: "A group member does not exchange data with itself."
 #   the host makes a certificate packet for itself
-#   guard: host_send_state__g3
+#   guard: host_send_state__g2
 unsat trace {
   owner_decide
   create_group
@@ -590,7 +587,7 @@ unsat trace {
 # host_answers_only_with_its_last_certificate
 #   goal 9: "The host records suspensions in the group state certificate under a host number."
 #   an uncaptured host answers a session with a group state certificate that is not its last
-#   guard: host_send_state__g7
+#   guard: host_send_state__g6
 unsat trace {
   owner_decide
   create_group
@@ -1014,7 +1011,7 @@ unsat trace {
 #   group member holds that device's entry."
 #   the host holds evidence that the key of a device is copied and answers a session of that device with a certificate
 #   packet
-#   guard: host_send_state__g9
+#   guard: host_send_state__g8
 unsat trace {
   owner_decide
   create_group
@@ -1060,7 +1057,7 @@ unsat trace {
   take_state
   compromise
   adv_send_setup
-  adv_announce
+  announce
   take_announce
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !sent_setup(K, L)
@@ -1106,14 +1103,14 @@ unsat trace {
 # device_with_its_own_key_copied_accepts_no_transfer
 #   goal 8: "A device that holds evidence that its own key is copied stops."
 #   a device holds evidence that its own key is copied and accepts a setup packet
-#   guard: recv_setup__g13
+#   guard: recv_setup__g12
 unsat trace {
   owner_decide
   create_group
   take_state
   restart
   compromise
-  adv_announce
+  announce
   take_announce
   adv_send_setup
   adv_evidence
@@ -1124,7 +1121,7 @@ unsat trace {
 # host_with_its_own_key_copied_sends_no_certificate
 #   goal 8: "A device that holds evidence that its own key is copied stops."
 #   the host holds evidence that its own key is copied and answers a session with a certificate packet
-#   guard: host_send_state__g10
+#   guard: host_send_state__g9
 unsat trace {
   owner_decide
   create_group
@@ -1549,7 +1546,7 @@ unsat trace {
 # host_sends_no_certificate_to_a_device_outside_the_group
 #   axiom 2: "Only group members exchange packets."
 #   the host sends a certificate packet to a device its group state does not name
-#   guard: host_send_state__g4
+#   guard: host_send_state__g3
 unsat trace {
   owner_decide
   create_group
@@ -1635,7 +1632,7 @@ unsat trace {
 #   the host takes the announcement of a later session of a captured sender, a group state that does not name the
 #   sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet
 #   of that earlier session
-#   guard: recv_setup__g5
+#   guard: take_announce__g9
 unsat trace {
   owner_decide
   owner_decide
@@ -1652,14 +1649,14 @@ unsat trace {
   take_announce
   adv_send_setup
   recv_setup
-  assert exists K, L, X. acc_setup(K, L) & ann_taken(k_to(K), k_rs(K), k_from(K), X) & !le_s(X, k_ss(K))
+  assert exists K, L, X. acc_setup(K, L) & taken(k_to(K), k_rs(K), k_from(K), X) & !le_s(X, k_ss(K))
 }
 # no_certificate_of_the_left_epoch_is_taken
 #   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going
 #   through bootstrapping again."
 #   a member that passed into the next epoch by the owner key update record alone takes the group state certificate of
 #   the group state it holds, of the epoch it left
-#   guard: take_cstate__g11
+#   guard: take_cstate__g10
 unsat trace {
   owner_decide
   create_group
@@ -1699,7 +1696,7 @@ unsat trace {
 #   through bootstrapping again."
 #   a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host
 #   before it holds a group state of its epoch
-#   guard: recv_setup__g6
+#   guard: recv_setup__g5
 unsat trace {
   owner_decide
   create_group
@@ -1753,7 +1750,7 @@ unsat trace {
 #   goal 8: "A key revocation by the current host closes the exchange of packets with a device for as long as the host
 #   keeps the revocation."
 #   a captured host signs a group state certificate that revokes its own key, and a member takes it
-#   guard: take_cstate__g9
+#   guard: take_cstate__g8
 unsat trace {
   owner_decide
   bind
@@ -1800,7 +1797,7 @@ unsat trace {
 #   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
 #   cancel the suspension."
 #   a captured host signs a group state certificate that suspends the host itself, and a member takes it
-#   guard: take_cstate__g10
+#   guard: take_cstate__g9
 unsat trace {
   owner_decide
   bind
@@ -2034,7 +2031,7 @@ unsat trace {
 # update_unavailable_packet_is_not_taken_twice
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
 #   a member takes the same update unavailable packet of its host a second time
-#   guard: take_unavailable__g9
+#   guard: take_unavailable__g8
 unsat trace {
   owner_decide
   bind

@@ -266,6 +266,7 @@ T = [
   owner_decide
   bind
   take_state
+  compromise
   adv_announce
   take_announce
   adv_announce
@@ -279,7 +280,7 @@ T = [
   owner_decide
   bind
   take_state
-  adv_announce
+  announce
   take_announce
   setup
   assert late_to

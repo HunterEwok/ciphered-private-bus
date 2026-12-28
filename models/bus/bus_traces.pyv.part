@@ -942,7 +942,7 @@ sat trace {
   take_state
   compromise
   adv_send_setup
-  adv_announce
+  announce
   take_announce
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !sent_setup(K, L) & bad(k_to(K))
@@ -1181,7 +1181,7 @@ sat trace {
   take_state
   compromise
   adv_send_setup
-  adv_announce
+  announce
   take_announce
   recv_setup
   adv_send_d
@@ -1757,8 +1757,8 @@ sat trace {
 # session_taken_once_is_remembered_across_group_states
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
 #   a member takes the announcement of a later session of another device, then a group state that does not name that
-#   device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session
-#   and keeps the later one it took in its own session
+#   device and a later one that names it again: it holds no session of that device and remembers the later one, below
+#   which it takes no announcement, though that of the earlier session is still on the network
 sat trace {
   owner_decide
   owner_decide
@@ -1769,8 +1769,7 @@ sat trace {
   take_announce
   take_state
   take_state
-  take_announce
-  assert exists D, F, X, Y. peer(D, F, X) & taken(D, boot(D), F, Y) & !le_s(Y, X) & !bad(D) & !bad(F)
+  assert exists D, F, X. !has_peer(D, F) & member(known(D), F) & has_last(D, F) & signed(F, X) & !le_s(last_taken(D, F), X) & !bad(D) & !bad(F)
 }
 # member_passes_into_the_next_epoch_before_the_host
 #   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going

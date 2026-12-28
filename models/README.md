@@ -91,7 +91,7 @@ The bus model:
   beside it, at once for a run that is looked for and otherwise if Z3 has not answered in twenty
   seconds, and the first answer gives a first result, a portfolio of two solvers [15]; the other solver
   is then asked the same question from nothing, by several differing attempts at once where one gives no
-  answer. Without CVC4 it is put to Z3 alone. The proof of the model itself is not shared so: each
+  answer. A run that was found it looks for in a world of the size it was found in. Without CVC4 it is put to Z3 alone. The proof of the model itself is not shared so: each
   solver proves every obligation.
 
 The keys model:

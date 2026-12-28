@@ -3436,8 +3436,8 @@ check = "CPB_CHECK_GROUP_STATE_NUMBER"
 
 [[outcomes.cases]]
 when = "`group_state` is the group state the device holds."
-does = ["Takes the names.", "Takes the group state certificate as `group_state_certificate` says.", "Reports `CPB_EVENT_READY` if it is the first one of that group state that it takes in the session."]
-events = ["CPB_EVENT_READY"]
+does = ["Takes the names, and reports `CPB_EVENT_GROUP_DISPLAY_NAMES` if it held none.", "Takes the group state certificate as `group_state_certificate` says.", "Reports `CPB_EVENT_READY` if it is the first one of that group state that it takes in the session."]
+events = ["CPB_EVENT_GROUP_DISPLAY_NAMES", "CPB_EVENT_READY"]
 next = ["group_member", "the same"]
 why = "A group member that has no group state certificate yet becomes one that has when it takes this one."
 

@@ -298,6 +298,26 @@ impl Core<'_> {
         matches!(self.clear_reply, Some(ClearReply::WithState { .. }))
     }
 
+    /// Host: takes back the answer that waits for a device the group state it now hosts names: it says that
+    /// its key is not in the group. The device was not answered in that step.
+    pub(super) fn drop_reply_to_admitted(&mut self) {
+        let (device, step) = match self.clear_reply {
+            Some(ClearReply::NotInGroup { device, .. }) => (device, Step::NotInGroup),
+            Some(ClearReply::Absence { device, .. }) => (device, Step::Absence),
+            _ => return,
+        };
+        if self.hosted_line_of(device.as_bytes()).is_none() {
+            return;
+        }
+        self.clear_reply = None;
+        for entry in self.answered.iter_mut().filter(|entry| entry.device == device) {
+            match step {
+                Step::NotInGroup => entry.not_in_group = false,
+                Step::Absence => entry.absence = false,
+            }
+        }
+    }
+
     /// Drops the `AnnouncementWithState` that waits, if any.
     pub(super) fn drop_state_shown(&mut self) {
         if self.owes_state_shown() {

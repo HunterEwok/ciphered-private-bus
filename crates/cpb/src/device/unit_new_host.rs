@@ -560,10 +560,15 @@ fn stays_host(nodes: &mut [Node<'_>], behind_an_epoch: bool) -> (u32, TestGroup)
 
 /// The session announcement in `message` beside the line of the first member in `group`.
 fn beside_line_in(group: &TestGroup, message: &[u8]) -> Vec<u8> {
+    beside_line_at(group, FIRST_LINE, message)
+}
+
+/// The session announcement in `message` beside the line at `line` of `group`.
+fn beside_line_at(group: &TestGroup, line: u16, message: &[u8]) -> Vec<u8> {
     let AnyMessage::AnnouncementWithLine(with_line) = AnyMessage::decode(message, group.suite).unwrap() else {
         panic!("not an announcement with a line")
     };
-    let line = group.proven_line(FIRST_LINE);
+    let line = group.proven_line(line);
     let message = AnnouncementWithLine {
         group_state_epoch: group.epoch,
         group_state_number: group.group_state_number,
@@ -626,6 +631,21 @@ fn a_member_that_shows_its_line_in_the_group_state_of_the_host_is_owed_no_host_l
         let peer = core.peer_table[slot_of(core, &first)].peer.as_ref().unwrap();
         assert_eq!(peer.shown, GroupStateShown::Hosted);
     }
+}
+
+#[test]
+fn a_line_of_another_member_beside_the_announcement_shows_nothing_to_the_host() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, state_config());
+    let (certificate, last) = stays_host(&mut nodes, false);
+    let first = nodes[FIRST].device();
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    // Anyone can put the line of another member beside the announcement: no signature covers the two.
+    let changed = beside_line_at(&last, NEW_HOST_LINE, &announcement);
+    give_to(&mut nodes, NEW_HOST, FIRST, &changed).unwrap();
+    certificate_written(&mut nodes[NEW_HOST], certificate);
+    let (_, host_lines) = to_device(&sent_by(&mut nodes[NEW_HOST]), first);
+    assert_eq!(host_lines.len(), 1, "the member is behind and is told of the host");
 }
 
 #[test]

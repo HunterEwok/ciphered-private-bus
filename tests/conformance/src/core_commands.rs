@@ -460,6 +460,8 @@ const NO_ANSWER_TO_A_COMMAND: [cpb_status; 4] = [
 pub enum Refusal {
     /// The text names this status.
     Status(cpb_status),
+    /// The text leaves it open which of these fits.
+    OneOf(&'static [cpb_status]),
     /// The text says the device refuses and names no status: any that refuses a command.
     AnyRefusal,
     /// The text says the command changes nothing and names no status: `CPB_STATUS_OK` or any that
@@ -473,6 +475,7 @@ impl Refusal {
     pub fn admits(self, status: cpb_status) -> bool {
         match self {
             Self::Status(named) => status == named,
+            Self::OneOf(named) => named.contains(&status),
             Self::AnyRefusal => status != cpb_status::CPB_STATUS_OK && Self::AnyStatus.admits(status),
             Self::AnyStatus => !NO_ANSWER_TO_A_COMMAND.contains(&status),
         }
@@ -483,6 +486,7 @@ impl Refusal {
     pub fn describe(self) -> String {
         match self {
             Self::Status(named) => format!("{named:?}"),
+            Self::OneOf(named) => format!("one of {named:?}"),
             Self::AnyRefusal => {
                 format!("a status that refuses a command: not CPB_STATUS_OK and none of {NO_ANSWER_TO_A_COMMAND:?}")
             }

@@ -16,14 +16,14 @@
 use super::bootstrap_codes::{CodeCloseReason, CodeNames, CodeSecret, read_code, write_code};
 use super::bootstrap_exchange::own_code_length;
 use super::copied::REFERENCE_FORM;
-use super::events::Event;
+use super::events::{EVENT_KIND_ADMISSION_REQUEST_HELD, EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED, Event};
 use super::log::KeyReference;
 use super::names::{LogLevel, RecordKind, Role, Rule, StopReason};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_pipes_support::{Node, collect, fill_events, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START, join_as_host};
-use super::unit_support::{Memory, built_suites, first_suite, load_at};
+use super::unit_support::{Memory, built_suites, first_suite, load_at, poll_record};
 use crate::codec::{AnyMessage, BootstrappingCodeNamedDevice, MAX_DISPLAY_NAME_LENGTH, MessageKind, OWN_MINOR_VERSION};
 use crate::status::Status;
 
@@ -647,13 +647,56 @@ fn a_device_whose_key_was_copied_meanwhile_is_answered_no_more() {
     let (code, _) = issue(&mut nodes[HOST], None);
     start(&mut nodes[NEW], &code);
     let answer = message_of_bootstrapping(&mut nodes, NEW, MessageKind::BootstrapDeviceAnnouncement);
-    // The same host with the key of the device kept as copied.
-    let mut others = super::unit_pipes_support::memories(&bootstrap_config(), PAIR);
-    let mut with_copied = bootstrap_nodes(&mut others);
-    join_as_host_with_copied(&mut with_copied, NEW);
-    assert_eq!(with_copied[NEW].device(), nodes[NEW].device());
-    nodes[HOST].core.copied_table.copy_from_slice(with_copied[HOST].core.copied_table);
+    keep_as_copied(&mut nodes, NEW);
     assert_eq!(deliver(&mut nodes, HOST, NEW, &answer.bytes), Err(Rule::CopiedKey));
+}
+
+/// Gives the host of `nodes` the table of a host that keeps the key of `copied` as copied.
+fn keep_as_copied(nodes: &mut [Node<'_>], copied: usize) {
+    let mut others = memories(&bootstrap_config(), PAIR);
+    let mut with_copied = bootstrap_nodes(&mut others);
+    join_as_host_with_copied(&mut with_copied, copied);
+    assert_eq!(with_copied[copied].device(), nodes[copied].device());
+    nodes[HOST].core.copied_table.copy_from_slice(with_copied[HOST].core.copied_table);
+}
+
+#[test]
+fn a_device_whose_key_was_copied_after_the_answer_gets_no_admission_request() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let answer = message_of_bootstrapping(&mut nodes, NEW, MessageKind::BootstrapDeviceAnnouncement);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &answer.bytes), Ok(()));
+    let last = message_of_bootstrapping(&mut nodes, NEW, MessageKind::Packet);
+    keep_as_copied(&mut nodes, NEW);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &last.bytes), Err(Rule::CopiedKey));
+    store_all(&mut nodes[HOST]);
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+}
+
+#[test]
+fn an_acknowledgement_without_room_to_tell_of_its_request_leaves_the_code_open() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let answer = message_of_bootstrapping(&mut nodes, NEW, MessageKind::BootstrapDeviceAnnouncement);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &answer.bytes), Ok(()));
+    let last = message_of_bootstrapping(&mut nodes, NEW, MessageKind::Packet);
+    nodes[HOST].take_events();
+    fill_events(&mut nodes[HOST].core);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &last.bytes), Err(Rule::Capacity));
+    assert!(poll_record(&mut nodes[HOST].core).is_none());
+    // The events polled, nothing of it is left to tell; the same bytes are taken then.
+    let kinds = nodes[HOST].event_kinds();
+    let ends = [EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED, EVENT_KIND_ADMISSION_REQUEST_HELD];
+    assert!(!ends.iter().any(|end| kinds.contains(end)), "{kinds:?}");
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &last.bytes), Ok(()));
+    store_all(&mut nodes[HOST]);
+    let kinds = nodes[HOST].event_kinds();
+    assert!(ends.iter().all(|end| kinds.contains(end)), "{kinds:?}");
 }
 
 #[test]

@@ -123,7 +123,7 @@ pub(crate) fn kept_updates_length(limits: &Limits, longest: usize) -> Option<usi
 
 /// The places of the Groups kept with `limits` of the epochs the device is or was the host in, if they
 /// fit the addresses of this platform.
-fn group_places(limits: &Limits) -> Option<usize> {
+pub(super) fn group_places(limits: &Limits) -> Option<usize> {
     usize::try_from(limits.max_hosted_epochs).ok()?.checked_add(GROUPS_BESIDE)
 }
 
@@ -658,6 +658,14 @@ impl Core<'_> {
         };
         let (epoch, kept) = (group.epoch, self.given_epochs_to(aside));
         self.place_held_group(suite, epoch, kept).map(|_| ())
+    }
+
+    /// Has the record of the Group set aside while the records were given back deleted, at a device that is the
+    /// host no longer.
+    pub(super) const fn drop_group_aside(&mut self) {
+        if let Some(aside) = self.kept.group_aside.take() {
+            self.kept.group_dropped = Some(aside);
+        }
     }
 
     /// The epochs of the updates given back that lead to `end` without a gap, none before the oldest one

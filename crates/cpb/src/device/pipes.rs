@@ -31,8 +31,8 @@ use super::failure::{Failure, SECTION_SIGNATURES, here};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{KeyLocation, LogLevel, Rule};
 use super::peers::{
-    Answer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, answer_signature, peer_bytes,
-    peer_part,
+    Answer, KeptAnswer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, answer_signature,
+    peer_bytes, peer_part,
 };
 use super::receive::Discard;
 use super::session::{Announcing, MAX_DRAWN_BYTES, sign_in_library, write_signature_content};
@@ -113,7 +113,7 @@ impl Core<'_> {
         }) else {
             return Ok(());
         };
-        if !self.encapsulate_to(slot)? {
+        if !self.hold_own_encapsulation(slot)? {
             return Ok(());
         }
         let key = self.device_key.ok_or_else(|| internal(here!()))?;
@@ -140,20 +140,21 @@ impl Core<'_> {
 
     /// Takes back the answer being made to a device whose key the group state certificate held revokes
     /// meanwhile: nothing goes to that device while the revocation stands (format 6.7), and the answer
-    /// is owed again for the time a later certificate lifts it. What the device encapsulated stays.
+    /// is owed again for the time a later certificate lifts it. What the two encapsulated stays: one pair
+    /// of sessions has one secret of each side. An answer signed already is kept whole and sent then: the
+    /// keys of the pipe may be derived from it.
     fn take_back_answer_to_revoked(&mut self) {
         let Some(answering) = self.answering else { return };
         let peer = self.peer_table.get_mut(answering.slot).and_then(|entry| entry.peer.as_mut());
         let Some(peer) = peer.filter(|peer| peer.marks.key_revoked) else { return };
-        peer.pipe.answer = Answer::Owed;
-        peer.pipe.own_secret = false;
-        self.answering = None;
-        if let Some(group) = self.group
-            && let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, answering.slot)
-        {
-            bytes.own_secret.zeroize();
+        if answering.stage == AnswerStage::Signed {
+            peer.pipe.kept_answer = KeptAnswer::Again;
+            self.answering = None;
+            self.step(SECTION_PIPES, here!());
+            return;
         }
-        self.drop_kept_answer(answering.slot);
+        peer.pipe.answer = Answer::Owed;
+        self.answering = None;
         // The content lent for a signature asked outside the library is of this answer.
         if matches!(answering.stage, AnswerStage::SignatureRequested(_)) {
             self.areas.signature_content.zeroize();
@@ -176,6 +177,18 @@ impl Core<'_> {
         let shared = secret.get_mut(..lengths.shared_secret).ok_or_else(|| internal(here!()))?;
         let enc = encapsulation.get_mut(..lengths.encapsulation).ok_or_else(|| internal(here!()))?;
         Ok(crypto.kem_encap(session_key, randomness, shared, enc).is_ok())
+    }
+
+    /// Has the own encapsulation in the pipe of slot `slot` for the answer to make: the one made before a
+    /// revocation took the answer back, or a new one. False if the peer is forgotten.
+    fn hold_own_encapsulation(&mut self, slot: usize) -> Result<bool, Failure> {
+        let peer =
+            self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
+        if peer.pipe.own_secret {
+            peer.pipe.answer = Answer::Making;
+            return Ok(true);
+        }
+        self.encapsulate_to(slot)
     }
 
     /// Encapsulates a new secret to the session public key of the peer of slot `slot` (format 7.2): the

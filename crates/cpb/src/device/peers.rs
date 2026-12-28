@@ -162,7 +162,7 @@ pub(super) enum Answer {
     Cancelled,
 }
 
-/// What is kept of the own addressed session announcement once it is sent (format 7.2).
+/// What is kept of the own addressed session announcement once it is signed (format 7.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum KeptAnswer {
     /// Nothing: it is not sent yet, or a packet of the pipe opened, which shows that the device took it.
@@ -171,7 +171,8 @@ pub(super) enum KeptAnswer {
     /// Its encapsulation and signature, to send the same announcement again: the device may have
     /// discarded it, holding another group state or not knowing its host yet.
     Kept,
-    /// The same, to be sent again now.
+    /// The same, to be sent now: again, or for the first time after the key of the device was revoked while
+    /// it waited to be sent.
     Again,
 }
 

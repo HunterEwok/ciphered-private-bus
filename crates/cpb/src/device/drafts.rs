@@ -14,6 +14,7 @@ use super::Core;
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{encode_group_record, reference, with_header};
 use super::host::{bit_of, decode_full_group_state, hosted_members, roots_of, set_bit};
+use super::host_part::HostPart;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::manage::{Change, Manager};
 use super::names::RecordKind;
@@ -707,6 +708,6 @@ impl Core<'_> {
             approved.get_mut(at..next).ok_or_else(|| internal(here!()))?.copy_from_slice(root);
             at = next;
         }
-        Ok(Change::signing_state(length, confirms))
+        Ok(Change::signing_state(HostPart::required(here!())?, length, confirms))
     }
 }

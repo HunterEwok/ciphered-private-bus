@@ -14,6 +14,7 @@ use super::failure::{Failure, here};
 use super::former_host::FormerHost;
 use super::group::{HeldGroup, encode_group_record};
 use super::host::{HostAreas, HostRecords, Hosted, take_hosted_group};
+use super::host_part::HostPart;
 use super::kept::Epochs;
 use super::manage::{Change, ProofHeld, Subject, WithoutState};
 use super::manage_records::Leftover;
@@ -89,7 +90,7 @@ impl Core<'_> {
     fn hold_without_state(&mut self, epoch: u16) -> Result<(), Failure> {
         let suite = self.managed_or_created_suite()?;
         self.end_own_session();
-        self.management.without_state = Some(WithoutState { suite, epoch });
+        self.management.without_state = Some(WithoutState { suite, epoch, part: HostPart::required(here!())? });
         self.phase = Phase::Started;
         self.group_taken = TakenGroup::holding(None);
         Ok(())
@@ -102,7 +103,8 @@ impl Core<'_> {
         let epoch = self.write_group_reached(change)?;
         self.take_next_group();
         self.hold_without_state(epoch)?;
-        self.management.proof = Some(ProofHeld { length: change.length, made_here: true });
+        self.management.proof =
+            Some(ProofHeld { length: change.length, made_here: true, part: HostPart::required(here!())? });
         self.end_change(false);
         self.step(SECTION_CREATION, here!());
         Ok(())
@@ -282,7 +284,8 @@ impl Core<'_> {
         let proof_length = written?;
         let epoch = self.write_group_reached(change)?;
         self.take_next_group();
-        self.management.proof = Some(ProofHeld { length: proof_length, made_here: true });
+        self.management.proof =
+            Some(ProofHeld { length: proof_length, made_here: true, part: HostPart::required(here!())? });
         self.end_change(true);
         // A group closure closes the epoch it was made in, which the group leaves (format 6.6).
         self.drop_closure_begun();
@@ -342,8 +345,8 @@ impl Core<'_> {
 
     /// Forgets the group state a group member held, with what waits to be sent or written of it.
     fn drop_member_group(&mut self) {
-        let suite = self.managed_suite();
-        self.management.without_state = suite.map(|suite| WithoutState { suite, epoch: 0 });
+        let suite = self.managed_suite().zip(HostPart::OF_THIS_BUILD);
+        self.management.without_state = suite.map(|(suite, part)| WithoutState { suite, epoch: 0, part });
         self.group = None;
         self.forget_certificates();
         self.missing_updates = MissingUpdates::None;
@@ -394,7 +397,8 @@ impl Core<'_> {
         }
         self.keep_copied_updates(updates);
         self.group_records.full_group_state = Some(change.length);
-        self.management.proof = Some(ProofHeld { length: proof_length, made_here: false });
+        self.management.proof =
+            Some(ProofHeld { length: proof_length, made_here: false, part: HostPart::required(here!())? });
         self.end_change(false);
         self.step(SECTION_COPY, here!());
         self.advance_epoch()

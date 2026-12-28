@@ -46,6 +46,7 @@ mod former_host;
 pub mod group;
 mod group_copy;
 pub mod host;
+mod host_part;
 pub mod kept;
 mod load_managed;
 pub mod log;
@@ -253,6 +254,7 @@ use self::failure::{
 };
 use self::group::NEXT_INDEX;
 use self::group::{ApplicationDataHash, HeldGroup};
+use self::host_part::HostPart;
 use self::log::{KeyReference, LogQueue, LogRecord};
 use self::manage_records::ManagedRecord;
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
@@ -937,7 +939,8 @@ pub struct CoreState {
     pub application_data_hash: ApplicationDataHash,
 }
 
-/// The core of one device (`cpb_core`).
+/// The core of one device (`cpb_core`). In a build without the feature `host` every function of a host, or of
+/// a group owner who manages the group, refuses with `CPB_STATUS_NOT_BUILT` (`api.md` 2.7).
 #[derive(Debug)]
 pub struct Core<'m> {
     config: Config,
@@ -1404,6 +1407,9 @@ impl<'m> Core<'m> {
         offset: u64,
         bytes: &[u8],
     ) -> Result<(), Failure> {
+        if RecordKind::from_value(record_kind).is_some_and(RecordKind::is_kept_by_host) {
+            HostPart::required(here!())?;
+        }
         self.check_not_wiped()?;
         // A start of a session that failed took the records given back.
         if self.phase != Phase::Loading || self.group_taken.taken {
@@ -1602,6 +1608,7 @@ impl<'m> Core<'m> {
             RecordKind::FullGroupState | RecordKind::GroupStateCertificate | RecordKind::ApprovedChange => {
                 // Read alone now, in the area where the host keeps it; checked with the others when
                 // the first session starts.
+                HostPart::required(here!())?;
                 let read = match kind {
                     RecordKind::FullGroupState => host::decode_full_group_state(bytes, &self.config).map(|_| ()),
                     RecordKind::ApprovedChange => approved::decode_approved_change(bytes, &self.config).map(|_| ()),
@@ -1611,11 +1618,8 @@ impl<'m> Core<'m> {
                     self.areas.loading_area(kind, index).zeroize();
                     return Err(record_failure(refusal, here!()));
                 }
-                let held = self
-                    .group_records
-                    .of(kind, index)
-                    .ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
-                *held = Some(length);
+                let internal = || Failure::new(Status::Internal, SECTION_RECORDS, here!());
+                *self.group_records.of(kind, index).ok_or_else(internal)? = Some(length);
                 Ok(())
             }
             _ => Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!())),
@@ -1687,7 +1691,8 @@ impl<'m> Core<'m> {
         let public_length = key.suite.lengths().device_key;
         self.hosted = None;
         // Records of a group member that are no whole set say nothing beside those of a host.
-        if let (Some(full_length), Some(group_length)) = (lengths.full_group_state, lengths.group)
+        if HostPart::OF_THIS_BUILD.is_some()
+            && let (Some(full_length), Some(group_length)) = (lengths.full_group_state, lengths.group)
             && !(generation.is_some() && self.member_set_is_later()?)
             && self.hosts_epoch_given()?
         {

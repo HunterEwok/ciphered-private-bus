@@ -15,7 +15,7 @@
 #![allow(unsafe_code, reason = "each test calls the exported functions with the pointers it makes")]
 
 use core::ffi::c_void;
-use core::ptr::{null, null_mut};
+use core::ptr::null_mut;
 
 use cpb::device::log::MAX_HASH_LENGTH;
 use cpb::device::names::KeyLocation;
@@ -332,6 +332,8 @@ fn no_output_of_a_call_on_a_core_lies_over_another_pointer_of_the_call() {
 
 #[cfg(feature = "host")]
 mod of_a_host {
+    use core::ptr::null;
+
     use cpb::device::names::GroupStateSource;
 
     use super::*;

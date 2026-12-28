@@ -12,6 +12,7 @@ use super::drafts::{Draft, Lines, NAME_ROOM, data_hash_range, name_in};
 use super::failure::{Failure, here};
 use super::group::{ApplicationDataHash, held_data_hash, reference};
 use super::host::{decode_full_group_state, hosted_members};
+use super::host_part::HostPart;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::GroupStateSource;
 use super::{Phase, manage::Manager};
@@ -91,6 +92,7 @@ impl Core<'_> {
     }
 
     fn read_whole_state(&self, source: GroupStateSource) -> Result<WholeGroupState<'_>, Failure> {
+        HostPart::required(here!())?;
         if source == GroupStateSource::Draft {
             let (suite, draft) = self.shown_draft()?;
             let area = &*self.areas.draft;
@@ -116,6 +118,7 @@ impl Core<'_> {
     }
 
     fn read_whole_line(&self, source: GroupStateSource, line_index: u16) -> Result<WholeStateLine<'_>, Failure> {
+        HostPart::required(here!())?;
         let empty = |location| Failure::new(Status::Empty, SECTION_READING, location);
         if source == GroupStateSource::Draft {
             let (suite, draft) = self.shown_draft()?;

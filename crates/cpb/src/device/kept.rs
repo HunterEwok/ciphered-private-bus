@@ -36,6 +36,7 @@ use super::group::{
     TAIL_ALLOWANCE, close, decode_group, encode_group_record, group_length, group_record_length, internal, open, place,
     refused, refused_set, state_group, with_header,
 };
+use super::host_part::HostPart;
 use super::names::{RecordKind, Rule};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal, current_form};
 use super::session::held_group;
@@ -428,6 +429,7 @@ fn kept_update<'a>(area: &'a [u8], epoch: u32, config: &Config) -> Option<KeptUp
 
 /// The record of the update that leaves `epoch` in its place of `area`, if the place holds that one.
 pub(super) fn update_record<'a>(area: &'a [u8], epoch: u32, config: &Config) -> Option<&'a [u8]> {
+    HostPart::OF_THIS_BUILD?;
     let places = update_places(config.limits())?;
     let index = usize::try_from(epoch).ok()?.checked_rem(places)?;
     let record = Places::new(area, places)?.record(index)?;
@@ -460,7 +462,7 @@ pub(super) fn put_update(
 /// The Groups of the epochs the device is or was the host in, in their places in `area`, each with its
 /// place.
 fn hosted_groups<'a>(area: &'a [u8], config: &'a Config) -> impl Iterator<Item = (usize, CipherSuite, Group<'a>)> {
-    let count = group_places(config.limits()).unwrap_or(0);
+    let count = HostPart::OF_THIS_BUILD.and(group_places(config.limits())).unwrap_or(0);
     let places = Places::new(area, count);
     (0..count).filter_map(move |index| {
         let (suite, group) = decode_group(places?.record(index)?, config).ok()?;
@@ -942,6 +944,7 @@ impl Core<'_> {
         index: u32,
         length: usize,
     ) -> Result<(), RecordRefusal> {
+        HostPart::OF_THIS_BUILD.ok_or(RecordRefusal { status: Status::NotBuilt, field: "kind" })?;
         let areas = &mut self.areas;
         let bytes = areas.record_in.get(..length).ok_or(RecordRefusal::invalid("length"))?;
         match kind {

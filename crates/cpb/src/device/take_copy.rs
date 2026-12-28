@@ -18,6 +18,7 @@ use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
 use super::group::{encode_group_record, line_count_place, with_header};
 use super::group_copy::COPY_PREFIX_LENGTH;
 use super::host::{check_lines, decode_full_group_state, hosted_keys_length, hosted_members, longest_full_group_state};
+use super::host_part::HostPart;
 use super::kept::{Epochs, Origin, longest_kept_update, put_update, update_message};
 use super::manage::{Change, Step, Subject};
 use super::manage_records::Leftover;
@@ -121,11 +122,13 @@ pub(super) struct IncomingCopy {
     failed: Option<Refused>,
     /// It is read no further.
     dropped: Option<Refused>,
+    /// Only a device that is to become the host takes one.
+    part: HostPart,
 }
 
 impl IncomingCopy {
     /// A copy of `length` bytes of which none came.
-    const fn new(length: u64) -> Self {
+    const fn new(part: HostPart, length: u64) -> Self {
         Self {
             length,
             received: 0,
@@ -141,6 +144,7 @@ impl IncomingCopy {
             proof_length: 0,
             failed: None,
             dropped: None,
+            part,
         }
     }
 
@@ -221,6 +225,7 @@ impl Core<'_> {
         recovery_key: &[u8],
     ) -> Result<(), Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_PARTS, location);
+        let part = HostPart::required(here!())?;
         let suite = self.check_takes_copy()?;
         if recovery_key.len() != suite.lengths().owner_key {
             return Err(invalid(here!()));
@@ -232,7 +237,7 @@ impl Core<'_> {
             key.copy_from_slice(recovery_key);
             // No update of a copy before, which was refused or never came whole, is kept with this one.
             self.areas.copy_updates.fill(0);
-            IncomingCopy::new(copy_length)
+            IncomingCopy::new(part, copy_length)
         } else {
             let same = |copy: &IncomingCopy| copy.length == copy_length && copy.received == offset;
             let copy = self.management.incoming.filter(same).filter(|_| *key == *recovery_key);
@@ -544,7 +549,7 @@ impl Core<'_> {
         let kept = self.config.limits().kept_owner_key_updates;
         let updates = Epochs { from: copy.links.from.max(copy.links.end.saturating_sub(kept)), end: copy.links.end };
         let subject = Subject::Copy { updates, moves, proof_length: copy.proof_length };
-        self.management.change = Some(Change::at(subject, Step::Taking(0), copy.state_length));
+        self.management.change = Some(Change::at(copy.part, subject, Step::Taking(0), copy.state_length));
         self.step(SECTION_COPY, here!());
         Ok(())
     }

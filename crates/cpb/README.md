@@ -22,6 +22,11 @@ Each cipher suite is a Cargo feature: `suite-0x0001` to `suite-0x0004` are on by
 `key-in-library`, also on by default, lets the library hold private keys and sign with them; a
 build without it contains no signing, and the device key lies outside the library.
 
+The feature `host`, on by default as well, is what a device that hosts a group does, and with which
+the group owner manages the group: bootstrapping codes, group state certificates, group states and
+owner key updates, the group copy. A group member needs none of it. Without the feature those
+functions return `CPB_STATUS_NOT_BUILT`, and the compiler leaves their code out of the program.
+
 Known limitation: the block ciphers Kuznyechik (suite 0x0005) and SM4 (suite 0x0006) and the hash
 function GOST R 34.11-2012 (suite 0x0005) come from crates that look bytes up in tables by indices
 that depend on keys and data. On a processor with a data cache, or with a cache in front of the

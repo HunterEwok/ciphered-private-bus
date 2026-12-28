@@ -23,6 +23,7 @@ use core::fmt;
 
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use super::host_part::HostPart;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
 use super::receive::rule_of;
@@ -250,6 +251,8 @@ pub(crate) struct OpenCode {
     number: KeyReference,
     /// Its secret.
     secret: OpenSecret,
+    /// Only a host keeps codes open.
+    _part: HostPart,
 }
 
 impl OpenCode {
@@ -422,6 +425,8 @@ pub(crate) struct NewCode {
     pub(crate) number: KeyReference,
     /// Its secret.
     pub(crate) secret: OpenSecret,
+    /// The part of the build that opens it.
+    pub(crate) part: HostPart,
 }
 
 /// Why a code is not opened.
@@ -472,6 +477,7 @@ impl OpenCodes {
             new_device: code.new_device,
             number: code.number,
             secret: code.secret,
+            _part: code.part,
         });
         self.last_code_id = code_id;
         Ok(code_id)

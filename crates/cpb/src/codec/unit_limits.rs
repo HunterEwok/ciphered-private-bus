@@ -1017,7 +1017,7 @@ fn a_message_whose_fields_change_between_the_count_and_the_writing_is_not_writte
     // The same for a list that is written behind its length in bytes.
     passes.set(FIRST_PASS);
     let mut sink = VecSink::default();
-    let written = group_state::write_counted(&mut sink, Place::new("t", "t", "t"), &fields);
+    let written = writer::write_counted(&mut sink, Place::new("t", "t", "t"), &fields);
     assert_eq!(written.unwrap_err().problem, EncodeProblem::FieldLength);
 }
 
@@ -1246,7 +1246,7 @@ impl Element<'_> for ReadsNothing {
         Ok(Self)
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, _sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, _suite: CipherSuite, _sink: &mut dyn Sink) -> Result<(), EncodeError> {
         Ok(())
     }
 }
@@ -1491,7 +1491,7 @@ impl<'a> Element<'a> for Growing<'_> {
         Err(DecodeError::malformed(Place::new("Growing", "value", "2.2")))
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, _suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let writes = self.writes.replace(add(self.writes.get(), 1));
         sink.put(&vec![0; add(writes, 1)], Place::new("Growing", "value", "2.2"))
     }

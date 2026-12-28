@@ -279,8 +279,7 @@ impl Core<'_> {
         // No start of a device that is to stop takes any of them.
         let in_any_order = self.ends_after_deletions() || self.kept_is_settled();
         // Each kind that has no record left makes way for the next.
-        for _ in LEFTOVERS {
-            let first = self.management.leftovers.first()?;
+        while let Some(first) = self.management.leftovers.first() {
             match first {
                 Leftover::Member => {
                     let written = &self.management.member_records;

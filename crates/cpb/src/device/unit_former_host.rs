@@ -973,7 +973,7 @@ fn a_host_with_no_room_for_all_the_events_of_the_loss_stays_the_host_and_then_go
         host.core.handle_timeout(MESSAGE_TIME).unwrap();
         let state = host.core.state();
         assert_eq!((state.role, state.ready, state.group_state_number), (Role::Host, true, EARLIER), "{polled}");
-        assert!(host.core.is_group_host() && host.core.group.unwrap().hosts, "{polled}");
+        assert!(host.core.is_group_host() && host.core.group.unwrap().is_host(), "{polled}");
         host.core.poll_event().unwrap().unwrap();
     }
     // Room for both.

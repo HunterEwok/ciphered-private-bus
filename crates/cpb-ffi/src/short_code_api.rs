@@ -11,21 +11,9 @@ use cpb::device::failure::Failure;
 use cpb::status::Status;
 
 use crate::bootstrap_api::{CodeIdOutput, fill_code};
-use crate::core_api::{CoreHandle, boundary, given_bytes, left_out, memory_of, outputs_given_twice, with_core};
+use crate::core_api::{CoreHandle, boundary, given_bytes, here, left_out, memory_of, outputs_given_twice, with_core};
 use crate::owner_key_api::Output;
 use crate::spans::Span;
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// The section of the functions of the short bootstrapping code.
 const SECTION_SHORT_CODE: &CStr = c"api 7.3";

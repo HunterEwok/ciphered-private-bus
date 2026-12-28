@@ -12,23 +12,11 @@ use cpb::device::names::GroupStateSource;
 use cpb::status::Status;
 
 use crate::core_api::{
-    ApplicationDataHashFields, CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out, memory_of,
-    outputs_given_twice, struct_size_of, with_core, with_core_read,
+    ApplicationDataHashFields, CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, here, left_out,
+    memory_of, outputs_given_twice, struct_size_of, with_core, with_core_read,
 };
 use crate::fields::{given_reference, lent, write_fields};
 use crate::spans::Span;
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// The section of the functions for the group owner.
 const SECTION_MANAGEMENT: &CStr = c"api 8";

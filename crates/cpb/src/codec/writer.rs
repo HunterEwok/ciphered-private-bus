@@ -7,7 +7,8 @@
 use super::error::{EncodeError, EncodeProblem, Place};
 use super::numbers::is_group_state_number;
 
-/// Where written bytes go.
+/// Where written bytes go. A writer takes a `&mut dyn Sink`, so that the library holds it once and not once
+/// more for each kind of sink.
 pub trait Sink {
     /// Appends `bytes`.
     ///
@@ -82,20 +83,20 @@ impl Sink for Counter {
 }
 
 /// Writes a `uint8`.
-pub(crate) fn put_u8<S: Sink + ?Sized>(sink: &mut S, value: u8, place: Place) -> Result<(), EncodeError> {
+pub(crate) fn put_u8(sink: &mut dyn Sink, value: u8, place: Place) -> Result<(), EncodeError> {
     sink.put(&[value], place)
 }
 
 /// Passes writes through to another sink and counts their bytes: so a writer that wrote a length
 /// from a first pass checks that the second pass wrote as many.
-pub(crate) struct CountingSink<'s, S: Sink + ?Sized> {
-    sink: &'s mut S,
+pub(crate) struct CountingSink<'s> {
+    sink: &'s mut dyn Sink,
     total: usize,
 }
 
-impl<'s, S: Sink + ?Sized> CountingSink<'s, S> {
+impl<'s> CountingSink<'s> {
     /// Counts what is written to `sink` from now on.
-    pub(crate) const fn new(sink: &'s mut S) -> Self {
+    pub(crate) fn new(sink: &'s mut dyn Sink) -> Self {
         Self { sink, total: 0 }
     }
 
@@ -103,28 +104,54 @@ impl<'s, S: Sink + ?Sized> CountingSink<'s, S> {
     pub(crate) const fn total(&self) -> usize {
         self.total
     }
+
+    /// Checks that as many bytes were written as `counted`, the number a length field already written
+    /// says: fields counted and then written must give the same bytes both times.
+    ///
+    /// # Errors
+    ///
+    /// Another number of bytes, at `place`: what was written is no message.
+    pub(super) const fn check_written(&self, counted: usize, place: Place) -> Result<(), EncodeError> {
+        if self.total == counted { Ok(()) } else { Err(EncodeError::new(EncodeProblem::FieldLength, place)) }
+    }
 }
 
-impl<S: Sink + ?Sized> Sink for CountingSink<'_, S> {
+impl Sink for CountingSink<'_> {
     fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
         self.total = self.total.checked_add(bytes.len()).ok_or(EncodeError::new(EncodeProblem::TooLong, place))?;
         self.sink.put(bytes, place)
     }
 }
 
+/// Writes the length of what `elements` writes, in four bytes, and then that.
+pub(super) fn write_counted(
+    sink: &mut dyn Sink,
+    place: Place,
+    elements: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
+) -> Result<(), EncodeError> {
+    let mut counter = Counter::new();
+    elements(&mut counter)?;
+    let elements_length = counter.total();
+    let length = u32::try_from(elements_length).map_err(|_| EncodeError::new(EncodeProblem::TooLong, place))?;
+    put_u32(sink, length, place)?;
+    let mut forward = CountingSink::new(sink);
+    elements(&mut forward)?;
+    forward.check_written(elements_length, place)
+}
+
 /// Writes a `uint16`.
-pub(crate) fn put_u16<S: Sink + ?Sized>(sink: &mut S, value: u16, place: Place) -> Result<(), EncodeError> {
+pub(crate) fn put_u16(sink: &mut dyn Sink, value: u16, place: Place) -> Result<(), EncodeError> {
     sink.put(&value.to_be_bytes(), place)
 }
 
 /// Writes a `uint32`.
-pub(crate) fn put_u32<S: Sink + ?Sized>(sink: &mut S, value: u32, place: Place) -> Result<(), EncodeError> {
+pub(crate) fn put_u32(sink: &mut dyn Sink, value: u32, place: Place) -> Result<(), EncodeError> {
     sink.put(&value.to_be_bytes(), place)
 }
 
 /// Writes the `group_state_number` of a group state; 0 and `closure_state_number`, which names the
 /// closure of a group, have no encoding there (format 6.1, 6.6).
-pub(crate) fn put_state_number<S: Sink + ?Sized>(sink: &mut S, value: u32, place: Place) -> Result<(), EncodeError> {
+pub(crate) fn put_state_number(sink: &mut dyn Sink, value: u32, place: Place) -> Result<(), EncodeError> {
     if !is_group_state_number(value) {
         return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, place));
     }
@@ -133,12 +160,7 @@ pub(crate) fn put_state_number<S: Sink + ?Sized>(sink: &mut S, value: u32, place
 
 /// Writes a byte string of a fixed length (format 2.2, item 2); a string of another length has
 /// no encoding in that field.
-pub(crate) fn put_fixed<S: Sink + ?Sized>(
-    sink: &mut S,
-    bytes: &[u8],
-    length: usize,
-    place: Place,
-) -> Result<(), EncodeError> {
+pub(crate) fn put_fixed(sink: &mut dyn Sink, bytes: &[u8], length: usize, place: Place) -> Result<(), EncodeError> {
     if bytes.len() != length {
         return Err(EncodeError::new(EncodeProblem::FieldLength, place));
     }

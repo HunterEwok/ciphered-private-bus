@@ -41,8 +41,8 @@ const NO_NUMBER: u32 = 7;
 /// The longest transfer and the application protocol of a transfer.
 const TRANSFER_LENGTH: u32 = 16;
 const APPLICATION_PROTOCOL: u16 = 1;
-/// The folder of this crate in the source location of a refusal, as the build names it.
-const THIS_CRATE: &str = "cpb-ffi";
+/// How the name of a file of the interface ends in the source location of a refusal; that of no file of the core does.
+const INTERFACE_FILE: &str = "_api.rs:";
 
 /// A call on a core that reads what lies at the place given.
 type CallAt = fn(*mut CoreHandle, *const c_void) -> u32;
@@ -59,7 +59,7 @@ fn start() -> Vec<u8> {
 fn refused_by_the_interface(core: *mut CoreHandle) -> bool {
     // SAFETY: the library names a source location by a static text with its NUL.
     let location = unsafe { CStr::from_ptr(last_error(core).source_location) };
-    location.to_str().unwrap().contains(THIS_CRATE)
+    location.to_str().unwrap().contains(INTERFACE_FILE)
 }
 
 /// Every call of every build that reads bytes, a key reference or an address, once for each.

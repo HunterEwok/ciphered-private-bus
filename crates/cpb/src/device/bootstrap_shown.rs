@@ -148,7 +148,7 @@ impl Core<'_> {
             generation: record.generation,
             names: false,
             own_name: false,
-            hosts: false,
+            hosts: None,
         })
     }
 

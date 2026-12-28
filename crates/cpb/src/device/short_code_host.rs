@@ -110,7 +110,7 @@ impl Core<'_> {
 
     fn keep_short_code(&mut self, valid_seconds: u32, typed: &[u8]) -> Result<u32, Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, location);
-        self.check_bootstraps()?;
+        let part = self.check_bootstraps()?;
         self.close_passed_codes();
         let (suite, _) = self.group_crypto()?;
         let count = suite
@@ -126,6 +126,7 @@ impl Core<'_> {
             new_device: KeyReference::NONE,
             number: KeyReference::NONE,
             secret: OpenSecret::Short { digits, failures: ShortCodeFailures::default() },
+            part,
         };
         let code_id = self
             .codes

@@ -3,27 +3,13 @@
 
 //! The functions of the header for transfers (`api.md` 6).
 
-use core::ffi::CStr;
-
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, boundary, given_bytes, memory_of, outputs_given_twice, with_core,
+    CoreHandle, KeyReferenceFields, boundary, given_bytes, here, memory_of, outputs_given_twice, with_core,
 };
 use crate::fields::given_reference;
 use crate::spans::Span;
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// `cpb_core_open_transfer`.
 ///

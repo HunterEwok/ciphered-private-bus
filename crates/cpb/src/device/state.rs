@@ -40,8 +40,8 @@ use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, nam
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::manage::{Change, Subject};
 use super::names::{RecordKind, Role, Rule};
-use super::packets::{CertificateHeld, CertificateTaken, begin_sealing, seal_written};
-use super::peers::PeerLink;
+use super::packets::{begin_sealing, seal_written};
+use super::peers::{MarksReported, PeerLink};
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
 use super::store::{StoreContent, StoreQueue};
@@ -442,7 +442,7 @@ impl Core<'_> {
     pub(super) fn write_update_packet(&mut self) -> Result<Option<Lending>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let (Some(held), Some(hosted)) = (self.group, self.hosted) else { return Ok(None) };
-        let Some(issued) = hosted.issued.filter(|issued| issued.stored) else { return Ok(None) };
+        let Some(issued) = hosted.issued else { return Ok(None) };
         let Some(slot) = self.sending_slot(|peer| peer.update_owed.is_some()) else { return Ok(None) };
         let epoch = self.peer_epoch(slot).ok_or_else(|| internal(here!()))?;
         let Some(links) = self.links_from(epoch)? else {
@@ -743,7 +743,7 @@ impl Core<'_> {
             return Ok(());
         }
         let begins_session = self.begins_session(pending);
-        if self.events.room(self.event_table) < self.commit_events(pending)?
+        if self.events.room(self.event_table) < self.commit_events(pending)
             || (begins_session && !StoreQueue::has_room(self.store_table, EPOCH_RECORDS))
         {
             return Ok(());
@@ -751,39 +751,17 @@ impl Core<'_> {
         self.commit_group_state(pending)
     }
 
-    /// The events the commit of `pending` reports at once, and of the group state certificate that
-    /// came with it, so that nothing changes without room for them; at most as many as the table
-    /// of events holds.
-    fn commit_events(&self, pending: PendingState) -> Result<usize, Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
-        let held = self.group.ok_or_else(|| internal(here!()))?;
+    /// The events the commit of `pending` reports at once. What the group state certificate that came with
+    /// it changes is reported as the table of events has room.
+    fn commit_events(&self, pending: PendingState) -> usize {
         if self.begins_session(pending) {
-            // The certificate that came is taken in no session that ends (format 7.4); the largest boot
-            // count has no session after it (format 13.2).
-            return Ok(self.events_before_session());
-        }
-        let acceptance = if pending.names_only { 0 } else { ACCEPTANCE_EVENTS };
-        let certificate = pending
-            .certificate
-            .and_then(|length| self.areas.next_certificate.get(..length))
-            .map(|message| AnyMessage::decode(message, held.suite));
-        let Some(Ok(AnyMessage::GroupStateCertificate(certificate))) = certificate else {
-            // None came, or one that is refused when it is taken: it reports nothing.
-            return Ok(acceptance);
-        };
-        let events = if pending.names_only {
-            // The group state held, with its names: the certificate reports as the core stands.
-            self.certificate_events(&certificate, held.own_index)
+            // The largest boot count has no session after it (format 13.2).
+            self.events_before_session()
+        } else if pending.names_only {
+            0
         } else {
-            let own = self
-                .group_records
-                .next_own_line
-                .and_then(|length| self.areas.next_own_line.get(..length))
-                .ok_or_else(|| internal(here!()))?;
-            let own = group::decode_own_line(own, &self.config).map_err(|_| internal(here!()))?.line.line;
-            Self::new_certificate_events(&certificate, own.proof.line_index)
-        };
-        Ok(acceptance.saturating_add(events).min(self.event_table.len()))
+            ACCEPTANCE_EVENTS
+        }
     }
 
     /// Whether a new session begins with `pending`: with a group state of a later epoch, and with a later
@@ -839,11 +817,8 @@ impl Core<'_> {
             // new group state starts with no suspensions and no key revocations (goal 9). The
             // acceptance reports that change of what the core shows; each certificate after it
             // reports the marks it sets (format 6.7).
-            self.certificate = CertificateHeld::default();
-            self.areas.certificate.zeroize();
-            // The number of a certificate taken while the records were written is of the group state
-            // before: none is held to write any more.
-            StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::CertificateNumber);
+            // The number of one taken while the records were written is of the group state before.
+            self.forget_certificates();
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
             self.go_on_as_member(held);
@@ -961,8 +936,7 @@ impl Core<'_> {
             self.queue_record(StoreContent::Group)?;
         }
         if let Some(accepted) = accepted {
-            let store_id = Some(self.queue_record(StoreContent::CertificateNumber)?);
-            self.certificate.taken = Some(CertificateTaken { accepted, length: None, store_id });
+            self.store_number_of(accepted)?;
         }
         Ok(())
     }
@@ -1006,6 +980,7 @@ impl Core<'_> {
             let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { continue };
             peer.marks.suspended = false;
             peer.marks.key_revoked = false;
+            peer.reported = MarksReported::default();
             peer.line_held = false;
             if peer.device == host_reference {
                 peer.line_index = held.host;

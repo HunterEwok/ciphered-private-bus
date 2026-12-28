@@ -25,7 +25,8 @@ use super::group::{self, ReadLine};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{LogLevel, Rule};
 use super::peers::{
-    GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, Peer, PeerLink, PeerMarks, Pipe, peer_bytes,
+    GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, MarksReported, Peer, PeerLink, PeerMarks, Pipe,
+    peer_bytes,
 };
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
@@ -877,7 +878,11 @@ impl Core<'_> {
             .peer
             .as_ref()
             .map_or((0, 0, None), |peer| (peer.address_count, peer.last_received, peer.display_name));
+        // A change not reported yet is reported in the new session; of a device whose place was not known,
+        // nothing was to report.
+        let unreported = entry.peer.as_ref().filter(|peer| !peer.place_unknown).map(|peer| peer.reported);
         let (suspended, key_revoked) = self.certificate_marks(facts.line_index);
+        let reported = unreported.unwrap_or(MarksReported { suspended, key_revoked });
         let marks = PeerMarks { suspended, key_revoked, key_copied: false };
         let closing_from = self.closing_from(epoch);
         let entry = self.peer_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
@@ -904,6 +909,7 @@ impl Core<'_> {
             update_owed: None,
             unnamed_from: None,
             marks,
+            reported,
             pipe: Pipe::new(),
         });
         Ok(())

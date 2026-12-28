@@ -252,15 +252,9 @@ impl Core<'_> {
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
         self.session = None;
-        self.certificate.in_session = false;
-        // One taken in it whose number is not stored yet, or that is not applied yet, is given again
-        // by the host in the next session (format 6.7).
-        if let Some(taken) = self.certificate.taken.as_mut() {
-            taken.length = None;
-        }
-        self.areas.certificate.zeroize();
-        // A certificate taken in the session ends with it, also one that waits for its group
-        // state to be written (format 9.5, 9.6).
+        self.end_session_of_certificates();
+        // A certificate that waits for its group state to be written is not taken yet, and ends with
+        // the session (format 9.5, 9.6).
         if let Some(pending) = self.pending_state.as_mut() {
             pending.certificate = None;
         }
@@ -494,7 +488,8 @@ impl Core<'_> {
         let advanced = self
             .advance_own_session()
             .and_then(|()| self.advance_certificate())
-            .and_then(|()| self.apply_certificate())
+            .and_then(|()| self.record_certificate_number())
+            .and_then(|()| self.report_certificate())
             .and_then(|()| self.advance_group_state())
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())
@@ -811,6 +806,7 @@ impl Core<'_> {
             // Records that failed are tried again now.
             self.retry_managed_records();
             self.retry_kept_records();
+            self.retry_certificate_records();
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();

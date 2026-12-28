@@ -304,6 +304,15 @@ pub struct PeerMarks {
     pub key_copied: bool,
 }
 
+/// What the events said last of a device, of what the group state certificate in force says of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct MarksReported {
+    /// Whether it is suspended.
+    pub(super) suspended: bool,
+    /// Whether its key is revoked.
+    pub(super) key_revoked: bool,
+}
+
 impl PeerMarks {
     /// Whether the core exchanges nothing with the device: it keeps its key as copied (format 7.3), or the
     /// group state certificate held revokes it (format 6.7).
@@ -367,6 +376,8 @@ pub(super) struct Peer {
     pub(super) host_line: HostLineAnswer,
     /// What keeps this device from it.
     pub(super) marks: PeerMarks,
+    /// Group member: what the events said of those last.
+    pub(super) reported: MarksReported,
     /// The pipe with that session.
     pub(super) pipe: Pipe,
 }

@@ -800,7 +800,7 @@ impl Core<'_> {
     /// the host keeps as copied and that the receiver exchanges packets with.
     pub(super) fn write_evidence_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let Some(hosted) = self.hosted else { return Ok(None) };
-        let Some(issued) = hosted.issued.filter(|issued| issued.stored) else { return Ok(None) };
+        let Some(issued) = hosted.issued else { return Ok(None) };
         let (suite, crypto) = self.group_crypto()?;
         let held = self.group.ok_or_else(|| internal(here!()))?;
         while let Some(peer_slot) = self.sending_slot(|peer| peer.evidence_from.is_some()) {

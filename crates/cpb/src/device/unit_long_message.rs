@@ -31,6 +31,7 @@ use super::unit_state::{anyone, host_line_message, state_limits, update_with};
 use super::unit_support::*;
 use crate::codec::{MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Place, Sink};
 use crate::crypto::suite_crypto;
+use crate::limits::FailedOpenCounter;
 use crate::status::Status;
 
 /// A link past those that fill the area for messages.
@@ -480,7 +481,12 @@ fn a_long_packet_waits_for_room_for_what_its_failure_reports() {
     let (mut nodes, groups) = far_behind(&mut memories);
     let content = long_update(&nodes, &groups);
     let packet = sealed_long(&mut nodes, &content);
+    let slot = slot_of(&nodes[FIRST].core, &nodes[HOST].device());
     let core = &mut nodes[FIRST].core;
+    // One failure more drops the key, which is reported.
+    let suite = core.group.unwrap().suite;
+    let keys = core.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
+    keys.receive.as_mut().unwrap().failed = FailedOpenCounter::at(suite, suite.lengths().failure_limit - 1);
     fill_events(core);
     assert_eq!(give_in_parts(core, &packet, PART), Err(Status::Discarded));
     assert_eq!(discarded_by(core), Rule::Capacity);

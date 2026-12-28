@@ -418,7 +418,7 @@ impl Core<'_> {
         let Some(slot) = self.host_slot_with_pointer(packet.pointer) else {
             return Err(discard(Rule::PacketKey, SECTION_POINTER, here!()));
         };
-        if !self.has_room_for_failure(packet.pointer) {
+        if !self.has_room_for_failure(packet.pointer, packet.sealed_length) {
             return Err(discard(Rule::Capacity, SECTION_PARTS, here!()));
         }
         let tag = packet.tag.get(..packet.tag_length).ok_or_else(|| internal(here!()))?;

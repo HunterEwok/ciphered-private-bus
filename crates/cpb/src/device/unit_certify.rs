@@ -468,9 +468,10 @@ fn a_cancelled_signature_leaves_a_key_revoked_since_the_last_certificate_signed_
     core.certify_group_state(LATER).unwrap();
     sign_next(&mut core, &private, &group);
     core.revoke_copied_line(FIRST_LINE).unwrap();
+    assert!(core.poll_signature_request().unwrap().is_none(), "the next is signed after the record of this one");
+    assert_eq!(read_issued(&group, &records_with(&mut core, Status::Ok)[0].bytes, &public).0, SECOND_HOST_NUMBER);
     let cancelled = core.poll_signature_request().unwrap().unwrap().request_id;
     core.cancel_signature_request(cancelled).unwrap();
-    assert_eq!(read_issued(&group, &records_with(&mut core, Status::Ok)[0].bytes, &public).0, SECOND_HOST_NUMBER);
     core.certify_group_state(LATER).unwrap();
     let request = core.poll_signature_request().unwrap().unwrap();
     let (id, content) = (request.request_id, request.signed_content.to_vec());
@@ -626,15 +627,18 @@ fn a_key_found_copied_before_the_first_certificate_is_issued_is_revoked_in_it_or
         [(FIRST_HOST_NUMBER, vec![], vec![]), (SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE])]
     );
     assert!(core.hosted_marks_of(FIRST_LINE).1);
-    // If that record is not written, a first certificate with the revocation follows by itself,
-    // without the suspension that waited.
+    // If that record is not written, a first certificate with the revocation follows by itself, and
+    // then the suspension that waited.
     let mut memory = Memory::new(&external_host_config(), 0);
     let (mut core, private, public, group) = external_host_unsigned(&mut memory);
     lose_first(&mut core, &private, &group, FirstLost::NotStored, |core| {
         core.suspend_member(LATER, second.as_bytes()).unwrap();
         core.revoke_copied_line(FIRST_LINE).unwrap();
     });
-    assert_eq!(issued_now(&mut core, &private, &public, &group), [(SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE])]);
+    assert_eq!(
+        issued_now(&mut core, &private, &public, &group),
+        [(SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE]), (THIRD_HOST_NUMBER, vec![SECOND_LINE], vec![FIRST_LINE])]
+    );
     // A first certificate whose signature is cancelled leaves nothing owed after it either.
     let mut memory = Memory::new(&external_host_config(), 0);
     let (mut core, private, public, group) = external_host_unsigned(&mut memory);
@@ -646,16 +650,19 @@ fn a_key_found_copied_before_the_first_certificate_is_issued_is_revoked_in_it_or
 }
 
 #[test]
-fn the_request_of_a_revocation_stays_open_when_the_record_before_it_is_not_written() {
+fn a_revocation_is_certified_when_the_record_before_it_is_not_written() {
     let mut memory = Memory::new(&external_host_config(), 0);
     let (mut core, private, public, group) = external_host(&mut memory);
     records_with(&mut core, Status::Ok);
     core.certify_group_state(LATER).unwrap();
     sign_next(&mut core, &private, &group);
     core.revoke_copied_line(FIRST_LINE).unwrap();
+    assert_eq!(records_with(&mut core, Status::StorageFailed).len(), 1);
+    // While its signature is asked for, the record that failed is not asked for again.
     let request = core.poll_signature_request().unwrap().unwrap();
     let (id, content) = (request.request_id, request.signed_content.to_vec());
-    assert_eq!(records_with(&mut core, Status::StorageFailed).len(), 1);
+    core.handle_timeout(LATER).unwrap();
+    assert!(poll_record(&mut core).is_none());
     core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
     let issued = issued_now(&mut core, &private, &public, &group);
     assert_eq!(issued, [(THIRD_HOST_NUMBER, vec![], vec![FIRST_LINE])]);
@@ -758,7 +765,7 @@ fn a_suspension_that_changes_nothing_still_certifies_again() {
 }
 
 #[test]
-fn one_record_waiting_holds_the_latest_certificate_and_only_its_confirmation_sends_it() {
+fn one_record_waiting_holds_the_latest_certificate_and_its_confirmation_sends_that_one() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, group) = hosted_nodes(&mut memories);
     assert_eq!(settle(&mut nodes), []);
@@ -770,12 +777,12 @@ fn one_record_waiting_holds_the_latest_certificate_and_only_its_confirmation_sen
     let lent = poll_record(&mut nodes[HOST].core).unwrap();
     assert_eq!(read_issued(&group, &lent.bytes, &host_public), (THIRD_HOST_NUMBER, vec![], vec![], true));
     assert!(poll_record(&mut nodes[HOST].core).is_none());
-    // A certificate issued while that record waits for its confirmation is not sent when that
-    // record is confirmed: only its own record sends it.
+    // One asked for while that record waits for its confirmation is written after it: each record
+    // confirmed sends the certificate it holds.
     nodes[HOST].core.certify_group_state(LATER).unwrap();
     nodes[HOST].core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
     assert_eq!(settle(&mut nodes), []);
-    assert!(members_ready(&nodes, FIRST_HOST_NUMBER), "the members hold the first certificate still");
+    assert!(members_ready(&nodes, THIRD_HOST_NUMBER));
     let fourth = THIRD_HOST_NUMBER.checked_add(1).unwrap();
     let written = records_with(&mut nodes[HOST].core, Status::Ok);
     assert_eq!(read_issued(&group, &written[0].bytes, &host_public).0, fourth);
@@ -917,17 +924,18 @@ fn after_a_restart_the_host_certifies_above_the_number_it_wrote() {
 }
 
 #[test]
-fn the_first_certificate_is_issued_once_the_table_of_events_has_room_for_ready() {
+fn the_first_certificate_is_issued_without_room_for_the_event_of_the_readiness() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = host_with_record_waiting(&mut memories);
     nodes[HOST].take_events();
     fill_events(&mut nodes[HOST].core);
     records_with(&mut nodes[HOST].core, Status::Ok);
     let state = nodes[HOST].core.state();
-    assert_eq!((state.ready, state.host_number), (false, NONE_ISSUED));
-    nodes[HOST].take_events();
-    let state = nodes[HOST].core.state();
     assert_eq!((state.ready, state.host_number), (true, FIRST_HOST_NUMBER));
+    let filled = nodes[HOST].core.event_table.len();
+    nodes[HOST].events.clear();
+    nodes[HOST].take_events();
+    assert_eq!(nodes[HOST].events.split_off(filled), [Event::Ready]);
 }
 
 #[test]
@@ -946,16 +954,15 @@ fn ready_in_a_new_session_waits_for_room_in_the_table_of_events_and_nothing_fail
     while let Some(record) = core.poll_log().unwrap() {
         assert_eq!(record.status, Status::Ok);
     }
-    assert!(!core.certificate.in_session);
     let mut ready = 0;
     while let Some((event, _)) = core.poll_event().unwrap() {
         ready += u32::from(event == Event::Ready);
     }
-    assert_eq!((ready, core.certificate.in_session), (1, true));
+    assert_eq!((ready, core.state().ready), (1, true));
 }
 
 #[test]
-fn a_certificate_is_issued_once_the_table_of_events_has_room_for_what_it_changes() {
+fn a_certificate_is_issued_at_once_and_reported_when_the_table_of_events_has_room() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = hosted_nodes(&mut memories);
     assert_eq!(settle(&mut nodes), []);
@@ -965,13 +972,88 @@ fn a_certificate_is_issued_once_the_table_of_events_has_room_for_what_it_changes
     nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
     fill_events(&mut nodes[HOST].core);
     records_with(&mut nodes[HOST].core, Status::Ok);
-    assert!(!host_holds_suspended(&nodes, &first));
-    assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
-    // As the application takes the events, the table has room and the certificate is issued.
-    nodes[HOST].take_events();
     assert!(host_holds_suspended(&nodes, &first));
     assert_eq!(nodes[HOST].core.state().host_number, SECOND_HOST_NUMBER);
+    // As the application takes the events, the table has room for its own.
+    nodes[HOST].take_events();
     assert!(nodes[HOST].events.contains(&Event::SuspensionChanged { device: first, suspended: true }));
+}
+
+#[test]
+fn a_certificate_that_is_not_written_undoes_nothing_of_the_one_written_before_it() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    let (first, second) = (nodes[FIRST].device(), nodes[SECOND].device());
+    // The later one is asked for while the record of the earlier is being written.
+    nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
+    let lent = poll_record(&mut nodes[HOST].core).unwrap();
+    nodes[HOST].core.suspend_member(LATER, second.as_bytes()).unwrap();
+    nodes[HOST].core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
+    let failed = records_with(&mut nodes[HOST].core, Status::StorageFailed);
+    assert_eq!(failed.len(), 1);
+    let public = nodes[HOST].public.clone();
+    let later = read_issued(&group, &failed[0].bytes, &public);
+    assert_eq!(later, (THIRD_HOST_NUMBER, vec![FIRST_LINE, SECOND_LINE], vec![], true));
+    // The host acts on what is written, and sent it.
+    let suspended = |nodes: &[Node<'_>]| {
+        [FIRST_LINE, SECOND_LINE]
+            .map(|line| (nodes[HOST].core.hosted_marks_of(line).0, nodes[usize::from(line)].core.state().suspended))
+    };
+    assert_eq!(settle(&mut nodes), []);
+    assert_eq!(suspended(&nodes), [(true, true), (false, false)]);
+    assert!(members_ready(&nodes, SECOND_HOST_NUMBER));
+    // The record that failed is asked for again, the same.
+    nodes[HOST].core.handle_timeout(LATER).unwrap();
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(written.len(), 1);
+    assert_eq!(written[0].bytes, failed[0].bytes);
+    assert_eq!(settle(&mut nodes), []);
+    assert_eq!(suspended(&nodes), [(true, true), (true, true)]);
+    assert!(members_ready(&nodes, THIRD_HOST_NUMBER));
+}
+
+/// The bytes of the records of certificates of the host among `polled`.
+fn certificates_in(polled: &[Polled]) -> Vec<Vec<u8>> {
+    polled
+        .iter()
+        .filter(|polled| polled.kind == RecordKind::GroupStateCertificate)
+        .map(|polled| polled.bytes.clone())
+        .collect()
+}
+
+/// Checks that a host has a certificate whose record failed written again once it goes through `occasion`:
+/// the first one, and one that revokes a key, which no function asked for.
+fn certificates_not_written_are_written_at(occasion: fn(&mut Core<'_>)) {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = host_with_record_waiting(&mut memories);
+    let failed = records_with(&mut nodes[HOST].core, Status::StorageFailed);
+    assert!(!nodes[HOST].core.state().ready);
+    occasion(&mut nodes[HOST].core);
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(certificates_in(&written), certificates_in(&failed));
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
+
+    nodes[HOST].core.revoke_copied_line(FIRST_LINE).unwrap();
+    nodes[HOST].core.advance_and_log();
+    assert_eq!(records_with(&mut nodes[HOST].core, Status::StorageFailed).len(), 1);
+    occasion(&mut nodes[HOST].core);
+    let written = certificates_in(&records_with(&mut nodes[HOST].core, Status::Ok));
+    let public = nodes[HOST].public.clone();
+    let revoking = (SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE], true);
+    assert_eq!(written.iter().map(|record| read_issued(&group, record, &public)).collect::<Vec<_>>(), [revoking]);
+    assert_eq!(nodes[HOST].core.state().host_number, SECOND_HOST_NUMBER);
+}
+
+#[test]
+fn a_certificate_whose_record_fails_is_written_at_a_later_time() {
+    certificates_not_written_are_written_at(|core| core.handle_timeout(LATER).unwrap());
+}
+
+#[test]
+fn a_certificate_whose_record_fails_is_written_in_a_new_session() {
+    certificates_not_written_are_written_at(|core| core.start_session(LATER).unwrap());
 }
 
 /// Devices of a group whose host reports more events than the smallest table holds when it suspends
@@ -979,7 +1061,7 @@ fn a_certificate_is_issued_once_the_table_of_events_has_room_for_what_it_changes
 const DEVICES_OF_A_LARGER_GROUP: usize = 5;
 
 #[test]
-fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_its_events_are_taken() {
+fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_in_force_whole() {
     let limits = Limits { max_queued_outputs: MIN_QUEUED_OUTPUTS, ..*host_config().limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
     let mut memories = memories(&config, DEVICES_OF_A_LARGER_GROUP);
@@ -990,8 +1072,7 @@ fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_i
     nodes[HOST].take_events();
     assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
     nodes[HOST].events.clear();
-    // One certificate suspends every group member: the table of events is full while they are asked for,
-    // so that none is issued before the last is asked for, and each takes the next host number.
+    // One certificate suspends every group member; each asked for takes the next host number.
     let lines: Vec<u16> = (0..group.line_count()).filter(|line| *line != HOST_LINE).collect();
     let members: Vec<KeyReference> = lines.iter().map(|line| member_of(&group, *line)).collect();
     assert!(members.len() > usize::try_from(MIN_QUEUED_OUTPUTS).unwrap());
@@ -1001,17 +1082,25 @@ fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_issued_as_i
         nodes[HOST].core.suspend_member(LATER, member.as_bytes()).unwrap();
     }
     records_with(&mut nodes[HOST].core, Status::Ok);
-    assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
-    // Its suspensions come in force as the application takes the events, and then it is issued.
+    let last_asked = FIRST_HOST_NUMBER.checked_add(u32::try_from(members.len()).unwrap()).unwrap();
+    assert_eq!(nodes[HOST].core.state().host_number, last_asked);
+    for line in &lines {
+        assert_eq!(nodes[HOST].core.hosted_marks_of(*line), (true, false));
+    }
+    // A later certificate that is not written changes nothing of that, and the events go on.
+    nodes[HOST].core.cancel_suspension(LATER, members[0].as_bytes()).unwrap();
+    records_with(&mut nodes[HOST].core, Status::StorageFailed);
     nodes[HOST].take_events();
     let suspended: Vec<Event> =
         members.iter().map(|device| Event::SuspensionChanged { device: *device, suspended: true }).collect();
     assert_eq!(nodes[HOST].events.split_off(waiting), suspended);
-    let last_asked = FIRST_HOST_NUMBER.checked_add(u32::try_from(members.len()).unwrap()).unwrap();
     assert_eq!(nodes[HOST].core.state().host_number, last_asked);
-    for line in lines {
-        assert_eq!(nodes[HOST].core.hosted_marks_of(line), (true, false));
-    }
+    // Written after all, it takes the place of the one before, and only the difference is reported.
+    nodes[HOST].core.handle_timeout(LATER).unwrap();
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    nodes[HOST].events.clear();
+    nodes[HOST].take_events();
+    assert_eq!(nodes[HOST].events, [Event::SuspensionChanged { device: members[0], suspended: false }]);
 }
 
 #[test]

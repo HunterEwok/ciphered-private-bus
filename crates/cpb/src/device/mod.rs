@@ -71,6 +71,7 @@ mod short_code_host;
 pub mod short_code_records;
 mod state;
 pub mod store;
+mod take_certificate;
 mod take_change;
 mod take_copy;
 pub mod taken_sessions;
@@ -372,6 +373,8 @@ struct Areas<'m> {
     hosted_marks: &'m mut [u8],
     draft_marks: &'m mut [u8],
     signed_marks: &'m mut [u8],
+    /// The bitmap of the lines the host reported as suspended last.
+    reported_suspensions: &'m mut [u8],
     session_private: &'m mut [u8],
     session_public: &'m mut [u8],
     session_signature: &'m mut [u8],
@@ -387,6 +390,8 @@ struct Areas<'m> {
     evidence_stride: usize,
     peer_bytes: &'m mut [u8],
     certificate: &'m mut [u8],
+    /// The latest group state certificate that came while the number of the one before was being written.
+    waiting_certificate: &'m mut [u8],
     /// The group state certificate that came with a group state being taken.
     next_certificate: &'m mut [u8],
     /// The bitmaps of the suspended and of the revoked lines of the group state certificate in force.
@@ -485,19 +490,19 @@ impl<'m> Areas<'m> {
             split_each(rest, [areas.owner_closure, areas.draft, areas.owner_scratch, areas.copy_updates])?;
         let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
         let (signed_certificate, rest) = rest.split_at_mut_checked(areas.signed_certificate)?;
-        let ([hosted_marks, draft_marks, signed_marks], rest) =
-            split_each(rest, [areas.hosted_marks, areas.draft_marks, areas.signed_marks])?;
-        let (session_private, rest) = rest.split_at_mut_checked(areas.session_private)?;
-        let (session_public, rest) = rest.split_at_mut_checked(areas.session_public)?;
-        let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
-        let (signature_content, rest) = rest.split_at_mut_checked(areas.signature_content)?;
-        let (message_out, rest) = rest.split_at_mut_checked(areas.message_out)?;
-        let (message_part, rest) = rest.split_at_mut_checked(areas.message_part)?;
-        let (message_in, rest) = rest.split_at_mut_checked(areas.message_in)?;
-        let (answer_signatures, rest) = rest.split_at_mut_checked(areas.answer_signatures)?;
-        let ([evidence, peer_bytes, certificate], rest) =
+        let ([hosted_marks, draft_marks, signed_marks, reported_suspensions], rest) =
+            split_each(rest, [areas.hosted_marks, areas.draft_marks, areas.signed_marks, areas.reported_suspensions])?;
+        let ([session_private, session_public, session_signature, signature_content], rest) = split_each(
+            rest,
+            [areas.session_private, areas.session_public, areas.session_signature, areas.signature_content],
+        )?;
+        let ([message_out, message_part, message_in, answer_signatures], rest) =
+            split_each(rest, [areas.message_out, areas.message_part, areas.message_in, areas.answer_signatures])?;
+        let ([evidence, peer_bytes, certificates], rest) =
             split_each(rest, [areas.evidence, areas.peer_bytes, areas.certificate])?;
-        let (certificate, next_certificate) = halves(certificate)?;
+        let certificate_length = certificates.len().checked_div(take_certificate::CERTIFICATES_KEPT)?;
+        let ([certificate, waiting_certificate, next_certificate], _) =
+            split_each(certificates, [certificate_length; take_certificate::CERTIFICATES_KEPT])?;
         let ([marks_in_force, windows, queued_payloads, event_payloads], rest) =
             split_each(rest, [areas.marks_in_force, areas.windows, areas.queued_payloads, areas.event_payloads])?;
         let ([exchange_bytes, own_code, own_short_code, admission_requests], rest) =
@@ -534,6 +539,7 @@ impl<'m> Areas<'m> {
             hosted_marks,
             draft_marks,
             signed_marks,
+            reported_suspensions,
             session_private,
             session_public,
             session_signature,
@@ -546,6 +552,7 @@ impl<'m> Areas<'m> {
             evidence_stride: areas.evidence.checked_div(plan.copied_slots).unwrap_or(0),
             peer_bytes,
             certificate,
+            waiting_certificate,
             next_certificate,
             marks_in_force,
             windows,
@@ -599,6 +606,7 @@ impl<'m> Areas<'m> {
         self.certificate_number.zeroize();
         self.group_closure.zeroize();
         self.certificate.zeroize();
+        self.waiting_certificate.zeroize();
         self.next_certificate.zeroize();
         self.marks_in_force.zeroize();
         self.kept_updates.zeroize();
@@ -633,6 +641,7 @@ impl<'m> Areas<'m> {
     fn erase_member(&mut self) {
         self.erase_member_records();
         self.certificate.zeroize();
+        self.waiting_certificate.zeroize();
         self.next_certificate.zeroize();
         self.marks_in_force.zeroize();
     }
@@ -646,6 +655,7 @@ impl<'m> Areas<'m> {
         self.hosted_marks.zeroize();
         self.draft_marks.zeroize();
         self.signed_marks.zeroize();
+        self.reported_suspensions.zeroize();
     }
 
     /// Erases the records of the other generation.
@@ -1042,7 +1052,7 @@ pub struct Core<'m> {
     answered: [removal::AnsweredKey; removal::ANSWERED_KEYS],
     /// The length of the group state certificate in the area of the next certificate.
     next_certificate_length: Option<usize>,
-    certificate: packets::CertificateHeld,
+    certificate: take_certificate::CertificateHeld,
     loading: Option<Loading>,
     store: StoreQueue,
     events: EventQueue,
@@ -1143,7 +1153,7 @@ impl<'m> Core<'m> {
             clear_reply: None,
             answered: [removal::NO_ANSWER; removal::ANSWERED_KEYS],
             next_certificate_length: None,
-            certificate: packets::CertificateHeld::default(),
+            certificate: take_certificate::CertificateHeld::default(),
             loading: None,
             store: StoreQueue::default(),
             events: EventQueue::default(),
@@ -1707,8 +1717,7 @@ impl<'m> Core<'m> {
             self.group_records.certificate_number = None;
             self.hosted = Some(host::Hosted { became_host, ..taken.hosted });
             self.former_host = former_host::FormerHost::host(lengths.issued_certificate.is_some());
-            // The next certificate starts from the sets of the one issued.
-            self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
+            self.take_marks_given()?;
             if taken.hosted.issued.is_none() {
                 // The lines of the keys the host keeps as copied are found in the group held. The core
                 // holds it only from the session on (`api.md` 5.3).
@@ -2175,6 +2184,7 @@ impl<'m> Core<'m> {
         // Records that failed are tried again in the new session.
         self.retry_managed_records();
         self.retry_kept_records();
+        self.retry_certificate_records();
         self.transmit = None;
         self.boot_count = boot_count;
         self.group = group;
@@ -2588,9 +2598,7 @@ impl<'m> Core<'m> {
             (StoreContent::BootCountAndSeed { boot_count, seed_number }, written) => {
                 self.boot_count_stored(store_id, boot_count, seed_number, written);
             }
-            (StoreContent::IssuedCertificate { host_number }, written) => {
-                self.issued_record_stored(host_number, written);
-            }
+            (StoreContent::IssuedCertificate { .. }, written) => self.issued_record_stored(store_id, written)?,
             (StoreContent::Generation { kind, generation }, written) => {
                 if written {
                     self.note_member_record(kind, self.next_index(), true);
@@ -2610,7 +2618,7 @@ impl<'m> Core<'m> {
                 written,
             ) => self.kept_record_stored(content, written),
             (StoreContent::DeleteShownGroupState, written) => self.shown_record.deleted(written),
-            (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written),
+            (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written)?,
             // The record of the group state held carries its Group too: one not stored changes nothing. A
             // record of the short code whose deletion failed is given back after the next start, and its
             // deletion is asked for again then.
@@ -2847,7 +2855,7 @@ impl<'m> Core<'m> {
         self.clear_reply = None;
         self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.next_certificate_length = None;
-        self.certificate = packets::CertificateHeld::default();
+        self.certificate = take_certificate::CertificateHeld::default();
         self.loading = None;
         self.store = StoreQueue::default();
         self.events = EventQueue::default();

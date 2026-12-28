@@ -622,9 +622,9 @@ fn the_event_of_a_group_state_lends_what_was_held_however_late_it_is_polled() {
 }
 
 #[test]
-fn the_names_of_the_group_state_held_wait_for_room_only_for_what_their_certificate_reports() {
+fn the_names_of_the_group_state_held_wait_for_no_room_in_the_table_of_events() {
     // The certificate that came with the names is taken in this session already, or, as after a
-    // restart, not: then taking it reports the readiness.
+    // restart, not: then it brings the readiness.
     for taken_in_session in [true, false] {
         let mut memories = memories(&host_config(), DEVICES);
         let (mut nodes, later) = members_behind(&mut memories);
@@ -641,9 +641,8 @@ fn the_names_of_the_group_state_held_wait_for_room_only_for_what_their_certifica
             let (own, group_name) = nodes[FIRST].core.held_names();
             !own.is_empty() && !group_name.is_empty()
         };
-        assert_eq!(named(&nodes), taken_in_session, "taken at once only if it reports nothing");
+        assert!(named(&nodes), "{taken_in_session}");
         nodes[FIRST].take_events();
-        assert!(named(&nodes));
         assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true), "with the certificate taken");
     }
 }

@@ -34,7 +34,6 @@ use super::group::{
 };
 use super::manage_records::{Leftover, ManagedRecord};
 use super::names::RecordKind;
-use super::packets::CertificateHeld;
 use super::store::{StoreContent, StoreQueue};
 use crate::codec::label;
 use crate::status::Status;
@@ -181,7 +180,7 @@ impl Core<'_> {
         self.drop_management();
         self.stop_bootstrapping_devices();
         self.hosted = None;
-        self.certificate = CertificateHeld::default();
+        self.forget_certificates();
         self.areas.erase_hosted();
         StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
         // What is being sent, or waits to be, is of the host.

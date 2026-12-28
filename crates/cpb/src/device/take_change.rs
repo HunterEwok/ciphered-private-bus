@@ -18,8 +18,7 @@ use super::kept::Epochs;
 use super::manage::{Change, ProofHeld, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{RecordKind, Role};
-use super::packets::CertificateHeld;
-use super::peers::PeerLink;
+use super::peers::{MarksReported, PeerLink};
 use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::waiting::MissingUpdates;
@@ -144,8 +143,7 @@ impl Core<'_> {
         self.end_change(true);
         self.host_epoch(held.suite, held.epoch)?;
         self.missing_updates = MissingUpdates::None;
-        self.certificate = CertificateHeld::default();
-        self.areas.certificate.zeroize();
+        self.forget_certificates();
         self.end_transfers(None, EndReason::GroupStateChanged);
         self.restart_transfer_numbers();
         self.draft_first_certificate()?;
@@ -244,6 +242,7 @@ impl Core<'_> {
             peer.line_index = line_index;
             peer.link = rights;
             peer.marks.suspended = false;
+            peer.reported = MarksReported::default();
             peer.marks.key_revoked = key_revoked;
             peer.line_held = false;
             peer.lines_sent = 0;
@@ -343,15 +342,13 @@ impl Core<'_> {
         let suite = self.managed_suite();
         self.management.without_state = suite.map(|suite| WithoutState { suite, epoch: 0 });
         self.group = None;
-        self.certificate = CertificateHeld::default();
+        self.forget_certificates();
         self.missing_updates = MissingUpdates::None;
         self.state_request_owed = false;
         self.transmit = None;
         self.clear_reply = None;
         self.abandon_long_message();
-        StoreQueue::unqueue(self.store_table, |content| {
-            matches!(content, StoreContent::CertificateNumber | StoreContent::Group)
-        });
+        StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::Group);
         self.areas.erase_member();
         self.group_records = GroupRecordLengths {
             group: self.group_records.group,

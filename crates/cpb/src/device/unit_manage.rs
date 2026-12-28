@@ -239,15 +239,12 @@ fn a_record_that_fails_undoes_the_approval_or_is_written_again_at_a_later_time()
     let reached = fail_every_record(&config, &keys, &storage, &|node| approve_first(node, &keys));
     let undone = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
     let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
-    // The host issues the certificate again only when it is asked to (`cpb_core_certify_group_state`).
-    let mut uncertified = hosting.clone();
-    uncertified.3.retain(|(kind, _)| *kind != RecordKind::GroupStateCertificate);
     let expected = [
         (RecordKind::ApprovedChange, &undone),
         (RecordKind::GroupCopy, &hosting),
         (RecordKind::FullGroupState, &hosting),
         (RecordKind::BootCountAndSeed, &hosting),
-        (RecordKind::GroupStateCertificate, &uncertified),
+        (RecordKind::GroupStateCertificate, &hosting),
         (RecordKind::HostedGroup, &hosting),
         (RecordKind::ApprovedChange, &hosting),
     ];

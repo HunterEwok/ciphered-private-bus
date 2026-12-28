@@ -386,6 +386,15 @@ pub(super) struct Peer {
     pub(super) pipe: Pipe,
 }
 
+impl Peer {
+    /// Whether the events have still to say something of the device: of its marks or of its display name.
+    pub(super) const fn owes_report(&self) -> bool {
+        self.reported.name_owed
+            || self.marks.suspended != self.reported.suspended
+            || self.marks.key_revoked != self.reported.key_revoked
+    }
+}
+
 /// One entry of the table of peers: a device whose session the core holds, or nothing.
 #[derive(Debug, Default)]
 pub struct PeerSlot {

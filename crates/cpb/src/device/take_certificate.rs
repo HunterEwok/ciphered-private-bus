@@ -30,6 +30,7 @@ use super::host::{set_bit, split_marks};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::messages::longest_certificate;
 use super::names::{RecordKind, Rule};
+use super::peers::Peer;
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::store::{StoreContent, StoreQueue, StoreSlot};
@@ -438,20 +439,22 @@ impl Core<'_> {
     }
 
     /// Reports what the group state certificate in force changed since the last events: each suspension and
-    /// key revocation, and then the readiness of the core (format 6.7, 9.5). What finds no room in the table
-    /// of events goes at a later step.
-    pub(super) fn report_certificate(&mut self) -> Result<(), Failure> {
-        let reported = if self.hosted.is_some() { self.report_hosted_marks()? } else { self.report_held_marks()? };
+    /// key revocation, and then the readiness of the core (format 6.7, 9.5); after them the display names
+    /// that came with a line. What finds no room in the table of events goes at a later step.
+    pub(super) fn report_certificate_and_names(&mut self) -> Result<(), Failure> {
+        // Every call into the core comes here, and hardly one has anything to report of a device.
+        let owed = self.peer_table.iter().filter_map(|entry| entry.peer.as_ref()).any(Peer::owes_report);
+        let reported = if self.hosted.is_some() { self.report_hosted_marks()? } else { self.report_held_marks(owed)? };
         if reported && self.is_ready() && !self.certificate.reported.ready && self.events.has_room(self.event_table) {
             self.report(Event::Ready)?;
             self.certificate.reported.ready = true;
         }
-        Ok(())
+        if owed { self.report_names() } else { Ok(()) }
     }
 
-    /// A group member reports its own suspension, and then the marks of the devices whose sessions it holds.
-    /// Gives whether nothing is left to report.
-    fn report_held_marks(&mut self) -> Result<bool, Failure> {
+    /// A group member reports its own suspension, and then, if any is `owed`, the marks of the devices whose
+    /// sessions it holds. Gives whether nothing is left to report.
+    fn report_held_marks(&mut self, owed: bool) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let suspended = self.certificate.own_suspended;
         if suspended != self.certificate.reported.suspended {
@@ -462,9 +465,11 @@ impl Core<'_> {
             self.report(Event::SuspensionChanged { device, suspended })?;
             self.certificate.reported.suspended = suspended;
         }
-        for slot in 0..self.peer_table.len() {
-            if !self.report_marks_of(slot)? {
-                return Ok(false);
+        if owed {
+            for slot in 0..self.peer_table.len() {
+                if !self.report_marks_of(slot)? {
+                    return Ok(false);
+                }
             }
         }
         Ok(true)

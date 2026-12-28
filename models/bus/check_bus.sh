@@ -246,8 +246,8 @@ one() {
       case "$exp" in
         # only the change of a cell that holds what a device may forget: the removal must name one of them
         "memory "*) p=${exp#memory }; case "$n" in
-            *__u_seen|*__u_threshold_t|*__u_next_t|*__u_held_l) echo "PASS holds $p $(at $p), when $what: it only frees memory";;
-            *) echo "FAIL holds $p $(at $p): $n is not the change of seen, threshold_t, next_t or held_l";;
+            *__u_seen|*__u_threshold_t|*__u_next_t|*__u_held_l|*__u_answer_kept) echo "PASS holds $p $(at $p), when $what: it only frees memory";;
+            *) echo "FAIL holds $p $(at $p): $n is not the change of seen, threshold_t, next_t, held_l or answer_kept";;
           esac;;
         "witness "*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
           if absent $T/sw/kill_$n.pyv; then echo "PASS breakage $i $(at $i), when $what: the run is gone, no property is lost"; else echo "FAIL breakage $i $(at $i): the run still exists when $what"; fi;;

@@ -3,9 +3,9 @@
 # Removals that do not break the proof, each with the reason it is accepted.
 # "witness R": the removal makes the bus do less; the run R of bus_traces.pyv.part must become impossible with it.
 # "memory P": the property P holds all the same; the update only drops what a forgetting step frees, or clears memory
-# that is never read again (its key names a session or a group state the device has left) or is set anew before it is
-# read again; a device that keeps it is as safe and refuses the same. Only a change of `seen`, `threshold_t`, `next_t`
-# or `held_l` may be listed so.
+# that is never read again (its key names a session or a group state the device has left, or its pipe has ended) or is
+# set anew before it is read again; a device that keeps it is as safe and refuses the same. Only a change of `seen`,
+# `threshold_t`, `next_t`, `held_l` or `answer_kept` may be listed so.
 # "again X": the condition follows from the other conditions of the step and the proved properties, save where X
 # holds; without it the step is only taken once more there (`false`: nowhere, the condition follows everywhere).
 # The step with the condition turned round and X denied never fires in a state where the proved properties hold.
@@ -28,3 +28,11 @@ take_announce__u_seen memory packet_is_accepted_at_most_once
 take_state__u_seen memory packet_is_accepted_at_most_once
 restart__u_threshold_t memory packet_is_accepted_at_most_once
 recv_setup__u_threshold_t witness threshold_makes_room_and_open_transfers_go_on
+announce__u_must_announce witness device_announces_its_session_once_in_a_group_state
+bootstrap__u_admitting witness host_and_a_new_device_hold_common_keys_before_it_is_named
+take_state__u_answer_kept memory linked_group_members_have_common_keys
+restart__u_answer_kept memory linked_group_members_have_common_keys
+open_first_packet__u_answer_kept memory linked_group_members_have_common_keys
+see_line__u_answer_kept memory linked_group_members_have_common_keys
+take_evidence__u_answer_kept memory linked_group_members_have_common_keys
+host_evidence__u_answer_kept memory linked_group_members_have_common_keys

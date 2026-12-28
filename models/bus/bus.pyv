@@ -338,7 +338,8 @@
 # The model is wider than the bus in the places below, and every property is proved with them.
 # Packets here do not ask for the keys of the pipe: a device sends and takes them by the sessions and the group states
 # alone, also where the two have no common keys yet. A group member that ends a pipe for a lost permission
-# (`see_line`) keeps the session it holds of the other device.
+# (`see_line`) keeps the session it holds of the other device, and may end the pipe before it holds the line that shows
+# the loss. A device takes the answer of another one also after a permission between the two was taken away.
 # A device that was never bootstrapped into the group announces its session, takes announcements and evidence that a
 # key is copied and passes into the next epoch by its owner key update record (`pass_epoch`: a host bootstraps only a
 # device of its own epoch), and a device that joined it takes the announcement of any device, not only of a member a
@@ -1131,7 +1132,7 @@ transition bootstrap(h: dev, d: dev)
   !copied(d, h) &
   (new(from_copied) <-> from_copied | copied(d, h)) &
   !pending(d) &
-  (new(admitting(D, F)) <-> admitting(D, F) | D = h & F = d) &
+  (new(admitting(D, F)) <-> admitting(D, F) | D = h & F = d & !member(known(h), d)) &
   (new(must_announce(D)) <-> must_announce(D) | D = d) &
   (cut_off(h, boot(h), d, boot(d)) -> bad(d))
 
@@ -1176,7 +1177,7 @@ transition bootstrap(h: dev, d: dev)
 # epoch whose record it keeps is the epoch it holds; the host, and the host that takes the group closure of its epoch,
 # keep the records they held.
 transition take_state(d: dev, e: gstate)
-  modifies hosting, stateless, held_host, other_host_taken, closing, closed_from, known, max_known, has_l, held_l, ever_l, next_t, mine, open, seen, threshold_t, forgot_t, peer, has_peer, adopted, oepoch, hlow, left, moved, pending, gone, ended, removed, rm_by, back_state, acted, stop_used, close_used, holds_key, took_key, must_announce, own_answer, other_answer, answer_kept, cut_off, admitting, mark_seen, answer_due, answer_to_host_due
+  modifies hosting, stateless, held_host, other_host_taken, closing, closed_from, known, max_known, has_l, held_l, ever_l, next_t, mine, open, seen, threshold_t, forgot_t, peer, has_peer, adopted, oepoch, hlow, left, moved, pending, gone, ended, removed, rm_by, back_state, acted, stop_used, close_used, holds_key, took_key, must_announce, own_answer, other_answer, answer_kept, cut_off, admitting, mark_seen, answer_due
   !le_g(e, known(d)) & bound(d) & issued(e) & chained(oepoch(d), g_epoch(e)) &
   (new(back_state) <-> back_state | left(d, g_epoch(e))) &
   !le_g(e, shown(d)) &
@@ -1232,9 +1233,8 @@ transition take_state(d: dev, e: gstate)
   (new(answer_kept(D, F)) <-> answer_kept(D, F) & !(D = d & host(e, d) & !member(e, F) & !admitting(d, F))) &
   (new(cut_off(D, N, F, S)) <-> cut_off(D, N, F, S) | D = d & host(e, d) & !member(e, F) & !admitting(d, F) & N = boot(d) & own_answer(d, F, S)) &
   (new(admitting(D, F)) <-> admitting(D, F) & !(D = d & member(e, F))) &
-  (new(mark_seen(D, F)) <-> mark_seen(D, F) & D != d) &
   (new(answer_due(D, N, E, F, S)) <-> answer_due(D, N, E, F, S) | D = d & N = boot(d) & E = e & member(e, d) & !host(e, d) & !host(e, F) & answer_kept(d, F) & own_answer(d, F, S) & g_epoch(e) = oepoch(d) & !must_renew(d)) &
-  (new(answer_to_host_due(D, N, F, S)) <-> answer_to_host_due(D, N, F, S) | D = d & N = boot(d) & member(e, d) & !host(e, d) & !host(e, F) & answer_kept(d, F) & own_answer(d, F, S) & g_epoch(e) = oepoch(d) & !must_renew(d))
+  (new(mark_seen(D, F)) <-> mark_seen(D, F) & D != d)
 
 # A device takes the owner key update record of the epoch it holds on its own, whoever brings it, and passes into the
 # next epoch (format 6.5; `PassEpoch` in the model of the keys): it holds the next epoch, with no owner key of it until
@@ -1394,7 +1394,7 @@ transition take_announce(d: dev, f: dev, s: sess)
 # first time it did not exchange packets with that device. Anybody may bring the announcement again (4).
 transition take_announce_again(d: dev, f: dev, s: sess)
   modifies answer_made, made_twice, answer_due, answer_to_host_due, announcement_due, cut_off, own_answer, answer_kept, from_copied, mark_used, acted, stop_used, close_used
-  peer(d, f, s) & d != f &
+  peer(d, f, s) &
   (new(from_copied) <-> from_copied | copied(d, f)) &
   !marked(d, f) &
   (new(mark_used) <-> mark_used | marked(d, f)) &
@@ -1421,12 +1421,12 @@ transition adv_answer(f: dev, s: sess, d: dev, n: sess)
 
 # A device takes the answer of another device to its current session: it holds the keys of the pipe once it has made its
 # own answer and taken this one. An answer is discarded like an announcement (`refuses`), and this one is of the
-# session the device holds of the sender. It is taken here with any line, though a line that does not fit is a reason to
-# discard it: this step leaves such an answer among those still to be delivered.
+# session the device made its own answer for. It is taken here with any line, though a line that does not fit is a
+# reason to discard it: this step leaves such an answer among those still to be delivered.
 transition take_answer(d: dev, f: dev, s: sess)
   modifies other_answer, had_keys, answer_due, answer_to_host_due, from_copied, mark_used, acted, stop_used, close_used
   (answer_made(f, s, d, boot(d)) | answer_forged(f, s, d, boot(d))) &
-  peer(d, f, s) & own_answer(d, f, s) & answers(d, f, s) &
+  own_answer(d, f, s) &
   (new(from_copied) <-> from_copied | copied(d, f)) &
   !marked(d, f) &
   (new(mark_used) <-> mark_used | marked(d, f)) &
@@ -1445,7 +1445,7 @@ transition take_answer(d: dev, f: dev, s: sess)
 # erased (format 7.2). The adversary makes such a packet once it has captured one of the two.
 transition open_first_packet(d: dev, f: dev, s: sess)
   modifies answer_kept, acted, stop_used, close_used
-  own_answer(d, f, s) & other_answer(d, f, s) & (had_keys(f, s, d, boot(d)) | bad(f) | bad(d)) &
+  other_answer(d, f, s) & (had_keys(f, s, d, boot(d)) | bad(f) | bad(d)) &
   (new(answer_kept(D, F)) <-> answer_kept(D, F) & !(D = d & F = f)) &
   !stopped(d) &
   !closing(d) &
@@ -1460,7 +1460,7 @@ transition open_first_packet(d: dev, f: dev, s: sess)
 # (format 7.1, R-106).
 transition see_line(d: dev, f: dev)
   modifies own_answer, other_answer, answer_kept, must_renew, acted, stop_used, close_used
-  !hosting(d) & known(d) != zero & member(known(d), f) & !exchange(d, f) & d != f &
+  !hosting(d) & known(d) != zero & !exchange(d, f) &
   (new(must_renew(D)) <-> must_renew(D) | D = d & (exists S. own_answer(d, f, S))) &
   (new(own_answer(D, F, S)) <-> own_answer(D, F, S) & !(D = d & F = f)) &
   (new(other_answer(D, F, S)) <-> other_answer(D, F, S) & !(D = d & F = f)) &
@@ -2830,6 +2830,8 @@ invariant [group_state_shown_at_the_bootstrapping_is_approved] shown(D) = zero |
 # helps `linked_group_members_have_common_keys`
 invariant [only_a_device_with_a_group_state_has_to_renew_its_session] must_renew(D) -> known(D) != zero
 # helps `linked_group_members_have_common_keys`
+invariant [session_is_renewed_only_after_an_answer_made_in_it] must_renew(D) -> (exists F, S. answer_made(D, boot(D), F, S)) | copied(D, D)
+# helps `linked_group_members_have_common_keys`
 invariant [answer_is_made_only_by_a_device_bound_to_the_group] answer_made(D, N, F, S) -> bound(D)
 # helps `group_member_and_its_host_have_common_keys`
 invariant [host_is_bound_to_the_group] hosting(D) -> bound(D)
@@ -2853,6 +2855,12 @@ invariant [keys_of_a_pipe_are_kept_until_the_pipe_ends] had_keys(D, boot(D), F, 
 invariant [answer_is_dropped_only_once_the_other_device_has_the_keys] own_answer(D, F, S) & !answer_kept(D, F) -> had_keys(F, S, D, boot(D)) | bad(F) | bad(D)
 # helps `linked_group_members_have_common_keys`
 invariant [revocation_a_device_holds_is_remembered_in_its_session] marked(D, F) -> mark_seen(D, F)
+# helps `group_member_and_its_host_have_common_keys`
+invariant [host_admits_only_a_device_its_group_state_does_not_name] admitting(H, D) -> !member(known(H), D)
+# helps `linked_group_members_have_common_keys`
+invariant [answer_is_erased_only_once_the_device_holds_the_keys] own_answer(D, F, S) & !answer_kept(D, F) -> other_answer(D, F, S)
+# helps `nothing_is_accepted_from_a_device_whose_key_is_copied`
+invariant [no_pipe_is_held_with_a_device_whose_key_is_copied] own_answer(D, F, S) -> D != F & !copied(D, F)
 # helps `group_member_and_its_host_have_common_keys`
 invariant [device_its_group_state_names_as_the_host_acts_as_the_host] host(known(D), D) & g_epoch(known(D)) = oepoch(D) -> hosting(D) | removed(D)
 # helps `linked_group_members_have_common_keys`

@@ -334,13 +334,13 @@ MUTS = {
   # state; no new session after a pipe that a lost permission ended, or only after one that had its keys; a device
   # named, or bootstrapped, again in the session in which the host left it out
   'a_device_does_not_announce_its_session_in_a_new_group_state': (COMMON_KEYS, step('take_state', mod('must_announce'), (ANNOUNCE_AGAIN, ""))),
-  'an_answer_is_not_sent_again_in_a_new_group_state': ('answer_of_a_linked_member_has_arrived_or_is_on_its_way', step('take_state', mod('answer_due'), (ANSWER_AGAIN, ""))),
+  'an_answer_is_not_sent_again_in_a_new_group_state': (COMMON_KEYS_OF_MEMBERS + ' ' + 'answer_of_a_linked_member_has_arrived_or_is_on_its_way', step('take_state', (", answer_due\n", "\n"), (ANSWER_AGAIN, ""))),
   'an_answer_is_not_sent_again_when_the_announcement_comes_again': (COMMON_KEYS, [("(!own_answer(d, f, s) | answer_kept(d, f))", "!own_answer(d, f, s)", 4)]),
   'the_host_discards_an_announcement_beside_an_earlier_line': (COMMON_KEYS_WITH_THE_HOST, [(FITS, FITS.replace("hosting(d) | host_of(d, f)", "hosting(d) & (e = known(d) | e = zero) | !hosting(d) & host_of(d, f)"), 1)]),
-  'a_lost_permission_begins_no_new_session': ('answer_made_is_kept_until_its_pipe_ends', step('see_line', mod('must_renew'), (RENEW, ""))),
-  'a_lost_permission_begins_a_new_session_only_after_the_keys': ('answer_made_is_kept_until_its_pipe_ends', [(RENEW, RENEW.replace("own_answer", "other_answer"), 1)]),
+  'a_lost_permission_begins_no_new_session': (ONE_ANSWER + ' ' + 'answer_made_is_kept_until_its_pipe_ends', step('see_line', mod('must_renew'), (RENEW, ""))),
+  'a_lost_permission_begins_a_new_session_only_after_the_keys': (ONE_ANSWER + ' ' + 'answer_made_is_kept_until_its_pipe_ends', [(RENEW, RENEW.replace("own_answer", "other_answer"), 1)]),
   'a_device_left_out_is_named_again_in_the_same_session': (COMMON_KEYS_WITH_THE_HOST, step('take_state', (NAMED_AGAIN, ""))),
-  'a_device_left_out_is_bootstrapped_again_in_the_same_session': ('host_exchanges_with_no_session_it_left_out', step('bootstrap', (" &\n  (cut_off(h, boot(h), d, boot(d)) -> bad(d))\n", "\n"))),
+  'a_device_left_out_is_bootstrapped_again_in_the_same_session': (COMMON_KEYS_WITH_THE_HOST + ' ' + 'host_exchanges_with_no_session_it_left_out', step('bootstrap', (" &\n  (cut_off(h, boot(h), d, boot(d)) -> bad(d))\n", "\n"))),
 }
 # The alarms. Many properties say "this flag is never raised"; such a property is empty at a step that does not raise
 # the flag. For every step that sends or accepts a packet or a certificate packet and every flag it must carry: the

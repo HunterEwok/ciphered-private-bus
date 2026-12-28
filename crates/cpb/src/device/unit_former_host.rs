@@ -18,7 +18,8 @@
 use super::Core;
 use super::config::{Config, Limits};
 use super::events::{
-    EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
+    EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_GROUP_STATE_ACCEPTED,
+    EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
 };
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
@@ -937,7 +938,7 @@ fn a_host_told_that_its_key_is_not_in_the_group_shows_its_group_state_and_learns
 }
 
 #[test]
-fn a_host_with_no_room_for_the_event_of_the_loss_stays_the_host_and_then_is_none_before_it_goes_on() {
+fn a_host_with_no_room_for_all_the_events_of_the_loss_stays_the_host_and_then_goes_on_at_once() {
     let mut memories = memories(&former_config(), DEVICES);
     let (mut nodes, group, first_round) = settled(&mut memories, former_config());
     settle(&mut nodes);
@@ -962,18 +963,23 @@ fn a_host_with_no_room_for_the_event_of_the_loss_stays_the_host_and_then_is_none
     write_records(&mut host.core);
     let logged: Vec<_> = core::iter::from_fn(|| host.core.poll_log().unwrap()).collect();
     assert!(logged.iter().all(|record| record.status == Status::Ok), "to wait is no failure: {logged:?}");
+    // Room for no event, and then for one, that of the loss and not that of the group state: it is the host
+    // in all it holds.
+    for polled in 0..2 {
+        host.core.handle_timeout(MESSAGE_TIME).unwrap();
+        let state = host.core.state();
+        assert_eq!((state.role, state.ready, state.group_state_number), (Role::Host, true, EARLIER), "{polled}");
+        assert!(host.core.is_group_host() && host.core.group.unwrap().hosts, "{polled}");
+        host.core.poll_event().unwrap().unwrap();
+    }
+    // Room for both.
+    assert!(poll_message(&mut host.core).is_none(), "nothing of the host goes on");
     let state = host.core.state();
-    assert_eq!((state.role, state.ready, state.group_state_number), (Role::Host, true, EARLIER));
-    // Room for one event: the loss, and the group state waits for room for its own.
-    host.core.poll_event().unwrap().unwrap();
-    assert!(poll_message(&mut host.core).is_none());
-    let state = host.core.state();
-    assert_eq!((state.role, state.ready, state.group_state_number), (Role::Member, false, EARLIER));
+    assert_eq!((state.role, state.ready, state.group_state_number), (Role::Member, false, LATER));
     assert_eq!((state.host_number, host.core.certify_group_state(MESSAGE_TIME)), (0, Err(Status::NotHost)));
-    assert!(poll_record(&mut host.core).is_none(), "its records stay until it is a group member");
     let kinds = host.event_kinds();
-    assert!(kinds.contains(&EVENT_KIND_HOST_LOST));
-    assert_eq!((host.core.state().role, host.core.state().group_state_number), (Role::Member, LATER));
+    let end = [EVENT_KIND_HOST_LOST, EVENT_KIND_GROUP_STATE_ACCEPTED];
+    assert!(kinds.ends_with(&end), "{kinds:?}");
 }
 
 #[test]
@@ -1081,7 +1087,7 @@ fn evidence_a_former_host_takes_before_it_knows_the_new_host_waits_for_that_host
 }
 
 #[test]
-fn a_former_host_hands_no_evidence_to_itself_while_its_group_state_waits() {
+fn a_host_hands_no_evidence_to_itself_while_the_group_state_of_another_host_waits() {
     let mut memories = memories(&former_config(), DEVICES);
     let (mut nodes, group, first_round) = settled(&mut memories, former_config());
     let groups = epochs(&nodes, 1);
@@ -1103,14 +1109,14 @@ fn a_former_host_hands_no_evidence_to_itself_while_its_group_state_waits() {
     give(&mut host.core, &anyone(), &host_line).unwrap();
     fill_events(&mut host.core);
     write_records(&mut host.core);
-    // Room for the events of the loss and of the evidence, not for those of the later epoch.
+    // Room for the event of the evidence, not for those of the loss and of the later epoch.
     for _ in 0..2 {
         host.core.poll_event().unwrap().unwrap();
     }
     assert!(poll_message(&mut host.core).is_none());
     written(host, &evidence_record);
     assert!(poll_message(&mut host.core).is_none(), "the host it holds is itself");
-    assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Member, group.epoch));
+    assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Host, group.epoch));
     host.take_events();
     assert!(host.events.iter().any(|event| matches!(event, Event::CopiedKeyEvidence { .. })));
     assert_eq!(host.core.state().role, Role::Stopped);

@@ -166,14 +166,12 @@ impl Core<'_> {
     }
 
     /// Before the core takes what makes it a group member or stops it: a host reports
-    /// `CPB_EVENT_HOST_LOST` and drops what it holds of the group it hosted. False while the table of
-    /// events has no room for that.
-    pub(super) fn stop_hosting(&mut self) -> Result<bool, Failure> {
+    /// `CPB_EVENT_HOST_LOST` and drops what it holds of the group it hosted. The caller goes on with the
+    /// rest of its change at once, so it makes sure before that the table of events has room for this
+    /// event ([`Self::events_of_a_lost_host`]) and for its own.
+    pub(super) fn stop_hosting(&mut self) -> Result<(), Failure> {
         if !self.is_group_host() {
-            return Ok(true);
-        }
-        if !self.events.has_room(self.event_table) {
-            return Ok(false);
+            return Ok(());
         }
         self.report(Event::HostLost)?;
         self.former_host.stage = Stage::Lost;
@@ -187,7 +185,12 @@ impl Core<'_> {
         self.transmit = None;
         self.clear_reply = None;
         self.step(SECTION_FORMER_HOST, here!());
-        Ok(true)
+        Ok(())
+    }
+
+    /// The events [`Self::stop_hosting`] reports: one at a host, none at any other device.
+    pub(super) fn events_of_a_lost_host(&self) -> usize {
+        usize::from(self.is_group_host())
     }
 
     /// The core is a group member in the epoch of `held`: a former host goes on as one. It forgets the

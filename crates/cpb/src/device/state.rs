@@ -739,15 +739,14 @@ impl Core<'_> {
         let Some(pending) = self.pending_state.filter(|pending| pending.unconfirmed == 0) else {
             return Ok(());
         };
-        if !self.stop_hosting()? {
-            return Ok(());
-        }
         let begins_session = self.begins_session(pending);
-        if self.events.room(self.event_table) < self.commit_events(pending)
+        let events = self.events_of_a_lost_host().saturating_add(self.commit_events(pending));
+        if self.events.room(self.event_table) < events
             || (begins_session && !StoreQueue::has_room(self.store_table, EPOCH_RECORDS))
         {
             return Ok(());
         }
+        self.stop_hosting()?;
         self.commit_group_state(pending)
     }
 

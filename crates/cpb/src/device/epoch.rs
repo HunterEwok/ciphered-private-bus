@@ -330,15 +330,14 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored) else { return Ok(()) };
-        if !self.stop_hosting()? {
+        // It reports `CPB_EVENT_EPOCH_CHANGED`, after `CPB_EVENT_HOST_LOST` at a host; the largest boot
+        // count has no session after it, and the core stops (format 13.2). Nothing changes before all has
+        // room.
+        let events = self.events_of_a_lost_host().saturating_add(self.events_before_session());
+        if self.events.room(self.event_table) < events || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(());
         }
-        // It reports `CPB_EVENT_EPOCH_CHANGED`; the largest boot count has no session after it, and the
-        // core stops (format 13.2).
-        let room = self.events.room(self.event_table);
-        if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
-            return Ok(());
-        }
+        self.stop_hosting()?;
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
         held.hosts = false;

@@ -216,11 +216,11 @@ impl Core<'_> {
             }
             return Ok(());
         }
-        let hosts = self.is_group_host();
-        if !self.stop_hosting()? {
-            return Ok(());
-        }
-        if hosts {
+        if self.is_group_host() {
+            if !self.events.has_room(self.event_table) {
+                return Ok(());
+            }
+            self.stop_hosting()?;
             pending.was_host = true;
             self.pending_ending = Some(pending);
             self.begin_deletions_before_stop();

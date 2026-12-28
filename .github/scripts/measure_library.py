@@ -11,10 +11,12 @@ include/cpb.h, and the size of its code and static memory on a microcontroller.
   measure_library.py stacks TARGET [--summary FILE]
                                                    the same check of every build, one after the other; a line
                                                    for each at the end, added to FILE as well
-  measure_library.py size TARGET BUILD             size of the code and of the static memory
+  measure_library.py size TARGET BUILD             size of the code and of the static memory; fails if the
+                                                   build has a limit of flash there and exceeds it
   measure_library.py list                          the targets and builds, one pair on a line
 
-Targets, builds and limits are in .github/measurements.toml.
+Targets, builds and limits are in .github/measurements.toml. A build is of the profile `release` of
+Cargo.toml, or of the profile it names.
 
 Stack. The method is static analysis of the call graph with the frame sizes that the compiler
 itself reports (-Z emit-stack-sizes), as in the tool cargo-call-stack; that tool reads only whole
@@ -28,6 +30,9 @@ standard library's `core` is built with the library, because the precompiled one
 sizes; the compiler is the one of rust-toolchain.toml, with its unstable options allowed. The library
 allocates nothing, so `alloc` is not built. A build that holds a library in C has that library compiled
 by Clang, which writes the same representation and the same frame sizes; both programs must be on PATH.
+A profile that optimizes the whole library at once writes the library as one module, and the stack is
+measured on that module, with the functions as they stand in the library; the modules of the crates,
+written before, are left out.
 
 The result is a bound from above, with these exceptions:
 
@@ -77,9 +82,17 @@ import llvm_call_graph as ir
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = ROOT / ".github" / "measurements.toml"
 INTERFACE = ROOT / "docs" / "spec" / "api.toml"
+PROFILES = ROOT / "Cargo.toml"
 OUTPUT = ROOT / "target" / "measurements"
 LIBRARY_CRATE = "cpb-ffi"
 LIBRARY_FILE = "libcpb_ffi.a"
+LIBRARY_MODULE_PREFIX = "cpb_ffi-"
+# The profile of a build that names none, and the values of `lto` in a profile that optimize the
+# whole library at once.
+RELEASE_PROFILE = "release"
+WHOLE_LIBRARY_AT_ONCE = (True, "fat")
+# Where Cargo puts the modules that the compiler of Rust writes, one for every crate.
+CRATE_MODULES_FOLDER = "deps"
 # The compiler and the archiver of a library in C. The archiver of the system may read only objects of
 # its own processor.
 C_COMPILER = "clang"
@@ -120,10 +133,13 @@ class Target:
 
 @dataclass(frozen=True)
 class Build:
-    """A build of the library: what Cargo is told, and the flags of the compiler of Rust."""
+    """A build of the library: what Cargo is told, the flags of the compiler of Rust, the profile of
+    Cargo.toml, and whether that profile optimizes the whole library at once."""
 
     cargo_arguments: list[str]
     rustflags: list[str]
+    profile: str = RELEASE_PROFILE
+    is_whole_at_once: bool = False
 
 
 @dataclass(frozen=True)
@@ -137,15 +153,22 @@ class Config:
     limits: dict[str, dict[str, int]]
     # The builds that are measured on every target without a limit.
     without_limit: frozenset[str]
+    # The flash that a build may take on a microcontroller; a build without a limit is only measured.
+    flash_limits: dict[str, dict[str, int]]
 
     def limit(self, target: str, build: str) -> int | None:
         """The deepest stack allowed for a build of a target, None if it is not set."""
         return self.limits.get(target, {}).get(build)
 
+    def flash_limit(self, target: str, build: str) -> int | None:
+        """The flash allowed for a build on a target, None if it is not set."""
+        return self.flash_limits.get(target, {}).get(build)
 
-def read_config(text: str) -> Config:
-    """Reads the text of measurements.toml."""
+
+def read_config(text: str, profiles: str | None = None) -> Config:
+    """Reads the text of measurements.toml; `profiles` is the text of Cargo.toml, read if not given."""
     data = tomllib.loads(text)
+    known = tomllib.loads(PROFILES.read_text(encoding="utf-8") if profiles is None else profiles)["profile"]
     targets = {
         name: Target(
             name,
@@ -157,9 +180,13 @@ def read_config(text: str) -> Config:
         )
         for name, table in data["target"].items()
     }
-    builds = {
-        name: Build(table["cargo_arguments"], table.get("rustflags", [])) for name, table in data["build"].items()
-    }
+    builds = {}
+    for name, table in data["build"].items():
+        profile = table.get("profile", RELEASE_PROFILE)
+        if profile not in known:
+            raise MeasureError(f"the build {name} names a profile that Cargo.toml has not: {profile}")
+        is_whole_at_once = known[profile].get("lto", False) in WHOLE_LIBRARY_AT_ONCE
+        builds[name] = Build(table["cargo_arguments"], table.get("rustflags", []), profile, is_whole_at_once)
     activations = data["activations_in_a_circle"]
     for function, count in activations.items():
         if not isinstance(count, int) or count < 1:
@@ -175,7 +202,20 @@ def read_config(text: str) -> Config:
         if without_limit & set(by_build):
             both = ", ".join(sorted(without_limit & set(by_build)))
             raise MeasureError(f"builds with a stack limit on {target} are in stack_without_limit too: {both}")
-    return Config(targets, builds, activations, limits, without_limit)
+    return Config(targets, builds, activations, limits, without_limit, read_flash_limits(data, targets, builds))
+
+
+def read_flash_limits(
+    data: dict[str, dict[str, dict[str, int]]], targets: dict[str, Target], builds: dict[str, Build]
+) -> dict[str, dict[str, int]]:
+    """The limits of flash in `data`, each of a build on a microcontroller."""
+    limits = data["flash_limit_bytes"]
+    boards = {name for name, target in targets.items() if target.board is not None}
+    for target, by_build in limits.items():
+        if target not in boards or not set(by_build) <= set(builds):
+            names = ", ".join(by_build)
+            raise MeasureError(f"a limit of flash names no microcontroller or no build: {target}: {names}")
+    return limits
 
 
 def interface_functions() -> list[str]:
@@ -195,13 +235,18 @@ def run(command: list[str], environment: dict[str, str] | None = None) -> str:
     return done.stdout
 
 
-def build_library(target: Target, arguments: list[str], folder: Path, environment: dict[str, str]) -> Path:
+def build_library(
+    target: Target, build: Build, arguments: list[str], folder: Path, environment: dict[str, str]
+) -> Path:
     """Builds the static library into the empty `folder` and returns the folder of its files."""
     if folder.exists():
         shutil.rmtree(folder)
-    command = ["cargo", "build", "--package", LIBRARY_CRATE, "--release", "--locked"]
+    # Cargo optimizes a whole library at once only when it is asked for the static library alone,
+    # without the library for Rust that the crate makes beside it.
+    asked = ["rustc", "--crate-type", "staticlib"] if build.is_whole_at_once else ["build"]
+    command = ["cargo", *asked, "--package", LIBRARY_CRATE, "--profile", build.profile, "--locked"]
     run([*command, "--target", target.triple, "--target-dir", str(folder), *arguments], environment)
-    return folder / target.triple / "release"
+    return folder / target.triple / build.profile
 
 
 # A function in the graph: the name of its module and its own name.
@@ -580,10 +625,21 @@ def runtime_functions(graph: CallGraph) -> list[Node]:
     return list(found)
 
 
-def read_modules(folder: Path, target: Target) -> dict[str, CompiledModule]:
-    """Every module that the compiler wrote below `folder`: its representation and its object."""
+def is_in_whole_library(path: Path) -> bool:
+    """Whether a module stands in a library that was optimized at once: of the modules of the crates
+    only the library's own, which then holds every crate, and the runtime, which is never joined."""
+    return path.parent.name != CRATE_MODULES_FOLDER or path.name.startswith(
+        (LIBRARY_MODULE_PREFIX, RUNTIME_MODULE_PREFIX)
+    )
+
+
+def read_modules(folder: Path, target: Target, is_whole_at_once: bool = False) -> dict[str, CompiledModule]:
+    """Every module that the compiler wrote below `folder`: its representation and its object. Of a
+    library that was optimized at once, only the modules that stand in it."""
     modules = {}
     for path in sorted(folder.rglob("*.ll")):
+        if is_whole_at_once and not is_in_whole_library(path):
+            continue
         code = ir.read_module(path.read_text(encoding="utf-8"), target.pointer_bytes)
         compiled = path.with_suffix(".o")
         if not compiled.exists():
@@ -693,9 +749,10 @@ def stack_of(config: Config, target: Target, build: str) -> tuple[StackResult, b
         "CFLAGS": "-fstack-size-section",
         "CPB_EMIT_LLVM_IR": "1",
     }
-    arguments = ["-Z", "build-std=core", *config.builds[build].cargo_arguments]
-    folder = build_library(target, arguments, OUTPUT / f"stack-{target.name}-{build}", environment)
-    graph = CallGraph(read_modules(folder, target), target)
+    built = config.builds[build]
+    arguments = ["-Z", "build-std=core", *built.cargo_arguments]
+    folder = build_library(target, built, arguments, OUTPUT / f"stack-{target.name}-{build}", environment)
+    graph = CallGraph(read_modules(folder, target, built.is_whole_at_once), target)
     result = measure_stack(graph, interface_functions(), config.activations)
     limit = config.limit(target.name, build)
     passed, verdict = judge(result, target.name, build, limit, needs_limit=build not in config.without_limit)
@@ -788,14 +845,23 @@ def linker() -> Path:
     return sysroot / "lib" / "rustlib" / host / "bin" / "rust-lld"
 
 
+def judge_flash(flash: int, target: str, build: str, limit: int | None) -> tuple[bool, str]:
+    """Whether a library that takes `flash` bytes is within its limit, or has none, and what to say of it."""
+    name = f"flash_limit_bytes.{target}.{build}"
+    if limit is None:
+        return True, f"The library takes {flash} bytes of flash; {name} is not set."
+    if flash <= limit:
+        return True, f"The library takes {flash} bytes of flash, within {name} = {limit}."
+    return False, f"The library takes {flash} bytes of flash, over {name} = {limit}."
+
+
 def size_command(config: Config, target: Target, build: str) -> int:
-    """Builds and links the library as it is shipped, and prints its size."""
+    """Builds and links the library as it is shipped, prints its size and compares it with the limit."""
     if target.board is None:
         raise MeasureError(f"the target {target.name} is no microcontroller")
-    environment = {"RUSTFLAGS": " ".join(config.builds[build].rustflags), "CC": C_COMPILER, "AR": C_ARCHIVER}
-    folder = build_library(
-        target, config.builds[build].cargo_arguments, OUTPUT / f"size-{target.name}-{build}", environment
-    )
+    built = config.builds[build]
+    environment = {"RUSTFLAGS": " ".join(built.rustflags), "CC": C_COMPILER, "AR": C_ARCHIVER}
+    folder = build_library(target, built, built.cargo_arguments, OUTPUT / f"size-{target.name}-{build}", environment)
     image = folder / "image.elf"
     kept = [f"--undefined={name}" for name in interface_functions()]
     options = ["-flavor", "gnu", "--gc-sections", "--entry=0", *kept]
@@ -805,7 +871,9 @@ def size_command(config: Config, target: Target, build: str) -> int:
     print(f"  {size.flash():>9}  flash: {size.code} code, {size.constants} constants, {size.initialized_data} data")
     print(f"  {size.static_memory():>9}  static memory: {size.initialized_data} data, {size.zeroed_data} zeroed")
     print(f"  {size.unwinding_tables:>9}  tables for unwinding, not counted: a firmware drops them")
-    return EXIT_PASSED
+    passed, verdict = judge_flash(size.flash(), target.name, build, config.flash_limit(target.name, build))
+    print(verdict)
+    return EXIT_PASSED if passed else EXIT_FAILED
 
 
 def list_command(config: Config) -> int:

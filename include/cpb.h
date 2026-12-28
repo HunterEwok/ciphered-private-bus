@@ -1718,8 +1718,8 @@ typedef struct cpb_log_record {
      */
     int32_t underlying_code;
     /**
-     * The place in the source of the library that made the record, as static text; never personal
-     * data.
+     * The place in the source of the library that made the record, as static text: the name of the
+     * file, without its folders, and the line; never personal data.
      */
     const char *source_location;
     /**

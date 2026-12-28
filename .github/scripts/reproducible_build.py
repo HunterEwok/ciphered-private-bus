@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 import build_platforms
+import measure_library
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -55,6 +56,8 @@ COMMIT_FIELD = "commit-hash: "
 # Two folders of different lengths, so that a path left in a library also moves what follows it.
 PLACES = ("first", "second-build-in-a-longer-folder")
 SHOWN_MEMBERS = 20
+# The libraries with every part, as `cargo build --release` makes them.
+WHOLE_INTERFACE = measure_library.Build([], [])
 
 
 class BuildError(Exception):
@@ -134,14 +137,20 @@ def library_files(folder: Path) -> list[Path]:
 
 
 def build(
-    platform: build_platforms.Platform, place: Place, arguments: Iterable[str] = (), rustflags: Iterable[str] = ()
+    platform: build_platforms.Platform, place: Place, wanted: measure_library.Build = WHOLE_INTERFACE
 ) -> list[Path]:
-    """Builds both libraries in a place, with more arguments for Cargo and more flags for the compiler, and
-    returns their files."""
+    """Makes the build `wanted` of both libraries in a place and returns their files."""
     target_folder = place.source / "target" / "reproducible"
-    command = [*build_platforms.build_command(platform), *arguments, "--target-dir", str(target_folder)]
-    run(command, place.source, build_environment(platform, place, rustflags))
-    return library_files(target_folder / platform.triple / "release")
+    if wanted.is_whole_at_once:
+        commands = build_platforms.whole_library_commands(platform, wanted.profile)
+    elif wanted.profile == build_platforms.RELEASE_PROFILE:
+        commands = [build_platforms.build_command(platform)]
+    else:
+        raise BuildError(f"the profile {wanted.profile} does not optimize the whole library at once")
+    environment = build_environment(platform, place, wanted.rustflags)
+    for command in commands:
+        run([*command, *wanted.cargo_arguments, "--target-dir", str(target_folder)], place.source, environment)
+    return library_files(target_folder / platform.triple / wanted.profile)
 
 
 def copy_source(folder: Path) -> None:
@@ -185,10 +194,7 @@ def compare(pairs: Iterable[tuple[Path, Path]]) -> bool:
 
 
 def check(
-    platform: build_platforms.Platform,
-    arguments: Iterable[str] = (),
-    kept: Path | None = None,
-    rustflags: Iterable[str] = (),
+    platform: build_platforms.Platform, wanted: measure_library.Build = WHOLE_INTERFACE, kept: Path | None = None
 ) -> int:
     """Builds the libraries in two places, compares them and copies those of the first build into `kept`."""
     results = []
@@ -198,7 +204,7 @@ def check(
             place.source.mkdir(parents=True)
             place.cargo_home.mkdir()
             copy_source(place.source)
-            results.append(build(platform, place, arguments, rustflags))
+            results.append(build(platform, place, wanted))
         if not compare(zip(*results, strict=True)):
             return 1
         if kept is not None:

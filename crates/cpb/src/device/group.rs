@@ -63,6 +63,7 @@ use crate::tree::{leaf_hash, proves_inclusion, written_leaf_hash};
 use super::config::Config;
 use super::epoch::is_recovery_key;
 use super::failure::{Failure, SECTION_RECORDS, here};
+use super::host_part::HostPart;
 use super::log::MAX_HASH_LENGTH;
 use super::names::{RecordKind, Rule};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal, current_form};
@@ -837,14 +838,14 @@ pub(crate) struct HeldGroup {
     pub(crate) own_name: bool,
     /// Whether the device is the host of its group. The group state of the epoch before may name a
     /// device as host that is no longer (format 11.6).
-    pub(crate) hosts: bool,
+    pub(crate) hosts: Option<HostPart>,
 }
 
 impl HeldGroup {
     /// Whether the device is the host of its group.
     #[must_use]
     pub(crate) const fn is_host(&self) -> bool {
-        self.hosts
+        self.hosts.is_some()
     }
 
     /// Whether the group state held names the device itself as host.
@@ -1027,7 +1028,7 @@ pub(crate) fn take_group(
         generation: state_record.generation,
         names: state_record.group_name.is_some() && own_record.name.is_some(),
         own_name: own_record.name.is_some(),
-        hosts: false,
+        hosts: None,
     }))
 }
 

@@ -756,7 +756,7 @@ fields = [
   { name = "transfer_number", type = "uint32_t", description = "The transfer number involved, or 0." },
   { name = "packet_number", type = "uint32_t", description = "The packet number involved, or 0." },
   { name = "underlying_code", type = "int32_t", description = "The code of the failure underneath, such as the code the application gave to confirm_store; 0 if none." },
-  { name = "source_location", type = "const char *", description = "The place in the source of the library that made the record, as static text; never personal data." },
+  { name = "source_location", type = "const char *", description = "The place in the source of the library that made the record, as static text: the name of the file, without its folders, and the line; never personal data." },
   { name = "dropped_before", type = "uint32_t", description = "Log records dropped since the one polled before, because the queue was full." },
   { name = "time", type = "uint64_t", description = "The time of the call, in milliseconds of the application's monotonic clock." },
   { name = "diagnostics", type = "cpb_diagnostics_mode", description = "The mode in force when the record was made: RELEASE or DEBUG." },

@@ -475,17 +475,20 @@ pub(crate) const fn structure_size(status: Status, location: &'static CStr) -> F
     Failure::new(status, SECTION_STRUCTURE_SIZES, location)
 }
 
-/// The place in this file, as `cpb` names its own.
+/// The place in a file of this crate, as `cpb` names its own: the name of the file and the line.
 macro_rules! here {
     () => {
         const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
+            const PLACE: &[u8] = cpb::device::failure::without_folders(concat!(file!(), ":", line!(), "\0").as_bytes());
+            const TEXT: [u8; PLACE.len()] = cpb::device::failure::copy_of(PLACE);
+            match ::core::ffi::CStr::from_bytes_with_nul(&TEXT) {
                 Ok(text) => text,
                 Err(_) => c"",
             }
         }
     };
 }
+pub(crate) use here;
 
 /// The bytes of a pointer and a length the caller gives: null only with length 0, and none of them
 /// in `memory`, that of the core the call is made on, where a call that changes the core may change
@@ -937,7 +940,8 @@ pub unsafe extern "C" fn cpb_core_load_record(
     unsafe {
         let memory = memory_of(core);
         with_core(core, |core| {
-            if !cfg!(feature = "host") && HOST_RECORDS.iter().any(|kind| kind.value() == record_kind) {
+            let kind = RecordKind::from_value(record_kind);
+            if !cfg!(feature = "host") && kind.is_some_and(RecordKind::is_kept_by_host) {
                 return Err(core.refuse(Failure::new(Status::NotBuilt, SECTION_BUILDS, here!())));
             }
             match given_bytes(memory, bytes, length) {
@@ -950,19 +954,6 @@ pub unsafe extern "C" fn cpb_core_load_record(
 
 /// `api.md` 2.7: the parts a build may leave out.
 const SECTION_BUILDS: &CStr = c"api 2.7";
-
-/// The records only a host keeps: a build without the host part takes none of them (`api.md` 2.7,
-/// Appendix A.4).
-const HOST_RECORDS: [RecordKind; 8] = [
-    RecordKind::FullGroupState,
-    RecordKind::GroupStateCertificate,
-    RecordKind::OwnerKeyUpdate,
-    RecordKind::OldestKeptEpoch,
-    RecordKind::HostedGroup,
-    RecordKind::AdmissionRequest,
-    RecordKind::RecoveryKeyProof,
-    RecordKind::ApprovedChange,
-];
 
 /// `cpb_core_generate_device_key`; `CPB_STATUS_NOT_BUILT` in a build without private keys in the
 /// library.

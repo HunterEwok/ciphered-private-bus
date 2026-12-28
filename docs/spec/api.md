@@ -1085,9 +1085,9 @@ and one on a wiped core. `CPB_STATUS_BLOCKED` is no failure and queues none eith
 holds the status, the check of the specification involved (Appendix A.5) and the section of the
 document that states it, the message kind and packet kind, the device, the transfer and packet
 numbers, the code of the platform underneath, the time, the diagnostics mode, and the place in the
-source of the library that made it (`source_location`). It holds no key, no payload and no display
-name. An unexpected failure is never reported as a bare general error: its record always names the
-cause.
+source of the library that made it (`source_location`): the name of the file, without its folders,
+and the line, as in `receive.rs:230`. It holds no key, no payload and no display name. An unexpected
+failure is never reported as a bare general error: its record always names the cause.
 
 ### 9.3. Debug and Release
 

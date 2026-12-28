@@ -79,10 +79,10 @@ DESCRIPTIONS = {
 LITTLE_MEMORY = "with ML-DSA for little memory"
 BUILDS = {
     "full": "the whole interface, cipher suites 0x0001 to 0x0004",
-    "without-host-suite-0x0001": "cipher suite 0x0001 alone, which has no post-quantum algorithm",
-    "without-host-suite-0x0002-mldsa-native": f"the post-quantum cipher suite 0x0002 alone, {LITTLE_MEMORY}",
-    "without-host-suite-0x0003-mldsa-native": f"the post-quantum cipher suite 0x0003 alone, {LITTLE_MEMORY}",
-    "without-host-suite-0x0004-mldsa-native": f"the post-quantum cipher suite 0x0004 alone, {LITTLE_MEMORY}",
+    "without-host-suite-0x0001-microcontroller": "suite 0x0001 alone, which has no post-quantum algorithm",
+    "without-host-suite-0x0002-mldsa-native-microcontroller": f"post-quantum suite 0x0002 alone, {LITTLE_MEMORY}",
+    "without-host-suite-0x0003-mldsa-native-microcontroller": f"post-quantum suite 0x0003 alone, {LITTLE_MEMORY}",
+    "without-host-suite-0x0004-mldsa-native-microcontroller": f"post-quantum suite 0x0004 alone, {LITTLE_MEMORY}",
 }
 # The name of the XCFramework of each library.
 FRAMEWORKS = {"cpb_ffi": "CipheredPrivateBus", "cpb_application_protocols_ffi": "CipheredPrivateBusProtocols"}
@@ -109,9 +109,10 @@ cc -std=c11 -I include program.c lib/libcpb_ffi.a -o program
 ```bat
 cl /std:c11 /MD /I include program.c lib\\cpb_ffi.lib
 ```""",
-    "device": """Every build is of a device that never hosts a group. A panic stops the device in a loop until it is
-reset, so a device needs a watchdog timer. The part of the interface that a build leaves out answers
-`CPB_STATUS_NOT_BUILT`.""",
+    "device": """Every build is of a device that never hosts a group, and is optimized for size with the Cargo profile
+`microcontroller`. `crates/cpb-ffi/README.md` in the source says what that costs in speed, and how to build a
+library that is faster and larger. A panic stops the device in a loop until it is reset, so a device needs a
+watchdog timer. The part of the interface that a build leaves out answers `CPB_STATUS_NOT_BUILT`.""",
     "folders": """The folders of `lib` have the names that the Android NDK gives the processors, `ANDROID_ABI` in a
 build with CMake, so a build links the library in the folder of its processor.""",
     "framework": """In Xcode, add one of the two frameworks to the target of the application (General, Frameworks,
@@ -124,7 +125,8 @@ MEMORY = """
 
 A device needs memory for the core and for the stack. `cpb_core_memory_size` computes the memory of the core
 from the limits of the device. The table gives it in bytes for two devices, counted with 32-bit pointers, beside
-the deepest stack that a call of the library takes.
+the deepest stack that a call of the library takes and the flash that the whole library `cpb_ffi` takes; a program
+that calls only some of its functions takes less.
 
 {table}
 
@@ -313,13 +315,13 @@ def library_rows(archive: Archive) -> list[str]:
     ]
 
 
-def stack_limit(config: measure_library.Config, triple: str, build: str) -> int:
-    """The deepest stack that CI allows a build of a target."""
+def limit_on(config: measure_library.Config, limits: dict[str, dict[str, int]], triple: str, build: str) -> int:
+    """What `limits`, one of the tables of measurements.toml, allows a build of a target."""
     for target in config.targets.values():
-        limit = config.limit(target.name, build)
+        limit = limits.get(target.name, {}).get(build)
         if target.triple == triple and limit is not None:
             return limit
-    raise KitError(f"{triple}, {build}: {measure_library.CONFIG.name} sets no limit for the stack")
+    raise KitError(f"{triple}, {build}: {measure_library.CONFIG.name} sets no limit for the stack or the flash")
 
 
 def memory_text(archive: Archive, memory: Memory, config: measure_library.Config, counted: Counted) -> str:
@@ -328,10 +330,15 @@ def memory_text(archive: Archive, memory: Memory, config: measure_library.Config
     if not archive.device:
         return ""
     names = " | ".join(device.name for device in memory.devices)
-    rows = [f"| Libraries | Stack of a call, at most | {names} |", f"| --- | --- |{' --- |' * len(memory.devices)}"]
+    rows = [
+        f"| Libraries | Flash, at most | Stack of a call, at most | {names} |",
+        f"| --- | --- | --- |{' --- |' * len(memory.devices)}",
+    ]
     for each in archive.libraries:
         cores = " | ".join(str(counted[device.name, each.build]) for device in memory.devices)
-        rows.append(f"| `{each.folder}` | {stack_limit(config, each.triples[0], each.build)} | {cores} |")
+        flash = limit_on(config, config.flash_limits, each.triples[0], each.build)
+        stack = limit_on(config, config.limits, each.triples[0], each.build)
+        rows.append(f"| `{each.folder}` | {flash} | {stack} | {cores} |")
     devices = [
         f"{device.name}: "
         + ", ".join(f"`{name}` {value}" for name, value in device.limits.items() if value)
@@ -552,9 +559,7 @@ def pack(archive: Archive, folder: Path) -> Path:
             (triple, each.build) for each in archive.libraries for triple in each.triples
         ):
             kept = Path(temporary, build, triple)
-            if reproducible_build.check(
-                platforms[triple], builds[build].cargo_arguments, kept, builds[build].rustflags
-            ):
+            if reproducible_build.check(platforms[triple], builds[build], kept):
                 raise KitError(f"{triple}, {build}: two builds of one commit differ")
             libraries = sorted(kept.iterdir())
             check_functions(libraries)

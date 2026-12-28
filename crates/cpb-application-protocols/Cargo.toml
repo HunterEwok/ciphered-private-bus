@@ -28,4 +28,4 @@ cpb = { workspace = true }
 
 [dev-dependencies]
 # The tests run two devices of one group, whose records are in crates/cpb-ffi/testdata.
-cpb = { workspace = true, features = ["key-in-library", "suite-0x0001"] }
+cpb = { workspace = true, features = ["host", "key-in-library", "suite-0x0001"] }

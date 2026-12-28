@@ -29,7 +29,7 @@ use crate::deliveries::is_taken;
 use crate::full_load::check_common_keys;
 use crate::group::{
     CODE_VALID_SECONDS, Group, Member, add_admitted, admit_held_devices, bootstrap_with_host_code, group_with_members,
-    held_admission_requests, new_device, settle_network, state_of, step, step_ok,
+    held_admission_requests, new_device, one_for_each_device, settle_network, state_of, step, step_ok,
 };
 use crate::json::{self, Value};
 use crate::manage::{
@@ -657,7 +657,8 @@ impl Life {
             let named = self.group.members.iter().chain(&self.group.captured).chain(&self.removed);
             named.chain([&self.group.host]).any(|member| member.key == key)
         };
-        let requests: Vec<_> = requests.into_iter().filter(|request| !is_named(&request.device_key)).collect();
+        let requests: Vec<_> =
+            one_for_each_device(requests).into_iter().filter(|request| !is_named(&request.device_key)).collect();
         if requests.is_empty() {
             return Ok(());
         }

@@ -24,7 +24,7 @@ use super::session::{
     KeyNotInGroup, SessionAnnouncement,
 };
 use super::suite::CipherSuite;
-use super::writer::{Counter, Sink, put_fixed, put_u8, put_u16, put_u32};
+use super::writer::{Counter, CountingSink, Sink, put_fixed, put_u8, put_u16, put_u32};
 
 /// Bytes of `MessageHeader`: two versions, the kind and a 4-byte length (format 3.1).
 pub const MESSAGE_HEADER_LENGTH: usize = 7;
@@ -335,8 +335,8 @@ pub(crate) enum Extent {
 /// Writes a message of `kind`: its header with the length of the fields, the tail and the
 /// signature, then the fields, the tail and, for the whole message, the signature. A tail is
 /// written only in a later minor version than the core's own (format 3.3).
-pub(crate) fn write_message<S: Sink + ?Sized>(
-    sink: &mut S,
+pub(crate) fn write_message(
+    sink: &mut dyn Sink,
     kind: MessageKind,
     minor_version: u8,
     tail: &[u8],
@@ -361,7 +361,7 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
     put_u8(sink, minor_version, MAJOR_PLACE)?;
     put_u8(sink, kind.value(), KIND_PLACE)?;
     put_u32(sink, length, LENGTH_PLACE)?;
-    let mut forward = Forward::to(sink);
+    let mut forward = CountingSink::new(sink);
     fields(&mut forward)?;
     forward.check_written(fields_length, LENGTH_PLACE)?;
     forward.put(tail, TAIL_PLACE)?;
@@ -377,36 +377,6 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
 pub(crate) fn message_header_bytes(kind: MessageKind, length: u32) -> [u8; MESSAGE_HEADER_LENGTH] {
     let [first, second, third, fourth] = length.to_be_bytes();
     [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value(), first, second, third, fourth]
-}
-
-/// Passes `dyn Sink` writes through to a sink of any type, and counts their bytes.
-pub(super) struct Forward<'s, S: Sink + ?Sized> {
-    sink: &'s mut S,
-    written: usize,
-}
-
-impl<'s, S: Sink + ?Sized> Forward<'s, S> {
-    /// Nothing passed through yet.
-    pub(super) const fn to(sink: &'s mut S) -> Self {
-        Self { sink, written: 0 }
-    }
-
-    /// Checks that as many bytes passed through as `counted`, the number a length field already
-    /// written says: fields counted and then written must give the same bytes both times.
-    ///
-    /// # Errors
-    ///
-    /// Another number of bytes, at `place`: what was written is no message.
-    pub(super) fn check_written(&self, counted: usize, place: Place) -> Result<(), EncodeError> {
-        if self.written == counted { Ok(()) } else { Err(EncodeError::new(EncodeProblem::FieldLength, place)) }
-    }
-}
-
-impl<S: Sink + ?Sized> Sink for Forward<'_, S> {
-    fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
-        self.written = self.written.checked_add(bytes.len()).ok_or(EncodeError::new(EncodeProblem::TooLong, place))?;
-        self.sink.put(bytes, place)
-    }
 }
 
 /// Reads a `CipherSuite` field, which must be the suite the receiver uses: a device takes part
@@ -431,7 +401,7 @@ pub(crate) fn check_suite_for(value: CipherSuite, suite: CipherSuite) -> Result<
 }
 
 /// Writes a `CipherSuite` field.
-pub(crate) fn write_suite<S: Sink + ?Sized>(sink: &mut S, suite: CipherSuite) -> Result<(), EncodeError> {
+pub(crate) fn write_suite(sink: &mut dyn Sink, suite: CipherSuite) -> Result<(), EncodeError> {
     put_u16(sink, suite.value(), SUITE_PLACE)
 }
 
@@ -566,7 +536,7 @@ impl<'a> AnyMessage<'a> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn encode(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         match self {
             Self::GroupState(message) => message.write(suite, sink),
             Self::FullGroupState(message) => message.write(suite, sink),

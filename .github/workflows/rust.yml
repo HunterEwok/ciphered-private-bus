@@ -165,6 +165,8 @@ jobs:
           for feature in host key-in-library suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
             cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
           done
+          # A group member that never hosts: the group of the tests runs without the code of a host.
+          cargo test -p cpb-ffi --locked --no-default-features --features key-in-library,suite-0x0001
           cargo test -p cpb-application-protocols-ffi --locked --no-default-features
       # Whether an error tells the other device its cause follows the build.
       - name: Test the application protocols in a release build

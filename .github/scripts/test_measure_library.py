@@ -2,7 +2,8 @@
 # Copyright (C) 2026 HunterEwok
 
 """Tests for measure_library.py: the depth of small call graphs whose answer is plain, the
-judgment against a limit, the size of an image, and measurements.toml itself.
+judgment against a limit, the size of an image, the modules that are read, and measurements.toml
+itself.
 
 Run: python3 -m unittest discover -s .github/scripts -p 'test_measure_library.py'
 """
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import elf_object
 import llvm_call_graph as ir
 import measure_library as m
+import test_elf_object
 
 # A function that calls itself, as both manglings of Rust write its name, and its activations.
 LEGACY_NAME = "_ZN4core4sort9quicksort17h0123456789abcdefE"
@@ -29,6 +31,16 @@ WRITER = "_RNvXs_Cs1234_3cpbNtB4_7ForwardNtB4_4Sink3put"
 ACTIVATIONS = {"quicksort": 7, "put": 3}
 
 RUNTIME = m.RUNTIME_MODULE_PREFIX + "0"
+
+# A build with a profile of its own, the build it repeats, and its profile.
+PROFILE_BUILD = "without-host-suite-0x0001-microcontroller"
+RELEASE_BUILD = "without-host-suite-0x0001"
+PROFILE = "microcontroller"
+# The modules of a build: the library's own, a crate it is built from, the runtime, and a unit in C.
+LIBRARY = m.LIBRARY_MODULE_PREFIX + "0"
+CRATE = "cpb-0"
+C_UNIT = "unit"
+ARM = 40
 
 
 def target(return_address=0, outside=()):
@@ -340,7 +352,7 @@ class EveryBuild(unittest.TestCase):
     def run_builds(self, *ended):
         """The status and the table of a run in which the builds end as `ended` says."""
         builds = {name: m.Build([], []) for name in self.BUILDS}
-        config = m.Config({}, builds, {}, {"small": {"small": 100, "large": 100}}, frozenset({"broken", "last"}))
+        config = m.Config({}, builds, {}, {"small": {"small": 100, "large": 100}}, frozenset({"broken", "last"}), {})
         result = m.StackResult({"cpb_a": 60}, "cpb_a", [])
         ends = [m.MeasureError("no frame") if passed is None else (result, passed) for passed in ended]
         with (
@@ -396,6 +408,40 @@ class Image(unittest.TestCase):
         self.assertEqual((size.flash(), size.static_memory(), size.unwinding_tables), (1230, 34, 7))
 
 
+class Flash(unittest.TestCase):
+    def test_a_library_as_large_as_its_limit_passes(self):
+        self.assertTrue(m.judge_flash(100, "t", "b", 100)[0])
+
+    def test_a_library_over_its_limit_fails(self):
+        passed, line = m.judge_flash(101, "t", "b", 100)
+        self.assertFalse(passed)
+        self.assertIn("over flash_limit_bytes.t.b = 100", line)
+
+    def test_a_library_without_a_limit_is_only_measured(self):
+        passed, line = m.judge_flash(101, "t", "b", None)
+        self.assertTrue(passed)
+        self.assertIn("flash_limit_bytes.t.b is not set", line)
+
+
+class Modules(unittest.TestCase):
+    def read(self, is_whole_at_once):
+        """The names of the modules read from a folder as Cargo lays it out."""
+        with tempfile.TemporaryDirectory() as temporary:
+            crates = Path(temporary) / m.CRATE_MODULES_FOLDER
+            c_library = Path(temporary) / "build" / "out"
+            for folder, name in ((crates, LIBRARY), (crates, CRATE), (crates, RUNTIME), (c_library, C_UNIT)):
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / f"{name}.ll").write_text(function("f"), encoding="utf-8")
+                (folder / f"{name}.o").write_bytes(test_elf_object.object_file(False, [("f", 0)], [], ARM))
+            return set(m.read_modules(Path(temporary), target(), is_whole_at_once))
+
+    def test_every_module_of_a_library_of_many(self):
+        self.assertEqual(self.read(False), {LIBRARY, CRATE, RUNTIME, C_UNIT})
+
+    def test_a_library_optimized_at_once_is_its_own_module(self):
+        self.assertEqual(self.read(True), {LIBRARY, RUNTIME, C_UNIT})
+
+
 class Configuration(unittest.TestCase):
     def test_the_file_of_the_repository(self):
         config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
@@ -420,6 +466,31 @@ class Configuration(unittest.TestCase):
                     self.assertEqual(build.cargo_arguments, without_flags.cargo_arguments)
                     self.assertEqual(build.rustflags, ['--cfg cpb_mldsa_backend="mldsa_native"'])
 
+    def test_a_build_may_name_its_profile(self):
+        builds = m.read_config(m.CONFIG.read_text(encoding="utf-8")).builds
+        self.assertEqual((builds["full"].profile, builds["full"].is_whole_at_once), (m.RELEASE_PROFILE, False))
+        self.assertEqual((builds[PROFILE_BUILD].profile, builds[PROFILE_BUILD].is_whole_at_once), (PROFILE, True))
+        self.assertEqual(builds[PROFILE_BUILD].cargo_arguments, builds[RELEASE_BUILD].cargo_arguments)
+
+    def test_whole_at_once_is_what_the_profile_says(self):
+        text = m.CONFIG.read_text(encoding="utf-8")
+        for setting, is_whole_at_once in (
+            ("lto = true", True),
+            ('lto = "fat"', True),
+            ('lto = "thin"', False),
+            ("", False),
+        ):
+            with self.subTest(setting=setting):
+                profiles = f"[profile.{m.RELEASE_PROFILE}]\n[profile.{PROFILE}]\n{setting}\n"
+                builds = m.read_config(text, profiles).builds
+                self.assertEqual(builds[PROFILE_BUILD].is_whole_at_once, is_whole_at_once)
+                self.assertFalse(builds[RELEASE_BUILD].is_whole_at_once)
+
+    def test_a_profile_that_cargo_has_not_is_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8")
+        with self.assertRaisesRegex(m.MeasureError, f"{PROFILE_BUILD} names a profile that Cargo.toml has not"):
+            m.read_config(text, f"[profile.{m.RELEASE_PROFILE}]\n")
+
     def test_a_wrong_list_of_builds_without_a_limit_is_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8")
         for name, message in (("missing", "names no build: missing"), ("without-host-suite-0x0001", "too: without")):
@@ -430,6 +501,21 @@ class Configuration(unittest.TestCase):
         text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.missing]\nfull = 1\n"
         with self.assertRaisesRegex(m.MeasureError, "names no target or no build"):
             m.read_config(text)
+
+    def test_a_limit_of_flash_on_no_microcontroller_is_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8")
+        for table in ("missing]\nfull = 1", "x86_64]\nfull = 1", "other]\nmissing = 1"):
+            with self.subTest(table=table), self.assertRaisesRegex(m.MeasureError, "names no microcontroller or no"):
+                m.read_config(f"{text}\n[flash_limit_bytes.{table}\n")
+
+    def test_the_builds_for_little_flash_have_a_limit_of_flash(self):
+        config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
+        boards = [name for name, board in config.targets.items() if board.board is not None]
+        for name in (name for name, build in config.builds.items() if build.profile == PROFILE):
+            for board in boards:
+                with self.subTest(target=board, build=name):
+                    self.assertIsNotNone(config.flash_limit(board, name))
+                    self.assertIsNotNone(config.flash_limit(board, name.removesuffix(f"-{PROFILE}")))
 
     def test_activations_below_one_are_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8").replace("quicksort = 31", "quicksort = 0")

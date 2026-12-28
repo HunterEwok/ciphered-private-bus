@@ -11,23 +11,11 @@ use cpb::device::failure::Failure;
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, boundary, given_bytes, left_out, memory_of, outputs_given_twice, with_core,
+    CoreHandle, KeyReferenceFields, boundary, given_bytes, here, left_out, memory_of, outputs_given_twice, with_core,
 };
 use crate::fields::given_reference;
 use crate::owner_key_api::Output;
 use crate::spans::Span;
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// The section of the functions of the bootstrapping codes.
 const SECTION_BOOTSTRAPPING: &CStr = c"api 7.2";

@@ -13,6 +13,7 @@
 ))]
 
 use super::bootstrap_codes::*;
+use super::host_part::HostPart;
 use super::log::KeyReference;
 use super::names::Rule;
 use super::session::MILLISECONDS_PER_SECOND;
@@ -44,6 +45,7 @@ fn new_code(byte: u8) -> NewCode {
         new_device: KeyReference::NONE,
         number: KeyReference::new(&[byte; CODE_SECRET_LENGTH]).unwrap(),
         secret: OpenSecret::Long(secret(byte)),
+        part: HostPart::OF_THIS_BUILD.unwrap(),
     }
 }
 

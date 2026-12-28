@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# What .github/scripts/measure_library.py measures, and the deepest stack that a call of the
-# library may use on every build target (docs/spec/api.md, Section 2.7); and at the end the operations
-# whose instructions .github/scripts/measure_speed.py counts, and how much each may grow in one change.
+# What .github/scripts/measure_library.py measures, the deepest stack that a call of the library may
+# use on every build target (docs/spec/api.md, Section 2.7), and the flash that the library may take on
+# a microcontroller; and at the end the operations whose instructions .github/scripts/measure_speed.py
+# counts, and how much each may grow in one change.
 
 # A computer: 64-bit x86 with an operating system. The library calls the listed functions of the
 # platform's C library; their stack belongs to the platform and is not counted.
@@ -204,6 +205,29 @@ without-host-suite-0x0001-microcontroller = 20480
 without-host-suite-0x0002-mldsa-native-microcontroller = 84992
 without-host-suite-0x0003-mldsa-native-microcontroller = 59392
 without-host-suite-0x0004-mldsa-native-microcontroller = 80896
+
+# The flash in bytes that the library may take on a microcontroller, by the names of the target and the
+# build: a twentieth more than was measured, rounded up to a multiple of 1024. The other builds are
+# measured without a limit.
+[flash_limit_bytes.cortex-m4f]
+without-host-suite-0x0001 = 599040
+without-host-suite-0x0002-mldsa-native = 763904
+without-host-suite-0x0003-mldsa-native = 768000
+without-host-suite-0x0004-mldsa-native = 749568
+without-host-suite-0x0001-microcontroller = 359424
+without-host-suite-0x0002-mldsa-native-microcontroller = 514048
+without-host-suite-0x0003-mldsa-native-microcontroller = 533504
+without-host-suite-0x0004-mldsa-native-microcontroller = 506880
+
+[flash_limit_bytes.riscv32imac]
+without-host-suite-0x0001 = 708608
+without-host-suite-0x0002-mldsa-native = 860160
+without-host-suite-0x0003-mldsa-native = 769024
+without-host-suite-0x0004-mldsa-native = 825344
+without-host-suite-0x0001-microcontroller = 443392
+without-host-suite-0x0002-mldsa-native-microcontroller = 573440
+without-host-suite-0x0003-mldsa-native-microcontroller = 518144
+without-host-suite-0x0004-mldsa-native-microcontroller = 555008
 
 # The operations of the library whose instructions are counted, each as `program` of tools/speed repeats
 # it `times` times with data of `bytes` bytes. `counts` names the functions of the library that are

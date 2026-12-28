@@ -352,7 +352,7 @@ class EveryBuild(unittest.TestCase):
     def run_builds(self, *ended):
         """The status and the table of a run in which the builds end as `ended` says."""
         builds = {name: m.Build([], []) for name in self.BUILDS}
-        config = m.Config({}, builds, {}, {"small": {"small": 100, "large": 100}}, frozenset({"broken", "last"}))
+        config = m.Config({}, builds, {}, {"small": {"small": 100, "large": 100}}, frozenset({"broken", "last"}), {})
         result = m.StackResult({"cpb_a": 60}, "cpb_a", [])
         ends = [m.MeasureError("no frame") if passed is None else (result, passed) for passed in ended]
         with (
@@ -406,6 +406,21 @@ class Image(unittest.TestCase):
         sections = [elf_object.Section(name, kind, flags, 0, size, 0, 0) for name, kind, flags, size in rows]
         size = m.size_of_image(types.SimpleNamespace(sections=sections))
         self.assertEqual((size.flash(), size.static_memory(), size.unwinding_tables), (1230, 34, 7))
+
+
+class Flash(unittest.TestCase):
+    def test_a_library_as_large_as_its_limit_passes(self):
+        self.assertTrue(m.judge_flash(100, "t", "b", 100)[0])
+
+    def test_a_library_over_its_limit_fails(self):
+        passed, line = m.judge_flash(101, "t", "b", 100)
+        self.assertFalse(passed)
+        self.assertIn("over flash_limit_bytes.t.b = 100", line)
+
+    def test_a_library_without_a_limit_is_only_measured(self):
+        passed, line = m.judge_flash(101, "t", "b", None)
+        self.assertTrue(passed)
+        self.assertIn("flash_limit_bytes.t.b is not set", line)
 
 
 class Modules(unittest.TestCase):
@@ -486,6 +501,21 @@ class Configuration(unittest.TestCase):
         text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.missing]\nfull = 1\n"
         with self.assertRaisesRegex(m.MeasureError, "names no target or no build"):
             m.read_config(text)
+
+    def test_a_limit_of_flash_on_no_microcontroller_is_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8")
+        for table in ("missing]\nfull = 1", "x86_64]\nfull = 1", "other]\nmissing = 1"):
+            with self.subTest(table=table), self.assertRaisesRegex(m.MeasureError, "names no microcontroller or no"):
+                m.read_config(f"{text}\n[flash_limit_bytes.{table}\n")
+
+    def test_the_builds_for_little_flash_have_a_limit_of_flash(self):
+        config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
+        boards = [name for name, board in config.targets.items() if board.board is not None]
+        for name in (name for name, build in config.builds.items() if build.profile == PROFILE):
+            for board in boards:
+                with self.subTest(target=board, build=name):
+                    self.assertIsNotNone(config.flash_limit(board, name))
+                    self.assertIsNotNone(config.flash_limit(board, name.removesuffix(f"-{PROFILE}")))
 
     def test_activations_below_one_are_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8").replace("quicksort = 31", "quicksort = 0")

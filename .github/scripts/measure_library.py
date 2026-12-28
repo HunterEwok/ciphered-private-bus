@@ -11,7 +11,8 @@ include/cpb.h, and the size of its code and static memory on a microcontroller.
   measure_library.py stacks TARGET [--summary FILE]
                                                    the same check of every build, one after the other; a line
                                                    for each at the end, added to FILE as well
-  measure_library.py size TARGET BUILD             size of the code and of the static memory
+  measure_library.py size TARGET BUILD             size of the code and of the static memory; fails if the
+                                                   build has a limit of flash there and exceeds it
   measure_library.py list                          the targets and builds, one pair on a line
 
 Targets, builds and limits are in .github/measurements.toml. A build is of the profile `release` of
@@ -152,10 +153,16 @@ class Config:
     limits: dict[str, dict[str, int]]
     # The builds that are measured on every target without a limit.
     without_limit: frozenset[str]
+    # The flash that a build may take on a microcontroller; a build without a limit is only measured.
+    flash_limits: dict[str, dict[str, int]]
 
     def limit(self, target: str, build: str) -> int | None:
         """The deepest stack allowed for a build of a target, None if it is not set."""
         return self.limits.get(target, {}).get(build)
+
+    def flash_limit(self, target: str, build: str) -> int | None:
+        """The flash allowed for a build on a target, None if it is not set."""
+        return self.flash_limits.get(target, {}).get(build)
 
 
 def read_config(text: str, profiles: str | None = None) -> Config:
@@ -195,7 +202,20 @@ def read_config(text: str, profiles: str | None = None) -> Config:
         if without_limit & set(by_build):
             both = ", ".join(sorted(without_limit & set(by_build)))
             raise MeasureError(f"builds with a stack limit on {target} are in stack_without_limit too: {both}")
-    return Config(targets, builds, activations, limits, without_limit)
+    return Config(targets, builds, activations, limits, without_limit, read_flash_limits(data, targets, builds))
+
+
+def read_flash_limits(
+    data: dict[str, dict[str, dict[str, int]]], targets: dict[str, Target], builds: dict[str, Build]
+) -> dict[str, dict[str, int]]:
+    """The limits of flash in `data`, each of a build on a microcontroller."""
+    limits = data["flash_limit_bytes"]
+    boards = {name for name, target in targets.items() if target.board is not None}
+    for target, by_build in limits.items():
+        if target not in boards or not set(by_build) <= set(builds):
+            names = ", ".join(by_build)
+            raise MeasureError(f"a limit of flash names no microcontroller or no build: {target}: {names}")
+    return limits
 
 
 def interface_functions() -> list[str]:
@@ -825,8 +845,18 @@ def linker() -> Path:
     return sysroot / "lib" / "rustlib" / host / "bin" / "rust-lld"
 
 
+def judge_flash(flash: int, target: str, build: str, limit: int | None) -> tuple[bool, str]:
+    """Whether a library that takes `flash` bytes is within its limit, or has none, and what to say of it."""
+    name = f"flash_limit_bytes.{target}.{build}"
+    if limit is None:
+        return True, f"The library takes {flash} bytes of flash; {name} is not set."
+    if flash <= limit:
+        return True, f"The library takes {flash} bytes of flash, within {name} = {limit}."
+    return False, f"The library takes {flash} bytes of flash, over {name} = {limit}."
+
+
 def size_command(config: Config, target: Target, build: str) -> int:
-    """Builds and links the library as it is shipped, and prints its size."""
+    """Builds and links the library as it is shipped, prints its size and compares it with the limit."""
     if target.board is None:
         raise MeasureError(f"the target {target.name} is no microcontroller")
     built = config.builds[build]
@@ -841,7 +871,9 @@ def size_command(config: Config, target: Target, build: str) -> int:
     print(f"  {size.flash():>9}  flash: {size.code} code, {size.constants} constants, {size.initialized_data} data")
     print(f"  {size.static_memory():>9}  static memory: {size.initialized_data} data, {size.zeroed_data} zeroed")
     print(f"  {size.unwinding_tables:>9}  tables for unwinding, not counted: a firmware drops them")
-    return EXIT_PASSED
+    passed, verdict = judge_flash(size.flash(), target.name, build, config.flash_limit(target.name, build))
+    print(verdict)
+    return EXIT_PASSED if passed else EXIT_FAILED
 
 
 def list_command(config: Config) -> int:

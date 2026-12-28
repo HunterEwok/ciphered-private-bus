@@ -252,6 +252,11 @@ impl Core<'_> {
         self.pending_ending.is_some_and(|pending| pending.was_host)
     }
 
+    /// Whether the core takes no message any more: it stopped, or only deletes records before it does.
+    pub(super) fn is_stopping(&self) -> bool {
+        matches!(self.phase, super::Phase::Stopped(_)) || self.ends_after_deletions()
+    }
+
     /// Checks the group closure given back, if there is one, against the Group given back (format
     /// 6.6).
     ///

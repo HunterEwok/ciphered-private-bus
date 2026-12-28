@@ -864,6 +864,13 @@ impl Core<'_> {
                 {
                     self.host_keeps(slot, entry.device, length)?;
                 }
+                // The group owner removed the device: the host keeps its key reference alone, as of any
+                // device its group state does not name.
+                CopiedState::HostKept { length }
+                    if self.hosted.is_some() && self.hosted_line_of(entry.device.as_bytes()).is_none() =>
+                {
+                    self.host_keeps(slot, entry.device, length)?;
+                }
                 // The host revokes the line of a key it keeps as copied also when it has the key
                 // reference alone.
                 CopiedState::Reference if self.hosted.is_some() => {

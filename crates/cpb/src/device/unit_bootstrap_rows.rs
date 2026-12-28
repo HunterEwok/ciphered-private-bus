@@ -45,6 +45,11 @@ const NAMING: u32 = 3;
 /// The application protocol and the length of a transfer.
 const PROTOCOL: u16 = 9;
 const TRANSFER_LENGTH: u32 = 1;
+/// A transfer that a device did not open, and its first packet.
+const NO_TRANSFER: u32 = 1;
+const FIRST_PACKET: u32 = 1;
+/// A byte of the key reference of a device the core does not know.
+const UNKNOWN_BYTE: u8 = 0xEE;
 /// A bit changed in the tag of a packet.
 const FLIPPED_BIT: u8 = 1;
 /// A session lifetime of the application, in seconds and milliseconds.
@@ -456,11 +461,16 @@ fn a_bootstrapped_device_sends_no_transfer_and_does_nothing_of_a_host() {
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
     bootstrap_on(&mut nodes, &mut disks);
     let (host, new) = (nodes[HOST].device(), nodes[NEW].device());
-    for (node, other) in [(NEW, host), (HOST, new)] {
+    for (node, other, status) in [(NEW, host, Status::NotReady), (HOST, new, Status::NotPermitted)] {
         let opened = nodes[node].core.open_transfer(START, other.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
-        assert_eq!(opened.err(), Some(Status::NotPermitted));
+        assert_eq!(opened.err(), Some(status));
     }
     let core = &mut nodes[NEW].core;
+    // What this device lacks is told before what the transfer does, and also of a device it does not know.
+    let sent = core.send_data(START, host.as_bytes(), NO_TRANSFER, FIRST_PACKET, true, &[]);
+    assert_eq!(sent.err(), Some(Status::NotReady));
+    let opened = core.open_transfer(START, &vec![UNKNOWN_BYTE; host.as_bytes().len()], TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened.err(), Some(Status::NotReady));
     assert_eq!(core.suspend_member(START, host.as_bytes()), Err(Status::NotHost));
     assert_eq!(core.cancel_suspension(START, host.as_bytes()), Err(Status::NotHost));
     assert_eq!(core.certify_group_state(START), Err(Status::NotHost));

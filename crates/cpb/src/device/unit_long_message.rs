@@ -173,7 +173,7 @@ fn a_long_host_line_whose_chain_or_group_state_fails_is_refused_whole() {
 }
 
 #[test]
-fn a_long_list_that_breaks_a_rule_of_reading_is_malformed() {
+fn a_long_list_that_breaks_a_rule_of_reading_is_refused_by_it() {
     let mut memories = memories(&one_suite_config(), DEVICES);
     let (mut nodes, groups) = far_behind(&mut memories);
     let whole = long_host_line(&groups);
@@ -187,11 +187,11 @@ fn a_long_list_that_breaks_a_rule_of_reading_is_malformed() {
     // A list longer than the message, and one that ends within its last link.
     let past = u32::try_from(whole.len()).unwrap();
     assert_refused(&mut nodes, &changed(HOST_LINE_LIST, &past.to_be_bytes()), Rule::Malformed);
-    assert_refused(&mut nodes, &changed(HOST_LINE_LIST, &(list - LENGTH_STEP).to_be_bytes()), Rule::Malformed);
+    assert_refused(&mut nodes, &changed(HOST_LINE_LIST, &(list - LENGTH_STEP).to_be_bytes()), Rule::Length);
     // A list that ends within the header of its last link.
     let links = links_of(&groups);
     let header_cut = list - u32::try_from(links.last().unwrap().len()).unwrap() + LENGTH_STEP;
-    assert_refused(&mut nodes, &changed(HOST_LINE_LIST, &header_cut.to_be_bytes()), Rule::Malformed);
+    assert_refused(&mut nodes, &changed(HOST_LINE_LIST, &header_cut.to_be_bytes()), Rule::Length);
     // A link of another kind, of a kind unknown, and one longer than its fields in this version.
     assert_refused(
         &mut nodes,
@@ -208,7 +208,7 @@ fn a_long_list_that_breaks_a_rule_of_reading_is_malformed() {
 }
 
 #[test]
-fn a_length_past_its_list_or_message_is_malformed_though_the_area_is_shorter() {
+fn a_length_past_its_list_or_message_is_refused_though_the_area_is_shorter() {
     let mut memories = memories(&one_suite_config(), DEVICES);
     let (mut nodes, groups) = far_behind(&mut memories);
     let area = nodes[FIRST].core.areas.message_in.len();
@@ -225,10 +225,10 @@ fn a_length_past_its_list_or_message_is_malformed_though_the_area_is_shorter() {
     let list_field = HOST_LINE_LIST..HOST_LINE_LIST + LIST_LENGTH;
     // It is longer than the list; so is the list than the message; and the list ends within the
     // header of the link.
-    assert_refused(&mut nodes, &message, Rule::Malformed);
-    for listed in [message.len() + area + area, MESSAGE_HEADER_LENGTH - 1] {
+    assert_refused(&mut nodes, &message, Rule::Length);
+    for (listed, rule) in [(message.len() + area + area, Rule::Malformed), (MESSAGE_HEADER_LENGTH - 1, Rule::Length)] {
         message[list_field.clone()].copy_from_slice(&length(listed));
-        assert_refused(&mut nodes, &message, Rule::Malformed);
+        assert_refused(&mut nodes, &message, rule);
     }
 }
 
@@ -285,6 +285,67 @@ fn a_long_packet_that_does_not_open_counts_against_its_key() {
     assert_eq!(failures(&nodes), counted);
     // The packet itself still opens.
     give_in_parts(&mut nodes[FIRST].core, &packet, PART).unwrap();
+}
+
+#[test]
+fn a_long_packet_that_does_not_open_counts_against_the_key_of_the_host_alone() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let content = long_update(&nodes, &groups);
+    let mut packet = sealed_long(&mut nodes, &content);
+    *packet.last_mut().unwrap() ^= 1;
+    let [host, other] = [HOST, SECOND].map(|node| nodes[node].device());
+    let member = &mut nodes[FIRST].core;
+    let [of_host, of_other] = [host, other].map(|device| member.peer_slot(device.as_bytes()).unwrap());
+    let pointer = *receiving_key(member, of_host).keys.key_pointer();
+    receiving_key(member, of_other).keys.set_key_pointer_for_tests(pointer);
+    let failed = |core: &mut Core<'_>, slot| format!("{:?}", receiving_key(core, slot).failed);
+    let before = [of_host, of_other].map(|slot| failed(member, slot));
+    assert_eq!(give_in_parts(member, &packet, PART), Err(Status::Discarded));
+    assert_eq!(discarded_by(member), Rule::PacketKey);
+    assert_ne!(failed(member, of_host), before[0]);
+    assert_eq!(failed(member, of_other), before[1], "the packet was not tried under this key");
+}
+
+#[test]
+fn a_stopped_device_says_so_of_a_message_longer_than_the_area_too() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let content = long_update(&nodes, &groups);
+    let messages = [long_host_line(&groups), sealed_long(&mut nodes, &content)];
+    let core = &mut nodes[FIRST].core;
+    core.stop(StopReason::Removed).unwrap();
+    for message in &messages {
+        assert_eq!(give_in_parts(core, message, PART), Err(Status::Discarded));
+        assert_eq!(discarded_by(core), Rule::Stopped);
+    }
+}
+
+#[test]
+fn a_link_longer_than_its_list_breaks_the_same_rule_in_a_message_of_any_length() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let last = groups.last().unwrap();
+    let links = links_of(&groups);
+    let last_link = links.last().unwrap();
+    // The length of the link past its list; the same in a link of another kind and of another suite; and a
+    // list that ends within the header of the link.
+    let past = u32::try_from(last_link.len() - MESSAGE_HEADER_LENGTH).unwrap() + LENGTH_STEP;
+    let longer = [&last_link[..LENGTH_PLACE], &past.to_be_bytes(), &last_link[MESSAGE_HEADER_LENGTH..]].concat();
+    let (mut other_kind, mut other_suite) = (longer.clone(), longer.clone());
+    other_kind[KIND_PLACE] = MessageKind::GroupClosure.value();
+    other_suite[MESSAGE_HEADER_LENGTH + 1] ^= 1;
+    let cut = last_link[..LENGTH_PLACE].to_vec();
+    let changed =
+        [(longer, Rule::Length), (other_kind, Rule::Malformed), (other_suite, Rule::CipherSuite), (cut, Rule::Length)];
+    for (link, rule) in changed {
+        for before in [0, links.len()] {
+            let links = [&links[..before], core::slice::from_ref(&link)].concat();
+            let message = host_line_with(&host_line_message(last, FIRST_LINE), &links);
+            assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &message), Err(Status::Discarded));
+            assert_eq!(discarded_by(&nodes[FIRST].core), rule, "after {before} links");
+        }
+    }
 }
 
 /// The receiving key of the pipe of slot `slot`.

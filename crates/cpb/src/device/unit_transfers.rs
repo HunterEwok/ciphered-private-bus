@@ -806,6 +806,22 @@ fn a_receive_limit_of_no_packets_completes_a_transfer_at_its_setup() {
 }
 
 #[test]
+fn only_a_packet_taken_shows_that_a_device_holds_the_group_state_that_names_it() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let slot = slot_of(&nodes[HOST].core, &nodes[FIRST].device());
+    let unnamed_from = |nodes: &[Node<'_>]| nodes[HOST].core.peer_table[slot].peer.as_ref().unwrap().unnamed_from;
+    nodes[HOST].core.peer_table[slot].peer.as_mut().unwrap().unnamed_from = Some(TEST_GROUP_STATE_NUMBER);
+    let of_no_transfer = data_packet(&mut nodes, (FIRST, HOST, MIN_PACKET_NUMBER), FIRST_PACKET, false);
+    assert_eq!(give_to(&mut nodes, HOST, FIRST, &of_no_transfer), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, HOST), Rule::None);
+    assert_eq!(unnamed_from(&nodes), Some(TEST_GROUP_STATE_NUMBER));
+    let setup = setup_packet(&mut nodes, FIRST, HOST, MIN_PACKET_NUMBER, TEST_GROUP_STATE_NUMBER);
+    give_to(&mut nodes, HOST, FIRST, &setup).unwrap();
+    assert_eq!(unnamed_from(&nodes), None);
+}
+
+#[test]
 fn a_data_packet_is_checked_against_what_its_transfer_holds() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, group) = ready(&mut memories);
@@ -827,6 +843,14 @@ fn a_data_packet_is_checked_against_what_its_transfer_holds() {
     let other_state = data_packet_of(&mut nodes, to_second, between, false, TEST_GROUP_STATE_NUMBER + 1);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &other_state), Err(Status::Discarded));
     assert_eq!(refused(&nodes, SECOND), Rule::GroupStateNumber);
+    // The number is that of the group state held, which is of the epoch before: the device holds none of its own.
+    let member = nodes[SECOND].core.group.as_mut().unwrap();
+    member.state_epoch = member.state_epoch.checked_sub(1).unwrap();
+    let between_epochs = data_packet(&mut nodes, to_second, between, false);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &between_epochs), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::GroupStateNumber);
+    let member = nodes[SECOND].core.group.as_mut().unwrap();
+    member.state_epoch = member.epoch;
     nodes[SECOND].core.forget_packets(first.as_bytes(), number, between).unwrap();
     let forgotten = data_packet(&mut nodes, to_second, between, false);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &forgotten), Err(Status::Discarded));

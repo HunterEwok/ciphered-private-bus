@@ -212,23 +212,45 @@ impl Core<'_> {
             }
         }
         for slot in 0..self.peer_table.len() {
-            if self.receive_pointer(slot) != Some(pointer) {
-                continue;
-            }
-            let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else {
-                continue;
-            };
-            let device = peer.device;
-            let Some(keys) = peer.pipe.keys.as_mut() else { continue };
-            let verdict = keys.receive.as_mut().map(|receive| receive.failed.count_failure(sealed_length));
-            if verdict == Some(FailedOpen::DropKey) {
-                // The key is dropped and erased; a new session of the sender brings a new one.
-                keys.receive = None;
+            if self.receive_pointer(slot) == Some(pointer)
+                && let Some(device) = self.count_failed_in_pipe(slot, sealed_length)
+            {
                 self.report(Event::KeyDropped { device })?;
                 discard = Discard::new(Rule::FailedAuthenticationLimit, SECTION_FAILED, here!()).of(device);
             }
         }
         Ok(discard)
+    }
+
+    /// Counts a packet of `sealed_length` bytes longer than the area for messages, which was tried under
+    /// the key of slot `slot` alone, against that key, as [`Self::count_failed_packet`] does.
+    pub(super) fn count_failed_long_packet(&mut self, slot: usize, sealed_length: usize) -> Result<Discard, Failure> {
+        let Some(device) = self.count_failed_in_pipe(slot, sealed_length) else {
+            return Ok(Discard::new(Rule::PacketKey, SECTION_POINTER, here!()));
+        };
+        self.report(Event::KeyDropped { device })?;
+        Ok(Discard::new(Rule::FailedAuthenticationLimit, SECTION_FAILED, here!()).of(device))
+    }
+
+    /// Whether the receiving key of the pipe of slot `slot` reaches Nfail with one more packet of
+    /// `sealed_length` bytes that it does not open.
+    pub(super) fn fails_with_drop(&self, slot: usize, sealed_length: usize) -> bool {
+        let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref());
+        let receive = peer.and_then(|peer| peer.pipe.keys.as_ref()).and_then(|keys| keys.receive.as_ref());
+        receive.is_some_and(|receive| receive.failed.would_drop(sealed_length))
+    }
+
+    /// Counts a packet that failed against the receiving key of the pipe of slot `slot`; the device of the
+    /// pipe if the key reached Nfail: it is dropped and erased, and a new session of the sender brings a new
+    /// one.
+    fn count_failed_in_pipe(&mut self, slot: usize, sealed_length: usize) -> Option<KeyReference> {
+        let peer = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())?;
+        let keys = peer.pipe.keys.as_mut()?;
+        if keys.receive.as_mut()?.failed.count_failure(sealed_length) != FailedOpen::DropKey {
+            return None;
+        }
+        keys.receive = None;
+        Some(peer.device)
     }
 
     /// Takes the opened content `plaintext` of the packet of `sequence_number` under the key of
@@ -259,10 +281,6 @@ impl Core<'_> {
         let kind = content.kind();
         self.receiving_packet_kind = Some(kind);
         self.check_packet_for_bootstrapped(&content, device, sender_is_bootstrapped)?;
-        // A device sends no packet of a pipe before it holds a group state that names it (format 9.4).
-        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
-            peer.unnamed_from = None;
-        }
         if !kind_fits_key(kind, sender_is_host, held.is_host()) {
             return Err(discard(Rule::PacketKindForKey, SECTION_KINDS, here!()));
         }
@@ -296,6 +314,10 @@ impl Core<'_> {
             PacketContent::UpdateUnavailable(_) => self.take_update_unavailable(device)?,
             PacketContent::Evidence(evidence) => self.take_evidence_packet(&evidence.evidence)?,
             _ => return Err(discard(Rule::None, SECTION_LATER, here!())),
+        }
+        // The packet taken shows that the device holds a group state that names it (format 9.9).
+        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.unnamed_from = None;
         }
         if let Some(place) = once
             && let Some(last) = self

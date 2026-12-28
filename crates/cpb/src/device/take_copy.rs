@@ -249,7 +249,9 @@ impl Core<'_> {
         if copy.dropped.is_none() && copy.stage != Stage::Tail {
             copy.dropped = Some(Refused::by(Rule::Length, here!()));
         }
-        if let Some(refused) = copy.dropped.or(copy.failed) {
+        // What cannot be read comes first (format 3.5); the limits of the device come after the links.
+        let unreadable = copy.dropped.filter(|refused| refused.status != Status::Capacity);
+        if let Some(refused) = unreadable.or(copy.failed).or(copy.dropped) {
             return Err(refused.failure());
         }
         self.take_whole_copy(&copy, suite)
@@ -571,7 +573,7 @@ impl Core<'_> {
         }
         let kept = self.config.limits().kept_owner_key_updates;
         let is_led_from = state_epoch >= copy.links.end.saturating_sub(kept);
-        if !is_led_from {
+        if !is_led_from || state.line_count > hosted_members(self.config.limits()) {
             return Err(Refused::beyond_limits(here!()).failure());
         }
 
@@ -579,9 +581,6 @@ impl Core<'_> {
         // replace (format 11.5, check 3).
         if verify_group_state(crypto, state, state_bytes).is_err() {
             return refused(Rule::Signature, here!());
-        }
-        if state.line_count > hosted_members(self.config.limits()) {
-            return Err(Refused::beyond_limits(here!()).failure());
         }
         let index = hosted_keys_length(suite, hosted_members(self.config.limits()));
         let index = keys.get_mut(..index).ok_or_else(|| internal(here!()))?;

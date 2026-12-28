@@ -22,8 +22,8 @@ use super::names::Rule;
 use super::receive::{Discard, Receiving, Refusal, SECTION_READING, check_header, packet_past_its_limit, rule_of};
 use super::{Core, Phase};
 use crate::codec::{
-    KEY_POINTER_LENGTH, MAX_OWNER_KEY_UPDATE_ELEMENTS, MESSAGE_HEADER_LENGTH, MessageKind, OwnerKeyUpdate,
-    PACKET_HEADER_LENGTH, PacketHeader, PacketKind, read_message_header, read_whole,
+    CipherSuite, Element, KEY_POINTER_LENGTH, MAX_OWNER_KEY_UPDATE_ELEMENTS, MESSAGE_HEADER_LENGTH, MessageKind,
+    OwnerKeyUpdate, PACKET_HEADER_LENGTH, PacketHeader, PacketKind, Reader, read_message_header, read_whole,
 };
 use crate::crypto::CryptoError;
 use crate::crypto::aead_stream::AeadStream;
@@ -37,6 +37,8 @@ const SECTION_FAILED: &core::ffi::CStr = c"format 9.10";
 const SECTION_LINKS: &core::ffi::CStr = c"format 13.3";
 /// Bytes of the length of the list of owner key updates.
 const LIST_LENGTH: usize = 4;
+/// The length of the cipher suite that a link names after its header.
+const SUITE_LENGTH: usize = 2;
 /// Where the list begins in a `HostLine`: after the header.
 const HOST_LINE_LIST: usize = MESSAGE_HEADER_LENGTH;
 /// Where the list begins in the content of a group state update packet: after the kind and the
@@ -130,6 +132,12 @@ impl LongMessage {
     }
 }
 
+/// The rule that a link breaks which runs past its list, of which `held` came: the one it breaks in a message
+/// that the area holds whole.
+fn rule_of_cut_link(held: &[u8], suite: CipherSuite) -> Rule {
+    OwnerKeyUpdate::read(&mut Reader::new(held), suite).map_or_else(|error| rule_of(&error), |_| Rule::Length)
+}
+
 impl Core<'_> {
     /// Begins the message `receiving`, longer than the area, whose first [`PACKET_HEADER_LENGTH`]
     /// bytes came.
@@ -141,6 +149,9 @@ impl Core<'_> {
         let suite = self.group.map(|held| held.suite);
         if packet_past_its_limit(header, receiving.length(), suite) {
             return LongMessage::dropped_by(Rule::Malformed);
+        }
+        if self.is_stopping() {
+            return LongMessage::dropped_by(Rule::Stopped);
         }
         if self.is_closed() {
             return LongMessage::dropped_by(Rule::GroupClosed);
@@ -314,7 +325,7 @@ impl Core<'_> {
             let held = held.get(..list_left).unwrap_or(held);
             let Some(header) = held.get(..MESSAGE_HEADER_LENGTH) else {
                 if held.len() == list_left {
-                    return Err(Rule::Malformed);
+                    return Err(rule_of_cut_link(held, suite));
                 }
                 break;
             };
@@ -325,7 +336,10 @@ impl Core<'_> {
                 .and_then(|length| usize::try_from(length).ok())
                 .map_or(MESSAGE_HEADER_LENGTH, |length| length.saturating_add(MESSAGE_HEADER_LENGTH));
             if length > list_left {
-                return Err(Rule::Malformed);
+                if held.len() < list_left.min(MESSAGE_HEADER_LENGTH.saturating_add(SUITE_LENGTH)) {
+                    break;
+                }
+                return Err(rule_of_cut_link(held, suite));
             }
             // One longer than the area fills it before it is whole, which drops the message.
             let Some(encoded) = held.get(..length) else { break };
@@ -418,13 +432,13 @@ impl Core<'_> {
         let Some(slot) = self.host_slot_with_pointer(packet.pointer) else {
             return Err(discard(Rule::PacketKey, SECTION_POINTER, here!()));
         };
-        if !self.has_room_for_failure(packet.pointer, packet.sealed_length) {
+        if self.fails_with_drop(slot, packet.sealed_length) && !self.events.has_room(self.event_table) {
             return Err(discard(Rule::Capacity, SECTION_PARTS, here!()));
         }
         let tag = packet.tag.get(..packet.tag_length).ok_or_else(|| internal(here!()))?;
         match packet.stream.finish_open(tag) {
             Ok(()) => Ok((slot, packet.sequence_number)),
-            Err(CryptoError::Open) => Err(self.count_failed_packet(packet.pointer, packet.sealed_length)?.into()),
+            Err(CryptoError::Open) => Err(self.count_failed_long_packet(slot, packet.sealed_length)?.into()),
             Err(_) => Err(internal(here!()).into()),
         }
     }

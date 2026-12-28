@@ -1289,6 +1289,24 @@ fn a_removed_host_that_starts_again_deletes_updates_that_share_a_place() {
     assert_eq!(node.core.state().stop_reason, StopReason::Removed);
 }
 
+#[test]
+fn a_removed_host_that_starts_again_deletes_a_group_more_than_it_has_places_for() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, former_config());
+    let mut stored = records_of_a_removed_host(LINKS_SHARING_A_PLACE);
+    let places = super::kept::group_places(former_config().limits()).unwrap();
+    // With the Group held, one more than there are places: a loss of power left it.
+    for group in &epochs(&nodes, LINKS_SHARING_A_PLACE)[..places] {
+        stored.insert((RecordKind::HostedGroup.value(), u32::from(group.epoch)), group.hosted_group_record());
+    }
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let mut node = given_back(&mut memory, &stored);
+    let whole = of_a_host(&stored);
+    delete_after_start(&mut node, &mut stored, whole);
+    assert_eq!(of_a_host(&stored), 0);
+    assert_eq!(node.core.state().stop_reason, StopReason::Removed);
+}
+
 /// The epochs after which the updates of all but the first are one more than the places of the updates kept:
 /// [`KEPT`] and one beside them.
 const LINKS_SHARING_A_PLACE: usize = 7;

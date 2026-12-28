@@ -715,6 +715,22 @@ fn a_copy_beyond_the_limits_of_the_device_or_without_its_line_is_refused() {
         assert_eq!(give_copy(&mut node.core, &copy, keys.next(1), copy.len()), Err(Status::Capacity), "{limits:?}");
         assert!(poll_record(&mut node.core).is_none());
     }
+    // The limits of the device come before the signature of the group state and after the links to it.
+    let signature = after_message(&copy, CopyHeaders::of(&copy).group_state).checked_sub(1).unwrap();
+    let update = after_message(&copy, PREFIX_LENGTH).checked_sub(1).unwrap();
+    let changed = |place: usize| {
+        let mut changed = copy.clone();
+        changed[place] ^= CHANGED;
+        changed
+    };
+    let limits = Limits { max_hosted_members: u32::from(HOST_LINE), ..managing_limits() };
+    refusal_of(&changed(signature), keys.next(1), limits, Status::Capacity);
+    assert_eq!(refusal_of(&changed(update), keys.next(1), limits, Status::Discarded), Rule::Signature);
+    // So they do where the group state is too long to be held whole.
+    let state = CopyHeaders::of(&copy).full_group_state;
+    let longest = super::host::longest_full_group_state(first_suite(), HOST_LINE);
+    let longer = with_longer_message(&changed(update), state, longest);
+    assert_eq!(refusal_of(&longer, keys.next(1), limits, Status::Discarded), Rule::Signature);
     // A later group state without a line of the device: the group owner removed it.
     let removed = nodes[FIRST].device();
     let host = &mut nodes[HOST];

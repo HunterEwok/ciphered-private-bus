@@ -238,6 +238,7 @@ impl Core<'_> {
         self.areas.erase_management();
         self.areas.approved.fill(0);
         self.drop_every_update();
+        self.drop_group_aside();
         self.delete_admission_requests();
         true
     }

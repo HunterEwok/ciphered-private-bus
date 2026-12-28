@@ -57,6 +57,8 @@ const TRANSFER_LENGTH: u32 = 16;
 const PROTOCOL: u16 = 0x0D0E;
 /// The first transfer number.
 const FIRST_TRANSFER: u32 = 1;
+/// The first packet of a transfer.
+const FIRST_PACKET: u32 = 1;
 /// The length of a cipher suite in a message.
 const SUITE_LENGTH: usize = 2;
 
@@ -281,6 +283,19 @@ fn a_member_in_its_new_epoch_obtains_the_group_state_of_that_epoch_from_the_host
     }
     let receiver = nodes[SECOND].device();
     nodes[FIRST].core.open_transfer(MESSAGE_TIME, receiver.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+}
+
+#[test]
+fn a_member_without_a_group_state_of_its_epoch_is_not_ready_to_send_whatever_else_would_refuse_it() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, _, _) = members_between(&mut memories, |earlier, _| earlier.in_next_epoch(LATER));
+    let receiver = nodes[SECOND].device();
+    let member = &mut nodes[FIRST].core;
+    // It has no session with the other, and no transfer.
+    let opened = member.open_transfer(MESSAGE_TIME, receiver.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened, Err(Status::NotReady));
+    let sent = member.send_data(MESSAGE_TIME, receiver.as_bytes(), FIRST_TRANSFER, FIRST_PACKET, true, &[]);
+    assert_eq!(sent, Err(Status::NotReady));
 }
 
 #[test]

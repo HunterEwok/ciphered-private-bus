@@ -22,6 +22,7 @@ use super::records::RECORD_HEADER_LENGTH;
 use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, EPOCH_STEP, TestGroup, key_pair_from};
+use super::unit_manage_support::*;
 use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
@@ -1012,6 +1013,8 @@ pub(super) fn revoked_in(record: &[u8]) -> Vec<u16> {
 
 /// The line of the first group member.
 pub(super) const FIRST_LINE: u16 = 0;
+/// The line of the second group member.
+const SECOND_LINE: u16 = 1;
 
 #[test]
 fn the_host_keeps_evidence_revokes_the_line_and_passes_the_evidence_to_the_members_it_concerns() {
@@ -1233,6 +1236,42 @@ fn the_host_sends_evidence_only_to_members_that_exchange_packets_with_the_copied
     }
     let kinds: Vec<RecordKind> = core::iter::from_fn(|| poll_record(&mut nodes[BESIDE].core)).map(|r| r.kind).collect();
     assert!(kinds.contains(&RecordKind::CopiedKeyReference));
+}
+
+#[test]
+fn the_host_keeps_the_key_reference_alone_of_a_copied_device_that_the_group_owner_removes() {
+    let keys = OwnerKeys::new();
+    let config = config_with(Limits { max_copied_keys: TEST_COPIED_KEYS, ..managing_limits() }, KeyLocation::InLibrary);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
+    host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
+    for (member, line) in [(FIRST, FIRST_LINE), (SECOND, SECOND_LINE)] {
+        member_starts(&mut nodes[member], &mut storages[member], &group, line);
+    }
+    let first_round = collect(&mut nodes);
+    for message in &first_round {
+        for to in 0..DEVICES {
+            if reaches(&nodes, message, to) {
+                // What the host sends beside its first certificate comes twice.
+                let _ = give_to(&mut nodes, to, message.from, &message.bytes);
+            }
+        }
+    }
+    bring_up(&mut nodes, &mut storages);
+    let later = second_session(&nodes[FIRST], &group, &from_node(&first_round, FIRST));
+    taken_as_evidence(&mut nodes, HOST, FIRST, &later);
+    let copied = nodes[FIRST].device();
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    storage.store_all(host);
+    let held = |storage: &Storage| {
+        [RecordKind::CopiedKeyEvidence, RecordKind::CopiedKeyReference].map(|kind| storage.has(kind))
+    };
+    assert_eq!(held(storage), [true, false]);
+    host.core.draft_begin().unwrap();
+    host.core.draft_remove_member(copied.as_bytes()).unwrap();
+    approve_drafted(host, storage, &keys);
+    assert_eq!(held(storage), [false, true]);
+    assert!(host.core.is_copied(copied));
 }
 
 #[test]

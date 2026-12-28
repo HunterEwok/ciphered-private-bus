@@ -15,8 +15,8 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, bootstrap_captured_device, bytes_change, captured_host_with_members, is_named, join,
-    steps_since, supported_suites, took_step,
+    Captured, CapturedDevice, bootstrap_captured_device, bytes_change, bytes_of, captured_host_with_members, is_named,
+    join, steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::full_load::check_common_keys;
@@ -168,7 +168,7 @@ struct Removed {
     group: Group,
     device: CapturedDevice,
     /// The `AnnouncementWithState` of the removed device, which the host has not got yet.
-    shown: Envelope,
+    shown: Vec<u8>,
 }
 
 fn removed_unheard(test: &str, suite: cpb_cipher_suite) -> Result<Removed, Failure> {
@@ -182,20 +182,26 @@ fn removed_unheard(test: &str, suite: cpb_cipher_suite) -> Result<Removed, Failu
     remove_member(&mut world, test, &mut group, &member)?;
     world.isolated.retain(|isolated| *isolated != participant);
     let _ = world.take_in_flight();
+    let host = Participant::Device(group.host.device);
+    let mark = world.mark();
     captured.command(&mut world, &device, "start_session", [])?;
-    let shown = deliver_holding(&mut world, |envelope| {
-        message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE)
-    })?;
+    settle_network(&mut world, test)?;
+    let told = world
+        .sent_since(host, mark)
+        .into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP))
+        .count();
     step(
         &world,
         test,
         "format 7.6",
-        "a removed device that knows nothing of it answers the KeyNotInGroup of the host with one \
-         AnnouncementWithState",
-        &format!("{} messages of that kind", shown.len()),
-        shown.len() == 1,
+        "the host answers the session announcement of a device that its latest group state does not name with one \
+         KeyNotInGroup",
+        &format!("{told} messages of that kind"),
+        told == 1,
     )?;
-    let shown = shown.into_iter().next().ok_or("the removed device sent no AnnouncementWithState")?;
+    let shown = captured.command(&mut world, &device, "announcement_with_state", [])?;
+    let shown = bytes_of(&shown, "bytes")?;
     Ok(Removed { world, captured, group, device, shown })
 }
 
@@ -210,7 +216,7 @@ impl Removed {
         let participant = Participant::Device(host);
         leaves_messages(world, host, true)?;
         let mark = world.mark();
-        let call = world.deliver_to(shown, participant)?;
+        let call = world.inject(participant, &device.address, shown.clone())?;
         let checks: Vec<_> = world
             .logs_since(participant, mark)
             .iter()

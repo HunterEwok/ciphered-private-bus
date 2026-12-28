@@ -8,15 +8,26 @@ by the maintainer. [Versions and Compatibility](versioning.md) says what its ver
 
 | File | What it is |
 | --- | --- |
-| `ciphered-private-bus-VERSION-TARGET.tar.gz`, for Windows `.zip` | The static libraries of both C interfaces, their headers, and the licenses |
+| `ciphered-private-bus-VERSION-PLATFORM.tar.gz`, for Windows and iOS `.zip` | The static libraries of both C interfaces, their headers, and the licenses |
 | `ciphered-private-bus-VERSION-source.tar.gz` | The files of the repository at the tag |
 | `ciphered-private-bus-VERSION.cdx.json` | The crates that a build may hold, in the format [CycloneDX](https://cyclonedx.org) |
 | `SHA256SUMS` | The SHA-256 of every file above |
 | `ciphered-private-bus-VERSION.intoto.jsonl` | The attestations of the files above, one in a line |
 
-The targets with ready libraries are in `.github/release.toml`: Linux with glibc, macOS and Windows, each on
-x86-64 and on 64-bit Arm, and two microcontrollers, Arm Cortex-M4F and 32-bit RISC-V. Every other target of
-[Platforms](platforms.md) builds the libraries from the source.
+The archives with ready libraries are in `.github/release.toml`:
+
+| Archive | For | What it holds |
+| --- | --- | --- |
+| `linux-x86_64`, `linux-arm64`, `linux-armv7`, `linux-x86` | Linux with glibc: x86-64, 64-bit Arm, 32-bit Arm (ARMv7), 32-bit x86 | The whole interface, cipher suites 0x0001 to 0x0004 |
+| `macos-x86_64`, `macos-arm64` | macOS | The same |
+| `windows-x86_64`, `windows-arm64` | Windows with the Microsoft C library | The same |
+| `android` | Android, a folder for each of its four processors | The same |
+| `ios` | iOS and iPadOS with their simulators, as XCFrameworks | The same |
+| `harmonyos-arm64` | HarmonyOS and OpenHarmony, 64-bit Arm | The same |
+| `cortex-m4f`, `riscv32` | Microcontrollers: Arm Cortex-M4F and Cortex-M7F, 32-bit RISC-V | A device that never hosts a group, a build for each cipher suite; the post-quantum ones with ML-DSA for little memory |
+
+The README of an archive names its files, and for a microcontroller the memory a device needs. Every other target
+of [Platforms](platforms.md) builds the libraries from the source.
 
 A program in Rust takes the packages from [crates.io](https://crates.io) instead:
 
@@ -32,13 +43,17 @@ A release is made only after these checks have passed with the very files it hol
 
 - the libraries of each archive are built twice, in different folders, and both builds have the same bytes;
 - each library defines every function of its header;
-- on Linux, on both processors, the whole conformance suite of the bus and that of the application protocols
-  run with the libraries of the archives;
-- on Linux, macOS and Windows, on both processors, a program in C runs with each library of the archive;
+- on Linux, on x86-64 and on 64-bit Arm, the whole conformance suite of the bus and that of the application
+  protocols run with the libraries of the archives;
+- on Linux, macOS and Windows, on x86-64 and on 64-bit Arm, a program in C runs with each library of the archive;
+- on a Mac, the tools of Xcode read each XCFramework, and a program in C is linked with each of its libraries;
+- the memory of the core that the README of an archive for microcontrollers gives is counted again;
 - the packages build from what is sent to crates.io.
 
-The libraries for microcontrollers do not run in CI. Their deepest stack and their size are measured for every
-change, for the same builds (`.github/measurements.toml`).
+The other archives are built and not run: those for Linux on 32-bit processors, for Android, for HarmonyOS and for
+microcontrollers, and the libraries for iOS beyond their linking. The tests of the crates run on emulated 32-bit Arm
+for every change ([Platforms](platforms.md)), and the deepest stack and the size of the builds for microcontrollers
+are measured for every change (`.github/measurements.toml`).
 
 ## Check a file
 
@@ -46,7 +61,7 @@ The commands need the [command line of GitHub](https://cli.github.com), here for
 
 ```sh
 gh release verify v1.0.0 --repo HunterEwok/ciphered-private-bus
-gh attestation verify ciphered-private-bus-1.0.0-x86_64-unknown-linux-gnu.tar.gz \
+gh attestation verify ciphered-private-bus-1.0.0-linux-x86_64.tar.gz \
   --repo HunterEwok/ciphered-private-bus \
   --signer-workflow HunterEwok/ciphered-private-bus/.github/workflows/release-attestation.yml \
   --source-ref refs/tags/v1.0.0 --deny-self-hosted-runners
@@ -75,8 +90,11 @@ An archive holds the same bytes when it is built again from its tag, on Linux wi
 git clone --branch v1.0.0 https://github.com/HunterEwok/ciphered-private-bus.git
 cd ciphered-private-bus
 rustup toolchain install && rustup component add llvm-tools
-python3 .github/scripts/release_kit.py pack x86_64-unknown-linux-gnu ../files
+python3 .github/scripts/release_kit.py pack linux-x86_64 ../files
 ```
+
+The archives for microcontrollers also need Clang and the archiver of LLVM, `llvm-ar`, for the library in C that
+their post-quantum builds hold.
 
 The bytes of the compressed files also depend on the version of zlib in Python. If only those differ, compare
 the unpacked files.

@@ -6,6 +6,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
+### Added
+
+- Ready libraries for five more platforms in a release: Linux with glibc on 32-bit Arm (ARMv7) and on 32-bit x86,
+  Android, iOS with its simulators as XCFrameworks, and HarmonyOS. Linux with glibc on 32-bit x86 is a new platform
+  of [Platforms](docs/platforms.md).
+
+### Changed
+
+- The archives of a release are named by what they are for, such as `linux-x86_64`, `macos-arm64` and
+  `windows-x86_64`, not by the target of Rust.
+- An archive for a microcontroller holds a build for each cipher suite, in a folder of its own. The post-quantum
+  ones are built with ML-DSA for little memory, and the README of the archive gives the memory that a device needs:
+  the deepest stack of a call and the memory of the core.
+
 ## [1.0.0-rc.2] - 2026-12-28
 
 ### Changed

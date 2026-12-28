@@ -1,43 +1,165 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# The archives of a release: the targets of .github/platforms.toml for which it holds ready libraries.
-# .github/scripts/release_kit.py builds them (.github/workflows/release-files.yml). Every other platform
-# builds the libraries from the source.
+# The archives of a release, by the name that ends the name of the file: ready libraries for the platforms of
+# .github/platforms.toml that most programs are written for. .github/scripts/release_kit.py builds them
+# (.github/workflows/release-files.yml). Every other platform builds the libraries from the source.
 #
-#   builds   the builds of .github/measurements.toml that the archive holds
-#   machine  the runner of GitHub on which a program in C runs with the libraries of the archive; none for
-#            a target without an operating system
+#   system   what the archive is for, in the words of its README; left out, that of the one platform
+#   target   the platform, for an archive of one; the libraries are in `lib`
+#   targets  the platforms by the folder of each in `lib`, for an archive of several
+#   slices   the platforms by the library of an XCFramework that holds them, for the platforms of Apple;
+#            several platforms of a library are the processors of one universal library
+#   build    the build of .github/measurements.toml that the archive holds
+#   builds   the builds by the folder of each in `lib`, for an archive of several
+#   zip      true for a zip archive, where the users of the platform expect one
+#   machine  the runner of GitHub on which a program in C runs with the libraries of the archive; none
+#            where no runner has the platform
 #   suite    true if the conformance suite runs on that machine with the libraries of the archive
 
-[target.x86_64-unknown-linux-gnu]
-builds = ["full"]
+[archive.linux-x86_64]
+target = "x86_64-unknown-linux-gnu"
+build = "full"
 machine = "ubuntu-24.04"
 suite = true
 
-[target.aarch64-unknown-linux-gnu]
-builds = ["full"]
+[archive.linux-arm64]
+target = "aarch64-unknown-linux-gnu"
+build = "full"
 machine = "ubuntu-24.04-arm"
 suite = true
 
-[target.x86_64-apple-darwin]
-builds = ["full"]
+[archive.linux-armv7]
+target = "armv7-unknown-linux-gnueabihf"
+build = "full"
+
+[archive.linux-x86]
+target = "i686-unknown-linux-gnu"
+build = "full"
+
+[archive.macos-x86_64]
+target = "x86_64-apple-darwin"
+build = "full"
 machine = "macos-15-intel"
 
-[target.aarch64-apple-darwin]
-builds = ["full"]
+[archive.macos-arm64]
+target = "aarch64-apple-darwin"
+build = "full"
 machine = "macos-26"
 
-[target.x86_64-pc-windows-msvc]
-builds = ["full"]
+[archive.windows-x86_64]
+target = "x86_64-pc-windows-msvc"
+build = "full"
+zip = true
 machine = "windows-2025"
 
-[target.aarch64-pc-windows-msvc]
-builds = ["full"]
+[archive.windows-arm64]
+target = "aarch64-pc-windows-msvc"
+build = "full"
+zip = true
 machine = "windows-11-arm"
 
-[target.thumbv7em-none-eabihf]
-builds = ["without-host", "without-host-suite-0x0001"]
+# The folders have the names that the Android NDK gives the processors.
+[archive.android]
+system = "Android"
+build = "full"
 
-[target.riscv32imac-unknown-none-elf]
-builds = ["without-host", "without-host-suite-0x0001"]
+[archive.android.targets]
+arm64-v8a = "aarch64-linux-android"
+armeabi-v7a = "armv7-linux-androideabi"
+x86_64 = "x86_64-linux-android"
+x86 = "i686-linux-android"
+
+# The libraries have the names that Xcode gives the platforms.
+[archive.ios]
+system = "iOS and iPadOS, with their simulators"
+build = "full"
+zip = true
+
+[archive.ios.slices]
+ios-arm64 = ["aarch64-apple-ios"]
+ios-arm64_x86_64-simulator = ["aarch64-apple-ios-sim", "x86_64-apple-ios"]
+
+[archive.harmonyos-arm64]
+target = "aarch64-unknown-linux-ohos"
+build = "full"
+
+# A microcontroller holds a device that never hosts a group, in one cipher suite. The post-quantum cipher suites
+# are built with the implementation of ML-DSA for little memory (crates/cpb/README.md).
+[archive.cortex-m4f]
+system = "microcontrollers with Arm Cortex-M4F or Cortex-M7F"
+target = "thumbv7em-none-eabihf"
+
+[archive.cortex-m4f.builds]
+suite-0x0001-classic = "without-host-suite-0x0001"
+suite-0x0002-post-quantum = "without-host-suite-0x0002-mldsa-native"
+suite-0x0003-post-quantum = "without-host-suite-0x0003-mldsa-native"
+suite-0x0004-post-quantum = "without-host-suite-0x0004-mldsa-native"
+
+[archive.riscv32]
+system = "microcontrollers with 32-bit RISC-V, such as ESP32-C6"
+target = "riscv32imac-unknown-none-elf"
+
+[archive.riscv32.builds]
+suite-0x0001-classic = "without-host-suite-0x0001"
+suite-0x0002-post-quantum = "without-host-suite-0x0002-mldsa-native"
+suite-0x0003-post-quantum = "without-host-suite-0x0003-mldsa-native"
+suite-0x0004-post-quantum = "without-host-suite-0x0004-mldsa-native"
+
+# The memory that the core of a device asks for (`cpb_core_memory_size`), for the README of the archives for
+# microcontrollers: of each build in the list above, for the devices below. `target` is where it is counted, a
+# platform with 32-bit pointers that an emulator runs; `release_kit.py memory` counts it again and compares.
+[memory]
+target = "armv7-unknown-linux-gnueabihf"
+
+[[memory.device]]
+name = "A device with one peer"
+default_receive_limit = 64
+
+[memory.device.limits]
+max_peers = 1
+max_open_transfers = 1
+max_queued_packets = 1
+receive_window = 1
+max_hosted_members = 0
+kept_owner_key_updates = 0
+max_hosted_epochs = 0
+max_admission_requests = 0
+max_bootstrapping_codes = 0
+max_copied_keys = 0
+max_message_part = 64
+max_queued_outputs = 3
+max_log_records = 1
+max_addresses_per_peer = 1
+
+[memory.device.core_bytes]
+without-host-suite-0x0001 = 165646
+without-host-suite-0x0002-mldsa-native = 413763
+without-host-suite-0x0003-mldsa-native = 340877
+without-host-suite-0x0004-mldsa-native = 371207
+
+[[memory.device]]
+name = "A group member with four peers"
+default_receive_limit = 64
+
+[memory.device.limits]
+max_peers = 4
+max_open_transfers = 4
+max_queued_packets = 4
+receive_window = 64
+max_hosted_members = 0
+kept_owner_key_updates = 2
+max_hosted_epochs = 0
+max_admission_requests = 0
+max_bootstrapping_codes = 1
+max_copied_keys = 2
+max_message_part = 512
+max_queued_outputs = 8
+max_log_records = 8
+max_addresses_per_peer = 1
+
+[memory.device.core_bytes]
+without-host-suite-0x0001 = 183141
+without-host-suite-0x0002-mldsa-native = 479304
+without-host-suite-0x0003-mldsa-native = 426764
+without-host-suite-0x0004-mldsa-native = 479954

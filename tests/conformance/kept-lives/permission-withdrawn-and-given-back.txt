@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A group state withdraws the last permission between two group members while the first of them is cut off. The first
+# takes it later than the second, which then ends their pipe, but the first does not learn the new line of the second and
+# goes on holding the pipe. The next group state gives a permission back: the second begins a new session with it, so
+# that the two have common keys (format 7.1, 7.2).
+suite 0x0001
+beginning new-group
+end working
+seed 5
+permission 0 1 0
+rest
+partition 1
+permission 1 0 0
+rest
+partition
+new-session 3
+rest
+permission 0 1 1
+rest

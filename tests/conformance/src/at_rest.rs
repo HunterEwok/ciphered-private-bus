@@ -405,8 +405,8 @@ impl Standing {
                 // What the host holds of it is in its full group state (format 6.4).
                 (self.in_roles(&[MEMBER], &[BOOTSTRAPPED, HOST, CLOSED]), "format 6.1, 11.6")
             }
-            cpb_record_kind::CPB_RECORD_OWN_LINE => (self.in_roles(&[MEMBER], &[HOST, CLOSED]), "format 7.5, 11.6"),
-            cpb_record_kind::CPB_RECORD_HOST_LINE => {
+            // A new device that lost power before its first group state was stored may hold the lines of it.
+            cpb_record_kind::CPB_RECORD_OWN_LINE | cpb_record_kind::CPB_RECORD_HOST_LINE => {
                 (self.in_roles(&[MEMBER], &[BOOTSTRAPPED, HOST, CLOSED]), "format 7.5, 11.6")
             }
             cpb_record_kind::CPB_RECORD_CERTIFICATE_NUMBER => {
@@ -815,6 +815,18 @@ mod tests {
         }
         let hosted = cpb_record_kind::CPB_RECORD_HOSTED_GROUP;
         assert_eq!(place(cpb_role::CPB_ROLE_MEMBER, GroupCopy::Held, hosted), Place::Leftover);
+    }
+
+    #[test]
+    fn a_new_device_may_hold_the_lines_of_a_group_state_it_never_stored() {
+        const LINES: [cpb_record_kind; 2] =
+            [cpb_record_kind::CPB_RECORD_OWN_LINE, cpb_record_kind::CPB_RECORD_HOST_LINE];
+        for line in LINES {
+            let place = |role| standing(role, GroupCopy::None).place_of(line).0;
+            assert_eq!(place(cpb_role::CPB_ROLE_NEW_DEVICE), Place::Open);
+            assert_eq!(place(cpb_role::CPB_ROLE_MEMBER), Place::Due);
+            assert_eq!(place(cpb_role::CPB_ROLE_OUTSIDE), Place::Leftover);
+        }
     }
 
     #[test]

@@ -46,6 +46,7 @@ from bus_ivy_model import (
     run_ivy,
     run_together,
     time_part,
+    without_rule,
 )
 
 
@@ -88,11 +89,11 @@ BREAKAGES = (
     ),
     Breakage(
         condition="only_members_exchange_packets",
-        left_out="the peer whose session the device holds",
-        part="action hold_pipe(",
-        rule="peer_session(d, n) & ",
+        left_out="the permission that the line shows",
+        part="action take_line(",
+        rule="    require exchanges(d, s, session_device(n));\n",
         without="",
-        step="hold_pipe",
+        step="take_line",
     ),
     Breakage(
         condition="held_state_is_approved_by_the_owner",
@@ -217,10 +218,12 @@ BREAKAGES = (
     ),
     Breakage(
         condition="no_exchange_with_itself",
-        left_out="the peer whose session the device holds",
+        left_out="the peer whose session the device holds and has answered",
         part="action hold_pipe(",
-        rule="peer_session(d, n) & ",
-        without="",
+        rule="""peer_session(d, n) & checks_over(d, g);
+    require ~pipe(d, n, g) & own_encapsulation(d, n, g, own) & """,
+        without="""checks_over(d, g);
+    require ~pipe(d, n, g) & """,
         step="hold_pipe",
     ),
     Breakage(
@@ -246,6 +249,14 @@ BREAKAGES = (
         rule="    require data_packet(n, m, state_group(s), state_number(s), t, p, f);\n",
         without="",
         step="take_data",
+    ),
+    Breakage(
+        condition="linked_devices_have_common_keys",
+        left_out="the keys that an answer it takes gives a device",
+        part="action finish_answer(",
+        rule="pipe(d, n, g) & ",
+        without="",
+        step="finish_answer",
     ),
     Breakage(
         condition="within_length_and_limit",
@@ -695,14 +706,6 @@ ORDER_CONTROLS = (
 )
 
 
-def break_rule(model: str, breakage: Breakage) -> str:
-    begin, end = part_of(model, breakage.part)
-    part = model[begin:end]
-    if part.count(breakage.rule) != 1:
-        raise ModelError(f"{breakage.part} does not have once: {breakage.rule.strip()}")
-    return model[:begin] + part.replace(breakage.rule, breakage.without) + model[end:]
-
-
 def with_false_at_the_end(model: str, step: str) -> tuple[str, list[str]]:
     _, end = part_of(model, f"action {step}(")
     name = f"control_{step}"
@@ -755,7 +758,8 @@ def check_breakages(model: str, addresses: dict[str, str], jobs: int, folder: Pa
 
     def result_of(breakage: Breakage) -> str | None:
         name = f"breakage_{breakage.condition}"
-        results = run_ivy(break_rule(model, breakage), name, folder, breakage.step)
+        variant = without_rule(model, breakage.part, breakage.rule, breakage.without)
+        results = run_ivy(variant, name, folder, breakage.step)
         return results.get((breakage.step, breakage.condition))
 
     for breakage, result in run_together(jobs, result_of, BREAKAGES):

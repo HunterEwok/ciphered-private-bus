@@ -942,7 +942,7 @@ sat trace {
   take_state
   compromise
   adv_send_setup
-  adv_announce
+  announce
   take_announce
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !sent_setup(K, L) & bad(k_to(K))
@@ -1181,7 +1181,7 @@ sat trace {
   take_state
   compromise
   adv_send_setup
-  adv_announce
+  announce
   take_announce
   recv_setup
   adv_send_d
@@ -1537,7 +1537,7 @@ sat trace {
   assert exists D, H, E, F. hev_sent(D, H, E, F) & copied(D, F) & D != H & known(D) = E & member(E, D) & member(E, F) &
     !bad(D) & !bad(H)
 }
-# attacker_with_the_next_owner_key_begins_an_epoch
+# attacker_with_the_recovery_key_begins_an_epoch
 #   Residual risk: "A stolen recovery key controls the entire group."
 #   the recovery key of an epoch is stolen; the adversary approves the owner key update record with it, and a member
 #   moves to the next epoch by that record
@@ -1549,9 +1549,9 @@ sat trace {
   adv_update
   owner_decide
   take_state
-  assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(nkey(W1)) & !bad(D)
+  assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(recovery_key(W1)) & !bad(D)
 }
-# attacker_with_the_next_owner_key_closes_the_group
+# attacker_with_the_recovery_key_closes_the_group
 #   Residual risk: "A stolen recovery key controls the entire group."
 #   the recovery key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
 #   device takes it
@@ -1564,7 +1564,7 @@ sat trace {
   take_state
   assert exists D. ended(D) & !own_closed(known(D)) & !bad(D)
 }
-# used_next_owner_key_stolen_closes_the_group_for_a_late_member
+# used_recovery_key_stolen_closes_the_group_for_a_late_member
 #   Residual risk: "A stolen recovery key that has already made its owner key update, including one taken from a
 #   copy kept outside the bus, can lead the group members that have not yet accepted that update into a branch of the
 #   group of its own, naming any key as host there, or close the group for them."
@@ -1757,8 +1757,8 @@ sat trace {
 # session_taken_once_is_remembered_across_group_states
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
 #   a member takes the announcement of a later session of another device, then a group state that does not name that
-#   device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session
-#   and keeps the later one it took in its own session
+#   device and a later one that names it again: it holds no session of that device and remembers the later one, below
+#   which it takes no announcement, though that of the earlier session is still on the network
 sat trace {
   owner_decide
   owner_decide
@@ -1769,8 +1769,7 @@ sat trace {
   take_announce
   take_state
   take_state
-  take_announce
-  assert exists D, F, X, Y. peer(D, F, X) & taken(D, boot(D), F, Y) & !le_s(Y, X) & !bad(D) & !bad(F)
+  assert exists D, F, X. !has_peer(D, F) & member(known(D), F) & has_last(D, F) & signed(F, X) & !le_s(last_taken(D, F), X) & !bad(D) & !bad(F)
 }
 # member_passes_into_the_next_epoch_before_the_host
 #   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going
@@ -2230,7 +2229,7 @@ sat trace {
   adv_steal(ekey(g_epoch(approved_state)))
   adv_decide(next_state, the_host)
   take_state(the_member, next_state)
-  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) = ekey(W) & !stolen(ckey(W)) & !stolen(nkey(W)) & !bad(D)
+  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) = ekey(W) & !stolen(ckey(W)) & !stolen(recovery_key(W)) & !bad(D)
 }
 # owner_key_update_cures_a_stolen_owner_key
 #   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update
@@ -2260,7 +2259,7 @@ sat trace {
   adv_steal(key_of_the_attacker)
   adv_decide(approved_state, the_host)
   take_state(the_member, approved_state)
-  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) != ekey(W) & !stolen(ekey(W)) & !stolen(nkey(W)) & !bad(D)
+  assert exists D, W. known(D) != zero & g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) != ekey(W) & !stolen(ekey(W)) & !stolen(recovery_key(W)) & !bad(D)
 }
 # owner_key_update_cures_a_stolen_confirming_key
 #   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update
@@ -2313,4 +2312,134 @@ sat trace {
   adv_decide(approved_state, the_host)
   take_state(the_member, approved_state)
   assert exists D, W1, W2. moved(D, W1, W2) & ekey(W1) = ekey(W2) & stolen(ekey(W1)) & !stolen(ckey(W2)) & known(D) != zero & !own_issued(known(D)) & g_epoch(known(D)) = W2 & !bad(D)
+}
+# answer_discarded_with_an_earlier_state_is_sent_again
+#   life cycle, step 4: "At each startup, a group member begins a session, announces it, and receives session
+#   announcements from group members linked to it by a permission."
+#   two members answer the sessions of each other in one group state; one of them takes the next group state first and
+#   discards the answer that came with the line of the other in the earlier one; the other takes the next group state
+#   and sends the same answer again; nothing is left undelivered, and both hold the keys of the pipe
+sat trace {
+  assert init
+  assert (forall D. D = the_host | D = the_member | D = another_member) & (forall E. E = zero | E = approved_state | E = next_state) & (forall S. S = boot(the_member))
+  assert the_host != the_member & the_host != another_member & the_member != another_member & (forall D. oepoch(D) = first_epoch) & (forall D. !bad(D))
+  owner_decide(approved_state, the_host)
+  owner_decide(next_state, the_host)
+  assert g_epoch(approved_state) = first_epoch & g_epoch(next_state) = first_epoch & perm(approved_state, the_member, another_member) & perm(next_state, the_member, another_member)
+  bind(the_member)
+  bind(another_member)
+  take_state(the_member, approved_state)
+  take_state(another_member, approved_state)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, another_member, *)
+  take_announce(another_member, the_member, *)
+  take_state(another_member, next_state)
+  drop_answer(another_member, the_member, *, *, *)
+  assert !answer_due(the_member, boot(the_member), approved_state, another_member, boot(another_member)) & !answer_due(the_member, boot(the_member), next_state, another_member, boot(another_member)) & !holds_keys(another_member, the_member)
+  take_state(the_member, next_state)
+  assert answer_due(the_member, boot(the_member), next_state, another_member, boot(another_member))
+  announce(the_member)
+  announce(another_member)
+  take_announce_again(the_member, another_member, *)
+  take_announce_again(another_member, the_member, *)
+  take_answer(another_member, the_member, *)
+  take_answer(the_member, another_member, *)
+  assert linked_members(the_member, another_member) & !announcement_open(the_member, another_member) & !announcement_open(another_member, the_member) & !answer_open(the_member, another_member) & !answer_open(another_member, the_member) & known(the_member) = next_state & holds_keys(the_member, another_member) & holds_keys(another_member, the_member)
+}
+# host_with_a_later_state_answers_the_same_announcement_again
+#   life cycle, step 4: "In response, it obtains the group state certificate from the host."
+#   the host answers the announcement of a member that holds no group state yet and takes the next group state; the
+#   member discards the answer, because it does not know the host yet, takes the earlier group state and announces its
+#   session again with its line in it; the host sends the same answer again; nothing is left
+#   undelivered, and both hold the keys of the pipe
+sat trace {
+  assert init
+  assert the_host != the_member & (forall D. oepoch(D) = first_epoch) & (forall D. !bad(D))
+  owner_decide(approved_state, the_host)
+  owner_decide(next_state, the_host)
+  assert g_epoch(approved_state) = first_epoch & g_epoch(next_state) = first_epoch & member(approved_state, the_member) & member(next_state, the_member)
+  create_group(the_host, *)
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_host, the_member, *)
+  drop_answer(the_member, the_host, *, *, *)
+  assert !answer_due(the_host, boot(the_host), zero, the_member, boot(the_member)) & !holds_keys(the_member, the_host)
+  take_state(the_host, next_state)
+  take_state(the_member, approved_state)
+  announce(the_member)
+  take_announce_again(the_host, the_member, *)
+  assert answer_due(the_host, boot(the_host), zero, the_member, boot(the_member))
+  take_announce(the_member, the_host, *)
+  take_answer(the_member, the_host, *)
+  take_answer(the_host, the_member, *)
+  assert served(the_member, the_host) & !announcement_open(the_member, the_host) & !announcement_open(the_host, the_member) & !answer_to_host_due(the_member, boot(the_member), the_host, boot(the_host)) & !answer_open(the_host, the_member) & known(the_host) = next_state & known(the_member) = approved_state & holds_keys(the_member, the_host) & holds_keys(the_host, the_member)
+}
+# members_linked_again_hold_common_keys_in_a_new_session
+#   life cycle, step 4: "At each startup, a group member begins a session, announces it, and receives session
+#   announcements from group members linked to it by a permission."
+#   two members answer the sessions of each other; the next group state takes away the permissions between them, and one
+#   of them learns it from the line of the other and ends the pipe; the group state after it gives a permission back, and
+#   that member begins a new session, since it had made its answer in the one it held; the other member never held the
+#   group state between; nothing is left undelivered, and both hold the keys of a pipe of the new session
+sat trace {
+  assert init
+  assert (forall D. D = the_host | D = the_member | D = another_member) & (forall E. E = zero | E = approved_state | E = next_state | E = later_state) & (forall S. S = boot(the_member) | S = later_session)
+  assert the_host != the_member & the_host != another_member & the_member != another_member & (forall D. boot(D) = boot(the_member)) & (forall D. oepoch(D) = first_epoch) & (forall D. !bad(D))
+  owner_decide(approved_state, the_host)
+  owner_decide(next_state, the_host)
+  owner_decide(later_state, the_host)
+  assert g_epoch(approved_state) = first_epoch & g_epoch(next_state) = first_epoch & g_epoch(later_state) = first_epoch & perm(approved_state, the_member, another_member) & !perm(next_state, the_member, another_member) & !perm(next_state, another_member, the_member) & perm(later_state, the_member, another_member)
+  bind(the_member)
+  bind(another_member)
+  take_state(the_member, approved_state)
+  take_state(another_member, approved_state)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, another_member, *)
+  take_announce(another_member, the_member, *)
+  take_state(the_member, next_state)
+  see_line(the_member, another_member)
+  take_state(the_member, later_state)
+  assert pending(the_member) & !own_answer(the_member, another_member, boot(another_member)) & own_answer(another_member, the_member, boot(the_member))
+  restart(the_member, later_session)
+  take_state(another_member, later_state)
+  announce(the_member)
+  announce(another_member)
+  take_announce(another_member, the_member, *)
+  take_announce(the_member, another_member, *)
+  take_answer(another_member, the_member, *)
+  take_answer(the_member, another_member, *)
+  assert linked_members(the_member, another_member) & !announcement_open(the_member, another_member) & !announcement_open(another_member, the_member) & !answer_open(the_member, another_member) & !answer_open(another_member, the_member) & known(the_member) = later_state & holds_keys(the_member, another_member) & holds_keys(another_member, the_member)
+}
+# device_announces_its_session_once_in_a_group_state
+#   life cycle, step 4: "At each startup, a group member begins a session, announces it, and receives session
+#   announcements from group members linked to it by a permission."
+#   a member takes a group state and announces its session, and has no announcement to make until its group state changes
+sat trace {
+  owner_decide
+  bind
+  take_state
+  announce
+  assert exists D. known(D) != zero & !must_announce(D)
+}
+# host_and_a_new_device_hold_common_keys_before_it_is_named
+#   life cycle, step 2: "The host performs bootstrapping with the new device using a bootstrapping code."
+#   the host bootstraps a new device that no group state names yet, and the two come to the keys of a pipe
+sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  bootstrap
+  announce
+  announce
+  take_announce
+  take_announce
+  take_answer
+  take_answer
+  assert exists D, H. hosting(H) & !member(known(H), D) & holds_keys(D, H) & holds_keys(H, D) & !bad(D) & !bad(H)
 }

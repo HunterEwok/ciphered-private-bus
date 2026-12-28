@@ -80,11 +80,11 @@ name = "missed_epochs_are_passed_one_by_one_in_order"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[property]]
-name = "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"
+name = "epoch_begins_only_by_the_group_owner_or_a_stolen_recovery_key"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 
 [[property]]
-name = "group_is_closed_only_by_the_group_owner_or_a_stolen_next_key"
+name = "group_is_closed_only_by_the_group_owner_or_a_stolen_recovery_key"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_recovery_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[property]]
@@ -229,7 +229,7 @@ oracle = true
 
 [[property]]
 name = "no_packet_from_an_older_session_of_the_sender"
-tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again", "tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back"]
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back"]
 
 [[property]]
 name = "device_holds_no_session_with_itself"
@@ -514,6 +514,18 @@ tests = ["tests/conformance/tests/approval_keys.rs::the_first_approval_of_an_epo
 [[property]]
 name = "owner_key_of_an_epoch_is_confirmed_on_one_device"
 tests = ["tests/conformance/tests/new_hosts.rs::a_host_follows_the_device_on_which_its_epoch_was_confirmed", "tests/conformance/tests/approval_keys.rs::a_later_approval_takes_only_the_owner_key_of_the_epoch"]
+
+[[property]]
+name = "group_member_and_its_host_have_common_keys"
+tests = ["tests/conformance/tests/at_rest.rs::a_quiet_group_holds_its_records_and_takes_its_full_load", "tests/conformance/tests/answers_of_hosts_sent_again.rs::a_new_host_answers_again_a_member_with_an_earlier_line"]
+
+[[property]]
+name = "linked_group_members_have_common_keys"
+tests = ["tests/conformance/tests/at_rest.rs::a_quiet_group_holds_its_records_and_takes_its_full_load", "tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_its_sender_takes_a_group_state", "tests/conformance/tests/permissions_given_back.rs::a_device_whose_pipe_ended_begins_a_session_with_the_next_group_state"]
+
+[[property]]
+name = "second_answer_only_after_the_host_left_the_device_out"
+tests = ["tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_as_often_as_its_occasion_comes", "tests/conformance/tests/permissions_given_back.rs::a_pipe_that_ended_before_it_had_keys_counts_too"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -926,19 +938,19 @@ tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_h
 [[run]]
 file = "bus_traces.pyv.part"
 number = 69
-says = "attacker_with_the_next_owner_key_begins_an_epoch Residual risk: \"A stolen recovery key controls the entire group.\" the recovery key of an epoch is stolen; the adversary approves the owner key update record with it, and a member moves to the next epoch by that record"
+says = "attacker_with_the_recovery_key_begins_an_epoch Residual risk: \"A stolen recovery key controls the entire group.\" the recovery key of an epoch is stolen; the adversary approves the owner key update record with it, and a member moves to the next epoch by that record"
 tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 70
-says = "attacker_with_the_next_owner_key_closes_the_group Residual risk: \"A stolen recovery key controls the entire group.\" the recovery key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
+says = "attacker_with_the_recovery_key_closes_the_group Residual risk: \"A stolen recovery key controls the entire group.\" the recovery key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
 tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_recovery_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 71
-says = "used_next_owner_key_stolen_closes_the_group_for_a_late_member Residual risk: \"A stolen recovery key that has already made its owner key update, including one taken from a copy kept outside the bus, can lead the group members that have not yet accepted that update into a branch of the group of its own, naming any key as host there, or close the group for them.\" the group owner moves the group to the next epoch; the recovery key that made that owner key update is stolen after it, and the adversary closes the group with it for a device still in the epoch before"
+says = "used_recovery_key_stolen_closes_the_group_for_a_late_member Residual risk: \"A stolen recovery key that has already made its owner key update, including one taken from a copy kept outside the bus, can lead the group members that have not yet accepted that update into a branch of the group of its own, naming any key as host there, or close the group for them.\" the group owner moves the group to the next epoch; the recovery key that made that owner key update is stolen after it, and the adversary closes the group with it for a device still in the epoch before"
 tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[run]]
@@ -998,9 +1010,8 @@ tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_t
 [[run]]
 file = "bus_traces.pyv.part"
 number = 81
-says = "session_taken_once_is_remembered_across_group_states axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a member takes the announcement of a later session of another device, then a group state that does not name that device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session and keeps the later one it took in its own session"
+says = "session_taken_once_is_remembered_across_group_states axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a member takes the announcement of a later session of another device, then a group state that does not name that device and a later one that names it again: it holds no session of that device and remembers the later one, below which it takes no announcement, though that of the earlier session is still on the network"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again"]
-narrowed_by = "the member does not hold the earlier session: it keeps the later session it took in its own session, across group states that leave the device out, takes no announcement of an earlier one and sends the device the one it holds (format 7.3, 7.5)"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1170,6 +1181,36 @@ file = "bus_traces.pyv.part"
 number = 109
 says = "owner_key_used_again_is_not_cured_by_an_update goal 10: \"The owner key of an epoch approves only the group states of that epoch, and each epoch has a new one.\" the group owner confirms for the next epoch the owner key of the epoch before, which is stolen: the adversary approves a group state of the next epoch with it, and a device takes it"
 tests = ["tests/conformance/tests/owner_key_confirmations.rs::the_next_owner_key_update_cures_a_stolen_key"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 110
+says = "answer_discarded_with_an_earlier_state_is_sent_again life cycle, step 4: \"At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission.\" two members answer the sessions of each other in one group state; one of them takes the next group state first and discards the answer that came with the line of the other in the earlier one; the other takes the next group state and sends the same answer again; nothing is left undelivered, and both hold the keys of the pipe"
+tests = ["tests/conformance/tests/answers_sent_again.rs::an_answer_goes_out_again_when_its_sender_takes_a_group_state", "tests/conformance/tests/answers_sent_again.rs::a_core_and_a_captured_device_come_to_common_keys"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 111
+says = "host_with_a_later_state_answers_the_same_announcement_again life cycle, step 4: \"In response, it obtains the group state certificate from the host.\" the host answers the announcement of a member that holds no group state yet and takes the next group state; the member discards the answer, because it does not know the host yet, takes the earlier group state and announces its session again with its line in it; the host sends the same answer again; nothing is left undelivered, and both hold the keys of the pipe"
+tests = ["tests/conformance/tests/answers_of_hosts_sent_again.rs::a_new_host_answers_again_a_member_with_an_earlier_line", "tests/conformance/tests/answers_of_hosts_sent_again.rs::a_host_and_a_member_answer_again_only_a_session_announced_again"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 112
+says = "members_linked_again_hold_common_keys_in_a_new_session life cycle, step 4: \"At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission.\" two members answer the sessions of each other; the next group state takes away the permissions between them, and one of them learns it from the line of the other and ends the pipe; the group state after it gives a permission back, and that member begins a new session, since it had made its answer in the one it held; the other member never held the group state between; nothing is left undelivered, and both hold the keys of a pipe of the new session"
+tests = ["tests/conformance/tests/permissions_given_back.rs::a_device_whose_pipe_ended_begins_a_session_with_the_next_group_state"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 113
+says = "device_announces_its_session_once_in_a_group_state life cycle, step 4: \"At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission.\" a member takes a group state and announces its session, and has no announcement to make until its group state changes"
+tests = ["tests/conformance/tests/new_group_states.rs::members_learn_the_new_names_in_any_order", "tests/conformance/tests/new_group_states.rs::a_new_device_announces_its_session_with_its_first_line"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 114
+says = "host_and_a_new_device_hold_common_keys_before_it_is_named life cycle, step 2: \"The host performs bootstrapping with the new device using a bootstrapping code.\" the host bootstraps a new device that no group state names yet, and the two come to the keys of a pipe"
+tests = ["tests/conformance/tests/schedule_sessions.rs::host_certifies_nothing_to_a_device_its_group_state_does_not_name"]
 
 [[run]]
 file = "bus_impossible.pyv.part"

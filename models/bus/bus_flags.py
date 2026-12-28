@@ -37,8 +37,8 @@ only by a line of EXEMPT that names the proved property that allows it.
 
 Every parameter of sort `dev` of a step of a device is named either as a device that takes the step (ACTORS) or as
 a device the step only speaks of (PASSIVE), so a new step or a new parameter is an error until it is classified.
-The steps of the group owner, of the adversary and of the environment, and the restart and the end of the lifetime
-of a session (NO_ACTOR), raise no flag.
+The steps of the group owner, of the adversary and of the environment, the discarding of a message, which changes no
+memory of a device, and the restart and the end of the lifetime of a session (NO_ACTOR), raise no flag.
 
 A flag property "this flag is never raised" holds in the initial state only if the model says the flag starts down:
 every relation without arguments (a flag) has its line `init !flag`; a flag without one is an error.
@@ -68,18 +68,21 @@ HOST = {'bootstrap': ('h', AS_HOST), 'host_evidence': ('h', AS_HOST), 'host_send
         'host_suspend': ('h', AS_HOST), 'host_cancel': ('h', AS_HOST), 'host_certify': ('h', AS_HOST),
         'host_send_state': ('h', AS_HOST), 'host_unavailable': ('h', AS_HOST_OR_CLOSING)}
 ACTORS = {'bind': ['d'], 'create_group': ['d'], 'continue_group': ['d'], 'host_update': ['d'], 'confirm_key': ['d'], 'bootstrap': ['h', 'd'], 'take_state': ['d'],
-          'announce': ['d'], 'take_announce': ['d'], 'answer': ['m'], 'take_own': ['d'], 'take_evidence': ['d'],
+          'announce': ['d'], 'take_announce': ['d'], 'take_announce_again': ['d'],
+          'take_answer': ['d'], 'open_first_packet': ['d'], 'see_line': ['d'], 'answer': ['m'], 'take_own': ['d'], 'take_evidence': ['d'],
           'host_evidence': ['h'], 'host_send_evidence': ['h'], 'host_suspend': ['h'], 'host_cancel': ['h'],
           'host_certify': ['h'], 'host_send_state': ['h'], 'take_cstate': ['d'], 'host_trim': ['h'],
           'host_unavailable': ['h'], 'take_unavailable': ['d'], 'pass_epoch': ['d'], 'setup': ['k_from(k)'], 'send': ['k_from(k)'],
           'recv_setup': ['k_to(k)'], 'recv_d': ['k_to(k)'], 'forget_t': ['d'], 'forget_q': ['k_to(k)']}
 # devices a step of a device speaks of without taking the step: the sender of an announcement, the device whose key
 # is copied, the member a host suspends or answers, the device an update unavailable packet goes to
-PASSIVE = {'take_announce': ['f'], 'answer': ['f'], 'take_evidence': ['f'], 'host_evidence': ['f'],
+PASSIVE = {'take_announce': ['f'], 'take_announce_again': ['f'], 'take_answer': ['f'], 'open_first_packet': ['f'],
+           'see_line': ['f'], 'answer': ['f'], 'take_evidence': ['f'], 'host_evidence': ['f'],
            'host_send_evidence': ['d', 'f'], 'host_suspend': ['r'], 'host_cancel': ['r'], 'host_send_state': ['d'],
            'host_unavailable': ['d'], 'take_unavailable': ['h'], 'forget_t': ['f']}
 NO_ACTOR = ['owner_decide', 'owner_close', 'owner_update', 'adv_steal', 'adv_decide', 'adv_confirm', 'adv_update', 'adv_close',
-            'adv_update_current', 'adv_close_current', 'restart', 'expire', 'adv_announce', 'adv_evidence',
+            'adv_update_current', 'adv_close_current', 'restart', 'expire', 'adv_announce', 'adv_answer', 'drop_announcement',
+            'drop_answer', 'adv_evidence',
             'adv_certify', 'adv_send_state', 'adv_unavailable', 'adv_send_setup', 'adv_send_d', 'adv_send_dl',
             'compromise']
 # (step, flag cell): the proved property that allows the step while the condition of the flag holds. None now.

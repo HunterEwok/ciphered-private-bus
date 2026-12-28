@@ -41,7 +41,7 @@ The goals, the message format and the interface of the bus use the terms as defi
 - **Receiver.** The device that a message is made for; in a transfer, the group member that the sender names. (USB: approx. sink; D-Bus: approx. destination)
 - **Recovery key.** A key of the group owner that each epoch names in advance by its hash. It signs only four things: once, that it is the recovery key of this group; the owner key update into the next epoch; once, the confirmation of the owner key of that epoch; and group closure. It serves recovery after the loss of the host, a planned move to a new host and the closure of the group. (draft-ssmith-keri: approx. pre-rotated key)
 - **Sender.** The device that makes a message; in a transfer, the group member that begins it with a setup packet. (USB: approx. source; D-Bus: approx. sender)
-- **Session.** The operation of a device between two successive events of these kinds: a startup, an owner key update, the end of the session lifetime, a key of the session reaching its limit, a raise of its boot count, a lack of room for one more device that calls for a new session.
+- **Session.** The operation of a device between two successive events of these kinds: a startup, an owner key update, the end of the session lifetime, a key of the session reaching its limit, a raise of its boot count, a lack of room for one more device that calls for a new session, a group state that calls for a new session because an earlier one withdrew a permission.
 - **Session announcement.** A message from a device about its new session.
 - **Session key pair.** A key pair that a device generates for one session and keeps only in volatile memory.
 - **Session lifetime.** The maximum duration of operation within a single session.

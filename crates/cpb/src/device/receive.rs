@@ -783,6 +783,7 @@ impl Core<'_> {
         if keeps {
             self.keep_announcement(slot, announcement, announcement_length)?;
         }
+        self.answer_again_to_announced(slot, announcement);
         if decapsulated {
             self.keep_their_secret(slot, held.suite, &their_secret, their_encapsulation)?;
         }

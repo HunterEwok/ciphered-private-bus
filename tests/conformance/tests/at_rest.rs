@@ -25,6 +25,8 @@ const SEED: u64 = 0x5245_5354;
 /// Group members besides the host.
 const MEMBERS: usize = 2;
 const DEVICES: usize = MEMBERS + 1;
+/// From each device to each other.
+const WAYS: usize = DEVICES * MEMBERS;
 /// How often the group rests in one session: what one rest leaves behind shows in the next.
 const RESTS: usize = 3;
 
@@ -62,7 +64,7 @@ fn reaches_everyone(world: &mut World, test: &str) -> Result<(), Failure> {
     let devices = rest(world, test, "in a quiet group")?;
     let load = check_full_load(world, test)?;
     let codes = usize::try_from(DEFAULT_MAX_BOOTSTRAPPING_CODES).unwrap_or(usize::MAX);
-    let whole = Load { receivers: DEVICES, codes, sessions: MEMBERS, receivers_anew: DEVICES };
+    let whole = Load { ways: WAYS, receivers: DEVICES, codes, sessions: MEMBERS, receivers_anew: DEVICES };
     step(
         world,
         test,

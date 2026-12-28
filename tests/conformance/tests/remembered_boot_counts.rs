@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The highest boot count a device took of another in its own session (format 7.2, 7.5): it stays for
-//! the rest of that session, also after a group state ended the pipe of the two. Linked again, the
-//! device discards a session announcement of the other with a lower boot count and sends nothing back;
-//! one with the same or a higher boot count opens a new pipe. The end of its own session clears what it
-//! remembers of the devices whose sessions it does not hold; the sessions it holds stay unless it
-//! restarts or an owner key update ends the sessions of every device. A captured device announces its
-//! earlier sessions again. A group member that no group state tells of the removal of another device still
-//! holds its session: `schedule_hosts.rs` tests that.
+//! The highest boot count a device took of another in its own session (format 7.2, 7.5): it stays for the rest of that
+//! session, also when the device no longer holds the session of the other. The host then discards a session announcement
+//! of the other with a lower boot count and sends nothing back. The end of its own session clears what a device
+//! remembers of the devices whose sessions it does not hold; the sessions it holds stay unless it restarts or an owner
+//! key update ends the sessions of every device. A group member whose pipe with another a group state ended begins a
+//! new session with the next group state, so that nothing it remembered holds back the other when they are linked
+//! again. A captured device announces its earlier sessions again. A group member that no group state tells of the
+//! removal of another device still holds its session: `schedule_hosts.rs` tests that.
 
 #![deny(
     clippy::unwrap_used,
@@ -58,15 +58,6 @@ struct Given {
     observed: String,
 }
 
-/// The boot count of the announcement given after the one with the lower boot count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Then {
-    /// That of the last session the receiver took.
-    Equal,
-    /// That of a later session.
-    Higher,
-}
-
 /// A receiver in the core that took two sessions of a captured device in its own session.
 struct Pair {
     world: World,
@@ -79,8 +70,6 @@ struct Pair {
     later: Value,
     /// The announcements the captured device sent in the later session, as bytes, each without its line.
     sent_in_the_later: Vec<Vec<u8>>,
-    /// The checks the receiver logged when it was given the earlier session while it held the later one.
-    named_while_held: Vec<cpb_check>,
 }
 
 /// The checks `device` logged since `mark`.
@@ -105,12 +94,8 @@ fn pair(test: &str, suite: cpb_cipher_suite, is_host: bool) -> Result<Pair, Fail
     start_and_pair(&mut world, test, &captured, &sender, &receiver.reference)?;
     let later = announced(&mut world, &captured, &sender, mark)?;
     let sent_in_the_later = all_announced(&mut world, &captured, &sender, mark)?;
-    let lower = announced_again(&mut world, &captured, &sender, &earlier)?;
-    let mark = world.mark();
-    let _ = world.inject(Participant::Device(receiver.device), &sender.address, lower)?;
-    let named_while_held = checks_since(&world, receiver.device, mark);
     settle_network(&mut world, test)?;
-    Ok(Pair { world, captured, group, receiver, sender, earlier, later, sent_in_the_later, named_while_held })
+    Ok(Pair { world, captured, group, receiver, sender, earlier, later, sent_in_the_later })
 }
 
 /// The changes that let each of the devices `one` and `other` send to the other, or neither.
@@ -184,10 +169,10 @@ impl Pair {
         Ok(Given { taken: call.is_ok() && sent.contains(&addressed), observed })
     }
 
-    /// An announcement of the captured device in the epoch it holds now.
-    fn announcement_after_the_update(&mut self, first: AfterTheUpdate) -> Result<Vec<u8>, Failure> {
+    /// An announcement of the captured device in the epoch it holds now, beside a line if it has one.
+    fn announcement_after(&mut self, first: NewSession) -> Result<Vec<u8>, Failure> {
         let Self { world, captured, sender, earlier, later, .. } = self;
-        if first == AfterTheUpdate::LowerBootCount {
+        if first == NewSession::LowerBootCount {
             return announced_again(world, captured, sender, earlier);
         }
         let boot_count = later.get("boot_count").cloned().ok_or("the announcement has no boot count")?;
@@ -259,97 +244,42 @@ impl Pair {
                 && matches!(&event.detail, EventDetail::Transfer { peer, .. } if *peer == sender.reference)
         }))
     }
-
-    /// Gives the receiver, which holds no session of the captured device now, the earlier session again:
-    /// it discards it by the check it named while it held the later one, and sends nothing. Gives what was
-    /// not so.
-    fn discards_the_earlier_session(&mut self, test: &str) -> Result<Vec<String>, Failure> {
-        let mut failed = Vec::new();
-        let lower = announced_again(&mut self.world, &self.captured, &self.sender, &self.earlier)?;
-        let expected = "a device that took a session of another in its own session, and holds none of it since a \
-                        group state ended their pipe, discards an announcement of the other with a lower boot \
-                        count once a later group state links the two again: CPB_STATUS_DISCARDED, nothing sent, \
-                        stored or reported";
-        let claim = discard_claim(test, &["R-092"], "format 7.2, 7.5", expected);
-        let held = self.held_boot_count()?;
-        let mark = self.world.mark();
-        if !discards(&mut self.world, claim, self.receiver.device, &self.sender.address, lower)? {
-            failed.push("the earlier session was not discarded".to_owned());
-        }
-        let named = checks_since(&self.world, self.receiver.device, mark);
-        let sent = self.sent_by_the_receiver(mark)?;
-        let claim = required(
-            test,
-            &["R-092"],
-            "format 7.5",
-            "a device that holds no session of the other has no announcement of it to send back: it sends nothing",
-        );
-        let observed = format!("boot count of the session held before {held:?}; sent {sent:?}");
-        if record(&self.world, claim, &observed, sent.is_empty())? == Outcome::Failed {
-            failed.push(observed);
-        }
-        let claim = required(
-            test,
-            &[],
-            "format 7.5; api.md A.5",
-            "the log record of that discard names the check it names for a boot count below that of a session the \
-             device holds",
-        );
-        let observed = format!("named {named:?}, while it held the later session {:?}", self.named_while_held);
-        let same = !named.is_empty() && named == self.named_while_held;
-        if record(&self.world, claim, &observed, same)? == Outcome::Failed {
-            failed.push(observed);
-        }
-        Ok(failed)
-    }
 }
 
-/// A group member took an earlier and then a later session of a captured one. A group state parts the
-/// two by their permissions, and the next links them again, all in one session of the group member. It discards the earlier session, takes the later one again as a
-/// new pipe and takes one with a higher boot count (format 7.2, 7.5).
+/// A group member took an earlier and then a later session of a captured one. A group state parts the two by their
+/// permissions, and the next links them again: the group member begins a new session with it and remembers no boot count
+/// of the other. It takes the earlier session, then the later one, then the one the captured device has begun, each as
+/// a new pipe (format 7.1, 7.2, 7.5).
 ///
-/// Requirement: R-092
+/// Requirement: R-106
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_lower_boot_count_is_discarded_after_the_two_are_linked_again() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again";
+fn a_group_member_linked_again_takes_any_boot_count() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/remembered_boot_counts.rs::a_group_member_linked_again_takes_any_boot_count";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
-        for then in [Then::Equal, Then::Higher] {
-            let mut two = pair(TEST, suite, false)?;
-            let held = two.part_and_link_again(TEST)?;
-            let wrong = two.discards_the_earlier_session(TEST)?;
-            failed.extend(wrong.into_iter().map(|what| format!("{suite:?}: {what}")));
-            let (taken, observed) = match then {
-                Then::Equal => {
-                    let given = give_the_same_session(TEST, &mut two)?;
-                    release(&mut two.world, TEST, &held)?;
-                    (given.taken, given.observed)
-                }
-                Then::Higher => {
-                    two.captured.command(&mut two.world, &two.sender, "start_session", [])?;
-                    settle_network(&mut two.world, TEST)?;
-                    let held_now = two.held_boot_count()?;
-                    let before = two.later.get("boot_count").and_then(Value::as_number);
-                    let is_later = held_now.map(i128::from) > before;
-                    (
-                        is_later,
-                        format!("boot count of the session held {held_now:?}, of the last one before {before:?}"),
-                    )
-                }
-            };
-            let exchanges = two.exchanges_packets()?;
-            let claim = required(
-                TEST,
-                &[],
-                "format 7.2, 7.5, 9.5",
-                "a device linked again takes an announcement of the other with the boot count it remembers, or with \
-                 a higher one, as that of a new pipe, and takes a setup packet under its keys",
-            );
-            let observed = format!("{then:?}: taken {taken}, setup packet taken {exchanges}; {observed}");
-            if record(&two.world, claim, &observed, taken && exchanges)? == Outcome::Failed {
-                failed.push(format!("{suite:?}: {observed}"));
-            }
+        let mut two = pair(TEST, suite, false)?;
+        let held = two.part_and_link_again(TEST)?;
+        let lower = announced_again(&mut two.world, &two.captured, &two.sender, &two.earlier)?;
+        let earlier = two.give(lower)?;
+        let later = give_the_same_session(TEST, &mut two)?;
+        release(&mut two.world, TEST, &held)?;
+        let exchanges = two.exchanges_packets()?;
+        let claim = required(
+            TEST,
+            &["R-106"],
+            "format 7.1, 7.2, 7.5, 9.5",
+            "a group member that a group state linked again with another, after an earlier one had ended their pipe, is in \
+             a new session: it takes an announcement of the other with a boot count below the one it took in its session \
+             before, then those with higher ones, each as that of a new pipe, and a setup packet under the keys of the last",
+        );
+        let observed = format!(
+            "earlier session taken {}: {}; later one taken {}: {}; setup packet taken {exchanges}",
+            earlier.taken, earlier.observed, later.taken, later.observed
+        );
+        if record(&two.world, claim, &observed, earlier.taken && later.taken && exchanges)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)
@@ -363,37 +293,36 @@ fn give_the_same_session(test: &str, two: &mut Pair) -> Result<Given, Failure> {
     Ok(given)
 }
 
-/// A group member linked again with a captured one, whose session it no longer holds, is given an
-/// announcement with the boot count it remembers and another session public key. It holds one
-/// announcement, not two, so it has no evidence that the key is copied: it takes the session, reports no
-/// evidence and keeps none (format 7.3, 7.5).
+/// A group member linked again with a captured one, whose session it held in its session before, is given an
+/// announcement with the boot count of that session and another session public key. It holds one announcement, not two,
+/// so it has no evidence that the key is copied: it takes the session, reports no evidence and keeps none
+/// (format 7.1, 7.3, 7.5).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_remembered_boot_count_alone_is_no_evidence() -> Result<(), Failure> {
+fn a_boot_count_taken_in_the_session_before_is_no_evidence() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/remembered_boot_counts.rs::a_remembered_boot_count_alone_is_no_evidence";
+        "tests/conformance/tests/remembered_boot_counts.rs::a_boot_count_taken_in_the_session_before_is_no_evidence";
     const EVIDENCE_RECORDS: [cpb_record_kind; 2] =
         [cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE, cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE];
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut two = pair(TEST, suite, false)?;
         let _ = two.part_and_link_again(TEST)?;
-        let request = [("fresh_session_key", Value::Bool(true))];
-        let answer = two.captured.command(&mut two.world, &two.sender, "announcement", request)?;
+        let announcement = two.announcement_after(NewSession::AnotherSessionKey)?;
         let device = two.receiver.device;
         let participant = Participant::Device(device);
         let mark = two.world.mark();
-        let Given { taken, observed } = two.give(bytes_of(&answer, "bytes")?)?;
+        let Given { taken, observed } = two.give(announcement)?;
         let evidence = reported(&two.world, participant, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
         let kept = EVIDENCE_RECORDS.into_iter().any(|kind| holds_record(&two.world, device, kind));
         let claim = required(
             TEST,
             &[],
-            "format 7.3, 7.5",
-            "a device that remembers the boot count of a session it no longer holds takes an announcement with that \
-             boot count and another session public key: it answers with an addressed session announcement, reports no \
-             CPB_EVENT_COPIED_KEY_EVIDENCE and keeps \
-             neither evidence nor the reference of the key",
+            "format 7.1, 7.3, 7.5",
+            "a device that held a session of another in its own session before, and holds none of it in the present one, \
+             takes an announcement with the boot count of that session and another session public key: it answers with an \
+             addressed session announcement, reports no CPB_EVENT_COPIED_KEY_EVIDENCE and keeps neither evidence nor the \
+             reference of the key",
         );
         let observed = format!("taken {taken}, evidence kept {kept}; {observed}");
         if record(&two.world, claim, &observed, taken && !evidence && !kept)? == Outcome::Failed {
@@ -518,9 +447,9 @@ fn a_new_session_of_the_receiver_keeps_the_sessions_it_holds() -> Result<(), Fai
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The first announcement of a captured device that a receiver is given after an owner key update.
+/// The first announcement of a captured device that a receiver is given in a new session of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum AfterTheUpdate {
+enum NewSession {
     /// One with a boot count below that of the session the receiver held before.
     LowerBootCount,
     /// One with the boot count of that session and another session public key.
@@ -544,7 +473,7 @@ fn an_owner_key_update_ends_the_sessions_of_other_devices() -> Result<(), Failur
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         for is_host in [false, true] {
-            for first in [AfterTheUpdate::LowerBootCount, AfterTheUpdate::AnotherSessionKey] {
+            for first in [NewSession::LowerBootCount, NewSession::AnotherSessionKey] {
                 let mut two = pair(TEST, suite, is_host)?;
                 two.captured.set(&mut two.world, &two.sender, "answer_announcements", Value::Bool(false))?;
                 let before = two.held_boot_count()?;
@@ -561,7 +490,7 @@ fn an_owner_key_update_ends_the_sessions_of_other_devices() -> Result<(), Failur
                 if record(&two.world, claim, &observed, before.is_some() && held.is_none())? == Outcome::Failed {
                     failed.push(format!("{suite:?}: {observed}"));
                 }
-                let announcement = two.announcement_after_the_update(first)?;
+                let announcement = two.announcement_after(first)?;
                 let participant = Participant::Device(two.receiver.device);
                 let mark = two.world.mark();
                 let Given { taken, observed } = two.give(announcement)?;

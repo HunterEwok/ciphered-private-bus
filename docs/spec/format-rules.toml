@@ -472,8 +472,10 @@ says = "The session of a device, from its first announcement to its end."
 rules = [
   { says = "A device ends each session at the latest when `max_session_lifetime` of the group state it holds has passed since the session began, and then begins a new one.", why = "[GOALS], goal 8." },
   { says = "The application may end a session sooner." },
-  { says = "A session also ends:", any = ["When the device restarts.", "At an owner key update.", "When a key of the session reaches its limit.", "When the device raises its boot count.", "When the device begins a new session for lack of room for one more device.", "When the device stops.", "When the host takes the group closure, which does not stop it."] },
+  { says = "A session also ends:", any = ["When the device restarts.", "At an owner key update.", "When a key of the session reaches its limit.", "When the device raises its boot count.", "When the device begins a new session for lack of room for one more device.", "When a group member takes the next group state after a pipe for which it has made an addressed session announcement in the session has ended because no permission links the two devices any more.", "When the device stops.", "When the host takes the group closure, which does not stop it."] },
   { id = "F-014", level = "MUST", says = "When its session ends, a device MUST erase its session private key and the keys of its pipes; it keeps the session key pair only in volatile memory.", see = ["addressed_session_announcement"] },
+  { id = "R-106", says = "If a group member has made an addressed session announcement in its current session for a pipe that has ended because no permission links the two devices any more, also when the pipe ended before it held the keys of that pipe, it begins a new session when it takes a later group state of the same epoch and does not announce the earlier one again.", why = "The other device may have taken that announcement and still hold the keys made with it, since it discards a line that comes before the group state it is of; a second answer in the same session would have a new encapsulation and lead to other keys, while the higher `boot_count` makes the other device end the pipe and answer the new session.", see = ["pipe", "announcement_with_line", "sessions_of_other_devices"] },
+  { says = "If it has made no addressed session announcement for that pipe, it goes on with its session and announces it again.", see = ["announcement_with_line"] },
   { says = "In the new session it exchanges packets with devices other than the host only as `transfers` says.", see = ["transfers"] },
   { says = "The host also serves group members of earlier epochs: it checks the announcement of such a group member over the Group of its `epoch`." },
   { says = "For that the host keeps the Group of every epoch whose owner key update it holds, which names that Group, and Groups of earlier epochs in which it has been the host, as many as it has room for.", see = ["kept_owner_key_updates"] },
@@ -484,6 +486,11 @@ section = "7.2"
 says = "What a device sends to one session of another device, which begins a pipe."
 rules = [
   { says = "Made once for each pipe by a device in answer to a session announcement of a device it exchanges packets with; it addresses one session of that device." },
+  { says = "The device that made it keeps it in volatile memory until it opens the first packet of that pipe or the pipe ends.", see = ["pipe"] },
+  { id = "R-105", says = "A device sends an addressed session announcement that it keeps again, byte for byte and with its own line in the group state it holds, a host or a bootstrapped device without a line, on each of these occasions, as often as it comes:", any = ["When the device has taken and stored a later group state of the epoch of its session.", "When the device takes the SessionAnnouncement of the same session of the other device again."], why = "A device can always discard an addressed session announcement that it cannot check yet: it comes again once both hold the same group state. The line beside a session announcement is not under the signature, so anyone could bring that announcement early with a line of their choice and use up a bounded number of answers.", see = ["announcement_with_line", "sessions_of_other_devices"] },
+  { says = "Only the line beside it is another one, and that line is not under the signature.", see = ["announcement_with_line"] },
+  { says = "On the first occasion a group member sends nothing again to the host of the group state it has taken, nor the host to a group member: the host checks an announcement with the line it holds, and a group member checks that of its host with the line of the host it holds, so neither discards it for the number of a group state.", see = ["announcement_with_line", "host_line_from_the_host"] },
+  { says = "It is sent in the clear and is no packet of the pipe, so the device sends it also while it holds no line of the other device in that group state.", see = ["pipe"] },
   { says = "Two devices exchange packets, and so make addressed session announcements to each other, if, in the group state they hold, one of these is so:", any = ["A permission links them in either direction.", "One of them is the host of that group state: the host sends every group member its state packets and, to one of an earlier epoch, an update unavailable packet.", "One of them is a new device that the other, the host, has bootstrapped, with the group state of the bootstrap packet, until the new device holds a group state that names it."] },
   { id = "F-015", level = "MUST NOT", check = "CPB_CHECK_ADDRESSEE", says = "A device MUST NOT take an addressed session announcement addressed to another session, except as `copied_key_evidence` says for an announcement signed with its own device key.", see = ["copied_key_evidence"] },
   { says = "An addressed session announcement addressed to another session draws no answer either, neither the announcement the device holds nor a KeyNotInGroup.", see = ["copied_key_evidence", "removal_notice"] },
@@ -609,7 +616,7 @@ rules = [
   { says = "The host owes the HostLine no longer once the group member has shown its line in the host's group state or its session has been replaced or has ended." },
   { says = "A new device that the host has bootstrapped announces itself without a line too, and gets its first group state in a group state update packet instead.", see = ["bootstrap"] },
   { says = "A group member to which the host would send both of these HostLines gets one, not two, and a device whose key the host has revoked or keeps as copied gets none." },
-  { id = "R-072", says = "If the group member then sends the announcement of the same session again with its line in the host's group state, the host sends it the same addressed session announcement again, byte for byte, since the group member may have discarded it before it knew the host." },
+  { id = "R-072", says = "The host checks the announcement of a group member with the line it holds, so it sends the same addressed session announcement again, as `addressed_session_announcement` says, also when the line beside the announcement is of an earlier group state than its own.", why = "The group member may have discarded the first one before it knew the host, and may have learned of the host from a HostLine with a group state that the host has since replaced; once the two have keys, the host tells it of the later one.", see = ["addressed_session_announcement", "announcement_with_line", "certificate"] },
   { says = "The host keeps in volatile memory to whom it still owes a HostLine; after a restart the next announcement of the group member brings it up again." },
   { says = "A device that stays the host when its group state changes tells the group members of it with packets, as `certificate` and `group_state_update` say.", see = ["certificate", "group_state_update"] },
 ]
@@ -625,9 +632,9 @@ rules = [
   { says = "An announcement sent back or carried as evidence travels alone.", see = ["copied_key_evidence"] },
   { says = "A new device that no group state names yet sends its announcements to its host alone; the host checks them with the key of the new device announcement." },
   { says = "The host sends its own announcements alone too: a group member checks them with the host's line it holds.", why = "A group member of an earlier epoch could not use a line of the host's latest group state." },
-  { says = "A group member that has taken and stored a later group state of the epoch of its session sends the SessionAnnouncement of its session once more to all devices, the same bytes, in an AnnouncementWithLine with its line in that group state." },
+  { says = "A group member that has taken and stored a later group state of the epoch of its session sends the SessionAnnouncement of its session once more to all devices, the same bytes, in an AnnouncementWithLine with its line in that group state, unless it begins a new session then, as `session` says.", see = ["session"] },
   { says = "The same is sent by a new device that has taken the first group state that names it, and a former host that the new group state names as a group member; in a later epoch the announcement of the new session takes its place.", see = ["session_announcement"] },
-  { says = "A receiver that has a pipe with that session takes the line and keeps the pipe; it sends no addressed session announcement, except the host as `host_line` says.", see = ["host_line"] },
+  { says = "A receiver that has a pipe with that session takes the line and keeps the pipe; it makes no new addressed session announcement, but sends the one it still keeps again, as `addressed_session_announcement` says.", see = ["addressed_session_announcement"] },
   { says = "A receiver holds the line of a sender, and the announcement it may have to send back, only for the session of that device; a later group state takes the line from it, but neither the session nor the announcement, even if it does not name that device.", see = ["copied_key_evidence"] },
   { says = "A group member neither checks nor holds the announcements of devices it does not exchange packets with." },
   { says = "Of lines, a group member keeps in nonvolatile memory only its own line and the host's line, with the group state it holds and the host number and hash of the last group state certificate it accepted; `states` lists all it keeps there.", see = ["group_state", "group_state_certificate"] },
@@ -1538,7 +1545,8 @@ holds = [
   "The host number and hash of the last group state certificate it accepted, in nonvolatile memory.",
   "The key references of copied keys and the evidence it has not yet passed to the host, in nonvolatile memory.",
   "After a group copy, the full group state, the recovery key proof and the owner key updates of the copy, and an owner key update that the group owner approved and it has not yet taken, in nonvolatile memory.",
-  "Its session, its pipes, the sessions and lines of the devices it exchanges packets with, the highest boot count it has taken from each device key in its session, and its transfers, in volatile memory.",
+  "Its session, its pipes, the addressed session announcements it may have to send again, the sessions and lines of the devices it exchanges packets with, the highest boot count it has taken from each device key in its session, and its transfers, in volatile memory.",
+  "Whether it has made an addressed session announcement in its session for a pipe that has ended because no permission links the two devices any more, in volatile memory.",
   "Whether it waits for owner key updates that the host no longer keeps, in volatile memory.",
 ]
 entered_by = [
@@ -1999,10 +2007,10 @@ sends = ["session_announcement", "announcement_with_line"]
 see = ["session", "announcement_with_line", "largest_values"]
 
 [actions.show_the_new_line]
-does = ["In the same epoch, announces its session again with its line in the group state it took.", "In a later epoch, ends its session, begins a new one as the action `begin_a_session` does and then drops what it holds of a group copy."]
+does = ["In the same epoch, if it has made an addressed session announcement in its session for a pipe that has ended because no permission links the two devices any more, ends its session and begins a new one as the action `begin_a_session` does.", "Otherwise, in the same epoch, announces its session again with its line in the group state it took, and with that line sends again each addressed session announcement it still keeps, except to the host, as `addressed_session_announcement` says.", "In a later epoch, ends its session, begins a new one as the action `begin_a_session` does and then drops what it holds of a group copy."]
 events = ["CPB_EVENT_TRANSFER_ENDED", "CPB_EVENT_SESSION_STARTED", "CPB_EVENT_STOPPED"]
 sends = ["announcement_with_line"]
-see = ["announcement_with_line", "session", "group_copy"]
+see = ["announcement_with_line", "addressed_session_announcement", "session", "group_copy"]
 
 [actions.ask_for_the_group_state]
 does = ["Asks the host for the group state and its group state certificate with a state request packet."]
@@ -2440,7 +2448,7 @@ reaction = "no_room_for_the_key"
 
 [[outcomes.cases]]
 when = "The input passes the checks of `sessions_of_other_devices` for the announcement of the host."
-does = ["Holds the session of the host.", "Answers with an addressed session announcement, once for that pipe."]
+does = ["Holds the session of the host.", "Answers with an addressed session announcement, once for that pipe.", "If it has answered that session already, sends the answer again if it still keeps it, as `addressed_session_announcement` says."]
 sends = ["addressed_session_announcement"]
 
 [[outcomes.cases]]
@@ -2485,7 +2493,7 @@ next = ["group_member_without_certificate"]
 
 [[outcomes.cases]]
 when = "The input passes the checks of `sessions_of_other_devices` for the announcement of the host."
-does = ["Holds the session of the host.", "Answers with an addressed session announcement inside an AnnouncementWithLine, once for that pipe."]
+does = ["Holds the session of the host.", "Answers with an addressed session announcement inside an AnnouncementWithLine, once for that pipe.", "If it has answered that session already, sends the answer again if it still keeps it, as `addressed_session_announcement` says."]
 then = ["pass_the_evidence_to_the_host"]
 sends = ["announcement_with_line"]
 
@@ -2618,14 +2626,14 @@ next = ["group_member_without_certificate"]
 
 [[outcomes.cases]]
 when = "The input is of the host of the group state the device holds and passes the checks of `sessions_of_other_devices` for the announcement of the host."
-does = ["Holds the session of the host.", "Answers with an addressed session announcement inside an AnnouncementWithLine, once for that pipe.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before."]
+does = ["Holds the session of the host.", "Answers with an addressed session announcement inside an AnnouncementWithLine, once for that pipe.", "If the input holds the SessionAnnouncement of a session that it has answered already, sends the answer again if it still keeps it, as `addressed_session_announcement` says.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before."]
 then = ["pass_the_evidence_to_the_host"]
 events = ["CPB_EVENT_PEER_SESSION_STARTED"]
 sends = ["announcement_with_line"]
 
 [[outcomes.cases]]
 when = "The input is of another device and passes the checks of `sessions_of_other_devices`."
-does = ["Holds the session and the line of the sender.", "Answers with an addressed session announcement inside an AnnouncementWithLine, once for that pipe.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before."]
+does = ["Holds the session and the line of the sender.", "Answers with an addressed session announcement inside an AnnouncementWithLine, once for that pipe.", "If the input holds the SessionAnnouncement of a session that it has answered already, sends the answer again if it still keeps it, as `addressed_session_announcement` says.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before."]
 events = ["CPB_EVENT_PEER_SESSION_STARTED"]
 sends = ["announcement_with_line"]
 
@@ -2703,13 +2711,13 @@ reaction = "no_room_for_the_key"
 
 [[outcomes.cases]]
 when = "`device` is the key reference of a line of the host's group state, and the announcement verifies with that line over the Group of its epoch."
-does = ["Holds the session.", "Sends a HostLine first, once for that session, or owes it, as `host_line_from_the_host` says, if the announcement does not come with the line of its own group state.", "Answers with an addressed session announcement, once for that pipe, and with the same bytes again if the announcement comes again with the line of its own group state.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Once the two have exchanged addressed session announcements, sends a certificate packet with its latest group state certificate to a session of an epoch from which on it holds every owner key update, and an update unavailable packet to one of an earlier epoch."]
+does = ["Holds the session.", "Sends a HostLine first, once for that session, or owes it, as `host_line_from_the_host` says, if the announcement does not come with the line of its own group state.", "Answers with an addressed session announcement, once for that pipe.", "If the input holds the SessionAnnouncement of a session that it has answered already, sends the answer again if it still keeps it, as `addressed_session_announcement` says.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Once the two have exchanged addressed session announcements, sends a certificate packet with its latest group state certificate to a session of an epoch from which on it holds every owner key update, and an update unavailable packet to one of an earlier epoch."]
 events = ["CPB_EVENT_PEER_SESSION_STARTED"]
 sends = ["host_line", "addressed_session_announcement", "certificate", "update_unavailable"]
 
 [[outcomes.cases]]
 when = "`device` is the key reference of a new device that the host has bootstrapped, and the announcement verifies with the key of the new device announcement."
-does = ["Holds the session, in place of an earlier one of a lower `boot_count`; if it is the session it holds already, keeps the announcement and leaves the pipe as it is.", "Once the admission request is stored, answers with an addressed session announcement, once for that pipe.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Sends no HostLine."]
+does = ["Holds the session, in place of an earlier one of a lower `boot_count`; if it is the session it holds already, keeps the announcement and leaves the pipe as it is.", "Once the admission request is stored, answers with an addressed session announcement, once for that pipe.", "If the input holds the SessionAnnouncement of a session that it has answered already, sends the answer again if it still keeps it, as `addressed_session_announcement` says.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Sends no HostLine."]
 events = ["CPB_EVENT_PEER_SESSION_STARTED"]
 sends = ["addressed_session_announcement"]
 
@@ -2922,7 +2930,7 @@ next = ["group_member_without_certificate"]
 id = "T-027"
 states = ["host_without_certificate", "host"]
 inputs = ["host_line"]
-see = ["copied_key_evidence", "host_line", "former_host"]
+see = ["copied_key_evidence", "host_line", "former_host", "state_request"]
 
 [[outcomes.cases]]
 reaction = "conflicting_group_state"
@@ -2938,10 +2946,9 @@ why = "One of them is that `group_state` does not name the device itself as host
 [[outcomes.cases]]
 when = "`own_line` names the device."
 first = ["stop_being_the_host"]
-does = ["Goes on as a group member of that group state.", "Announces its session again with its line."]
-then = ["end_the_transfers"]
+does = ["Goes on as a group member of that group state."]
+then = ["end_the_transfers", "show_the_new_line", "ask_for_the_group_state"]
 events = ["CPB_EVENT_HOST_LOST", "CPB_EVENT_GROUP_STATE_ACCEPTED"]
-sends = ["announcement_with_line"]
 next = ["group_member_without_certificate"]
 
 [[outcomes.cases]]
@@ -3440,6 +3447,14 @@ does = ["Keeps in nonvolatile memory that it was removed."]
 then = ["stop"]
 events = ["CPB_EVENT_STOPPED"]
 next = ["stopped"]
+
+[[outcomes.cases]]
+when = "`own_line` names the device, in the epoch the device holds, and the device has made an addressed session announcement in its session for a pipe that has ended because no permission links the two devices any more."
+does = ["Takes the group state with the host's line, its own line and name and the group name."]
+then = ["end_the_transfers", "show_the_new_line"]
+events = ["CPB_EVENT_GROUP_STATE_ACCEPTED"]
+next = ["group_member_without_certificate"]
+why = "It begins a new session, in which it waits for a certificate packet as after a startup."
 
 [[outcomes.cases]]
 when = "`own_line` names the device, in the epoch the device holds."

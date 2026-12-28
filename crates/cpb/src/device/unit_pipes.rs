@@ -33,7 +33,7 @@ use crate::status::Status;
 
 /// The key, IV and key pointer of the direction `send` (else receive) of the pipe of `core` with
 /// `device`; `None` before the keys are derived.
-fn pipe_key(core: &Core<'_>, device: &KeyReference, send: bool) -> Option<Vec<u8>> {
+pub(super) fn pipe_key(core: &Core<'_>, device: &KeyReference, send: bool) -> Option<Vec<u8>> {
     let slot = core.peer_slot(device.as_bytes())?;
     let keys = core.peer_table[slot].peer.as_ref()?.pipe.keys.as_ref()?;
     let direction = if send { &keys.send } else { &keys.receive.as_ref()?.keys };
@@ -102,7 +102,7 @@ fn three_devices_make_a_pipe_with_each_other() {
     let link = first_seen_by_host.link;
     assert!(!link.is_host && link.may_send_to && link.may_receive_from);
     // Both secrets are erased once the keys are derived.
-    for node in &nodes {
+    for node in &mut nodes {
         let suite = first_suite();
         for slot in 0..2 {
             let pipe = &node.core.peer_table[slot].peer.as_ref().unwrap().pipe;
@@ -115,8 +115,10 @@ fn three_devices_make_a_pipe_with_each_other() {
                 let bytes = super::peers::peer_part(node.core.areas.peer_bytes, suite, slot, part).unwrap();
                 assert!(bytes.iter().all(|byte| *byte == 0));
             }
+            // A packet of each pipe opened: the answer is not kept any longer.
+            let signature = super::peers::answer_signature(node.core.areas.answer_signatures, suite, slot).unwrap();
+            assert!(signature.iter().all(|byte| *byte == 0));
         }
-        assert!(node.core.areas.answer_signature.iter().all(|byte| *byte == 0));
     }
 }
 
@@ -183,16 +185,22 @@ fn each_answer_goes_to_its_device_and_is_made_once_for_each_pipe() {
         assert_eq!(read_message_header(&message.bytes).unwrap().kind, MessageKind::Packet, "no second answer");
     }
     assert_pipes_match(&nodes);
-    // The same announcements again change nothing.
+    // The same announcements again change nothing. No packet reached its device yet: each time every
+    // answer is sent again, the same bytes.
     let keys = pipe_key(&nodes[FIRST].core, &nodes[SECOND].device(), true);
-    for message in first_round.iter().chain(&answers) {
-        for to in 0..DEVICES {
-            if reaches(&nodes, message, to) {
-                give_to(&mut nodes, to, message.from, &message.bytes).unwrap();
+    let bytes_of = |passed: &[Passed]| -> std::collections::BTreeSet<Vec<u8>> {
+        passed.iter().map(|message| message.bytes.clone()).collect()
+    };
+    for _ in 0..DEVICES {
+        for message in first_round.iter().chain(&answers) {
+            for to in 0..DEVICES {
+                if reaches(&nodes, message, to) {
+                    give_to(&mut nodes, to, message.from, &message.bytes).unwrap();
+                }
             }
         }
+        assert_eq!(bytes_of(&collect(&mut nodes)), bytes_of(&answers));
     }
-    assert!(collect(&mut nodes).is_empty());
     assert_eq!(pipe_key(&nodes[FIRST].core, &nodes[SECOND].device(), true), keys);
     for node in &nodes {
         for slot in 0..2 {

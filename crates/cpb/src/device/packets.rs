@@ -25,7 +25,7 @@ use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, NO_HOST_NUMBER, dec
 use super::host::{set_bit, split_marks};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Rule};
-use super::peers::{ONCE_KINDS, Peer, PeerLink, PeerMarks, PipeKeys, peer_bytes};
+use super::peers::{KeptAnswer, ONCE_KINDS, Peer, PeerLink, PeerMarks, PipeKeys, peer_bytes};
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::session::held_group;
 use super::store::{StoreContent, StoreQueue};
@@ -290,8 +290,13 @@ impl Core<'_> {
         let (sender_is_host, key_revoked, place_unknown) =
             (peer.link.is_host, peer.marks.key_revoked, peer.place_unknown);
         let sender_is_bootstrapped = peer.is_bootstrapped();
+        let answer_is_kept = peer.pipe.kept_answer != KeptAnswer::Nothing;
         let taken = peer.pipe.keys.as_ref().and_then(|keys| keys.receive.as_ref()).map(|receive| receive.taken);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
+        // The first packet that opens shows that the device took the own answer: it is not sent again.
+        if answer_is_kept {
+            self.drop_kept_answer(slot);
+        }
         let content = PacketContent::decode(plaintext, held.suite)
             .map_err(|error| discard(rule_of(&error), SECTION_READING, here!()))?;
         let kind = content.kind();
@@ -723,7 +728,7 @@ impl Core<'_> {
     ) -> Result<bool, Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         if !link.lets_packets_pass() {
-            self.forget_peer(slot);
+            self.forget_unlinked_peer(slot);
             return Ok(false);
         }
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;

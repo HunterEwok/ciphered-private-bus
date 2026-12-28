@@ -8,6 +8,16 @@
 //! answer, one at a time: it encapsulates a secret to that session public key, signs the addressed
 //! session announcement in the library or asks the application (`api.md` 5.4), and queues it to
 //! that device, a group member's inside an `AnnouncementWithLine`, the host's alone (format 7.5).
+//!
+//! The other device discards an answer beside a line of another group state than its own (format 7.5).
+//! So the core keeps the encapsulation and the signature of its answer until a packet of the pipe opens,
+//! and sends the same announcement again beside its own line each time:
+//!
+//! 1. it takes a later group state in the session, except to its host, which takes an answer beside any
+//!    line;
+//! 2. it takes the `SessionAnnouncement` of the session answered again. One repetition waits for each device
+//!    at a time, however often its announcement comes before the application polls it.
+//!
 //! When the own announcement is signed and the secret of the other device is decapsulated, the
 //! core derives the keys of the two directions over a `KeyContext` that names both encapsulations,
 //! erases both secrets and reports `CPB_EVENT_PEER_SESSION_STARTED`.
@@ -21,12 +31,15 @@ use super::failure::{Failure, SECTION_SIGNATURES, here};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{KeyLocation, LogLevel, Rule};
 use super::peers::{
-    Answer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, peer_bytes, peer_part,
+    Answer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, answer_signature, peer_bytes,
+    peer_part,
 };
 use super::receive::Discard;
 use super::session::{Announcing, MAX_DRAWN_BYTES, sign_in_library, write_signature_content};
 use super::{Core, Phase};
-use crate::codec::{AddressedSessionAnnouncement, Exchange, KeyContext, OWN_MINOR_VERSION, REGISTERED_SUITES, label};
+use crate::codec::{
+    AddressedSessionAnnouncement, Announcement, Exchange, KeyContext, OWN_MINOR_VERSION, REGISTERED_SUITES, label,
+};
 use crate::crypto::schedule::{PacketKeyInput, PacketKeys};
 use crate::limits::{FailedOpenCounter, SealCounter};
 use crate::status::Status;
@@ -112,10 +125,8 @@ impl Core<'_> {
                 let areas = &mut self.areas;
                 let private = areas.device_private.get(..lengths.private_key).ok_or_else(|| internal(here!()))?;
                 let content = areas.signature_content.get(..content_length).ok_or_else(|| internal(here!()))?;
-                let signature = areas
-                    .answer_signature
-                    .get_mut(..suite.lengths().device_signature)
-                    .ok_or_else(|| internal(here!()))?;
+                let signature =
+                    answer_signature(areas.answer_signatures, suite, slot).ok_or_else(|| internal(here!()))?;
                 sign_in_library(crypto, private, content, &mut self.random, signature)?;
                 self.areas.signature_content.zeroize();
                 self.answer_signed(slot);
@@ -141,9 +152,8 @@ impl Core<'_> {
             && let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, answering.slot)
         {
             bytes.own_secret.zeroize();
-            bytes.own_encapsulation.zeroize();
         }
-        self.areas.answer_signature.zeroize();
+        self.drop_kept_answer(answering.slot);
         // The content lent for a signature asked outside the library is of this answer.
         if matches!(answering.stage, AnswerStage::SignatureRequested(_)) {
             self.areas.signature_content.zeroize();
@@ -271,9 +281,7 @@ impl Core<'_> {
         if crypto.verify(crate::crypto::Signer::Device, public, &[content], signature).is_err() {
             return Err(invalid(here!()).with_rule(Rule::Signature));
         }
-        self.areas
-            .answer_signature
-            .get_mut(..signature.len())
+        answer_signature(self.areas.answer_signatures, suite, slot)
             .ok_or_else(|| internal(here!()))?
             .copy_from_slice(signature);
         self.areas.signature_content.zeroize();
@@ -353,12 +361,34 @@ impl Core<'_> {
                 }
             }
             // Both secrets are erased once the keys are derived (format 7.2, 10.2); the own
-            // encapsulation stays until the answer is written.
+            // encapsulation stays with the signature of the answer until a packet of the pipe opens.
             self.erase_secrets(slot);
             self.report(Event::PeerSessionStarted { device })?;
             self.step(SECTION_KEYS, here!());
         }
         Ok(())
+    }
+
+    /// A later group state is held: every answer sent beside the own line in the one before goes once more
+    /// beside the line in this one, as the device that holds this one may have discarded it (format 7.2,
+    /// 7.5). The host takes an answer beside any line.
+    pub(super) fn answer_again_in_new_state(&mut self) {
+        for peer in self.peer_table.iter_mut().filter_map(|entry| entry.peer.as_mut()) {
+            if !peer.link.is_host {
+                peer.pipe.send_again();
+            }
+        }
+    }
+
+    /// The device of slot `slot` announced the session held with `announcement`: if that is its
+    /// `SessionAnnouncement`, the answer sent to it before goes again, as the device may have discarded it or
+    /// not got it (format 7.2, 7.4, 7.5).
+    pub(super) fn answer_again_to_announced(&mut self, slot: usize, announcement: &Announcement<'_>) {
+        if matches!(announcement, Announcement::Session(_))
+            && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
+        {
+            peer.pipe.send_again();
+        }
     }
 
     /// Erases the two secrets of slot `slot`.

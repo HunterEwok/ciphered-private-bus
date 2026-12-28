@@ -8,28 +8,28 @@
 
 [bus]
 checks = "sh check_bus.sh"
-code_sha256 = "6bf27ba1bc8f8b85d05dcd1077854eb07c883c0152b017dcc591d855dc9d91d1"
+code_sha256 = "28e94e3ff4ee7f56ed1a20afbbbea0038ed03e92b2de3a8cf336f827de87b95c"
 tools = [
   "mypyvy, commit cd80557",
   "Z3 5.5.0",
   "CVC4 1.8",
 ]
 proved = [
-  "11368 obligations, 50 steps",
-  "1155 checks",
+  "14152 obligations, 57 steps",
+  "1246 checks",
   "both solvers agree",
 ]
 
 [bus-ivy]
 checks = "python3 check_bus_ivy.py"
-code_sha256 = "61617312123285eae032245e12bf9aecbfcc51d693c2a6d0a43741543483eba7"
+code_sha256 = "ff2b4ba745a1380ed6ae38c5df7765ccafedcc80523dc087b9524c2751d7cd3d"
 tools = [
   "Ivy 1.8.26",
   "Z3 5.5.0",
 ]
 proved = [
-  "164 conditions, 61 steps, 19 assertions",
-  "10187 checks",
+  "198 conditions, 69 steps, 19 assertions",
+  "13879 checks",
 ]
 
 [keys]

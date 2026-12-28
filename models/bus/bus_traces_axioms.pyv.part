@@ -25,6 +25,7 @@ immutable constant the_member: dev
 immutable constant another_member: dev
 immutable constant approved_state: gstate
 immutable constant next_state: gstate
+immutable constant later_state: gstate
 immutable constant group_closure: gstate
 immutable constant first_certificate: cstate
 immutable constant second_certificate: cstate
@@ -34,4 +35,5 @@ immutable constant second_transfer: key
 immutable constant third_transfer: key
 immutable constant packet_number: seqn
 immutable constant forged_session: sess
+immutable constant later_session: sess
 immutable constant key_of_the_attacker: okey

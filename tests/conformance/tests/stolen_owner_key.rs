@@ -44,9 +44,9 @@ fn device_of_the_adversary(world: &mut World, test: &str, group: &Group) -> Resu
 
 /// The adversary holds the recovery key of the epoch and the group copy: the owner key update it
 /// signs on its device, and the group state of an owner key that the revealed key confirms, move the host
-/// and the group member to the next epoch (run `attacker_with_the_next_owner_key_begins_an_epoch`),
+/// and the group member to the next epoch (run `attacker_with_the_recovery_key_begins_an_epoch`),
 /// where the host before is a group member. The group closure it then signs ends the group for both
-/// (run `attacker_with_the_next_owner_key_closes_the_group`).
+/// (run `attacker_with_the_recovery_key_closes_the_group`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_stolen_recovery_key_moves_and_closes_the_group() -> Result<(), Failure> {
@@ -65,7 +65,7 @@ fn a_stolen_recovery_key_moves_and_closes_the_group() -> Result<(), Failure> {
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run attacker_with_the_next_owner_key_begins_an_epoch; format 6.5, 11.6, 15",
+        "models/bus/bus_traces.pyv.part, run attacker_with_the_recovery_key_begins_an_epoch; format 6.5, 11.6, 15",
         "the owner key update signed with the stolen recovery key moves the host and the group member to the next \
          epoch; the host reports CPB_EVENT_HOST_LOST and is a group member",
     );
@@ -93,7 +93,7 @@ fn a_stolen_recovery_key_moves_and_closes_the_group() -> Result<(), Failure> {
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run attacker_with_the_next_owner_key_closes_the_group; format 6.6, 15",
+        "models/bus/bus_traces.pyv.part, run attacker_with_the_recovery_key_closes_the_group; format 6.6, 15",
         "the group closure signed with the stolen recovery key ends the group: the host before and the group \
          member stop with CPB_STOP_GROUP_CLOSED",
     );
@@ -123,7 +123,7 @@ fn closure_of_the_adversary(world: &mut World, test: &str, group: &Group, thief:
 /// The adversary holds the recovery key of an epoch the group has left, which confirmed the owner key of
 /// the epoch after it: the group closure of the earlier epoch it signs ends the group for the group member
 /// still in that epoch, and the host, which moved, goes on as the host (run
-/// `used_next_owner_key_stolen_closes_the_group_for_a_late_member`).
+/// `used_recovery_key_stolen_closes_the_group_for_a_late_member`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in() -> Result<(), Failure> {
@@ -148,7 +148,7 @@ fn a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in() -> Result<(
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run used_next_owner_key_stolen_closes_the_group_for_a_late_member; format \
+        "models/bus/bus_traces.pyv.part, run used_recovery_key_stolen_closes_the_group_for_a_late_member; format \
          6.6, 15",
         "the group closure of an earlier epoch, signed with the stolen recovery key of that epoch, ends the \
          group for the group member still in that epoch (CPB_STOP_GROUP_CLOSED); the host, which moved, stays the \

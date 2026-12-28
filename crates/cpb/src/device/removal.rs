@@ -26,7 +26,6 @@ use super::log::KeyReference;
 use super::names::Rule;
 use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, Refusal};
-use super::session::Announcing;
 use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{
     Announcement, AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, List,
@@ -198,11 +197,11 @@ impl Core<'_> {
     ) -> Result<(), Refusal> {
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_REMOVAL_NOTICE, location));
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
-        let session = self.session.ok_or_else(|| internal(here!()))?;
-        let announced = matches!(session.announcing, Announcing::Made { .. });
-        if own.as_bytes() != message.device || !announced || session.reference.as_bytes() != message.session {
-            return Err(discard(Rule::Addressee, here!()));
-        }
+        // A device whose session is not announced has none that the message could name.
+        let session = self
+            .announced_session()
+            .filter(|session| own.as_bytes() == message.device && session.reference.as_bytes() == message.session)
+            .ok_or_else(|| discard(Rule::Addressee, here!()))?;
         if session.state_shown {
             return Err(discard(Rule::Once, here!()));
         }

@@ -95,6 +95,18 @@
   of every such packet it took under the key, so at most once; the key of a direction is here given by the
   two devices with their sessions, and the numbers of a pipe they open again go on, where the format begins
   them anew;
+- the keys of a pipe, which come from the answers of both devices: a device announces its session with its
+  line, and again with each group state it takes; a device that takes the announcement and exchanges packets
+  with that device makes one answer for the two sessions, keeps it until a packet of the pipe opens, and
+  sends the same answer again when it takes a later group state of the epoch and when the announcement comes
+  again, the host also when the line beside it is of an earlier group state (format 7.2 and 7.4). A device
+  holds the keys once it has made its answer and taken the other one. A member that ends a pipe because no
+  permission links the two any more begins a new session with the next group state if it had made its answer
+  (format 7.1), so two sessions never have two sets of keys. The model remembers every announcement and every
+  answer that is sent and neither taken nor discarded yet. Once nothing of that kind is left between two
+  devices that exchange packets, both hold the keys made of the same two answers: two members in one group
+  state (`linked_group_members_have_common_keys`), and a member or a new device with the host its group state
+  names, whatever later group state that host holds (`group_member_and_its_host_have_common_keys`);
 - bootstrapping of a new device by the host of the group state it holds;
 - transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
   receiver's own limit on packet numbers and the receiver's thresholds of transfers and packets: an
@@ -136,22 +148,24 @@ names a folder that gets them whole.
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
    are auxiliary facts the induction needs, each with the property it helps. The initial state and each
    step are proved in a run of the solver of their own, so that what the solver learns on one step does
-   not change its search on another. A long step is asked in cases (`bus_cases.py`): the step with one
-   condition more, once for each case. Each case denies the conditions of the cases before it and the
-   last one has no condition of its own, so together they are the whole step; the model has one step
-   all the same. The line of the proof counts the obligations of the initial state once and those of
-   every step or case.
-2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
-   build from the initial state. A long run may also state what holds part of the way; the solver
-   must then build a run that passes through such states, which shortens its search. It may also
-   name the arguments of its steps, the device that takes a step or the certificate it takes, by
-   constants that no axiom speaks of: the solver then does not look for them, and the run it finds
-   is a run of the same steps. Where check 6 claims that such a run is gone, it is asked without the
-   names, with any arguments. The runs are asked with the axioms of `bus_traces_axioms.pyv.part` as
-   well: facts of the bus the proof does without. The group has three epochs, each right after the
-   one before, and no run needs more. Such a fact only narrows the worlds a run is looked for in, so
-   a run is found in a world where it holds, as it does on the bus; the proof and every other check
-   are asked without it and so hold also where it does not.
+   not change its search on another. Of a step each property is asked apart (`bus_prove.py`), with fewer
+   premises than the model has: all conditions of the step, but only those of its changes that the
+   property reads, and only those of the other properties that turn out to be needed. Fewer premises
+   never make a false obligation true, so an answer "kept" is a proof from all of them. The line of the
+   proof counts the obligations of the initial state and those of every step.
+2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must build
+   from the initial state. A long run may also state what holds part of the way; the solver must then
+   build a run that passes through such states, which shortens its search. It may also name the
+   arguments of its steps, the device that takes a step or the certificate it takes, by constants that
+   no axiom speaks of, and say how many devices, group states and sessions there are: the solver then
+   does not look for them, and the run it finds is a run of the same steps. Three runs end with the
+   common keys of two devices where nothing is left undelivered, each after an answer was discarded or a
+   permission taken away, so the properties on common keys are not empty. Where check 6 claims that such
+   a run is gone, it is asked without the names, with any arguments. The runs are asked with the axioms
+   of `bus_traces_axioms.pyv.part` as well: facts of the bus the proof does without. The group has three
+   epochs, each right after the one before, and no run needs more. Such a fact only narrows the worlds a
+   run is looked for in, so a run is found in a world where it holds, as it does on the bus; the proof
+   and every other check are asked without it and so hold also where it does not.
 3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
    impossible, and one of them is also claimed to exist, to see the search report it as absent. Where
    the solver finds such a run all the same, the check fails and prints the run: its start and what
@@ -211,14 +225,14 @@ names a folder that gets them whole.
    parameter of sort `dev` of a step of a device is named either as a device that takes the step or as one the step
    only speaks of, so a new step or parameter fails the check until it is named.
 6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
-   (the condition removed) and one for each memory cell a step changes (the cell left as it was),
-   unless the step would then change nothing; steps of the adversary, ghost cells and the network are
-   not varied. The proof of every variant must fail. `bus_sweep_expected.txt` lists the only removals
-   allowed to pass, with the reason: a removal that makes the bus do less, in which case a named run
-   of check 2 must become impossible; a cell that is only dropped to free memory, or cleared where it
-   is never read again or is set anew before it is read (only `seen`, `threshold_t`, `next_t` and
-   `held_l`, which the check compares); or a condition that follows from the other conditions of the
-   step and the proved properties, which the check shows. Any other removal that passes, or a listed
+   (the condition removed) and one for each memory cell a step changes (the cell left as it was), unless
+   the step would then change nothing; steps of the adversary, ghost cells and the network are not
+   varied. The proof of every variant must fail. `bus_sweep_expected.txt` lists the only removals
+   allowed to pass, with the reason: a removal that makes the bus do less, in which case a named run of
+   check 2 must become impossible; a cell that is only dropped to free memory, or cleared where it is
+   never read again or is set anew before it is read (only `seen`, `threshold_t`, `next_t`, `held_l` and
+   `answer_kept`, which the check compares); or a condition that follows from the other conditions of
+   the step and the proved properties, which the check shows. Any other removal that passes, or a listed
    one that stops passing, fails the check.
    For a removal named in `bus_sweep_runs.pyv.part` the failure of the proof is shown by a run instead
    of by the solver's answer on one step: the run ends in a state where a proved property is false; it
@@ -236,40 +250,47 @@ typing_extensions networkx`). Run: `MYPYVY=/path/to/mypyvy sh check_bus.sh`. The
 methods and the literature are listed in [`../README.md`](../README.md#tools-methods-and-references).
 
 With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the proof is asked of a
-second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly
-passed by one solver would have to be wrongly passed by the other too. The two proofs are kept
-apart: `cvc4` is on `PATH` only for the commands that ask CVC4, because mypyvy asks a `cvc4` it
-finds there by itself where Z3 ends with "unknown". A question on which Z3 ends so has no answer
-from Z3 and is put to Z3 again with a new seed.
+second solver as well: it is asked the same obligations and finds the premises each of them needs by
+itself, so an obligation wrongly passed by one solver would have to be wrongly passed by the other too.
+The two proofs are kept apart: `cvc4` is on `PATH` only for the commands that ask CVC4, because mypyvy
+asks a `cvc4` it finds there by itself where Z3 ends with "unknown". A question on which Z3 ends so has
+no answer from Z3 and is put to Z3 again with a new seed.
 
-Every question of checks 2 to 6, on a run or on a breakage, is also answered by each of the two
-solvers by itself, in two passes. In the first the two are asked beside each other and the first
-answer is taken, which gives a first result of the whole check early. A run is asked of Z3 under its
-seeds in the way described below for a question about a variant of the model, and of CVC4 beside it
-(`bus_race.py`): at once for a run that is looked for, which CVC4 finds by finite model finding, and
-after twenty seconds for a run that must not exist. In the second pass `bus_other.py` puts each of
-these questions to the solver whose answer was not taken, from nothing. The check passes only if
-both solvers have answered every question and their answers are the same: a run found or absent, a
-property lost or kept. No question has a limit of time. Every question is asked once before any is
-asked again, the longest questions of an earlier check first (`TIMES`), those that had no answer
-there before all others. While questions wait for a place, an attempt has a limit, short at first
-and longer each time. An attempt at its limit goes on as long as such attempts hold no more than
-four fifths of the places, so that a long question is not begun anew; beyond that it is stopped for
-a question that was given less time. Once no question waits, the free places go to more attempts on
-the questions still open, beside each other: the first of them to answer answers the question. A
-question that waits again takes the place of such an additional attempt, never that of the only
-attempt on another question while there is one to take. The attempts on one question differ in the
-order of the search: Z3 has another random seed in each; CVC4 is asked with finite model finding,
-then once with enumerative instantiation in its place ([18] in
+Every question of checks 2 to 6, on a run or on a breakage, is also answered by each of the two solvers
+by itself, in two passes. In the first the two are asked beside each other and the first answer is
+taken, which gives a first result of the whole check early. A run is asked of Z3 under its seeds in the
+way described below, and of CVC4 beside it (`bus_race.py`): at once for a run that is looked for, which
+CVC4 finds by finite model finding, and after twenty seconds for a run that must not exist. In the
+second pass `bus_other.py` puts each of these questions to the solver whose answer was not taken, from
+nothing. A run that one solver found the other one looks for in a world of the same size: `bus_world.py`
+adds to the question how many devices, group states, sessions and elements of the other sorts there are
+at most, and nothing of the run itself. Such a fact only leaves worlds out, so what is found is again a run
+of the model; if there is none, the two answers differ and the check fails. The check passes only if both
+solvers have answered every question and their answers are the same: a run found or absent, a property
+lost or kept. No question has a limit of time. Every question is
+asked once before any is asked again, the longest questions of an earlier check first (`TIMES`), those
+that had no answer there before all others. While questions wait for a place, an attempt has a limit,
+short at first and longer each time. An attempt at its limit goes on as long as such attempts hold no
+more than four fifths of the places, so that a long question is not begun anew; beyond that it is
+stopped for a question that was given less time. Once no question waits, the free places go to more
+attempts on the questions still open, beside each other: the first of them to answer answers the
+question. A question that waits again takes the place of such an additional attempt, never that of the
+only attempt on another question while there is one to take. The attempts on one question differ in the
+order of the search: Z3 has another random seed in each; CVC4 is asked with finite model finding, then
+once with enumerative instantiation in its place ([18] in
 [`../README.md`](../README.md#tools-methods-and-references)), and then with finite model finding and
-random decisions of its SAT solver. Every minute the check says how many questions are not asked yet
-and names those open for a minute or more, or the longest of them, with the attempts under way.
-Stopped by hand, the check prints what both solvers have confirmed, the questions with no second
-answer and the answers that differ. For a single removal the second solver is asked on the property
-the first one found lost. Three kinds of lines have no second answer: a step that a run of check 2
-takes, a single removal that gives the same model as a removal of check 5, and the control of check
-3. Without `CVC4` every run is asked of Z3 alone, under its seeds. A solver that gives no answer on
-a run is reported as such, not as a run that does not exist.
+random decisions of its SAT solver. Every minute the check says how many questions are not asked yet and
+names those open for a minute or more, or the longest of them, with the attempts under way. Stopped by
+hand, the check prints what both solvers have confirmed, the questions with no second answer and the
+answers that differ. For a single removal the second solver is asked on the property the first one found
+lost. Three kinds of lines have no second answer: a step that a run of check 2 takes, a single removal
+that gives the same model as a removal of check 5, and the control of check 3. Without `CVC4` every run
+is asked of Z3 alone, under its seeds. A solver that gives no answer on a run is reported as such, not
+as a run that does not exist.
+
+Every run starts at the initial state. mypyvy takes a run whose first line is a claim (`assert`) to start at
+any state, so a run that begins with claims about its world has `assert init` before them, and the check
+stops at a run without it.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out what the run does not depend on, so the copy has a run exactly when the model has
@@ -290,31 +311,31 @@ found for every run of the copy, whatever else it holds: an order of a sort, the
 owner keys of an epoch, the fields of a transfer key. So nothing the solver is asked about stands unused.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result "all ok" is
-a proof. The time Z3 takes on one question depends on its random seed: a second under one seed and no
-answer in minutes under another, on the same property of the same step. No question about a proof is
-therefore left to one seed; the method and its sources are under "Restarts and a portfolio of solvers"
-in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step
-for a minute; the properties it has not answered by then are asked each apart, a few at a time, under
-several seeds beside each other (`bus_seeds.py`): the seeds 0 and 1 at once, and, while neither has
-answered, two more beside them each time the newest have run for ten seconds, up to eight at once, each
-for forty seconds; the next eight seeds are given twice these times, and so on. The first answer of any
-seed is taken and the other runs are stopped. This weakens nothing: the obligations are the same under
-every seed, a completed proof is a proof whatever the seed, and a run that is stopped or ends with
-"unknown" is not counted as an answer. A property is asked on until it has an answer, and the step is
-proved only when every property has one. The check names at its end the steps asked so and how many
-answers were taken from each seed; `TIMES_OUT` keeps the seed of each. The proof of the model itself is
-thus taken from each solver apart. A question about a variant of the model (checks 4 to 6), whether its
-proof fails, is put to Z3 with the seeds 0 and 1 at once and then 2 and 3 at once, a short time each,
-then a longer time each, then with a new seed and twice the time each time, until there is an answer or
-Z3 has ended with "unknown" under eight new seeds, which leaves the question without an answer; if Z3
-has not answered in twenty seconds, it is put to CVC4 beside it (`bus_race.py`). The first pass takes
-the first answer of either solver, a state that breaks the proof or a proof, and the check names at its
-end the variants CVC4 answered first. In check 6 the whole step is asked of Z3 first, briefly, two seeds
-at once; if no seed answers, each property is asked in a run of its own, in the way just described,
-since in one run over the whole step what the solver learns on one property can slow its search on the
-next. Check 6 reports `FAIL` for no answer only if both solvers end without one.
+a proof. The time a solver takes on one question depends on its premises and on its random seed: a second
+under one seed and no answer in minutes under another, on the same property of the same step. No question
+is therefore left to one seed; the methods and their sources are under "Premises chosen by
+counterexamples" and "Restarts and a portfolio of solvers" in
+[`../README.md`](../README.md#tools-methods-and-references).
 
-mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
+Whether a step keeps a property is asked by `bus_prove.py`, of the model itself and of its variants. The
+question begins with the asked property as the only one that holds before the step. If the solver finds a
+state from which the step loses it, the other properties are computed in that state, and some of those
+that are false there are given as premises before the question is put again; if every property holds in
+that state, the property is lost. If the solver has no answer within a second, it is given some more of
+the properties and another seed, and after every four such attempts more time, without an end. A step is
+proved only when every property has an answer. The initial state is asked by mypyvy as it stands.
+
+The proof of the model itself is taken from each solver apart. A question about a variant of the model
+(checks 4 to 6), whether its proof fails, is put to Z3 and, if Z3 has not answered in twenty seconds, to
+CVC4 beside it (`bus_race.py`). The first pass takes the first answer of either solver, a state that
+breaks the proof or a proof, and the check names at its end the variants CVC4 answered first. In check 6
+the properties of the step that speak of the memory the variant leaves as it was are asked first.
+
+A run is put to Z3 with the seeds 0 and 1 at once and then 2 and 3 at once, twenty seconds each, then with
+the same seeds two minutes each, then with a new seed and twice the time each time, until there is an
+answer or Z3 has ended with "unknown" under eight new seeds, which leaves the run without an answer.
+
+The check of a step stops at the first property that fails. The checks above therefore ask about one named
 property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.
 
 ## Limits
@@ -322,6 +343,22 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- The properties on common keys say what holds once everything two devices sent each other is taken or
+  discarded. That a message arrives, that two members come to hold one group state, and that a device has
+  the memory for a session, a line or a key is progress, which the model does not prove. Common keys alone
+  let no packet pass: a device also needs the line of the other one and its group state certificate.
+- The model is narrower than the format where it takes for granted that a device the host left out is not
+  named or bootstrapped again in the same two sessions (assumption 12 of `bus.pyv`; format 8.2): the device
+  comes back through the bootstrapping, in a new session. A captured device is excepted. Two removals of
+  check 5 show what rests on it.
+- The properties on common keys do not speak of two members one of which held, in its present session and
+  group state, a certificate that revokes the key of the other: an announcement discarded under a
+  revocation is not sent again until the next group state or session. Only a captured host revokes the key
+  of a device that is not captured.
+- Packets do not ask for the keys of the pipe here: a device sends and takes them by the sessions and the
+  group states alone, also where the two have no common keys yet. A member that ends a pipe for a lost
+  permission keeps the session it holds of the other device, and may end it before it holds the line that
+  shows the loss. The model is wider in both.
 - That an owner key is confirmed is a fact of the model (`confirmed`): that the confirmation is a signature
   of the recovery key over the group and the owner key is not in it, and neither is the message that
   carries it. A host takes its first group state of an epoch in the model also without the step

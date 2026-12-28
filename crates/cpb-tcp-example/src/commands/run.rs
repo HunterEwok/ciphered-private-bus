@@ -249,6 +249,7 @@ impl Session {
             }
             News::Text { from, bytes } => say(format!("{} sent a text: {}", device.name_of(from), quoted(bytes))),
             News::GroupStateAccepted => say("The group changed."),
+            News::GroupNamed => say("The names of the group came."),
             _ => Ok(()),
         }
     }

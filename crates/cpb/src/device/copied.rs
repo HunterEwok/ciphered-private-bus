@@ -138,15 +138,33 @@ enum CopiedState {
         /// Whether the slot keeps the key reference already, which stays if the record fails.
         referenced: bool,
     },
+    /// Writing that record failed: the evidence is kept, and the application is asked again.
+    EvidenceNotStored {
+        /// The length of the record.
+        length: usize,
+        /// Whether the slot keeps the key reference already.
+        referenced: bool,
+        /// Whether it waits for `cpb_core_handle_timeout` or a new session first.
+        waits: bool,
+    },
     /// The record of the key reference of evidence from the host is being written.
     StoringReference,
     /// Evidence about the own key waits for the own announcement of `boot_count`: the place of
-    /// the slot holds the first `written` bytes of its record, up to the announcement received.
+    /// the slot holds the first `written` bytes of its record, up to the announcement received. Every
+    /// session begun meanwhile has that boot count, until one is announced.
     AwaitingOwn {
         /// The boot count of the two announcements.
         boot_count: u32,
         /// The bytes of the record written.
         written: usize,
+    },
+    /// The evidence about the own key is whole, `length` bytes in the place of the slot, and its record
+    /// is to be asked for: as the table of records has room, or once more after it failed.
+    OwnWhole {
+        /// The length of the record.
+        length: usize,
+        /// Whether it waits for `cpb_core_handle_timeout` or a new session first: the record failed.
+        waits: bool,
     },
     /// The record of evidence about the own key, `length` bytes in the place of the slot, is
     /// being written.
@@ -193,6 +211,20 @@ enum CopiedState {
     Reference,
     /// Evidence about the own key, stored: the core stops.
     Own,
+}
+
+impl CopiedState {
+    /// Whether it holds evidence whose record failed, and that waits to be asked for again.
+    const fn waits(self) -> bool {
+        matches!(self, Self::EvidenceNotStored { waits: true, .. } | Self::OwnWhole { waits: true, .. })
+    }
+
+    /// Lets such evidence have its record asked for again.
+    const fn retry(&mut self) {
+        if let Self::EvidenceNotStored { waits, .. } | Self::OwnWhole { waits, .. } = self {
+            *waits = false;
+        }
+    }
 }
 
 /// Whose key evidence is about, as the device that takes it sees it.
@@ -252,7 +284,11 @@ impl Core<'_> {
         // The host takes evidence about a key whose reference alone it keeps, from the time it was
         // a group member, into the slot of that reference (format 7.3).
         let referenced = if hosting { self.referenced_slot(device) } else { None };
+        // Evidence whose record failed is held whole already: the same key named once more asks for that
+        // record at once.
+        let not_stored = self.copied_table.iter().position(|entry| entry.device == device && entry.state.waits());
         let held_before = match about {
+            _ if not_stored.is_some() => false,
             About::Own => own_slot_taken,
             About::Held if referenced.is_some() => self.copied_table.iter().enumerate().any(|(slot, entry)| {
                 entry.device == device && entry.state != CopiedState::Free && Some(slot) != referenced
@@ -265,6 +301,13 @@ impl Core<'_> {
         let (_, crypto) = self.group_crypto().map_err(|_| discard(Rule::None, here!()))?;
         check_evidence(crypto, self.areas.signature_content, evidence, device)
             .map_err(|rule| discard(rule, here!()))?;
+        if let Some(slot) = not_stored {
+            if let Some(entry) = self.copied_table.get_mut(slot) {
+                entry.state.retry();
+            }
+            self.step(SECTION_EVIDENCE, here!());
+            return Ok(());
+        }
         match about {
             About::Own => self.keep_evidence(device, evidence, CopiedState::StoringOwn { length: 0 }, None),
             About::Held if from_host => self.keep_evidence(device, evidence, CopiedState::StoringReference, None),
@@ -277,13 +320,34 @@ impl Core<'_> {
         }
     }
 
+    /// Has the records of evidence that failed written again (`cpb_core_handle_timeout`, and when a session
+    /// begins).
+    pub(super) fn retry_evidence_records(&mut self) {
+        for entry in self.copied_table.iter_mut() {
+            entry.state.retry();
+        }
+    }
+
+    /// Asks for the record of the evidence that slot `slot` holds whole, as the table of records has room; the
+    /// slot is `asked` then.
+    fn ask_for_evidence_record(&mut self, slot: usize, asked: CopiedState) {
+        if self.queue_record(StoreContent::CopiedEvidence { slot }).is_ok()
+            && let Some(entry) = self.copied_table.get_mut(slot)
+        {
+            entry.state = asked;
+        }
+    }
+
     /// At a stop: frees the slots of evidence about other keys whose record is not yet stored, but
     /// for the key reference one of them keeps.
     pub(super) fn drop_unstored_copies(&mut self) {
         for entry in self.copied_table.iter_mut() {
             match entry.state {
-                CopiedState::StoringEvidence { referenced: true, .. } => entry.state = CopiedState::Reference,
-                CopiedState::StoringEvidence { .. } | CopiedState::StoringReference => *entry = CopiedSlot::default(),
+                CopiedState::StoringEvidence { referenced: true, .. }
+                | CopiedState::EvidenceNotStored { referenced: true, .. } => entry.state = CopiedState::Reference,
+                CopiedState::StoringEvidence { .. }
+                | CopiedState::EvidenceNotStored { .. }
+                | CopiedState::StoringReference => *entry = CopiedSlot::default(),
                 _ => {}
             }
         }
@@ -350,6 +414,10 @@ impl Core<'_> {
             }
             _ => {}
         }
+        if self.session.is_none() && self.awaited_boot_count().is_some() {
+            // The evidence is held, and the boot count it waits for could not be written: once more.
+            return if self.begin_session_if_possible()? { Ok(()) } else { Err(discard(Rule::Capacity, here!())) };
+        }
         if self.copied_table.iter().any(|slot| slot.device == own && slot.state != CopiedState::Free) {
             return Err(discard(Rule::CopiedKey, here!()));
         }
@@ -362,20 +430,54 @@ impl Core<'_> {
         if whole.is_none_or(|whole| whole > self.areas.evidence_stride) {
             return Err(capacity());
         }
-        if boot_count > own_boot_count {
-            // The boot count is raised to that of the announcement, and a session announced with
-            // it (format 7.3).
-            let kept = self.boot_count;
-            self.boot_count = boot_count.checked_sub(1).ok_or_else(|| internal(here!()))?;
-            if let Err(failure) = self.begin_session() {
-                self.boot_count = kept;
-                return Err(failure.into());
-            }
-        }
         let entry = self.copied_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
         *entry = CopiedSlot { device: own, state: CopiedState::AwaitingOwn { boot_count, written } };
+        // The boot count is raised to that of the announcement, and a session announced with it (format
+        // 7.3): the next session takes the boot count the evidence waits for.
+        if boot_count > own_boot_count {
+            match self.begin_session_if_possible() {
+                Ok(true) => {}
+                begun => {
+                    self.free_own_slot();
+                    return Err(begun.map_or_else(Refusal::from, |_| capacity()));
+                }
+            }
+        }
         self.step(SECTION_EVIDENCE, here!());
-        Ok(())
+        Ok(self.complete_own_evidence()?)
+    }
+
+    /// The boot count of the own session that evidence about the own key waits for, if no session was
+    /// announced with it yet: the next session takes it too, so that the evidence is made whichever
+    /// session is the first to be announced.
+    pub(super) fn awaited_boot_count(&self) -> Option<u32> {
+        let CopiedState::AwaitingOwn { boot_count, .. } = self.copied_table.get(self.own_copied_slot())?.state else {
+            return None;
+        };
+        let announced = self.session.is_some_and(|session| {
+            session.boot_count == boot_count && matches!(session.announcing, Announcing::Made { .. })
+        });
+        (!announced).then_some(boot_count)
+    }
+
+    /// The own session ends: evidence about the own key that waits for its `SessionAnnouncement` goes if
+    /// the session was announced as that of a new device alone, since no other session takes its boot count.
+    pub(super) fn end_awaited_session(&mut self) {
+        let awaits = self
+            .copied_table
+            .get(self.own_copied_slot())
+            .is_some_and(|slot| matches!(slot.state, CopiedState::AwaitingOwn { .. }));
+        if awaits && self.awaited_boot_count().is_none() {
+            self.free_own_slot();
+        }
+    }
+
+    /// Frees the slot of evidence about the own key.
+    fn free_own_slot(&mut self) {
+        let slot = self.own_copied_slot();
+        if let Some(entry) = self.copied_table.get_mut(slot) {
+            *entry = CopiedSlot::default();
+        }
     }
 
     /// Writes into the place of slot `slot` the record of evidence about the own key up to the
@@ -638,13 +740,26 @@ impl Core<'_> {
         if state == CopiedState::StoringReference {
             return self.queue_copied(slot, device, state);
         }
-        // Evidence with a tail longer than the place of a slot holds is not taken.
+        // Evidence with a tail longer than the place of a slot holds is not taken, and leaves what the place
+        // holds as it is.
+        let mut counter = Counter::new();
+        evidence.write(suite, &mut counter).map_err(|_| internal(here!()))?;
+        let whole = FIXED_FIELDS.checked_add(counter.total());
+        if whole.is_none_or(|whole| whole > self.areas.evidence_stride) {
+            return Err(capacity());
+        }
         let Ok(length) = write_evidence_record(evidence, suite, self.evidence_place_ref(slot)?) else {
             return Err(capacity());
         };
         let state = match state {
             CopiedState::StoringEvidence { referenced, .. } => CopiedState::StoringEvidence { length, referenced },
-            CopiedState::StoringOwn { .. } => CopiedState::StoringOwn { length },
+            CopiedState::StoringOwn { .. } => {
+                // The place may have held the half that waited for the own announcement.
+                let entry = self.copied_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
+                *entry = CopiedSlot { device, state: CopiedState::OwnWhole { length, waits: false } };
+                self.step(SECTION_EVIDENCE, here!());
+                return Ok(());
+            }
             other => other,
         };
         self.queue_copied(slot, device, state)
@@ -678,15 +793,14 @@ impl Core<'_> {
             (CopiedState::StoringEvidence { length, .. }, true) => CopiedState::Acting { length, to_host: true },
             (CopiedState::StoringReference, true) => CopiedState::Acting { length: 0, to_host: false },
             (CopiedState::StoringOwn { .. }, true) => CopiedState::Own,
-            // The key reference kept before the evidence stays; a record of the evidence that is not
-            // deleted is deleted again after the next restart.
-            (CopiedState::StoringEvidence { referenced: true, .. }, false) | (CopiedState::Deleting, _) => {
-                CopiedState::Reference
+            // A record of the evidence that is not deleted is deleted again after the next restart.
+            (CopiedState::Deleting, _) => CopiedState::Reference,
+            // The evidence stays in its place, and its record is asked for again (`api.md` 5.2).
+            (CopiedState::StoringEvidence { length, referenced }, false) => {
+                CopiedState::EvidenceNotStored { length, referenced, waits: true }
             }
-            (
-                CopiedState::StoringEvidence { .. } | CopiedState::StoringReference | CopiedState::StoringOwn { .. },
-                false,
-            ) => CopiedState::Free,
+            (CopiedState::StoringOwn { length }, false) => CopiedState::OwnWhole { length, waits: true },
+            (CopiedState::StoringReference, false) => CopiedState::Free,
             // The key reference is kept; the record of the evidence goes.
             (CopiedState::Passing { length }, true) => CopiedState::StaleEvidence { length },
             // The evidence is sent again, and its key reference written again after it.
@@ -706,6 +820,12 @@ impl Core<'_> {
         for slot in 0..self.copied_table.len() {
             let Some(entry) = self.copied_table.get(slot).copied() else { continue };
             match entry.state {
+                CopiedState::EvidenceNotStored { length, referenced, waits: false } => {
+                    self.ask_for_evidence_record(slot, CopiedState::StoringEvidence { length, referenced });
+                }
+                CopiedState::OwnWhole { length, waits: false } => {
+                    self.ask_for_evidence_record(slot, CopiedState::StoringOwn { length });
+                }
                 // The own announcement that completes the evidence is sent whole before the core
                 // stops.
                 CopiedState::Own
@@ -718,12 +838,10 @@ impl Core<'_> {
                 {
                     return self.stop(StopReason::OwnKeyCopied);
                 }
-                CopiedState::AwaitingOwn { boot_count, written } => {
-                    self.complete_own_evidence(slot, boot_count, written)?;
-                }
                 CopiedState::Acting { length, to_host } if self.events.has_room(self.event_table) => {
                     self.report(Event::CopiedKeyEvidence { device: entry.device })?;
                     self.drop_copied_session(entry.device);
+                    self.delete_requests_of_copied_keys();
                     // A device that left the place of the host by an owner key update knows no other host
                     // yet (format 11.6).
                     let waits = self.group.is_some_and(|held| held.names_itself_host());
@@ -740,6 +858,13 @@ impl Core<'_> {
                 // earlier host as a group member.
                 CopiedState::StaleEvidence { length }
                     if self.hosted.is_some() && self.hosted_line_of(entry.device.as_bytes()).is_some() =>
+                {
+                    self.host_keeps(slot, entry.device, length)?;
+                }
+                // The group owner removed the device: the host keeps its key reference alone, as of any
+                // device its group state does not name.
+                CopiedState::HostKept { length }
+                    if self.hosted.is_some() && self.hosted_line_of(entry.device.as_bytes()).is_none() =>
                 {
                     self.host_keeps(slot, entry.device, length)?;
                 }
@@ -800,7 +925,7 @@ impl Core<'_> {
     /// the host keeps as copied and that the receiver exchanges packets with.
     pub(super) fn write_evidence_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let Some(hosted) = self.hosted else { return Ok(None) };
-        let Some(issued) = hosted.issued.filter(|issued| issued.stored) else { return Ok(None) };
+        let Some(issued) = hosted.issued else { return Ok(None) };
         let (suite, crypto) = self.group_crypto()?;
         let held = self.group.ok_or_else(|| internal(here!()))?;
         while let Some(peer_slot) = self.sending_slot(|peer| peer.evidence_from.is_some()) {
@@ -878,23 +1003,21 @@ impl Core<'_> {
         Ok(None)
     }
 
-    /// Completes the evidence about the own key in slot `slot` once the own announcement of
-    /// `boot_count` is made, and queues its record; the evidence goes if the own session of that
-    /// boot count has ended without one.
-    fn complete_own_evidence(&mut self, slot: usize, boot_count: u32, written: usize) -> Result<(), Failure> {
-        if self.session.is_none_or(|session| session.boot_count != boot_count) {
-            if let Some(entry) = self.copied_table.get_mut(slot) {
-                *entry = CopiedSlot::default();
-            }
+    /// Completes the evidence about the own key that waits for the own announcement, if that is signed
+    /// now: from then on it needs neither the session nor the Group held. Its record is asked for as the
+    /// table of records has room.
+    pub(super) fn complete_own_evidence(&mut self) -> Result<(), Failure> {
+        let slot = self.own_copied_slot();
+        let Some(CopiedState::AwaitingOwn { boot_count, written }) = self.copied_table.get(slot).map(|slot| slot.state)
+        else {
             return Ok(());
-        }
-        if !self.own_announcement_is_signed() || !StoreQueue::has_room(self.store_table, 1) {
+        };
+        if self.session.is_none_or(|session| session.boot_count != boot_count) || !self.own_announcement_is_signed() {
             return Ok(());
         }
         let length = self.finish_own_evidence(slot, written)?;
-        self.queue_record(StoreContent::CopiedEvidence { slot })?;
         if let Some(entry) = self.copied_table.get_mut(slot) {
-            entry.state = CopiedState::StoringOwn { length };
+            entry.state = CopiedState::OwnWhole { length, waits: false };
         }
         self.step(SECTION_EVIDENCE, here!());
         Ok(())

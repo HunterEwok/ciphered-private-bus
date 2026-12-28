@@ -260,7 +260,9 @@ fn a_session_that_cannot_begin_forgets_no_device() {
     let boot_count = nodes[FIRST].core.state().boot_count;
     let message = announcement_of_third(&mut nodes);
     fill_records(&mut nodes[FIRST].core);
-    assert_eq!(give_to(&mut nodes, FIRST, THIRD, &message), Err(Status::Capacity));
+    // The announcement is discarded as it is when the session begins (`api.md` 4.1).
+    assert_eq!(give_to(&mut nodes, FIRST, THIRD, &message), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
     assert_eq!(nodes[FIRST].core.state().boot_count, boot_count);
     assert!(peer(&nodes, FIRST, SECOND).unwrap().pipe.keys.is_some());
 }
@@ -271,7 +273,8 @@ fn a_device_at_the_largest_boot_count_stops_instead() {
     let (mut nodes, _) = every_place_taken(&mut memories, &[FIRST, SECOND, HOST, THIRD]);
     nodes[FIRST].core.boot_count = u32::MAX;
     let message = announcement_of_third(&mut nodes);
-    assert_eq!(give_to(&mut nodes, FIRST, THIRD, &message), Err(Status::Stopped));
+    assert_eq!(give_to(&mut nodes, FIRST, THIRD, &message), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
     assert_eq!(nodes[FIRST].event_kinds(), [super::events::EVENT_KIND_STOPPED]);
     assert_eq!(nodes[FIRST].core.peer_count(), 0);
 }

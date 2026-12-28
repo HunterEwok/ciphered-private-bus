@@ -1330,9 +1330,17 @@ typedef enum cpb_event_kind {
     CPB_EVENT_READY = 1,
     /**
      * The core accepted a newer group state: number, epoch, role, own display name, the group's
-     * display name and the application data hash.
+     * display name and the application data hash. A HostLine carries no names (format 7.4): after
+     * one, both are empty, and CPB_EVENT_GROUP_DISPLAY_NAMES gives them later.
      */
     CPB_EVENT_GROUP_STATE_ACCEPTED = 2,
+    /**
+     * Group member: the display names of the group and of the device in the group state the core
+     * holds, checked against the hashes in it (goal 2, format 6.3). The core reports them once,
+     * when the host has given them, for a group state whose CPB_EVENT_GROUP_STATE_ACCEPTED gave
+     * none.
+     */
+    CPB_EVENT_GROUP_DISPLAY_NAMES = 25,
     /**
      * The core moved to the next epoch by an owner key update that came on its own or in a group
      * copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a
@@ -2059,9 +2067,9 @@ typedef struct cpb_event_transfer_ended {
 } cpb_event_transfer_ended;
 
 /**
- * Detail of CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and
- * CPB_EVENT_CONFLICTING_GROUP_STATE. For the last it describes the group state the core holds, not
- * the one it discarded.
+ * Detail of CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_GROUP_DISPLAY_NAMES, CPB_EVENT_EPOCH_CHANGED
+ * and CPB_EVENT_CONFLICTING_GROUP_STATE. For the last it describes the group state the core holds,
+ * not the one it discarded.
  */
 typedef struct cpb_event_group_state {
     /**
@@ -2077,11 +2085,11 @@ typedef struct cpb_event_group_state {
      */
     cpb_role role;
     /**
-     * The device's display name, UTF-8.
+     * The device's display name, UTF-8; empty while the core does not hold it.
      */
     cpb_bytes own_display_name;
     /**
-     * The group's display name, UTF-8.
+     * The group's display name, UTF-8; empty while the core does not hold it.
      */
     cpb_bytes group_display_name;
     /**
@@ -2189,8 +2197,8 @@ typedef union cpb_event_detail {
      */
     cpb_event_transfer_ended transfer_ended;
     /**
-     * For CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_EPOCH_CHANGED and
-     * CPB_EVENT_CONFLICTING_GROUP_STATE.
+     * For CPB_EVENT_GROUP_STATE_ACCEPTED, CPB_EVENT_GROUP_DISPLAY_NAMES, CPB_EVENT_EPOCH_CHANGED
+     * and CPB_EVENT_CONFLICTING_GROUP_STATE.
      */
     cpb_event_group_state group_state;
     /**

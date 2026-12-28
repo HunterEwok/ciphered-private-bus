@@ -33,18 +33,13 @@ use super::group::{
     encode_own_line_record,
 };
 use super::manage_records::{Leftover, ManagedRecord};
-use super::names::RecordKind;
-use super::packets::CertificateHeld;
+use super::state::{GENERATION_RECORDS, RecordsLeft};
 use super::store::{StoreContent, StoreQueue};
 use crate::codec::label;
 use crate::status::Status;
 
 /// The section of the former host.
 const SECTION_FORMER_HOST: &core::ffi::CStr = c"api 7.1";
-
-/// The records of a group state a group member holds: its own line, the line of the host and the group
-/// state itself.
-pub(super) const MEMBER_RECORDS: [RecordKind; 3] = [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState];
 
 /// Where a core that was the host stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,12 +100,12 @@ impl Core<'_> {
     /// Whether the table of records has room for what the host writes before it leaves its epoch by an
     /// owner key update that was not made on it.
     pub(super) fn has_room_for_member_records(&self) -> bool {
-        StoreQueue::has_room(self.store_table, MEMBER_RECORDS.len())
+        StoreQueue::has_room(self.store_table, GENERATION_RECORDS)
     }
 
     /// Host: writes the group state it hosts as a group member holds it, as the next generation, with
-    /// its own line as that of the host too; how many records are to be confirmed.
-    pub(super) fn write_member_records(&mut self) -> Result<u8, Failure> {
+    /// its own line as that of the host too; the records to be written.
+    pub(super) fn write_member_records(&mut self) -> Result<RecordsLeft, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_FORMER_HOST, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let generation = held.generation.checked_add(1).ok_or_else(|| internal(here!()))?;
@@ -135,10 +130,10 @@ impl Core<'_> {
             written(encode_own_line_record(suite, generation, line, own.name.as_ref(), areas.next_own_line))?;
         self.group_records.next_host_line =
             written(encode_host_line_record(suite, generation, line, areas.next_host_line))?;
-        for kind in MEMBER_RECORDS {
+        for kind in RecordsLeft::ALL.kinds() {
             self.queue_record(StoreContent::Generation { kind, generation })?;
         }
-        u8::try_from(MEMBER_RECORDS.len()).map_err(|_| internal(here!()))
+        Ok(RecordsLeft::ALL)
     }
 
     /// Host: the records of [`Self::write_member_records`] are all written: they are the ones of the
@@ -167,28 +162,31 @@ impl Core<'_> {
     }
 
     /// Before the core takes what makes it a group member or stops it: a host reports
-    /// `CPB_EVENT_HOST_LOST` and drops what it holds of the group it hosted. False while the table of
-    /// events has no room for that.
-    pub(super) fn stop_hosting(&mut self) -> Result<bool, Failure> {
+    /// `CPB_EVENT_HOST_LOST` and drops what it holds of the group it hosted. The caller goes on with the
+    /// rest of its change at once, so it makes sure before that the table of events has room for this
+    /// event ([`Self::events_of_a_lost_host`]) and for its own.
+    pub(super) fn stop_hosting(&mut self) -> Result<(), Failure> {
         if !self.is_group_host() {
-            return Ok(true);
-        }
-        if !self.events.has_room(self.event_table) {
-            return Ok(false);
+            return Ok(());
         }
         self.report(Event::HostLost)?;
         self.former_host.stage = Stage::Lost;
         self.drop_management();
         self.stop_bootstrapping_devices();
         self.hosted = None;
-        self.certificate = CertificateHeld::default();
+        self.forget_certificates();
         self.areas.erase_hosted();
         StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
         // What is being sent, or waits to be, is of the host.
         self.transmit = None;
         self.clear_reply = None;
         self.step(SECTION_FORMER_HOST, here!());
-        Ok(true)
+        Ok(())
+    }
+
+    /// The events [`Self::stop_hosting`] reports: one at a host, none at any other device.
+    pub(super) fn events_of_a_lost_host(&self) -> usize {
+        usize::from(self.is_group_host())
     }
 
     /// The core is a group member in the epoch of `held`: a former host goes on as one. It forgets the
@@ -240,6 +238,7 @@ impl Core<'_> {
         self.areas.erase_management();
         self.areas.approved.fill(0);
         self.drop_every_update();
+        self.drop_group_aside();
         self.delete_admission_requests();
         true
     }

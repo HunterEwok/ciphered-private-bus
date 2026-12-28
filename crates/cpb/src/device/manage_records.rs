@@ -376,9 +376,8 @@ impl Core<'_> {
     pub(super) fn managed_record_stored(&mut self, record: ManagedRecord, written: bool) {
         let step = self.management.change.map(|change| change.step);
         if !written {
-            if record == ManagedRecord::ApprovedChange && step == Some(Step::Approving) {
-                self.drop_change();
-            } else if record.deletes() || step.is_some() {
+            // What the group owner approved stays, and no signature is asked for twice.
+            if record.deletes() || step.is_some() {
                 self.management.waits = true;
             }
             return;

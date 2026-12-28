@@ -953,8 +953,8 @@ const EVENT_GROUP_STATE_NUMBER: u32 = 17;
 #[test]
 fn an_event_about_a_group_state_lends_its_names_and_the_application_data_hash() {
     use cpb::device::events::{
-        EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_STATE_ACCEPTED, Event,
-        PayloadPlace,
+        EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_DISPLAY_NAMES,
+        EVENT_KIND_GROUP_STATE_ACCEPTED, Event, PayloadPlace,
     };
     let (epoch, group_state_number, role) = (EVENT_EPOCH, EVENT_GROUP_STATE_NUMBER, Role::Member);
     let own_name = PayloadPlace::new(0, EVENT_NAME.len());
@@ -964,6 +964,9 @@ fn an_event_about_a_group_state_lends_its_names_and_the_application_data_hash() 
     let accepted =
         Event::GroupStateAccepted { epoch, group_state_number, role, own_name, group_name, application_data_hash };
     assert_group_state_event(accepted, EVENT_KIND_GROUP_STATE_ACCEPTED);
+    let given_later =
+        Event::GroupDisplayNames { epoch, group_state_number, role, own_name, group_name, application_data_hash };
+    assert_group_state_event(given_later, EVENT_KIND_GROUP_DISPLAY_NAMES);
     let changed = Event::EpochChanged { epoch, group_state_number, role, own_name, group_name, application_data_hash };
     assert_group_state_event(changed, EVENT_KIND_EPOCH_CHANGED);
     let conflicting =
@@ -1117,6 +1120,17 @@ fn an_event_of_each_kind() -> Vec<(Event, usize)> {
         ),
         (
             Event::EpochChanged {
+                epoch: EVENT_EPOCH,
+                group_state_number: EVENT_GROUP_STATE_NUMBER,
+                role: Role::Member,
+                own_name: place,
+                group_name: place,
+                application_data_hash: place,
+            },
+            size_of::<EventGroupState>(),
+        ),
+        (
+            Event::GroupDisplayNames {
                 epoch: EVENT_EPOCH,
                 group_state_number: EVENT_GROUP_STATE_NUMBER,
                 role: Role::Member,

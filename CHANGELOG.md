@@ -6,6 +6,47 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
+### Added
+
+- `CPB_EVENT_GROUP_DISPLAY_NAMES`: the display names of the group and of the device, when the host gives them for a
+  group state that the device took from a `HostLine`, which carries no names. Before, the application was told of such
+  a group state without its names and heard nothing more.
+
+### Changed
+
+- A device names the same check for a message that is longer than its area for messages as for one that fits it: a
+  stopped device answers `CPB_CHECK_STOPPED`, and a link of an owner key update that runs past its list answers
+  `CPB_CHECK_LENGTH`.
+- `cpb_core_open_transfer` and `cpb_core_send_data` return `CPB_STATUS_NOT_READY` before any other refusal on a device
+  that no group state names yet and on a member that holds no group state of its epoch.
+- A group copy with more lines than the device hosts is refused with `CPB_CHECK_CAPACITY` before the signature of its
+  group state is checked.
+- A request for the signature of a group closure and one for the signature of a change can be open together. An owner
+  key update ends the request for the closure, and a later answer to it returns `CPB_STATUS_INVALID_ARGUMENT`.
+
+### Fixed
+
+- A group state certificate that came while the records of the one before it, or of a group state, were being written
+  could be lost or come into force before its record, so that a suspension or a key revocation did not take effect
+  until the next session. The certificate with the highest host number whose record is confirmed is now in force, whole
+  and at once, and the events report the difference.
+- A record that the application could not write is asked for again, with the same bytes, for copied key evidence, for
+  what the group owner approved, for the next group state and for the Group of an owner key update. Before, the core
+  could drop what the record held without a word.
+- An owner key update no longer waits for the signature of a group closure of the epoch it ends.
+- A device whose key was revoked while the answer to it waited to be sent, and then no longer revoked, holds the same
+  pipe keys as the other device.
+- The host deletes the admission request of a device whose key is copied, and a device that the group owner admits
+  again after its removal gets no proof that it is absent.
+- The line and the display name of another device are taken also when the queue of events is full, and a setup packet
+  also when the line of its sender came beside the session announcement.
+- A device that cannot begin another session refuses a message or a command that calls for one, and names the check,
+  before it stops.
+- A long packet that does not open counts against the host key it was tried under alone, and a data packet of another
+  epoch names the group state number.
+- A host whose group owner removes a device with a copied key writes the key reference and deletes the evidence at
+  once, not after the next start. A removed host that starts again deletes every group it kept.
+
 ## [1.0.0-rc.2] - 2026-12-28
 
 ### Changed

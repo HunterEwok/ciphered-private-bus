@@ -55,7 +55,7 @@ const SECTION_DEVICE_ANSWER: &core::ffi::CStr = c"format 8.4";
 /// The section of the admission requests.
 const SECTION_REQUESTS: &core::ffi::CStr = c"format 8.5";
 /// The section of copied keys.
-const SECTION_COPIED: &core::ffi::CStr = c"format 7.3";
+pub(super) const SECTION_COPIED: &core::ffi::CStr = c"format 7.3";
 
 /// What a repeated or later announcement of the device of an exchange is to that exchange.
 pub(super) enum Repeated {

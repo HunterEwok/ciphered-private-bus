@@ -91,6 +91,16 @@ fn opened(world: &World, device: usize, mark: usize, transfer_number: u32) -> bo
     })
 }
 
+/// Why a device that no group state names yet sends no transfer (format C.3).
+const NO_STATE_PERMITS_A_TRANSFER: &str = "it holds no group state that permits a transfer";
+/// The refusals for the state of the device itself, which come before those for the receiver and for the
+/// transfer (api.md 4.3): its group state does not permit the command, or it holds no certificate of one yet.
+const FOR_THE_STATE_OF_A_BOOTSTRAPPED_DEVICE: [cpb_status; 2] =
+    [cpb_status::CPB_STATUS_NOT_PERMITTED, cpb_status::CPB_STATUS_NOT_READY];
+/// Those of a device without any group state, whose state the command may also not fit at all.
+const FOR_THE_STATE_OF_THE_DEVICE: [cpb_status; 3] =
+    [cpb_status::CPB_STATUS_NOT_PERMITTED, cpb_status::CPB_STATUS_NOT_READY, cpb_status::CPB_STATUS_WRONG_STATE];
+
 /// What a state refuses of a command, by the row of C.3 that says so: the row, the status the text
 /// names, and the reason the row gives. None where the row takes the command.
 fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Refusal, &'static str)> {
@@ -140,8 +150,11 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
             "it begins its first session when it takes a group state as its host",
         )),
         OpenTransfer | SendData => match state {
-            NewDevice | HostWithoutGroupState | Bootstrapped => {
-                Some(("T-098", Refusal::AnyRefusal, "it holds no group state that permits a transfer"))
+            NewDevice | HostWithoutGroupState => {
+                Some(("T-098", Refusal::OneOf(&FOR_THE_STATE_OF_THE_DEVICE), NO_STATE_PERMITS_A_TRANSFER))
+            }
+            Bootstrapped => {
+                Some(("T-098", Refusal::OneOf(&FOR_THE_STATE_OF_A_BOOTSTRAPPED_DEVICE), NO_STATE_PERMITS_A_TRANSFER))
             }
             // api.md 7.1: a function that would send a transfer returns CPB_STATUS_GROUP_CLOSED.
             HostAfterClosure => Some((
@@ -380,6 +393,43 @@ const fn refusal_beside_the_table(command: Command) -> Option<(Refusal, &'static
         }
         _ => None,
     }
+}
+
+/// A bootstrapped device, which no group state names yet, is asked for a transfer to its host, whose session it
+/// holds from the bootstrapping exchange, and to a device it holds no session of. The refusal is the same: it is for
+/// the state of the device itself and comes before `CPB_STATUS_NO_PEER_SESSION` (api.md 4.3).
+///
+/// Requirement: T-098
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_bootstrapped_device_opens_no_transfer_to_any_receiver() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/commands.rs::a_bootstrapped_device_opens_no_transfer_to_any_receiver";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let codes = donor(&mut world, TEST, suite)?;
+        let subject = reach(&mut world, TEST, Bootstrapped, suite)?;
+        let mut given = arguments(&mut world, &subject, &codes)?;
+        let unknown = std::mem::take(&mut given.peer);
+        for (receiver, reference) in
+            [("its host", subject.group.host.reference.clone()), ("a device whose session it does not hold", unknown)]
+        {
+            given.peer = reference;
+            let refusal = Refusal::OneOf(&FOR_THE_STATE_OF_A_BOOTSTRAPPED_DEVICE);
+            let expected = format!(
+                "a bootstrapped device refuses to open a transfer to {receiver} for its own state: {}, nothing sent, \
+                 stored or reported",
+                refusal.describe()
+            );
+            let claim = required(TEST, &["T-098"], "format C.3; api.md 4.3", &expected);
+            if !refuses(&mut world, claim, subject.device, Command::OpenTransfer, &given, refusal)? {
+                failed.push(format!("{suite:?}: a transfer to {receiver} not refused as the text says"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The commands that no row of C.3 names change nothing in any state where what they are about is

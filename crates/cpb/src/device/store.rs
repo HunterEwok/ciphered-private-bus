@@ -329,6 +329,15 @@ impl StoreQueue {
         }
     }
 
+    /// Whether the application has begun to write the record `store_id`, which it has not confirmed: what
+    /// that record holds is settled.
+    #[must_use]
+    pub(crate) fn is_being_written(table: &[StoreSlot], store_id: u32) -> bool {
+        table
+            .iter()
+            .any(|slot| slot.store_id == store_id && matches!(slot.state, SlotState::Lending | SlotState::Written))
+    }
+
     /// Whether a record that `wanted` picks waits to be written or confirmed.
     #[must_use]
     pub(crate) fn holds(table: &[StoreSlot], wanted: impl Fn(&StoreContent) -> bool) -> bool {

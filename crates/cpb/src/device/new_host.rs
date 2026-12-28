@@ -28,7 +28,7 @@ use super::host::{LONGEST_PATH, LinePath, decode_full_group_state, proven_line_a
 use super::log::KeyReference;
 use super::peers::{GroupStateShown, HostLineAnswer, Peer};
 use super::transmit::{Destination, Lending, TransportAddress};
-use crate::codec::{AnnouncementWithLine, HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, SliceWriter};
+use crate::codec::{AnnouncementWithLine, HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, SliceWriter, label};
 use crate::status::Status;
 
 /// The section of the `HostLine`.
@@ -41,12 +41,16 @@ impl Core<'_> {
         self.hosted.is_some_and(|hosted| hosted.issued.is_some())
     }
 
-    /// Host: whether the line of `message` is one of the group state the host holds. The numbers of the
-    /// group states of every epoch begin anew, so that a number alone does not tell (format 6.1, 7.5).
+    /// Host: whether the line of `message` is that of its device in the group state the host holds. The
+    /// numbers of the group states of every epoch begin anew, so that a number alone does not tell
+    /// (format 6.1, 7.5).
     pub(super) fn is_line_of_hosted(&self, message: &AnnouncementWithLine<'_>) -> Result<bool, Failure> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let shown = (message.group_state_epoch, message.group_state_number);
-        Ok(shown == (held.state_epoch, held.group_state_number) && self.leads_to_root(&message.line)?)
+        let member = self.reference(label::KEY_REFERENCE, message.line.line.member_key)?;
+        Ok(shown == (held.state_epoch, held.group_state_number)
+            && member.as_bytes() == message.announcement.device()
+            && self.leads_to_root(&message.line)?)
     }
 
     /// Whether `peer` can check a `HostLine` of the group state held: it holds the Group of the epoch of

@@ -27,6 +27,7 @@ const PACKETS_GIVEN_AGAIN: usize = 3;
 /// The last steps of the stories, as `Life::met` counts them.
 pub(super) const ADDRESSED_HEARD: &str = "announcements of a copy to another device heard";
 pub(super) const PLAIN_HEARD: &str = "announcements of a copy to all devices heard";
+pub(super) const SAME_COUNT_HEARD: &str = "announcements of a copy heard in a session that the member began too";
 pub(super) const PACKETS_AGAIN: &str = "packets given again after a revocation was taken back";
 pub(super) const PASSED_ON_UNHEARD: &str =
     "group states passed on by the former host to a member that has not heard the new one";
@@ -54,7 +55,8 @@ impl Life {
         }
         let Some((member, copy)) = self.copied.clone() else { return Ok(()) };
         self.pass_time(world, random)?;
-        if random.chance(1, 2) && lives(world, member.device) {
+        let begins_too = random.chance(1, 2) && lives(world, member.device);
+        if begins_too {
             world.start_session(member.device)?;
             self.pass_time(world, random)?;
         }
@@ -77,6 +79,9 @@ impl Life {
         world.observe()?;
         world.inject(Participant::Device(member.device), &given.from_address, given.bytes)?;
         self.meet(if is_addressed { ADDRESSED_HEARD } else { PLAIN_HEARD });
+        if begins_too {
+            self.meet(SAME_COUNT_HEARD);
+        }
         Ok(())
     }
 

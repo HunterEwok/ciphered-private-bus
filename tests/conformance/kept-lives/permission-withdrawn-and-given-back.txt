@@ -9,6 +9,13 @@ suite 0x0001
 beginning new-group
 end working
 seed 5
+reaches member reported CPB_EVENT_GROUP_STATE_ACCEPTED
+reaches member reported CPB_EVENT_SESSION_STARTED
+reaches member reported CPB_EVENT_GROUP_STATE_ACCEPTED
+reaches member refused CPB_CHECK_PERMISSION CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE
+reaches member reported CPB_EVENT_GROUP_STATE_ACCEPTED
+reaches member reported CPB_EVENT_SESSION_STARTED
+reaches member reported CPB_EVENT_PEER_SESSION_STARTED
 permission 0 1 0
 rest
 partition 1

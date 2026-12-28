@@ -7,5 +7,9 @@ suite 0x0001
 beginning new-group
 end working
 seed 2
+reaches copied-member reported CPB_EVENT_SESSION_STARTED
+reaches copied-member store carried-out write CPB_RECORD_COPIED_KEY_EVIDENCE
+reaches copied-member reported CPB_EVENT_STOPPED CPB_STOP_OWN_KEY_COPIED
+reaches story announcements of a copy heard in a session that the member began too
 heard-of-a-copy 0 0 1 0 1
 deliver-some 7

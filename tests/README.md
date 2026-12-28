@@ -436,7 +436,7 @@ These variables before the command change the run:
 | `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
 | `CPB_FUZZ_STORE_FAULT` | the one run of the tests `long_store_faults_` to play again, by the test that the finding names, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
-| `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails | the folder `conformance/kept-lives` |
+| `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails, and of which it notes in `CPB_FUZZ_PROGRESS` what each came to | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as
 `CPB_FUZZ_SEED=20261224 CPB_FUZZ_INPUTS=4321`: with these two and the name of the fuzzer in
@@ -455,7 +455,9 @@ A life of a group of core devices can be written down, and the same text gives t
 (`conformance/src/scripts.rs`): a line each for the cipher suite, how the group stands at the beginning, what the
 network does with the messages, how the life ends and the seed of the random values of the devices, and then a line
 for each step, whose name the numbers of its choices follow. A step is one of a random life that needs no captured
-device, the delivery or the loss of one message, or a store request that goes wrong:
+device, the delivery or the loss of one message, or a store request that goes wrong: `store-fault` for one of the next
+requests by its number, `record-fault` for the next one of a device of one role for a record of one kind, which means
+the same when a library asks for its records in another order:
 
 ```text
 suite 0x0001
@@ -472,10 +474,26 @@ A life begins from the records of a group that is made once, so that short lives
 stand in its own line alone: a line changed, added or taken out leaves the other steps as they were. A script
 has a form of bytes too, in which any bytes are one, for a search that changes them.
 
-`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. The finding of each test of `kept_lives.rs` ends
-with the script of its life: saved as a file of that folder, it is played from then on, and `tools/play_life.py` plays a
-file from elsewhere, and can take out of it the steps that the finding does not need. `long_speed_of_written_lives`
-measures how many lives a core plays in a second in each cipher suite and what takes the time, and writes that to the
+`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. Each is kept for a situation, and says it in lines
+`reaches` between the seed and the steps, which the life has to come to in their order (`conformance/src/reached.rs`
+says what a line can name):
+
+```text
+reaches new-device store-fault PowerLostBeforeItAlone write CPB_RECORD_GROUP_STATE
+reaches member refused CPB_CHECK_GROUP_STATE_NUMBER CPB_MESSAGE_PACKET
+reaches copied-member returned cpb_core_start_session CPB_STATUS_STOPPED
+reaches host reported CPB_EVENT_READY
+```
+
+A life so has one of three outcomes: it passes; it fails, when a device breaks a rule; or it MISSED its situation, when it
+ends well without coming to what it says, or one of its store faults meets no request. A miss fails the test too, and
+names what was missed and what the life came to in its place: a library that takes other steps can lead a life past
+what it was kept for, which then tries nothing. Such a life is written anew.
+
+The finding of each test of `kept_lives.rs` ends with the script of its life. `tools/play_life.py` plays such a file,
+shows its outcome and what it came to in the words of the lines `reaches`, and can take out of it the steps that the
+finding, or the situation, does not need. With the lines that name its situation and saved in the folder, the life is
+played from then on. `long_speed_of_written_lives` measures how many lives a core plays in a second in each cipher suite and what takes the time, and writes that to the
 file `CPB_FUZZ_PROGRESS` names.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with

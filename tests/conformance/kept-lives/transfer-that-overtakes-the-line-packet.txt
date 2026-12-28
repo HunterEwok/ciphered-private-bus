@@ -7,6 +7,9 @@ suite 0x0001
 beginning new-group
 end working
 seed 3
+reaches story transfers to the host that overtook the packets before them
+reaches story transfers to the host that overtook the packets before them
+reaches story transfers to the host that overtook the packets before them
 overtaken-packets
 overtaken-packets 1
 overtaken-packets 2

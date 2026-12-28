@@ -37,6 +37,7 @@ use crate::manage::{
     move_host_to_captured_in_flight, update_owner_key_in_flight, update_owner_key_on,
 };
 use crate::owed::{reason_of_a_stop, what_followed};
+use crate::reached::Role;
 use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
 
@@ -158,7 +159,7 @@ impl Move {
     #[must_use]
     pub const fn last_situations(self) -> &'static [&'static str] {
         match self {
-            Self::HeardOfACopy => &[stories::ADDRESSED_HEARD, stories::PLAIN_HEARD],
+            Self::HeardOfACopy => &[stories::ADDRESSED_HEARD, stories::PLAIN_HEARD, stories::SAME_COUNT_HEARD],
             Self::RevocationTakenBack => &[stories::PACKETS_AGAIN],
             Self::NewHostNotHeard => &[stories::PASSED_ON_UNHEARD],
             Self::OvertakenPackets => &[stories::OVERTOOK],
@@ -320,6 +321,20 @@ impl Life {
     #[must_use]
     pub fn met(&self) -> &BTreeMap<&'static str, usize> {
         &self.met
+    }
+
+    /// What a core device is in the group as the group owner knows it; none for a device it does not know of.
+    #[must_use]
+    pub fn role_of(&self, device: usize) -> Option<Role> {
+        let is_the_device = |member: &Member| member.device == device;
+        let is_host = self.group.captured_host.is_none() && is_the_device(&self.group.host);
+        match &self.copied {
+            Some((_, copy)) if *copy == device => Some(Role::Copy),
+            Some((copied, _)) if is_the_device(copied) => Some(Role::CopiedMember),
+            _ if is_host => Some(Role::Host),
+            _ if self.removed.iter().any(is_the_device) => Some(Role::RemovedDevice),
+            _ => self.group.members.iter().any(is_the_device).then_some(Role::Member),
+        }
     }
 
     /// Every core device with its key reference, for the account of a run.

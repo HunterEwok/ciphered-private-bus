@@ -341,6 +341,19 @@ pub struct PlannedFault {
     pub fault: StoreFault,
 }
 
+/// A fault of the next store request for a record of one kind, wherever it comes among the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordFault {
+    /// The devices of which one makes the request.
+    pub devices: Vec<usize>,
+    /// The kind of the record.
+    pub kind: cpb_record_kind,
+    /// Whether the request is a deletion.
+    pub is_deletion: bool,
+    /// What goes wrong with it.
+    pub fault: StoreFault,
+}
+
 /// A store request that a planned fault met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetFault {
@@ -578,8 +591,12 @@ pub struct World {
     pub network_random: Option<Random>,
     /// The one store request that is to go wrong, until it is made.
     pub planned_fault: Option<PlannedFault>,
+    /// The one store request for a record of a kind that is to go wrong, until it is made.
+    pub planned_record_fault: Option<RecordFault>,
     /// The request that the last planned fault met.
     pub met_fault: Option<MetFault>,
+    /// Where in the history that was.
+    pub met_fault_at: usize,
     /// What a planned fault still brings.
     power_cut_due: Option<PowerCutDue>,
     /// How many store requests the application answered; a test may set it back to 0.
@@ -659,7 +676,9 @@ impl World {
             random: Random::new(seed),
             network_random: None,
             planned_fault: None,
+            planned_record_fault: None,
             met_fault: None,
+            met_fault_at: 0,
             power_cut_due: None,
             stores_answered: 0,
             power_cuts: 0,
@@ -754,6 +773,7 @@ impl World {
         self.faults = Faults::default();
         self.store_policy = StorePolicy::default();
         self.planned_fault = None;
+        self.planned_record_fault = None;
         self.power_cut_due = None;
         self.isolated.clear();
         self.left_unconfirmed.clear();
@@ -1576,13 +1596,20 @@ impl World {
         let Participant::Device(device) = participant else { return None };
         let number = self.stores_answered;
         self.stores_answered = number.saturating_add(1);
-        let planned = self.planned_fault.take_if(|planned| planned.request == number)?;
         let is_deletion = matches!(store.operation, Operation::Delete);
+        let is_for_the_record = |planned: &mut RecordFault| {
+            let is_of_the_kind = planned.kind.0 == store.name.kind && planned.is_deletion == is_deletion;
+            is_of_the_kind && planned.devices.contains(&device)
+        };
+        let by_number = self.planned_fault.take_if(|planned| planned.request == number).map(|planned| planned.fault);
+        let by_record = || self.planned_record_fault.take_if(is_for_the_record).map(|planned| planned.fault);
+        let fault = by_number.or_else(by_record)?;
         self.met_fault = Some(MetFault { device, name: store.name, is_deletion });
-        if let StoreFault::FailsAndPowerIsLost { after } = planned.fault {
+        self.met_fault_at = self.history.len();
+        if let StoreFault::FailsAndPowerIsLost { after } = fault {
             self.power_cut_due = Some(PowerCutDue { device, after });
         }
-        Some(planned.fault)
+        Some(fault)
     }
 
     /// Counts a request that `position` made after one that failed, or that it makes none now, `is_quiet`, and
@@ -2371,11 +2398,11 @@ impl ShownPeer {
 mod tests {
     use std::collections::BTreeSet;
 
-    use cpb_sys::{cpb_cipher_suite, cpb_status};
+    use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_status};
 
     use super::{
-        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, RecordOrder, ShownPeer,
-        StoreFault, World, is_evidence,
+        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, RecordFault, RecordOrder,
+        ShownPeer, StoreFault, World, is_evidence,
     };
     use crate::device::{DeviceConfig, Outputs, StoreRequest};
     use crate::interface::Destination;
@@ -2472,6 +2499,31 @@ mod tests {
         }
         assert_eq!(world.stores_answered, REQUESTS);
         assert_eq!(world.met_fault.map(|met| (met.device, met.name)), Some((position, NEVER_MADE.name)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_fault_meets_the_next_request_for_its_record() -> Result<(), String> {
+        const FAULT: StoreFault = StoreFault::PowerLostAfter;
+        let (mut world, position) = world_with_a_device()?;
+        let asked = |world: &mut World| world.fault_of(Participant::Device(position), &NEVER_MADE);
+        let wanted = RecordFault {
+            devices: vec![position],
+            kind: cpb_record_kind(NEVER_MADE.name.kind),
+            is_deletion: true,
+            fault: FAULT,
+        };
+        for other in [
+            RecordFault { devices: Vec::new(), ..wanted.clone() },
+            RecordFault { kind: cpb_record_kind::CPB_RECORD_REMOVED, ..wanted.clone() },
+            RecordFault { is_deletion: false, ..wanted.clone() },
+        ] {
+            world.planned_record_fault = Some(other);
+            assert_eq!(asked(&mut world), None);
+            assert!(world.planned_record_fault.is_some());
+        }
+        world.planned_record_fault = Some(wanted);
+        assert_eq!((asked(&mut world), asked(&mut world)), (Some(FAULT), None));
         Ok(())
     }
 

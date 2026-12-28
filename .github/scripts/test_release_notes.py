@@ -67,6 +67,9 @@ class Notes(unittest.TestCase):
         description = n.describe("1.0.0", "- Change.", n.read_versions())
         self.assertIn("| Message format | 1.0 |", description)
         self.assertIn("gh release verify v1.0.0 ", description)
+        self.assertIn("| `ciphered-private-bus-1.0.0-linux-x86_64.tar.gz` | Linux with glibc, x86-64 |", description)
+        self.assertIn("| `ciphered-private-bus-1.0.0-ios.zip` | iOS and iPadOS, with their simulators |", description)
+        self.assertIn("-cortex-m4f.tar.gz` | Microcontrollers with Arm Cortex-M4F or Cortex-M7F |", description)
 
 
 class Unpublished(unittest.TestCase):

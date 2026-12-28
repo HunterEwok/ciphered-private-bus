@@ -28,6 +28,10 @@ system = "Linux with glibc, 32-bit Arm (ARMv7)"
 group = "linux"
 tests = "emulator"
 
+[platform.i686-unknown-linux-gnu]
+system = "Linux with glibc, 32-bit x86"
+group = "linux"
+
 [platform.x86_64-unknown-linux-musl]
 system = "Linux with musl, x86-64"
 group = "linux"

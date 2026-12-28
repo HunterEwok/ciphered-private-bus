@@ -6,20 +6,23 @@
 //! `interleave` gives a device its inputs one after another and answers its store requests in between: a request
 //! is carried out or fails before the next input, or waits behind it, and after a failure the application tells
 //! the core the time, at which the core asks again (api.md 5.2). `Ways` goes through every such order in turn.
+//! `interleave_in_group` does the same to one device of a group whose other devices go on meanwhile: the inputs are
+//! what the group owner, the host or another device begins, and the messages of the group reach the device in between.
 //! `come_to_rest` then lets everything that waits be carried out. `Application` says how the application of the
 //! device treats the outputs of its core besides.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::storage::RecordName;
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_event_kind, cpb_status};
 
 use crate::Failure;
 use crate::group::settle_network;
+use crate::states::message_kind;
 
 /// The fewest outputs a core holds (`cpb_core_limits.max_queued_outputs`).
 pub const FEWEST_QUEUED_OUTPUTS: u32 = 3;
@@ -29,6 +32,10 @@ const EVERY_REQUEST: u64 = 1;
 const MOST_WAYS: usize = 5000;
 /// How often a device is told the time, at most, until it asks to store nothing more.
 const MOST_CALLS_OF_TIME: usize = 8;
+/// How often the messages of the other devices are taken up before they have to be quiet.
+const MOST_ROUNDS_OF_THE_OTHERS: usize = 64;
+/// After a failure the application tells the time at once, after the next step, or once nothing else is left.
+const STEPS_UNTIL_THE_TIME: usize = 1;
 
 /// Every order of the inputs number 0 to `count` - 1, that of the numbers first.
 #[must_use]
@@ -148,6 +155,8 @@ pub struct Way {
 enum Act {
     /// The device is given its next input.
     Input,
+    /// The device is given the next message of the others.
+    Message,
     /// The store request with this number is carried out.
     Store(u32, RecordName),
     /// The store request with this number fails.
@@ -190,7 +199,7 @@ pub fn interleave(
 ) -> Result<(), Failure> {
     let mut given = 0_usize;
     let mut has_failed = false;
-    world.store_policy.hold = true;
+    world.stores_held.push(device);
     world.devices.get_mut(device).ok_or("no such device")?.leaves_events = application.leaves_events;
     loop {
         let waiting = waiting_requests(world, device);
@@ -227,6 +236,182 @@ pub fn interleave(
                 world.tell_time(device, world.now)?;
                 has_failed = false;
             }
+            Act::Message => return Err(Failure::from("no other device is there to send a message")),
+        }
+    }
+}
+
+/// How far the ways of `interleave_in_group` go from the plain course, in which every record is stored before the
+/// next message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    /// How many store requests of a way may fail.
+    pub failures: usize,
+    /// How often a way may change between storing what waits and going on without, or begin the next input before
+    /// the messages of the last one have arrived.
+    pub turns: usize,
+}
+
+/// One device of a group, of whose way `interleave_in_group` goes the steps.
+struct Course<'a> {
+    world: &'a mut World,
+    device: usize,
+    inputs: usize,
+    bounds: Bounds,
+    /// The messages of the others that have not reached the device, in the order they were sent.
+    messages: VecDeque<Envelope>,
+    given: usize,
+    turns: usize,
+    /// Whether what waits to be stored goes on waiting.
+    leaves_stores: bool,
+    /// Whether the next input was refused and nothing has changed since.
+    is_refused: bool,
+    /// The steps since a store request failed after which the time was not told.
+    since_a_failure: Option<usize>,
+}
+
+/// A step that is possible, and whether it is a turn.
+type Possible = (Act, bool);
+
+impl Course<'_> {
+    /// Delivers the messages in flight to every device but this one, and what follows, and keeps those for it.
+    fn others_go_on(&mut self) -> Result<(), Failure> {
+        let this = Participant::Device(self.device);
+        for _ in 0..MOST_ROUNDS_OF_THE_OTHERS {
+            let in_flight = self.world.take_in_flight();
+            if in_flight.is_empty() {
+                return Ok(self.world.observe()?);
+            }
+            for envelope in in_flight {
+                for recipient in self.world.recipients(&envelope) {
+                    if recipient == this {
+                        self.messages.push_back(envelope.clone());
+                    } else {
+                        self.world.deliver_to(&envelope, recipient)?;
+                    }
+                }
+            }
+        }
+        Err(Failure::from("the other devices of the group go on sending messages"))
+    }
+
+    /// The steps possible now. The first of them is that of the plain course or of the last turn.
+    fn possible(&self, failures: usize) -> Vec<Possible> {
+        let waiting = waiting_requests(self.world, self.device);
+        let oldest = waiting.first().copied();
+        let store = oldest.map(|(store_id, name)| Act::Store(store_id, name));
+        let has_input = self.given < self.inputs && !self.is_refused;
+        let message = (!self.messages.is_empty()).then_some(Act::Message);
+        let onward = message.or_else(|| has_input.then_some(Act::Input));
+        let mut acts: Vec<Possible> = Vec::new();
+        let [plain, other] = if self.leaves_stores { [onward, store] } else { [store, onward] };
+        match (plain, other) {
+            (Some(plain), other) => {
+                acts.push((plain, false));
+                acts.extend(other.map(|act| (act, true)));
+            }
+            (None, other) => acts.extend(other.map(|act| (act, false))),
+        }
+        if message.is_some() && has_input {
+            acts.push((Act::Input, true));
+        }
+        acts.retain(|(_, is_turn)| !is_turn || self.turns < self.bounds.turns);
+        if failures < self.bounds.failures {
+            acts.extend(oldest.map(|(store_id, name)| (Act::Fail(store_id, name), false)));
+        }
+        if self.since_a_failure.is_some_and(|steps| steps <= STEPS_UNTIL_THE_TIME || acts.is_empty()) {
+            acts.push((Act::Time, false));
+        }
+        acts
+    }
+}
+
+/// Runs a group in which the application of `device` stores its records late or fails to, as `ways` says within
+/// `bounds`: the messages of the others reach the device one after another, in the order they were sent, and `give`
+/// begins the inputs number 0 to `inputs` - 1, on this device or on another. The records of the others are stored
+/// at once. An input that was refused is given again once something has changed for the device. All of them are
+/// taken in the end, and the time was told after the last failure.
+///
+/// # Errors
+///
+/// A device broke a rule of the interface, `give` failed, or an input is refused although nothing waits.
+pub fn interleave_in_group(
+    world: &mut World,
+    ways: &mut Ways,
+    (device, application): (usize, Application),
+    (inputs, bounds): (usize, Bounds),
+    way: &mut Way,
+    mut give: impl FnMut(&mut World, usize) -> Result<Call, Failure>,
+) -> Result<(), Failure> {
+    world.stores_held.push(device);
+    world.devices.get_mut(device).ok_or("no such device")?.leaves_events = application.leaves_events;
+    let mut course = Course {
+        world,
+        device,
+        inputs,
+        bounds,
+        messages: VecDeque::new(),
+        given: 0,
+        turns: 0,
+        leaves_stores: false,
+        is_refused: false,
+        since_a_failure: None,
+    };
+    loop {
+        course.others_go_on()?;
+        let acts = course.possible(way.failures);
+        if acts.is_empty() {
+            return if course.given < inputs {
+                Err(Failure::from(format!(
+                    "{}: input {} is refused for good",
+                    way.told,
+                    course.given.saturating_add(1)
+                )))
+            } else {
+                Ok(())
+            };
+        }
+        let (act, is_turn) = acts.get(ways.choose(acts.len())).copied().ok_or("a way chose no step")?;
+        let _ = write!(way.told, "{}{}", if way.told.is_empty() { "" } else { ", " }, name_of(act, course.given));
+        if is_turn {
+            course.turns = course.turns.saturating_add(1);
+            // An input that overtakes a message says nothing of the records.
+            if !matches!(act, Act::Input) || course.messages.is_empty() {
+                course.leaves_stores = !matches!(act, Act::Store(..));
+            }
+        }
+        course.since_a_failure = course.since_a_failure.map(|steps| steps.saturating_add(1));
+        let was_refused = std::mem::take(&mut course.is_refused);
+        match act {
+            Act::Input => {
+                let status = give(course.world, course.given)?.status;
+                if status == cpb_status::CPB_STATUS_OK {
+                    way.taken.push(course.given);
+                    course.given = course.given.saturating_add(1);
+                } else {
+                    way.refused.push((course.given, status));
+                    let _ = write!(way.told, " ({status:?})");
+                    course.is_refused = true;
+                }
+            }
+            Act::Message => {
+                let envelope = course.messages.pop_front().ok_or("no message is left")?;
+                let status = course.world.deliver_to(&envelope, Participant::Device(device))?.status;
+                let kind = message_kind(&envelope.bytes);
+                let _ = write!(way.told, " ({kind:?}, {status:?})");
+                // One that was discarded changed nothing for an input that was refused.
+                course.is_refused = was_refused && status != cpb_status::CPB_STATUS_OK;
+            }
+            Act::Store(store_id, _) => answer(course.world, device, store_id, false)?,
+            Act::Fail(store_id, _) => {
+                answer(course.world, device, store_id, true)?;
+                way.failures = way.failures.saturating_add(1);
+                course.since_a_failure = Some(0);
+            }
+            Act::Time => {
+                course.world.tell_time(device, course.world.now)?;
+                course.since_a_failure = None;
+            }
         }
     }
 }
@@ -235,6 +420,7 @@ pub fn interleave(
 fn name_of(act: Act, given: usize) -> String {
     match act {
         Act::Input => format!("input {}", given.saturating_add(1)),
+        Act::Message => "a message".to_owned(),
         Act::Store(_, name) => format!("record {} stored", name.kind),
         Act::Fail(_, name) => format!("record {} failed", name.kind),
         Act::Time => "time told".to_owned(),
@@ -249,7 +435,7 @@ fn name_of(act: Act, given: usize) -> String {
 /// A participant broke a rule of the interface, or the device goes on asking.
 pub fn come_to_rest(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
     world.devices.get_mut(device).ok_or("no such device")?.leaves_events = false;
-    world.store_policy.hold = false;
+    world.stores_held.retain(|held| *held != device);
     world.store_policy.failure_one_in = 0;
     world.answer_held_stores(device)?;
     for _ in 0..MOST_CALLS_OF_TIME {

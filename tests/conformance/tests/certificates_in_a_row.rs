@@ -9,8 +9,10 @@
 //!
 //! Whatever the order, all comes to the same end: in force is the certificate with the highest host number, as a
 //! whole; the application was told of every mark in force and of no other; and after a restart from the records
-//! it is the same. This also holds for a core with the fewest outputs, which may discard what it has no room for
-//! and takes it when it is given again, and for an application that takes no event until all is at rest.
+//! it is the same. This also holds for a core with the fewest outputs and for an application that takes no event
+//! until all is at rest: a group member takes every certificate with a higher host number, since the host sends it
+//! only once to a session, while such a host may refuse an order it has no room for and takes it when it is given
+//! again.
 
 #![deny(
     clippy::unwrap_used,
@@ -22,24 +24,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_conformance::captured::{Captured, CapturedDevice, bytes_of, captured_host_with_members};
-use cpb_conformance::catalog::{restart, start_from_older_records};
-use cpb_conformance::group::{
-    Group, Member, begin_member_sessions, group_with_members, settle_network, state_of, step, step_ok,
-};
+use cpb_conformance::catalog::restart;
+use cpb_conformance::group::{Member, settle_network, step, step_ok};
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::observe::{required, sent_by_device};
+use cpb_conformance::kept_group::{KeptGroup, Shown};
+use cpb_conformance::observe::required;
 use cpb_conformance::runs::{RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite};
 use cpb_conformance::waiting::{Application, Marks, Way, Ways, come_to_rest, interleave, orders};
 use cpb_conformance::{Failure, fail_if_any, record};
-use cpb_simulator::{Call, Envelope, Participant, Start, World};
-use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
+use cpb_simulator::{Call, Participant, World};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4345_5254_5F52_4F57;
 /// The group members of the captured host: the one that takes the certificates and the two that they mark.
 const MEMBERS_OF_THE_CAPTURED_HOST: usize = 3;
-/// The group members of the core host: the two that it may suspend and the one whose key is copied.
-const MEMBERS_OF_THE_CORE_HOST: usize = 3;
 /// The host number of the first certificate of a run, above every one the group member has taken before.
 const FIRST_HOST_NUMBER: u32 = 100;
 /// A test stops after this many ways that did not end as they should.
@@ -120,55 +119,6 @@ struct Followed {
     second: Member,
     /// The host number of the next certificate.
     next_number: u32,
-}
-
-/// What a device shows of the group state certificate it holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Shown {
-    /// Its host number.
-    number: u32,
-    ready: bool,
-    /// The marks on itself and on the devices whose sessions it holds.
-    marks: Marks,
-    /// The devices asked about whose sessions it does not hold.
-    unseen: BTreeSet<Vec<u8>>,
-}
-
-impl Shown {
-    /// What `device` shows, with the marks on itself and on `others`. A key that it holds as copied counts as
-    /// revoked: it deals with the device no more either way.
-    fn by(world: &mut World, device: &Member, others: &[&Member]) -> Result<Self, Failure> {
-        let state = state_of(world, device.device)?;
-        let mut marks = Marks::default();
-        let mut unseen = BTreeSet::new();
-        if state.suspended {
-            marks.suspended.insert(device.reference.clone());
-        }
-        let holder = world.devices.get_mut(device.device).ok_or("no such device")?;
-        for other in others {
-            let Some(peer) = holder.peer_named(&other.reference)? else {
-                unseen.insert(other.reference.clone());
-                continue;
-            };
-            if peer.suspended {
-                marks.suspended.insert(other.reference.clone());
-            }
-            if peer.key_revoked || peer.key_copied {
-                marks.revoked.insert(other.reference.clone());
-            }
-        }
-        Ok(Self { number: state.host_number, ready: state.ready, marks, unseen })
-    }
-
-    /// Whether these are the marks `expected`, as far as the device can show them, of a certificate that makes it
-    /// ready.
-    fn is_of(&self, expected: &Marks) -> bool {
-        self.ready && self.marks == expected.without(&self.unseen)
-    }
-
-    fn told(&self, names: &BTreeMap<Vec<u8>, &str>) -> String {
-        format!("host number {}, ready {}, {}", self.number, self.ready, self.marks.told(names))
-    }
 }
 
 /// What the events of `device` since `mark` made of the marks `before`, and how many of them were of `kind`.
@@ -336,15 +286,9 @@ impl Followed {
         let device = (self.holder.device, application);
         interleave(&mut self.world, ways, device, (inputs.len(), most_failures), way, give)?;
         come_to_rest(&mut self.world, test, self.holder.device)?;
-        if application.holds_few {
-            // What it had no room for changed nothing and is given again; one with a lower number stays refused.
-            for (place, _) in &way.refused {
-                give(&mut self.world, *place)?;
-                come_to_rest(&mut self.world, test, self.holder.device)?;
-            }
-        }
         let expected = self.marks(last.1);
-        let mut failed = self.wrong_in_the_session(mark, last.0, (&before, &expected), case.before.is_none())?;
+        let mut failed = refused_for_no_number(way, order);
+        failed.extend(self.wrong_in_the_session(mark, last.0, (&before, &expected), case.before.is_none())?);
         failed.extend(self.wrong_after_a_restart(test, last, &expected)?);
         Ok(failed)
     }
@@ -435,6 +379,21 @@ impl Followed {
     }
 }
 
+/// The certificates that the group member refused although it had taken none with a higher host number: the host
+/// sends each only once to a session, so whatever waits is no reason to refuse it. `order` gives the certificates
+/// in the order of the inputs.
+fn refused_for_no_number(way: &Way, order: &[usize]) -> Vec<String> {
+    let has_taken_a_later =
+        |refused: usize| way.taken.iter().any(|taken| *taken < refused && order.get(*taken) > order.get(refused));
+    way.refused
+        .iter()
+        .filter(|(place, _)| !has_taken_a_later(*place))
+        .map(|(place, status)| {
+            format!("input {}, the highest host number so far, gave {status:?}", place.saturating_add(1))
+        })
+        .collect()
+}
+
 /// The group member goes every way through every case; gives what did not hold.
 fn member_goes_every_way(test: &str, application: Application) -> Result<Vec<String>, Failure> {
     let mut failed = Vec::new();
@@ -475,9 +434,9 @@ const fn claim_of_a_member(test: &str) -> cpb_conformance::Claim<'_> {
         &["R-018"],
         "format 6.7, 9.6; api.md 5.2, 5.3, A.2",
         "a group member is given group state certificates one after another while the records of the earlier ones wait \
-         or fail; once every record is written, the certificate with the highest host number is in force as a whole, \
-         the events told the application every mark in force and no other, and the same certificate, and no lower one, \
-         is taken after a restart",
+         or fail; it takes every one with a higher host number; once every record is written, the certificate with the \
+         highest host number is in force as a whole, the events told the application every mark in force and no other, \
+         and the same certificate, and no lower one, is taken after a restart",
     )
 }
 
@@ -583,60 +542,22 @@ const SEQUENCES: [Sequence; 7] = [
     },
 ];
 
-/// A group of core devices without power, from whose records every way begins.
+/// The group from whose records every way begins; the host is ordered and given everything.
 struct Hosted {
-    kept: World,
-    group: Group,
-    first: Member,
-    second: Member,
-    copied: Member,
-    /// The evidence that the key of the third group member is copied, as another group member made it.
-    evidence: Envelope,
-}
-
-/// The devices of `world` start one after another from their records.
-fn start_all(world: &mut World, test: &str) -> Result<(), Failure> {
-    for device in 0..world.devices.len() {
-        let call = world.start_device(device, Start::default())?;
-        step_ok(world, test, "api.md 3.1, 5.2", call)?;
-        settle_network(world, test)?;
-    }
-    Ok(())
+    kept: KeptGroup,
 }
 
 impl Hosted {
     fn new(test: &str) -> Result<Self, Failure> {
-        let mut kept = World::new(SEED);
-        let group = group_with_members(&mut kept, test, run_suite(test)?, MEMBERS_OF_THE_CORE_HOST)?;
-        begin_member_sessions(&mut kept, test, &group)?;
-        kept.leave_out_the_ending();
-        for device in 0..kept.devices.len() {
-            kept.lose_power(device)?;
-        }
-        let [first, second, copied] = [0, 1, 2].map(|place| member_at(&group, place));
-        let (first, second, copied) = (first?, second?, copied?);
-        // The evidence is made in a run of its own: no device of the others knows of it.
-        let mut world = kept.begun_again(!SEED)?;
-        world.leave_out_the_ending();
-        start_all(&mut world, test)?;
-        start_from_older_records(&mut world, test, copied.device)?;
-        let evidence = sent_by_device(&world, first.device, cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE)
-            .pop()
-            .ok_or("the group member sent no copied key evidence")?;
-        Ok(Self { kept, group, first, second, copied, evidence })
+        Ok(Self { kept: KeptGroup::new(test, SEED)? })
     }
 
     fn member(&self, who: Who) -> &Member {
         match who {
-            Who::Itself => &self.group.host,
-            Who::First => &self.first,
-            Who::Second => &self.second,
+            Who::Itself => &self.kept.group.host,
+            Who::First => &self.kept.first,
+            Who::Second => &self.kept.second,
         }
-    }
-
-    fn names(&self) -> BTreeMap<Vec<u8>, &'static str> {
-        let of = |member: &Member, name| (member.reference.clone(), name);
-        BTreeMap::from([of(&self.first, "first"), of(&self.second, "second"), of(&self.copied, "copied")])
     }
 
     /// The marks after `order`, with those before it.
@@ -644,19 +565,21 @@ impl Hosted {
         match order {
             Order::Suspend(who) => marks.suspended.insert(self.member(who).reference.clone()),
             Order::Release(who) => marks.suspended.remove(&self.member(who).reference),
-            Order::Evidence => marks.revoked.insert(self.copied.reference.clone()),
+            Order::Evidence => marks.revoked.insert(self.kept.copied.reference.clone()),
         };
         marks
     }
 
     fn give(&self, world: &mut World, order: Option<&Order>) -> Result<Call, Failure> {
-        let host = self.group.host.device;
+        let host = self.kept.group.host.device;
         Ok(match order.ok_or("no such order")? {
             Order::Suspend(who) => world.suspend_member(host, &self.member(*who).reference)?,
             Order::Release(who) => world.cancel_suspension(host, &self.member(*who).reference)?,
-            Order::Evidence => {
-                world.inject(Participant::Device(host), &self.evidence.from_address, self.evidence.bytes.clone())?
-            }
+            Order::Evidence => world.inject(
+                Participant::Device(host),
+                &self.kept.evidence.from_address,
+                self.kept.evidence.bytes.clone(),
+            )?,
         })
     }
 
@@ -670,11 +593,8 @@ impl Hosted {
         ways: &mut Ways,
         way: &mut Way,
     ) -> Result<(World, Vec<String>), Failure> {
-        let host = self.group.host.device;
-        let mut world = self.kept.begun_again(SEED)?;
-        world.leave_out_the_ending();
-        application.configure(&mut world, host)?;
-        start_all(&mut world, test)?;
+        let host = self.kept.group.host.device;
+        let mut world = self.kept.begun_again(test, SEED, (host, application))?;
         let mut before = Marks::default();
         if sequence.suspended_before {
             let order = Order::Suspend(Who::First);
@@ -704,7 +624,7 @@ impl Hosted {
             }
         }
         let taken: Vec<Order> = way.taken.iter().filter_map(|place| sequence.orders.get(*place).copied()).collect();
-        let shown = Shown::by(&mut world, &self.group.host, &[&self.first, &self.second])?;
+        let shown = Shown::by(&mut world, &self.kept.group.host, &[&self.kept.first, &self.kept.second])?;
         let expected = self.due(&taken, &before, way.input_after_a_failure.then_some(&shown.marks));
         failed.extend(self.wrong_in_the_session(&mut world, mark, (&before, &expected))?);
         failed.extend(self.wrong_after_restarts(&mut world, test, &expected)?);
@@ -722,7 +642,7 @@ impl Hosted {
             ordered.push(due.clone());
         }
         let Some(shown) = shown else { return due };
-        let may_stand = [&self.first, &self.second].into_iter().all(|member| {
+        let may_stand = [&self.kept.first, &self.kept.second].into_iter().all(|member| {
             let is_shown = shown.suspended.contains(&member.reference);
             ordered.iter().any(|marks| marks.suspended.contains(&member.reference) == is_shown)
         });
@@ -737,9 +657,11 @@ impl Hosted {
         (before, expected): (&Marks, &Marks),
     ) -> Result<Vec<String>, Failure> {
         const EVIDENCE: cpb_event_kind = cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE;
-        let names = self.names();
-        let mut failed = self.wrong_marks(world, expected)?;
-        for (name, member) in [("host", &self.group.host), ("first", &self.first), ("second", &self.second)] {
+        let names = self.kept.names();
+        let mut failed = self.kept.wrong_marks(world, expected)?;
+        for (name, member) in
+            [("host", &self.kept.group.host), ("first", &self.kept.first), ("second", &self.kept.second)]
+        {
             let (told, evidence) = told_by_events(world, member.device, mark, before, EVIDENCE);
             // The text does not say whether the host reports the key revocation that it makes itself.
             let unsaid = if name == "host" { &expected.revoked } else { &BTreeSet::new() };
@@ -757,38 +679,16 @@ impl Hosted {
         Ok(failed)
     }
 
-    /// Who of the host and the two group members does not show the marks `expected`, all of one certificate.
-    fn wrong_marks(&self, world: &mut World, expected: &Marks) -> Result<Vec<String>, Failure> {
-        let names = self.names();
-        let of_host = Shown::by(world, &self.group.host, &[&self.first, &self.second])?;
-        let mut failed = Vec::new();
-        let of_the_host = Marks { suspended: expected.suspended.clone(), revoked: BTreeSet::new() };
-        if !of_host.is_of(&of_the_host) {
-            failed.push(format!("the host shows {}", of_host.told(&names)));
-        }
-        for (member, other) in [(&self.first, &self.second), (&self.second, &self.first)] {
-            let shown = Shown::by(world, member, &[other, &self.copied])?;
-            if shown.number != of_host.number || !shown.is_of(expected) {
-                failed.push(format!(
-                    "the {} shows {}, the host number {}",
-                    names.get(&member.reference).copied().unwrap_or_default(),
-                    shown.told(&names),
-                    of_host.number
-                ));
-            }
-        }
-        Ok(failed)
-    }
-
     /// What does not hold after the host started again from its records, and then the two group members.
     fn wrong_after_restarts(&self, world: &mut World, test: &str, expected: &Marks) -> Result<Vec<String>, Failure> {
-        restart(world, test, self.group.host.device)?;
+        restart(world, test, self.kept.group.host.device)?;
         let mut failed: Vec<String> =
-            self.wrong_marks(world, expected)?.iter().map(|wrong| format!("after its restart, {wrong}")).collect();
-        for member in [&self.first, &self.second] {
+            self.kept.wrong_marks(world, expected)?.iter().map(|wrong| format!("after its restart, {wrong}")).collect();
+        for member in [&self.kept.first, &self.kept.second] {
             restart(world, test, member.device)?;
         }
-        failed.extend(self.wrong_marks(world, expected)?.iter().map(|wrong| format!("after all restarts, {wrong}")));
+        failed
+            .extend(self.kept.wrong_marks(world, expected)?.iter().map(|wrong| format!("after all restarts, {wrong}")));
         Ok(failed)
     }
 }
@@ -808,7 +708,7 @@ fn host_goes_every_way(test: &str, application: Application) -> Result<Vec<Strin
             };
             if !wrong.is_empty() {
                 let finding = format!("{sequence:?}: {}; then {}", way.told, wrong.join("; "));
-                let world = found.as_ref().map_or(&hosted.kept, |(world, _)| world);
+                let world = found.as_ref().map_or(&hosted.kept.world, |(world, _)| world);
                 record(world, claim_of_a_host(test), &finding, false)?;
                 failed.push(finding);
                 if failed.len() >= MOST_FINDINGS {
@@ -821,7 +721,7 @@ fn host_goes_every_way(test: &str, application: Application) -> Result<Vec<Strin
         }
         if failed.is_empty() {
             let observed = format!("{sequence:?}: {} ways", ways.gone());
-            record(&hosted.kept, claim_of_a_host(test), &observed, true)?;
+            record(&hosted.kept.world, claim_of_a_host(test), &observed, true)?;
         }
     }
     Ok(failed)

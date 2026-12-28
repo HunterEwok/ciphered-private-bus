@@ -34,6 +34,7 @@ pub mod fuzz;
 pub mod group;
 pub mod json;
 pub mod judge;
+pub mod kept_group;
 pub mod lives;
 pub mod manage;
 pub mod observe;

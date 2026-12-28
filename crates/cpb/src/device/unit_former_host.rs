@@ -38,7 +38,9 @@ use super::unit_packets_support::{CertificateFields, device_private, issued_reco
 use super::unit_pipes_support::*;
 use super::unit_removal::{REMOVING, absence_host_line};
 use super::unit_session_support::{SESSION_LOAD_PART, START, Sent, event_kinds, join, poll_message};
-use super::unit_state::{EARLIER, LATER, anyone, host_joins, host_line_message, numbered, state_limits};
+use super::unit_state::{
+    AskedAgain, EARLIER, LATER, anyone, fail_record, host_joins, host_line_message, numbered, state_limits,
+};
 use super::unit_support::*;
 use crate::codec::AnyMessage;
 use crate::status::Status;
@@ -248,30 +250,32 @@ fn a_host_that_takes_an_update_not_made_on_it_is_a_member_in_the_next_epoch_that
 }
 
 #[test]
-fn a_host_that_cannot_write_what_it_goes_on_from_stays_the_host_and_takes_the_update_again() {
-    let mut memories = memories(&former_config(), DEVICES);
-    let (mut nodes, group, _) = settled(&mut memories, former_config());
-    let update = group.owner_key_update(&later_group(&nodes));
-    let host = &mut nodes[HOST];
-    let state = host.core.state();
-    for failing in UPDATE_RECORDS {
+fn a_host_whose_record_of_what_it_goes_on_from_failed_stays_the_host_until_it_is_written() {
+    for (failing, again) in UPDATE_RECORDS.into_iter().flat_map(|kind| AskedAgain::ALL.map(|again| (kind, again))) {
+        let mut memories = memories(&former_config(), DEVICES);
+        let (mut nodes, group, _) = settled(&mut memories, former_config());
+        let update = group.owner_key_update(&later_group(&nodes));
+        let host = &mut nodes[HOST];
+        let state = host.core.state();
         give(&mut host.core, &anyone(), &update).unwrap();
         // While one is written, no other change of the group is taken.
         assert_eq!(give(&mut host.core, &anyone(), &update), Err(Status::Discarded));
         assert_eq!(discarded_by(&host.core), Rule::Capacity);
-        while let Some(polled) = poll_record(&mut host.core) {
-            let status = if polled.kind == failing { Status::StorageFailed } else { Status::Ok };
-            host.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
-        }
+        let first = fail_record(&mut host.core, failing);
         assert!(host.event_kinds().is_empty());
         assert_eq!(host.core.state(), state, "{failing:?}");
-        assert!(host.core.pending_epoch.is_none() && host.core.group_records.next_group.is_none());
+        // Each record is written once, and the one that failed with the same bytes.
+        again.call(&mut host.core);
+        let second = fail_record(&mut host.core, RecordKind::OwnerKeyUpdate);
+        let second: Vec<_> = second.iter().filter(|polled| UPDATE_RECORDS.contains(&polled.kind)).collect();
+        assert_eq!(second[0].bytes, first.last().unwrap().bytes, "{failing:?} {again:?}");
+        let (written, asked) = (&first[..first.len() - 1], second.iter().map(|polled| polled.kind));
+        let kinds: Vec<_> = written.iter().map(|polled| polled.kind).chain(asked).collect();
+        assert_eq!(kinds[..UPDATE_RECORDS.len()], UPDATE_RECORDS, "{failing:?} {again:?}");
+        host.take_events();
+        confirm_all(&mut host.core);
+        assert_eq!(host.core.state().role, Role::Member, "{failing:?} {again:?}");
     }
-    host.core.certify_group_state(MESSAGE_TIME).unwrap();
-    assert_eq!(confirm_all(&mut host.core), [(RecordKind::GroupStateCertificate, ONLY_INDEX, false)]);
-    give(&mut host.core, &anyone(), &update).unwrap();
-    confirm_all(&mut host.core);
-    assert_eq!(host.core.state().role, Role::Member);
 }
 
 #[test]
@@ -1162,17 +1166,17 @@ fn a_former_host_that_took_the_update_alone_writes_each_generation_beside_the_on
     load_all(&mut node.core, &records);
     node.core.start_session(START).unwrap();
     write_records(&mut node.core);
-    // The records it goes on from, twice, for the first time the Group after them is not written.
-    let mut generation = STALE_GENERATION;
-    for (index, status) in [(NEXT_INDEX, Status::StorageFailed), (ONLY_INDEX, Status::Ok)] {
-        give(&mut node.core, &anyone(), &hosted.owner_key_update(&later)).unwrap();
-        generation_written(&mut node.core, index);
-        generation += 1;
-        assert_eq!(node.core.group.unwrap().generation, generation);
-        let own_line = node.core.areas.own_line.get(..node.core.group_records.own_line.unwrap()).unwrap();
-        assert_eq!(decode_own_line(own_line, &former_config()).unwrap().generation, generation);
-        assert_eq!(node.core.group_records.next_group_state, None);
-        assert!(node.core.areas.next_group_state.iter().all(|byte| *byte == 0));
+    // The records it goes on from, and the Group after them, which is not written for the first time.
+    give(&mut node.core, &anyone(), &hosted.owner_key_update(&later)).unwrap();
+    generation_written(&mut node.core, NEXT_INDEX);
+    let generation = STALE_GENERATION + 1;
+    assert_eq!(node.core.group.unwrap().generation, generation);
+    let own_line = node.core.areas.own_line.get(..node.core.group_records.own_line.unwrap()).unwrap();
+    assert_eq!(decode_own_line(own_line, &former_config()).unwrap().generation, generation);
+    assert_eq!(node.core.group_records.next_group_state, None);
+    assert!(node.core.areas.next_group_state.iter().all(|byte| *byte == 0));
+    for status in [Status::StorageFailed, Status::Ok] {
+        node.core.handle_timeout(MESSAGE_TIME).unwrap();
         let next_group = poll_record(&mut node.core).unwrap();
         assert_eq!(next_group.kind, RecordKind::Group);
         node.core.confirm_store(next_group.store_id, status.value(), 0).unwrap();
@@ -1181,7 +1185,7 @@ fn a_former_host_that_took_the_update_alone_writes_each_generation_beside_the_on
     confirm_all(&mut node.core);
     assert_eq!((node.core.state().role, node.core.state().epoch), (Role::Member, later.epoch));
     give(&mut node.core, &anyone(), &host_line_message(&later, HOST_LINE)).unwrap();
-    generation_written(&mut node.core, NEXT_INDEX);
+    generation_written(&mut node.core, ONLY_INDEX);
     event_kinds(&mut node.core);
     assert_eq!(node.core.group.unwrap().generation, generation + 1);
     assert_eq!(node.core.state().group_state_number, LATER);

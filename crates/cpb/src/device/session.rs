@@ -492,6 +492,7 @@ impl Core<'_> {
             .and_then(|()| self.report_certificate())
             .and_then(|()| self.report_names())
             .and_then(|()| self.advance_group_state())
+            .and_then(|()| self.report_group_names())
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())
             .and_then(|()| self.advance_epoch())
@@ -808,7 +809,7 @@ impl Core<'_> {
             self.retry_managed_records();
             self.retry_kept_records();
             self.retry_certificate_records();
-            self.retry_group_state();
+            self.next_records_wait = false;
             self.retry_evidence_records();
             self.take_records_without_state()?;
             self.advance_and_log();

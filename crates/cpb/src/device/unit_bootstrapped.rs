@@ -24,8 +24,8 @@ use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::{Node, Passed, memories, session_in, signed_with};
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{START, external_core, poll_message};
-use super::unit_state::{decoded, host_line_message, numbered, update_with};
-use super::unit_support::{Memory, built_suites, first_suite};
+use super::unit_state::{AskedAgain, decoded, fail_record, host_line_message, numbered, update_with};
+use super::unit_support::{Memory, Polled, built_suites, first_suite};
 use crate::codec::{
     Announcement, AnyMessage, CipherSuite, Element, KeyNotInGroup, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement,
     SliceWriter,
@@ -84,6 +84,28 @@ fn a_bootstrapped_device_goes_on_after_a_restart() {
     let host = nodes[HOST].device();
     let slot = nodes[NEW].core.peer_slot(host.as_bytes()).unwrap();
     assert!(nodes[NEW].core.peer_table[slot].peer.as_ref().unwrap().pipe.keys.is_some());
+}
+
+#[test]
+fn the_records_of_the_group_state_that_names_a_bootstrapped_device_are_asked_for_again() {
+    for failing in [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState] {
+        for again in AskedAgain::ALL {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+            bootstrap_on(&mut nodes, &mut disks);
+            let message = host_line_message(&naming_new_device(&nodes, NAMING), NEW_LINE);
+            give_new(&mut nodes, &message).unwrap();
+            let failed = fail_record(&mut nodes[NEW].core, failing);
+            let state = nodes[NEW].core.state();
+            assert_eq!((state.role, state.group_state_number), (Role::NewDevice, SHOWN));
+            again.call(&mut nodes[NEW].core);
+            let written = store_all(&mut nodes[NEW]);
+            let same = |polled: &&Polled| polled.kind == failing && polled.bytes == failed.last().unwrap().bytes;
+            assert_eq!(written.iter().filter(same).count(), 1, "{failing:?} {again:?}");
+            let state = nodes[NEW].core.state();
+            assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING), "{failing:?} {again:?}");
+        }
+    }
 }
 
 #[test]

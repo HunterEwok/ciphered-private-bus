@@ -20,6 +20,7 @@ use super::manage_records::Leftover;
 use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
+use super::state::RecordsLeft;
 use super::store::{StoreContent, StoreQueue};
 use super::waiting::MissingUpdates;
 use crate::codec::{Element, Group, List, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
@@ -46,8 +47,8 @@ pub(super) const SESSION_RECORDS: usize = 1;
 pub(super) struct PendingEpoch {
     /// Its epoch.
     epoch: u16,
-    /// The records still to be confirmed of those a host writes first, to go on from as a group member.
-    member_records: u8,
+    /// The records not yet written of those a host writes first, to go on from as a group member.
+    member_records: RecordsLeft,
     /// Whether its record is queued: it follows those records.
     queued: bool,
     /// Whether its record is written.
@@ -56,6 +57,13 @@ pub(super) struct PendingEpoch {
     by_copy: bool,
     /// The latest epoch the core reported or held: a group copy may lead through several.
     reported: u16,
+}
+
+impl PendingEpoch {
+    /// The records not yet written of those a host writes first.
+    pub(super) const fn member_records(&mut self) -> &mut RecordsLeft {
+        &mut self.member_records
+    }
 }
 
 /// Whether `public_key` of the suite of `crypto` is the recovery key that `group` names (format 6.5).
@@ -151,10 +159,11 @@ impl Core<'_> {
         };
         // An update made on the device does not come this way: a host that takes one from others is
         // the host no longer (format 6.5, 11.6).
-        let member_records = if held.is_host() { self.write_member_records()? } else { 0 };
+        let member_records = if held.is_host() { self.write_member_records()? } else { RecordsLeft::default() };
         let reported = epoch.saturating_sub(1);
         self.pending_epoch =
             Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false, reported });
+        self.next_records_wait = false;
         self.advance_epoch_records()?;
         self.step(SECTION_EPOCH, here!());
         Ok(())
@@ -194,7 +203,9 @@ impl Core<'_> {
     /// Queues the record of the Group of the next epoch once those a host writes before it are written.
     pub(super) fn advance_epoch_records(&mut self) -> Result<(), Failure> {
         self.advance_kept()?;
-        if self.pending_epoch.is_some_and(|pending| !pending.queued && pending.member_records == 0)
+        self.ask_for_next_records()?;
+        if !self.next_records_wait
+            && self.pending_epoch.is_some_and(|pending| !pending.queued && pending.member_records.is_empty())
             && StoreQueue::has_room(self.store_table, GROUP_RECORDS)
         {
             self.queue_record(StoreContent::NextGroup)?;
@@ -225,8 +236,9 @@ impl Core<'_> {
     /// whose Group is written (format 11.5).
     pub(super) fn move_by_copy(&mut self, epoch: u16) {
         let reported = self.group.map_or_else(|| epoch.saturating_sub(1), |held| held.epoch);
+        let member_records = RecordsLeft::default();
         self.pending_epoch =
-            Some(PendingEpoch { epoch, member_records: 0, queued: true, stored: true, by_copy: true, reported });
+            Some(PendingEpoch { epoch, member_records, queued: true, stored: true, by_copy: true, reported });
     }
 
     /// Whether a change of the group held is being written: a group state, an end of the part
@@ -247,27 +259,26 @@ impl Core<'_> {
             })
     }
 
-    /// Takes the confirmation of a record that a host writes before the Group of the next epoch: a
-    /// record that failed drops the owner key update.
-    pub(super) fn member_record_stored(&mut self, written: bool) {
-        let Some(pending) = self.pending_epoch.as_mut().filter(|pending| pending.member_records > 0) else { return };
-        if !written {
-            self.drop_next_generation();
-            return;
-        }
-        pending.member_records = pending.member_records.saturating_sub(1);
-        if pending.member_records == 0 {
-            self.hold_member_records();
-        }
+    /// Whether the change of the group held that is being written waits to have a record that failed written
+    /// again, and none of its records is being written.
+    pub(super) fn next_records_failed(&self) -> bool {
+        self.next_records_wait
+            && (self.pending_state.is_some() || self.pending_epoch.is_some())
+            && !StoreQueue::holds(self.store_table, |content| {
+                matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)
+            })
     }
 
     /// Takes the confirmation of the record of the Group of the next epoch: a record written lets
-    /// the core move at the next chance; one that failed drops the owner key update, which anyone
-    /// may bring again.
+    /// the core move at the next chance; one that failed is asked for again.
     pub(super) fn next_group_stored(&mut self, written: bool) {
         match self.pending_epoch.as_mut() {
             Some(pending) if written => pending.stored = true,
-            _ => self.drop_next_group(),
+            Some(pending) => {
+                pending.queued = false;
+                self.wait_to_write_next_records();
+            }
+            None => self.drop_next_group(),
         }
     }
 

@@ -170,7 +170,10 @@ impl Core<'_> {
 
     /// One change of the group held is written at a time, and an end needs room for its record.
     pub(super) fn check_room_for_ending(&self) -> Result<(), Rule> {
-        if self.changes_group() || !StoreQueue::has_room(self.store_table, ENDING_RECORDS) {
+        // One whose record failed and is to be written again gives way to the end.
+        if (self.changes_group() && !self.next_records_failed())
+            || !StoreQueue::has_room(self.store_table, ENDING_RECORDS)
+        {
             return Err(Rule::Capacity);
         }
         Ok(())
@@ -178,6 +181,10 @@ impl Core<'_> {
 
     /// Asks for the record of `ending`, found in `section`: the core stops once it is written.
     pub(super) fn begin_ending(&mut self, ending: Ending, section: &'static core::ffi::CStr) -> Result<(), Refusal> {
+        if self.next_records_failed() {
+            self.pending_state = None;
+            self.drop_next_generation();
+        }
         self.queue_record(StoreContent::Ending(ending))?;
         self.pending_ending = Some(PendingEnding { ending, stored: false, was_host: false });
         self.step(section, here!());

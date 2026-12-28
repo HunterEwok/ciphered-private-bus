@@ -28,8 +28,8 @@ use super::unit_packets_support::{certificate, certificate_packet, device_privat
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join, poll_message};
 use super::unit_state::{
-    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, number_and_ready, numbered,
-    sealed_between, state_config, update_with,
+    AskedAgain, EARLIER, LATER, anyone, confirm_with, fail_record, fields_of, host_joins, host_line_message,
+    number_and_ready, numbered, sealed_between, state_config, update_with,
 };
 use super::unit_support::*;
 use crate::codec::{
@@ -164,17 +164,43 @@ fn a_member_moves_into_the_next_epoch_once_its_group_is_written() {
 }
 
 #[test]
-fn a_record_that_fails_drops_the_update_and_anyone_may_bring_it_again() {
+fn the_group_of_the_next_epoch_that_failed_is_asked_for_again_with_the_same_bytes() {
+    for again in AskedAgain::ALL {
+        let mut memories = memories(&state_config(), DEVICES);
+        let (mut nodes, earlier, next) = ready_nodes(&mut memories);
+        let core = &mut nodes[FIRST].core;
+        give(core, &anyone(), &earlier.owner_key_update(&next)).unwrap();
+        let failed = fail_record(core, RecordKind::Group);
+        assert_eq!(failed.len(), 1);
+        assert_not_moved(&nodes[FIRST]);
+        let core = &mut nodes[FIRST].core;
+        again.call(core);
+        let written = fail_record(core, RecordKind::OwnLine);
+        let group = written.iter().find(|polled| polled.kind == RecordKind::Group).unwrap();
+        assert_eq!((group.index, &group.bytes), (ONLY_INDEX, &failed[0].bytes));
+        assert_eq!(core.state().epoch, NEXT_EPOCH, "{again:?}");
+        assert!(poll_record(core).is_none());
+    }
+}
+
+#[test]
+fn a_group_closure_takes_the_place_of_a_change_whose_record_failed() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, earlier, next) = ready_nodes(&mut memories);
-    let update = earlier.owner_key_update(&next);
-    give(&mut nodes[FIRST].core, &anyone(), &update).unwrap();
-    assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::StorageFailed), [(RecordKind::Group, ONLY_INDEX)]);
-    assert_not_moved(&nodes[FIRST]);
-    assert!(nodes[FIRST].core.areas.next_group.iter().all(|byte| *byte == 0));
-    give(&mut nodes[FIRST].core, &anyone(), &update).unwrap();
-    confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(nodes[FIRST].core.state().epoch, NEXT_EPOCH);
+    let of_later_state = host_line_message(&numbered(earlier.clone(), LATER), SECOND_LINE);
+    let changes =
+        [(FIRST, earlier.owner_key_update(&next), RecordKind::Group), (SECOND, of_later_state, RecordKind::HostLine)];
+    for (member, change, failing) in changes {
+        let core = &mut nodes[member].core;
+        give(core, &anyone(), &change).unwrap();
+        // While its records are being written the closure waits for its sender to send it again.
+        assert_eq!(give(core, &anyone(), &earlier.group_closure()), Err(Status::Discarded));
+        assert_eq!(discarded_by(core), Rule::Capacity);
+        fail_record(core, failing);
+        give(core, &anyone(), &earlier.group_closure()).unwrap();
+        assert_eq!(confirm_with(core, Status::Ok), [(RecordKind::GroupClosure, ONLY_INDEX)]);
+        assert_eq!(core.state().stop_reason, StopReason::GroupClosed);
+    }
 }
 
 #[test]
@@ -320,9 +346,9 @@ fn a_member_without_a_group_state_of_its_epoch_takes_no_certificate_and_no_trans
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, earlier, next) = members_between(&mut memories, |earlier, _| earlier.in_next_epoch(LATER));
     settle(&mut nodes);
-    // The records of the group state the host sent are not written: the member holds the one
-    // before.
-    confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
+    // The member holds the group state before the one the host sent, and none is being written.
+    nodes[FIRST].core.pending_state = None;
+    nodes[FIRST].core.drop_next_generation();
     let host_private = device_private(&nodes[HOST].core);
     let first = nodes[FIRST].device();
     // Certificates of the group state held, of its own epoch, and of that number in the new one.
@@ -464,10 +490,15 @@ fn one_change_of_the_group_held_is_written_at_a_time() {
     let line = host_line_message(&numbered(earlier.clone(), LATER), FIRST_LINE);
     for (written, refused) in [(&update, &line), (&update, &update), (&line, &update)] {
         give(&mut nodes[FIRST].core, &anyone(), written).unwrap();
-        assert_eq!(give(&mut nodes[FIRST].core, &anyone(), refused), Err(Status::Discarded));
-        assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
-        confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
-        assert_not_moved(&nodes[FIRST]);
+        // The same once its record failed: it is to be written again.
+        for _ in AskedAgain::ALL {
+            assert_eq!(give(&mut nodes[FIRST].core, &anyone(), refused), Err(Status::Discarded));
+            assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
+            confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
+            assert_not_moved(&nodes[FIRST]);
+        }
+        nodes[FIRST].core.pending_state = None;
+        nodes[FIRST].core.drop_next_generation();
     }
     fill_records(&mut nodes[FIRST].core);
     assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &update), Err(Status::Discarded));

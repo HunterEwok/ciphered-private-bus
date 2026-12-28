@@ -18,11 +18,12 @@
 
 use super::Core;
 use super::config::{Config, Limits};
-use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, Event};
+use super::events::{EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, Event};
 use super::group::NEXT_INDEX;
 use super::host::FIRST_HOST_NUMBER;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
+use super::store::StoreQueue;
 use super::transfers::EndReason;
 use super::transmit::TransportAddress;
 use super::unit_group_support::*;
@@ -36,6 +37,8 @@ use crate::codec::{
 };
 use crate::status::Status;
 
+/// The line of the first group member.
+const FIRST_LINE: u16 = 0;
 /// The group state number the group members start from.
 pub(super) const EARLIER: u32 = 2;
 /// The group state number the host holds.
@@ -245,26 +248,91 @@ fn a_member_that_stops_takes_no_group_state_whose_records_were_being_written() {
     assert_eq!(nodes[FIRST].event_kinds(), [super::events::EVENT_KIND_STOPPED]);
 }
 
-#[test]
-fn a_record_that_fails_drops_the_later_group_state_and_the_next_certificate_brings_it_again() {
-    let mut memories = memories(&host_config(), DEVICES);
-    let (mut nodes, _) = members_behind(&mut memories);
-    settle_apart(&mut nodes);
-    confirm_with(&mut nodes[SECOND].core, Status::Ok);
-    // The first record fails; the others of its generation are not written.
-    let failed = confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
-    assert_eq!(failed, next_generation()[..1]);
-    settle_apart(&mut nodes);
-    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
+/// Confirms the records `core` gives, that of the kind `failing` as one that failed; returns them.
+pub(super) fn fail_record(core: &mut Core<'_>, failing: RecordKind) -> Vec<Polled> {
+    core::iter::from_fn(|| {
+        let polled = poll_record(core)?;
+        let result = if polled.kind == failing { Status::StorageFailed } else { Status::Ok };
+        core.confirm_store(polled.store_id, result.value(), 0).unwrap();
+        Some(polled)
+    })
+    .collect()
+}
 
-    // A new certificate makes the member ask again.
-    nodes[HOST].core.certify_group_state(MESSAGE_TIME).unwrap();
-    confirm_with(&mut nodes[HOST].core, Status::Ok);
-    settle_apart(&mut nodes);
-    let written = confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(written[..GENERATION_KINDS.len()], next_generation());
-    assert_eq!(settle(&mut nodes), []);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+/// What makes the core ask for a record that failed again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AskedAgain {
+    /// `cpb_core_handle_timeout`.
+    AsTimePasses,
+    /// `cpb_core_start_session`.
+    WithTheNextSession,
+}
+
+impl AskedAgain {
+    /// Both of them.
+    pub(super) const ALL: [Self; 2] = [Self::AsTimePasses, Self::WithTheNextSession];
+
+    /// Gives `core` that call.
+    pub(super) fn call(self, core: &mut Core<'_>) {
+        match self {
+            Self::AsTimePasses => core.handle_timeout(MESSAGE_TIME).unwrap(),
+            Self::WithTheNextSession => core.start_session(MESSAGE_TIME).unwrap(),
+        }
+    }
+}
+
+/// The kinds, indices and bytes of `records` that are of a generation.
+fn of_generation(records: &[Polled]) -> Vec<(RecordKind, u32, Vec<u8>)> {
+    let is_of_generation = |polled: &&Polled| GENERATION_KINDS.contains(&polled.kind);
+    records.iter().filter(is_of_generation).map(|polled| (polled.kind, polled.index, polled.bytes.clone())).collect()
+}
+
+/// The records of `core`, each confirmed as written.
+fn written_by(core: &mut Core<'_>) -> Vec<Polled> {
+    core::iter::from_fn(|| StoreQueue::holds(core.store_table, |_| true).then(|| store_next(core))).collect()
+}
+
+#[test]
+fn the_records_of_a_later_group_state_that_failed_are_asked_for_again_with_the_same_bytes() {
+    for failing in GENERATION_KINDS {
+        for again in AskedAgain::ALL {
+            let mut memories = memories(&host_config(), DEVICES);
+            let (mut nodes, _) = members_behind(&mut memories);
+            settle_apart(&mut nodes);
+            confirm_with(&mut nodes[SECOND].core, Status::Ok);
+            let first = of_generation(&fail_record(&mut nodes[FIRST].core, failing));
+            // Those that would follow the one that failed are not written.
+            assert_eq!(first.last().unwrap().0, failing);
+            assert_eq!(number_and_ready(&nodes, FIRST).0, EARLIER);
+            again.call(&mut nodes[FIRST].core);
+            let second = of_generation(&written_by(&mut nodes[FIRST].core));
+            let kinds: Vec<_> =
+                first.iter().take(first.len() - 1).chain(&second).map(|(kind, index, _)| (*kind, *index)).collect();
+            assert_eq!(kinds, next_generation(), "each is written once: {failing:?} {again:?}");
+            assert_eq!(second.first(), first.last(), "{failing:?} {again:?}");
+            settle(&mut nodes);
+            confirm_with(&mut nodes[FIRST].core, Status::Ok);
+            settle(&mut nodes);
+            assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true), "{failing:?} {again:?}");
+        }
+    }
+}
+
+#[test]
+fn a_group_state_that_comes_while_a_record_of_another_failed_is_asked_for_afterwards() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let core = &mut nodes[FIRST].core;
+    give(core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    fail_record(core, RecordKind::OwnLine);
+    let ahead = host_line_message(&numbered(later, LATER + 1), FIRST_LINE);
+    assert_eq!(give(core, &anyone(), &ahead), Err(Status::Discarded));
+    assert_eq!(discarded_by(core), Rule::Capacity);
+    assert!(core.pending_state.unwrap().ask_host_after);
+    core.handle_timeout(MESSAGE_TIME).unwrap();
+    confirm_with(core, Status::Ok);
+    assert_eq!(core.state().group_state_number, LATER);
+    assert!(core.state_request_owed);
 }
 
 /// When a certificate of the earlier group state comes, of which the records of the later one leave no copy.
@@ -319,7 +387,7 @@ fn a_revocation_outlives_a_later_group_state_not_written(when: EarlierCertificat
     settle(&mut nodes);
     assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
 
-    // As time passes, the core asks the host for the group state itself, in the same session.
+    // As time passes, the core asks for the records again, in the same session.
     nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
     settle(&mut nodes);
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
@@ -717,9 +785,92 @@ fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its
     assert!(written.ends_with(&generation), "{written:?}");
     let (own, group_name) = nodes[FIRST].core.held_names();
     assert!(!own.is_empty() && !group_name.is_empty());
+    let held = [own.to_vec(), group_name.to_vec(), later.application_data_hash.clone()];
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
-    let kinds = nodes[FIRST].event_kinds();
+    let (kinds, named) = names_reported(&mut nodes[FIRST]);
+    assert_eq!(named, [held], "the names are reported once");
     assert!(!kinds.contains(&EVENT_KIND_GROUP_STATE_ACCEPTED), "the names change the group state held in nothing else");
+}
+
+/// The kinds of the events of `node`, polled now, and the display names and the application data hash that each
+/// `CPB_EVENT_GROUP_DISPLAY_NAMES` among them lends.
+fn names_reported(node: &mut Node<'_>) -> (Vec<u32>, Vec<[Vec<u8>; 3]>) {
+    let (mut kinds, mut lent) = (Vec::new(), Vec::new());
+    while let Some((event, _)) = node.core.poll_event().unwrap() {
+        kinds.push(event.kind());
+        if let Event::GroupDisplayNames {
+            epoch,
+            group_state_number,
+            role,
+            own_name,
+            group_name,
+            application_data_hash,
+        } = event
+        {
+            let state = node.core.state();
+            assert_eq!((epoch, group_state_number, role), (state.epoch, state.group_state_number, Role::Member));
+            lent.push([own_name, group_name, application_data_hash].map(|place| node.core.event_bytes(place).to_vec()));
+        }
+    }
+    (kinds, lent)
+}
+
+#[test]
+fn the_names_of_a_group_state_taken_without_them_are_reported_in_a_later_session_too() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(names_reported(&mut nodes[FIRST]).1.len(), 0, "the host has not given them");
+    settle(&mut nodes);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    // `settle` keeps the events it polled.
+    settle(&mut nodes);
+    let kinds = nodes[FIRST].event_kinds();
+    assert_eq!(kinds.iter().filter(|kind| **kind == EVENT_KIND_GROUP_DISPLAY_NAMES).count(), 1, "{kinds:?}");
+}
+
+#[test]
+fn names_that_come_while_their_group_state_is_written_are_asked_for_in_the_same_session() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    let boot_count = nodes[FIRST].core.state().boot_count;
+    // The host gives its update packet, with the names, before the records are confirmed.
+    let host_private = device_private(&nodes[HOST].core);
+    let update = update_with(&host_private, &later, FIRST, |_| ());
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(names_reported(&mut nodes[FIRST]).1.len(), 0);
+    settle(&mut nodes);
+    nodes[FIRST].events.clear();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(names_reported(&mut nodes[FIRST]).1.len(), 1);
+    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count, "in the same session");
+}
+
+#[test]
+fn names_that_a_later_group_state_overtakes_are_not_reported() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    settle(&mut nodes);
+    nodes[FIRST].take_events();
+    fill_events(&mut nodes[FIRST].core);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert!(nodes[FIRST].core.names_to_report.is_some(), "the names wait for room");
+    // The later group state is written meanwhile; it is taken with the first room, before the names.
+    let after = host_line_message(&numbered(later, LATER + 1), FIRST_LINE);
+    give(&mut nodes[FIRST].core, &anyone(), &after).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    let (kinds, named) = names_reported(&mut nodes[FIRST]);
+    assert!(kinds.contains(&EVENT_KIND_GROUP_STATE_ACCEPTED), "{kinds:?}");
+    assert!(named.is_empty(), "{named:?}");
 }
 
 /// The configuration of a host whose tables have room for every output of a test left unpolled.
@@ -786,7 +937,8 @@ fn the_names_of_the_group_state_held_wait_for_no_room_in_the_table_of_events() {
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let (own, group_name) = nodes[FIRST].core.held_names();
     assert!(!own.is_empty() && !group_name.is_empty());
-    nodes[FIRST].take_events();
+    // They are reported once there is room.
+    assert_eq!(names_reported(&mut nodes[FIRST]).1.len(), 1);
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
 }
 

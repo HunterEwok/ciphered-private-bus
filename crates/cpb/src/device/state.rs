@@ -66,8 +66,8 @@ const SECTION_UPDATE: &core::ffi::CStr = c"format 9.7";
 /// The section of the records and their confirmation.
 const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
 
-/// The records of a group state and its lines, written together.
-pub(super) const GENERATION_RECORDS: u8 = 3;
+/// How many records of a group state and its lines are written together.
+pub(super) const GENERATION_RECORDS: usize = 3;
 /// Events the commit of a new group state reports at once: its acceptance. The transfers it ends
 /// are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
@@ -84,6 +84,34 @@ const LENT_OF_STATE: usize = HELD_NAMES + 1;
 /// A proof of absence at either end of the key tree has one neighbor (format 6.8).
 const ONE_NEIGHBOR: usize = 1;
 
+/// The records of a next generation that the application has not written yet, in the order the core asks for
+/// them: the group state last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct RecordsLeft([Option<RecordKind>; GENERATION_RECORDS]);
+
+impl RecordsLeft {
+    /// All of them.
+    pub(super) const ALL: Self =
+        Self([Some(RecordKind::OwnLine), Some(RecordKind::HostLine), Some(RecordKind::GroupState)]);
+
+    /// The kinds of those left.
+    pub(super) fn kinds(self) -> impl Iterator<Item = RecordKind> {
+        self.0.into_iter().flatten()
+    }
+
+    /// Whether every one is written.
+    pub(super) fn is_empty(self) -> bool {
+        self.kinds().next().is_none()
+    }
+
+    /// Notes that the one of `kind` is written.
+    fn note_written(&mut self, kind: RecordKind) {
+        for left in self.0.iter_mut().filter(|left| **left == Some(kind)) {
+            *left = None;
+        }
+    }
+}
+
 /// A group state whose records are being written: they are in the areas of the next generation,
 /// and the group state certificate that came with it in the area of the next certificate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,8 +122,8 @@ pub(super) struct PendingState {
     pub(super) group_state_number: u32,
     /// The generation of its records.
     pub(super) generation: u32,
-    /// Its records not yet confirmed.
-    pub(super) unconfirmed: u8,
+    /// Its records not yet written.
+    pub(super) left: RecordsLeft,
     /// The length of the group state certificate that came with it, if one did.
     pub(super) certificate: Option<usize>,
     /// The device of the session it came from: the host.
@@ -281,6 +309,7 @@ impl Core<'_> {
         }
         // One change of the group held is written at a time.
         if self.changes_group() {
+            self.ask_later_for(&content.group_state);
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = content
@@ -360,6 +389,7 @@ impl Core<'_> {
     pub(super) fn take_host_line(&mut self, message: &HostLine<'_>) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
         if self.changes_group() {
+            self.ask_later_for(&message.group_state);
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = message
@@ -609,7 +639,7 @@ impl Core<'_> {
             }
             (own_name, _) => own_name.copied(),
         };
-        if !StoreQueue::has_room(self.store_table, usize::from(GENERATION_RECORDS)) {
+        if !StoreQueue::has_room(self.store_table, GENERATION_RECORDS) {
             self.drop_next_generation();
             return Err(Rule::Capacity);
         }
@@ -625,14 +655,15 @@ impl Core<'_> {
         self.group_records.next_group_state = Some(state_length);
         self.group_records.next_own_line = Some(own_length);
         self.group_records.next_host_line = Some(host_length);
-        for kind in [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState] {
+        for kind in RecordsLeft::ALL.kinds() {
             self.queue_record(StoreContent::Generation { kind, generation }).map_err(|_| Rule::Capacity)?;
         }
+        self.next_records_wait = false;
         self.pending_state = Some(PendingState {
             epoch,
             group_state_number,
             generation,
-            unconfirmed: GENERATION_RECORDS,
+            left: RecordsLeft::ALL,
             certificate: None,
             from: KeyReference::NONE,
             ask_host_after: false,
@@ -724,30 +755,61 @@ impl Core<'_> {
         }
     }
 
-    /// Asks the host for its latest group state, if the records of one were not written
-    /// (`cpb_core_handle_timeout`, and when a session begins; `api.md` 5.2).
-    pub(super) const fn retry_group_state(&mut self) {
-        if self.next_state_failed {
-            self.next_state_failed = false;
-            self.state_request_owed = true;
+    /// A message brings the group state `number` of the epoch `epoch`, which the core does not take while it
+    /// writes another: if it is later than that one, the host is asked for it afterwards.
+    fn ask_later_for(&mut self, state: &GroupState<'_>) {
+        if self.pending_state.is_some() {
+            self.owe_state_request(state.group().epoch, state.group_state_number);
         }
     }
 
-    /// Takes the confirmation of the record of the next generation `generation`: once all are
-    /// written, the group state is taken at the next chance; a record that failed drops it.
-    pub(super) fn generation_record_stored(&mut self, generation: u32, written: bool) {
-        let Some(pending) = self.pending_state.as_mut().filter(|pending| pending.generation == generation) else {
-            return self.member_record_stored(written);
+    /// Takes the confirmation of the record of `kind` of the next generation `generation`. Once all are
+    /// written, the group state is taken at the next chance. One that failed is asked for again: the group
+    /// state and its records stay in their areas, and those of the group state held whole under their index.
+    pub(super) fn generation_record_stored(&mut self, kind: RecordKind, generation: u32, written: bool) {
+        let left = match (self.pending_state.as_mut(), self.pending_epoch.as_mut()) {
+            (Some(pending), _) if pending.generation == generation => &mut pending.left,
+            (None, Some(pending)) => pending.member_records(),
+            _ => return,
         };
-        if written {
-            pending.unconfirmed = pending.unconfirmed.saturating_sub(1);
-        } else {
-            // The records of the group state held stay whole under their index; the core asks the
-            // host for the offer again.
-            self.pending_state = None;
-            self.drop_next_generation();
-            self.next_state_failed = true;
+        if left.is_empty() {
+            return;
         }
+        if !written {
+            return self.wait_to_write_next_records();
+        }
+        left.note_written(kind);
+        if left.is_empty() && self.pending_state.is_none() {
+            self.hold_member_records();
+        }
+    }
+
+    /// A record of the group state or of the Group being written failed: it is asked for again at the next
+    /// `cpb_core_handle_timeout` or with the next session, and those that follow it with it (`api.md` 5.2).
+    pub(super) fn wait_to_write_next_records(&mut self) {
+        self.next_records_wait = true;
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
+    }
+
+    /// Asks for the records of the next generation that failed, once none of them is being written.
+    pub(super) fn ask_for_next_records(&mut self) -> Result<(), Failure> {
+        let next = |held: HeldGroup| held.generation.saturating_add(1);
+        let (left, generation) = match (self.pending_state, self.pending_epoch) {
+            (Some(pending), _) => (pending.left, pending.generation),
+            (None, Some(mut pending)) => (*pending.member_records(), self.group.map_or(0, next)),
+            (None, None) => return Ok(()),
+        };
+        let is_next = |content: &StoreContent| matches!(content, StoreContent::Generation { .. });
+        if self.next_records_wait
+            || StoreQueue::holds(self.store_table, is_next)
+            || !StoreQueue::has_room(self.store_table, left.kinds().count())
+        {
+            return Ok(());
+        }
+        for kind in left.kinds() {
+            self.queue_record(StoreContent::Generation { kind, generation })?;
+        }
+        Ok(())
     }
 
     /// Erases the records of the next generation, the certificate that came with them and the Group
@@ -766,7 +828,7 @@ impl Core<'_> {
     /// for what it reports; one that begins a new session also waits for room for the records it
     /// asks to write.
     pub(super) fn advance_group_state(&mut self) -> Result<(), Failure> {
-        let Some(pending) = self.pending_state.filter(|pending| pending.unconfirmed == 0) else {
+        let Some(pending) = self.pending_state.filter(|pending| pending.left.is_empty()) else {
             return Ok(());
         };
         let begins_session = self.begins_session(pending);
@@ -839,6 +901,9 @@ impl Core<'_> {
         self.group_records.next_own_line = None;
         self.group_records.next_host_line = None;
         self.group = Some(held);
+        // The names of a group state are reported with it, or after it if they came later.
+        let names_came = pending.names_only && before.is_some_and(|before| !before.names);
+        self.names_to_report = names_came.then_some(held.group_state_number);
         if !pending.names_only {
             // A later group state: nothing it waited for is missing any more (format 9.8).
             self.missing_updates = MissingUpdates::None;
@@ -903,6 +968,29 @@ impl Core<'_> {
             group_name,
             application_data_hash,
         })
+    }
+
+    /// Reports `CPB_EVENT_GROUP_DISPLAY_NAMES`, once the table of events has room, if the names of the group
+    /// state held came after it (format 9.7).
+    pub(super) fn report_group_names(&mut self) -> Result<(), Failure> {
+        let Some(held) = self.group.filter(|held| self.names_to_report == Some(held.group_state_number)) else {
+            return Ok(());
+        };
+        if !self.events.has_room(self.event_table) {
+            return Ok(());
+        }
+        let role = self.state().role;
+        let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
+        self.report(Event::GroupDisplayNames {
+            epoch: held.state_epoch,
+            group_state_number: held.group_state_number,
+            role,
+            own_name,
+            group_name,
+            application_data_hash,
+        })?;
+        self.names_to_report = None;
+        Ok(())
     }
 
     /// Reports `CPB_EVENT_CONFLICTING_GROUP_STATE` of `held`: the owner key of its epoch signed another group

@@ -141,6 +141,8 @@ pub(crate) enum News {
     PeerNamed(KeyReference),
     /// A new group state is held.
     GroupStateAccepted,
+    /// The display names of the group state held are known now.
+    GroupNamed,
     /// The host let this new device in; the group owner decides next.
     Bootstrapped,
     /// A new device waits for the decision of the group owner.
@@ -703,6 +705,7 @@ impl Device {
             }
             Event::PeerDisplayName { device, .. } => Some(News::PeerNamed(device)),
             Event::GroupStateAccepted { .. } => Some(News::GroupStateAccepted),
+            Event::GroupDisplayNames { .. } => Some(News::GroupNamed),
             Event::Bootstrapped { .. } => {
                 // The host knows this device now, and nobody else is to learn that it asked.
                 self.announcement.take_if(|message| is_kind(message, &[MessageKind::NewDeviceAnnouncement]));

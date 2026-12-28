@@ -1035,8 +1035,11 @@ pub struct Core<'m> {
     /// The kind of the opened packet being taken, for the log record of its discard.
     receiving_packet_kind: Option<crate::codec::PacketKind>,
     state_request_owed: bool,
-    /// A record of a group state offered was not written: the host is asked for it again.
-    next_state_failed: bool,
+    /// A record of the group state or of the Group being written failed: it is asked for again at the next
+    /// timeout or with the next session.
+    next_records_wait: bool,
+    /// The number of the group state held, if its display names came after it and are not reported yet.
+    names_to_report: Option<u32>,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
     /// An end of the part the device has in the group, whose record is being written (see
@@ -1145,7 +1148,8 @@ impl<'m> Core<'m> {
             receiving_kind: None,
             receiving_packet_kind: None,
             state_request_owed: false,
-            next_state_failed: false,
+            next_records_wait: false,
+            names_to_report: None,
             pending_state: None,
             pending_ending: None,
             pending_epoch: None,
@@ -2195,7 +2199,7 @@ impl<'m> Core<'m> {
         self.retry_managed_records();
         self.retry_kept_records();
         self.retry_certificate_records();
-        self.retry_group_state();
+        self.next_records_wait = false;
         self.retry_evidence_records();
         self.transmit = None;
         self.boot_count = boot_count;
@@ -2615,7 +2619,7 @@ impl<'m> Core<'m> {
                 if written {
                     self.note_member_record(kind, self.next_index(), true);
                 }
-                self.generation_record_stored(generation, written);
+                self.generation_record_stored(kind, generation, written);
             }
             (StoreContent::NextGroup, written) => self.next_group_stored(written),
             (StoreContent::Managed(record), written) => self.managed_record_stored(record, written),
@@ -2861,7 +2865,8 @@ impl<'m> Core<'m> {
         self.receiving_kind = None;
         self.receiving_packet_kind = None;
         self.state_request_owed = false;
-        self.next_state_failed = false;
+        self.next_records_wait = false;
+        self.names_to_report = None;
         self.pending_state = None;
         self.drop_ending();
         self.drop_next_group();

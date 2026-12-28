@@ -33,17 +33,13 @@ use super::group::{
     encode_own_line_record,
 };
 use super::manage_records::{Leftover, ManagedRecord};
-use super::names::RecordKind;
+use super::state::{GENERATION_RECORDS, RecordsLeft};
 use super::store::{StoreContent, StoreQueue};
 use crate::codec::label;
 use crate::status::Status;
 
 /// The section of the former host.
 const SECTION_FORMER_HOST: &core::ffi::CStr = c"api 7.1";
-
-/// The records of a group state a group member holds: its own line, the line of the host and the group
-/// state itself.
-pub(super) const MEMBER_RECORDS: [RecordKind; 3] = [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState];
 
 /// Where a core that was the host stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,12 +100,12 @@ impl Core<'_> {
     /// Whether the table of records has room for what the host writes before it leaves its epoch by an
     /// owner key update that was not made on it.
     pub(super) fn has_room_for_member_records(&self) -> bool {
-        StoreQueue::has_room(self.store_table, MEMBER_RECORDS.len())
+        StoreQueue::has_room(self.store_table, GENERATION_RECORDS)
     }
 
     /// Host: writes the group state it hosts as a group member holds it, as the next generation, with
-    /// its own line as that of the host too; how many records are to be confirmed.
-    pub(super) fn write_member_records(&mut self) -> Result<u8, Failure> {
+    /// its own line as that of the host too; the records to be written.
+    pub(super) fn write_member_records(&mut self) -> Result<RecordsLeft, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_FORMER_HOST, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let generation = held.generation.checked_add(1).ok_or_else(|| internal(here!()))?;
@@ -134,10 +130,10 @@ impl Core<'_> {
             written(encode_own_line_record(suite, generation, line, own.name.as_ref(), areas.next_own_line))?;
         self.group_records.next_host_line =
             written(encode_host_line_record(suite, generation, line, areas.next_host_line))?;
-        for kind in MEMBER_RECORDS {
+        for kind in RecordsLeft::ALL.kinds() {
             self.queue_record(StoreContent::Generation { kind, generation })?;
         }
-        u8::try_from(MEMBER_RECORDS.len()).map_err(|_| internal(here!()))
+        Ok(RecordsLeft::ALL)
     }
 
     /// Host: the records of [`Self::write_member_records`] are all written: they are the ones of the

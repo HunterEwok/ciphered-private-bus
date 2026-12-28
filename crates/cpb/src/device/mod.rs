@@ -389,13 +389,13 @@ struct Areas<'m> {
     /// Bytes of the place of one copied key in `evidence`.
     evidence_stride: usize,
     peer_bytes: &'m mut [u8],
+    /// One whole group state certificate: that which came with a group state being taken, or the latest that
+    /// came while the number of the one before was being written.
     certificate: &'m mut [u8],
-    /// The latest group state certificate that came while the number of the one before was being written.
-    waiting_certificate: &'m mut [u8],
-    /// The group state certificate that came with a group state being taken.
-    next_certificate: &'m mut [u8],
     /// The bitmaps of the suspended and of the revoked lines of the group state certificate in force.
     marks_in_force: &'m mut [u8],
+    /// The same of the one whose number is being stored.
+    marks_being_stored: &'m mut [u8],
     windows: &'m mut [u8],
     queued_payloads: &'m mut [u8],
     event_payloads: &'m mut [u8],
@@ -498,13 +498,12 @@ impl<'m> Areas<'m> {
         )?;
         let ([message_out, message_part, message_in, answer_signatures], rest) =
             split_each(rest, [areas.message_out, areas.message_part, areas.message_in, areas.answer_signatures])?;
-        let ([evidence, peer_bytes, certificates], rest) =
-            split_each(rest, [areas.evidence, areas.peer_bytes, areas.certificate])?;
-        let certificate_length = certificates.len().checked_div(take_certificate::CERTIFICATES_KEPT)?;
-        let ([certificate, waiting_certificate, next_certificate], _) =
-            split_each(certificates, [certificate_length; take_certificate::CERTIFICATES_KEPT])?;
-        let ([marks_in_force, windows, queued_payloads, event_payloads], rest) =
-            split_each(rest, [areas.marks_in_force, areas.windows, areas.queued_payloads, areas.event_payloads])?;
+        let ([evidence, peer_bytes, certificate, certificate_marks], rest) =
+            split_each(rest, [areas.evidence, areas.peer_bytes, areas.certificate, areas.certificate_marks])?;
+        let marks_length = certificate_marks.len().checked_div(take_certificate::MARKS_KEPT)?;
+        let (marks_in_force, marks_being_stored) = certificate_marks.split_at_mut_checked(marks_length)?;
+        let ([windows, queued_payloads, event_payloads], rest) =
+            split_each(rest, [areas.windows, areas.queued_payloads, areas.event_payloads])?;
         let ([exchange_bytes, own_code, own_short_code, admission_requests], rest) =
             split_each(rest, [areas.exchange_bytes, areas.own_code, areas.own_short_code, areas.admission_requests])?;
         rest.is_empty().then_some(Self {
@@ -552,9 +551,8 @@ impl<'m> Areas<'m> {
             evidence_stride: areas.evidence.checked_div(plan.copied_slots).unwrap_or(0),
             peer_bytes,
             certificate,
-            waiting_certificate,
-            next_certificate,
             marks_in_force,
+            marks_being_stored,
             windows,
             queued_payloads,
             event_payloads,
@@ -606,9 +604,8 @@ impl<'m> Areas<'m> {
         self.certificate_number.zeroize();
         self.group_closure.zeroize();
         self.certificate.zeroize();
-        self.waiting_certificate.zeroize();
-        self.next_certificate.zeroize();
         self.marks_in_force.zeroize();
+        self.marks_being_stored.zeroize();
         self.kept_updates.zeroize();
         self.hosted_groups.zeroize();
         self.erase_hosted();
@@ -641,9 +638,8 @@ impl<'m> Areas<'m> {
     fn erase_member(&mut self) {
         self.erase_member_records();
         self.certificate.zeroize();
-        self.waiting_certificate.zeroize();
-        self.next_certificate.zeroize();
         self.marks_in_force.zeroize();
+        self.marks_being_stored.zeroize();
     }
 
     /// Erases what a host holds of the group state it hosts.
@@ -1039,6 +1035,8 @@ pub struct Core<'m> {
     /// The kind of the opened packet being taken, for the log record of its discard.
     receiving_packet_kind: Option<crate::codec::PacketKind>,
     state_request_owed: bool,
+    /// A record of a group state offered was not written: the host is asked for it again.
+    next_state_failed: bool,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
     /// An end of the part the device has in the group, whose record is being written (see
@@ -1147,6 +1145,7 @@ impl<'m> Core<'m> {
             receiving_kind: None,
             receiving_packet_kind: None,
             state_request_owed: false,
+            next_state_failed: false,
             pending_state: None,
             pending_ending: None,
             pending_epoch: None,
@@ -2185,6 +2184,7 @@ impl<'m> Core<'m> {
         self.retry_managed_records();
         self.retry_kept_records();
         self.retry_certificate_records();
+        self.retry_group_state();
         self.retry_evidence_records();
         self.transmit = None;
         self.boot_count = boot_count;
@@ -2850,6 +2850,7 @@ impl<'m> Core<'m> {
         self.receiving_kind = None;
         self.receiving_packet_kind = None;
         self.state_request_owed = false;
+        self.next_state_failed = false;
         self.pending_state = None;
         self.drop_ending();
         self.drop_next_group();

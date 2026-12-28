@@ -585,7 +585,7 @@ fn a_certificate_of_another_group_or_of_a_wrong_form_is_discarded_and_the_longes
     // The longest the core holds whole, with the tail of a later minor version, is taken, its
     // tail too; one with a longer tail is not held (`group::TAIL_ALLOWANCE`).
     let shortest = certificate(&group, &fields, &device_private(&nodes[HOST].core)).len();
-    let area = nodes[FIRST].core.areas.certificate.len();
+    let area = super::take_certificate::certificate_length(first_suite());
     let mut too_long = fields.clone();
     too_long.tail = vec![TAIL_BYTE; area - shortest + 1];
     let packet = from_host(&mut nodes, &group, &too_long, FIRST);

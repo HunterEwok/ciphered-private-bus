@@ -41,8 +41,6 @@ use crate::status::Status;
 
 /// The section of the rules of announcements.
 const SECTION_ANNOUNCEMENT: &core::ffi::CStr = c"format 7.5";
-/// The events an announcement of a session held reports beside what its line changes: none.
-const NO_MORE_EVENTS: usize = 0;
 /// The section of the rules of addressed session announcements.
 const SECTION_ADDRESSED: &core::ffi::CStr = c"format 7.2";
 /// The section of the group closure.
@@ -631,7 +629,7 @@ impl Core<'_> {
             // permission links the two any longer, so their pipe ends and its session is not held
             // any more (format 7.2, 7.5).
             if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
-                self.take_place(slot, their_index, PeerLink::default(), NO_MORE_EVENTS)?;
+                self.take_place(slot, their_index, PeerLink::default())?;
                 self.step(SECTION_ANNOUNCEMENT, here!());
             }
             return Err(discard(Rule::Permission, here!()));
@@ -768,10 +766,7 @@ impl Core<'_> {
         }
         // The line of a session held, which came in the announcement, gives the place of the
         // device in a later group state held (format 9.13).
-        if !new_session
-            && self.place_unknown(slot)
-            && !self.take_place(slot, facts.line_index, facts.link, NO_MORE_EVENTS)?
-        {
+        if !new_session && self.place_unknown(slot) && !self.take_place(slot, facts.line_index, facts.link)? {
             self.step(SECTION_ANNOUNCEMENT, here!());
             return Ok(());
         }
@@ -882,7 +877,7 @@ impl Core<'_> {
         // nothing was to report.
         let unreported = entry.peer.as_ref().filter(|peer| !peer.place_unknown).map(|peer| peer.reported);
         let (suspended, key_revoked) = self.certificate_marks(facts.line_index);
-        let reported = unreported.unwrap_or(MarksReported { suspended, key_revoked });
+        let reported = unreported.unwrap_or(MarksReported { suspended, key_revoked, name_owed: false });
         let marks = PeerMarks { suspended, key_revoked, key_copied: false };
         let closing_from = self.closing_from(epoch);
         let entry = self.peer_table.get_mut(slot).ok_or_else(|| internal(here!()))?;

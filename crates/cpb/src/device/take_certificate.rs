@@ -9,11 +9,16 @@
 //! force and what was reported: each goes when the table has room, and neither the end of the session nor
 //! the next group state certificate loses it.
 //!
-//! One that passed every check is held until the record of its number is confirmed. A later one that comes
-//! meanwhile takes its place only if the application has not begun to write that record; otherwise it waits
-//! in an area of its own, where only the latest waits. The host sends each once in a session, so the core
-//! drops none: a record without room in the table of records is asked for later, and one that failed
-//! again, at `cpb_core_handle_timeout` and when a session begins.
+//! Of one that passed every check the core keeps the number, the hash and the two sets of lines until the
+//! record of the number is confirmed. A later one that comes meanwhile takes its place only if the
+//! application has not begun to write that record; otherwise it waits whole, and only the latest waits. The
+//! host sends each once in a session, so the core loses none: a record without room in the table of records
+//! is asked for later, and one that failed again, at `cpb_core_handle_timeout` and when a session begins.
+//!
+//! One area holds a whole group state certificate, for the one that waits and for the one that came with a
+//! group state whose records are being written. The second has it before the first: once its group state is
+//! held, nothing of the one before is in force. If a record of that group state fails, the core asks the
+//! host for its latest group state, which comes with the latest group state certificate.
 
 use zeroize::Zeroize;
 
@@ -40,13 +45,13 @@ const SECTION_CERTIFICATE_PACKET: &core::ffi::CStr = c"format 9.6";
 /// The section of the group state certificate.
 pub(super) const SECTION_CERTIFICATE: &core::ffi::CStr = c"format 6.7";
 
-/// The group state certificates the core keeps whole: the one whose number is being stored, the latest that
-/// came meanwhile, and the one that came with a group state being taken.
-pub(super) const CERTIFICATES_KEPT: usize = 3;
+/// The marks of group state certificates the core keeps: of the one in force, and of the one whose number is
+/// being stored.
+pub(super) const MARKS_KEPT: usize = 2;
 
-/// Bytes of the group state certificates the core keeps whole in `suite`, each with its tail.
-pub(super) fn certificates_length(suite: CipherSuite) -> usize {
-    longest_certificate(suite).saturating_add(TAIL_ALLOWANCE).saturating_mul(CERTIFICATES_KEPT)
+/// Bytes of the group state certificate the core keeps whole in `suite`, with its tail.
+pub(super) fn certificate_length(suite: CipherSuite) -> usize {
+    longest_certificate(suite).saturating_add(TAIL_ALLOWANCE)
 }
 
 /// The group state certificate in force for the group state the core holds (format 6.7), and those taken
@@ -65,7 +70,19 @@ pub(super) struct CertificateHeld {
     /// The one whose number is being stored.
     pub(super) taken: Option<CertificateTaken>,
     /// The latest that came while the record of the number of `taken` was being written.
-    pub(super) waiting: Option<CertificateTaken>,
+    pub(super) waiting: Option<CertificateWaiting>,
+}
+
+/// A group state certificate that passed every check and waits whole for the record of the number of the one
+/// before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CertificateWaiting {
+    /// Its number and its hash.
+    accepted: AcceptedCertificate,
+    /// Its length in the area of the whole group state certificate.
+    length: usize,
+    /// It was taken in the current session.
+    of_session: bool,
 }
 
 /// What the events said last of this device.
@@ -83,9 +100,9 @@ pub(super) struct OwnReported {
 pub(super) struct CertificateTaken {
     /// Its number and its hash.
     pub(super) accepted: AcceptedCertificate,
-    /// Its length in its area; `None` for one that came with a group state that began a new session:
-    /// only its number is kept, and the host gives it again.
-    pub(super) length: Option<usize>,
+    /// Its suspensions and key revocations are in the area of marks being stored. Not so for one that came
+    /// with a group state that began a new session: only its number is kept, and the host gives it again.
+    pub(super) marks_held: bool,
     /// It was taken in the current session.
     pub(super) of_session: bool,
     /// Where the record of its number stands.
@@ -123,6 +140,23 @@ fn is_number(content: &StoreContent) -> bool {
     *content == StoreContent::CertificateNumber
 }
 
+/// Writes the suspensions and key revocations of the group state certificate `message` of `suite` into the
+/// two bitmaps of `marks`.
+fn write_marks(message: &[u8], suite: CipherSuite, marks: &mut [u8]) -> Result<(), Failure> {
+    let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+    let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, suite) else {
+        return Err(internal(here!()));
+    };
+    marks.fill(0);
+    let (suspended, revoked) = split_marks(marks).ok_or_else(|| internal(here!()))?;
+    for (bitmap, lines) in [(suspended, certificate.suspended), (revoked, certificate.revoked)] {
+        for index in lines.indexes() {
+            set_bit(bitmap, index, true).ok_or_else(|| internal(here!()))?;
+        }
+    }
+    Ok(())
+}
+
 impl Core<'_> {
     /// Takes the `GroupStateCertificate` written as `message` from a session of the host.
     pub(super) fn take_certificate(&mut self, device: KeyReference, message: &[u8]) -> Result<(), Refusal> {
@@ -140,7 +174,11 @@ impl Core<'_> {
         let named = (certificate.group.epoch, certificate.group_state_number);
         let holds = (held.epoch, held.group_state_number);
         if named > holds || (named.0 == held.epoch && held.waits_for_state()) {
-            self.owe_state_request(certificate.group.epoch, certificate.group_state_number);
+            if self.is_later_for_next_state(named, certificate.host_number)? {
+                self.owe_state_request_after_next_state();
+            } else {
+                self.owe_state_request(certificate.group.epoch, certificate.group_state_number);
+            }
             return Err(discard(Rule::GroupStateNumber, SECTION_CERTIFICATE_PACKET, here!()));
         }
         if named < holds {
@@ -156,10 +194,10 @@ impl Core<'_> {
         if certificate.check_against(held.line_count).is_err() {
             return Err(discard(Rule::Malformed, SECTION_CERTIFICATE, here!()));
         }
-        // Held whole, up to the longest of this minor version and the tail allowance
-        // (`group::TAIL_ALLOWANCE`). The area of messages taken also holds a group state update
-        // packet, so a certificate packet may bring a longer one, which is not held.
-        if message.len() > self.areas.certificate.len() {
+        // Up to the longest of this minor version and the tail allowance (`group::TAIL_ALLOWANCE`): it may
+        // have to wait whole. The area of messages taken also holds a group state update packet, so a
+        // certificate packet may bring a longer one, which is not taken.
+        if message.len() > certificate_length(suite) {
             return Err(discard(Rule::Capacity, SECTION_CERTIFICATE, here!()));
         }
         let (to_be_signed, signature) =
@@ -179,9 +217,12 @@ impl Core<'_> {
         place.copy_from_slice(hash.as_bytes());
         // The last one accepted, its number stored or not, and whether that was in this session; one whose
         // number was not written is taken again.
-        let (last, in_session) = match self.certificate.waiting.or(self.certificate.taken) {
-            Some(taken) => (Some(taken.accepted), taken.of_session && taken.record != CertificateRecord::Failed),
-            None => (held.certificate, self.certificate.in_session),
+        let (last, in_session) = match (self.certificate.waiting, self.certificate.taken) {
+            (Some(waiting), _) => (Some(waiting.accepted), waiting.of_session),
+            (None, Some(taken)) => {
+                (Some(taken.accepted), taken.of_session && taken.record != CertificateRecord::Failed)
+            }
+            (None, None) => (held.certificate, self.certificate.in_session),
         };
         let takes = match last {
             None => accepted.host_number != NO_HOST_NUMBER,
@@ -190,44 +231,46 @@ impl Core<'_> {
         if !takes {
             return Err(discard(Rule::GroupStateNumber, SECTION_CERTIFICATE, here!()));
         }
-        self.hold_certificate(message, accepted)?;
+        if !self.hold_certificate(message, accepted)? {
+            return Err(discard(Rule::Capacity, SECTION_CERTIFICATE, here!()));
+        }
         self.step(SECTION_CERTIFICATE, here!());
         Ok(())
     }
 
-    /// Takes the group state certificate `accepted`, written as `message`, which every check passed: it is
-    /// held whole until its number is stored (`api.md` 5.2). The latest one accepted may come again in a
-    /// new session, with its number stored or not.
-    fn hold_certificate(&mut self, message: &[u8], accepted: AcceptedCertificate) -> Result<(), Failure> {
+    /// Takes the group state certificate `accepted`, written as `message`, which every check passed: it
+    /// changes nothing until its number is stored (`api.md` 5.2). The latest one accepted may come again in a
+    /// new session, with its number stored or not. False if it would have to wait while the one that came
+    /// with the next group state has the area.
+    fn hold_certificate(&mut self, message: &[u8], accepted: AcceptedCertificate) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
-        let new = CertificateTaken {
-            accepted,
-            length: Some(message.len()),
-            of_session: true,
-            record: CertificateRecord::Owed,
-        };
         if let Some(waiting) = self.certificate.waiting.as_mut().filter(|waiting| waiting.accepted == accepted) {
             waiting.of_session = true;
-            return Ok(());
+            return Ok(true);
         }
         let being_written = self.certificate.taken.is_some_and(|taken| taken.record.is_being_written(self.store_table));
         let before = self.certificate.taken.map(|taken| (taken.accepted == accepted, taken.record));
-        let area = match before {
-            Some((false, _)) if being_written => &mut *self.areas.waiting_certificate,
-            _ => &mut *self.areas.certificate,
-        };
-        area.get_mut(..message.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(message);
+        if being_written && matches!(before, Some((false, _))) {
+            if self.next_certificate_length.is_some() {
+                return Ok(false);
+            }
+            let area = self.areas.certificate.get_mut(..message.len()).ok_or_else(|| internal(here!()))?;
+            area.copy_from_slice(message);
+            self.certificate.waiting = Some(CertificateWaiting { accepted, length: message.len(), of_session: true });
+            return Ok(true);
+        }
+        let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+        write_marks(message, suite, self.areas.marks_being_stored)?;
+        let new = CertificateTaken { accepted, marks_held: true, of_session: true, record: CertificateRecord::Owed };
         match before {
             // Its number is stored already, or its record is asked for already.
             None if self.group.is_some_and(|held| held.certificate == Some(accepted)) => {
-                self.put_in_force(message.len())?;
+                self.put_in_force()?;
                 self.certificate.in_session = true;
-                self.areas.certificate.zeroize();
             }
             Some((true, record @ CertificateRecord::Asked(_))) => {
                 self.certificate.taken = Some(CertificateTaken { record, ..new });
             }
-            Some((false, _)) if being_written => self.certificate.waiting = Some(new),
             _ => {
                 // The record of the number of an earlier one, not lent yet, is of no use any more.
                 StoreQueue::unqueue(self.store_table, is_number);
@@ -235,7 +278,41 @@ impl Core<'_> {
                 self.record_certificate_number()?;
             }
         }
+        Ok(true)
+    }
+
+    /// Keeps the group state certificate written as `message`, which came with a group state whose records
+    /// are being written, whole until that group state is held. One that waited is let go: it is of the group
+    /// state before, and if a record of the next one fails, the host gives its latest one again.
+    pub(super) fn keep_next_certificate(&mut self, message: &[u8]) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+        self.certificate.waiting = None;
+        self.areas.certificate.zeroize();
+        let area = self.areas.certificate.get_mut(..message.len()).ok_or_else(|| internal(here!()))?;
+        area.copy_from_slice(message);
+        self.next_certificate_length = Some(message.len());
         Ok(())
+    }
+
+    /// Whether a group state certificate with the number `host_number` of the host is of the group state
+    /// `named` whose records are being written, and later than the one that came with it.
+    fn is_later_for_next_state(&self, named: (u16, u32), host_number: u32) -> Result<bool, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+        let Some(pending) = self.pending_state.filter(|pending| (pending.epoch, pending.group_state_number) == named)
+        else {
+            return Ok(false);
+        };
+        // Without one the host is asked for its certificate anyway (format 7.4).
+        let Some(length) = pending.certificate else { return Ok(false) };
+        let with_it = self.next_certificate_accepted(length)?.ok_or_else(|| internal(here!()))?;
+        Ok(host_number > with_it.host_number)
+    }
+
+    /// Erases the group state certificate that came with a group state, taken or not. One that waits stays.
+    pub(super) fn drop_next_certificate(&mut self) {
+        if self.next_certificate_length.take().is_some() {
+            self.areas.certificate.zeroize();
+        }
     }
 
     /// Asks the application to write the number of the group state certificate taken, if that is owed and
@@ -267,16 +344,23 @@ impl Core<'_> {
             if let Some(group) = self.group.as_mut() {
                 group.certificate = Some(taken.accepted);
             }
-            if let Some(length) = taken.length {
-                self.put_in_force(length)?;
+            if taken.marks_held {
+                self.put_in_force()?;
                 self.certificate.in_session |= taken.of_session;
             }
-            self.areas.certificate.zeroize();
         }
         if let Some(waiting) = self.certificate.waiting.take() {
-            core::mem::swap(&mut self.areas.certificate, &mut self.areas.waiting_certificate);
-            self.areas.waiting_certificate.zeroize();
-            self.certificate.taken = Some(waiting);
+            let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+            let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+            let message = self.areas.certificate.get(..waiting.length).ok_or_else(|| internal(here!()))?;
+            write_marks(message, suite, self.areas.marks_being_stored)?;
+            self.areas.certificate.zeroize();
+            self.certificate.taken = Some(CertificateTaken {
+                accepted: waiting.accepted,
+                marks_held: true,
+                of_session: waiting.of_session,
+                record: CertificateRecord::Owed,
+            });
         }
         self.record_certificate_number()
     }
@@ -285,7 +369,7 @@ impl Core<'_> {
     /// new session: the host gives the certificate itself again (format 6.7).
     pub(super) fn store_number_of(&mut self, accepted: AcceptedCertificate) -> Result<(), Failure> {
         self.certificate.taken =
-            Some(CertificateTaken { accepted, length: None, of_session: false, record: CertificateRecord::Owed });
+            Some(CertificateTaken { accepted, marks_held: false, of_session: false, record: CertificateRecord::Owed });
         self.record_certificate_number()
     }
 
@@ -307,36 +391,31 @@ impl Core<'_> {
         let held = &mut self.certificate;
         held.in_session = false;
         held.reported.ready = false;
-        for taken in [&mut held.taken, &mut held.waiting].into_iter().flatten() {
+        if let Some(taken) = held.taken.as_mut() {
             taken.of_session = false;
+        }
+        if let Some(waiting) = held.waiting.as_mut() {
+            waiting.of_session = false;
         }
     }
 
-    /// Forgets every group state certificate of the group state held, which ends.
+    /// Forgets every group state certificate of the group state held, which ends. The one that came with
+    /// the next stays.
     pub(super) fn forget_certificates(&mut self) {
+        if self.certificate.waiting.is_some() {
+            self.areas.certificate.zeroize();
+        }
         self.certificate = CertificateHeld::default();
-        self.areas.certificate.zeroize();
-        self.areas.waiting_certificate.zeroize();
         StoreQueue::unqueue(self.store_table, is_number);
     }
 
-    /// Puts the group state certificate of `length` bytes in its area in force: its suspensions and key
-    /// revocations take the place of those before, for this device and every other whose place in the group
-    /// state is known; the others get their marks with their line (format 6.7, 7.2, 9.13).
-    fn put_in_force(&mut self, length: usize) -> Result<(), Failure> {
+    /// Puts the marks being stored in force: these suspensions and key revocations take the place of those
+    /// before, for this device and every other whose place in the group state is known; the others get their
+    /// marks with their line (format 6.7, 7.2, 9.13).
+    fn put_in_force(&mut self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        let message = self.areas.certificate.get(..length).ok_or_else(|| internal(here!()))?;
-        let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, held.suite) else {
-            return Err(internal(here!()));
-        };
-        self.areas.marks_in_force.fill(0);
-        let (suspended, revoked) = split_marks(self.areas.marks_in_force).ok_or_else(|| internal(here!()))?;
-        for (bitmap, lines) in [(suspended, certificate.suspended), (revoked, certificate.revoked)] {
-            for index in lines.indexes() {
-                set_bit(bitmap, index, true).ok_or_else(|| internal(here!()))?;
-            }
-        }
+        core::mem::swap(&mut self.areas.marks_in_force, &mut self.areas.marks_being_stored);
         self.certificate.marks_held = true;
         self.certificate.own_suspended = self.certificate_marks(held.own_index).0;
         for slot in 0..self.peer_table.len() {

@@ -259,8 +259,7 @@ impl Core<'_> {
         if let Some(pending) = self.pending_state.as_mut() {
             pending.certificate = None;
         }
-        self.next_certificate_length = None;
-        self.areas.next_certificate.zeroize();
+        self.drop_next_certificate();
         self.end_transfers(None, super::transfers::EndReason::SessionEnded);
         self.transfers.last_number = None;
         self.end_bootstrapping_session();
@@ -491,6 +490,7 @@ impl Core<'_> {
             .and_then(|()| self.advance_certificate())
             .and_then(|()| self.record_certificate_number())
             .and_then(|()| self.report_certificate())
+            .and_then(|()| self.report_names())
             .and_then(|()| self.advance_group_state())
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())
@@ -808,6 +808,7 @@ impl Core<'_> {
             self.retry_managed_records();
             self.retry_kept_records();
             self.retry_certificate_records();
+            self.retry_group_state();
             self.retry_evidence_records();
             self.take_records_without_state()?;
             self.advance_and_log();

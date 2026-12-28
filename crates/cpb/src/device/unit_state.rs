@@ -267,6 +267,126 @@ fn a_record_that_fails_drops_the_later_group_state_and_the_next_certificate_brin
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
 }
 
+/// When a certificate of the earlier group state comes, of which the records of the later one leave no copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EarlierCertificate {
+    /// Before the later group state: it waits, and gives way to the certificate of that one.
+    GivesWay,
+    /// After the later group state: it is discarded.
+    ComesLate,
+}
+
+/// The host revokes the key of the second group member, and may send its certificate.
+fn host_revokes_second(nodes: &mut [Node<'_>]) {
+    let core = &mut nodes[HOST].core;
+    core.revoke_copied_line(SECOND_LINE).unwrap();
+    core.advance_and_log();
+    confirm_with(core, Status::Ok);
+}
+
+/// The host revokes the key of the second group member. The first one, on the earlier group state, is given a
+/// certificate of that one with the same revocation, `when` says, while the number of the one before is
+/// being written, and a record of the later group state is not written.
+fn a_revocation_outlives_a_later_group_state_not_written(when: EarlierCertificate) {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let earlier = numbered(later, EARLIER);
+    let host_private = device_private(&nodes[HOST].core);
+    let before = fields_of(&earlier);
+    let revoking =
+        CertificateFields { host_number: FIRST_HOST_NUMBER + 1, revoked: vec![SECOND_LINE], ..fields_of(&earlier) };
+    let give_certificate = |nodes: &mut [Node<'_>], fields: &CertificateFields| {
+        let receiver = nodes[FIRST].device();
+        let issued = certificate(&earlier, fields, &host_private);
+        let packet = certificate_packet(&mut nodes[HOST].core, &receiver, &issued);
+        give_to(nodes, FIRST, HOST, &packet)
+    };
+    give_certificate(&mut nodes, &before).unwrap();
+    let number = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_eq!(number.kind, RecordKind::CertificateNumber);
+    host_revokes_second(&mut nodes);
+    if when == EarlierCertificate::GivesWay {
+        give_certificate(&mut nodes, &revoking).unwrap();
+        settle(&mut nodes);
+    } else {
+        settle(&mut nodes);
+        assert_eq!(give_certificate(&mut nodes, &revoking), Err(Status::Discarded));
+        assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, Rule::Capacity);
+    }
+    assert!(nodes[FIRST].core.pending_state.is_some());
+    confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
+    nodes[FIRST].core.confirm_store(number.store_id, Status::Ok.value(), 0).unwrap();
+    settle(&mut nodes);
+    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
+
+    // As time passes, the core asks the host for the group state itself, in the same session.
+    nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
+    settle(&mut nodes);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(nodes[FIRST].core.certificate_marks(SECOND_LINE), (false, true));
+}
+
+#[test]
+fn a_certificate_that_gave_way_to_a_group_state_not_written_is_made_up_for_in_the_session() {
+    a_revocation_outlives_a_later_group_state_not_written(EarlierCertificate::GivesWay);
+}
+
+#[test]
+fn a_certificate_discarded_beside_a_group_state_not_written_is_made_up_for_in_the_session() {
+    a_revocation_outlives_a_later_group_state_not_written(EarlierCertificate::ComesLate);
+}
+
+#[test]
+fn a_later_certificate_of_the_group_state_being_written_is_asked_for_once_that_one_is_held() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    assert!(nodes[FIRST].core.pending_state.is_some());
+    // The host revokes the key of the second group member while the records are being written.
+    host_revokes_second(&mut nodes);
+    settle(&mut nodes);
+    assert!(!nodes[FIRST].core.state_request_owed, "nothing is taken before the group state is held");
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    settle(&mut nodes);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(nodes[FIRST].core.certificate_marks(SECOND_LINE), (false, true));
+}
+
+#[test]
+fn a_group_state_after_the_one_being_written_is_asked_for_once_that_one_is_held() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    let after = numbered(later, LATER + 1);
+    let host_private = device_private(&nodes[HOST].core);
+    let issued = certificate(&after, &fields_of(&after), &host_private);
+    let receiver = nodes[FIRST].device();
+    let packet = certificate_packet(&mut nodes[HOST].core, &receiver, &issued);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
+    assert!(!nodes[FIRST].core.state_request_owed, "the answer would be discarded now");
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert!(nodes[FIRST].core.state_request_owed);
+}
+
+#[test]
+fn a_certificate_not_later_than_that_of_the_group_state_being_written_asks_the_host_for_nothing() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    let host_number = nodes[HOST].core.state().host_number;
+    let host_private = device_private(&nodes[HOST].core);
+    let issued = certificate(&later, &CertificateFields { host_number, ..fields_of(&later) }, &host_private);
+    let receiver = nodes[FIRST].device();
+    let packet = certificate_packet(&mut nodes[HOST].core, &receiver, &issued);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert!(!nodes[FIRST].core.state_request_owed);
+}
+
 #[test]
 fn transfers_end_when_the_member_takes_a_later_group_state() {
     let mut memories = memories(&state_config(), DEVICES);
@@ -511,6 +631,36 @@ fn a_peer_takes_its_place_in_the_later_group_state_from_its_line() {
     }
 }
 
+#[test]
+fn a_line_is_taken_without_room_for_the_event_of_its_display_name() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    for member in [FIRST, SECOND] {
+        confirm_with(&mut nodes[member].core, Status::Ok);
+    }
+    // The application of the first group member takes no event while the line of the second one comes, which
+    // it sends once.
+    nodes[FIRST].take_events();
+    fill_events(&mut nodes[FIRST].core);
+    assert_eq!(settle_unpolled(&mut nodes), []);
+    let second = nodes[SECOND].device();
+    let core = &mut nodes[FIRST].core;
+    let peer = core.peer_table[slot_of(core, &second)].peer.as_ref().unwrap();
+    assert_eq!((peer.line_held, peer.place_unknown, peer.line_index), (true, false, SECOND_INDEX));
+    // Its name is reported once, when the table of events has room.
+    let mut names = Vec::new();
+    while let Some((event, _)) = core.poll_event().unwrap() {
+        if let Event::PeerDisplayName { device, name } = event
+            && device == second
+        {
+            names.push(core.event_bytes(name).to_vec());
+        }
+    }
+    let (own_name, _) = nodes[SECOND].core.held_names();
+    assert_eq!(names, [own_name]);
+}
+
 /// The index of the first group member in the earlier group state.
 const FIRST_INDEX: u16 = 0;
 /// The index of the second group member in the earlier group state.
@@ -623,28 +773,21 @@ fn the_event_of_a_group_state_lends_what_was_held_however_late_it_is_polled() {
 
 #[test]
 fn the_names_of_the_group_state_held_wait_for_no_room_in_the_table_of_events() {
-    // The certificate that came with the names is taken in this session already, or, as after a
-    // restart, not: then it brings the readiness.
-    for taken_in_session in [true, false] {
-        let mut memories = memories(&host_config(), DEVICES);
-        let (mut nodes, later) = members_behind(&mut memories);
-        let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
-        give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
-        confirm_with(&mut nodes[FIRST].core, Status::Ok);
-        settle(&mut nodes);
-        // The names and the certificate that came with them are being written.
-        nodes[FIRST].core.certificate.in_session = taken_in_session;
-        nodes[FIRST].take_events();
-        fill_events(&mut nodes[FIRST].core);
-        confirm_with(&mut nodes[FIRST].core, Status::Ok);
-        let named = |nodes: &[Node<'_>]| {
-            let (own, group_name) = nodes[FIRST].core.held_names();
-            !own.is_empty() && !group_name.is_empty()
-        };
-        assert!(named(&nodes), "{taken_in_session}");
-        nodes[FIRST].take_events();
-        assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true), "with the certificate taken");
-    }
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    settle(&mut nodes);
+    // The names are being written; the certificate that came with them is taken already.
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    nodes[FIRST].take_events();
+    fill_events(&mut nodes[FIRST].core);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    let (own, group_name) = nodes[FIRST].core.held_names();
+    assert!(!own.is_empty() && !group_name.is_empty());
+    nodes[FIRST].take_events();
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
 }
 
 #[test]

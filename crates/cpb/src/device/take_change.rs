@@ -345,6 +345,7 @@ impl Core<'_> {
         self.forget_certificates();
         self.missing_updates = MissingUpdates::None;
         self.state_request_owed = false;
+        self.next_state_failed = false;
         self.transmit = None;
         self.clear_reply = None;
         self.abandon_long_message();

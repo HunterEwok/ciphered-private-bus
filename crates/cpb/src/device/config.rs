@@ -281,8 +281,8 @@ impl Config {
             )?,
             evidence: product(copied_slots, largest(copied::held_evidence_room))?,
             peer_bytes: product(count(self.limits.max_peers)?, largest(peers::peer_bytes_length))?,
-            certificate: largest(super::take_certificate::certificates_length),
-            marks_in_force: host::hosted_marks_length(MAX_MEMBERS),
+            certificate: largest(super::take_certificate::certificate_length),
+            certificate_marks: product(super::take_certificate::MARKS_KEPT, host::hosted_marks_length(MAX_MEMBERS))?,
             windows: product(count(self.limits.max_open_transfers)?, window::bits_length(self.limits.receive_window))?,
             queued_payloads: product(count(self.limits.max_queued_packets)?, MAX_PAYLOAD_LENGTH)?,
             event_payloads: product(count(self.limits.max_queued_outputs)?, MAX_PAYLOAD_LENGTH)?,
@@ -431,11 +431,11 @@ pub struct ByteAreas {
     /// The bytes of each device whose session the core holds, `max_peers` times the longest
     /// `peers::peer_bytes_length`.
     pub peer_bytes: usize,
-    /// The group state certificates taken and not in force yet (format 6.7), each with its tail:
-    /// `take_certificate::certificates_length`.
+    /// One group state certificate that waits whole (format 6.7), with its tail:
+    /// `take_certificate::certificate_length`.
     pub certificate: usize,
-    /// The bitmaps of the group state certificate in force.
-    pub marks_in_force: usize,
+    /// The bitmaps of the group state certificate in force, and of the one whose number is being stored.
+    pub certificate_marks: usize,
     /// The bits of the window of each transfer, `max_open_transfers` times
     /// `window::bits_length` of `receive_window`.
     pub windows: usize,
@@ -509,7 +509,7 @@ impl ByteAreas {
             self.evidence,
             self.peer_bytes,
             self.certificate,
-            self.marks_in_force,
+            self.certificate_marks,
             self.windows,
             self.queued_payloads,
             self.event_payloads,

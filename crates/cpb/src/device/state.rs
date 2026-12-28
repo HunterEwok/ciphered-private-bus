@@ -25,8 +25,6 @@
 //! While one group state is being written, the core takes no other: it discards the offer with
 //! `CPB_CHECK_CAPACITY`, and the host gives it again when asked.
 
-use zeroize::Zeroize;
-
 use super::Core;
 use super::approved::ApprovedChange;
 use super::ending::Ending;
@@ -45,11 +43,12 @@ use super::peers::{MarksReported, PeerLink};
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
 use super::store::{StoreContent, StoreQueue};
+use super::take_certificate::certificate_length;
 use super::transfers::EndReason;
 use super::transmit::Lending;
 use super::waiting::MissingUpdates;
 use crate::codec::{
-    AnyMessage, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
+    AnyMessage, Counter, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
     MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
     StateRequestPacketContent, label, split_signature,
 };
@@ -101,6 +100,9 @@ pub(super) struct PendingState {
     pub(super) certificate: Option<usize>,
     /// The device of the session it came from: the host.
     pub(super) from: KeyReference,
+    /// The host named a later group state or a later group state certificate meanwhile: once this one is held,
+    /// the host is asked for it (format 9.6, 9.11).
+    pub(super) ask_host_after: bool,
     /// It is the group state held, written again with the names that came for it (format 9.7):
     /// taking it changes nothing else.
     pub(super) names_only: bool,
@@ -258,11 +260,13 @@ impl Core<'_> {
     // ---------------------------------------------------------------------------------------
     // The group state update packet (format 9.7).
 
-    /// Takes the group state update packet `content` from the session of the host `device`.
+    /// Takes the group state update packet `content`, read from the whole `plaintext` of the packet, from the
+    /// session of the host `device`.
     pub(super) fn take_update(
         &mut self,
         device: KeyReference,
         content: &GroupStateUpdatePacketContent<'_>,
+        plaintext: &[u8],
     ) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let held = self.group.ok_or_else(|| Failure::new(Status::Internal, SECTION_UPDATE, here!()))?;
@@ -304,11 +308,13 @@ impl Core<'_> {
             }
         };
         let names = self.update_names_match(content, own_line.as_ref());
-        let certificate = names.and_then(|()| self.check_update_certificate(content));
-        if let Err(rule) = certificate {
-            self.drop_next_generation();
-            return Err(discard(rule, SECTION_UPDATE, here!()));
-        }
+        let certificate = match names.and_then(|()| self.check_update_certificate(content, plaintext)) {
+            Ok(certificate) => certificate,
+            Err(rule) => {
+                self.drop_next_generation();
+                return Err(discard(rule, SECTION_UPDATE, here!()));
+            }
+        };
         match offer {
             Offer::Earlier => {
                 self.drop_next_generation();
@@ -318,27 +324,30 @@ impl Core<'_> {
             Offer::Same if held.names => {
                 // The certificate that came with the group state held is taken; nothing else is.
                 self.areas.erase_next_generation();
-                self.take_update_certificate(device)
+                self.take_update_certificate(device, certificate)
             }
             // The group state held, taken from a HostLine without names: the packet brings them,
             // written as the next generation of the same group state.
             Offer::Same | Offer::Later => {
                 let own = own_line.ok_or_else(|| Failure::new(Status::Internal, SECTION_UPDATE, here!()))?;
-                let certificate = self.next_certificate_length;
                 // A bootstrapped device takes the group state it was shown as its first one if that names it: it
                 // becomes a group member (C.3, bootstrapped device).
                 let names_only = offer == Offer::Same && !self.is_bootstrapped();
                 self.write_offered_lines(&own.line, Some(&own.name), &content.host_line, state_length)
                     .map_err(|rule| discard(rule, SECTION_STORE, here!()))?;
+                // That of the group state held, which came without names, is in turn already.
+                if !names_only {
+                    self.keep_next_certificate(certificate)?;
+                }
                 let pending = self
                     .pending_state
                     .as_mut()
                     .ok_or_else(|| Failure::new(Status::Internal, SECTION_UPDATE, here!()))?;
-                pending.certificate = certificate;
                 pending.from = device;
                 pending.names_only = names_only;
+                pending.certificate = (!names_only).then_some(certificate.len());
                 self.step(SECTION_UPDATE, here!());
-                Ok(())
+                if names_only { self.take_update_certificate(device, certificate) } else { Ok(()) }
             }
         }
     }
@@ -522,42 +531,42 @@ impl Core<'_> {
     }
 
     /// Checks the group state certificate of `content`: of its group state and the host of it,
-    /// signed with the key of the host's line (format 6.7, 9.7). It is written into the area of
-    /// the next certificate meanwhile.
-    fn check_update_certificate(&mut self, content: &GroupStateUpdatePacketContent<'_>) -> Result<(), Rule> {
+    /// signed with the key of the host's line (format 6.7, 9.7). Gives its message, the end of the
+    /// `plaintext`: it is the last field, and nothing follows it (format 9.1).
+    fn check_update_certificate<'p>(
+        &self,
+        content: &GroupStateUpdatePacketContent<'_>,
+        plaintext: &'p [u8],
+    ) -> Result<&'p [u8], Rule> {
         let (suite, crypto) = self.group_crypto().map_err(|_| Rule::None)?;
         let certificate = &content.group_state_certificate;
         let state = &content.group_state;
-        self.next_certificate_length = None;
         if certificate.group != state.group() || certificate.group_state_number != state.group_state_number {
             return Err(Rule::GroupStateNumber);
         }
         if certificate.host != state.host {
             return Err(Rule::Host);
         }
-        let mut writer = SliceWriter::new(self.areas.next_certificate);
-        certificate.write(suite, &mut writer).map_err(|_| Rule::Capacity)?;
-        let length = writer.written();
-        let message = self.areas.next_certificate.get(..length).ok_or(Rule::None)?;
+        let mut counter = Counter::new();
+        certificate.write(suite, &mut counter).map_err(|_| Rule::Capacity)?;
+        if counter.total() > certificate_length(suite) {
+            return Err(Rule::Capacity);
+        }
+        let start = plaintext.len().checked_sub(counter.total()).ok_or(Rule::None)?;
+        let message = plaintext.get(start..).ok_or(Rule::None)?;
         let (to_be_signed, signature) =
             split_signature(message, suite.lengths().device_signature).map_err(|_| Rule::Malformed)?;
         let host_key = content.host_line.line.member_key;
         if verify_signed(crypto, Signer::Device, host_key, &certificate.group, to_be_signed, signature).is_err() {
-            self.areas.next_certificate.zeroize();
             return Err(Rule::Signature);
         }
-        self.next_certificate_length = Some(length);
-        Ok(())
+        Ok(message)
     }
 
     /// Takes the group state certificate of an update packet of the group state held, as format
     /// 6.7 says; one it does not take is neither an error nor a second acceptance (format 9.7).
-    fn take_update_certificate(&mut self, device: KeyReference) -> Result<(), Refusal> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
-        let length = self.next_certificate_length.take().ok_or_else(|| internal(here!()))?;
-        let result = self.take_next_certificate(device, length);
-        self.areas.next_certificate.zeroize();
-        match result {
+    fn take_update_certificate(&mut self, device: KeyReference, message: &[u8]) -> Result<(), Refusal> {
+        match self.take_certificate(device, message) {
             Err(Refusal::Discard(discard)) if discard.rule() == Rule::GroupStateNumber => {
                 self.step(SECTION_UPDATE, here!());
                 Ok(())
@@ -626,6 +635,7 @@ impl Core<'_> {
             unconfirmed: GENERATION_RECORDS,
             certificate: None,
             from: KeyReference::NONE,
+            ask_host_after: false,
             names_only: false,
         });
         Ok(())
@@ -694,11 +704,31 @@ impl Core<'_> {
     }
 
     /// A message named the group state `number` of the epoch `epoch`, later than the one held: it is
-    /// asked of the host (format 9.11), unless it is the one whose records are being written.
+    /// asked of the host (format 9.11), unless it is the one whose records are being written. The core takes
+    /// no other meanwhile: a later one is asked for once that one is held.
     pub(super) fn owe_state_request(&mut self, epoch: u16, number: u32) {
-        let being_written =
-            self.pending_state.is_some_and(|pending| (pending.epoch, pending.group_state_number) >= (epoch, number));
-        if !being_written {
+        match self.pending_state {
+            None => self.state_request_owed = true,
+            Some(pending) if (pending.epoch, pending.group_state_number) < (epoch, number) => {
+                self.owe_state_request_after_next_state();
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// The host is asked for its latest group state and certificate once the group state whose records are
+    /// being written is held.
+    pub(super) const fn owe_state_request_after_next_state(&mut self) {
+        if let Some(pending) = self.pending_state.as_mut() {
+            pending.ask_host_after = true;
+        }
+    }
+
+    /// Asks the host for its latest group state, if the records of one were not written
+    /// (`cpb_core_handle_timeout`, and when a session begins; `api.md` 5.2).
+    pub(super) const fn retry_group_state(&mut self) {
+        if self.next_state_failed {
+            self.next_state_failed = false;
             self.state_request_owed = true;
         }
     }
@@ -712,10 +742,11 @@ impl Core<'_> {
         if written {
             pending.unconfirmed = pending.unconfirmed.saturating_sub(1);
         } else {
-            // The records of the group state held stay whole under their index; the offer comes
-            // again when the core asks for it.
+            // The records of the group state held stay whole under their index; the core asks the
+            // host for the offer again.
             self.pending_state = None;
             self.drop_next_generation();
+            self.next_state_failed = true;
         }
     }
 
@@ -724,8 +755,7 @@ impl Core<'_> {
     pub(super) fn drop_next_generation(&mut self) {
         StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
         self.areas.erase_next_generation();
-        self.areas.next_certificate.zeroize();
-        self.next_certificate_length = None;
+        self.drop_next_certificate();
         self.group_records.next_group_state = None;
         self.group_records.next_own_line = None;
         self.group_records.next_host_line = None;
@@ -849,11 +879,10 @@ impl Core<'_> {
         }
         // A group state taken without names asks the host for them, with its certificate (format
         // 7.4, 9.11).
-        self.state_request_owed = !held.names;
+        self.state_request_owed = !held.names || pending.ask_host_after;
         if let Some(length) = pending.certificate {
-            self.next_certificate_length = None;
             let taken = self.take_next_certificate(pending.from, length);
-            self.areas.next_certificate.zeroize();
+            self.drop_next_certificate();
             if let Err(Refusal::Failure(failure)) = taken {
                 return Err(failure);
             }
@@ -913,8 +942,7 @@ impl Core<'_> {
             Some(length) => self.next_certificate_accepted(length)?,
             None => None,
         };
-        self.areas.next_certificate.zeroize();
-        self.next_certificate_length = None;
+        self.drop_next_certificate();
         self.report_acceptance(held)?;
         if later_epoch {
             self.forget_peers();
@@ -942,10 +970,10 @@ impl Core<'_> {
 
     /// The number and the hash of the group state certificate of `length` bytes in the area of the
     /// next certificate (format 6.7).
-    fn next_certificate_accepted(&self, length: usize) -> Result<Option<AcceptedCertificate>, Failure> {
+    pub(super) fn next_certificate_accepted(&self, length: usize) -> Result<Option<AcceptedCertificate>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let (suite, _) = self.group_crypto()?;
-        let message = self.areas.next_certificate.get(..length).ok_or_else(|| internal(here!()))?;
+        let message = self.areas.certificate.get(..length).ok_or_else(|| internal(here!()))?;
         let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, suite) else {
             return Err(internal(here!()));
         };
@@ -998,12 +1026,12 @@ impl Core<'_> {
     /// which came from the session of the host `device`, as format 6.7 says.
     fn take_next_certificate(&mut self, device: KeyReference, length: usize) -> Result<(), Refusal> {
         // The area is lent out while the certificate in it is taken, as a message being received is.
-        let area = core::mem::take(&mut self.areas.next_certificate);
+        let area = core::mem::take(&mut self.areas.certificate);
         let result = match area.get(..length) {
             Some(message) => self.take_certificate(device, message),
             None => Err(Failure::new(Status::Internal, SECTION_UPDATE, here!()).into()),
         };
-        self.areas.next_certificate = area;
+        self.areas.certificate = area;
         result
     }
 }

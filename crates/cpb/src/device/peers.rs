@@ -305,13 +305,16 @@ pub struct PeerMarks {
     pub key_copied: bool,
 }
 
-/// What the events said last of a device, of what the group state certificate in force says of it.
+/// What the events said last of a device: of what the group state certificate in force says of it, and of its
+/// line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct MarksReported {
     /// Whether it is suspended.
     pub(super) suspended: bool,
     /// Whether its key is revoked.
     pub(super) key_revoked: bool,
+    /// Whether its display name, taken with its line, is still to be reported.
+    pub(super) name_owed: bool,
 }
 
 impl PeerMarks {

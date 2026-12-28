@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::owner::GroupStateOrder;
-use cpb_simulator::world::{Ending, Entry, Happening, Observer};
+use cpb_simulator::world::{Ending, Entry, Happening, KeyShown, Observer};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
@@ -31,6 +31,7 @@ use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown, what_followed};
 use crate::states::message_kind;
+use crate::told_names::ToldNames;
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
@@ -134,13 +135,23 @@ const TAKING: [cpb_event_kind; 9] = [
 const CLOSING_HOST_STEPS: [cpb_event_kind; 2] =
     [cpb_event_kind::CPB_EVENT_SESSION_STARTED, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED];
 
+/// What the application of a device does with the events of its core.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Events {
+    /// It takes them after every call.
+    #[default]
+    Taken,
+    /// It leaves them in the core for a while.
+    Left,
+}
+
 /// Whether the events of a device tell which group state it holds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum HeldState {
     /// It reported accepting the group state it holds.
     #[default]
     Reported,
-    /// Its power failed since: it may hold a later one that it stored just before and had no time to report.
+    /// Its power failed since, or its application leaves the events: it may hold a later one than it told.
     MayBeLater,
 }
 
@@ -190,10 +201,42 @@ struct View {
     snapshot_given: bool,
     /// The last group state number it reported accepting.
     accepted_number: u32,
+    /// The epoch and number of the last group state an event told, which `state_epoch` and `accepted_number` leave
+    /// behind where a snapshot shows a later one first.
+    told_state: (u16, u32),
+    /// Whether its application left events in the core at the last step: what is in force is then what the snapshots show,
+    /// and the events follow later.
+    events: Events,
+    /// What it shows of the keys of others, for a device whose application leaves the events.
+    keys: KeysShown,
     /// Whether it may hold a later group state than that.
     held_state: HeldState,
     /// The host of the group states it held in each epoch, by its own snapshots.
     host_of_epoch: BTreeMap<u16, Vec<u8>>,
+}
+
+/// What a device showed of the keys of other devices when it was polled last and the time before.
+#[derive(Clone, Debug, Default)]
+struct KeysShown {
+    before: BTreeMap<Vec<u8>, KeyShown>,
+    now: BTreeMap<Vec<u8>, KeyShown>,
+    /// The messages polled next are judged by these, since no event was polled after them.
+    are_latest: bool,
+}
+
+impl KeysShown {
+    /// The device shows `keys` now.
+    fn show(&mut self, keys: &[KeyShown]) {
+        let now = keys.iter().map(|key| (key.device.clone(), key.clone())).collect();
+        self.before = std::mem::replace(&mut self.now, now);
+    }
+
+    /// Whether `is_so` holds of the key `device` both now and before; none if the events tell it, or no session of
+    /// that device is held.
+    fn stay(&self, device: &[u8], is_so: impl Fn(&KeyShown) -> bool) -> Option<bool> {
+        let now = self.now.get(device).filter(|_| self.are_latest)?;
+        Some(is_so(now) && self.before.get(device).is_none_or(is_so))
+    }
 }
 
 /// One broken property: its name in the model and what was seen.
@@ -225,6 +268,8 @@ pub struct Oracle {
     deliveries: Deliveries,
     /// The group states signed with one number, and the devices that reported them.
     conflicts: Conflicts,
+    /// The group states that devices reported without display names, and the names that followed.
+    told_names: ToldNames,
 }
 
 impl Oracle {
@@ -242,6 +287,7 @@ impl Oracle {
             owed: Owed::default(),
             deliveries: Deliveries::default(),
             conflicts: Conflicts::default(),
+            told_names: ToldNames::default(),
         }
     }
 
@@ -313,8 +359,19 @@ impl Oracle {
                         view.startup = Startup::ToldTheTime;
                     }
                 }
+                (Participant::Device(device), Happening::KeysShown(keys)) => {
+                    let view = self.view(device);
+                    view.events = Events::Left;
+                    view.keys.are_latest = true;
+                    view.keys.show(&keys);
+                }
                 (Participant::Device(device), Happening::PowerLost) => {
                     let view = self.view(device);
+                    if view.events == Events::Left {
+                        // The events left in the core are lost, so it may report the group state again.
+                        (view.state_epoch, view.accepted_number) = view.told_state;
+                    }
+                    view.keys = KeysShown::default();
                     view.startup = Startup::Loading;
                     view.held_state = HeldState::MayBeLater;
                     view.snapshot_given = false;
@@ -389,7 +446,11 @@ impl Oracle {
                     observed: format!("device {device} sent packet {id} to its own key"),
                 });
             }
-            let is_revoked = view.revoked.contains(key_reference) && !ends_a_revocation(followed, key_reference);
+            let is_revoked = view
+                .keys
+                .stay(key_reference, |key| key.revoked)
+                .unwrap_or_else(|| view.revoked.contains(key_reference))
+                && !ends_a_revocation(followed, key_reference);
             if for_its_group && is_revoked {
                 broken.push(Broken {
                     property: "no_packet_to_or_from_a_device_with_a_revoked_key",
@@ -398,7 +459,9 @@ impl Oracle {
                     observed: format!("device {device} sent message {id} to a device whose key is revoked"),
                 });
             }
-            if for_its_group && view.copied.contains(key_reference) {
+            let is_copied = view.copied.contains(key_reference)
+                || view.keys.stay(key_reference, |key| key.copied).unwrap_or_default();
+            if for_its_group && is_copied {
                 broken.push(Broken {
                     property: "nothing_is_sent_to_a_device_whose_key_is_copied",
                     expected: "a device sends no packet and no HostLine to a device whose key it holds evidence is copied",
@@ -452,6 +515,8 @@ impl Oracle {
     fn event(&mut self, device: usize, kind: cpb_event_kind, detail: &EventDetail, broken: &mut Vec<Broken>) {
         let approved = self.approved.clone();
         let view = self.view(device);
+        // The application takes the events, so from here on they tell what is in force.
+        view.keys.are_latest = false;
         standing(view, device, kind, broken);
         match kind {
             cpb_event_kind::CPB_EVENT_SESSION_STARTED => {
@@ -587,11 +652,15 @@ impl Oracle {
                 || !holder.store.pending().is_empty()
                 || holder.layer.is_some()
                 || holder.leaves_events
+                || holder.leaves_transmits
+                || holder.leaves_signature_requests
                 || world.unpolled.contains(&Participant::Device(device));
             shown.places = usize::try_from(holder.config.limits.max_open_transfers).unwrap_or(0);
             shown.window = u64::from(holder.config.limits.receive_window);
             shown.deadline = world.deadlines.get(device).copied().flatten();
             let mut host = None;
+            let leaves_events = holder.leaves_events;
+            let mut keys = Vec::new();
             let mut shown_uncopied = Vec::new();
             let mut shown_copied = Vec::new();
             let mut shown_sessions = Vec::new();
@@ -599,6 +668,11 @@ impl Oracle {
                 if let Ok((call, peer)) = holder.peer(position) {
                     if call.is_ok() {
                         shown.peers.insert(reference(&peer.device), shown_peer(&peer));
+                        keys.push(KeyShown {
+                            device: reference(&peer.device),
+                            revoked: peer.key_revoked,
+                            copied: peer.key_copied,
+                        });
                     }
                     if call.is_ok() && peer.is_host {
                         host = Some(reference(&peer.device));
@@ -617,6 +691,12 @@ impl Oracle {
             }
             let view = self.view(device);
             view.snapshot_given = true;
+            view.events = if leaves_events { Events::Left } else { Events::Taken };
+            view.keys.are_latest = leaves_events;
+            view.keys.show(&keys);
+            if leaves_events {
+                view.held_state = HeldState::MayBeLater;
+            }
             // A session with the host may have ended since: the host stays the one it named last.
             view.host = host.or_else(|| view.host.take());
             view.sending = if state.suspended { Sending::Suspended } else { Sending::Allowed };
@@ -814,18 +894,22 @@ fn group_state_accepted(
     broken: &mut Vec<Broken>,
 ) {
     let (epoch, number) = accepted;
-    if accepted <= (view.state_epoch, view.accepted_number) {
+    // An event taken late is held against the event before it: the snapshots have gone on.
+    let before = if view.events == Events::Left { view.told_state } else { (view.state_epoch, view.accepted_number) };
+    if accepted <= before {
         broken.push(Broken {
             property: "device_never_returns_to_an_earlier_group_state",
             expected: "a device accepts only a group state newer than the one it holds",
             observed: format!(
                 "device {device} accepted group state {number} of epoch {epoch} after {} of epoch {}",
-                view.accepted_number, view.state_epoch
+                before.1, before.0
             ),
         });
     }
-    view.state_epoch = epoch;
-    view.accepted_number = number;
+    view.told_state = accepted;
+    if view.events == Events::Taken || accepted > (view.state_epoch, view.accepted_number) {
+        (view.state_epoch, view.accepted_number) = accepted;
+    }
     view.held_state = HeldState::Reported;
     if !approved.contains(&GroupStateOrder { epoch, number }) {
         broken.push(Broken {
@@ -1214,6 +1298,7 @@ impl Observer for Oracle {
         let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
         let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
         let finding = finding.or(self.conflicts.after_step(entries));
+        let finding = finding.or(self.told_names.after_step(entries));
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };
@@ -1247,16 +1332,16 @@ mod tests {
     use cpb_simulator::device::Call;
     use cpb_simulator::interface::{Destination, Event, EventDetail};
     use cpb_simulator::storage::RecordName;
-    use cpb_simulator::world::{Entry, Happening, RecordMark};
+    use cpb_simulator::world::{Entry, Happening, KeyShown, RecordMark};
     use cpb_simulator::{Envelope, Participant, World};
     use cpb_sys::{
         cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_transfer_direction,
     };
 
     use super::{
-        AnnouncedSession, Broken, GroupStateOrder, KEY_POINTER_OFFSET, KIND_OFFSET, Oracle, PACKET_HEADER_LENGTH,
-        Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept, find_an_unreported_state, peer_boot_counts,
-        same_host_in_epoch, snapshot,
+        AnnouncedSession, Broken, Events, GroupStateOrder, KEY_POINTER_OFFSET, KIND_OFFSET, Oracle,
+        PACKET_HEADER_LENGTH, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
+        find_an_unreported_state, peer_boot_counts, same_host_in_epoch, snapshot,
     };
 
     /// The device under the oracle.
@@ -1660,6 +1745,77 @@ mod tests {
             let entry = |happening| Entry { time: 0, participant: Participant::Device(DEVICE), happening };
             world.history.extend(then.iter().cloned().map(entry));
             assert_eq!(named(&oracle.read_history(&world)), broken, "{then:?}");
+        }
+    }
+
+    /// The application of a device leaves the events: what it sends is judged by the keys it shows when it is
+    /// polled, whatever the events told so far.
+    #[test]
+    fn what_a_device_shows_judges_what_it_sends_before_its_events_are_taken() {
+        const MESSAGE: u64 = 0;
+        const REVOKED: &[&str] = &["no_packet_to_or_from_a_device_with_a_revoked_key"];
+        const COPIED: &[&str] = &["nothing_is_sent_to_a_device_whose_key_is_copied"];
+        let shows =
+            |revoked, copied| Happening::KeysShown(vec![KeyShown { device: OTHER_MEMBER.to_vec(), revoked, copied }]);
+        let changed = |suspended| {
+            let detail = EventDetail::Device { device: OTHER_MEMBER.to_vec(), suspended, display_name: Vec::new() };
+            event(cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED, detail)
+        };
+        let sent = || Happening::Sent { id: MESSAGE, length: 0 };
+        let other = || Happening::KeysShown(Vec::new());
+        for (told_revoked, then, broken) in [
+            (true, vec![shows(false, false), sent()], &[][..]),
+            (false, vec![shows(true, false), shows(true, false), sent()], REVOKED),
+            (true, vec![shows(true, false), shows(true, false), sent()], REVOKED),
+            // The revocation came into force after the last poll: the message may have been made before it.
+            (false, vec![shows(false, false), shows(true, false), sent()], &[]),
+            (false, vec![shows(true, false), shows(false, false), sent()], &[]),
+            (false, vec![shows(false, true), shows(false, true), sent()], COPIED),
+            // It shows nothing of the key: the events are all that is known.
+            (true, vec![other(), sent()], REVOKED),
+            // The application takes the events again, which tell what is in force from then on.
+            (true, vec![shows(true, false), shows(true, false), changed(false), sent()], &[]),
+            (false, vec![shows(false, false), shows(false, false), changed(true), sent()], REVOKED),
+        ] {
+            let mut oracle = oracle();
+            if told_revoked {
+                oracle.view(DEVICE).revoked.insert(OTHER_MEMBER.to_vec());
+            }
+            let mut world = World::new(0);
+            world.seen.push(Envelope {
+                destination: Destination::Device { key_reference: OTHER_MEMBER.to_vec(), address: Vec::new() },
+                ..sent_packet(MESSAGE, 0, 0, 0)
+            });
+            let entry = |happening| Entry { time: 0, participant: Participant::Device(DEVICE), happening };
+            world.history.extend(then.iter().cloned().map(entry));
+            assert_eq!(named(&oracle.read_history(&world)), broken, "{told_revoked} {then:?}");
+        }
+    }
+
+    /// The application of a device leaves the event of a group state that its snapshot shows already: the event is
+    /// held against the one before it, and a second one of the same group state is seen.
+    #[test]
+    fn a_group_state_told_late_is_held_against_the_event_before_it() {
+        const EARLIER: &[&str] = &["device_never_returns_to_an_earlier_group_state"];
+        for (events, is_lost, epochs, properties) in [
+            (Events::Left, false, &[1][..], &[][..]),
+            (Events::Left, false, &[1, 1], EARLIER),
+            (Events::Left, false, &[0], EARLIER),
+            (Events::Left, true, &[1], &[]),
+            (Events::Taken, false, &[1], EARLIER),
+        ] {
+            let mut oracle = oracle();
+            oracle.approved.extend([IN_FIRST_EPOCH, IN_NEXT_EPOCH]);
+            assert!(broken_by(&mut oracle, [accepted_state(0)]).is_empty());
+            let view = oracle.view(DEVICE);
+            // Its snapshot shows the group state of the next epoch.
+            (view.state_epoch, view.accepted_number) = (1, GROUP_STATE);
+            view.events = events;
+            let lost = is_lost.then_some(Happening::PowerLost);
+            let told = epochs.iter().map(|epoch| accepted_state(*epoch));
+            assert_eq!(broken_by(&mut oracle, lost.into_iter().chain(told)), properties, "{events:?} {epochs:?}");
+            let view = oracle.view(DEVICE);
+            assert_eq!((view.state_epoch, view.accepted_number), (1, GROUP_STATE));
         }
     }
 

@@ -288,6 +288,10 @@ that gives the same model as a removal of check 5, and the control of check 3. W
 is asked of Z3 alone, under its seeds. A solver that gives no answer on a run is reported as such, not
 as a run that does not exist.
 
+Every run starts at the initial state. mypyvy takes a run whose first line is a claim (`assert`) to start at
+any state, so a run that begins with claims about its world has `assert init` before them, and the check
+stops at a run without it.
+
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out what the run does not depend on, so the copy has a run exactly when the model has
 one. It leaves out the steps the run does not name, since a run names each of its steps, and the memory

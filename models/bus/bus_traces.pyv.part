@@ -2320,6 +2320,7 @@ sat trace {
 #   discards the answer that came with the line of the other in the earlier one; the other takes the next group state
 #   and sends the same answer again; nothing is left undelivered, and both hold the keys of the pipe
 sat trace {
+  assert init
   assert (forall D. D = the_host | D = the_member | D = another_member) & (forall E. E = zero | E = approved_state | E = next_state) & (forall S. S = boot(the_member))
   assert the_host != the_member & the_host != another_member & the_member != another_member & (forall D. oepoch(D) = first_epoch) & (forall D. !bad(D))
   owner_decide(approved_state, the_host)
@@ -2353,6 +2354,7 @@ sat trace {
 #   session again with its line in it; the host sends the same answer again; nothing is left
 #   undelivered, and both hold the keys of the pipe
 sat trace {
+  assert init
   assert the_host != the_member & (forall D. oepoch(D) = first_epoch) & (forall D. !bad(D))
   owner_decide(approved_state, the_host)
   owner_decide(next_state, the_host)
@@ -2384,6 +2386,7 @@ sat trace {
 #   that member begins a new session, since it had made its answer in the one it held; the other member never held the
 #   group state between; nothing is left undelivered, and both hold the keys of a pipe of the new session
 sat trace {
+  assert init
   assert (forall D. D = the_host | D = the_member | D = another_member) & (forall E. E = zero | E = approved_state | E = next_state | E = later_state) & (forall S. S = boot(the_member) | S = later_session)
   assert the_host != the_member & the_host != another_member & the_member != another_member & (forall D. boot(D) = boot(the_member)) & (forall D. oepoch(D) = first_epoch) & (forall D. !bad(D))
   owner_decide(approved_state, the_host)

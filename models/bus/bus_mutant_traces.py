@@ -13,7 +13,8 @@ import re
 import sys
 NAMES = "".join(re.findall(r"^immutable constant (?!\w*_epoch:).*\n", open("bus_traces_axioms.pyv.part").read(), re.M))
 # two members of one epoch and the host the group states name, none of them captured, each in its first session
-MEMBERS = """  assert (forall D. D = the_host | D = the_member | D = another_member) & (forall S. S = boot(the_member))
+MEMBERS = """  assert init
+  assert (forall D. D = the_host | D = the_member | D = another_member) & (forall S. S = boot(the_member))
   assert the_host != the_member & the_host != another_member & the_member != another_member & (forall D. !bad(D))
   assert (forall D, E. oepoch(D) = g_epoch(E))
 """

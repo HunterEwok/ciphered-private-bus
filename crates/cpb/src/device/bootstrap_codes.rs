@@ -177,11 +177,11 @@ pub(crate) fn read_code(bytes: &[u8], suite: CipherSuite) -> Result<ReadCode<'_>
 /// # Errors
 ///
 /// A name has the wrong length for `suite`, or the sink is full.
-pub(crate) fn write_code<S: Sink + ?Sized>(
+pub(crate) fn write_code(
     suite: CipherSuite,
     secret: &CodeSecret,
     names: &CodeNames<'_>,
-    sink: &mut S,
+    sink: &mut dyn Sink,
 ) -> Result<(), EncodeError> {
     let (minor_version, code_secret, tail) = (OWN_MINOR_VERSION, secret.as_bytes(), &[][..]);
     match *names {

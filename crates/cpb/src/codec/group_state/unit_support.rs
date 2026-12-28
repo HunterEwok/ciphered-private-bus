@@ -26,7 +26,7 @@ macro_rules! to_be_signed {
             /// # Errors
             ///
             /// The message has no encoding, or the sink is full.
-            pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+            pub(crate) fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
                 self.write_extent(sink, Extent::ToBeSigned)
             }
         }

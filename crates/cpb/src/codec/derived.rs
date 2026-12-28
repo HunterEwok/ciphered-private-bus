@@ -15,7 +15,7 @@ use super::kinds::{Exchange, MessageKind};
 use super::list::{Element, LengthWidth, write_opaque_list};
 use super::numbers::{MIN_LABEL_LENGTH, NO_SUITE, ONE_BYTE_LIST_CEILING, TWO_BYTE_LIST_CEILING};
 use super::suite::CipherSuite;
-use super::writer::{Counter, CountingSink, Sink, put_fixed, put_u8, put_u16, put_u32};
+use super::writer::{Counter, Sink, put_fixed, put_u8, put_u16, put_u32, write_counted};
 
 /// A label of the bus (format A.5): one of the constants of [`label`], each with its prefix
 /// "CPB ". No other value of the type can be made, so no input is written with a label the
@@ -86,7 +86,7 @@ pub(crate) mod label {
 
 const LABEL: Place = Place::new("label", "label", "10.1");
 
-fn write_label<S: Sink + ?Sized>(sink: &mut S, label: Label) -> Result<(), EncodeError> {
+fn write_label(sink: &mut dyn Sink, label: Label) -> Result<(), EncodeError> {
     write_opaque_list(sink, label.bytes(), LengthWidth::One, MIN_LABEL_LENGTH, ONE_BYTE_LIST_CEILING, LABEL)
 }
 
@@ -109,7 +109,7 @@ impl SignatureContentPrefix<'_> {
     /// # Errors
     ///
     /// A field of `group` has the wrong length, or the sink is full.
-    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_suite(sink, self.cipher_suite)?;
         self.group.write(self.cipher_suite, sink)
     }
@@ -137,7 +137,7 @@ impl NewDeviceContentNamed<'_> {
     ///
     /// `code_kind` is not a kind of code issued by the host, a field of `group` has the wrong
     /// length, or the sink is full.
-    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         if !matches!(self.code_kind, MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_DEVICE_KIND));
         }
@@ -162,7 +162,7 @@ impl NewDeviceContentUnnamed {
     /// # Errors
     ///
     /// `code_kind` is not a kind of code that names no group, or the sink is full.
-    pub(crate) fn write<S: Sink + ?Sized>(self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         if !matches!(self.code_kind, MessageKind::BootstrappingCodeFromDevice | MessageKind::ShortCodeAnnouncement) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_DEVICE_KIND));
         }
@@ -188,7 +188,7 @@ impl ShortCodeContext<'_> {
     /// # Errors
     ///
     /// A field of `group` has the wrong length, or the sink is full.
-    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         // A suite without the short bootstrapping code has no context for it (format 8.6).
         if self.cipher_suite.lengths().short_code_digits.is_none() {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, SHORT_CODE_SUITE));
@@ -245,7 +245,7 @@ impl KeyContext<'_> {
     ///
     /// A field has the wrong length, the exchange is by a short code in a suite without one, or
     /// the sink is full.
-    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let lengths = self.cipher_suite.lengths();
         // A suite without the short bootstrapping code has no exchange by it (format 4.2).
         if self.exchange == Exchange::ShortCode && lengths.short_code_digits.is_none() {
@@ -296,7 +296,7 @@ impl KdfLabel<'_> {
     ///
     /// The label is empty or too long, the context is longer than `2^16-1` bytes or has a field
     /// of the wrong length, or the sink is full.
-    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         put_u16(sink, self.length, KDF_LENGTH)?;
         write_label(sink, self.label)?;
         match self.context {
@@ -338,7 +338,7 @@ impl BinderInput<'_> {
     /// # Errors
     ///
     /// A key has the wrong length, or the sink is full.
-    pub(crate) fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         write_label(sink, label::BINDER)?;
         put_fixed(sink, self.device_key, lengths.device_key, BINDER_DEVICE_KEY)?;
@@ -384,26 +384,11 @@ impl RefHashInput<'_> {
     ///
     /// The label is empty or too long, the value is longer than `2^32-1` bytes, or the sink is
     /// full.
-    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_label(sink, self.label)?;
         match self.value {
             RefHashValue::Bytes(bytes) => write_opaque_list(sink, bytes, LengthWidth::Four, 0, usize::MAX, REF_VALUE),
-            RefHashValue::Written(write) => {
-                let mut counter = Counter::new();
-                write(&mut counter)?;
-                let length =
-                    u32::try_from(counter.total()).map_err(|_| EncodeError::new(EncodeProblem::TooLong, REF_VALUE))?;
-                put_u32(sink, length, REF_VALUE)?;
-                let mut forward = CountingSink::new(sink);
-                write(&mut forward)?;
-                // A function that writes another number of bytes the second time would leave a
-                // length that does not match its value.
-                if forward.total() == counter.total() {
-                    Ok(())
-                } else {
-                    Err(EncodeError::new(EncodeProblem::FieldLength, REF_VALUE))
-                }
-            }
+            RefHashValue::Written(write) => write_counted(sink, REF_VALUE, write),
         }
     }
 }

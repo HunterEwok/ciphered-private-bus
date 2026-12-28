@@ -11,8 +11,9 @@
 //! and one group state certificate of it with the marks due; the application of the device was told of that group
 //! state last, and of none twice; the devices have the keys of their pipes; each holds the records of its state;
 //! and all this is so again after the device starts from its records. A device that has no room for a message, or
-//! still records an earlier change, may discard it (`CPB_CHECK_CAPACITY`): the group then comes to that end once its
-//! devices begin new sessions. Copied key evidence is sent once and is not lost that way.
+//! still records an earlier change, may discard it (`CPB_CHECK_CAPACITY`): where that keeps the last group state from
+//! it, the group comes to that end once its devices begin new sessions. A device that holds the last group state has
+//! the marks of its last certificate without a new session, and copied key evidence is not lost either way.
 
 #![deny(
     clippy::unwrap_used,
@@ -21,7 +22,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_conformance::at_rest::check_records;
 use cpb_conformance::catalog::restart;
@@ -29,12 +30,13 @@ use cpb_conformance::full_load::check_common_keys;
 use cpb_conformance::group::{Member, settle_network, state_of, step_ok};
 use cpb_conformance::kept_group::KeptGroup;
 use cpb_conformance::manage::{approve_draft, owner_moved, recovery_keys};
-use cpb_conformance::observe::{group_states_taken, required};
+use cpb_conformance::observe::required;
+use cpb_conformance::states::message_kind;
 use cpb_conformance::waiting::{Application, Bounds, Marks, Way, Ways, come_to_rest, interleave_in_group};
 use cpb_conformance::{Failure, fail_if_any, record};
-use cpb_simulator::interface::Event;
+use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::{Call, Participant, World};
-use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_check, cpb_event_kind, cpb_status};
+use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4348_414E_4745_535F;
@@ -101,10 +103,15 @@ enum Slow {
 struct Due {
     epoch: u16,
     number: u32,
-    /// The group name of the last group state, if one was approved in the run.
-    name: Option<&'static [u8]>,
+    /// The group name of each group state approved in the run, by epoch and number.
+    names: BTreeMap<GroupStateOrder, &'static [u8]>,
     marks: Marks,
 }
+
+/// The epoch and the number of a group state, by which group states follow one another (format 6.1).
+type GroupStateOrder = (u16, u32);
+/// The group state that the host held when it was ordered a suspension, by the place of the order in the changes.
+type OrderedUnder = BTreeMap<usize, GroupStateOrder>;
 
 /// The group from whose records every way begins, and the device whose records wait.
 struct Changing {
@@ -175,9 +182,12 @@ impl Changing {
         })
     }
 
-    /// What `changes` bring a group to that was in `epoch` with the group state `number`.
-    fn due(&self, changes: &[Change], (epoch, number): (u16, u32)) -> Due {
-        let mut due = Due { epoch, number, name: None, marks: Marks::default() };
+    /// What `changes` bring a group to that was in `epoch` with the group state `number`. A suspension that was
+    /// ordered while the host held an earlier group state than the last one ends with that: the first group state
+    /// certificate of a group state suspends nobody (format 6.7).
+    fn due(&self, changes: &[Change], (epoch, number): GroupStateOrder, ordered_under: &OrderedUnder) -> Due {
+        let mut due = Due { epoch, number, names: BTreeMap::new(), marks: Marks::default() };
+        let mut suspensions = Vec::new();
         let mut has_a_group_state = true;
         for (place, change) in changes.iter().enumerate() {
             match change {
@@ -185,25 +195,22 @@ impl Changing {
                     due.number =
                         if has_a_group_state { due.number.saturating_add(1) } else { CPB_FIRST_GROUP_STATE_NUMBER };
                     has_a_group_state = true;
-                    due.name = Some(name_of(changes, place));
-                    // The first group state certificate of a group state suspends nobody (format 6.7).
-                    due.marks.suspended.clear();
+                    due.names.insert((due.epoch, due.number), name_of(changes, place));
                 }
                 Change::OwnerKey => {
                     due.epoch = due.epoch.saturating_add(1);
                     has_a_group_state = false;
                 }
-                Change::SuspendFirst => {
-                    due.marks.suspended.insert(self.kept.first.reference.clone());
-                }
-                Change::SuspendSecond => {
-                    due.marks.suspended.insert(self.kept.second.reference.clone());
-                }
+                Change::SuspendFirst => suspensions.push((place, &self.kept.first)),
+                Change::SuspendSecond => suspensions.push((place, &self.kept.second)),
                 Change::EvidenceToHost | Change::EvidenceToFirst => {
                     due.marks.revoked.insert(self.kept.copied.reference.clone());
                 }
             }
         }
+        let is_in_force = |place: &usize| ordered_under.get(place) == Some(&(due.epoch, due.number));
+        let suspended = suspensions.iter().filter(|(place, _)| is_in_force(place));
+        due.marks.suspended = suspended.map(|(_, member)| member.reference.clone()).collect();
         due
     }
 
@@ -219,14 +226,18 @@ impl Changing {
     ) -> Result<(World, Vec<String>, bool), Failure> {
         let slow = self.slow().device;
         let mut world = self.kept.begun_again(test, SEED, (slow, application))?;
-        let before = state_of(&mut world, self.kept.group.host.device)?;
-        let due = self.due(changes, (before.epoch, before.group_state_number));
+        let host = self.kept.group.host.device;
+        let before = state_of(&mut world, host)?;
         let mark = world.mark();
+        let mut ordered_under = OrderedUnder::new();
         interleave_in_group(&mut world, ways, (slow, application), (changes.len(), bounds), way, |world, place| {
+            let held = state_of(world, host)?;
+            ordered_under.insert(place, (held.epoch, held.group_state_number));
             self.give(world, changes, place)
         })?;
         come_to_rest(&mut world, test, slow)?;
-        let is_renewed = had_no_room(&world, slow, mark);
+        let due = self.due(changes, (before.epoch, before.group_state_number), &ordered_under);
+        let is_renewed = had_no_room(&world, slow, mark) && !self.are_in_the_last_state(&mut world, &due)?;
         if is_renewed {
             for (_, member) in self.devices() {
                 let call = world.start_session(member.device)?;
@@ -257,6 +268,17 @@ impl Changing {
             );
         }
         Ok((world, failed, is_renewed))
+    }
+
+    /// Whether every device holds the group state due. A device may lack it because it discarded the message with it;
+    /// where it holds it, nothing else may be lost to it: a group state certificate comes once in a session.
+    fn are_in_the_last_state(&self, world: &mut World, due: &Due) -> Result<bool, Failure> {
+        let mut are_in_it = true;
+        for (_, member) in self.devices() {
+            let state = state_of(world, member.device)?;
+            are_in_it &= (state.epoch, state.group_state_number) == (due.epoch, due.number);
+        }
+        Ok(are_in_it)
     }
 
     /// What of `due` the devices do not show, or do not do.
@@ -291,15 +313,10 @@ impl Changing {
     ) -> Vec<String> {
         const ACCEPTED: cpb_event_kind = cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED;
         let device = self.slow().device;
-        let taken: Vec<Vec<u8>> = group_states_taken(world, device, mark).into_iter().map(|(_, name)| name).collect();
         let events = world.events_since(Participant::Device(device), mark);
         let count = |kind: cpb_event_kind| events.iter().filter(|event| event.kind == kind).count();
         let mut failed = Vec::new();
-        let distinct: BTreeSet<&Vec<u8>> = taken.iter().collect();
-        if distinct.len() != taken.len() || taken.last().map(Vec::as_slice) != due.name {
-            let names: Vec<String> = taken.iter().map(|name| String::from_utf8_lossy(name).into_owned()).collect();
-            failed.push(format!("CPB_EVENT_GROUP_STATE_ACCEPTED told the group states {names:?}"));
-        }
+        failed.extend(wrong_group_states(world, device, mark, due));
         let updates = changes.iter().filter(|change| **change == Change::OwnerKey).count();
         let epochs = count(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
         if epochs > updates || (self.slow == Slow::Host && epochs != updates) {
@@ -330,6 +347,48 @@ impl Changing {
         }
         failed
     }
+}
+
+/// What `device` told since `mark` of the group states it took, otherwise than `due`: each once and the last one
+/// last, with its group name, or with an empty one if the device took it from a `HostLine`, which carries no names
+/// (format 7.4).
+fn wrong_group_states(world: &World, device: usize, mark: usize, due: &Due) -> Option<String> {
+    let taken: Vec<(GroupStateOrder, &[u8])> = world
+        .events_since(Participant::Device(device), mark)
+        .into_iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::GroupState { epoch, group_state_number, group_display_name, .. } => {
+                Some(((*epoch, *group_state_number), group_display_name.as_slice()))
+            }
+            _ => None,
+        })
+        .collect();
+    let host_lines = world
+        .deliveries_since(Participant::Device(device), mark)
+        .into_iter()
+        .filter(|(envelope, call)| {
+            call.is_ok() && message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE)
+        })
+        .count();
+    let distinct: BTreeSet<GroupStateOrder> = taken.iter().map(|(order, _)| *order).collect();
+    let nameless = taken.iter().filter(|(_, name)| name.is_empty()).count();
+    let are_named = taken
+        .iter()
+        .all(|(order, name)| due.names.get(order).is_some_and(|expected| name.is_empty() || name == expected));
+    let is_told = distinct.len() == taken.len()
+        && taken.last().map(|(order, _)| order) == due.names.keys().last()
+        && are_named
+        && nameless <= host_lines;
+    (!is_told).then(|| {
+        let told: Vec<String> = taken
+            .iter()
+            .map(|((epoch, number), name)| {
+                format!("{number} of epoch {epoch} named {:?}", String::from_utf8_lossy(name))
+            })
+            .collect();
+        format!("CPB_EVENT_GROUP_STATE_ACCEPTED told the group states {told:?}, HostLine taken {host_lines}")
+    })
 }
 
 /// The device `slow` goes every way through every sequence within `bounds`; gives what did not hold.
@@ -381,10 +440,11 @@ const fn claim(test: &str) -> cpb_conformance::Claim<'_> {
         &[],
         "format 6.5, 6.7, 7.3, 7.4, 9.6, 9.7, 11.3, 11.4; api.md 5.2, 8.3, 8.4, A.2",
         "a group changes several times while the records of one device wait or fail; once every record is written, \
-         and, if the device discarded a message with CPB_CHECK_CAPACITY, once the devices began new sessions, every \
-         device holds the last group state and one group state certificate of it with the marks due, the events told \
-         the device each group state it took once and the last one last, the devices take the transfers of each \
-         other, each holds the records of its state, and the same holds after the device starts again",
+         and, if the device lacks the last group state since it discarded a message with CPB_CHECK_CAPACITY, once the \
+         devices began new sessions, every device holds the last group state and one group state certificate of it \
+         with the marks due, the events told the device each group state it took once, the last one last, and named \
+         unless a HostLine brought it, the devices take the transfers of each other, each holds the records of its \
+         state, and the same holds after the device starts again",
     )
 }
 

@@ -57,6 +57,17 @@ pub struct QuietDelivery {
     pub changed: bool,
 }
 
+/// What a device shows of the key of another one (`cpb_peer_state`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyShown {
+    /// The key reference of the other device.
+    pub device: Vec<u8>,
+    /// Whether the group state certificate in force revokes the key.
+    pub revoked: bool,
+    /// Whether the device holds evidence that the key is copied.
+    pub copied: bool,
+}
+
 /// What happened, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Happening {
@@ -70,6 +81,9 @@ pub enum Happening {
     Step(LogRecord),
     /// What the layer above a core did (`crate::device::Layer`), or a call into it, as it tells it.
     Layer(String),
+    /// What `cpb_core_get_peer` shows of the keys of other devices at the moment a device was polled whose
+    /// application leaves the events in the core.
+    KeysShown(Vec<KeyShown>),
     /// A message put in flight.
     Sent {
         /// Its number.
@@ -749,6 +763,7 @@ impl World {
         self.unpolled.clear();
         for (position, device) in self.devices.iter_mut().enumerate() {
             device.leaves_events = false;
+            device.leaves_transmits = false;
             if !device.gives_a_state() {
                 device.power_off();
                 if let Some(deadline) = self.deadlines.get_mut(position) {
@@ -1121,6 +1136,10 @@ impl World {
             let outputs = self.poll_device(position)?;
             if let Some(slot) = self.deadlines.get_mut(position) {
                 *slot = outputs.deadline;
+            }
+            if self.device(position)?.leaves_events {
+                let shown = self.device(position)?.keys_shown()?;
+                self.log(participant, Happening::KeysShown(shown));
             }
             let asked = self.take_device_outputs(position, outputs)?;
             let stores = self.answered_at_once(position, asked)?;
@@ -2107,6 +2126,22 @@ impl World {
             }
         }
         events
+    }
+
+    /// The messages given to a participant since `mark`, in order, each with the call that took it.
+    #[must_use]
+    pub fn deliveries_since(&self, participant: Participant, mark: usize) -> Vec<(&Envelope, Call)> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Delivered { id, call } => {
+                    self.seen.iter().find(|envelope| envelope.id == *id).map(|envelope| (envelope, *call))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The records a participant asked to write or to delete since `mark`, in order, each with whether it

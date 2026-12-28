@@ -20,6 +20,7 @@ use crate::interface::{
 };
 use crate::memory::Memory;
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
+use crate::world::KeyShown;
 
 /// Limits the simulator gives a core unless a test chooses others (api.md 10).
 pub const DEFAULT_MAX_PEERS: u32 = 16;
@@ -293,6 +294,9 @@ pub struct Device {
     /// Its application takes every output of the core but the events, which stay queued there until it
     /// takes them again (api.md 5.3).
     pub leaves_events: bool,
+    /// Its application takes every output of the core but the messages to send, which stay queued there until it
+    /// takes them again.
+    pub leaves_transmits: bool,
     /// What its core gave since it was last quiet.
     flow: Flow,
     powered: Option<Powered>,
@@ -336,6 +340,7 @@ impl Device {
             layer: None,
             now: 0,
             leaves_events: false,
+            leaves_transmits: false,
             flow: Flow::default(),
             powered: None,
             refused: None,
@@ -362,6 +367,7 @@ impl Device {
             layer: None,
             now: self.now,
             leaves_events: self.leaves_events,
+            leaves_transmits: self.leaves_transmits,
             flow: Flow::default(),
             powered: None,
             refused: None,
@@ -759,8 +765,10 @@ impl Device {
 
     fn poll_round(&mut self) -> Result<Outputs, String> {
         let mut outputs = Outputs { stores: self.poll_stores()?, ..Outputs::default() };
-        while let Some(transmit) = self.poll_transmit()? {
-            outputs.transmits.push(transmit);
+        if !self.leaves_transmits {
+            while let Some(transmit) = self.poll_transmit()? {
+                outputs.transmits.push(transmit);
+            }
         }
         if !self.leaves_events {
             while let Some(event) = self.poll_event()? {
@@ -1149,6 +1157,26 @@ impl Device {
         // SAFETY: the core is live and the structure is valid for writing.
         let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_get_peer(core, position, &raw mut peer) });
         Ok((call("cpb_core_get_peer", status), peer))
+    }
+
+    /// What the core shows of the keys of the devices it gives a state for (api.md 5.3); nothing if it gives no
+    /// state of its own.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn keys_shown(&mut self) -> Result<Vec<KeyShown>, String> {
+        let Ok(state) = self.state() else { return Ok(Vec::new()) };
+        let mut shown = Vec::new();
+        for position in 0..state.peer_count {
+            let (call, peer) = self.peer(position)?;
+            if call.is_ok() {
+                let length = usize::from(peer.device.length).min(peer.device.bytes.len());
+                let device = peer.device.bytes.get(..length).unwrap_or_default().to_vec();
+                shown.push(KeyShown { device, revoked: peer.key_revoked, copied: peer.key_copied });
+            }
+        }
+        Ok(shown)
     }
 
     /// The state the core gives for the device with this key reference, found among the positions

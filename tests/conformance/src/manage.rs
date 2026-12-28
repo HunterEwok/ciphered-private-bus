@@ -525,7 +525,7 @@ pub fn move_host_to_captured_in_flight(
     let state =
         store.captured.next_group_state(world, &store.keys, [("copy", json::hex(&copy)), ("changes", changes)])?;
     let messages = Value::Array(vec![json::hex(&update), json::hex(&state)]);
-    store.captured.command(world, new_host, "take_from_owner", [("messages", messages)])?;
+    store.captured.command(world, new_host, "take_from_owner", [("messages", messages), ("copy", json::hex(&copy))])?;
     group.captured.retain(|device| device.reference != member.reference);
     take_over(group, member, former);
     group.captured_host = Some(new_host.clone());

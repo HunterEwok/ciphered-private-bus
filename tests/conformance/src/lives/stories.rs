@@ -6,14 +6,16 @@
 //! messages, with the faults of the life, and at times only some of them; so a story may go another way than its
 //! name says. The oracle alone (`crate::oracle`) says what a device did wrong.
 
+use cpb_simulator::interface::Destination;
 use cpb_simulator::{Choices, Envelope, Participant, World};
 use cpb_sys::{cpb_message_kind, cpb_role};
 
 use super::{Acting, Life, lives, one_of, packets_taken};
 use crate::Failure;
 use crate::captured::CapturedDevice;
-use crate::json::Value;
-use crate::manage::{self, FormerHost, move_host_to_captured_in_flight};
+use crate::group::{Member, step_ok};
+use crate::json::{self, Value};
+use crate::manage::{self, Change, FormerHost, move_host_to_captured_in_flight};
 use crate::observe::announcement_of;
 use crate::schedules::send_a_transfer;
 use crate::states::message_kind;
@@ -32,6 +34,9 @@ pub(super) const PACKETS_AGAIN: &str = "packets given again after a revocation w
 pub(super) const PASSED_ON_UNHEARD: &str =
     "group states passed on by the former host to a member that has not heard the new one";
 pub(super) const OVERTOOK: &str = "transfers to the host that overtook the packets before them";
+pub(super) const SENT_AFTER_A_LOSS: &str = "transfers after every packet between the two devices was lost";
+pub(super) const UPDATED_AFTER_A_CLOSURE: &str = "owner key updates after a group closure was begun";
+pub(super) const ADMITTED_AGAIN: &str = "removed devices admitted again under the same key";
 
 impl Life {
     /// The network brings what it holds, or at times only some of it.
@@ -76,6 +81,10 @@ impl Life {
         };
         let announced: Vec<Envelope> = world.seen.iter().filter(is_wanted).cloned().collect();
         let Some(given) = one_of(random, &announced) else { return Ok(()) };
+        if !random.chance(2, 3) {
+            // The evidence of the copy comes to a device that waits for the records of something else.
+            self.keep_a_record_waiting(world, test, random, &member)?;
+        }
         world.observe()?;
         world.inject(Participant::Device(member.device), &given.from_address, given.bytes)?;
         self.meet(if is_addressed { ADDRESSED_HEARD } else { PLAIN_HEARD });
@@ -258,6 +267,146 @@ impl Life {
             }
         }
         Ok(())
+    }
+
+    /// A core device begins a session, and the packets between it and another one are lost, the line packets among
+    /// them. The announcements brought each the line of the other, and that is enough for the transfer that it then
+    /// opens (format 7.5, 9.5, 9.13).
+    pub(super) fn lost_packets(&mut self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
+        self.reach_all(world);
+        self.pass_time(world, random)?;
+        let host = self.group.captured_host.is_none().then(|| self.group.host.clone());
+        let devices: Vec<Member> = self.honest_members(world).into_iter().chain(host).collect();
+        let Some(sender) = one_of(random, &devices) else { return Ok(()) };
+        let others: Vec<Member> = devices.into_iter().filter(|other| *other != sender).collect();
+        let Some(receiver) = one_of(random, &others) else { return Ok(()) };
+        if !lives(world, sender.device) || !lives(world, receiver.device) {
+            return Ok(());
+        }
+        world.start_session(if random.chance(1, 2) { sender.device } else { receiver.device })?;
+        world.observe()?;
+        let is_between = |envelope: &Envelope| {
+            let goes = |from: &Member, to: &Member| {
+                let is_to = |reference: &Vec<u8>| *reference == to.reference;
+                envelope.from == Participant::Device(from.device)
+                    && matches!(&envelope.destination, Destination::Device { key_reference, .. } if is_to(key_reference))
+            };
+            message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+                && (goes(&sender, &receiver) || goes(&receiver, &sender))
+        };
+        let lost = self.rest_without(world, is_between)?;
+        if lives(world, sender.device) && super::state_of(world, sender.device)?.ready {
+            send_a_transfer(world, sender.device, &receiver.reference)?;
+            if !lost.is_empty() {
+                self.meet(SENT_AFTER_A_LOSS);
+            }
+            world.observe()?;
+            self.pass_time(world, random)?;
+        }
+        Ok(())
+    }
+
+    /// The group owner begins the closure of the group on the host, and before it is signed the host takes an owner
+    /// key update: one made on it, or the one with which the group owner moves the host. The closure is of the epoch
+    /// left behind (format 6.6, 11.4, 11.6).
+    pub(super) fn closure_left_behind(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        random: &mut dyn Choices,
+    ) -> Result<(), Failure> {
+        if self.group.captured_host.is_some() || self.captured.is_none() {
+            return Ok(());
+        }
+        self.pass_time(world, random)?;
+        let host = self.group.host.device;
+        let captured = self.captured()?;
+        captured.sign_all_but(world, cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE);
+        let (next, _) = manage::recovery_keys(world, &self.group)?;
+        let call = world.sign_group_closure(host, &next)?;
+        step_ok(world, test, "api.md 8.4, format 6.6", call)?;
+        if random.chance(1, 2) {
+            self.pass_time(world, random)?;
+        }
+        let epoch = manage::epoch_of_owner(world, &self.group)?;
+        if random.chance(1, 2) {
+            // The host gets the update from the network.
+            self.new_host(world, test, random)?;
+        } else {
+            manage::update_owner_key_on(world, test, &self.group, host)?;
+            self.forget_the_certificate();
+        }
+        if manage::epoch_of_owner(world, &self.group)? != epoch {
+            self.meet(UPDATED_AFTER_A_CLOSURE);
+        }
+        world.observe()?;
+        self.pass_time(world, random)?;
+        captured.sign_for(world);
+        for (participant, request) in std::mem::take(&mut world.held_signatures) {
+            if participant == Participant::Device(host) && lives(world, host) {
+                world.cancel_signature(participant, request.request_id)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The group owner removes a captured group member, which may show the host the group state it holds and be
+    /// answered; it bootstraps again under the same key, and the group owner admits it. What the host owed the removed
+    /// device may still wait in its core (format 7.4, 7.6, 9.7).
+    pub(super) fn key_admitted_again(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        random: &mut dyn Choices,
+    ) -> Result<(), Failure> {
+        self.reach_all(world);
+        if self.group.captured_host.is_some() {
+            return Ok(());
+        }
+        let is_named =
+            |holder: &CapturedDevice| self.group.captured.iter().any(|one| one.reference == holder.reference);
+        let removed: Vec<CapturedDevice> = self.holders.iter().filter(|holder| !is_named(holder)).cloned().collect();
+        let member = one_of(random, &self.captured_members()).filter(|_| removed.is_empty() || random.chance(1, 2));
+        let (device, is_still_named) = match member {
+            Some(member) => (member, true),
+            None => match one_of(random, &removed) {
+                Some(device) => (device, false),
+                None => return Ok(()),
+            },
+        };
+        if is_still_named {
+            if random.chance(1, 2) {
+                self.cut_off_from(world, Participant::Captured(device.position));
+            }
+            self.approve(world, test, &[Change::Remove(&device.reference)])?;
+            self.group.captured.retain(|other| other.reference != device.reference);
+            self.pass_time(world, random)?;
+            self.reach_all(world);
+        }
+        let host = self.group.host.device;
+        world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = random.chance(1, 2);
+        self.captured()?.command(world, &device, "start_session", [])?;
+        self.pass_time(world, random)?;
+        let Some(code) = self.code_of_the_host(world, test)? else {
+            world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = false;
+            return world.settle(Participant::Device(host)).map_err(Into::into);
+        };
+        let name = b"admitted again";
+        let accepted = [("code", json::hex(&code)), ("proposed_name", json::hex(name))];
+        self.captured()?.command(world, &device, "accept_code", accepted)?;
+        world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = false;
+        world.settle(Participant::Device(host))?;
+        self.pass_time(world, random)?;
+        world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = random.chance(1, 2);
+        self.captured()?.command(world, &device, "start_session", [])?;
+        self.pass_time(world, random)?;
+        self.admission(world, test)?;
+        world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = false;
+        world.settle(Participant::Device(host))?;
+        if self.group.captured.iter().any(|one| one.reference == device.reference) {
+            self.meet(ADMITTED_AGAIN);
+        }
+        self.pass_time(world, random)
     }
 
     /// The network brings all it holds but the messages that `stays_behind` picks, which it gives back.

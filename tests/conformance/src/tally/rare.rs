@@ -14,6 +14,7 @@ use cpb_simulator::{Call, Participant, World};
 use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
 
 use super::steps::{Act, Look, Message, Step, Steps};
+use crate::refused_session::is_refused_session;
 
 /// A situation that chance seldom brings about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,7 +54,7 @@ pub enum Rare {
     MessageWhileEventsWaitInTheCore,
     /// A stopped device is given a message.
     MessageToAStoppedDevice,
-    /// The group owner admits a removed device again under the same key (`Tally::moved` sees it).
+    /// The group owner admits a removed device again under the same key (`Tally::names` sees it).
     KeyAdmittedAgain,
     /// The host learns that the key of a device it bootstraps is copied.
     CopiedKeyOfABootstrappedDevice,
@@ -65,11 +66,13 @@ pub enum Rare {
     NoSessionLeft,
     /// A device discards a session announcement for want of room.
     AnnouncementWithoutRoom,
+    /// A core refuses to begin a session for want of room.
+    SessionWithoutRoom,
 }
 
 impl Rare {
     /// Every one of them with its name in the counts of a run.
-    pub const ALL: [(Self, &'static str); 23] = [
+    pub const ALL: [(Self, &'static str); 24] = [
         (Self::MessageWhileRecordsWait, "a message comes while records wait"),
         (Self::MessageAfterAFailedRecord, "a message comes after a record failed"),
         (Self::HostPacketWhileACertificateWaits, "a packet of the host comes while a certificate waits"),
@@ -93,6 +96,7 @@ impl Rare {
         (Self::UpdateAfterAClosureBegan, "an owner key update follows a begun closure"),
         (Self::NoSessionLeft, "a device has no session left"),
         (Self::AnnouncementWithoutRoom, "a session announcement finds no room"),
+        (Self::SessionWithoutRoom, "a session is refused for want of room"),
     ];
 }
 
@@ -130,7 +134,7 @@ struct Memory {
     /// Those of the requests that failed and were not carried out since.
     failed: BTreeSet<RecordName>,
     names: Names,
-    /// It asked for the signature of a group closure.
+    /// The group owner began a group closure on it.
     has_begun_a_closure: bool,
 }
 
@@ -238,15 +242,13 @@ impl Rarities {
         let look = before.get(device).and_then(Option::as_ref);
         match &entry.happening {
             Happening::StoreAsked { store_id, name, .. } => {
+                let is_evidence = name.kind == cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE.0;
+                let comes_late = is_evidence && !(memory.waiting.is_empty() && memory.failed.is_empty());
                 memory.waiting.insert(*store_id, *name);
-                Vec::new()
+                comes_late.then_some(Rare::EvidenceWhileRecordsWait).into_iter().collect()
             }
             Happening::Stored { store_id, written } => memory.answered(*store_id, *written).into_iter().collect(),
             Happening::PowerLost => memory.loses_its_power().into_iter().collect(),
-            Happening::SignatureRequest { message_kind, .. } => {
-                memory.has_begun_a_closure |= *message_kind == cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE;
-                Vec::new()
-            }
             Happening::Event(event) => {
                 let lifts = event.kind == cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED
                     && matches!(&event.detail, EventDetail::Device { suspended: false, .. });
@@ -266,6 +268,11 @@ impl Rarities {
             Happening::Log(logged) => {
                 finds_no_room(logged).then_some(Rare::AnnouncementWithoutRoom).into_iter().collect()
             }
+            Happening::Call(call) if call.function == "cpb_core_sign_group_closure" && call.is_ok() => {
+                memory.has_begun_a_closure = true;
+                Vec::new()
+            }
+            Happening::Call(call) if is_refused_session(call) => vec![Rare::SessionWithoutRoom],
             Happening::Call(call) => ordered(memory, look, call).into_iter().collect(),
             Happening::Delivered { id, .. } => given(world, memory, (device, look), steps.messages.get(id)),
             _ => Vec::new(),

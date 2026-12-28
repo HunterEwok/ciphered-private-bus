@@ -33,14 +33,29 @@ rest
 store-fault 0 1
 new-session 1
 rest
-removal 0
+removal 3
+rest
+new-session
+rest
 new-host
 replay 0
 partition
 partition
 overtaken-packets
-record-fault 0 1 3
+lost-packets
+slow-application 1 3 2 0 0
+new-session
+deliver-some 5
+late-answers
+rest
+failing-record 2 2 1 4 5 3 3
+rest
+record-fault 2 1 3
 next-group-state
+rest
+last-sessions
+admission
+rest
 rest
 copy 0 1
 heard-of-a-copy 0 0 1

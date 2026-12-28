@@ -394,13 +394,14 @@ devices of an attacker: the host is a core device or a captured one and two more
 members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
 takes the revocations back, a captured device passes on in its own session what the host signed, and the
 attacker gives earlier messages again, to their receiver or to another device, brings an owner key update
-alone, cuts a device off and starts a copy of one. Each life takes about half of these kinds of steps, and at
-least one of four that are several steps in a row: a device hears what a copy of it announced, packets come
-again after a revocation was taken back, a former host passes on what a new one that nobody hears yet signed,
-and a transfer to the host overtakes the line packet of its sender. A life takes one of the four more often
-than any other step, after a move of the host to a device of the kind it needs; four lives in a row have the
-four. The last result line of a run, and each life that fails, says how often each situation came about, and a run of
-sixteen lives that all ended well fails if one of the four never came to its last step. `kept_lives.rs` plays
+alone, cuts a device off and starts a copy of one. The storage of a core device fails or loses its power at a request,
+its application is slow to confirm its records, to send its messages or to take its events, and a device runs
+out of sessions. Each life takes about half of these kinds of steps, and at least one of the stories
+(`Move::STORIES` in `conformance/src/lives.rs`), which are several steps in a row, such as a device that hears what
+a copy of it announced, or packets that come again after a revocation was taken back. A life takes its story more
+often than any other step, after a move of the host to a device of the kind it needs; lives in a row have one story
+after another. The last result line of a run, and each life that fails, says how often each situation came about, and
+a run of many lives that all ended well fails if a story never came to its last step. `kept_lives.rs` plays
 lives that are written down, as the next section says. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
@@ -475,6 +476,22 @@ because its numbers grow. The counts change no choice of a run.
 `tools/run_random_tests.py` adds the counts of its rounds up, by run and cipher suite. It shares the processor time out as
 `tools/random_shares.py` says: three quarters go to these five runs. A life in a suite with slow signatures takes up to
 some hundred times as long as one in the suite 0x0001, which therefore gets half of the time of each run.
+
+### A Bug Fix and the Run That Finds the Bug
+
+A change that corrects a bug comes with a test that shows the bug, and says which run would have found it. If a random
+life comes to the situation, the count of what the runs come to shows how often. If it never does, or too seldom for a run
+of minutes, the change gives the random lives what they lack:
+
+- a kind of step (`Move` in `conformance/src/lives.rs`), when no step does what the bug needs;
+- a story, a step of several in a row, when each step exists but chance does not put them one after another;
+- a way in which a store request or an application goes wrong (`conformance/src/lives/store_faults.rs`,
+  `conformance/src/lives/applications.rs`), when the bug needs a record or an event to wait;
+- a situation to count (`conformance/src/tally/rare.rs`), so that a later change of the lives or of the library that
+  leads past it shows among those that `never_came_to` it.
+
+A test plays one order of events; the random lives play the same situation in the middle of others, where the next bug
+of its kind is.
 
 ### Lives That Are Written Down
 

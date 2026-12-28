@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cpb_simulator::device::Call;
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Choices, Faults, Participant, Start, World};
@@ -19,6 +20,7 @@ use crate::manage::{
 };
 use crate::observe::{holds_record, suite_lengths};
 use crate::owed::reason_of_a_stop;
+use crate::refused_session::{had_no_place_left, is_refused_session};
 use crate::{Claim, Failure, Strength, record};
 
 /// The bytes of an `epoch` (format 5).
@@ -208,6 +210,10 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
     let entries = world.history.get(mark..).unwrap_or_default();
     for (place, entry) in entries.iter().enumerate() {
         let participant = entry.participant;
+        let is_put_off = |call: &Call| {
+            let has_no_place = |device| had_no_place_left(world, mark.saturating_add(place), device);
+            is_refused_session(call) && matches!(participant, Participant::Device(device) if has_no_place(device))
+        };
         let after = entries.get(place.saturating_add(1)..).unwrap_or_default();
         if reason_of_a_stop(entry, after) == Some(cpb_stop_reason::CPB_STOP_REMOVED) {
             removed.insert(participant);
@@ -216,7 +222,7 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
             Happening::Call(call) | Happening::Delivered { call, .. } => {
                 let is_stopped = call.status == cpb_status::CPB_STATUS_STOPPED && removed.contains(&participant);
                 let is_judged = !matches!(participant, Participant::Attacker | Participant::Captured(_));
-                if is_judged && !is_stopped && !admits(call.function, call.status) {
+                if is_judged && !is_stopped && !is_put_off(call) && !admits(call.function, call.status) {
                     unlawful.push(format!("{participant:?}: {} returned {:?}", call.function, call.status));
                 }
             }

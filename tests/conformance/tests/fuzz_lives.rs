@@ -33,7 +33,6 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use cpb_conformance::fuzz::{self, Watchdog};
-use cpb_conformance::judge::a_running_group_admits;
 use cpb_conformance::lives::{
     CAPTURED_MEMBERS, CORE_MEMBERS, Life, Move, faults_of_a_life, moves_of_a_life, next_move, unlawful_calls,
 };
@@ -61,7 +60,7 @@ const CLOSED_ONE_IN: u64 = 4;
 /// lost packets.
 const LIVES_THAT_OWE_A_PACKET: usize = 12;
 /// In as many lives that all ended well each story came to its last step at least once.
-const LIVES_THAT_END_THEIR_STORIES: usize = 16;
+const LIVES_THAT_END_THEIR_STORIES: usize = 28;
 
 /// How a life went: how often each situation came about, how many packets devices had to take, and which
 /// condition kept the others from being owed.
@@ -152,9 +151,11 @@ fn play(
         steps.push((world.mark(), label.clone()));
         watchdog.begin(watchdog.too_long(TEST, SECTION, seed, &label));
         let before = tally.before(&world);
+        life.storage.step = steps.len();
         let outcome = life.take(&mut world, TEST, &mut random, next);
         watchdog.end();
         tally.moved((&format!("{next:?}"), next.weight()), before, &world, |device| life.role_of(device));
+        tally.names(life.named_keys());
         let given = played.saturating_mul(STEPS_OF_A_LIFE).saturating_add(round).saturating_add(1);
         fuzz::progress(TEST, given, lives.saturating_mul(STEPS_OF_A_LIFE));
         if let Err(failure) = outcome {
@@ -171,7 +172,7 @@ fn play(
         }
     }
     tally.spent(Stage::End, &mut began);
-    let calls = unlawful_calls(&world, mark, a_running_group_admits);
+    let calls = unlawful_calls(&world, mark, life.admits());
     let account = Account::of(&world, &life);
     let claim = Claim {
         test: TEST,
@@ -193,6 +194,7 @@ fn play(
         }
     }
     tally.spent(Stage::Checks, &mut began);
+    tally.planned_faults(&life.storage);
     tally.life_ends(None, !failed.is_empty());
     for finding in &mut failed {
         *finding = format!("{finding}\nthe life until then: {account:?}");
@@ -288,12 +290,13 @@ mod tests {
     }
 
     #[test]
-    fn four_lives_in_a_row_have_the_four_stories_and_every_suite_meets_each() {
+    fn lives_in_a_row_have_every_story_and_every_suite_meets_each() {
         let of = |life: u64| story_of(SEED ^ life, SUITES.len());
-        let stories: BTreeSet<Option<Move>> = (0..4).map(of).collect();
+        let of_all_stories = u64::try_from(Move::STORIES.len()).unwrap_or_default();
+        let stories: BTreeSet<Option<Move>> = (0..of_all_stories).map(of).collect();
         assert_eq!(stories, Move::STORIES.into_iter().map(Some).collect());
         let suites = u64::try_from(SUITES.len()).unwrap_or_default();
-        let lives = 0..LIVES_OF_A_SUITE.saturating_mul(suites).saturating_mul(4);
+        let lives = 0..LIVES_OF_A_SUITE.saturating_mul(suites).saturating_mul(of_all_stories);
         let met: BTreeSet<_> =
             lives.map(|life| (suite_of(SEED ^ life, &SUITES).map(|suite| suite.0), of(life))).collect();
         assert_eq!(met.len(), SUITES.len().saturating_mul(Move::STORIES.len()));

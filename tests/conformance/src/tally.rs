@@ -25,6 +25,7 @@ use cpb_sys::{cpb_check, cpb_event_kind, cpb_record_kind, cpb_status};
 
 use crate::Failure;
 use crate::json::{Value, object};
+use crate::lives::store_faults::StoreFaults;
 use crate::reached::{Reached, Role, Situation, first_missed};
 use crate::scripts::Script;
 
@@ -322,9 +323,9 @@ pub enum Weight {
 struct LifeSoFar {
     reached: Reached,
     moves: u64,
-    /// The devices that were group members, and those of them that are none now.
-    members: BTreeSet<usize>,
-    removed: BTreeSet<usize>,
+    /// The keys that the group state names, and those that an earlier one named.
+    named: BTreeSet<Vec<u8>>,
+    removed: BTreeSet<Vec<u8>>,
 }
 
 impl LifeSoFar {
@@ -332,14 +333,12 @@ impl LifeSoFar {
         Self { reached: Reached::begin(world), ..Self::default() }
     }
 
-    /// Whether the group owner admitted a device again that was removed.
-    fn is_admitted_again(&mut self, devices: usize, role: impl Fn(usize) -> Option<Role>) -> bool {
-        let is_in_the_group = |device: &usize| !matches!(role(*device), None | Some(Role::RemovedDevice | Role::Copy));
-        let now: BTreeSet<usize> = (0..devices).filter(is_in_the_group).collect();
+    /// Whether the group state that names `now` names a key again that the group owner had removed.
+    fn names_again(&mut self, now: BTreeSet<Vec<u8>>) -> bool {
         let is_again = !now.is_disjoint(&self.removed);
-        self.removed.extend(self.members.difference(&now));
-        self.removed.retain(|device| !now.contains(device));
-        self.members = now;
+        self.removed.extend(self.named.difference(&now).cloned());
+        self.removed.retain(|key| !now.contains(key));
+        self.named = now;
         is_again
     }
 }
@@ -448,23 +447,34 @@ impl Tally {
     ) {
         let Some(before) = before else { return };
         let has_changed = before.has_changed(world);
-        self.life.reached.go_on(world, &role, None);
-        let is_admitted_again = self.life.is_admitted_again(world.devices.len(), &role);
+        self.life.reached.go_on(world, role, None);
         if has_changed && weight == Weight::Acts {
             self.life.moves = self.life.moves.saturating_add(1);
         }
         let mut counts = self.counts.borrow_mut();
-        if is_admitted_again {
-            count(&mut counts.rare, Rare::KeyAdmittedAgain);
-        }
         let taken = counts.moves.entry(name.to_owned()).or_default();
         taken.times = taken.times.saturating_add(1);
         taken.changed = taken.changed.saturating_add(u64::from(has_changed));
     }
 
+    /// The group state names the keys `now`, by their references.
+    pub fn names(&mut self, now: BTreeSet<Vec<u8>>) {
+        if !self.counts_nothing() && self.life.names_again(now) {
+            count(&mut self.counts.borrow_mut().rare, Rare::KeyAdmittedAgain);
+        }
+    }
+
+    /// The store faults that a life planned.
+    pub fn planned_faults(&self, faults: &StoreFaults) {
+        for given in faults.given() {
+            let request = given.met.map(|met| (met.name.kind, met.is_deletion));
+            self.planned_a_fault(given.fault, given.kind, given.fate, request);
+        }
+    }
+
     /// The store fault `fault`, planned for a record of `kind` or for any, came to `fate`, and met `request` if it
     /// met one: the kind of a record, and whether it is a deletion.
-    pub fn planned_a_fault(&self, fault: StoreFault, kind: Option<u32>, fate: FaultFate, request: Option<(u32, bool)>) {
+    fn planned_a_fault(&self, fault: StoreFault, kind: Option<u32>, fate: FaultFate, request: Option<(u32, bool)>) {
         if self.counts_nothing() {
             return;
         }
@@ -549,7 +559,6 @@ mod tests {
 
     const SEED: u64 = 1;
     const DEVICE: usize = 0;
-    const DEVICES: usize = 2;
     const DELIVER: &str = "deliver";
     const REMOVE: &str = "remove a device";
 
@@ -632,14 +641,13 @@ mod tests {
     }
 
     #[test]
-    fn a_device_is_admitted_again_only_after_its_removal() {
+    fn a_key_is_named_again_only_after_its_removal() {
+        const KEYS: [u8; 2] = [1, 2];
         let mut life = LifeSoFar::default();
-        let in_the_group = |role: Role| move |device: usize| (device == DEVICE).then_some(role);
-        assert!(!life.is_admitted_again(DEVICES, in_the_group(Role::Member)));
-        assert!(!life.is_admitted_again(DEVICES, in_the_group(Role::RemovedDevice)));
-        assert!(!life.is_admitted_again(DEVICES, in_the_group(Role::RemovedDevice)));
-        assert!(life.is_admitted_again(DEVICES, in_the_group(Role::Member)));
-        assert!(!life.is_admitted_again(DEVICES, in_the_group(Role::Member)));
+        for (named, is_again) in [(2, false), (1, false), (1, false), (2, true), (2, false)] {
+            let now = KEYS.into_iter().take(named).map(|key| vec![key]).collect();
+            assert_eq!(life.names_again(now), is_again);
+        }
     }
 
     #[test]

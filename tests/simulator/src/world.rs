@@ -1653,6 +1653,12 @@ impl World {
         ))
     }
 
+    /// Whether a write or a deletion of a device failed since it started.
+    #[must_use]
+    pub fn has_failed_since_a_start(&self, position: usize) -> bool {
+        self.failed_since_a_start.contains(&position)
+    }
+
     /// Every device with power that lost a write or a deletion since it started loses its power, and starts again
     /// from the records it holds: until then it may hold more or less than its state asks for. Whether there was
     /// one.

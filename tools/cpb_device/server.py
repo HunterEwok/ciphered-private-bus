@@ -210,7 +210,7 @@ class Server:
             "read": lambda device, request: self.read(device, raw(request, "bytes")),
             "reading_check": lambda device, request: {"check": self.reading_check(device, raw(request, "bytes"))},
             "take_from_owner": lambda device, request: device.take_from_owner(
-                [bytes.fromhex(message) for message in request["messages"]]
+                [bytes.fromhex(message) for message in request["messages"]], optional_raw(request, "copy")
             ),
             "group_copy_check": lambda device, request: {
                 "failed": group_copy.failed_check(device, raw(request, "bytes"), raw(request, "recovery_key")),

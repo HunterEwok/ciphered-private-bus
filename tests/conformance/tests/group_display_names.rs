@@ -5,6 +5,8 @@
 //! 9.7; api.md A.2). A group state that comes in a packet of the host brings them, and
 //! `CPB_EVENT_GROUP_STATE_ACCEPTED` tells them. A `HostLine` carries none: that event is then without names, the
 //! member asks its host for them, and `CPB_EVENT_GROUP_DISPLAY_NAMES` tells them once, for the group state it holds.
+//! While it lacks them it asks once in each session in which it exchanges packets with its host, also after a restart
+//! (format 9.11).
 
 #![deny(
     clippy::unwrap_used,
@@ -14,12 +16,15 @@
 )]
 
 use cpb_conformance::captured::supported_suites;
+use cpb_conformance::catalog::restart;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, bootstrap_with_host_code, hosted_group, new_device_with, settle_network,
     state_of, step, step_ok,
 };
 use cpb_conformance::manage::{Change, approve};
-use cpb_conformance::observe::{held_group_state_update, required};
+use cpb_conformance::observe::{
+    STATE_REQUEST_LENGTH, deliver_holding, held_group_state_update, milliseconds, required,
+};
 use cpb_conformance::runs::open_run_transfer;
 use cpb_conformance::states::message_kind;
 use cpb_conformance::waiting::FEWEST_QUEUED_OUTPUTS;
@@ -39,6 +44,21 @@ const LATER_NAME: &[u8] = b"later name";
 const SHORT_TRANSFER: u32 = 1;
 const ACCEPTED: cpb_event_kind = cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED;
 const NAMES: cpb_event_kind = cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES;
+
+/// How often a member asks its host for the names in a session: once while it lacks them, else never.
+const ASKED_ONCE: usize = 1;
+const NOT_ASKED: usize = 0;
+/// How long a session goes on after the names were lost on the way.
+const SECONDS_WITHOUT_NAMES: u32 = 60;
+
+/// How a group member comes to a new session.
+#[derive(Clone, Copy, Debug)]
+enum NewSession {
+    /// Its application begins one.
+    Begun,
+    /// Its power fails, and it starts again from its records.
+    AfterPowerLoss,
+}
 
 /// What an event told of a group state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +142,66 @@ impl Named {
             told == [Told::nameless(self.unheard())],
         )?;
         Ok((mark, answer))
+    }
+
+    /// As `falls_behind`; the member then has the group state from the `HostLine`, and no packet has gone either way.
+    fn exchanges_no_packet(&mut self, test: &str) -> Result<usize, Failure> {
+        let mark = self.falls_behind(test)?;
+        let _ = deliver_holding(&mut self.world, |envelope| {
+            message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+        })?;
+        let told = self.told_since(mark);
+        step(
+            &self.world,
+            test,
+            "format 7.4; api.md A.2",
+            "a group member that fell behind takes the group state from the HostLine of its host before any packet, \
+             and reports it without names",
+            &listed(&told),
+            told == [Told::nameless(self.unheard())],
+        )?;
+        Ok(mark)
+    }
+
+    /// The member comes to a new session, and the network settles. Gives the mark before it.
+    fn comes_to(&mut self, test: &str, session: NewSession) -> Result<usize, Failure> {
+        let mark = self.world.mark();
+        match session {
+            NewSession::Begun => {
+                let call = self.world.start_session(self.member.device)?;
+                step_ok(&self.world, test, "api.md 3.1, 4.3", call)?;
+                settle_network(&mut self.world, test)?;
+            }
+            NewSession::AfterPowerLoss => restart(&mut self.world, test, self.member.device)?,
+        }
+        Ok(mark)
+    }
+
+    /// How many state request packets the member sent since `mark`: the kind of a packet is sealed, its length is not.
+    fn requests_since(&self, mark: usize) -> usize {
+        self.world
+            .sent_since(self.participant(), mark)
+            .into_iter()
+            .filter(|envelope| {
+                message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+                    && envelope.bytes.len() == STATE_REQUEST_LENGTH
+            })
+            .count()
+    }
+
+    /// Records whether the member sent `expected` state request packets since `mark`; gives how many if not.
+    fn asks(
+        &self,
+        test: &str,
+        says: &str,
+        (mark, expected): (usize, usize),
+        when: &str,
+    ) -> Result<Option<String>, Failure> {
+        let asked = self.requests_since(mark);
+        let observed = format!("{when}: state request packets {asked}, due {expected}");
+        let held = asked == expected;
+        record(&self.world, required(test, &["T-062"], "format 9.7, 9.11", says), &observed, held)?;
+        Ok((!held).then_some(observed))
     }
 
     /// The number of the group state the member did not hear of.
@@ -320,4 +400,102 @@ fn names_of_an_earlier_group_state_are_not_told() -> Result<(), Failure> {
     let more = format!("; the packet with the earlier names {given:?}");
     let failed = run.tells((TEST, suite), says, (mark, &expected), &more)?;
     fail_if_any(TEST, SEED, &failed.into_iter().collect::<Vec<_>>())
+}
+
+/// A group member loses power after it stored the group state from a `HostLine` and before the names came, whether it
+/// has asked for them or not: it asks its host in the session after the restart, and the names are told once.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn names_are_asked_for_again_after_a_power_loss() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/group_display_names.rs::names_are_asked_for_again_after_a_power_loss";
+    let suite = life_cycle_suite();
+    let mut failed = Vec::new();
+    for has_asked in [false, true] {
+        let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+        let mark = if has_asked { run.lacks_names(TEST)?.0 } else { run.exchanges_no_packet(TEST)? };
+        let start = run.comes_to(TEST, NewSession::AfterPowerLoss)?;
+        let when = format!("asked before the power loss {has_asked}");
+        let says = "a group member that lost power while it had a group state from a HostLine without its names asks \
+                    the host for them once in the session after the restart";
+        failed.extend(run.asks(TEST, says, (start, ASKED_ONCE), &when)?);
+        let number = run.unheard();
+        let expected = [Told::nameless(number), Told::named(NAMES, number, UNHEARD_NAME)];
+        let says = "a group member that lost power before the names of its group state came reports them after the \
+                    restart by one CPB_EVENT_GROUP_DISPLAY_NAMES, and the group state no second time";
+        failed.extend(run.tells((TEST, suite), says, (mark, &expected), &format!("; {when}"))?);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The packet with the names is lost: the member does not ask again in that session, asks once in the next one, and
+/// the names are told once.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn names_lost_on_the_way_come_in_the_next_session() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/group_display_names.rs::names_lost_on_the_way_come_in_the_next_session";
+    let suite = life_cycle_suite();
+    let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+    let (mark, _lost) = run.lacks_names(TEST)?;
+    let mut failed = Vec::new();
+    let _ = run.packets_come_again(mark)?;
+    settle_network(&mut run.world, TEST)?;
+    let later = run.world.now.saturating_add(milliseconds(SECONDS_WITHOUT_NAMES));
+    for device in [run.member.device, run.group.host.device] {
+        let call = run.world.tell_time(device, later)?;
+        step_ok(&run.world, TEST, "api.md 4.2", call)?;
+    }
+    settle_network(&mut run.world, TEST)?;
+    let says = "a group member asks its host for the names of its group state once in a session, also when the answer \
+                is lost";
+    failed.extend(run.asks(TEST, says, (mark, ASKED_ONCE), "in the session in which the answer was lost")?);
+    let next = run.comes_to(TEST, NewSession::Begun)?;
+    let says = "a group member that still lacks the names of its group state asks its host for them once in its next \
+                session";
+    failed.extend(run.asks(TEST, says, (next, ASKED_ONCE), "in the next session")?);
+    let number = run.unheard();
+    let expected = [Told::nameless(number), Told::named(NAMES, number, UNHEARD_NAME)];
+    let says = "names that were lost on the way and came in the next session are reported by one \
+                CPB_EVENT_GROUP_DISPLAY_NAMES";
+    failed.extend(run.tells((TEST, suite), says, (mark, &expected), "")?);
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member that has the names of its group state, from a `HostLine` and the packet after it or from a packet
+/// alone, neither asks for them nor tells them again, in a new session and after a power loss.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn stored_names_are_not_asked_for_again() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/group_display_names.rs::stored_names_are_not_asked_for_again";
+    let suite = life_cycle_suite();
+    let mut failed = Vec::new();
+    for is_behind in [true, false] {
+        let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+        let number = run.unheard();
+        let (mark, expected) = if is_behind {
+            let mark = run.falls_behind(TEST)?;
+            settle_network(&mut run.world, TEST)?;
+            (mark, vec![Told::nameless(number), Told::named(NAMES, number, UNHEARD_NAME)])
+        } else {
+            let mark = run.world.mark();
+            approve(&mut run.world, TEST, &run.group, &[Change::GroupName(LATER_NAME)])?;
+            (mark, vec![Told::named(ACCEPTED, number, LATER_NAME)])
+        };
+        for session in [NewSession::Begun, NewSession::AfterPowerLoss] {
+            let when = format!("group state from a HostLine {is_behind}, new session {session:?}");
+            let start = run.comes_to(TEST, session)?;
+            let says = "a group member that has stored the names of its group state does not ask its host for them in \
+                        a new session, also after a power loss";
+            failed.extend(run.asks(TEST, says, (start, NOT_ASKED), &when)?);
+            let says = "a group member that has reported the names of its group state reports neither them nor the \
+                        group state again in a new session, also after a power loss";
+            failed.extend(run.tells((TEST, suite), says, (mark, &expected), &format!("; {when}"))?);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

@@ -25,7 +25,7 @@ use std::collections::btree_map::Entry;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use cpb_simulator::world::{PlannedFault, RecordFault, StoreFault};
+use cpb_simulator::world::{MetFault, PlannedFault, RecordFault, StoreFault};
 use cpb_simulator::{Choices, Faults, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
 
@@ -38,6 +38,7 @@ use crate::judge::{a_group_with_failing_storage_admits, a_running_group_admits};
 use crate::lives::{CORE_MEMBERS, FAULT_ONE_IN, Life, Move, unlawful_calls};
 use crate::reached::{Met, Reached, Role, Situation, counted, first_missed};
 use crate::schedules::{pick, tell_the_run};
+use crate::tally::{FaultFate, Stage, Tally, Weight};
 use crate::{Claim, Failure, Outcome, SUITES, Strength, record};
 
 /// The bytes of the header and of each step.
@@ -176,6 +177,14 @@ impl Act {
 
     fn name(self) -> &'static str {
         Self::NUMBERED.iter().find(|(_, _, act)| *act == self).map_or("", |(_, name, _)| name)
+    }
+
+    /// What the step is to the length of a life.
+    const fn weight(self) -> Weight {
+        match self {
+            Self::Move(step) => step.weight(),
+            Self::DeliverMessage | Self::LoseMessage | Self::StoreFault | Self::RecordFault => Weight::Delivers,
+        }
     }
 
     /// Whether a store request may go wrong in the step: the others hold a device to what the text says of a call
@@ -512,6 +521,17 @@ impl Times {
         }
     }
 
+    /// The time of the parts by the stages of a life.
+    fn stages(self) -> [(Stage, Duration); 4] {
+        let checks = self.records.saturating_add(self.full_load);
+        [
+            (Stage::Beginning, self.beginning),
+            (Stage::Moves, self.steps),
+            (Stage::End, self.end),
+            (Stage::Checks, checks),
+        ]
+    }
+
     /// The time of all parts.
     #[must_use]
     pub fn whole(&self) -> Duration {
@@ -544,17 +564,11 @@ struct GivenFault {
     /// The number of its step.
     step: usize,
     fault: StoreFault,
+    /// The number of the kind of record it is for; none for one of any.
+    kind: Option<u32>,
     fate: FaultFate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FaultFate {
-    /// No store request it is for came yet.
-    Waits,
-    /// It met one.
-    Met,
-    /// The fault of a later step took its place before one came.
-    Replaced,
+    /// The request that it met.
+    met: Option<MetFault>,
 }
 
 impl fmt::Display for GivenFault {
@@ -600,6 +614,8 @@ enum Due {
 pub struct Player {
     test: &'static str,
     watchdog: Watchdog,
+    /// Counts what the lives come to.
+    tally: Tally,
     kept: BTreeMap<(u32, Beginning), (World, Life)>,
 }
 
@@ -607,7 +623,13 @@ impl Player {
     /// A player for `test`.
     #[must_use]
     pub fn new(test: &'static str) -> Self {
-        Self { test, watchdog: Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP), kept: BTreeMap::new() }
+        Self::counting(test, Tally::silent(test))
+    }
+
+    /// A player for `test` that counts in `tally` what its lives come to.
+    #[must_use]
+    pub fn counting(test: &'static str, tally: Tally) -> Self {
+        Self { test, watchdog: Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP), tally, kept: BTreeMap::new() }
     }
 
     /// The group that `script` begins with, whose devices have started from their records: their random values
@@ -634,7 +656,8 @@ impl Player {
     /// The group could not be brought to its beginning, or the result line cannot be written.
     pub fn play(&mut self, name: &str, script: &Script, judged: Judged, is_told: bool) -> Result<Played, Failure> {
         let began = Instant::now();
-        let (world, life) = self.begin(script)?;
+        let (mut world, life) = self.begin(script)?;
+        self.tally.life_begins(&mut world);
         let times = Times { beginning: began.elapsed(), ..Times::default() };
         let mark = world.mark();
         let mut run = Run {
@@ -649,7 +672,7 @@ impl Player {
             doing: "",
         };
         let outcome = run
-            .take_the_steps(self.test, &self.watchdog, script)
+            .take_the_steps(self.test, &self.watchdog, &mut self.tally, script)
             .and_then(|()| run.end(self.test, script.end))
             .and_then(|()| run.judge(self.test, mark, judged));
         let met = run.life.met().clone();
@@ -674,7 +697,15 @@ impl Player {
         }
         // The run was put to as much of it as was asked for.
         run.world.leave_out_the_ending();
+        for given in &run.faults {
+            let request = given.met.map(|met| (met.name.kind, met.is_deletion));
+            self.tally.planned_a_fault(given.fault, given.kind, given.fate, request);
+        }
+        for (stage, time) in run.times.stages() {
+            self.tally.took(stage, time);
+        }
         let reached = run.reached.situations;
+        self.tally.life_ends(Some(&reached), finding.is_some());
         let missed = missed(script, &reached, &run.faults);
         Ok(Played { finding, kind, times: run.times, met, reached, missed })
     }
@@ -740,7 +771,13 @@ impl Run {
         format!("{}: {}", self.doing, kind_of(said))
     }
 
-    fn take_the_steps(&mut self, test: &str, watchdog: &Watchdog, script: &Script) -> Result<(), Failure> {
+    fn take_the_steps(
+        &mut self,
+        test: &str,
+        watchdog: &Watchdog,
+        tally: &mut Tally,
+        script: &Script,
+    ) -> Result<(), Failure> {
         let began = Instant::now();
         self.world.faults = script.faults;
         for (number, step) in (1_usize..).zip(&script.steps) {
@@ -749,9 +786,11 @@ impl Run {
             self.doing = step.act.name();
             watchdog.begin(watchdog.too_long(test, SECTION, u64::from(script.seed), &format!("{label} of\n{script}")));
             let ends_before = self.ends_of_stories();
+            let before = tally.before(&self.world);
             let taken = self.take(test, number, *step);
             watchdog.end();
             self.look(&ends_before);
+            tally.moved((step.act.name(), step.act.weight()), before, &self.world, |_| None);
             taken.map_err(|failure| format!("{label}: {failure:?}"))?;
         }
         self.steps.push((self.world.mark(), AFTER_THE_STEPS.to_owned()));
@@ -810,13 +849,18 @@ impl Run {
     fn of_the_last_fault(&mut self, fate: FaultFate) {
         if let Some(given) = self.faults.last_mut().filter(|given| given.fate == FaultFate::Waits) {
             given.fate = fate;
+            given.met = self.world.met_fault.filter(|_| fate == FaultFate::Met);
         }
     }
 
     /// From now on `due` is the fault that is to come.
     fn gives_a_fault(&mut self, step: usize, fault: StoreFault, due: Due) {
         self.of_the_last_fault(FaultFate::Replaced);
-        self.faults.push(GivenFault { step, fault, fate: FaultFate::Waits });
+        let kind = match &due {
+            Due::Numbered(_) => None,
+            Due::OfARecord(planned) => Some(planned.kind.0),
+        };
+        self.faults.push(GivenFault { step, fault, kind, fate: FaultFate::Waits, met: None });
         self.due = Some(due);
     }
 

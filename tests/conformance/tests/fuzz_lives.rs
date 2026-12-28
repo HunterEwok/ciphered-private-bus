@@ -30,6 +30,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::judge::a_running_group_admits;
@@ -38,6 +39,7 @@ use cpb_conformance::lives::{
 };
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::schedules::tell_the_run;
+use cpb_conformance::tally::{Stage, Tally};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::{Random, World};
 use cpb_sys::cpb_cipher_suite;
@@ -120,11 +122,12 @@ fn found(world: &World, observed: String) -> Result<String, Failure> {
 
 /// Plays the life of `seed`, the one numbered `played` of the run; gives its findings and its account.
 fn play(
-    watchdog: &Watchdog,
+    (watchdog, tally): (&Watchdog, &mut Tally),
     (seed, suite, story): (u64, cpb_cipher_suite, Move),
     (played, lives): (u64, u64),
     is_told: bool,
 ) -> Result<(Vec<String>, Account), Failure> {
+    let mut began = Instant::now();
     let mut failed = Vec::new();
     let mut world = World::new(seed);
     let mut random = Random::new(seed);
@@ -139,6 +142,8 @@ fn play(
     );
     let mut life = Life::begin(&mut world, TEST, suite, has_a_captured_host, (CORE_MEMBERS, CAPTURED_MEMBERS))?;
     world.faults = faults_of_a_life(&mut random);
+    tally.life_begins(&mut world);
+    tally.spent(Stage::Beginning, &mut began);
     let mark = world.mark();
     let mut steps = Vec::new();
     for round in 0..STEPS_OF_A_LIFE {
@@ -146,8 +151,10 @@ fn play(
         let label = format!("{name}, step {round} ({next:?})");
         steps.push((world.mark(), label.clone()));
         watchdog.begin(watchdog.too_long(TEST, SECTION, seed, &label));
+        let before = tally.before(&world);
         let outcome = life.take(&mut world, TEST, &mut random, next);
         watchdog.end();
+        tally.moved((&format!("{next:?}"), next.weight()), before, &world, |device| life.role_of(device));
         let given = played.saturating_mul(STEPS_OF_A_LIFE).saturating_add(round).saturating_add(1);
         fuzz::progress(TEST, given, lives.saturating_mul(STEPS_OF_A_LIFE));
         if let Err(failure) = outcome {
@@ -155,6 +162,7 @@ fn play(
             break;
         }
     }
+    tally.spent(Stage::Moves, &mut began);
     if failed.is_empty() {
         steps.push((world.mark(), format!("{name}, after its steps")));
         let ended = if is_closed { life.closes(&mut world, TEST) } else { life.works_again(&mut world, TEST) };
@@ -162,6 +170,7 @@ fn play(
             failed.push(found(&world, format!("{name}, after its steps: {failure:?}"))?);
         }
     }
+    tally.spent(Stage::End, &mut began);
     let calls = unlawful_calls(&world, mark, a_running_group_admits);
     let account = Account::of(&world, &life);
     let claim = Claim {
@@ -183,6 +192,8 @@ fn play(
             failed.push(format!("{name}, at rest: {failure}"));
         }
     }
+    tally.spent(Stage::Checks, &mut began);
+    tally.life_ends(None, !failed.is_empty());
     for finding in &mut failed {
         *finding = format!("{finding}\nthe life until then: {account:?}");
     }
@@ -235,10 +246,12 @@ fn fuzz_lives_of_a_group() -> Result<(), Failure> {
     let lives = u64::try_from(seeds.len()).unwrap_or(u64::MAX);
     let mut failed = Vec::new();
     let mut account = Account::default();
+    let mut tally = Tally::begin(TEST)?;
     for (played, seed) in (0_u64..).zip(&seeds) {
         let suite = suite_of(*seed, &suites).ok_or("no cipher suite has the life")?;
         let story = story_of(*seed, suites.len()).ok_or("no story is left for the life")?;
-        let (findings, of_the_life) = play(&watchdog, (*seed, suite, story), (played, lives), asked.is_some())?;
+        let (findings, of_the_life) =
+            play((&watchdog, &mut tally), (*seed, suite, story), (played, lives), asked.is_some())?;
         failed.extend(findings);
         account.add(of_the_life);
     }

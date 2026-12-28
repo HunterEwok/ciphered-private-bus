@@ -32,16 +32,13 @@ use cpb_conformance::found::name_of;
 use cpb_conformance::observe::{require_suites, supported_suites};
 use cpb_conformance::reached::{Situation, counted};
 use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Played, Player, Script, Times};
+use cpb_conformance::tally::{KEPT_LIFE_EXTENSION, KEPT_LIVES, Tally};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, fuzz, record};
 use cpb_simulator::{Random, World};
 use cpb_sys::cpb_cipher_suite;
 
 /// The variable that names a file or a folder of lives to play in place of `KEPT_LIVES`.
 const KEPT_LIVES_VARIABLE: &str = "CPB_KEPT_LIVES";
-/// The folder of the lives that are kept.
-const KEPT_LIVES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/kept-lives");
-/// What the name of a kept life ends with.
-const KEPT_LIFE_EXTENSION: &str = "txt";
 /// The interface, whose functions a kept life may name.
 const HEADER: &str = include_str!("../../../include/cpb.h");
 /// The seed of the random scripts, unless `CPB_FUZZ_SEED` gives another; each life mixes in its number.
@@ -182,7 +179,7 @@ fn fuzz_written_lives_of_a_group() -> Result<(), Failure> {
     let lives = fuzz::inputs().div_ceil(steps).max(1);
     let asked = fuzz::schedule_seed_asked()?;
     let seeds = asked.map_or_else(|| (0..lives).map(|life| run_seed ^ life).collect(), |asked| vec![asked]);
-    let mut player = Player::new(TEST);
+    let mut player = Player::counting(TEST, Tally::begin(TEST)?);
     let mut failed = Vec::new();
     for (played, seed) in (1_u64..).zip(seeds) {
         let script = script_of(seed, &suites).ok_or("no script for the seed")?;

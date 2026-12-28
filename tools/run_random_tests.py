@@ -12,9 +12,10 @@ new or empty and receives what the run finds. The run ends at Ctrl-C or at SIGTE
 started, and prints its summary then.
 
 Each fuzzer and each target runs in rounds, and as many rounds run side by side as there are jobs, also
-several of one fuzzer. The next round goes to the one that has had the least time so far. Each round has
-other inputs: its seed comes from the seed of the run, the name of the fuzzer and the number of the round, so
-that a run with the same seed gives the same rounds again. The targets keep the inputs that reach new code in
+several of one fuzzer. tools/random_shares.py says which part of the time each gets, and the next round goes to
+the one that is furthest behind its part; the runs of a whole group get most, each in one cipher suite at a time.
+Each round has other inputs: its seed comes from the seed of the run, the name of the fuzzer and the number of the
+round, so that a run with the same seed gives the same rounds again. The targets keep the inputs that reach new code in
 the corpus folder, FOLDER/corpus without --corpus, from which the next run goes on.
 
 A finding ends its round and not the run. Findings of one check that differ only in
@@ -22,7 +23,8 @@ their numbers, in the changes that made an input or in the state it met are one 
 FOLDER/findings/kind-N keeps the first cases of a kind, each with what was expected and observed, the command
 that repeats it, the end of the output, the input of a target, and what a second run of the same inputs gave;
 later cases are counted. FOLDER/findings/kinds.txt lists the kinds, kinds.json does for a program, and
-FOLDER/result.json has the seed, the rounds and the inputs of the run.
+FOLDER/result.json has the seed, the rounds and the inputs of the run, and for each fuzzer its rounds, inputs and
+seconds. FOLDER/counts.json has what the runs of a group came to (CPB_FUZZ_TALLY, tests/README.md), by fuzzer.
 
 --report-seconds  how often a line says how far the run is
 --memory-gib      the memory that all rounds may hold together: above it the largest process is ended, which
@@ -35,6 +37,7 @@ The exit status is 0 if nothing was found, 1 if something was, and 2 if the run 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -45,11 +48,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import random_counts
 import random_findings
+import random_shares
 import run_fuzzers
 import run_suite_fuzzers
 import run_tests
 from process_groups import BYTES_OF_A_GIB, Processes, StoppedError, say
+from random_counts import Counts
 from random_findings import Case, Findings
 
 NOTHING_FOUND, FOUND, NOT_STARTED = 0, 1, 2
@@ -66,6 +72,8 @@ INPUT_SECONDS_VARIABLE = "CPB_FUZZ_INPUT_SECONDS"
 PROGRESS_VARIABLE = "CPB_FUZZ_PROGRESS"
 RESULTS_VARIABLE = "CPB_RESULTS_LOG"
 LIBRARY_VARIABLE = "CPB_LIBRARY_DIR"
+# The counts of a round, in its folder.
+TALLY_FILE = "tally.json"
 # The seed of libFuzzer has 32 bits, and 0 asks for one of its own.
 LARGEST_TARGET_SEED = 0xFFFF_FFFF
 
@@ -80,13 +88,24 @@ class Work:
     """A fuzzer or a target, and what its rounds have given so far."""
 
     name: str
+    share: float = 1
     rounds: int = 0
     inputs: int = 0
     seconds: float = 0
     started: dict[int, float] = field(default_factory=dict)
+    counts: Counts = field(default_factory=dict)
+
+    @property
+    def test(self) -> str:
+        """What its findings are called."""
+        return self.name
 
     def time_so_far(self, now: float) -> float:
         return self.seconds + sum(now - start for start in self.started.values())
+
+    def progress(self, now: float) -> float:
+        """How far it is: the work whose time is the least for its share comes next."""
+        return self.time_so_far(now) / self.share
 
     def play(self, number: int, run: Run, folder: Path) -> tuple[int, list[Case]]:
         """Plays the round with this number, whose files go to `folder`; gives its inputs and its findings."""
@@ -96,6 +115,11 @@ class Work:
         """The inputs that a round which is not at its end has given, by its files."""
         raise NotImplementedError
 
+    def cases_so_far(self, number: int, run: Run, folder: Path) -> list[Case]:
+        """What a round found that was ended before its end, by its files."""
+        del number, run, folder
+        return []
+
 
 @dataclass
 class SuiteFuzzer(Work):
@@ -103,13 +127,33 @@ class SuiteFuzzer(Work):
 
     suite: str = ""
     program: run_tests.Program | None = None
+    part: random_shares.Part | None = None
+
+    @property
+    def test(self) -> str:
+        return self.name.removesuffix(f" {self.part.suite}") if self.part else self.name
+
+    def variables(self, seed: int) -> dict[str, str]:
+        """The variables that make the round with this seed."""
+        of_a_round = run_suite_fuzzers.variables(seed)
+        return of_a_round | self.of_its_suite(self.part.inputs) if self.part else of_a_round
+
+    def of_its_suite(self, inputs: int | None = None) -> dict[str, str]:
+        if self.part is None:
+            return {}
+        given = {} if inputs is None else {run_suite_fuzzers.INPUTS_VARIABLE: str(inputs)}
+        return {run_tests.ONLY_SUITE: self.part.suite, **given}
 
     def start(self, run: Run, folder: Path, variables: Mapping[str, str]) -> tuple[int, bool, list[dict[str, object]]]:
         """Runs the fuzzer; gives its exit status, whether it was ended for its memory, and its failed checks."""
         results = folder / "results.jsonl"
         results.unlink(missing_ok=True)
-        files = {RESULTS_VARIABLE: str(results), PROGRESS_VARIABLE: str(folder / "progress.txt")}
-        command = [self.program.path, "--exact", self.name, "--include-ignored", "--test-threads=1"]
+        files = {
+            RESULTS_VARIABLE: str(results),
+            PROGRESS_VARIABLE: str(folder / "progress.txt"),
+            random_counts.TALLY_VARIABLE: str(folder / TALLY_FILE),
+        }
+        command = [self.program.path, "--exact", self.test, "--include-ignored", "--test-threads=1"]
         status, too_large = run.processes.run(
             command,
             self.program.folder,
@@ -119,7 +163,7 @@ class SuiteFuzzer(Work):
         return status, too_large, random_findings.failed_checks(results) if status else []
 
     def play(self, number: int, run: Run, folder: Path) -> tuple[int, list[Case]]:
-        variables = run_suite_fuzzers.variables(run_suite_fuzzers.seed_of_round(run.seed, self.name, number))
+        variables = self.variables_of(number, run)
         status, too_large, checks = self.start(run, folder, variables)
         inputs = self.inputs_so_far(folder)
         if not status:
@@ -129,18 +173,29 @@ class SuiteFuzzer(Work):
             checks = [{"observed": "the round held the most memory when all rounds together passed the limit"}]
         elif not checks:
             checks = [{"observed": f"no failed check: {random_findings.failure_in(output, status)}"}]
+        return inputs, self.cases_of(checks, variables, output)
+
+    def variables_of(self, number: int, run: Run) -> dict[str, str]:
+        return self.variables(run_suite_fuzzers.seed_of_round(run.seed, self.name, number))
+
+    def cases_of(self, checks: list[dict[str, object]], variables: dict[str, str], output: str) -> list[Case]:
         cases = []
         for check in random_findings.without_repeats(checks):
-            asked = random_findings.variables_in(str(check["observed"])) or variables
-            cases.append(Case(self.name, check, self.command(asked), output, variables=asked))
-        return inputs, cases
+            told = random_findings.variables_in(str(check["observed"]))
+            asked = self.of_its_suite() | told if told else variables
+            cases.append(Case(self.test, check, self.command(asked), output, variables=asked))
+        return cases
+
+    def cases_so_far(self, number: int, run: Run, folder: Path) -> list[Case]:
+        checks = random_findings.failed_checks(folder / "results.jsonl")
+        return self.cases_of(checks, self.variables_of(number, run), random_findings.end_of(folder / "output.txt"))
 
     def inputs_so_far(self, folder: Path) -> int:
         return random_findings.inputs_given(folder / "progress.txt")
 
     def command(self, variables: Mapping[str, str]) -> str:
         settings = " ".join(f"{name}={text}" for name, text in variables.items())
-        return f"{settings} python3 tools/run_tests.py --suite {self.suite} --filter {self.name}"
+        return f"{settings} python3 tools/run_tests.py --suite {self.suite} --filter {self.test}"
 
     def play_again(self, case: Case, run: Run, folder: Path) -> str:
         """Gives the same inputs once more, and says what came of it."""
@@ -230,7 +285,7 @@ class Run:
     def play_round(self) -> None:
         with self.lock:
             now = time.monotonic()
-            work = min(self.works, key=lambda each: (each.time_so_far(now), len(each.started)))
+            work = min(self.works, key=lambda each: (each.progress(now), len(each.started)))
             number = work.rounds + len(work.started)
             work.started[number] = now
         folder = self.folder_of(work, number)
@@ -239,19 +294,27 @@ class Run:
             inputs, cases = work.play(number, self, folder)
         except StoppedError:
             # The round is not at its end, but its inputs were given.
-            with self.lock:
-                work.inputs += work.inputs_so_far(folder)
+            self.count(work, number, work.inputs_so_far(folder), folder)
+            for case in work.cases_so_far(number, self, folder):
+                self.findings.add(case)
             raise
+        self.count(work, number, inputs, folder)
         with self.lock:
-            work.seconds += time.monotonic() - work.started.pop(number)
             work.rounds += 1
-            work.inputs += inputs
         for case in cases:
             self.keep(work, case, folder)
         random_findings.remove(folder)
 
+    def count(self, work: Work, number: int, inputs: int, folder: Path) -> None:
+        """Adds what a round gave and came to, at its end or when it was ended."""
+        counts = random_counts.read(folder / TALLY_FILE)
+        with self.lock:
+            work.seconds += time.monotonic() - work.started.pop(number)
+            work.inputs += inputs
+            work.counts = random_counts.together(work.counts, counts)
+
     def folder_of(self, work: Work, number: int) -> Path:
-        return self.folder / "rounds" / f"{work.name}-{number}"
+        return self.folder / "rounds" / f"{work.name.replace(' ', '-')}-{number}"
 
     def keep(self, work: Work, case: Case, folder: Path) -> None:
         kind, place = self.findings.add(case)
@@ -281,24 +344,35 @@ class Run:
 
     def summary(self) -> str:
         now = time.monotonic()
-        lines = [f"{'fuzzer':<42}{'rounds':>9}{'inputs':>16}{'processor min':>15}{'findings':>10}"]
+        lines = [f"{'fuzzer':<48}{'rounds':>9}{'inputs':>16}{'processor min':>15}{'findings':>10}"]
         for work in self.works:
-            found = self.findings.of_test(work.name)
+            found = self.findings.of_test(work.test)
             minutes = work.time_so_far(now) / SECONDS_OF_A_MINUTE
-            lines.append(f"{work.name:<42}{work.rounds:>9}{work.inputs:>16}{minutes:>15.0f}{found:>10}")
+            lines.append(f"{work.name:<48}{work.rounds:>9}{work.inputs:>16}{minutes:>15.0f}{found:>10}")
         return "\n".join([*lines, *self.findings.listed()])
 
 
 def suite_works() -> list[Work] | None:
     """The fuzzers of both suites, built; none if those of a suite do not build or there are none."""
+    cipher_suites = run_tests.supported_cipher_suites(os.environ.get(LIBRARY_VARIABLE))
     works: list[Work] = []
+    others: list[Work] = []
     for suite in run_tests.SUITES:
         found = run_suite_fuzzers.fuzzers_of(suite)
         if not found:
             print(f"the suite {suite} gave no fuzzer to run")
             return None
-        works += [SuiteFuzzer(name=fuzzer.test, suite=suite, program=fuzzer.program) for fuzzer in found]
-    return works
+        for fuzzer in found:
+            parts = random_shares.by_suite(fuzzer.test, cipher_suites)
+            works += [
+                SuiteFuzzer(f"{fuzzer.test} {part.suite}", part.share, suite=suite, program=fuzzer.program, part=part)
+                for part in parts
+            ]
+            if not parts:
+                others.append(SuiteFuzzer(fuzzer.test, suite=suite, program=fuzzer.program))
+    for other in others:
+        other.share = random_shares.OTHER_FUZZERS / len(others)
+    return works + others
 
 
 def target_works(folder: Path, corpus: Path) -> list[Work] | None:
@@ -315,7 +389,8 @@ def target_works(folder: Path, corpus: Path) -> list[Work] | None:
             command = run_fuzzers.cargo_fuzz("cmin", target, str(corpus / target))
             if subprocess.run(command, cwd=run_fuzzers.ROOT, capture_output=True, check=False).returncode:
                 say(f"the corpus of {target} stays as it is: cargo fuzz cmin failed")
-    return [Target(name=target) for target in run_fuzzers.TARGETS]
+    share = random_shares.TARGETS / len(run_fuzzers.TARGETS)
+    return [Target(name=target, share=share) for target in run_fuzzers.TARGETS]
 
 
 def read_arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -354,7 +429,12 @@ def main(argv: list[str] | None = None) -> int:
     say(f"seed {arguments.seed}, {arguments.jobs} rounds side by side of {len(works)} fuzzers")
     run.go(arguments.jobs, arguments.report_seconds, int(arguments.memory_gib * BYTES_OF_A_GIB))
     totals = {"rounds": sum(work.rounds for work in works), "inputs": sum(work.inputs for work in works)}
-    random_findings.write_result(folder, {"seed": arguments.seed, **totals})
+    by_fuzzer = {
+        work.name: {"rounds": work.rounds, "inputs": work.inputs, "seconds": round(work.seconds)} for work in works
+    }
+    random_findings.write_result(folder, {"seed": arguments.seed, **totals, "fuzzers": by_fuzzer})
+    counts = {work.name: work.counts for work in works if work.counts}
+    (folder / random_counts.COUNTS_FILE).write_text(json.dumps(counts) + "\n")
     print(run.summary(), flush=True)
     if run.broken:
         print(f"the run ended by itself: {run.broken[0]!r}")

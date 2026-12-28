@@ -436,6 +436,7 @@ These variables before the command change the run:
 | `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
 | `CPB_FUZZ_STORE_FAULT` | the one run of the tests `long_store_faults_` to play again, by the test that the finding names, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
+| `CPB_FUZZ_TALLY` | a file that gets what the lives of a run of a whole group came to, as one JSON object ([What a Run Comes To](#what-a-run-comes-to)) | nothing is counted |
 | `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails, and of which it notes in `CPB_FUZZ_PROGRESS` what each came to | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as
@@ -448,6 +449,32 @@ was asked, sent, took, reported and logged, each write and deletion its core ask
 the records it held at each startup, in order, and what it holds at the end. A value of a seed
 that is no number ends the run. An input whose calls have not returned within the limit ends the run with the
 result line of that input, which names the limit, as a fuzzer does with a hang.
+
+### What a Run Comes To
+
+A run that finds nothing says little as long as nobody knows what it tried. The runs of a whole group
+(`fuzz_lives_of_a_group`, `fuzz_written_lives_of_a_group`, `fuzz_schedules_with_failing_storage`,
+`fuzz_new_devices_with_failing_storage`, `fuzz_one_group_lives_on`) count what their lives came to
+(`conformance/src/tally.rs`) and write it to the file that `CPB_FUZZ_TALLY` names:
+
+| Name | What it counts |
+| --- | --- |
+| `moves` | for each kind of move, how often it was `taken`, and how often it `changed` something: a device did more than answer the call |
+| `lives_by_moves_that_changed` | the lives by their length: how many moves changed something, without those that only deliver messages |
+| `store_faults` | for each way in which a store request goes wrong and each kind of record, how many were `planned`; the requests they `met`; how many another one `replaced`, and how many `never_came` about |
+| `store_requests` | for each kind of record, what became of the requests to write and to delete it |
+| `statuses`, `refusals`, `events` | the statuses each function returned, the checks by which messages were refused, and the events |
+| `situations` | how often each situation came about that chance seldom brings, such as a message that comes while records wait, and how many lives came to all that a life of `conformance/kept-lives` is kept for; `never_came_to` names those that never did |
+| `standings` | how two devices stood to each other: whose group state is the later one, which of them is the host, which holds the current session of the other, which shows the permission, whether the first answered the session of the second, and what became of that answer. `Unknown` is what the interface and the network do not show |
+| `transitions` | a standing, what happened, and the standing after it |
+| `milliseconds` | how long the lives took: to begin, for their moves, to come to rest, and for the checks there |
+
+No epoch, group state number or boot count is part of a standing: a run that lasts longer does not come to new ones only
+because its numbers grow. The counts change no choice of a run.
+
+`tools/run_random_tests.py` adds the counts of its rounds up, by run and cipher suite. It shares the processor time out as
+`tools/random_shares.py` says: three quarters go to these five runs. A life in a suite with slow signatures takes up to
+some hundred times as long as one in the suite 0x0001, which therefore gets half of the time of each run.
 
 ### Lives That Are Written Down
 

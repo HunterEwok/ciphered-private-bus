@@ -40,6 +40,7 @@ use crate::owed::{reason_of_a_stop, what_followed};
 use crate::reached::Role;
 use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
+use crate::tally::Weight;
 
 mod stories;
 
@@ -164,6 +165,15 @@ impl Move {
             Self::NewHostNotHeard => &[stories::PASSED_ON_UNHEARD],
             Self::OvertakenPackets => &[stories::OVERTOOK],
             _ => &[],
+        }
+    }
+
+    /// What the move is to the length of a life.
+    #[must_use]
+    pub const fn weight(self) -> Weight {
+        match self {
+            Self::Deliver | Self::Rest => Weight::Delivers,
+            _ => Weight::Acts,
         }
     }
 
@@ -327,13 +337,11 @@ impl Life {
     #[must_use]
     pub fn role_of(&self, device: usize) -> Option<Role> {
         let is_the_device = |member: &Member| member.device == device;
-        let is_host = self.group.captured_host.is_none() && is_the_device(&self.group.host);
         match &self.copied {
             Some((_, copy)) if *copy == device => Some(Role::Copy),
             Some((copied, _)) if is_the_device(copied) => Some(Role::CopiedMember),
-            _ if is_host => Some(Role::Host),
             _ if self.removed.iter().any(is_the_device) => Some(Role::RemovedDevice),
-            _ => self.group.members.iter().any(is_the_device).then_some(Role::Member),
+            _ => self.group.role_of(device),
         }
     }
 

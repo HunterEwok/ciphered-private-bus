@@ -38,6 +38,7 @@
 )]
 
 use std::collections::BTreeSet;
+use std::time::Instant;
 
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::group::{
@@ -51,6 +52,7 @@ use cpb_conformance::schedules::{
     approve_next_name, devices, epoch_of_copy, make_host, pick, powered, send_a_transfer, starts_beside_a_kept_record,
     suspend_or_cancel, tell_the_run, unlawful_calls, works_again,
 };
+use cpb_conformance::tally::{Stage, Tally, Weight};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::world::StorePolicy;
@@ -126,6 +128,16 @@ enum Action {
     /// The same while the deletion of the record of a request fails; then another new device arrives, and the
     /// host loses its power and starts from the records of both.
     DecisionWhoseRecordStays,
+}
+
+impl Action {
+    /// What the step is to the length of a schedule.
+    const fn weight(self) -> Weight {
+        match self {
+            Self::Deliver | Self::AnswerStores => Weight::Delivers,
+            _ => Weight::Acts,
+        }
+    }
 }
 
 /// The fuzzers of this file.
@@ -527,11 +539,17 @@ struct Played {
 }
 
 /// Plays the schedule with the seed `seed`; its account goes into the results if it was asked for alone.
-fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Played, Failure> {
+fn play(
+    fuzzer: Fuzzer,
+    (seed, is_asked): (u64, bool),
+    watchdog: &Watchdog,
+    tally: &mut Tally,
+) -> Result<Played, Failure> {
     const SECTION: &str = "api.md 3.1, 5.2, 9.1; models/bus/bus.pyv";
     let test = fuzzer.test;
     let suite = suite_of(fuzzer, seed, &supported_suites()).ok_or("no cipher suite has the schedule")?;
     let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
+    let mut began = Instant::now();
     let mut world = World::new(seed);
     let mut group = group_with_members(&mut world, test, suite, MEMBERS)?;
     world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
@@ -541,6 +559,8 @@ fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Resul
     let mut new = NewDevices { host_since: mark, ..NewDevices::default() };
     let mut steps = Vec::new();
     let mut found = Vec::new();
+    tally.life_begins(&mut world);
+    tally.spent(Stage::Beginning, &mut began);
     for round in 0..SCHEDULE_STEPS {
         let action = fuzzer.actions.get(pick(&mut random, fuzzer.actions.len())).copied().unwrap_or(Action::Deliver);
         let all_fail = random.chance(1, STEP_OF_FAILURES_ONE_IN);
@@ -548,13 +568,16 @@ fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Resul
         let label = format!("{schedule}, step {round} ({action:?})");
         steps.push((world.mark(), label.clone()));
         watchdog.begin(watchdog.too_long(test, SECTION, world.seed, &label));
+        let before = tally.before(&world);
         let outcome = take(&mut world, &mut random, test, (&mut group, &mut new), (action, round));
         watchdog.end();
+        tally.moved((&format!("{action:?}"), action.weight()), before, &world, |device| group.role_of(device));
         if let Err(error) = outcome {
             found.push(format!("{label}: {error}"));
             break;
         }
     }
+    tally.spent(Stage::Moves, &mut began);
     let unlawful = unlawful_calls(&world, mark, a_group_with_failing_storage_admits);
     if !unlawful.is_empty() {
         found.push(format!("{schedule}: calls that returned a status not given to them: {unlawful:?}"));
@@ -565,6 +588,7 @@ fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Resul
             found.push(format!("{schedule}, after its steps, with storage that works: {failure:?}"));
         }
     }
+    tally.spent(Stage::End, &mut began);
     let answers = (0..world.devices.len()).fold((0_usize, 0_usize), |(made, failed), device| {
         let answers = world.writes_since(Participant::Device(device), mark);
         let carried_out = answers.iter().filter(|written| **written).count();
@@ -596,6 +620,8 @@ fn play(fuzzer: Fuzzer, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Resul
             found.push(format!("{schedule}, at rest: {failure}"));
         }
     }
+    tally.spent(Stage::Checks, &mut began);
+    tally.life_ends(None, !found.is_empty());
     if is_asked && !found.is_empty() {
         found.push(tell_the_run(&mut world, test, &all_devices(&group, &new), &steps)?);
     }
@@ -619,8 +645,9 @@ fn run(fuzzer: Fuzzer) -> Result<(), Failure> {
     let count = schedules.len();
     let mut failed = Vec::new();
     let mut with_a_kept_record = 0_usize;
+    let mut tally = Tally::begin(test)?;
     for (played, seed) in (1_u64..).zip(schedules) {
-        let schedule = play(fuzzer, seed, asked.is_some(), &watchdog)?;
+        let schedule = play(fuzzer, (seed, asked.is_some()), &watchdog, &mut tally)?;
         failed.extend(schedule.found);
         with_a_kept_record = with_a_kept_record.saturating_add(usize::from(schedule.has_a_kept_record));
         fuzz::progress(test, played.saturating_mul(SCHEDULE_STEPS), all_steps);

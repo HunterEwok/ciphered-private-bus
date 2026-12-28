@@ -267,6 +267,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   before had, and measures which lines of the core the suite reaches.
 - `tools/play_life.py`: plays lives of a group of devices from their files again, shows what each came to, and takes out
   of one the steps that its failure, or the situation it is kept for, does not need.
+- The random runs of a whole group count what their lives come to, such as rare situations, store faults and how two
+  devices stand to each other, and `tools/run_random_tests.py` gives them most of the processor time.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals

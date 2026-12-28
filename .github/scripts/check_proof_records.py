@@ -157,7 +157,7 @@ MODELS = {
             (r"PASS proof of the whole model, second solver \(CVC4 version ([\d.]+)\): .*", r"CVC4 \1"),
         ),
         proved=(
-            (r"PASS proof of the whole model: (\d+ obligations), the initial state and (\d+ steps) .*", r"\1, \2"),
+            (r"PASS proof of the whole model: (\d+ obligations), the initial state and (\d+ steps)", r"\1, \2"),
             (r"checks: (\d+) \(the steps of the proof once\), the initial state and the control", r"\1 checks"),
             (r"result by both solvers, each by itself: the same answer on every question", "both solvers agree"),
         ),

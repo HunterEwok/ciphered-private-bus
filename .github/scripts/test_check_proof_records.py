@@ -113,7 +113,7 @@ OUTPUTS = {
 19:57:11 model HASH  bus.pyv without comments
 19:57:11 tool  mypyvy cd80557, Z3 5.5.0
 19:57:29 PASS reachable a_run (goal 8)
-20:05:14 PASS proof of the whole model: 30 obligations, the initial state and 2 steps in 3 questions
+20:05:14 PASS proof of the whole model: 30 obligations, the initial state and 2 steps
 20:05:14 PASS proof of the whole model, second solver (CVC4 version 1.8): 30 obligations, the initial state and 2 steps
 20:05:15 checks: 11 (the steps of the proof once), the initial state and the control
 20:13:45 result by both solvers, each by itself: the same answer on every question

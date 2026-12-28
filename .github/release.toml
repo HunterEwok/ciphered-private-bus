@@ -133,10 +133,10 @@ max_log_records = 1
 max_addresses_per_peer = 1
 
 [memory.device.core_bytes]
-without-host-suite-0x0001 = 165646
-without-host-suite-0x0002-mldsa-native = 413763
-without-host-suite-0x0003-mldsa-native = 340877
-without-host-suite-0x0004-mldsa-native = 371207
+without-host-suite-0x0001 = 165556
+without-host-suite-0x0002-mldsa-native = 411334
+without-host-suite-0x0003-mldsa-native = 335015
+without-host-suite-0x0004-mldsa-native = 364019
 
 [[memory.device]]
 name = "A group member with four peers"
@@ -159,7 +159,7 @@ max_log_records = 8
 max_addresses_per_peer = 1
 
 [memory.device.core_bytes]
-without-host-suite-0x0001 = 183141
-without-host-suite-0x0002-mldsa-native = 479304
-without-host-suite-0x0003-mldsa-native = 426764
-without-host-suite-0x0004-mldsa-native = 479954
+without-host-suite-0x0001 = 183051
+without-host-suite-0x0002-mldsa-native = 476875
+without-host-suite-0x0003-mldsa-native = 420902
+without-host-suite-0x0004-mldsa-native = 472766

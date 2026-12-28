@@ -65,9 +65,10 @@ class Listed(unittest.TestCase):
             for device in memory.devices:
                 self.assertEqual(sorted(device.core_bytes), sorted(archive.builds))
             text = k.memory_text(archive, memory, self.config)
-            self.assertIn(
-                "| `lib/suite-0x0001-classic` | 36864 | 165646 |" if archive.name == DEVICE else "33792", text
-            )
+            for each in archive.libraries:
+                stack = k.stack_limit(self.config, each.triples[0], each.build)
+                core = " | ".join(str(device.core_bytes[each.build]) for device in memory.devices)
+                self.assertIn(f"| `{each.folder}` | {stack} | {core} |", text)
         self.assertEqual(k.memory_text(self.archives[LINUX], memory, self.config), "")
         with self.assertRaisesRegex(k.KitError, "no limit"):
             k.stack_limit(self.config, "thumbv7em-none-eabihf", "full")

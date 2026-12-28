@@ -351,19 +351,23 @@ impl Changing {
 
 /// What `device` told since `mark` of the group states it took, otherwise than `due`: each once and the last one
 /// last, with its group name, or with an empty one if the device took it from a `HostLine`, which carries no names
-/// (format 7.4).
+/// (format 7.4). If the last one was told without, `CPB_EVENT_GROUP_DISPLAY_NAMES` has given its name since.
 fn wrong_group_states(world: &World, device: usize, mark: usize, due: &Due) -> Option<String> {
-    let taken: Vec<(GroupStateOrder, &[u8])> = world
-        .events_since(Participant::Device(device), mark)
-        .into_iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
-        .filter_map(|event| match &event.detail {
-            EventDetail::GroupState { epoch, group_state_number, group_display_name, .. } => {
-                Some(((*epoch, *group_state_number), group_display_name.as_slice()))
-            }
-            _ => None,
-        })
-        .collect();
+    let told_with = |kind: cpb_event_kind| -> Vec<(GroupStateOrder, &[u8])> {
+        world
+            .events_since(Participant::Device(device), mark)
+            .into_iter()
+            .filter(|event| event.kind == kind)
+            .filter_map(|event| match &event.detail {
+                EventDetail::GroupState { epoch, group_state_number, group_display_name, .. } => {
+                    Some(((*epoch, *group_state_number), group_display_name.as_slice()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let taken = told_with(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+    let named_later = told_with(cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES);
     let host_lines = world
         .deliveries_since(Participant::Device(device), mark)
         .into_iter()
@@ -376,18 +380,31 @@ fn wrong_group_states(world: &World, device: usize, mark: usize, due: &Due) -> O
     let are_named = taken
         .iter()
         .all(|(order, name)| due.names.get(order).is_some_and(|expected| name.is_empty() || name == expected));
+    // The oracle of the run sees that names come once and only for a group state told without.
+    let is_named_in_the_end = taken
+        .last()
+        .is_none_or(|(order, name)| !name.is_empty() || named_later.last().is_some_and(|(later, _)| later == order));
+    let is_named_as_approved = named_later.iter().all(|(order, name)| due.names.get(order) == Some(name));
     let is_told = distinct.len() == taken.len()
+        && is_named_in_the_end
+        && is_named_as_approved
         && taken.last().map(|(order, _)| order) == due.names.keys().last()
         && are_named
         && nameless <= host_lines;
     (!is_told).then(|| {
-        let told: Vec<String> = taken
-            .iter()
-            .map(|((epoch, number), name)| {
-                format!("{number} of epoch {epoch} named {:?}", String::from_utf8_lossy(name))
-            })
-            .collect();
-        format!("CPB_EVENT_GROUP_STATE_ACCEPTED told the group states {told:?}, HostLine taken {host_lines}")
+        let listed = |told: &[(GroupStateOrder, &[u8])]| -> Vec<String> {
+            told.iter()
+                .map(|((epoch, number), name)| {
+                    format!("{number} of epoch {epoch} named {:?}", String::from_utf8_lossy(name))
+                })
+                .collect()
+        };
+        format!(
+            "CPB_EVENT_GROUP_STATE_ACCEPTED told the group states {:?}, CPB_EVENT_GROUP_DISPLAY_NAMES {:?}, HostLine \
+             taken {host_lines}",
+            listed(&taken),
+            listed(&named_later)
+        )
     })
 }
 
@@ -442,8 +459,9 @@ const fn claim(test: &str) -> cpb_conformance::Claim<'_> {
         "a group changes several times while the records of one device wait or fail; once every record is written, \
          and, if the device lacks the last group state since it discarded a message with CPB_CHECK_CAPACITY, once the \
          devices began new sessions, every device holds the last group state and one group state certificate of it \
-         with the marks due, the events told the device each group state it took once, the last one last, and named \
-         unless a HostLine brought it, the devices take the transfers of each other, each holds the records of its \
+         with the marks due, the events told the device each group state it took once, the last one last, and named, \
+         by CPB_EVENT_GROUP_DISPLAY_NAMES where a HostLine brought it, the devices take the transfers of each \
+         other, each holds the records of its \
          state, and the same holds after the device starts again",
     )
 }
@@ -457,7 +475,8 @@ fn a_slow_member_comes_to_the_last_state_of_the_group() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &group_goes_every_way(TEST, Slow::FirstMember, TAKES_ALL, BOUNDS)?)
 }
 
-/// The same with the fewest outputs a core can hold, and an application that takes no event until all is at rest.
+/// The same with the fewest outputs a core can hold, and an application that takes no event until all is at rest
+/// or nothing else is left to do.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_slow_member_with_few_outputs_comes_to_the_last_state() -> Result<(), Failure> {
@@ -476,7 +495,8 @@ fn a_slow_host_brings_its_group_to_the_last_state() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &group_goes_every_way(TEST, Slow::Host, TAKES_ALL, BOUNDS)?)
 }
 
-/// The same with the fewest outputs a core can hold, and an application that takes no event until all is at rest.
+/// The same with the fewest outputs a core can hold, and an application that takes no event until all is at rest
+/// or nothing else is left to do.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_slow_host_with_few_outputs_brings_its_group_there() -> Result<(), Failure> {

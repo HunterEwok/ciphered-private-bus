@@ -1517,7 +1517,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 id = "T-062"
 state = "Group member without a group state certificate, Group member"
 input = "`group_state_update`"
-tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/permissions_given_back.rs::a_group_state_in_a_packet_begins_the_session_too"]
+tests = ["tests/conformance/tests/group_display_names.rs::a_group_state_with_names_is_told_in_one_event", "tests/conformance/tests/group_display_names.rs::names_follow_a_host_line_once", "tests/conformance/tests/group_display_names.rs::names_of_an_earlier_group_state_are_not_told", "tests/conformance/tests/group_display_names.rs::names_wait_for_room_among_the_events", "tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/permissions_given_back.rs::a_group_state_in_a_packet_begins_the_session_too"]
 
 [[transition]]
 id = "T-063"

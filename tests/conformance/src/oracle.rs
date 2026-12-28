@@ -31,6 +31,7 @@ use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown, what_followed};
 use crate::states::message_kind;
+use crate::told_names::ToldNames;
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
@@ -267,6 +268,8 @@ pub struct Oracle {
     deliveries: Deliveries,
     /// The group states signed with one number, and the devices that reported them.
     conflicts: Conflicts,
+    /// The group states that devices reported without display names, and the names that followed.
+    told_names: ToldNames,
 }
 
 impl Oracle {
@@ -284,6 +287,7 @@ impl Oracle {
             owed: Owed::default(),
             deliveries: Deliveries::default(),
             conflicts: Conflicts::default(),
+            told_names: ToldNames::default(),
         }
     }
 
@@ -1294,6 +1298,7 @@ impl Observer for Oracle {
         let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
         let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
         let finding = finding.or(self.conflicts.after_step(entries));
+        let finding = finding.or(self.told_names.after_step(entries));
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };

@@ -16,6 +16,8 @@ const LIBRARY_DIRECTORY: &str = "CPB_LIBRARY_DIR";
 const LIBRARY_NAME: &str = "cpb";
 const C_COMPILER: &str = "CC";
 const DEFAULT_C_COMPILER: &str = "cc";
+/// Set by Cargo for a build script.
+const TARGET_ARCHITECTURE: &str = "CARGO_CFG_TARGET_ARCH";
 
 fn main() {
     println!("cargo::rerun-if-env-changed={LIBRARY_DIRECTORY}");
@@ -34,7 +36,10 @@ fn run() -> Result<(), String> {
     let include = manifest.join("../../include");
     let probe = out.join("layout");
     let compiler = env::var(C_COMPILER).unwrap_or_else(|_| DEFAULT_C_COMPILER.to_owned());
+    // The layout is that of the platform the tests are built for, which may have 32-bit addresses on this computer.
+    let is_x86 = env::var(TARGET_ARCHITECTURE).is_ok_and(|architecture| architecture == "x86");
     let probe_build = Command::new(&compiler)
+        .args(is_x86.then_some("-m32"))
         .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"])
         .arg(&include)
         .arg(manifest.join("layout.c"))

@@ -40,6 +40,7 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use cpb_conformance::builds::share_out;
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, Member, approve_held_devices_in_flight, group_with_members, new_device, settle_network,
@@ -551,6 +552,7 @@ fn play(
     let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
     let mut began = Instant::now();
     let mut world = World::new(seed);
+    share_out(&mut world, suite)?;
     let mut group = group_with_members(&mut world, test, suite, MEMBERS)?;
     world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
     world.store_policy.wait_one_in = WAIT_ONE_IN;

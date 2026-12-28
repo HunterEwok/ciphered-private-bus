@@ -12,6 +12,7 @@ use cpb_simulator::{AdmissionRequest, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 use crate::Failure;
+use crate::builds::can_host;
 use crate::group::{
     CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, group_with_members, new_device,
     one_for_each_device, settle_network, state_of, step, step_ok,
@@ -203,10 +204,18 @@ impl Course {
         self.copied_epoch = None;
         self.chosen = match act {
             Act::Removal => self.group.members.first().cloned(),
-            Act::NewHost | Act::Suspension | Act::EndOfSuspension => self.group.members.last().cloned(),
+            Act::NewHost => self.group.members.iter().rev().find(|member| can_host(world, member.device)).cloned(),
+            Act::Suspension | Act::EndOfSuspension => self.group.members.last().cloned(),
             _ => None,
         };
         Ok(())
+    }
+
+    /// Whether the group has what `act`, prepared with `prepare`, is about: no group member may have a build that can
+    /// be a new host (api.md 2.7).
+    #[must_use]
+    pub fn has_what_it_takes(&self, act: Act) -> bool {
+        act != Act::NewHost || self.chosen.is_some()
     }
 
     fn bring_a_device(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {

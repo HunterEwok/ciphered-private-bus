@@ -11,7 +11,8 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use cpb_sys::{
-    CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_role, cpb_signing_key, cpb_status,
+    CPB_MIN_ENTROPY_LENGTH, Library, cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_role, cpb_signing_key,
+    cpb_status,
 };
 
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
@@ -523,6 +524,9 @@ pub struct World {
     pub now: u64,
     /// The devices.
     pub devices: Vec<Device>,
+    /// The libraries of the devices that name none, in turns: the first device has the first one. With none, every
+    /// device has the library that the program links.
+    pub libraries: Vec<Library>,
     /// The group owners, each with the keys of its group.
     pub owners: Vec<GroupOwner>,
     /// The messages in flight.
@@ -646,6 +650,7 @@ impl World {
             seed,
             now: 0,
             devices: Vec::new(),
+            libraries: Vec::new(),
             owners: Vec::new(),
             network: Network::new(),
             history: Vec::new(),
@@ -885,8 +890,10 @@ impl World {
     }
 
     /// Adds a device without power and records; gives its position.
-    pub fn add_device(&mut self, name: &str, config: DeviceConfig) -> usize {
+    pub fn add_device(&mut self, name: &str, mut config: DeviceConfig) -> usize {
         let position = self.devices.len();
+        let turn = position.checked_rem(self.libraries.len()).unwrap_or_default();
+        config.library = config.library.or_else(|| self.libraries.get(turn).copied());
         let address = format!("device-{position}");
         self.devices.push(Device::new(name, address.as_bytes(), config));
         self.deadlines.push(None);

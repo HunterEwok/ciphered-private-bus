@@ -438,6 +438,7 @@ These variables before the command change the run:
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
 | `CPB_FUZZ_STORE_FAULT` | the one run of the tests `long_store_faults_` to play again, by the test that the finding names, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
 | `CPB_FUZZ_TALLY` | a file that gets what the lives of a run of a whole group came to, as one JSON object ([What a Run Comes To](#what-a-run-comes-to)) | nothing is counted |
+| `CPB_MEMBER_LIBRARIES` | the folders of further libraries for the group members, separated by colons ([Devices with Different Builds](#devices-with-different-builds)) | every device has the library of `CPB_LIBRARY_DIR` |
 | `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails, and of which it notes in `CPB_FUZZ_PROGRESS` what each came to | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as
@@ -476,6 +477,37 @@ because its numbers grow. The counts change no choice of a run.
 `tools/run_random_tests.py` adds the counts of its rounds up, by run and cipher suite. It shares the processor time out as
 `tools/random_shares.py` says: three quarters go to these five runs. A life in a suite with slow signatures takes up to
 some hundred times as long as one in the suite 0x0001, which therefore gets half of the time of each run.
+
+### Devices with Different Builds
+
+A group in use has a host with the whole library and group members whose build hosts no group and is made for little
+flash. The runs of a whole group and the test file `group_of_builds.rs` give the devices of one group such libraries
+in turns: the first device has that of `CPB_LIBRARY_DIR`, and the others also those whose folders
+`CPB_MEMBER_LIBRARIES` names, as far as they support the cipher suite. A device whose build cannot host is never made
+the host.
+
+```sh
+sh tools/build_core_library.sh COMMIT /tmp/whole
+sh tools/build_core_library.sh COMMIT /tmp/without-host host
+CPB_LIBRARY_PROFILE=microcontroller CPB_LIBRARY_FEATURES=key-in-library,suite-0x0001 \
+    sh tools/build_core_library.sh COMMIT /tmp/small
+cd tests && CPB_LIBRARY_DIR=/tmp/whole CPB_MEMBER_LIBRARIES=/tmp/without-host:/tmp/small CPB_PYTHON=/tmp/cpb-crypto/bin/python \
+    cargo test --package cpb-conformance --test group_of_builds --test fuzz_lives -- --include-ignored
+```
+
+A core belongs to the library that made it, and every call with that core goes there (`cpb-sys/src/libraries.rs`). The
+library of a device is part of its configuration: a device that is given another one while it has no power goes on
+with it from the records it holds.
+
+With 32-bit addresses the library and the tests are built for another target, on a computer that runs it and has the
+C libraries for `cc -m32`:
+
+```sh
+rustup target add i686-unknown-linux-gnu
+CPB_LIBRARY_TARGET=i686-unknown-linux-gnu sh tools/build_core_library.sh COMMIT /tmp/small-addresses
+cd tests && CPB_LIBRARY_DIR=/tmp/small-addresses CPB_PYTHON=/tmp/cpb-crypto/bin/python \
+    cargo test --target i686-unknown-linux-gnu --package cpb-conformance -- --include-ignored --skip long_
+```
 
 ### A Bug Fix and the Run That Finds the Bug
 

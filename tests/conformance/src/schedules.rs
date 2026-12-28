@@ -13,6 +13,7 @@ use cpb_simulator::{Choices, Faults, Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 use crate::account::{NamedDevice, account};
+use crate::builds::can_host;
 use crate::group::{Group, begin_member_sessions, event_kinds, reported, settle_network, state_of, step, step_ok};
 use crate::manage::{
     Change, FormerHost, GROUP_COPY_PART, approve, approve_draft, approve_on_new_host, last_group_copy, recovery_keys,
@@ -141,7 +142,7 @@ fn holds_what_a_host_holds(world: &World, device: usize) -> bool {
 }
 
 /// The group owner gives the group member `device` the group copy saved last with the public recovery
-/// key; gives whether the device took it. It does so unless it still holds
+/// key; gives whether the device took it. It does so unless its library hosts no group, or it still holds
 /// itself the host: a former host that has not yet learned of the new one (api.md 8.5). A former host that has
 /// not deleted all it held as host may refuse the copy too; it finishes that after a restart (format 11.6), so
 /// it is started again and given the copy once more.
@@ -150,6 +151,9 @@ fn holds_what_a_host_holds(world: &World, device: usize) -> bool {
 ///
 /// The device took the copy or refused it otherwise than the text says, or there is no copy.
 pub fn give_last_copy(world: &mut World, group: &Group, device: usize) -> Result<bool, Failure> {
+    if !can_host(world, device) {
+        return Ok(false);
+    }
     let role = state_of(world, device)?.role;
     let copy = last_group_copy(world, group)?;
     let (next, _) = recovery_keys(world, group)?;

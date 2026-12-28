@@ -22,6 +22,7 @@
 pub mod account;
 pub mod announcements;
 pub mod at_rest;
+pub mod builds;
 pub mod captured;
 pub mod catalog;
 pub mod conflicts;

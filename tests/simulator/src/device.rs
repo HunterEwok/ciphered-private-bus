@@ -7,9 +7,9 @@
 use std::collections::BTreeSet;
 
 use cpb_sys::{
-    CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits, cpb_core_state,
-    cpb_diagnostics_mode, cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_role, cpb_signature_request,
-    cpb_status, cpb_store, cpb_store_operation, cpb_transmit, cpb_transport_address,
+    CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, Library, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits,
+    cpb_core_state, cpb_diagnostics_mode, cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_role,
+    cpb_signature_request, cpb_status, cpb_store, cpb_store_operation, cpb_transmit, cpb_transport_address,
 };
 
 use crate::flow::Flow;
@@ -123,6 +123,9 @@ pub struct DeviceConfig {
     pub device_key_location: cpb_key_location,
     /// Data packets accepted in a transfer of a protocol without its own limit.
     pub default_receive_limit: u32,
+    /// The library its cores are made with; none for the one that the world gives it. A device whose library changes
+    /// while it has no power goes on with another one from the records it holds, as after an update.
+    pub library: Option<Library>,
 }
 
 impl DeviceConfig {
@@ -149,7 +152,13 @@ impl DeviceConfig {
             },
             device_key_location: cpb_key_location::CPB_KEY_IN_LIBRARY,
             default_receive_limit: DEFAULT_RECEIVE_LIMIT,
+            library: None,
         }
+    }
+
+    /// Does `act` with the library of the device for what is given no core.
+    fn with_library<T>(&self, act: impl FnOnce() -> T) -> T {
+        self.library.unwrap_or(Library::LINKED).during(act)
     }
 
     fn as_interface(&self) -> cpb_core_config {
@@ -410,8 +419,10 @@ impl Device {
         let config = self.config.as_interface();
         let mut size = 0usize;
         // SAFETY: both pointers are valid for the call; the library copies what it keeps.
-        let status =
-            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) });
+        let status = self.config.with_library(|| {
+            // SAFETY: as above.
+            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) })
+        });
         (call("cpb_core_memory_size", status), size)
     }
 
@@ -434,8 +445,11 @@ impl Device {
         let mut core: *mut cpb_core = std::ptr::null_mut();
         let (start, size) = (memory.as_mut_ptr(), memory.size());
         // SAFETY: the memory is `size` bytes aligned to CPB_MEMORY_ALIGNMENT and outlives the core.
-        let status = crate::times::of_library(|| unsafe {
-            cpb_sys::cpb_core_init(&raw mut core, start, size, &raw const config)
+        let status = self.config.with_library(|| {
+            // SAFETY: as above.
+            crate::times::of_library(|| unsafe {
+                cpb_sys::cpb_core_init(&raw mut core, start, size, &raw const config)
+            })
         });
         if status == cpb_status::CPB_STATUS_OK {
             self.powered = Some(Powered {
@@ -478,14 +492,14 @@ impl Device {
         let mut core: *mut cpb_core = std::ptr::null_mut();
         // SAFETY: `start` and `given` together stay inside the block of `room` bytes, which outlives
         // the call; the library refuses memory that is too small or misaligned.
-        let status = unsafe {
+        let status = self.config.with_library(|| unsafe {
             cpb_sys::cpb_core_init(
                 &raw mut core,
                 memory.as_mut_ptr().cast::<u8>().add(start).cast(),
                 given,
                 &raw const config,
             )
-        };
+        });
         // A core made all the same goes with its memory here: nothing calls it.
         Ok(call("cpb_core_init", status))
     }

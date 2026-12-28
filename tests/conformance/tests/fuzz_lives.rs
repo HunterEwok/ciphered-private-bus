@@ -32,6 +32,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use cpb_conformance::builds::share_out;
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::lives::{
     CAPTURED_MEMBERS, CORE_MEMBERS, Life, Move, faults_of_a_life, moves_of_a_life, next_move, unlawful_calls,
@@ -129,6 +130,7 @@ fn play(
     let mut began = Instant::now();
     let mut failed = Vec::new();
     let mut world = World::new(seed);
+    share_out(&mut world, suite)?;
     let mut random = Random::new(seed);
     let has_a_captured_host = story.needs_a_captured_host().unwrap_or(random.chance(1, 2));
     let is_closed = random.chance(1, CLOSED_ONE_IN);

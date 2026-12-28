@@ -33,6 +33,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use cpb_conformance::at_rest::rest;
+use cpb_conformance::builds::share_out;
 use cpb_conformance::course::{Act, Course, Scene};
 use cpb_conformance::found::{Findings, without_history};
 use cpb_conformance::full_load::check_full_load;
@@ -427,6 +428,7 @@ fn fuzz_one_group_lives_on() -> Result<(), Failure> {
     let mut tally = Tally::begin(TEST)?;
     let mut began = Instant::now();
     let mut world = World::new(run_seed);
+    share_out(&mut world, suite)?;
     let mut course = Course::begin(&mut world, TEST, suite, MEMBERS_OF_A_LONG_LIFE, Scene::A_NEW_GROUP)?;
     tally.spent(Stage::Beginning, &mut began);
     tally.life_begins(&mut world);
@@ -459,6 +461,9 @@ fn live_a_cycle(world: &mut World, test: &str, course: &mut Course, tally: &mut 
     for act in Act::CYCLE {
         let leaving = course.group.members.first().map(|member| member.device).filter(|_| act == Act::Removal);
         course.prepare(world, test, act)?;
+        if !course.has_what_it_takes(act) {
+            continue;
+        }
         let before = tally.before(world);
         let performed = course.perform(world, test, act);
         tally.moved((&format!("{act:?}"), Weight::Acts), before, world, |device| course.group.role_of(device));

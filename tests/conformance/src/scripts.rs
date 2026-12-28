@@ -30,6 +30,7 @@ use cpb_simulator::{Choices, Faults, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
 
 use crate::at_rest::rest;
+use crate::builds::share_out;
 use crate::found::{kind_of, without_history};
 use crate::full_load::check_full_load;
 use crate::fuzz::Watchdog;
@@ -671,6 +672,7 @@ fn make(test: &str, suite: cpb_cipher_suite, beginning: Beginning) -> Result<(Wo
 }
 
 fn make_in(world: &mut World, test: &str, suite: cpb_cipher_suite, beginning: Beginning) -> Result<Life, Failure> {
+    share_out(world, suite)?;
     let mut life = Life::begin_with_cores(world, test, suite, CORE_MEMBERS)?;
     for step in beginning.moves() {
         life.take(world, test, &mut WrittenChoices::new([0; CHOICES_OF_A_STEP]), *step)?;

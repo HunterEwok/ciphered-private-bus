@@ -21,6 +21,7 @@ use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role, cpb_st
 
 use crate::Failure;
 use crate::account::NamedDevice;
+use crate::builds::can_host;
 use crate::captured::{
     Captured, CapturedDevice, Content, bytes_change, bytes_of, captured_host_with_members, holds_pipe_with, join,
     join_captured_host, owner_held_group, sealed,
@@ -902,7 +903,8 @@ impl Life {
         for member in self.honest_members(world) {
             let is_named = state_of(world, member.device)?.role == cpb_role::CPB_ROLE_MEMBER;
             let goes_on = !self.near_their_last_session.contains(&member.device);
-            if is_named && goes_on && self.with_few_outputs != Some(member.device) {
+            let can_be_one = can_host(world, member.device) && self.with_few_outputs != Some(member.device);
+            if is_named && goes_on && can_be_one {
                 candidates.push(Acting::Core(member));
             }
         }

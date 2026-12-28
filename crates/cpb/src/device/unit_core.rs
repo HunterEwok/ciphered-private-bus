@@ -386,11 +386,8 @@ fn confirmations_name_a_record_polled_whole() {
 #[test]
 fn the_smallest_tables_hold_what_a_step_of_the_core_puts_in_them_together() {
     let least = usize::try_from(MIN_QUEUED_OUTPUTS).unwrap();
-    let records = [
-        usize::from(super::state::GENERATION_RECORDS),
-        super::state::EPOCH_RECORDS,
-        super::former_host::MEMBER_RECORDS.len(),
-    ];
+    let records =
+        [super::state::GENERATION_RECORDS, super::state::EPOCH_RECORDS, super::state::RecordsLeft::ALL.kinds().count()];
     // A smaller table would never have room for them, and one of them fills the smallest.
     assert_eq!(records.into_iter().max(), Some(least));
     assert!(super::session::LAST_SESSION_EVENTS <= least);

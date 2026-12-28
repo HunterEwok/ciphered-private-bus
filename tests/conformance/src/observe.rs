@@ -409,13 +409,41 @@ pub fn deliver_holding(world: &mut World, is_held: impl Fn(&Envelope) -> bool) -
 
 /// Delivers what is in flight and what follows until the host has answered a state request of `member`:
 /// gives the group state update packet of that answer, which is not delivered, nor is any later packet
-/// or `HostLine` for the member. The kind of a packet is sealed: the state request is the one packet of
-/// its length, and the update the longest packet of the answer (format 9.7, 9.11).
+/// or any `HostLine` for the member, also one before the request. The kind of a packet is sealed: the state
+/// request is the one packet of its length, and the update the longest packet of the answer (format 9.7, 9.11).
 ///
 /// # Errors
 ///
 /// As `deliver_holding`, or the host answered no state request of the member.
 pub fn held_group_state_update(world: &mut World, host: usize, member: &Member) -> Result<Envelope, Failure> {
+    held_answer(world, host, member, EarlierHostLines::Held)
+}
+
+/// As `held_group_state_update`, but a `HostLine` that comes before the state request reaches the member, which
+/// then holds the group state without its names.
+///
+/// # Errors
+///
+/// As `held_group_state_update`.
+pub fn held_names(world: &mut World, host: usize, member: &Member) -> Result<Envelope, Failure> {
+    held_answer(world, host, member, EarlierHostLines::Delivered)
+}
+
+/// What becomes of a `HostLine` that comes before the state request of its receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EarlierHostLines {
+    /// It reaches the group member.
+    Delivered,
+    /// It is held.
+    Held,
+}
+
+fn held_answer(
+    world: &mut World,
+    host: usize,
+    member: &Member,
+    earlier: EarlierHostLines,
+) -> Result<Envelope, Failure> {
     let (host, asking) = (Participant::Device(host), Participant::Device(member.device));
     let is_requested = Cell::new(false);
     let held = deliver_holding(world, |envelope| {
@@ -427,7 +455,8 @@ pub fn held_group_state_update(world: &mut World, host: usize, member: &Member) 
         let is_to_the_member = matches!(&envelope.destination, Destination::Device { key_reference, .. }
             if *key_reference == member.reference);
         let is_host_line = kind == Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE);
-        envelope.from == host && is_to_the_member && (is_host_line || (is_packet && is_requested.get()))
+        let is_held_now = is_requested.get() || (is_host_line && earlier == EarlierHostLines::Held);
+        envelope.from == host && is_to_the_member && (is_host_line || is_packet) && is_held_now
     })?;
     held.into_iter()
         .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))

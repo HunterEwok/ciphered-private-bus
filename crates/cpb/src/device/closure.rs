@@ -58,6 +58,9 @@ impl Core<'_> {
         self.closure = Closure::Taken;
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.draft = None;
+            hosted.next_owed = false;
+            // Also one whose record is being written: it is not issued.
+            hosted.signed = None;
         }
         StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
         self.drop_approved();

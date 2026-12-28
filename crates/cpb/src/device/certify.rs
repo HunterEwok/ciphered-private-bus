@@ -12,9 +12,11 @@
 //! in three steps: drafted under the next host number, signed with the device key (in the library,
 //! or asked of the application), and written as `CPB_RECORD_GROUP_STATE_CERTIFICATE`. It is issued
 //! once its record is confirmed: only then does the host send it, so that after a restart it
-//! certifies only under a higher number (format 6.7), and only then are its suspensions in force
-//! and reported. Until then, the host sends the one issued before, and a signature cancelled or a
-//! record not stored leaves the sets of the one issued before. A key the host keeps as copied, by
+//! certifies only under a higher number (format 6.7), and only then are its suspensions in force, all
+//! at once; the events that report them follow as their table has room. Until then, the host sends the
+//! one issued before, and a signature cancelled or a record not stored leaves the sets of the one issued
+//! before. A record not stored is asked for again (`api.md` 5.2). While the application writes the record
+//! of the one signed, the next waits: the record confirmed is that of the certificate the core holds. A key the host keeps as copied, by
 //! evidence or by its key reference alone, is revoked at once, in force and in every certificate
 //! from the next on: what the host keeps of it was stored before (format 7.3).
 //!
@@ -23,8 +25,8 @@
 //! `cpb_core_certify_group_state`; a draft not yet signed when another is made is dropped, with the
 //! request that asked its signature, and its number is not used again. The first is dropped for
 //! none of these functions: what they ask for waits until it is issued and goes into the next one.
-//! If the first is not issued, its signature cancelled or its record not stored, the suspensions
-//! that waited go with it, and the next function begins with a first certificate again.
+//! If the first is not issued, its signature cancelled or its record not stored, the next function begins
+//! with a first certificate again, and the suspensions that waited go with the one before.
 
 use zeroize::Zeroize;
 
@@ -33,11 +35,14 @@ use super::Phase;
 use super::events::Event;
 use super::failure::{Failure, SECTION_NUMBERS, SECTION_SIGNATURES, here};
 use super::group::{encode_group_record, state_group, with_header};
-use super::host::{Draft, FIRST_HOST_NUMBER, Hosted, IssuedCertificate, Signing, bit_of, set_bit, split_marks};
+use super::host::{
+    Draft, FIRST_HOST_NUMBER, Hosted, IssuedCertificate, SignedCertificate, Signing, bit_of, set_bit, split_marks,
+};
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel, RecordKind};
 use super::session::{sign_in_library, write_signature_content};
 use super::store::{StoreContent, StoreQueue};
+use super::take_certificate::CertificateRecord;
 use super::transmit::Destination;
 use crate::codec::{
     AnyMessage, CertificatePacketContent, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PacketContent, Sink,
@@ -149,10 +154,13 @@ impl Core<'_> {
             if line == held.host {
                 return Err(refuse(Status::InvalidArgument, here!()));
             }
+            self.replace_certificate_not_written();
             // The change waits for the certificate that carries it to be issued.
             let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
             let (bitmap, _) = split_marks(self.areas.draft_marks).ok_or_else(|| internal(here!()))?;
             set_bit(bitmap, line, suspended).ok_or_else(|| internal(here!()))?;
+        } else {
+            self.replace_certificate_not_written();
         }
         self.draft_after_first(host_number, change != Change::None);
         self.step(SECTION_CERTIFICATE, here!());
@@ -179,6 +187,7 @@ impl Core<'_> {
             set_bit(revoked, line_index, true).ok_or_else(|| internal(here!()))?;
         }
         self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
+        self.areas.reported_suspensions.fill(0);
         self.areas.signed_marks.zeroize();
         self.areas.signed_certificate.zeroize();
         if let Some(hosted) = self.hosted.as_mut() {
@@ -187,6 +196,18 @@ impl Core<'_> {
         }
         self.draft_certificate(FIRST_HOST_NUMBER);
         Ok(())
+    }
+
+    /// The application asks for a certificate after the record of the one signed failed, and before it is asked
+    /// for again: the new one starts from the sets in force, and takes the place of that one once signed
+    /// (`api.md` 7.1).
+    fn replace_certificate_not_written(&mut self) {
+        let replaces =
+            |hosted: &&mut Hosted| hosted.draft.is_none() && hosted.signed.is_some_and(SignedCertificate::has_failed);
+        if let Some(hosted) = self.hosted.as_mut().filter(replaces) {
+            hosted.next_owed = false;
+            self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
+        }
     }
 
     /// Makes the certificate of `host_number` the next to sign, in place of any draft before it.
@@ -206,31 +227,17 @@ impl Core<'_> {
         if hosted.issued.is_some() {
             return self.draft_certificate(host_number);
         }
-        if hosted.draft.is_some() || hosted.signed.is_some() {
+        if hosted.first_is_on_its_way() {
             hosted.next_owed = true;
             return;
         }
-        hosted.next_owed = changed;
+        hosted.next_owed |= changed;
         self.draft_certificate(host_number);
     }
 
     /// What the bitmaps in force say of line `line_index`: suspended, revoked.
     pub(super) fn hosted_marks_of(&self, line_index: u16) -> (bool, bool) {
         marks_of(self.areas.hosted_marks, line_index)
-    }
-
-    /// Sets whether line `line_index` is suspended, in the bitmap and in its session, if the core
-    /// holds one.
-    fn set_suspended(&mut self, line_index: u16, suspended: bool) -> Result<(), Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
-        let (bitmap, _) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
-        set_bit(bitmap, line_index, suspended).ok_or_else(|| internal(here!()))?;
-        for entry in self.peer_table.iter_mut() {
-            if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.line_index == line_index) {
-                peer.marks.suspended = suspended;
-            }
-        }
-        Ok(())
     }
 
     /// Revokes the key of line `line_index`, whose key the host keeps as copied, and drafts the
@@ -252,7 +259,9 @@ impl Core<'_> {
         }
         // The first certificate, once signed, is issued before the next is drafted; one not yet
         // signed is drafted again with the revocation (format 6.7).
-        if let Some(hosted) = self.hosted.as_mut().filter(|hosted| hosted.issued.is_none() && hosted.signed.is_some()) {
+        if let Some(hosted) =
+            self.hosted.as_mut().filter(|hosted| hosted.first_is_on_its_way() && hosted.draft.is_none())
+        {
             hosted.next_owed = true;
         } else if let Some(host_number) = self.hosted.and_then(next_host_number) {
             self.draft_certificate(host_number);
@@ -300,24 +309,17 @@ impl Core<'_> {
 
     /// Signs the draft in the library once the generator gives bytes; for a device key held outside
     /// the library the draft waits for its request (`api.md` 5.4). A record owed is queued once
-    /// the table has room.
+    /// the table has room. The certificate signed keeps its place while the application writes its record:
+    /// the next one is signed after that.
     pub(super) fn advance_certificate(&mut self) -> Result<(), Failure> {
         // None is issued after the group closure (format 6.6).
         if self.is_closed() {
             return Ok(());
         }
-        if self.hosted.and_then(|hosted| hosted.signed).is_some_and(|signed| signed.stored) {
-            self.issue_signed()?;
-        }
+        self.record_signed_certificate()?;
         let Some(hosted) = self.hosted else { return Ok(()) };
-        // The host is ready while it holds a group state certificate it issued for the group
-        // state it hosts (C.1, "Host").
-        if hosted.issued.is_some() && !self.certificate.in_session && self.events.room(self.event_table) > 0 {
-            self.report(Event::Ready)?;
-            self.certificate.in_session = true;
-        }
-        if hosted.record_owed && StoreQueue::has_room(self.store_table, 1) {
-            self.queue_issued_record()?;
+        if hosted.signed.is_some_and(|signed| signed.record.is_being_written(self.store_table)) {
+            return Ok(());
         }
         let Some(draft) = hosted.draft.filter(|draft| draft.signing == Signing::Needed) else {
             return Ok(());
@@ -352,6 +354,10 @@ impl Core<'_> {
         // A host signs a certificate in a session of its own, and none after the group closure (format
         // 6.6): the draft made as its records are given back waits for the first session.
         if !matches!(self.phase, Phase::Started) || self.is_closed() {
+            return Ok(None);
+        }
+        // Its signature may come at any time after, so no record of the one before is being written then.
+        if self.hosted.and_then(|hosted| hosted.signed).is_some_and(|signed| !signed.has_failed()) {
             return Ok(None);
         }
         let draft = self.hosted.and_then(|hosted| hosted.draft);
@@ -434,8 +440,10 @@ impl Core<'_> {
     fn certificate_signed(&mut self, host_number: u32, record_length: usize) -> Result<(), Failure> {
         let Some(hosted) = self.hosted.as_mut() else { return Ok(()) };
         hosted.draft = None;
-        hosted.signed = Some(IssuedCertificate { host_number, record_length, stored: false });
-        hosted.record_owed = true;
+        hosted.signed = Some(SignedCertificate {
+            certificate: IssuedCertificate { host_number, record_length },
+            record: CertificateRecord::Owed,
+        });
         let first = hosted.issued.is_none();
         self.areas.signed_marks.copy_from_slice(self.areas.draft_marks);
         if first && let Some((suspended, _)) = split_marks(self.areas.signed_marks) {
@@ -443,21 +451,23 @@ impl Core<'_> {
             suspended.fill(0);
         }
         self.step(SECTION_CERTIFICATE, here!());
-        if StoreQueue::has_room(self.store_table, 1) {
-            self.queue_issued_record()?;
-        }
-        Ok(())
+        // The record of the one signed before, not lent yet, is of no use any more.
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
+        self.record_signed_certificate()
     }
 
-    /// Queues the record of the certificate issued, unless one queued and not yet lent will hold it.
-    fn queue_issued_record(&mut self) -> Result<(), Failure> {
-        if let Some(hosted) = self.hosted.as_mut() {
-            hosted.record_owed = false;
+    /// Asks the application to write the certificate signed, if that is owed and the table of records has
+    /// room.
+    fn record_signed_certificate(&mut self) -> Result<(), Failure> {
+        let signed = self.hosted.and_then(|hosted| hosted.signed);
+        let Some(signed) = signed.filter(|signed| signed.record == CertificateRecord::Owed) else { return Ok(()) };
+        if !StoreQueue::has_room(self.store_table, 1) {
+            return Ok(());
         }
-        let queued =
-            StoreQueue::queued(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
-        if !queued {
-            self.queue_record(StoreContent::IssuedCertificate { host_number: 0 })?;
+        let host_number = signed.certificate.host_number;
+        let record = CertificateRecord::Asked(self.queue_record(StoreContent::IssuedCertificate { host_number })?);
+        if let Some(hosted) = self.hosted.as_mut() {
+            hosted.signed = Some(SignedCertificate { record, ..signed });
         }
         Ok(())
     }
@@ -465,89 +475,57 @@ impl Core<'_> {
     /// Writes the record of the certificate signed into the area of records lent; gives its number
     /// and length.
     pub(super) fn write_issued_record(&mut self) -> Result<(u32, usize), Status> {
-        let signed = self.hosted.and_then(|hosted| hosted.signed).ok_or(Status::Internal)?;
+        let signed = self.hosted.and_then(|hosted| hosted.signed).ok_or(Status::Internal)?.certificate;
         let record = self.areas.signed_certificate.get(..signed.record_length).ok_or(Status::Internal)?;
         self.areas.record_out.get_mut(..record.len()).ok_or(Status::Internal)?.copy_from_slice(record);
         Ok((signed.host_number, signed.record_length))
     }
 
-    /// The record of the certificate of `host_number` is written, or not: if it is still the one
-    /// signed, it is issued at the next step; one not written is dropped, and the next certificate,
-    /// unless one is drafted already, starts again from the sets in force (format 6.7): with a
-    /// first certificate, what waited for it goes too.
-    pub(super) fn issued_record_stored(&mut self, host_number: u32, written: bool) {
+    /// The record `store_id` of a certificate is written, or not. Written, that certificate is issued. One not
+    /// written is kept, and its record asked for again (`api.md` 5.2), unless another is signed before that.
+    pub(super) fn issued_record_stored(&mut self, store_id: u32, written: bool) -> Result<(), Failure> {
         if written {
             self.former_host.certificate_written();
         }
-        let Some(hosted) = self.hosted.as_mut() else { return };
-        let Some(signed) = hosted.signed.as_mut().filter(|signed| signed.host_number == host_number) else {
-            return;
+        let of_record = |signed: &SignedCertificate| signed.record == CertificateRecord::Asked(store_id);
+        let Some((mut hosted, signed)) =
+            self.hosted.and_then(|hosted| Some((hosted, hosted.signed.filter(of_record)?)))
+        else {
+            return Ok(());
         };
         if written {
-            signed.stored = true;
-            return;
+            return self.issue_signed(signed.certificate);
         }
-        hosted.signed = None;
-        hosted.next_owed = false;
-        let first = hosted.issued.is_none();
-        let next_number = next_host_number(*hosted);
-        if hosted.draft.is_none() {
-            self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
-        }
+        hosted.signed = Some(SignedCertificate { record: CertificateRecord::Failed, ..signed });
+        self.hosted = Some(hosted);
         // A key revoked while the first certificate was being written waits for no function: a first
         // one is drafted again (format 7.3).
         let revoked_since = split_marks(self.areas.hosted_marks)
             .zip(split_marks(self.areas.signed_marks))
             .is_some_and(|((_, in_force), (_, signed))| in_force != signed);
-        if let Some(host_number) = next_number.filter(|_| first && revoked_since) {
+        if hosted.issued.is_none()
+            && hosted.draft.is_none()
+            && revoked_since
+            && let Some(host_number) = next_host_number(hosted)
+        {
             self.draft_certificate(host_number);
         }
-        self.areas.signed_certificate.zeroize();
-        self.areas.signed_marks.zeroize();
+        Ok(())
     }
 
-    /// Issues the certificate signed whose record is confirmed, once the table of events has room
-    /// for what it changes: its suspensions come in force and are reported, it takes the place of
-    /// the one issued before, and it goes to every session whose pipe has its keys (format 6.7,
-    /// 9.6). One that changes more than the table of events holds waits for an empty table; its
-    /// suspensions then come in force one by one, as the table has room, and it is issued after the
-    /// last of them.
-    fn issue_signed(&mut self) -> Result<(), Failure> {
+    /// Issues the certificate `signed`, whose record is confirmed: it takes the place of the one issued
+    /// before, whole and at once. Its suspensions are in force, for every session the host holds, and it goes
+    /// to each whose pipe has its keys (format 6.7, 9.6). The events of what it changes follow as the table
+    /// of events has room.
+    fn issue_signed(&mut self, signed: IssuedCertificate) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
-        let held = self.group.ok_or_else(|| internal(here!()))?;
-        let hosted = self.hosted.ok_or_else(|| internal(here!()))?;
-        let signed = hosted.signed.ok_or_else(|| internal(here!()))?;
-        let changed = (0..held.line_count)
-            .filter(|&line| marks_of(self.areas.signed_marks, line).0 != self.hosted_marks_of(line).0)
-            .count();
-        let events = changed.saturating_add(usize::from(hosted.issued.is_none() || !self.certificate.in_session));
-        if self.events.room(self.event_table) < events.min(self.event_table.len()) {
-            return Ok(());
-        }
-        for line in 0..held.line_count {
-            let suspended = marks_of(self.areas.signed_marks, line).0;
-            if suspended == self.hosted_marks_of(line).0 {
-                continue;
-            }
-            if !self.events.has_room(self.event_table) {
-                // The rest goes on at a later step.
-                return Ok(());
-            }
-            self.set_suspended(line, suspended)?;
-            let device = self
-                .hosted_key_index()
-                .and_then(|index| index.key_of_line(line))
-                .and_then(KeyReference::new)
-                .ok_or_else(|| internal(here!()))?;
-            self.report(Event::SuspensionChanged { device, suspended })?;
-        }
-        let record = self.areas.signed_certificate.get(..signed.record_length).ok_or_else(|| internal(here!()))?;
-        self.areas
-            .issued_certificate
-            .get_mut(..signed.record_length)
-            .ok_or_else(|| internal(here!()))?
-            .copy_from_slice(record);
-        self.areas.signed_certificate.zeroize();
+        let areas = &mut self.areas;
+        let (in_force, _) = split_marks(areas.hosted_marks).ok_or_else(|| internal(here!()))?;
+        let (suspended, _) = split_marks(areas.signed_marks).ok_or_else(|| internal(here!()))?;
+        in_force.copy_from_slice(suspended);
+        areas.signed_marks.zeroize();
+        core::mem::swap(&mut areas.issued_certificate, &mut areas.signed_certificate);
+        areas.signed_certificate.zeroize();
         if let Some(hosted) = self.hosted.as_mut() {
             if hosted.became_host && hosted.issued.is_none() {
                 hosted.untold_from = Some(0);
@@ -555,10 +533,11 @@ impl Core<'_> {
             hosted.issued = Some(signed);
             hosted.signed = None;
         }
-        self.areas.signed_marks.zeroize();
         for entry in self.peer_table.iter_mut() {
             // A device it bootstrapped gets no certificate before a group state names it (format 9.4).
-            if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.is_named_with_keys()) {
+            let Some(peer) = entry.peer.as_mut().filter(|peer| !peer.is_bootstrapped()) else { continue };
+            peer.marks.suspended = marks_of(self.areas.hosted_marks, peer.line_index).0;
+            if peer.is_named_with_keys() {
                 peer.owe_certificate();
             }
         }
@@ -573,6 +552,44 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// The host reports the suspensions in force that changed since the last events, as the table of events
+    /// has room. Gives whether nothing is left to report.
+    pub(super) fn report_hosted_marks(&mut self) -> Result<bool, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+        let Some(held) = self.group else { return Ok(true) };
+        let (in_force, _) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
+        if *in_force == *self.areas.reported_suspensions {
+            return Ok(true);
+        }
+        for line in 0..held.line_count {
+            let suspended = self.hosted_marks_of(line).0;
+            if suspended == bit_of(self.areas.reported_suspensions, line) {
+                continue;
+            }
+            if !self.events.has_room(self.event_table) {
+                return Ok(false);
+            }
+            let device = self
+                .hosted_key_index()
+                .and_then(|index| index.key_of_line(line))
+                .and_then(KeyReference::new)
+                .ok_or_else(|| internal(here!()))?;
+            self.report(Event::SuspensionChanged { device, suspended })?;
+            set_bit(self.areas.reported_suspensions, line, suspended).ok_or_else(|| internal(here!()))?;
+        }
+        Ok(true)
+    }
+
+    /// The host begins with the sets of the certificate given back with its records: the next one starts
+    /// from them, and the application knows them.
+    pub(super) fn take_marks_given(&mut self) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+        self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
+        let (in_force, _) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
+        self.areas.reported_suspensions.copy_from_slice(in_force);
+        Ok(())
+    }
+
     // ---------------------------------------------------------------------------------------
     // Certificate packets (format 9.6).
 
@@ -580,9 +597,7 @@ impl Core<'_> {
     /// is confirmed, into the area of messages lent.
     pub(super) fn write_certificate_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE_PACKET, location);
-        let Some(issued) = self.hosted.and_then(|hosted| hosted.issued).filter(|issued| issued.stored) else {
-            return Ok(None);
-        };
+        let Some(issued) = self.hosted.and_then(|hosted| hosted.issued) else { return Ok(None) };
         let Some(slot) = self.sending_slot(|peer| peer.certificate_owed) else { return Ok(None) };
         // A session of an epoch from which the host no longer holds the updates learns that instead (format
         // 9.6, 9.8).

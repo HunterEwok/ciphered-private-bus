@@ -295,7 +295,7 @@ fn a_host_without_the_proof_of_its_group_approves_nothing() {
 }
 
 #[test]
-fn a_loss_of_power_or_a_failed_record_leaves_the_group_state_before_or_the_one_approved() {
+fn a_lost_or_failed_record_leaves_no_half_of_an_approval() {
     let keys = OwnerKeys::new();
     let config = managing_config();
     let mut memories = memories(&config, DEVICES);
@@ -314,7 +314,7 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_group_state_before_or_the_one_a
     assert_eq!(*first, before);
     assert!(rest.len() > 4 && rest.iter().all(|held| *held == after));
     let expected = [
-        (RecordKind::ApprovedChange, &before),
+        (RecordKind::ApprovedChange, &after),
         (RecordKind::GroupCopy, &after),
         (RecordKind::FullGroupState, &after),
         // The record of the certificate before stays.

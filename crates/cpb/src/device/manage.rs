@@ -598,6 +598,10 @@ impl Core<'_> {
         let hash = recovery_key_hash(crypto, new_next)?;
         let recovery_key_hash = hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?;
         self.management.incoming = None;
+        // The update ends the epoch that a group closure not signed yet would close.
+        if self.management.closure.is_some_and(|closure| closure.signature != OwnerSignature::Done) {
+            self.drop_closure_begun();
+        }
         let areas = &mut self.areas;
         let group = held_group(areas.group, self.group_records.group, &self.config)?;
         let owner_signature = areas.owner_scratch.get(..lengths.owner_signature).ok_or_else(|| internal(here!()))?;
@@ -847,13 +851,17 @@ impl Core<'_> {
         self.managed_suite().or(self.device_key.map(|key| key.suite)).ok_or_else(|| internal(here!()))
     }
 
-    /// Opens the owner signature request that is due, or gives the one that is open again.
+    /// Opens the owner signature request that is due. The signatures of a change are asked for in turn; the
+    /// change and the group closure do not wait for each other (`api.md` 5.4).
     pub(super) fn owner_request_in_turn(&mut self) -> Result<Option<OwnerRequest>, Failure> {
-        let requested = |stands: OwnerSignature| matches!(stands, OwnerSignature::Requested(_));
-        if self.wanted_signatures().any(|(_, stands)| requested(stands)) {
-            return Ok(None);
-        }
-        let Some((wanted, _)) = self.wanted_signatures().next() else { return Ok(None) };
+        let is_of_change = |wanted: Wanted| matches!(wanted, Wanted::OfChange(_));
+        let is_open = |change: bool| {
+            self.wanted_signatures().any(|(wanted, stands)| {
+                is_of_change(wanted) == change && matches!(stands, OwnerSignature::Requested(_))
+            })
+        };
+        let due = self.wanted_signatures().find(|(wanted, _)| !is_open(is_of_change(*wanted)));
+        let Some((wanted, _)) = due else { return Ok(None) };
         let (content_length, message_kind, purpose) = self.write_owner_content(wanted)?;
         self.last_request_id = self.last_request_id.wrapping_add(1);
         let request_id = self.last_request_id;

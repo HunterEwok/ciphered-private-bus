@@ -21,10 +21,14 @@ use cpb_conformance::captured::{
     supported_suites,
 };
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
-    new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+    Member, admit_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group, new_device,
+    next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::largest_boot_count::{
+    announced_boot_counts, reach_the_largest_boot_count, record_near_the_largest_boot_count,
+    start_near_the_largest_boot_count,
+};
 use cpb_conformance::observe::CERTIFICATE;
 use cpb_conformance::states::{
     DeviceState, PacketAgain, discard_claim, discards, discards_and_sends_again, discards_naming, expect_state,
@@ -32,19 +36,11 @@ use cpb_conformance::states::{
 };
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{
-    cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
-};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4150_5455_5245;
-/// How many sessions a device whose boot count comes near the largest one may still start: enough to
-/// bootstrap, to be admitted and to start one more.
-const STARTS_LEFT: u32 = 8;
-/// The index of a record of a kind that has one record.
-const ONLY_RECORD_INDEX: u32 = 0;
 /// Two group members in the core besides the host: the one an announcement is signed for and the
 /// one it is then readdressed to.
 const TWO_CORE_MEMBERS: usize = 2;
@@ -323,48 +319,6 @@ fn device_raised_to_the_largest_boot_count_starts_no_other_session() -> Result<(
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The boot count and random seed record that `device` keeps.
-fn boot_count_record(world: &World, device: usize) -> Option<(RecordName, Record)> {
-    let name = RecordName { kind: cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0, index: ONLY_RECORD_INDEX };
-    world.devices.get(device)?.store.get(name).cloned().map(|record| (name, record))
-}
-
-/// The device `raised`, whose key a captured device holds too, takes an announcement of its own key
-/// under a boot count `STARTS_LEFT` below the largest one, and so keeps that count (format 7.3); gives
-/// the record it keeps it in.
-fn record_near_the_largest_boot_count(
-    world: &mut World,
-    test: &str,
-    captured: &Captured,
-    group: &mut Group,
-    suite: cpb_cipher_suite,
-) -> Result<(RecordName, Record), Failure> {
-    let (raised, holder) = device_with_held_key(world, test, captured, "raised device", suite)?;
-    bootstrap_with_host_code(world, test, group, raised, b"raised device")?;
-    admit_held_devices(world, test, group)?;
-    let binding = captured.group_of(world, group)?;
-    captured.command(world, &holder, "bind_group", [("group", binding.clone())])?;
-    let before = u32::MAX.saturating_sub(STARTS_LEFT).saturating_sub(1);
-    captured.set(world, &holder, "boot_count", Value::Number(i128::from(before)))?;
-    let (_, sent) = captured.quietly(world, &holder, "start_session", [])?;
-    let announcement = sent.into_iter().next().ok_or("the key holder announced no session")?;
-    let participant = Participant::Device(raised);
-    let mark = world.mark();
-    world.inject(participant, &holder.address, announcement)?;
-    settle_network(world, test)?;
-    let counts = announced_boot_counts(world, captured, &holder, participant, mark)?;
-    step(
-        world,
-        test,
-        "format 7.3",
-        "a device that takes an announcement of its own key under a higher boot count raises its own to it and \
-         announces its session with it",
-        &format!("announced boot counts {counts:?}"),
-        counts.contains(&u32::MAX.saturating_sub(STARTS_LEFT)),
-    )?;
-    Ok(boot_count_record(world, raised).ok_or("the device keeps no boot count")?)
-}
-
 /// A device reaches the largest boot count by its own start (format 13.2). It has a device key of its
 /// own and, in place of the record of its boot count, one with a count near the largest: that of another
 /// device, which `record_near_the_largest_boot_count` makes. As a group member it announces the
@@ -382,26 +336,14 @@ fn device_that_starts_under_the_largest_boot_count_stops_after_it() -> Result<()
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
         let mut group = hosted_group(&mut world, TEST, suite)?;
-        let (name, boot_count) = record_near_the_largest_boot_count(&mut world, TEST, &captured, &mut group, suite)?;
+        let record_kept = record_near_the_largest_boot_count(TEST, suite)?;
         let reader = captured.add_detached(&mut world, "reader", suite)?;
         let device = new_device(&mut world, TEST, "member", suite)?;
-        world.lose_power(device)?;
-        world.devices.get_mut(device).ok_or("no such device")?.store.put(name, boot_count);
-        let call = world.start_device(device, Start::default())?;
-        step_ok(&world, TEST, "api.md 3.1, 5.2", call)?;
+        start_near_the_largest_boot_count(&mut world, TEST, device, record_kept)?;
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
         let participant = Participant::Device(device);
-        let mut mark = world.mark();
-        for _ in 0..STARTS_LEFT {
-            if state_of(&mut world, device)?.boot_count == u32::MAX {
-                break;
-            }
-            mark = world.mark();
-            let call = world.start_session(device)?;
-            step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
-            settle_network(&mut world, TEST)?;
-        }
+        let mark = reach_the_largest_boot_count(&mut world, TEST, device)?;
         let counts = announced_boot_counts(&mut world, &captured, &reader, participant, mark)?;
         let state = state_of(&mut world, device)?;
         let claim = Claim {
@@ -581,36 +523,6 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
 fn held_session(world: &mut World, device: usize, peer: &[u8]) -> Result<Option<u32>, Failure> {
     let holder = world.devices.get_mut(device).ok_or("no such device")?;
     Ok(holder.peer_named(peer)?.map(|state| state.boot_count))
-}
-
-/// The boot counts of the session announcements a device sent since `mark`, alone or with a line
-/// around them, as the second reader of the format reads them.
-fn announced_boot_counts(
-    world: &mut World,
-    captured: &Captured,
-    reader: &CapturedDevice,
-    participant: Participant,
-    mark: usize,
-) -> Result<Vec<u32>, Failure> {
-    let sent: Vec<Vec<u8>> =
-        world.sent_since(participant, mark).iter().map(|envelope| envelope.bytes.clone()).collect();
-    let mut counts = Vec::new();
-    for bytes in sent {
-        let mut message = captured.read(world, reader, &bytes)?;
-        if message.type_name == "AnnouncementWithLine" {
-            let inner = bytes_of(&message.value, "announcement")?;
-            message = captured.read(world, reader, &inner)?;
-        }
-        if message.type_name == "SessionAnnouncement" || message.type_name == "AddressedSessionAnnouncement" {
-            let count = message
-                .value
-                .get("boot_count")
-                .and_then(Value::as_number)
-                .ok_or("an announcement without a boot count")?;
-            counts.push(u32::try_from(count).map_err(|_| "a boot count beyond its field")?);
-        }
-    }
-    Ok(counts)
 }
 
 /// A group member discards a session announcement whose fields differ from what the device signed

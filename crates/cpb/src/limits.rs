@@ -196,13 +196,24 @@ impl FailedOpenCounter {
     /// Counts a packet whose `sealed` is `sealed_length` bytes that failed to open, and says
     /// whether the key stays. Once the count reaches Nfail it stays there.
     pub(crate) fn count_failure(&mut self, sealed_length: usize) -> FailedOpen {
+        self.failed = self.failed_with(sealed_length);
+        self.verdict()
+    }
+
+    /// Whether the key would be dropped if a packet whose `sealed` is `sealed_length` bytes failed to open.
+    #[must_use]
+    pub(crate) fn would_drop(&self, sealed_length: usize) -> bool {
+        self.failed_with(sealed_length) >= self.suite.lengths().failure_limit
+    }
+
+    /// The count after a packet whose `sealed` is `sealed_length` bytes failed to open.
+    fn failed_with(&self, sealed_length: usize) -> u64 {
         let lengths = self.suite.lengths();
         let added = match lengths.failure_unit {
             FailureUnit::WeightedBlocks => packet_weight(sealed_length, lengths.aead_tag),
             FailureUnit::Packet => ONE_PACKET,
         };
-        self.failed = self.failed.saturating_add(added);
-        self.verdict()
+        self.failed.saturating_add(added)
     }
 
     /// The count so far, in the unit of the suite.

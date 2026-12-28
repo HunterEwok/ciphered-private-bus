@@ -25,7 +25,8 @@ use super::group::{self, ReadLine};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{LogLevel, Rule};
 use super::peers::{
-    GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, Peer, PeerLink, PeerMarks, Pipe, peer_bytes,
+    GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, MarksReported, Peer, PeerLink, PeerMarks, Pipe,
+    peer_bytes,
 };
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
@@ -40,8 +41,6 @@ use crate::status::Status;
 
 /// The section of the rules of announcements.
 const SECTION_ANNOUNCEMENT: &core::ffi::CStr = c"format 7.5";
-/// The events an announcement of a session held reports beside what its line changes: none.
-const NO_MORE_EVENTS: usize = 0;
 /// The section of the rules of addressed session announcements.
 const SECTION_ADDRESSED: &core::ffi::CStr = c"format 7.2";
 /// The section of the group closure.
@@ -326,7 +325,7 @@ impl Core<'_> {
     pub(super) fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         self.receiving_kind = read_message_header(bytes).ok().map(|header| header.kind);
         self.receiving_packet_kind = None;
-        let stopped = matches!(self.phase, Phase::Stopped(_)) || self.ends_after_deletions();
+        let stopped = self.is_stopping();
         let Some(held) = self.group.filter(|_| !stopped) else {
             self.read_without_taking(bytes)?;
             if stopped {
@@ -630,7 +629,7 @@ impl Core<'_> {
             // permission links the two any longer, so their pipe ends and its session is not held
             // any more (format 7.2, 7.5).
             if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
-                self.take_place(slot, their_index, PeerLink::default(), NO_MORE_EVENTS)?;
+                self.take_place(slot, their_index, PeerLink::default())?;
                 self.step(SECTION_ANNOUNCEMENT, here!());
             }
             return Err(discard(Rule::Permission, here!()));
@@ -762,15 +761,12 @@ impl Core<'_> {
         // Without room to remember this session, the device begins a new session of its own, in which
         // nothing is remembered yet; the other device announces its session again to that one.
         if !self.remember_taken(device, boot_count) {
-            self.begin_session()?;
+            self.begin_session_if_possible()?;
             return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
         }
         // The line of a session held, which came in the announcement, gives the place of the
         // device in a later group state held (format 9.13).
-        if !new_session
-            && self.place_unknown(slot)
-            && !self.take_place(slot, facts.line_index, facts.link, NO_MORE_EVENTS)?
-        {
+        if !new_session && self.place_unknown(slot) && !self.take_place(slot, facts.line_index, facts.link)? {
             self.step(SECTION_ANNOUNCEMENT, here!());
             return Ok(());
         }
@@ -823,7 +819,9 @@ impl Core<'_> {
             return Ok(());
         }
         // First the session, which may have no room for its record: then nothing is forgotten.
-        self.begin_session()?;
+        if !self.begin_session_if_possible()? {
+            return Ok(());
+        }
         for slot in 0..self.peer_table.len() {
             if self.place_unknown(slot) {
                 self.forget_peer(slot);
@@ -877,7 +875,11 @@ impl Core<'_> {
             .peer
             .as_ref()
             .map_or((0, 0, None), |peer| (peer.address_count, peer.last_received, peer.display_name));
+        // A change not reported yet is reported in the new session; of a device whose place was not known,
+        // nothing was to report.
+        let unreported = entry.peer.as_ref().filter(|peer| !peer.place_unknown).map(|peer| peer.reported);
         let (suspended, key_revoked) = self.certificate_marks(facts.line_index);
+        let reported = unreported.unwrap_or(MarksReported { suspended, key_revoked, name_owed: false });
         let marks = PeerMarks { suspended, key_revoked, key_copied: false };
         let closing_from = self.closing_from(epoch);
         let entry = self.peer_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
@@ -904,6 +906,7 @@ impl Core<'_> {
             update_owed: None,
             unnamed_from: None,
             marks,
+            reported,
             pipe: Pipe::new(),
         });
         Ok(())

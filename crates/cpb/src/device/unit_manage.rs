@@ -229,7 +229,7 @@ fn a_loss_of_power_at_any_record_of_the_first_group_state_leaves_it_approved_or_
 }
 
 #[test]
-fn a_record_that_fails_undoes_the_approval_or_is_written_again_at_a_later_time() {
+fn a_record_that_fails_is_written_again_at_a_later_time() {
     let keys = OwnerKeys::new();
     let config = managing_config();
     let mut memory = Memory::new(&config, 0);
@@ -237,17 +237,13 @@ fn a_record_that_fails_undoes_the_approval_or_is_written_again_at_a_later_time()
     create(&mut node, &keys);
     storage.store_all(&mut node);
     let reached = fail_every_record(&config, &keys, &storage, &|node| approve_first(node, &keys));
-    let undone = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
     let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
-    // The host issues the certificate again only when it is asked to (`cpb_core_certify_group_state`).
-    let mut uncertified = hosting.clone();
-    uncertified.3.retain(|(kind, _)| *kind != RecordKind::GroupStateCertificate);
     let expected = [
-        (RecordKind::ApprovedChange, &undone),
+        (RecordKind::ApprovedChange, &hosting),
         (RecordKind::GroupCopy, &hosting),
         (RecordKind::FullGroupState, &hosting),
         (RecordKind::BootCountAndSeed, &hosting),
-        (RecordKind::GroupStateCertificate, &uncertified),
+        (RecordKind::GroupStateCertificate, &hosting),
         (RecordKind::HostedGroup, &hosting),
         (RecordKind::ApprovedChange, &hosting),
     ];
@@ -313,7 +309,7 @@ fn an_approval_waits_for_the_record_of_the_random_seed_of_this_start() {
 }
 
 #[test]
-fn an_approval_that_is_undone_leaves_the_draft_to_be_approved_again() {
+fn an_approval_without_its_signature_is_undone_and_one_not_written_is_written_later() {
     let keys = OwnerKeys::new();
     let config = managing_config();
     let mut memory = Memory::new(&config, 0);
@@ -325,14 +321,15 @@ fn an_approval_that_is_undone_leaves_the_draft_to_be_approved_again() {
     node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     let id = node.core.poll_signature_request().unwrap().unwrap().request_id;
     node.core.cancel_signature_request(id).unwrap();
-    // What was approved could not be written.
+    // The draft is approved again, and what was approved could not be written: it is kept and written as
+    // time passes, with no other signature.
+    assert_eq!(node.core.draft_find_member(node.device().as_bytes()), Ok(0));
     node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     keys.answer(&mut node.core);
     assert_eq!(Storage::fail_next(&mut node.core), Some(RecordKind::ApprovedChange));
     assert!(storage.store_all(&mut node).is_empty());
-    assert_eq!(node.core.draft_find_member(node.device().as_bytes()), Ok(0));
-    node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
-    keys.answer(&mut node.core);
+    node.core.handle_timeout(START).unwrap();
+    assert!(node.core.poll_signature_request().unwrap().is_none());
     storage.store_all(&mut node);
     assert_eq!(node.core.state().role, Role::Host);
 }

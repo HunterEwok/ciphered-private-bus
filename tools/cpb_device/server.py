@@ -204,6 +204,7 @@ class Server:
             "key_not_in_group": lambda device, request: {
                 "bytes": device.key_not_in_group(raw(request, "announcement")).hex()
             },
+            "announcement_with_state": lambda device, _request: {"bytes": device.announcement_with_state().hex()},
             "rejected_session_key": self.rejected_session_key,
             "rejected_encapsulation": self.rejected_encapsulation,
             "read": lambda device, request: self.read(device, raw(request, "bytes")),

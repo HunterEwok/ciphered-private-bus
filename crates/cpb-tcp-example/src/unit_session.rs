@@ -36,5 +36,6 @@ fn every_change_of_trust_and_of_the_group_is_told() {
 #[test]
 fn news_for_one_command_is_left_to_it() {
     assert_eq!(told(&News::GroupStateAccepted), None);
+    assert_eq!(told(&News::GroupNamed), None);
     assert_eq!(told(&News::PeerConnected(device(2))), None);
 }

@@ -85,8 +85,8 @@ pub(super) fn join_as_host(core: &mut Core<'_>, group: &TestGroup) {
 }
 
 /// Gives `core` the records of the host of `group` that holds its full group state and starts its
-/// session at [`START`]; the record of its first certificate is not written, so that it issues
-/// none and the tests give the certificates they need.
+/// session at [`START`]; its first certificate is dropped with its record, so that it issues none
+/// and the tests give the certificates they need.
 pub(super) fn join_as_uncertified_host(core: &mut Core<'_>, group: &TestGroup) {
     for (kind, bytes) in group.host_records() {
         load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
@@ -99,6 +99,7 @@ pub(super) fn join_as_uncertified_host(core: &mut Core<'_>, group: &TestGroup) {
         };
         core.confirm_store(polled.store_id, result.value(), 0).unwrap();
     }
+    core.hosted.as_mut().unwrap().signed = None;
 }
 
 /// Polls and confirms every record waiting.

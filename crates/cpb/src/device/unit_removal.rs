@@ -15,11 +15,16 @@
     feature = "suite-0x0006"
 ))]
 
+use super::bootstrap_requests::{AdmissionRequest, encode_admission_request, longest_admission_request_record};
 use super::events::Event;
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::records::{ONLY_INDEX, REMOVED_FORM};
+use super::removal::ClearReply;
 use super::transmit::Destination;
+use super::unit_bootstrap_managed::config as managed_config;
 use super::unit_group_support::*;
+use super::unit_manage_support::{OwnerKeys, approve_drafted, started_devices};
+use super::unit_owner_update::key_not_in_group;
 use super::unit_packets_support::{certificate, device_private};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, confirm_records, join, keyed_core, poll_message};
@@ -29,7 +34,7 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    AnnouncementWithState, Element, GroupState, HostLine, KeyAbsenceProof, List, MESSAGE_HEADER_LENGTH,
+    AnnouncementWithState, DisplayName, Element, GroupState, HostLine, KeyAbsenceProof, List, MESSAGE_HEADER_LENGTH,
     OWN_MINOR_VERSION, PacketKind, ProvenLine, Reader, SessionAnnouncement,
 };
 use crate::status::Status;
@@ -358,6 +363,63 @@ fn a_removed_device_whose_session_changed_while_the_host_answered_learns_of_it_i
     let host_line = notice_for(&mut nodes, FIRST, &current);
     give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
     assert_removed(&mut nodes[FIRST]);
+}
+
+/// The place of an admission request.
+const FIRST_REQUEST: u32 = 0;
+/// A byte of the code number of an admission request.
+const CODE_NUMBER_BYTE: u8 = 0x5A;
+/// The display name of a device admitted.
+const ADMITTED_NAME: &[u8] = b"lamp";
+
+#[test]
+fn a_device_admitted_again_is_sent_no_answer_that_its_key_is_not_in_the_group() {
+    for shows_its_state in [false, true] {
+        let keys = OwnerKeys::new();
+        let mut memories = memories(&managed_config(), DEVICES);
+        let mut again = Memory::new(&managed_config(), PIPE_FILL_BYTE);
+        let (mut nodes, mut storages, _) = started_devices(&mut memories, managed_config());
+        let device = nodes[FIRST].device();
+        let host = &mut nodes[HOST];
+        host.core.draft_begin().unwrap();
+        host.core.draft_remove_member(device.as_bytes()).unwrap();
+        approve_drafted(host, &mut storages[HOST], &keys);
+        // The device removed is bootstrapped with the same key: the host holds its admission request.
+        let code_number = vec![CODE_NUMBER_BYTE; first_suite().lengths().hash];
+        let request = AdmissionRequest {
+            suite: first_suite(),
+            order: FIRST_REQUEST,
+            code_number: &code_number,
+            device_key: &nodes[FIRST].public,
+            proposed_display_name: DisplayName(ADMITTED_NAME),
+        };
+        let mut record = vec![0; longest_admission_request_record(first_suite())];
+        let length = encode_admission_request(&request, &mut record).unwrap();
+        record.truncate(length);
+        storages[HOST].put(RecordKind::AdmissionRequest, FIRST_REQUEST, record);
+        nodes[HOST] = storages[HOST].start(&mut again, managed_config());
+        storages[HOST].store_all(&mut nodes[HOST]);
+        while poll_message(&mut nodes[HOST].core).is_some() {}
+        // An answer to its session before waits to be sent.
+        let session = nodes[FIRST].core.session.unwrap().reference;
+        if shows_its_state {
+            let notice = key_not_in_group(&device, &session);
+            give_to(&mut nodes, FIRST, SECOND, &notice).unwrap();
+            let address = nodes[SECOND].address;
+            let with_state = the_message(&mut nodes, FIRST, Destination::Reply { address });
+            give_to(&mut nodes, HOST, FIRST, &with_state).unwrap();
+        } else {
+            let address = nodes[FIRST].address;
+            nodes[HOST].core.clear_reply = Some(ClearReply::NotInGroup { address, device, session });
+        }
+        // The group owner admits it before the application has polled the answer.
+        let host = &mut nodes[HOST];
+        host.core.draft_begin().unwrap();
+        host.core.draft_add_member(Some(&code_number), ADMITTED_NAME).unwrap();
+        approve_drafted(host, &mut storages[HOST], &keys);
+        assert!(host.core.clear_reply.is_none(), "shows its state: {shows_its_state}");
+        while poll_message(&mut host.core).is_some() {}
+    }
 }
 
 /// An `AnnouncementWithState` of `group` with the line of node `line_of` in it and the

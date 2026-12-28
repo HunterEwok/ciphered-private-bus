@@ -491,15 +491,55 @@ fn an_answer_to_a_device_whose_key_is_revoked_waits_until_the_revocation_ends() 
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_to_answer(&mut memories);
     assert_eq!(answers_of(&mut nodes, FIRST).len(), 1);
-    let revoke = |nodes: &mut [Node<'_>], revoked: bool| {
-        let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
-        nodes[FIRST].core.peer_table[slot].peer.as_mut().unwrap().marks.key_revoked = revoked;
-    };
     takes_from_host_line(&mut nodes, FIRST, &later, FIRST_LINE);
-    revoke(&mut nodes, true);
+    revoke_second(&mut nodes, true);
     assert_eq!(answers_of(&mut nodes, FIRST), []);
-    revoke(&mut nodes, false);
+    revoke_second(&mut nodes, false);
     assert_eq!(answers_of(&mut nodes, FIRST).len(), 1);
+}
+
+/// Has the first member hold the key of the second for revoked, or no longer.
+fn revoke_second(nodes: &mut [Node<'_>], revoked: bool) {
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    nodes[FIRST].core.peer_table[slot].peer.as_mut().unwrap().marks.key_revoked = revoked;
+}
+
+#[test]
+fn an_answer_not_sent_before_a_revocation_goes_after_it_with_the_secret_of_the_keys_derived() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_to_answer(&mut memories);
+    let from_second = collect(&mut nodes[SECOND..=SECOND]).remove(0);
+    give_to(&mut nodes, FIRST, SECOND, &from_second.bytes).unwrap();
+    assert_eq!(hold_keys(&nodes), (true, false));
+    // The key of the second is revoked while the answer of the first waits to be sent.
+    revoke_second(&mut nodes, true);
+    assert_eq!(answers_of(&mut nodes, FIRST), []);
+    revoke_second(&mut nodes, false);
+    let answers: Vec<Passed> =
+        collect(&mut nodes[FIRST..=FIRST]).into_iter().filter(|sent| answered(&sent.bytes).is_some()).collect();
+    assert_eq!(answers.len(), 1);
+    give_to(&mut nodes, SECOND, FIRST, &answers[0].bytes).unwrap();
+    let sending = pipe_key(&nodes[FIRST].core, &nodes[SECOND].device(), true);
+    assert!(sending.is_some());
+    assert_eq!(sending, pipe_key(&nodes[SECOND].core, &nodes[FIRST].device(), false));
+}
+
+#[test]
+fn an_answer_whose_signature_a_revocation_interrupts_keeps_its_encapsulation() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_to_answer(&mut memories);
+    // As if the signature of the answer were still to be asked of the application.
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    let core = &mut nodes[FIRST].core;
+    core.answering.as_mut().unwrap().stage = AnswerStage::SignatureNeeded;
+    core.peer_table[slot].peer.as_mut().unwrap().pipe.answer = Answer::Making;
+    let made = held_of(&nodes, FIRST, SECOND).pipe.own_encapsulation;
+    revoke_second(&mut nodes, true);
+    assert_eq!(answers_of(&mut nodes, FIRST), []);
+    assert_eq!(held_of(&nodes, FIRST, SECOND).pipe.answer, Answer::Owed);
+    revoke_second(&mut nodes, false);
+    assert_eq!(answers_of(&mut nodes, FIRST).len(), 1);
+    assert_eq!(held_of(&nodes, FIRST, SECOND).pipe.own_encapsulation, made);
 }
 
 /// The number of the group state after [`LATER`], and the one after that.

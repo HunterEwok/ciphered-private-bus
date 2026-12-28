@@ -28,8 +28,8 @@ use super::unit_pipes_support::*;
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join};
 use super::unit_state::{
-    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, number_and_ready, numbered,
-    sealed_between, state_config, update_with,
+    AskedAgain, EARLIER, LATER, anyone, confirm_with, fail_record, fields_of, host_joins, host_line_message,
+    number_and_ready, numbered, sealed_between, state_config, update_with,
 };
 use super::unit_support::*;
 use crate::codec::MESSAGE_HEADER_LENGTH;
@@ -390,7 +390,7 @@ fn a_group_state_of_a_later_epoch_removes_a_device_it_does_not_name() {
 }
 
 #[test]
-fn a_record_that_fails_drops_the_chain_and_it_may_come_again() {
+fn a_group_state_of_a_later_epoch_whose_record_failed_is_taken_once_it_is_written() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);
     let reached = &groups[LINKS];
@@ -400,13 +400,13 @@ fn a_record_that_fails_drops_the_chain_and_it_may_come_again() {
     nodes[FIRST].core.owe_state_request(REACHED_EPOCH, LATER);
     nodes[FIRST].core.owe_state_request(REACHED_EPOCH - 1, u32::MAX);
     assert!(!nodes[FIRST].core.state_request_owed);
-    let record = poll_record(&mut nodes[FIRST].core).unwrap();
-    nodes[FIRST].core.confirm_store(record.store_id, Status::StorageFailed.value(), 0).unwrap();
-    assert_unmoved(&mut nodes);
+    let failed = fail_record(&mut nodes[FIRST].core, RecordKind::OwnLine);
+    assert_eq!(nodes[FIRST].core.state().epoch, TEST_EPOCH);
     nodes[FIRST].core.owe_state_request(REACHED_EPOCH, LATER);
-    assert!(nodes[FIRST].core.state_request_owed);
-    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
-    write_records(&mut nodes[FIRST].core);
+    assert!(!nodes[FIRST].core.state_request_owed);
+    AskedAgain::AsTimePasses.call(&mut nodes[FIRST].core);
+    let written = write_records(&mut nodes[FIRST].core);
+    assert_eq!(written[0], (RecordKind::OwnLine, failed[0].bytes.clone()));
     assert_moved(&mut nodes[FIRST], reached);
 }
 

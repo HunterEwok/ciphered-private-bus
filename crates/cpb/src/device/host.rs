@@ -43,6 +43,7 @@ use super::log::MAX_HASH_LENGTH;
 use super::messages::longest_certificate;
 use super::names::Rule;
 use super::records::RecordRefusal;
+use super::take_certificate::CertificateRecord;
 
 /// The form of `CPB_RECORD_FULL_GROUP_STATE` that this library writes.
 pub(crate) const FULL_GROUP_STATE_FORM: u16 = 1;
@@ -137,7 +138,13 @@ pub(crate) fn longest_certificate_signature_content(suite: CipherSuite, members:
 /// one after the other.
 #[must_use]
 pub(crate) fn hosted_marks_length(members: u16) -> usize {
-    bitmap_length(members).saturating_mul(MARK_BITMAPS)
+    hosted_bitmap_length(members).saturating_mul(MARK_BITMAPS)
+}
+
+/// Bytes of one bitmap of the lines of a group of `members` lines.
+#[must_use]
+pub(crate) fn hosted_bitmap_length(members: u16) -> usize {
+    bitmap_length(members)
 }
 
 /// The bitmaps of the suspended and of the revoked lines in `marks`, each of half its bytes.
@@ -237,9 +244,16 @@ pub(crate) struct IssuedCertificate {
     pub(crate) host_number: u32,
     /// Bytes of its record in the area of the record.
     pub(crate) record_length: usize,
-    /// Its record is confirmed: the host sends it, and acts on its sets, only from then on
-    /// (format 6.7).
-    pub(crate) stored: bool,
+}
+
+/// A group state certificate the host signed, whose record is not confirmed: the host sends it, and acts
+/// on its sets, only from then on (format 6.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SignedCertificate {
+    /// The certificate.
+    pub(crate) certificate: IssuedCertificate,
+    /// Where its record stands.
+    pub(crate) record: CertificateRecord,
 }
 
 /// Where a group state certificate the host makes, and has not yet signed, stands.
@@ -270,16 +284,14 @@ pub(crate) struct Hosted {
     /// The last group state certificate issued for this group state, signed and stored, if any:
     /// the one the host sends and whose sets are in force.
     pub(crate) issued: Option<IssuedCertificate>,
-    /// The group state certificate signed after it, while its record is written: it takes the
-    /// place of `issued` once its record is confirmed.
-    pub(crate) signed: Option<IssuedCertificate>,
+    /// The group state certificate signed after it, until its record is confirmed: it then takes the
+    /// place of `issued`. One whose record failed stays, and its record is asked for again.
+    pub(crate) signed: Option<SignedCertificate>,
     /// The group state certificate being made, if any: it takes the place of `signed` once
     /// signed.
     pub(crate) draft: Option<Draft>,
     /// The highest host number drafted for this group state: a number is not used twice.
     pub(crate) last_drafted: Option<u32>,
-    /// The record of `signed` waits for room in the table of records.
-    pub(crate) record_owed: bool,
     /// Another certificate was asked for while the first of this group state is still to be issued:
     /// it is drafted once that one is (format 6.7).
     pub(crate) next_owed: bool,
@@ -289,6 +301,30 @@ pub(crate) struct Hosted {
     /// The line from which on the group members are still to be told so, each with a `HostLine`
     /// (format 7.4, 11.6); none before and after.
     pub(crate) untold_from: Option<u16>,
+}
+
+impl Hosted {
+    /// Whether the first group state certificate of the group state is still to be issued, and is being made
+    /// or written.
+    pub(crate) fn first_is_on_its_way(self) -> bool {
+        self.issued.is_none() && (self.draft.is_some() || self.signed.is_some_and(|signed| !signed.has_failed()))
+    }
+
+    /// Asks for the record of the certificate signed again, if writing it failed. While the application signs
+    /// the next one, which takes its place, that one waits for nothing being written.
+    pub(super) fn retry_signed(&mut self) {
+        let requested = self.draft.is_some_and(|draft| matches!(draft.signing, Signing::Requested(_)));
+        if let Some(signed) = self.signed.as_mut().filter(|_| !requested) {
+            signed.record.retry();
+        }
+    }
+}
+
+impl SignedCertificate {
+    /// Whether writing its record failed.
+    pub(crate) fn has_failed(self) -> bool {
+        self.record == CertificateRecord::Failed
+    }
 }
 
 /// The records of the group a host holds as given back.
@@ -658,7 +694,6 @@ pub(crate) fn take_hosted_group(
             signed: None,
             draft: None,
             last_drafted: None,
-            record_owed: false,
             next_owed: false,
             became_host: false,
             untold_from: None,
@@ -741,7 +776,7 @@ fn issued_for(
     for index in certificate.revoked.indexes() {
         set_bit(revoked, index, true).ok_or_else(|| internal(here!()))?;
     }
-    Ok(Some(IssuedCertificate { host_number: certificate.host_number, record_length: bytes.len(), stored: true }))
+    Ok(Some(IssuedCertificate { host_number: certificate.host_number, record_length: bytes.len() }))
 }
 
 /// The generation of the records of the group state and the own line the host makes in memory from

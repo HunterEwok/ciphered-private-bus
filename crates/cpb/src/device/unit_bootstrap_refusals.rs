@@ -647,13 +647,32 @@ fn a_device_whose_key_was_copied_meanwhile_is_answered_no_more() {
     let (code, _) = issue(&mut nodes[HOST], None);
     start(&mut nodes[NEW], &code);
     let answer = message_of_bootstrapping(&mut nodes, NEW, MessageKind::BootstrapDeviceAnnouncement);
-    // The same host with the key of the device kept as copied.
-    let mut others = super::unit_pipes_support::memories(&bootstrap_config(), PAIR);
-    let mut with_copied = bootstrap_nodes(&mut others);
-    join_as_host_with_copied(&mut with_copied, NEW);
-    assert_eq!(with_copied[NEW].device(), nodes[NEW].device());
-    nodes[HOST].core.copied_table.copy_from_slice(with_copied[HOST].core.copied_table);
+    keep_as_copied(&mut nodes, NEW);
     assert_eq!(deliver(&mut nodes, HOST, NEW, &answer.bytes), Err(Rule::CopiedKey));
+}
+
+/// Gives the host of `nodes` the table of a host that keeps the key of `copied` as copied.
+fn keep_as_copied(nodes: &mut [Node<'_>], copied: usize) {
+    let mut others = memories(&bootstrap_config(), PAIR);
+    let mut with_copied = bootstrap_nodes(&mut others);
+    join_as_host_with_copied(&mut with_copied, copied);
+    assert_eq!(with_copied[copied].device(), nodes[copied].device());
+    nodes[HOST].core.copied_table.copy_from_slice(with_copied[HOST].core.copied_table);
+}
+
+#[test]
+fn a_device_whose_key_was_copied_after_the_answer_gets_no_admission_request() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let answer = message_of_bootstrapping(&mut nodes, NEW, MessageKind::BootstrapDeviceAnnouncement);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &answer.bytes), Ok(()));
+    let last = message_of_bootstrapping(&mut nodes, NEW, MessageKind::Packet);
+    keep_as_copied(&mut nodes, NEW);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &last.bytes), Err(Rule::CopiedKey));
+    store_all(&mut nodes[HOST]);
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
 }
 
 #[test]

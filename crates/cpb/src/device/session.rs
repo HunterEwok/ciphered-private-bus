@@ -251,21 +251,15 @@ impl Core<'_> {
         self.areas.session_public.zeroize();
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
+        self.end_awaited_session();
         self.session = None;
-        self.certificate.in_session = false;
-        // One taken in it whose number is not stored yet, or that is not applied yet, is given again
-        // by the host in the next session (format 6.7).
-        if let Some(taken) = self.certificate.taken.as_mut() {
-            taken.length = None;
-        }
-        self.areas.certificate.zeroize();
-        // A certificate taken in the session ends with it, also one that waits for its group
-        // state to be written (format 9.5, 9.6).
+        self.end_session_of_certificates();
+        // A certificate that waits for its group state to be written is not taken yet, and ends with
+        // the session (format 9.5, 9.6).
         if let Some(pending) = self.pending_state.as_mut() {
             pending.certificate = None;
         }
-        self.next_certificate_length = None;
-        self.areas.next_certificate.zeroize();
+        self.drop_next_certificate();
         self.end_transfers(None, super::transfers::EndReason::SessionEnded);
         self.transfers.last_number = None;
         self.end_bootstrapping_session();
@@ -336,7 +330,7 @@ impl Core<'_> {
         self.sign_own_announcement(content_length)?;
         self.set_announcement_signature(AnnouncementSignature::Session);
         self.step(SECTION_SESSION, here!());
-        Ok(())
+        self.complete_own_evidence()
     }
 
     /// The own session if the device holds a group, but only the `NewDeviceAnnouncement` of the
@@ -438,7 +432,7 @@ impl Core<'_> {
         self.set_announcing(Announcing::Made { queued: true });
         self.report(Event::SessionStarted)?;
         self.step(SECTION_SESSION, here!());
-        Ok(())
+        self.complete_own_evidence()
     }
 
     /// Queues `event` with the next `state_version`.
@@ -494,8 +488,11 @@ impl Core<'_> {
         let advanced = self
             .advance_own_session()
             .and_then(|()| self.advance_certificate())
-            .and_then(|()| self.apply_certificate())
+            .and_then(|()| self.record_certificate_number())
+            .and_then(|()| self.report_certificate())
+            .and_then(|()| self.report_names())
             .and_then(|()| self.advance_group_state())
+            .and_then(|()| self.report_group_names())
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())
             .and_then(|()| self.advance_epoch())
@@ -662,7 +659,7 @@ impl Core<'_> {
             self.hold_announcement_signature(signature)?;
             self.set_announcement_signature(AnnouncementSignature::Session);
             self.step(SECTION_SESSION, here!());
-            Ok(())
+            self.complete_own_evidence()
         }))
     }
 
@@ -811,6 +808,9 @@ impl Core<'_> {
             // Records that failed are tried again now.
             self.retry_managed_records();
             self.retry_kept_records();
+            self.retry_certificate_records();
+            self.next_records_wait = false;
+            self.retry_evidence_records();
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();

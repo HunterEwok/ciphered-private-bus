@@ -607,7 +607,7 @@ fn an_owner_key_update_leaves_a_code_of_a_new_device_and_a_short_code_open() {
 }
 
 #[test]
-fn an_owner_key_update_that_is_undone_leaves_the_codes_open() {
+fn an_owner_key_update_that_is_undone_or_waits_leaves_the_codes_open() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), PAIR);
     let (mut nodes, mut storages) = created_group(&mut memories, &keys);
@@ -616,10 +616,11 @@ fn an_owner_key_update_that_is_undone_leaves_the_codes_open() {
     nodes[HOST].core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
     let request = nodes[HOST].core.poll_signature_request().unwrap().unwrap().request_id;
     nodes[HOST].core.cancel_signature_request(request).unwrap();
-    // One of its records is not written: what was approved, or the group copy.
+    // One of its records is not written: what was approved, and then the group copy.
+    update(&mut nodes[HOST], &keys, 0);
     for failing in [RecordKind::ApprovedChange, RecordKind::GroupCopy] {
-        update(&mut nodes[HOST], &keys, 0);
         if failing == RecordKind::GroupCopy {
+            nodes[HOST].core.handle_timeout(START).unwrap();
             let written = storages[HOST].store_next(&mut nodes[HOST].core);
             assert_eq!(written.map(|(kind, ..)| kind), Some(RecordKind::ApprovedChange));
         }

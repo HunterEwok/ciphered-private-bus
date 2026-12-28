@@ -18,7 +18,8 @@
 use super::Core;
 use super::config::{Config, Limits};
 use super::events::{
-    EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
+    EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_GROUP_STATE_ACCEPTED,
+    EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
 };
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
@@ -37,7 +38,9 @@ use super::unit_packets_support::{CertificateFields, device_private, issued_reco
 use super::unit_pipes_support::*;
 use super::unit_removal::{REMOVING, absence_host_line};
 use super::unit_session_support::{SESSION_LOAD_PART, START, Sent, event_kinds, join, poll_message};
-use super::unit_state::{EARLIER, LATER, anyone, host_joins, host_line_message, numbered, state_limits};
+use super::unit_state::{
+    AskedAgain, EARLIER, LATER, anyone, fail_record, host_joins, host_line_message, numbered, state_limits,
+};
 use super::unit_support::*;
 use crate::codec::AnyMessage;
 use crate::status::Status;
@@ -247,30 +250,32 @@ fn a_host_that_takes_an_update_not_made_on_it_is_a_member_in_the_next_epoch_that
 }
 
 #[test]
-fn a_host_that_cannot_write_what_it_goes_on_from_stays_the_host_and_takes_the_update_again() {
-    let mut memories = memories(&former_config(), DEVICES);
-    let (mut nodes, group, _) = settled(&mut memories, former_config());
-    let update = group.owner_key_update(&later_group(&nodes));
-    let host = &mut nodes[HOST];
-    let state = host.core.state();
-    for failing in UPDATE_RECORDS {
+fn a_host_whose_record_of_what_it_goes_on_from_failed_stays_the_host_until_it_is_written() {
+    for (failing, again) in UPDATE_RECORDS.into_iter().flat_map(|kind| AskedAgain::ALL.map(|again| (kind, again))) {
+        let mut memories = memories(&former_config(), DEVICES);
+        let (mut nodes, group, _) = settled(&mut memories, former_config());
+        let update = group.owner_key_update(&later_group(&nodes));
+        let host = &mut nodes[HOST];
+        let state = host.core.state();
         give(&mut host.core, &anyone(), &update).unwrap();
         // While one is written, no other change of the group is taken.
         assert_eq!(give(&mut host.core, &anyone(), &update), Err(Status::Discarded));
         assert_eq!(discarded_by(&host.core), Rule::Capacity);
-        while let Some(polled) = poll_record(&mut host.core) {
-            let status = if polled.kind == failing { Status::StorageFailed } else { Status::Ok };
-            host.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
-        }
+        let first = fail_record(&mut host.core, failing);
         assert!(host.event_kinds().is_empty());
         assert_eq!(host.core.state(), state, "{failing:?}");
-        assert!(host.core.pending_epoch.is_none() && host.core.group_records.next_group.is_none());
+        // Each record is written once, and the one that failed with the same bytes.
+        again.call(&mut host.core);
+        let second = fail_record(&mut host.core, RecordKind::OwnerKeyUpdate);
+        let second: Vec<_> = second.iter().filter(|polled| UPDATE_RECORDS.contains(&polled.kind)).collect();
+        assert_eq!(second[0].bytes, first.last().unwrap().bytes, "{failing:?} {again:?}");
+        let (written, asked) = (&first[..first.len() - 1], second.iter().map(|polled| polled.kind));
+        let kinds: Vec<_> = written.iter().map(|polled| polled.kind).chain(asked).collect();
+        assert_eq!(kinds[..UPDATE_RECORDS.len()], UPDATE_RECORDS, "{failing:?} {again:?}");
+        host.take_events();
+        confirm_all(&mut host.core);
+        assert_eq!(host.core.state().role, Role::Member, "{failing:?} {again:?}");
     }
-    host.core.certify_group_state(MESSAGE_TIME).unwrap();
-    assert_eq!(confirm_all(&mut host.core), [(RecordKind::GroupStateCertificate, ONLY_INDEX, false)]);
-    give(&mut host.core, &anyone(), &update).unwrap();
-    confirm_all(&mut host.core);
-    assert_eq!(host.core.state().role, Role::Member);
 }
 
 #[test]
@@ -937,7 +942,7 @@ fn a_host_told_that_its_key_is_not_in_the_group_shows_its_group_state_and_learns
 }
 
 #[test]
-fn a_host_with_no_room_for_the_event_of_the_loss_stays_the_host_and_then_is_none_before_it_goes_on() {
+fn a_host_with_no_room_for_all_the_events_of_the_loss_stays_the_host_and_then_goes_on_at_once() {
     let mut memories = memories(&former_config(), DEVICES);
     let (mut nodes, group, first_round) = settled(&mut memories, former_config());
     settle(&mut nodes);
@@ -962,18 +967,23 @@ fn a_host_with_no_room_for_the_event_of_the_loss_stays_the_host_and_then_is_none
     write_records(&mut host.core);
     let logged: Vec<_> = core::iter::from_fn(|| host.core.poll_log().unwrap()).collect();
     assert!(logged.iter().all(|record| record.status == Status::Ok), "to wait is no failure: {logged:?}");
+    // Room for no event, and then for one, that of the loss and not that of the group state: it is the host
+    // in all it holds.
+    for polled in 0..2 {
+        host.core.handle_timeout(MESSAGE_TIME).unwrap();
+        let state = host.core.state();
+        assert_eq!((state.role, state.ready, state.group_state_number), (Role::Host, true, EARLIER), "{polled}");
+        assert!(host.core.is_group_host() && host.core.group.unwrap().hosts, "{polled}");
+        host.core.poll_event().unwrap().unwrap();
+    }
+    // Room for both.
+    assert!(poll_message(&mut host.core).is_none(), "nothing of the host goes on");
     let state = host.core.state();
-    assert_eq!((state.role, state.ready, state.group_state_number), (Role::Host, true, EARLIER));
-    // Room for one event: the loss, and the group state waits for room for its own.
-    host.core.poll_event().unwrap().unwrap();
-    assert!(poll_message(&mut host.core).is_none());
-    let state = host.core.state();
-    assert_eq!((state.role, state.ready, state.group_state_number), (Role::Member, false, EARLIER));
+    assert_eq!((state.role, state.ready, state.group_state_number), (Role::Member, false, LATER));
     assert_eq!((state.host_number, host.core.certify_group_state(MESSAGE_TIME)), (0, Err(Status::NotHost)));
-    assert!(poll_record(&mut host.core).is_none(), "its records stay until it is a group member");
     let kinds = host.event_kinds();
-    assert!(kinds.contains(&EVENT_KIND_HOST_LOST));
-    assert_eq!((host.core.state().role, host.core.state().group_state_number), (Role::Member, LATER));
+    let end = [EVENT_KIND_HOST_LOST, EVENT_KIND_GROUP_STATE_ACCEPTED];
+    assert!(kinds.ends_with(&end), "{kinds:?}");
 }
 
 #[test]
@@ -1081,7 +1091,7 @@ fn evidence_a_former_host_takes_before_it_knows_the_new_host_waits_for_that_host
 }
 
 #[test]
-fn a_former_host_hands_no_evidence_to_itself_while_its_group_state_waits() {
+fn a_host_hands_no_evidence_to_itself_while_the_group_state_of_another_host_waits() {
     let mut memories = memories(&former_config(), DEVICES);
     let (mut nodes, group, first_round) = settled(&mut memories, former_config());
     let groups = epochs(&nodes, 1);
@@ -1103,14 +1113,14 @@ fn a_former_host_hands_no_evidence_to_itself_while_its_group_state_waits() {
     give(&mut host.core, &anyone(), &host_line).unwrap();
     fill_events(&mut host.core);
     write_records(&mut host.core);
-    // Room for the events of the loss and of the evidence, not for those of the later epoch.
+    // Room for the event of the evidence, not for those of the loss and of the later epoch.
     for _ in 0..2 {
         host.core.poll_event().unwrap().unwrap();
     }
     assert!(poll_message(&mut host.core).is_none());
     written(host, &evidence_record);
     assert!(poll_message(&mut host.core).is_none(), "the host it holds is itself");
-    assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Member, group.epoch));
+    assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Host, group.epoch));
     host.take_events();
     assert!(host.events.iter().any(|event| matches!(event, Event::CopiedKeyEvidence { .. })));
     assert_eq!(host.core.state().role, Role::Stopped);
@@ -1156,17 +1166,17 @@ fn a_former_host_that_took_the_update_alone_writes_each_generation_beside_the_on
     load_all(&mut node.core, &records);
     node.core.start_session(START).unwrap();
     write_records(&mut node.core);
-    // The records it goes on from, twice, for the first time the Group after them is not written.
-    let mut generation = STALE_GENERATION;
-    for (index, status) in [(NEXT_INDEX, Status::StorageFailed), (ONLY_INDEX, Status::Ok)] {
-        give(&mut node.core, &anyone(), &hosted.owner_key_update(&later)).unwrap();
-        generation_written(&mut node.core, index);
-        generation += 1;
-        assert_eq!(node.core.group.unwrap().generation, generation);
-        let own_line = node.core.areas.own_line.get(..node.core.group_records.own_line.unwrap()).unwrap();
-        assert_eq!(decode_own_line(own_line, &former_config()).unwrap().generation, generation);
-        assert_eq!(node.core.group_records.next_group_state, None);
-        assert!(node.core.areas.next_group_state.iter().all(|byte| *byte == 0));
+    // The records it goes on from, and the Group after them, which is not written for the first time.
+    give(&mut node.core, &anyone(), &hosted.owner_key_update(&later)).unwrap();
+    generation_written(&mut node.core, NEXT_INDEX);
+    let generation = STALE_GENERATION + 1;
+    assert_eq!(node.core.group.unwrap().generation, generation);
+    let own_line = node.core.areas.own_line.get(..node.core.group_records.own_line.unwrap()).unwrap();
+    assert_eq!(decode_own_line(own_line, &former_config()).unwrap().generation, generation);
+    assert_eq!(node.core.group_records.next_group_state, None);
+    assert!(node.core.areas.next_group_state.iter().all(|byte| *byte == 0));
+    for status in [Status::StorageFailed, Status::Ok] {
+        node.core.handle_timeout(MESSAGE_TIME).unwrap();
         let next_group = poll_record(&mut node.core).unwrap();
         assert_eq!(next_group.kind, RecordKind::Group);
         node.core.confirm_store(next_group.store_id, status.value(), 0).unwrap();
@@ -1175,7 +1185,7 @@ fn a_former_host_that_took_the_update_alone_writes_each_generation_beside_the_on
     confirm_all(&mut node.core);
     assert_eq!((node.core.state().role, node.core.state().epoch), (Role::Member, later.epoch));
     give(&mut node.core, &anyone(), &host_line_message(&later, HOST_LINE)).unwrap();
-    generation_written(&mut node.core, NEXT_INDEX);
+    generation_written(&mut node.core, ONLY_INDEX);
     event_kinds(&mut node.core);
     assert_eq!(node.core.group.unwrap().generation, generation + 1);
     assert_eq!(node.core.state().group_state_number, LATER);
@@ -1271,6 +1281,24 @@ fn a_removed_host_stops_only_after_the_certificate_whose_record_is_being_written
 fn a_removed_host_that_starts_again_deletes_updates_that_share_a_place() {
     // The first and the last of the updates given back have the same place among those the core keeps.
     let mut stored = records_of_a_removed_host(LINKS_SHARING_A_PLACE);
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let mut node = given_back(&mut memory, &stored);
+    let whole = of_a_host(&stored);
+    delete_after_start(&mut node, &mut stored, whole);
+    assert_eq!(of_a_host(&stored), 0);
+    assert_eq!(node.core.state().stop_reason, StopReason::Removed);
+}
+
+#[test]
+fn a_removed_host_that_starts_again_deletes_a_group_more_than_it_has_places_for() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, former_config());
+    let mut stored = records_of_a_removed_host(LINKS_SHARING_A_PLACE);
+    let places = super::kept::group_places(former_config().limits()).unwrap();
+    // With the Group held, one more than there are places: a loss of power left it.
+    for group in &epochs(&nodes, LINKS_SHARING_A_PLACE)[..places] {
+        stored.insert((RecordKind::HostedGroup.value(), u32::from(group.epoch)), group.hosted_group_record());
+    }
     let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
     let mut node = given_back(&mut memory, &stored);
     let whole = of_a_host(&stored);

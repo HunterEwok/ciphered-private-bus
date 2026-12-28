@@ -2,7 +2,7 @@
 # Copyright (C) 2026 HunterEwok
 
 [package]
-name = "ciphered-private-bus-application-protocols"
+name = "ciphered-private-bus-protocols"
 description = "The standard application protocols of Ciphered Private Bus: Request and Response, Echo, Device Description, Transfer Receipt."
 readme = "README.md"
 keywords = ["protocol", "bus", "rpc", "embedded"]

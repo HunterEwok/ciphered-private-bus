@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PUBLISHED = frozenset(
     {
         "ciphered-private-bus",
-        "ciphered-private-bus-application-protocols",
-        "ciphered-private-bus-mldsa-native",
+        "ciphered-private-bus-lowmem",
+        "ciphered-private-bus-protocols",
     }
 )
 NEEDED_FILES = ("LICENSE", "README.md")

@@ -11,7 +11,7 @@ The crate stands between the core of the bus, the crate `cpb`, and an applicatio
 machine without input or output, without a clock, written without the standard library and without
 allocation, and it uses the core only through its public interface.
 
-On crates.io the package is `ciphered-private-bus-application-protocols`; in the code of a program the crate
+On crates.io the package is `ciphered-private-bus-protocols`; in the code of a program the crate
 is `cpb_application_protocols`.
 
 ## Use

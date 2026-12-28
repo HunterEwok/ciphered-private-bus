@@ -47,7 +47,7 @@ RUSTFLAGS='--cfg cpb_mldsa_backend="mldsa_native"' cargo build -p cpb-ffi --rele
   has some there adds the cfg to them.
 - A build with another value of the cfg fails. A cfg with another name is no error: the build then
   holds the default. The library holds the second implementation if `cargo tree`, run with the same
-  flags, lists `cpb-mldsa-native`.
+  flags, lists `ciphered-private-bus-lowmem`.
 - The build needs a C compiler for the target. For a microcontroller, Clang and the archiver of LLVM
   serve every target:
 

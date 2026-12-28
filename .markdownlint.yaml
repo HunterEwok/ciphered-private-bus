@@ -9,6 +9,9 @@ default: true
 # one line, and the tables of the specification are as wide as their rows; .editorconfig governs
 # the remaining whitespace.
 MD013: false
+# Each version in CHANGELOG.md has its own sections "Added", "Changed" and "Fixed".
+MD024:
+  siblings_only: true
 # Stable anchors for sections that other documents link to (CONTRIBUTING.md, "code-style").
 MD033:
   allowed_elements: [a]

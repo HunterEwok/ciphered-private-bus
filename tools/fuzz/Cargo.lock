@@ -124,13 +124,13 @@ dependencies = [
 
 [[package]]
 name = "ciphered-private-bus"
-version = "1.0.0-rc.1"
+version = "1.0.0-rc.2"
 dependencies = [
  "aes-gcm",
  "chacha20",
  "chacha20poly1305",
  "cipher",
- "ciphered-private-bus-mldsa-native",
+ "ciphered-private-bus-lowmem",
  "crypto-bigint",
  "ctr",
  "ecdsa",
@@ -157,8 +157,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ciphered-private-bus-mldsa-native"
-version = "1.0.0-rc.1"
+name = "ciphered-private-bus-lowmem"
+version = "1.0.0-rc.2"
 dependencies = [
  "cc",
 ]

@@ -18,7 +18,7 @@ use cpb_simulator::device::Call;
 use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_status};
+use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status};
 
 use crate::Failure;
 use crate::group::settle_network;
@@ -116,7 +116,8 @@ impl Ways {
 pub struct Application {
     /// Whether its core holds the fewest outputs there can be, and not the default number.
     pub holds_few: bool,
-    /// Whether it takes the events only once all is at rest, and not after every input.
+    /// Whether it takes the events only once all is at rest, and not after every input. In a group it takes them also
+    /// where an input is refused and nothing else is left to do: its core may lack the room for the next events.
     pub leaves_events: bool,
 }
 
@@ -268,6 +269,11 @@ struct Course<'a> {
     is_refused: bool,
     /// The steps since a store request failed after which the time was not told.
     since_a_failure: Option<usize>,
+    /// Whether a session of the device was not announced because its boot count was not stored: the application then
+    /// calls `cpb_core_start_session` once storage works again (api.md 5.2).
+    lacks_a_session: bool,
+    /// The input for which the application took the events left in the core, if nothing has changed since.
+    events_taken_for: Option<usize>,
 }
 
 /// A step that is possible, and whether it is a turn.
@@ -293,6 +299,35 @@ impl Course<'_> {
             }
         }
         Err(Failure::from("the other devices of the group go on sending messages"))
+    }
+
+    /// What the application still does where no other step is left; gives false if there is nothing. A call that is
+    /// refused here is refused for good.
+    fn application_goes_on(&mut self, application: Application, told: &mut String) -> Result<bool, Failure> {
+        if self.lacks_a_session {
+            if self.begins_a_session(told)? {
+                return Ok(true);
+            }
+            return Err(Failure::from(format!("{told}: cpb_core_start_session is refused for good")));
+        }
+        if self.given < self.inputs && application.leaves_events && self.events_taken_for != Some(self.given) {
+            self.world.devices.get_mut(self.device).ok_or("no such device")?.leaves_events = false;
+            self.world.settle(Participant::Device(self.device))?;
+            self.world.devices.get_mut(self.device).ok_or("no such device")?.leaves_events = true;
+            self.events_taken_for = Some(self.given);
+            self.is_refused = false;
+            let _ = write!(told, ", events taken");
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// The application begins the session that the device lacks; gives whether the core took the call.
+    fn begins_a_session(&mut self, told: &mut String) -> Result<bool, Failure> {
+        let status = self.world.start_session(self.device)?.status;
+        let _ = write!(told, ", session started ({status:?})");
+        self.lacks_a_session = status != cpb_status::CPB_STATUS_OK;
+        Ok(!self.lacks_a_session)
     }
 
     /// The steps possible now. The first of them is that of the plain course or of the last turn.
@@ -330,11 +365,12 @@ impl Course<'_> {
 /// `bounds`: the messages of the others reach the device one after another, in the order they were sent, and `give`
 /// begins the inputs number 0 to `inputs` - 1, on this device or on another. The records of the others are stored
 /// at once. An input that was refused is given again once something has changed for the device. All of them are
-/// taken in the end, and the time was told after the last failure.
+/// taken in the end, and the time was told after the last failure; where the boot count of a session could not be
+/// stored, the application then begins a session.
 ///
 /// # Errors
 ///
-/// A device broke a rule of the interface, `give` failed, or an input is refused although nothing waits.
+/// A device broke a rule of the interface, `give` failed, or an input or a session is refused although nothing waits.
 pub fn interleave_in_group(
     world: &mut World,
     ways: &mut Ways,
@@ -356,11 +392,16 @@ pub fn interleave_in_group(
         leaves_stores: false,
         is_refused: false,
         since_a_failure: None,
+        lacks_a_session: false,
+        events_taken_for: None,
     };
     loop {
         course.others_go_on()?;
         let acts = course.possible(way.failures);
         if acts.is_empty() {
+            if course.application_goes_on(application, &mut way.told)? {
+                continue;
+            }
             return if course.given < inputs {
                 Err(Failure::from(format!(
                     "{}: input {} is refused for good",
@@ -382,6 +423,7 @@ pub fn interleave_in_group(
         }
         course.since_a_failure = course.since_a_failure.map(|steps| steps.saturating_add(1));
         let was_refused = std::mem::take(&mut course.is_refused);
+        course.events_taken_for = course.events_taken_for.filter(|_| matches!(act, Act::Input));
         match act {
             Act::Input => {
                 let status = give(course.world, course.given)?.status;
@@ -403,14 +445,18 @@ pub fn interleave_in_group(
                 course.is_refused = was_refused && status != cpb_status::CPB_STATUS_OK;
             }
             Act::Store(store_id, _) => answer(course.world, device, store_id, false)?,
-            Act::Fail(store_id, _) => {
+            Act::Fail(store_id, name) => {
                 answer(course.world, device, store_id, true)?;
+                course.lacks_a_session |= name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0;
                 way.failures = way.failures.saturating_add(1);
                 course.since_a_failure = Some(0);
             }
             Act::Time => {
                 course.world.tell_time(device, course.world.now)?;
                 course.since_a_failure = None;
+                if course.lacks_a_session {
+                    course.begins_a_session(&mut way.told)?;
+                }
             }
         }
     }

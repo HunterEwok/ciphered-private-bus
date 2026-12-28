@@ -81,6 +81,30 @@ step = "take_announce"
 elements = ["cpb_core_receive", "CPB_EVENT_PEER_SESSION_STARTED", "CPB_EVENT_PEER_DISPLAY_NAME", "CPB_EVENT_TRANSFER_ENDED"]
 
 [[bus_step]]
+step = "take_announce_again"
+elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_DEVICE"]
+
+[[bus_step]]
+step = "take_answer"
+elements = ["cpb_core_receive"]
+
+[[bus_step]]
+step = "open_first_packet"
+elements = ["cpb_core_receive", "CPB_EVENT_PACKET_ACCEPTED"]
+
+[[bus_step]]
+step = "see_line"
+elements = ["cpb_core_receive", "CPB_EVENT_TRANSFER_ENDED"]
+
+[[bus_step]]
+step = "drop_announcement"
+elements = ["cpb_core_receive"]
+
+[[bus_step]]
+step = "drop_answer"
+elements = ["cpb_core_receive"]
+
+[[bus_step]]
 step = "answer"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_DEVICE"]
 
@@ -163,6 +187,10 @@ elements = ["cpb_core_approve_draft", "cpb_core_poll_signature_request", "CPB_SI
 [[bus_step_outside]]
 step = "adv_announce"
 reason = "A step of the attacker: an announcement it makes reaches the core through cpb_core_receive, which checks it as any other."
+
+[[bus_step_outside]]
+step = "adv_answer"
+reason = "A step of the attacker: an answer it makes for a captured device reaches the core through cpb_core_receive, which checks it as any other."
 
 [[bus_step_outside]]
 step = "adv_evidence"

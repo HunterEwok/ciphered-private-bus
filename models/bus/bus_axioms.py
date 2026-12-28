@@ -60,7 +60,9 @@ GUARD = {
                    '(forall H. host(known(d), H) & g_epoch(known(d)) = g_epoch(e) & !closed_at(e) -> host(e, H))',
                    '(forall H. host(shown(d), H) & g_epoch(shown(d)) = g_epoch(e) & !closed_at(e) -> host(e, H))',
                    '(closed_at(e) | confirmed(g_epoch(e), s_key(e)))',
-                   '(forall Y. holds_key(d, Y) & g_epoch(e) = oepoch(d) & !closed_at(e) -> s_key(e) = Y)']
+                   '(forall Y. holds_key(d, Y) & g_epoch(e) = oepoch(d) & !closed_at(e) -> s_key(e) = Y)',
+                   # no condition of the device: what the group owner names (assumption 12 of bus.pyv)
+                   '(forall F. member(e, F) & !member(known(d), F) & cut_off(d, boot(d), F, boot(F)) -> bad(F))']
                   + OWN_SESSIONLESS,
     # the owner key update record of the device's epoch: signed with the recovery key of that epoch; nothing about a
     # sender
@@ -203,7 +205,8 @@ SEAL_LINES = ('!le_n(p, last_n(key_of(%s, %s, %s, %s)))',
 # ---------- goal 8 ----------
 # receiver, sender, kind: 'peer' (evidence and revocation), 'superior' (evidence only: no revocation), 'bootstrap'
 # (evidence only, as a guard)
-FROM = {'take_announce': ('d', 'f', 'peer'), 'recv_setup': ('k_to(k)', 'k_from(k)', 'peer'),
+FROM = {'take_announce': ('d', 'f', 'peer'), 'take_announce_again': ('d', 'f', 'peer'),
+        'take_answer': ('d', 'f', 'peer'), 'recv_setup': ('k_to(k)', 'k_from(k)', 'peer'),
         'recv_d': ('k_to(k)', 'k_from(k)', 'peer'), 'take_cstate': ('d', 'H', 'superior'),
         'take_unavailable': ('d', 'h', 'superior'), 'bootstrap': ('d', 'h', 'bootstrap')}
 FROM_FLAG = {'take_cstate': '(new(from_copied) <-> from_copied | (exists H. host(known(d), H) & copied(d, H)))'}

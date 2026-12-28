@@ -373,7 +373,7 @@ status = "text"
 section = "Axioms"
 phrase = "A device accepts a packet only if it belongs to its current pipe with the sender"
 status = "proven"
-properties = ["packet_is_accepted_at_most_once", "accepted_packet_is_of_the_current_session_of_the_receiver", "packet_is_accepted_only_from_the_session_held_of_its_sender", "no_packet_from_an_older_session_of_the_sender", "no_packet_is_sent_to_an_older_session_of_the_receiver", "transfer_is_accepted_only_from_an_announced_session", "no_forged_setup_packet_in_a_session_ended_before_the_compromise", "no_forged_data_packet_in_a_session_ended_before_the_compromise", "accepted_packet_is_made_by_its_sender", "no_packet_is_accepted_under_an_ended_pipe"]
+properties = ["packet_is_accepted_at_most_once", "accepted_packet_is_of_the_current_session_of_the_receiver", "packet_is_accepted_only_from_the_session_held_of_its_sender", "no_packet_from_an_older_session_of_the_sender", "no_packet_is_sent_to_an_older_session_of_the_receiver", "transfer_is_accepted_only_from_an_announced_session", "no_forged_setup_packet_in_a_session_ended_before_the_compromise", "no_forged_data_packet_in_a_session_ended_before_the_compromise", "accepted_packet_is_made_by_its_sender", "no_packet_is_accepted_under_an_ended_pipe", "second_answer_only_after_the_host_left_the_device_out"]
 runs = ["two_group_members_make_a_new_pipe_after_the_first_ended"]
 # ---------- 1. Interoperability
 
@@ -1295,7 +1295,7 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "At each startup, a group member begins a session, announces it, and"
 status = "wider"
-properties = ["session_announcement_is_made_by_its_device", "transfer_is_accepted_only_from_an_announced_session"]
+properties = ["session_announcement_is_made_by_its_device", "transfer_is_accepted_only_from_an_announced_session", "linked_group_members_have_common_keys"]
 note = "both models take the announcement of any member, not only of one a permission links"
 runs = ["after a restart a member takes a certificate packet for its new session and sends again"]
 event = true
@@ -1304,7 +1304,7 @@ event = true
 section = "Group Life Cycle"
 phrase = "In response, it obtains the group state certificate from the host."
 status = "proven"
-properties = ["no_exchange_between_members_before_the_certificate", "accepted_certificate_packet_was_made_by_the_host"]
+properties = ["no_exchange_between_members_before_the_certificate", "accepted_certificate_packet_was_made_by_the_host", "group_member_and_its_host_have_common_keys"]
 runs = ["after a restart a member takes a certificate packet for its new session and sends again"]
 event = true
 

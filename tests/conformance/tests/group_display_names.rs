@@ -22,9 +22,7 @@ use cpb_conformance::group::{
     state_of, step, step_ok,
 };
 use cpb_conformance::manage::{Change, approve};
-use cpb_conformance::observe::{
-    STATE_REQUEST_LENGTH, deliver_holding, held_group_state_update, milliseconds, required,
-};
+use cpb_conformance::observe::{STATE_REQUEST_LENGTH, deliver_holding, held_names, milliseconds, required};
 use cpb_conformance::runs::open_run_transfer;
 use cpb_conformance::states::message_kind;
 use cpb_conformance::waiting::FEWEST_QUEUED_OUTPUTS;
@@ -130,7 +128,7 @@ impl Named {
     /// the names, which this gives, has not reached it.
     fn lacks_names(&mut self, test: &str) -> Result<(usize, Envelope), Failure> {
         let mark = self.falls_behind(test)?;
-        let answer = held_group_state_update(&mut self.world, self.group.host.device, &self.member)?;
+        let answer = held_names(&mut self.world, self.group.host.device, &self.member)?;
         let told = self.told_since(mark);
         step(
             &self.world,
@@ -365,9 +363,13 @@ fn names_wait_for_room_among_the_events() -> Result<(), Failure> {
     let mut run = Named::new(TEST, config, suite)?;
     let (mark, answer) = run.lacks_names(TEST)?;
     let filled = run.events_fill_the_core()?;
-    let given = run.world.deliver_to(&answer, run.participant())?.status;
+    let mut given = vec![run.world.deliver_to(&answer, run.participant())?.status];
     run.world.devices.get_mut(run.member.device).ok_or("no such device")?.leaves_events = false;
     run.world.settle(run.participant())?;
+    // A core that had no room for the packet did not take it: its application gives it again.
+    if given != [cpb_status::CPB_STATUS_OK] {
+        given.push(run.world.deliver_to(&answer, run.participant())?.status);
+    }
     run.world.tell_time(run.member.device, run.world.now)?;
     settle_network(&mut run.world, TEST)?;
     let number = run.unheard();

@@ -19,6 +19,7 @@ use super::copied::{EVIDENCE_FORM, REFERENCE_FORM, reference_record_length};
 use super::events::Event;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::records::RECORD_HEADER_LENGTH;
+use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, EPOCH_STEP, TestGroup, key_pair_from};
 use super::unit_packets_support::{device_private, sealed_by};
@@ -914,26 +915,59 @@ fn an_announcement_under_the_own_key_of_another_epoch_is_no_evidence() {
 }
 
 #[test]
-fn evidence_about_the_own_key_goes_when_its_session_ends_unannounced() {
+fn evidence_about_the_own_key_waits_for_the_first_session_announced() {
+    for record_written in [true, false] {
+        let mut memories = memories(&copied_config(), DEVICES);
+        let (mut nodes, group, first_round) = settled_group(&mut memories);
+        let own = from_node(&first_round, SECOND);
+        let higher = session_in(&own).boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+        let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
+        taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
+        // The session of the raised boot count ends before it is announced, or its record is not written.
+        if !record_written {
+            let raised = poll_record(&mut nodes[SECOND].core).unwrap();
+            nodes[SECOND].core.confirm_store(raised.store_id, Status::StorageFailed.value(), 0).unwrap();
+        }
+        nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+        // The next one takes the same boot count, with which nothing was announced: the evidence is whole.
+        assert_eq!(nodes[SECOND].core.state().boot_count, higher, "{record_written}");
+        let (mut announced, mut evidence) = (None, None);
+        for _ in 0..MOST_OUTPUTS {
+            if let Some(record) = poll_record(&mut nodes[SECOND].core) {
+                written(&mut nodes[SECOND], &record);
+                evidence = evidence.or((record.kind == RecordKind::CopiedKeyEvidence).then_some(record));
+            }
+            announced = announced.or(poll_message(&mut nodes[SECOND].core));
+            nodes[SECOND].take_events();
+        }
+        let announced = announced.unwrap();
+        assert_eq!(session_in(&announced.bytes).boot_count, higher);
+        let expected = evidence_of(&group, &nodes[SECOND].public, &copy, &announced.bytes);
+        assert_evidence_record(&evidence.unwrap(), OWN_SLOT, &expected);
+        assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::OwnKeyCopied);
+    }
+}
+
+#[test]
+fn evidence_about_the_own_key_whole_before_its_record_has_room_outlives_its_session() {
     let mut memories = memories(&copied_config(), DEVICES);
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let own = from_node(&first_round, SECOND);
-    let higher = session_in(&own).boot_count.checked_add(1).unwrap();
-    let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
+    let copy = second_session(&nodes[SECOND], &group, &own);
+    // The announcement of the own session is made already: with the table of records full, the evidence
+    // waits, whole.
+    let core = &mut nodes[SECOND].core;
+    fill_records(core);
     taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
-    // The session of the raised boot count ends before it is announced.
-    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
-    super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
-    let _ = core::iter::from_fn(|| poll_message(&mut nodes[SECOND].core)).count();
-    assert!(poll_record(&mut nodes[SECOND].core).is_none(), "no evidence is written");
-    // A later copy is held again.
-    let latest = higher.checked_add(TEST_COPIED_KEYS).unwrap();
-    let again = with_boot_count(&nodes[SECOND], &group, &own, latest);
-    taken_as_evidence(&mut nodes, SECOND, FIRST, &again);
-    assert_eq!(nodes[SECOND].core.state().boot_count, latest);
+    let core = &mut nodes[SECOND].core;
+    core.end_own_session();
+    StoreQueue::unqueue(core.store_table, |content| matches!(content, StoreContent::CertificateNumber));
+    core.handle_timeout(MESSAGE_TIME).unwrap();
+    let record = poll_record(core).unwrap();
+    assert_evidence_record(&record, OWN_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
 }
 
-/// The record of the key reference of `node`, as a device that keeps its key as copied writes it.
+/// The record of the key reference of `node`, as a device that keeps/// The record of the key reference of `node`, as a device that keeps its key as copied writes it.
 pub(super) fn reference_record(node: &Node<'_>) -> Vec<u8> {
     let kind = u16::try_from(RecordKind::CopiedKeyReference.value()).unwrap();
     let mut record = Vec::new();

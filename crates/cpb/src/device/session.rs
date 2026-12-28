@@ -251,6 +251,7 @@ impl Core<'_> {
         self.areas.session_public.zeroize();
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
+        self.end_awaited_session();
         self.session = None;
         self.end_session_of_certificates();
         // A certificate that waits for its group state to be written is not taken yet, and ends with
@@ -330,7 +331,7 @@ impl Core<'_> {
         self.sign_own_announcement(content_length)?;
         self.set_announcement_signature(AnnouncementSignature::Session);
         self.step(SECTION_SESSION, here!());
-        Ok(())
+        self.complete_own_evidence()
     }
 
     /// The own session if the device holds a group, but only the `NewDeviceAnnouncement` of the
@@ -432,7 +433,7 @@ impl Core<'_> {
         self.set_announcing(Announcing::Made { queued: true });
         self.report(Event::SessionStarted)?;
         self.step(SECTION_SESSION, here!());
-        Ok(())
+        self.complete_own_evidence()
     }
 
     /// Queues `event` with the next `state_version`.
@@ -657,7 +658,7 @@ impl Core<'_> {
             self.hold_announcement_signature(signature)?;
             self.set_announcement_signature(AnnouncementSignature::Session);
             self.step(SECTION_SESSION, here!());
-            Ok(())
+            self.complete_own_evidence()
         }))
     }
 

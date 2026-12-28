@@ -38,9 +38,10 @@ jobs:
     outputs:
       version: ${{ steps.notes.outputs.version }}
       candidate: ${{ steps.notes.outputs.candidate }}
-      archives: ${{ steps.targets.outputs.archives }}
-      programs: ${{ steps.targets.outputs.programs }}
-      suites: ${{ steps.targets.outputs.suites }}
+      archives: ${{ steps.archives.outputs.archives }}
+      programs: ${{ steps.archives.outputs.programs }}
+      suites: ${{ steps.archives.outputs.suites }}
+      frameworks: ${{ steps.archives.outputs.frameworks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,9 +64,9 @@ jobs:
         run: python3 .github/scripts/release_notes.py "$RUNNER_TEMP/release-notes.md" --tag "$TAG" >> "$GITHUB_OUTPUT"
       - name: Check the versions of the C interfaces
         run: python3 .github/scripts/check_versions.py
-      - name: List the targets of every job
-        id: targets
-        run: python3 .github/scripts/release_kit.py targets >> "$GITHUB_OUTPUT"
+      - name: List the archives of every job
+        id: archives
+        run: python3 .github/scripts/release_kit.py archives >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
@@ -73,10 +74,10 @@ jobs:
           if-no-files-found: error
 
   archives:
-    name: archive (${{ matrix.target }})
+    name: archive (${{ matrix.archive }})
     needs: version
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     strategy:
@@ -91,13 +92,21 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add llvm-tools
+      # The builds with ML-DSA for little memory hold a library in C. The memory of the core that the README
+      # gives is counted by a program for 32-bit Arm, which an emulator runs.
+      - name: Install Clang, the archiver of LLVM, a C compiler for 32-bit Arm and an emulator of its programs
+        if: matrix.device
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang llvm \
+            qemu-user gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
       - name: Build the libraries twice, compare them and pack the archive
         env:
-          TARGET: ${{ matrix.target }}
-        run: python3 .github/scripts/release_kit.py pack "$TARGET" "$RUNNER_TEMP/files"
+          ARCHIVE: ${{ matrix.archive }}
+        run: python3 .github/scripts/release_kit.py pack "$ARCHIVE" "$RUNNER_TEMP/files"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: file-${{ matrix.target }}
+          name: file-${{ matrix.archive }}
           path: ${{ runner.temp }}/files/*
           if-no-files-found: error
 
@@ -153,7 +162,7 @@ jobs:
         run: cargo publish --workspace --dry-run --locked
 
   programs:
-    name: program in C (${{ matrix.target }})
+    name: program in C (${{ matrix.archive }})
     needs: [version, archives]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 15
@@ -169,22 +178,44 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: file-${{ matrix.target }}
+          name: file-${{ matrix.archive }}
           path: files
       - name: Run a program in C with each library of the archive
         run: sh .github/scripts/try_archive.sh files/*
 
-  core-suite:
-    name: conformance suite (${{ matrix.archive.target }}, ${{ matrix.part }} of 4)
+  frameworks:
+    name: XCFramework (${{ matrix.archive }})
     needs: [version, archives]
-    runs-on: ${{ matrix.archive.machine }}
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.version.outputs.frameworks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: file-${{ matrix.archive }}
+          path: files
+      - name: Read each framework with the tools of Xcode and link a program in C with each of its libraries
+        run: sh .github/scripts/try_framework.sh files/*
+
+  core-suite:
+    name: conformance suite (${{ matrix.kit.archive }}, ${{ matrix.part }} of 4)
+    needs: [version, archives]
+    runs-on: ${{ matrix.kit.machine }}
     timeout-minutes: 30
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        archive: ${{ fromJSON(needs.version.outputs.suites) }}
+        kit: ${{ fromJSON(needs.version.outputs.suites) }}
         part: [1, 2, 3, 4]
     env:
       PART: ${{ matrix.part }}/4
@@ -201,7 +232,7 @@ jobs:
             -r tools/requirements.txt
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: file-${{ matrix.archive.target }}
+          name: file-${{ matrix.kit.archive }}
           path: ${{ runner.temp }}/files
       - name: Take the library of the bus from the archive
         run: |
@@ -215,7 +246,7 @@ jobs:
         run: python3 tools/run_tests.py --part "$PART"
 
   protocols-suite:
-    name: conformance suite of the application protocols (${{ matrix.target }})
+    name: conformance suite of the application protocols (${{ matrix.archive }})
     needs: [version, archives]
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 30
@@ -235,7 +266,7 @@ jobs:
         run: rustup toolchain install
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: file-${{ matrix.target }}
+          name: file-${{ matrix.archive }}
           path: ${{ runner.temp }}/files
       - name: Take the library of both headers from the archive
         run: |
@@ -250,7 +281,7 @@ jobs:
 
   checksums:
     name: checksums
-    needs: [version, archives, source, packages, programs, core-suite, protocols-suite]
+    needs: [version, archives, source, packages, programs, frameworks, core-suite, protocols-suite]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

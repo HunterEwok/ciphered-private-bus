@@ -11,6 +11,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - `CPB_EVENT_GROUP_DISPLAY_NAMES`: the display names of the group and of the device, when the host gives them for a
   group state that the device took from a `HostLine`, which carries no names. Before, the application was told of such
   a group state without its names and heard nothing more.
+- Ready libraries for five more platforms in a release: Linux with glibc on 32-bit Arm (ARMv7) and on 32-bit x86,
+  Android, iOS with its simulators as XCFrameworks, and HarmonyOS. Linux with glibc on 32-bit x86 is a new platform
+  of [Platforms](docs/platforms.md).
 
 ### Changed
 
@@ -23,6 +26,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   group state is checked.
 - A request for the signature of a group closure and one for the signature of a change can be open together. An owner
   key update ends the request for the closure, and a later answer to it returns `CPB_STATUS_INVALID_ARGUMENT`.
+- The archives of a release are named by what they are for, such as `linux-x86_64`, `macos-arm64` and
+  `windows-x86_64`, not by the target of Rust.
+- An archive for a microcontroller holds a build for each cipher suite, in a folder of its own. The post-quantum
+  ones are built with ML-DSA for little memory, and the README of the archive gives the memory that a device needs:
+  the deepest stack of a call and the memory of the core.
 
 ### Fixed
 

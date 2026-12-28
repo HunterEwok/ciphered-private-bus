@@ -47,6 +47,8 @@ COMPILER_NAME = "/rustc"
 STANDARD_LIBRARY = Path("lib", "rustlib", "src", "rust")
 # Names a function shared between two units of a crate by its unit, not by a hash of the unit's code.
 NAMES_BY_UNIT = "-Cllvm-args=-use-source-filename-for-promoted-locals"
+C_COMPILER = "clang"
+C_ARCHIVER = "llvm-ar"
 FLAG_SEPARATOR = "\x1f"
 COMMIT_FIELD = "commit-hash: "
 
@@ -87,6 +89,12 @@ def compiler_flags(place: Place, sysroot: Path, commit: str) -> list[str]:
     return [*(f"--remap-path-prefix={folder}={name}" for folder, name in names), NAMES_BY_UNIT]
 
 
+def c_compiler_flags(place: Place) -> list[str]:
+    """The same for a library in C, which holds the folders of the repository and of Cargo."""
+    names = ((place.source, SOURCE_NAME), (place.cargo_home, CARGO_NAME))
+    return [f"-ffile-prefix-map={folder}={name}" for folder, name in names]
+
+
 def compiler_commit(version: str) -> str:
     """The commit of the compiler, from the output of `rustc -vV`."""
     for line in version.splitlines():
@@ -95,14 +103,24 @@ def compiler_commit(version: str) -> str:
     raise BuildError("rustc -vV names no commit")
 
 
-def build_environment(platform: build_platforms.Platform, place: Place) -> dict[str, str]:
-    """The environment of a build in a place."""
+def build_environment(
+    platform: build_platforms.Platform, place: Place, rustflags: Iterable[str] = ()
+) -> dict[str, str]:
+    """The environment of a build in a place, with more flags for the compiler of Rust."""
     sysroot = Path(run(["rustc", "--print", "sysroot"], place.source).strip())
     commit = compiler_commit(run(["rustc", "-vV"], place.source))
     return {
         **build_platforms.build_environment(platform),
         "CARGO_HOME": str(place.cargo_home),
-        "CARGO_ENCODED_RUSTFLAGS": FLAG_SEPARATOR.join(compiler_flags(place, sysroot, commit)),
+        # Cargo splits RUSTFLAGS at spaces and nowhere else, and so are the flags of a build split here.
+        "CARGO_ENCODED_RUSTFLAGS": FLAG_SEPARATOR.join(
+            [*compiler_flags(place, sysroot, commit), *(part for flag in rustflags for part in flag.split())]
+        ),
+        # A build that holds a library in C (crates/cpb-mldsa-native/build.rs) compiles it with Clang, which
+        # knows every target; no other build calls a C compiler.
+        "CC": C_COMPILER,
+        "AR": C_ARCHIVER,
+        "CFLAGS": " ".join(c_compiler_flags(place)),
     }
 
 
@@ -115,11 +133,14 @@ def library_files(folder: Path) -> list[Path]:
     return files
 
 
-def build(platform: build_platforms.Platform, place: Place, arguments: Iterable[str] = ()) -> list[Path]:
-    """Builds both libraries in a place, with more arguments for Cargo, and returns their files."""
+def build(
+    platform: build_platforms.Platform, place: Place, arguments: Iterable[str] = (), rustflags: Iterable[str] = ()
+) -> list[Path]:
+    """Builds both libraries in a place, with more arguments for Cargo and more flags for the compiler, and
+    returns their files."""
     target_folder = place.source / "target" / "reproducible"
     command = [*build_platforms.build_command(platform), *arguments, "--target-dir", str(target_folder)]
-    run(command, place.source, build_environment(platform, place))
+    run(command, place.source, build_environment(platform, place, rustflags))
     return library_files(target_folder / platform.triple / "release")
 
 
@@ -163,7 +184,12 @@ def compare(pairs: Iterable[tuple[Path, Path]]) -> bool:
     return equal
 
 
-def check(platform: build_platforms.Platform, arguments: Iterable[str] = (), kept: Path | None = None) -> int:
+def check(
+    platform: build_platforms.Platform,
+    arguments: Iterable[str] = (),
+    kept: Path | None = None,
+    rustflags: Iterable[str] = (),
+) -> int:
     """Builds the libraries in two places, compares them and copies those of the first build into `kept`."""
     results = []
     with tempfile.TemporaryDirectory() as temporary:
@@ -172,7 +198,7 @@ def check(platform: build_platforms.Platform, arguments: Iterable[str] = (), kep
             place.source.mkdir(parents=True)
             place.cargo_home.mkdir()
             copy_source(place.source)
-            results.append(build(platform, place, arguments))
+            results.append(build(platform, place, arguments, rustflags))
         if not compare(zip(*results, strict=True)):
             return 1
         if kept is not None:

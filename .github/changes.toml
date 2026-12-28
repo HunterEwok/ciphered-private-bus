@@ -19,11 +19,13 @@ only_in_a_pull_request = true
 paths = [
   ".github/release-readme.txt",
   ".github/release.toml",
+  ".github/scripts/core_memory.c",
   ".github/scripts/release_kit.py",
   ".github/scripts/release_notes.py",
   ".github/scripts/release_tag.py",
   ".github/scripts/reproducible_build.py",
   ".github/scripts/try_archive.sh",
+  ".github/scripts/try_framework.sh",
   ".github/workflows/release-attestation.yml",
   ".github/workflows/release-files.yml",
   ".github/workflows/release.yml",

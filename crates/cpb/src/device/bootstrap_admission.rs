@@ -229,7 +229,8 @@ impl Core<'_> {
 
     /// Takes the first bootstrap acknowledgement that came in the exchange of slot `slot`, with the display
     /// name `name`: it makes the admission request and closes the code (format 9.9). One whose request would
-    /// have the code number of a request held is discarded with `CPB_CHECK_ONCE`, and its code stays open.
+    /// have the code number of a request held is discarded with `CPB_CHECK_ONCE`, and one that comes while the
+    /// table of events has no room to tell of the request with `CPB_CHECK_CAPACITY`: its code stays open.
     pub(super) fn take_bootstrap_ack(&mut self, slot: usize, name: DisplayName<'_>) -> Result<(), Refusal> {
         let (suite, _) = self.group_crypto()?;
         let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
@@ -244,6 +245,9 @@ impl Core<'_> {
             return Err(Discard::new(Rule::Once, SECTION_REQUESTS, here!()).of(device).into());
         }
         let discard = Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device);
+        if !self.events.has_room(self.event_table) {
+            return Err(discard.into());
+        }
         let free = self.request_table.iter().position(RequestSlot::is_free).ok_or(discard)?;
         let order = self.requests.next.ok_or(discard)?;
         let area = place(self.areas.request_stride, free)

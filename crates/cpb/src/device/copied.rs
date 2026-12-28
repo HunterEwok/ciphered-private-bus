@@ -328,21 +328,13 @@ impl Core<'_> {
         }
     }
 
-    /// Asks for the record of each evidence held whole that has none, as the table of records has room.
-    fn ask_for_evidence_records(&mut self) {
-        for slot in 0..self.copied_table.len() {
-            let asked = match self.copied_table.get(slot).map(|entry| entry.state) {
-                Some(CopiedState::EvidenceNotStored { length, referenced, waits: false }) => {
-                    CopiedState::StoringEvidence { length, referenced }
-                }
-                Some(CopiedState::OwnWhole { length, waits: false }) => CopiedState::StoringOwn { length },
-                _ => continue,
-            };
-            if self.queue_record(StoreContent::CopiedEvidence { slot }).is_ok()
-                && let Some(entry) = self.copied_table.get_mut(slot)
-            {
-                entry.state = asked;
-            }
+    /// Asks for the record of the evidence that slot `slot` holds whole, as the table of records has room; the
+    /// slot is `asked` then.
+    fn ask_for_evidence_record(&mut self, slot: usize, asked: CopiedState) {
+        if self.queue_record(StoreContent::CopiedEvidence { slot }).is_ok()
+            && let Some(entry) = self.copied_table.get_mut(slot)
+        {
+            entry.state = asked;
         }
     }
 
@@ -825,10 +817,15 @@ impl Core<'_> {
     /// the pipe and the transfers with that device. A record of evidence passed to the host is
     /// deleted.
     pub(super) fn advance_copied(&mut self) -> Result<(), Failure> {
-        self.ask_for_evidence_records();
         for slot in 0..self.copied_table.len() {
             let Some(entry) = self.copied_table.get(slot).copied() else { continue };
             match entry.state {
+                CopiedState::EvidenceNotStored { length, referenced, waits: false } => {
+                    self.ask_for_evidence_record(slot, CopiedState::StoringEvidence { length, referenced });
+                }
+                CopiedState::OwnWhole { length, waits: false } => {
+                    self.ask_for_evidence_record(slot, CopiedState::StoringOwn { length });
+                }
                 // The own announcement that completes the evidence is sent whole before the core
                 // stops.
                 CopiedState::Own

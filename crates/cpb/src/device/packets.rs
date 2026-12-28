@@ -131,6 +131,11 @@ impl Core<'_> {
     /// Whether the table of events has room for the drop of each key with `pointer` that reaches Nfail, if
     /// a packet of `sealed_length` bytes opens under none of them (format 9.10).
     pub(super) fn has_room_for_failure(&self, pointer: [u8; KEY_POINTER_LENGTH], sealed_length: usize) -> bool {
+        let room = self.events.room(self.event_table);
+        // Each slot has one key at most: with room for all of them there is nothing to count.
+        if room >= self.peer_table.len().saturating_add(self.exchange_slots().count()) {
+            return true;
+        }
         let is_dropped = |keys: Option<&PipeKeys>| {
             keys.and_then(|keys| keys.receive.as_ref()).is_some_and(|receive| {
                 *receive.keys.key_pointer() == pointer && receive.failed.would_drop(sealed_length)
@@ -140,7 +145,7 @@ impl Core<'_> {
         let keys = self.peer_table.iter().filter(|entry| of_peer(entry)).count();
         let of_exchange = |slot: &usize| is_dropped(self.exchange(*slot).and_then(|exchange| exchange.keys.as_ref()));
         let exchanges = self.exchange_slots().filter(of_exchange).count();
-        self.events.room(self.event_table) >= keys.saturating_add(exchanges)
+        room >= keys.saturating_add(exchanges)
     }
 
     /// The slot of the pipe with the host if its receiving key has `pointer`. A packet longer than the area

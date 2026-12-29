@@ -250,7 +250,9 @@ mod proofs {
             if let Ok(shape) = set.shape(line_count) {
                 let _ = shape.form(line_count);
             }
-            let _ = set.contains(kani::any());
+            if let Some(line_index) = LineIndex::new(kani::any()) {
+                let _ = set.contains(line_index);
+            }
         }
     }
 

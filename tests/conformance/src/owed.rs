@@ -31,6 +31,7 @@ const OPEN_TRANSFER: &str = "cpb_core_open_transfer";
 const SENDING: [&str; 2] = [OPEN_TRANSFER, "cpb_core_send_data"];
 /// The function that starts a device.
 const START_SESSION: &str = "cpb_core_start_session";
+const HANDLE_TIMEOUT: &str = "cpb_core_handle_timeout";
 /// The functions by which an application changes what its core accepts.
 const CHANGING: [&str; 3] = ["cpb_core_forget_transfers", "cpb_core_forget_packets", "cpb_core_set_receive_limit"];
 /// The events after which the transfers of a device, its pipes or its certificate are no longer those before.
@@ -467,7 +468,8 @@ pub fn what_followed(after: &[Entry], participant: Participant) -> Vec<&Entry> {
 /// group gives `CPB_STATUS_STOPPED` after a restart too (api.md 3.3, 7.4). That it was removed, or that a device that
 /// is not the host took the group closure, shows in the records it starts from. That its own key is copied, or that
 /// its boot count can grow no more, does not: a record of evidence may be about another device, and the names of the
-/// records tell no boot count. A start that gives `CPB_STATUS_STOPPED` then shows it if the event follows.
+/// records tell no boot count. A start, or the end of a session lifetime, that gives `CPB_STATUS_STOPPED` then shows it
+/// if the event follows.
 #[must_use]
 pub fn reason_of_a_stop(entry: &Entry, after: &[Entry]) -> Option<cpb_stop_reason> {
     match &entry.happening {
@@ -496,8 +498,10 @@ fn reason_told_by(event: &Event) -> Option<cpb_stop_reason> {
     }
 }
 
+/// Whether `call` was to begin a session, at a start or at the end of the lifetime of the one before, and the device
+/// has none left or had stopped.
 fn is_a_stopped_start(call: &Call) -> bool {
-    call.function == START_SESSION && call.status == cpb_status::CPB_STATUS_STOPPED
+    [START_SESSION, HANDLE_TIMEOUT].contains(&call.function) && call.status == cpb_status::CPB_STATUS_STOPPED
 }
 
 /// The reason in the `CPB_EVENT_STOPPED` that follows a start with `CPB_STATUS_STOPPED`, after the deletions the

@@ -68,6 +68,17 @@ def run_with_only(check: str, files: dict[str, str], tools: tuple[str, ...]) -> 
         return run_check(check, files, {**os.environ, "PATH": tmp})
 
 
+def leave_out_the_code(repo: Path) -> None:
+    """Commits what `repo` holds, and leaves the folder code out of its working tree."""
+    for command in (
+        ("init", "--quiet"),
+        ("add", "--all"),
+        ("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--message", "x"),
+        ("sparse-checkout", "set", "--no-cone", "/*", "!/code/"),
+    ):
+        subprocess.run(["git", *command], cwd=repo, check=True, capture_output=True)
+
+
 class LintTestCase(unittest.TestCase):
     check = ""
     tool = ""
@@ -107,13 +118,7 @@ class ShellCheckTest(LintTestCase):
             for name in ("run.sh", "code/run.sh"):
                 (repo / name).parent.mkdir(exist_ok=True)
                 (repo / name).write_text('#!/bin/sh\nrm -f "$1"\n', encoding="utf-8")
-            for command in (
-                ("init", "--quiet"),
-                ("add", "--all"),
-                ("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--message", "x"),
-                ("sparse-checkout", "set", "--no-cone", "/*", "!/code/"),
-            ):
-                subprocess.run(["git", *command], cwd=repo, check=True, capture_output=True)
+            leave_out_the_code(repo)
             command = [SHELL, str(LINT), self.check]
             self.assertFalse((repo / "code").exists())
             self.assertEqual(subprocess.run(command, cwd=repo, capture_output=True, check=False).returncode, 0)
@@ -335,6 +340,19 @@ class LinksOfflineTest(LintTestCase):
     def test_present_anchor_passes(self) -> None:
         files = {"a.md": "# A\n\n[b](b.md#section)\n", "b.md": "# B\n\n## Section\n"}
         self.assert_passes(files)
+
+    def test_only_links_to_files_left_out_are_passed_over(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve()
+            (repo / "code").mkdir()
+            (repo / "code/c.md").write_text("# C\n", encoding="utf-8")
+            (repo / "a.md").write_text("# A\n\n[c](code/c.md#missing), [code](code/)\n", encoding="utf-8")
+            leave_out_the_code(repo)
+            command = [SHELL, str(LINT), self.check]
+            self.assertFalse((repo / "code").exists())
+            self.assertEqual(subprocess.run(command, cwd=repo, capture_output=True, check=False).returncode, 0)
+            (repo / "a.md").write_text("# A\n\n[c](codec.md)\n", encoding="utf-8")
+            self.assertNotEqual(subprocess.run(command, cwd=repo, capture_output=True, check=False).returncode, 0)
 
 
 if __name__ == "__main__":

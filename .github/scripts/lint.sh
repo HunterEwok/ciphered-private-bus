@@ -30,6 +30,11 @@ public_texts() {
     python3 "$SCRIPTS/present_files.py" '*.md' '*.cff' '*.toml' '*.yml' '*.yaml' ':!:models/'
 }
 
+# Options that pass over the links to such files.
+left_out_links() {
+    python3 "$SCRIPTS/present_files.py" --left-out-links
+}
+
 shell_scripts() {
     python3 "$SCRIPTS/present_files.py" '*.sh' '.githooks/*' ':!:models/'
 }
@@ -64,7 +69,7 @@ run_check() {
     actionlint) need actionlint && need shellcheck && need pyflakes &&
         actionlint -shellcheck "$(command -v shellcheck)" -pyflakes "$(command -v pyflakes)" ;;
     editorconfig) need editorconfig-checker && editorconfig-checker -no-color ;;
-    links-offline) need lychee && public_texts | xargs -0 lychee --no-progress --offline ;;
+    links-offline) need lychee && { left_out_links; public_texts; } | xargs -0 lychee --no-progress --offline ;;
     links) need lychee && public_texts | xargs -0 lychee --no-progress ;;
     *)
         echo "lint: unknown check '$1'" >&2

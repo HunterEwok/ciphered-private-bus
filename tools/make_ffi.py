@@ -9,6 +9,8 @@ For each header, in tests/cpb-sys and tests/cpb-application-protocols-sys:
 
 - src/bindings.rs: the Rust declarations of every constant, enumeration, structure, union and
   function of the header;
+- src/functions.rs, for cpb.h: its functions, each of which calls the one of the library that made the
+  core it is given, so that the devices of one test can have different libraries;
 - layout.c: a C program that prints the size and the field offsets of every structure as the C
   compiler lays them out, as Rust assertions, which build.rs beside it runs;
 - exports.map: the version script that keeps only the functions of the header, and of the header
@@ -79,6 +81,11 @@ class Header:
     bodies: dict[str, str]
     # The crate whose types and constants the declarations use, and the header they are from.
     base: Header | None = None
+    # Whether the devices of a test can have different libraries of the header: a function is then called in the library
+    # that made the object it is given.
+    is_chosen_by_object: bool = False
+    # The functions that make such an object, which src/libraries.rs writes out: it notes the library of the object.
+    makers: frozenset[str] = frozenset()
     api: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -89,6 +96,11 @@ class Header:
     @property
     def enums(self) -> set[str]:
         return {enum["name"] for enum in self.api["enum"]}
+
+    @property
+    def objects(self) -> set[str]:
+        """The types of a pointer to an object of the header."""
+        return {f"{opaque['name']} {POINTER}" for opaque in self.api["opaque"]}
 
     @property
     def functions(self) -> list[str]:
@@ -121,6 +133,8 @@ BUS = Header(
         "cpb_core_init": "return stub_init((void **)core, memory, memory_size, config);",
         "cpb_core_wipe": "return stub_wipe(core);",
     },
+    is_chosen_by_object=True,
+    makers=frozenset({"cpb_core_init"}),
     api=load(BUS_DESCRIPTION),
 )
 PROTOCOLS = Header(
@@ -332,8 +346,82 @@ def bindings(header: Header) -> str:
         lines += rust_aggregate(entry, "struct", enums, entry["name"] not in holding)
     for entry in api["union"]:
         lines += rust_aggregate(entry, "union", enums, printable=False)
-    lines += ["// ---------------------------------------------------------------- functions", ""]
-    lines += rust_functions(api, enums)
+    if not header.is_chosen_by_object:
+        lines += ["// ---------------------------------------------------------------- functions", ""]
+        lines += rust_functions(api, enums)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def functions(header: Header) -> str:
+    """The functions of the header: those of the library that the suite links, the addresses of those of any other
+    library, and for each function one that calls it in the library its object belongs to."""
+    api, enums = header.api, header.enums
+    lines = [
+        f"{RUST_LICENSE}// {header.generated}\n",
+        "#![allow(non_camel_case_types, missing_docs, unreachable_pub, clippy::all, clippy::pedantic)]",
+        "",
+        "use crate::bindings::*;",
+        "use crate::libraries::{chosen, of_object};",
+        "",
+        "/// The functions of the library that this crate links.",
+        "mod linked {",
+        "    use super::*;",
+        "",
+        *rust_functions(api, enums),
+        "}",
+        "",
+        "/// The address of every function of a library.",
+        "#[derive(Clone, Copy, Debug)]",
+        "pub struct Functions {",
+    ]
+    signatures = {
+        function["name"]: f"({rust_parameters(function, enums)}) -> {rust_type(function['returns'], enums)}"
+        for function in api["function"]
+    }
+    lines += [f'    pub(crate) {name}: unsafe extern "C" fn{signature},' for name, signature in signatures.items()]
+    lines += [
+        "}",
+        "",
+        "impl Functions {",
+        "    /// Those of the library that this crate links.",
+        "    pub(crate) const LINKED: Self = Self {",
+        *(f"        {name}: linked::{name}," for name in signatures),
+        "    };",
+        "",
+        "    /// Those whose addresses `find` gives by their names; the name of the first that it does not give.",
+        "    ///",
+        "    /// # Safety",
+        "    ///",
+        "    /// Each address is that of the function of its name, declared as in the header.",
+        "    pub(crate) unsafe fn found(",
+        "        mut find: impl FnMut(&'static core::ffi::CStr) -> Option<core::ptr::NonNull<core::ffi::c_void>>,",
+        "    ) -> Result<Self, &'static core::ffi::CStr> {",
+        "        // SAFETY: as the caller promises, each address is that of a function of the type of its field.",
+        "        unsafe {",
+        "            Ok(Self {",
+        *(
+            f'                {name}: core::mem::transmute(find(c"{name}").ok_or(c"{name}")?.as_ptr()),'
+            for name in signatures
+        ),
+        "            })",
+        "        }",
+        "    }",
+        "}",
+        "",
+    ]
+    for function in api["function"]:
+        name, given = function["name"], [parameter["name"] for parameter in function["parameters"]]
+        if name in header.makers:
+            continue
+        types = [parameter["type"].removeprefix(CONST) for parameter in function["parameters"]]
+        library = f"of_object({given[0]})" if header.objects.intersection(types[:1]) else "chosen()"
+        lines += [
+            f'pub unsafe extern "C" fn {name}{signatures[name]} {{',
+            "    // SAFETY: the caller keeps to the header, as with the function called here.",
+            f"    unsafe {{ ({library}.{name})({', '.join(given)}) }}",
+            "}",
+            "",
+        ]
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -502,6 +590,8 @@ def build() -> dict[Path, str]:
     files = {}
     for header in HEADERS:
         files[header.crate / "src" / "bindings.rs"] = rust_formatted(bindings(header))
+        if header.is_chosen_by_object:
+            files[header.crate / "src" / "functions.rs"] = rust_formatted(functions(header))
         files[header.crate / "layout.c"] = layout(header)
         files[header.crate / "exports.map"] = exports(header)
         files[header.stub] = stub(header)

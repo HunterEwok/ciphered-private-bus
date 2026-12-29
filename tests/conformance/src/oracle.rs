@@ -697,6 +697,7 @@ impl Oracle {
             if leaves_events {
                 view.held_state = HeldState::MayBeLater;
             }
+            let names_the_host = host.is_some();
             // A session with the host may have ended since: the host stays the one it named last.
             view.host = host.or_else(|| view.host.take());
             view.sending = if state.suspended { Sending::Suspended } else { Sending::Allowed };
@@ -710,7 +711,7 @@ impl Oracle {
             let honest = self.honest(device);
             let view = self.views.entry(device).or_default();
             if honest {
-                find_an_unreported_state(view, &state, &self.approved);
+                find_an_unreported_state(view, &state, names_the_host, &self.approved);
                 same_host_in_epoch(view, device, &state, &mut broken);
                 snapshot(view, device, &state, &mut broken);
                 evidence_kept(view, device, &shown_uncopied, &mut broken);
@@ -1110,8 +1111,14 @@ fn setup_accepted(view: &mut View, device: usize, key: (Vec<u8>, u32, u32), numb
 /// that group state, and the texts leave open whether it reports it then (format 11.3, C.3 startup). Its number may
 /// be lower than that of the one before, since the numbers begin again with an epoch (format 6.1), and its host another one. The
 /// snapshot does not give the epoch of the group state: if it shows such a change, the device holds the first
-/// group state with the number shown that the group owner approved in a later epoch, up to that of the device.
-fn find_an_unreported_state(view: &mut View, state: &cpb_core_state, approved: &BTreeSet<GroupStateOrder>) {
+/// group state with the number shown that the group owner approved in a later epoch, up to that of the device. Its
+/// host is known only if the snapshot `names_the_host`.
+fn find_an_unreported_state(
+    view: &mut View,
+    state: &cpb_core_state,
+    names_the_host: bool,
+    approved: &BTreeSet<GroupStateOrder>,
+) {
     let number = state.group_state_number;
     if view.held_state == HeldState::Reported || number == 0 {
         return;
@@ -1133,6 +1140,9 @@ fn find_an_unreported_state(view: &mut View, state: &cpb_core_state, approved: &
     if let Some(order) = later {
         view.state_epoch = order.epoch;
         view.accepted_number = number;
+        if !names_the_host {
+            view.host = None;
+        }
     }
 }
 
@@ -1185,7 +1195,10 @@ fn shows_no_group_yet(view: &View, state: &cpb_core_state) -> bool {
 
 /// The checks of one snapshot against the one before and the events reported until it.
 fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec<Broken>) {
-    let host_revoked = view.host.as_ref().is_some_and(|host| view.revoked.contains(host));
+    // A new group state ends every suspension and revocation, and only its event tells so (api.md A.2): an application
+    // that has not taken it may still name the host of that group state among those of the one before.
+    let is_told_all = view.events == Events::Taken;
+    let host_revoked = is_told_all && view.host.as_ref().is_some_and(|host| view.revoked.contains(host));
     if state.role == cpb_role::CPB_ROLE_MEMBER && host_revoked {
         broken.push(Broken {
             property: "certificate_that_revokes_the_key_of_its_host_is_refused",
@@ -1193,7 +1206,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
             observed: format!("device {device} reported a key revocation of the host of its group state"),
         });
     }
-    let host_suspended = view.host.as_ref().is_some_and(|host| view.suspended.contains(host));
+    let host_suspended = is_told_all && view.host.as_ref().is_some_and(|host| view.suspended.contains(host));
     if state.role == cpb_role::CPB_ROLE_MEMBER && host_suspended {
         broken.push(Broken {
             property: "certificate_that_suspends_its_own_host_is_refused",
@@ -1339,7 +1352,7 @@ mod tests {
     };
 
     use super::{
-        AnnouncedSession, Broken, Events, GroupStateOrder, KEY_POINTER_OFFSET, KIND_OFFSET, Oracle,
+        AnnouncedSession, Broken, Events, GroupStateOrder, HeldState, KEY_POINTER_OFFSET, KIND_OFFSET, Oracle,
         PACKET_HEADER_LENGTH, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
         find_an_unreported_state, peer_boot_counts, same_host_in_epoch, snapshot,
     };
@@ -1482,6 +1495,11 @@ mod tests {
             let mut found = Vec::new();
             snapshot(oracle.view(DEVICE), DEVICE, &state, &mut found);
             assert_eq!(named(&found), broken);
+            // The event of a later group state, which ends it, may wait in the core.
+            oracle.view(DEVICE).events = Events::Left;
+            found.clear();
+            snapshot(oracle.view(DEVICE), DEVICE, &state, &mut found);
+            assert!(found.is_empty());
         }
     }
 
@@ -1637,7 +1655,7 @@ mod tests {
             let view = oracle.view(DEVICE);
             let state = cpb_core_state { group_state_number: FIRST, ..held };
             let mut found = Vec::new();
-            find_an_unreported_state(view, &state, &orders);
+            find_an_unreported_state(view, &state, true, &orders);
             snapshot(view, DEVICE, &state, &mut found);
             assert_eq!(named(&found), properties, "{loses_power} {approved:?} {epoch}");
         }
@@ -1664,10 +1682,37 @@ mod tests {
             let orders = oracle.approved.clone();
             let view = oracle.view(DEVICE);
             view.host = Some(OTHER_MEMBER.to_vec());
-            find_an_unreported_state(view, &state, &orders);
+            find_an_unreported_state(view, &state, true, &orders);
             same_host_in_epoch(view, DEVICE, &state, &mut found);
             assert_eq!(named(&found), properties);
         }
+    }
+
+    #[test]
+    fn the_host_named_before_is_not_that_of_an_unreported_state() {
+        let mut oracle = oracle();
+        oracle.approved.extend([IN_FIRST_EPOCH, IN_NEXT_EPOCH]);
+        assert!(broken_by(&mut oracle, [accepted_state(0)]).is_empty());
+        let shows = |number: u32| cpb_core_state {
+            role: cpb_role::CPB_ROLE_MEMBER,
+            epoch: 1,
+            group_state_number: number,
+            ..Default::default()
+        };
+        let orders = oracle.approved.clone();
+        let view = oracle.view(DEVICE);
+        view.accepted_number = GROUP_STATE + 1;
+        view.host = Some(CAPTURED_HOST.to_vec());
+        view.last = Some(shows(GROUP_STATE + 1));
+        view.held_state = HeldState::MayBeLater;
+        let mut found = Vec::new();
+        for host in [None, Some(OTHER_MEMBER.to_vec())] {
+            view.host = host.clone().or_else(|| view.host.take());
+            find_an_unreported_state(view, &shows(GROUP_STATE), host.is_some(), &orders);
+            same_host_in_epoch(view, DEVICE, &shows(GROUP_STATE), &mut found);
+            view.last = Some(shows(GROUP_STATE));
+        }
+        assert!(found.is_empty(), "{:?}", named(&found));
     }
 
     #[test]

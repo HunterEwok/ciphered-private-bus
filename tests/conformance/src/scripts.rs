@@ -11,7 +11,11 @@
 //!   has nothing happens. The choices of one step stand in its own record alone, so that a step changed, added or
 //!   taken out leaves those of the others as they were;
 //! - text, for people and for the files of `kept-lives`: a line for each part of the header and for each step,
-//!   whose name the bytes of its choices follow, but for zeros at the end. `#` begins a comment.
+//!   whose name the bytes of its choices follow, but for zeros at the end. `#` begins a comment. A line `reaches`
+//!   names a situation (`crate::reached`) that the steps have to come to, each after that of the line before.
+//!
+//! A script with such a line is kept for what it comes to: if it no longer does, or one of its store faults meets no
+//! request, the life missed its situation, although nothing went wrong. The bytes do not hold these lines.
 //!
 //! `Player` plays scripts. It makes the group of each beginning once, whose devices then lose their power, and
 //! every life goes on from the records they hold.
@@ -21,18 +25,21 @@ use std::collections::btree_map::Entry;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use cpb_simulator::world::{PlannedFault, StoreFault};
+use cpb_simulator::world::{PlannedFault, RecordFault, StoreFault};
 use cpb_simulator::{Choices, Faults, Random, Start, World};
-use cpb_sys::cpb_cipher_suite;
+use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
 
 use crate::at_rest::rest;
+use crate::builds::share_out;
 use crate::found::{kind_of, without_history};
 use crate::full_load::check_full_load;
 use crate::fuzz::Watchdog;
 use crate::group::{settle_network, step_ok};
-use crate::judge::{a_group_with_failing_storage_admits, a_running_group_admits};
-use crate::lives::{CORE_MEMBERS, FAULT_ONE_IN, Life, Move, unlawful_calls};
+use crate::lives::store_faults::{Due, GivenFault};
+use crate::lives::{CORE_MEMBERS, FAULT_ONE_IN, Life, Move, Storage, unlawful_calls};
+use crate::reached::{Met, Reached, Role, Situation, counted, first_missed};
 use crate::schedules::{pick, tell_the_run};
+use crate::tally::{FaultFate, Stage, Tally, Weight};
 use crate::{Claim, Failure, Outcome, SUITES, Strength, record};
 
 /// The bytes of the header and of each step.
@@ -71,6 +78,8 @@ const REPEATS: u8 = 2;
 const REORDERS: u8 = 4;
 
 const COMMENT: char = '#';
+/// The word before a situation that the steps have to come to.
+const REACHES: &str = "reaches";
 const HEXADECIMAL_PREFIX: &str = "0x";
 const HEXADECIMAL: u32 = 16;
 
@@ -127,11 +136,15 @@ pub enum Act {
     /// One of the next store requests goes wrong, in one of the ways of `StoreFault`. It is one that a device
     /// makes when it is given a message, the time or another call whose outcome a life does not rely on.
     StoreFault,
+    /// As `StoreFault`, for the next request that a device of one role makes for a record of one kind: such a step
+    /// means the same when a library asks for its records in another order. Its choices are the way in
+    /// `StoreFault::WAYS`, the role in `Role::ALL`, the kind in `cpb_record_kind::ALL`, and 1 for a deletion.
+    RecordFault,
 }
 
 impl Act {
     /// The number and the name of each: a number, once given, is of that step for good.
-    const NUMBERED: [(u8, &'static str, Self); 22] = [
+    const NUMBERED: [(u8, &'static str, Self); 28] = [
         (1, "deliver-some", Self::Move(Move::Deliver)),
         (2, "rest", Self::Move(Move::Rest)),
         (3, "transfer", Self::Move(Move::Transfer)),
@@ -154,28 +167,30 @@ impl Act {
         (20, "deliver-message", Self::DeliverMessage),
         (21, "lose-message", Self::LoseMessage),
         (22, "store-fault", Self::StoreFault),
+        (23, "record-fault", Self::RecordFault),
+        (24, "failing-record", Self::Move(Move::FailingRecord)),
+        (25, "slow-application", Self::Move(Move::SlowApplication)),
+        (26, "late-answers", Self::Move(Move::LateAnswers)),
+        (27, "lost-packets", Self::Move(Move::LostPackets)),
+        (28, "last-sessions", Self::Move(Move::LastSessions)),
     ];
+
+    /// The steps of random scripts. `RecordFault` is none: most roles and kinds of record that it can name go with no
+    /// store request, and `Move::FailingRecord` chooses among those that do.
+    fn random() -> Vec<Self> {
+        Self::NUMBERED.iter().map(|(_, _, act)| *act).filter(|act| *act != Self::RecordFault).collect()
+    }
 
     fn name(self) -> &'static str {
         Self::NUMBERED.iter().find(|(_, _, act)| *act == self).map_or("", |(_, name, _)| name)
     }
 
-    /// Whether a store request may go wrong in the step: the others hold a device to what the text says of a call
-    /// whose records are written.
-    const fn bears_a_fault(self) -> bool {
-        matches!(
-            self,
-            Self::DeliverMessage
-                | Self::Move(
-                    Move::Deliver
-                        | Move::Rest
-                        | Move::Transfer
-                        | Move::NewSession
-                        | Move::NextDeadline
-                        | Move::Suspension
-                        | Move::Replay
-                )
-        )
+    /// What the step is to the length of a life.
+    const fn weight(self) -> Weight {
+        match self {
+            Self::Move(step) => step.weight(),
+            Self::DeliverMessage | Self::LoseMessage | Self::StoreFault | Self::RecordFault => Weight::Delivers,
+        }
     }
 }
 
@@ -245,6 +260,8 @@ pub struct Script {
     pub seed: u32,
     /// The steps.
     pub steps: Vec<Step>,
+    /// What the steps have to come to, in order; nothing in a script that is not kept for a situation.
+    pub reaches: Vec<Situation>,
 }
 
 /// The one of `named` with the number `number`, by its remainder.
@@ -292,10 +309,11 @@ impl Script {
             end: numbered(&End::ALL, part(END)).unwrap_or(End::Working),
             seed: u32::from_be_bytes(seed),
             steps: records.take(MOST_STEPS).filter_map(Step::from_record).collect(),
+            reaches: Vec::new(),
         }
     }
 
-    /// The bytes of the script: `from_bytes` gives it again.
+    /// The bytes of the script: `from_bytes` gives it again, but for what it has to come to.
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let suite = SUITES.iter().position(|suite| *suite == self.suite).and_then(|place| u8::try_from(place).ok());
@@ -353,6 +371,7 @@ impl Script {
                 }
                 self.faults = network(byte);
             }
+            (REACHES, words) => self.reaches.push(Situation::from_words(words)?),
             (name, bytes) => {
                 let (_, _, act) = Act::NUMBERED.into_iter().find(|(_, one, _)| *one == name)?;
                 let mut choices = [0; CHOICES_OF_A_STEP];
@@ -370,33 +389,50 @@ impl Script {
 
     /// A script with the choices of `random`, of `steps` steps in the cipher suite `suite`: half of them deliver.
     pub fn random(random: &mut Random, suite: cpb_cipher_suite, steps: usize) -> Self {
-        /// Of `TURNS` steps, those that deliver some messages and those after which the network is at rest.
-        const TURNS: u64 = 10;
-        const DELIVERING: u64 = 4;
-        const RESTING: u64 = 5;
         let bytes = random.bytes(RECORD_LENGTH);
         let mut script = Self { suite, ..Self::from_bytes(&bytes) };
-        for _ in 0..steps.min(MOST_STEPS) {
-            let act = match random.below(TURNS) {
-                turn if turn < DELIVERING => Act::Move(Move::Deliver),
-                turn if turn < RESTING => Act::Move(Move::Rest),
-                _ => {
-                    let place = random.below(u64::try_from(Act::NUMBERED.len()).unwrap_or(1));
-                    let chosen = usize::try_from(place).ok().and_then(|place| Act::NUMBERED.get(place));
-                    chosen.map_or(Act::Move(Move::Deliver), |(_, _, act)| *act)
-                }
-            };
-            let mut choices = [0; CHOICES_OF_A_STEP];
-            for (choice, byte) in choices.iter_mut().zip(random.bytes(CHOICES_OF_A_STEP)) {
-                *choice = byte;
-            }
-            script.steps.push(Step { act, choices });
+        script.steps.extend((0..steps.min(MOST_STEPS)).map(|_| Step::random(random)));
+        script
+    }
+
+    /// This script in the cipher suite `suite`, one step the longer somewhere in every other case, and then with steps
+    /// of `random` up to `steps` in all: what a kept life came to is where a new one begins.
+    #[must_use]
+    pub fn gone_on_with(&self, random: &mut Random, suite: cpb_cipher_suite, steps: usize) -> Self {
+        let mut script = Self { suite, reaches: Vec::new(), ..self.clone() };
+        if random.chance(1, 2) {
+            let place = pick(random, script.steps.len().saturating_add(1));
+            script.steps.insert(place, Step::random(random));
         }
+        let more = steps.min(MOST_STEPS).saturating_sub(script.steps.len());
+        script.steps.extend((0..more).map(|_| Step::random(random)));
+        script.steps.truncate(MOST_STEPS);
         script
     }
 }
 
 impl Step {
+    /// A step with the choices of `random`: half of them deliver.
+    fn random(random: &mut Random) -> Self {
+        /// Of `TURNS` steps, those that deliver some messages and those after which the network is at rest.
+        const TURNS: u64 = 10;
+        const DELIVERING: u64 = 4;
+        const RESTING: u64 = 5;
+        let act = match random.below(TURNS) {
+            turn if turn < DELIVERING => Act::Move(Move::Deliver),
+            turn if turn < RESTING => Act::Move(Move::Rest),
+            _ => {
+                let acts = Act::random();
+                acts.get(pick(random, acts.len())).copied().unwrap_or(Act::Move(Move::Deliver))
+            }
+        };
+        let mut choices = [0; CHOICES_OF_A_STEP];
+        for (choice, byte) in choices.iter_mut().zip(random.bytes(CHOICES_OF_A_STEP)) {
+            *choice = byte;
+        }
+        Self { act, choices }
+    }
+
     /// The step of a record; none if no step has its number.
     fn from_record(record: &[u8]) -> Option<Self> {
         let (number, bytes) = record.split_first()?;
@@ -442,6 +478,9 @@ impl fmt::Display for Script {
         writeln!(text)?;
         writeln!(text, "end {}", place_of(&End::ALL, self.end).1)?;
         writeln!(text, "seed {}", self.seed)?;
+        for situation in &self.reaches {
+            writeln!(text, "{REACHES} {situation}")?;
+        }
         for step in &self.steps {
             writeln!(text, "{step}")?;
         }
@@ -487,6 +526,17 @@ impl Times {
         }
     }
 
+    /// The time of the parts by the stages of a life.
+    fn stages(self) -> [(Stage, Duration); 4] {
+        let checks = self.records.saturating_add(self.full_load);
+        [
+            (Stage::Beginning, self.beginning),
+            (Stage::Moves, self.steps),
+            (Stage::End, self.end),
+            (Stage::Checks, checks),
+        ]
+    }
+
     /// The time of all parts.
     #[must_use]
     pub fn whole(&self) -> Duration {
@@ -506,6 +556,29 @@ pub struct Played {
     pub times: Times,
     /// How often each situation came about (`Life::met`).
     pub met: BTreeMap<&'static str, usize>,
+    /// What the steps came to, in order.
+    pub reached: Vec<Situation>,
+    /// For a life that did not come to what its script says that it reaches: what it missed, and what it came to in
+    /// its place.
+    pub missed: Option<String>,
+}
+
+/// What a script missed of what it is kept for; none if it missed nothing or is kept for
+/// nothing.
+fn missed(script: &Script, reached: &[Situation], faults: &[GivenFault]) -> Option<String> {
+    if script.reaches.is_empty() {
+        return None;
+    }
+    let mut told: Vec<String> =
+        faults.iter().filter(|given| given.fate != FaultFate::Met).map(ToString::to_string).collect();
+    if let Some(situation) = first_missed(&script.reaches, reached) {
+        told.insert(0, format!("the steps did not come to \"{situation}\""));
+    }
+    let came_to = || {
+        let counts = counted(reached).into_iter();
+        counts.map(|(situation, times)| format!("  {times} x {situation}")).collect::<Vec<String>>().join("\n")
+    };
+    (!told.is_empty()).then(|| format!("{}\nthe steps came to:\n{}", told.join("; "), came_to()))
 }
 
 /// Plays scripts, one after another.
@@ -513,6 +586,8 @@ pub struct Played {
 pub struct Player {
     test: &'static str,
     watchdog: Watchdog,
+    /// Counts what the lives come to.
+    tally: Tally,
     kept: BTreeMap<(u32, Beginning), (World, Life)>,
 }
 
@@ -520,7 +595,13 @@ impl Player {
     /// A player for `test`.
     #[must_use]
     pub fn new(test: &'static str) -> Self {
-        Self { test, watchdog: Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP), kept: BTreeMap::new() }
+        Self::counting(test, Tally::silent(test))
+    }
+
+    /// A player for `test` that counts in `tally` what its lives come to.
+    #[must_use]
+    pub fn counting(test: &'static str, tally: Tally) -> Self {
+        Self { test, watchdog: Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP), tally, kept: BTreeMap::new() }
     }
 
     /// The group that `script` begins with, whose devices have started from their records: their random values
@@ -547,12 +628,13 @@ impl Player {
     /// The group could not be brought to its beginning, or the result line cannot be written.
     pub fn play(&mut self, name: &str, script: &Script, judged: Judged, is_told: bool) -> Result<Played, Failure> {
         let began = Instant::now();
-        let (world, life) = self.begin(script)?;
+        let (mut world, life) = self.begin(script)?;
+        self.tally.life_begins(&mut world);
         let times = Times { beginning: began.elapsed(), ..Times::default() };
         let mark = world.mark();
-        let mut run = Run { world, life, due: None, has_met_a_fault: false, times, steps: Vec::new(), doing: "" };
+        let mut run = Run { reached: Reached::begin(&world), world, life, times, steps: Vec::new(), doing: "" };
         let outcome = run
-            .take_the_steps(self.test, &self.watchdog, script)
+            .take_the_steps(self.test, &self.watchdog, &mut self.tally, script)
             .and_then(|()| run.end(self.test, script.end))
             .and_then(|()| run.judge(self.test, mark, judged));
         let met = run.life.met().clone();
@@ -577,7 +659,14 @@ impl Player {
         }
         // The run was put to as much of it as was asked for.
         run.world.leave_out_the_ending();
-        Ok(Played { finding, kind, times: run.times, met })
+        self.tally.planned_faults(&run.life.storage);
+        for (stage, time) in run.times.stages() {
+            self.tally.took(stage, time);
+        }
+        let reached = run.reached.situations;
+        self.tally.life_ends(Some(&reached), finding.is_some());
+        let missed = missed(script, &reached, run.life.storage.given());
+        Ok(Played { finding, kind, times: run.times, met, reached, missed })
     }
 }
 
@@ -601,6 +690,7 @@ fn make(test: &str, suite: cpb_cipher_suite, beginning: Beginning) -> Result<(Wo
 }
 
 fn make_in(world: &mut World, test: &str, suite: cpb_cipher_suite, beginning: Beginning) -> Result<Life, Failure> {
+    share_out(world, suite)?;
     let mut life = Life::begin_with_cores(world, test, suite, CORE_MEMBERS)?;
     for step in beginning.moves() {
         life.take(world, test, &mut WrittenChoices::new([0; CHOICES_OF_A_STEP]), *step)?;
@@ -619,9 +709,8 @@ fn make_in(world: &mut World, test: &str, suite: cpb_cipher_suite, beginning: Be
 struct Run {
     world: World,
     life: Life,
-    /// The store request that is still to go wrong, by its number among those of the steps that bear it.
-    due: Option<PlannedFault>,
-    has_met_a_fault: bool,
+    /// What the steps came to.
+    reached: Reached,
     times: Times,
     /// Where each step begins in the history, and what it is.
     steps: Vec<(usize, String)>,
@@ -638,7 +727,13 @@ impl Run {
         format!("{}: {}", self.doing, kind_of(said))
     }
 
-    fn take_the_steps(&mut self, test: &str, watchdog: &Watchdog, script: &Script) -> Result<(), Failure> {
+    fn take_the_steps(
+        &mut self,
+        test: &str,
+        watchdog: &Watchdog,
+        tally: &mut Tally,
+        script: &Script,
+    ) -> Result<(), Failure> {
         let began = Instant::now();
         self.world.faults = script.faults;
         for (number, step) in (1_usize..).zip(&script.steps) {
@@ -646,8 +741,13 @@ impl Run {
             self.steps.push((self.world.mark(), label.clone()));
             self.doing = step.act.name();
             watchdog.begin(watchdog.too_long(test, SECTION, u64::from(script.seed), &format!("{label} of\n{script}")));
-            let taken = self.take(test, *step);
+            let ends_before = self.ends_of_stories();
+            let before = tally.before(&self.world);
+            let taken = self.take(test, number, *step);
             watchdog.end();
+            self.look(&ends_before);
+            tally.moved((step.act.name(), step.act.weight()), before, &self.world, |_| None);
+            tally.names(self.life.named_keys());
             taken.map_err(|failure| format!("{label}: {failure:?}"))?;
         }
         self.steps.push((self.world.mark(), AFTER_THE_STEPS.to_owned()));
@@ -656,61 +756,80 @@ impl Run {
         Ok(())
     }
 
-    /// Takes a step. One that holds a device to what the text says of a call whose records are written begins
-    /// after the device whose store request went wrong has started again.
-    fn take(&mut self, test: &str, step: Step) -> Result<(), Failure> {
+    /// How often each story came to its last step.
+    fn ends_of_stories(&self) -> BTreeMap<&'static str, usize> {
+        let ends = Move::STORIES.into_iter().flat_map(Move::last_situations);
+        ends.map(|end| (*end, self.life.met().get(end).copied().unwrap_or(0))).collect()
+    }
+
+    /// Notes what the step just taken came to: `ends_before` is how often each story had come to its end.
+    fn look(&mut self, ends_before: &BTreeMap<&'static str, usize>) {
+        let met =
+            self.life.storage.given().last().filter(|given| given.fate == FaultFate::Met).zip(self.world.met_fault);
+        // A fault that an earlier step met is behind what was read.
+        let met = met.map(|(given, request)| Met { at: self.world.met_fault_at, fault: given.fault, request });
+        self.reached.go_on(&self.world, |device| self.life.role_of(device), met);
+        for (end, times) in self.ends_of_stories() {
+            if ends_before.get(end).is_some_and(|before| *before < times) {
+                self.reached.situations.push(Situation::Story(end));
+            }
+        }
+    }
+
+    /// Takes a step.
+    fn take(&mut self, test: &str, number: usize, step: Step) -> Result<(), Failure> {
         self.world.network_random = Some(Random::new(step.seed()));
-        self.world.stores_answered = 0;
-        if step.act.bears_a_fault() {
-            self.world.planned_fault = self.due.take();
-        } else {
-            self.starts_again_after_a_fault()?;
-        }
+        self.life.storage.step = number;
         let taken = self.act(test, step.act, &mut WrittenChoices::new(step.choices));
-        if let Some(planned) = self.world.planned_fault.take() {
-            let request = planned.request.saturating_sub(self.world.stores_answered);
-            self.due = Some(PlannedFault { request, ..planned });
-        }
         self.world.network_random = None;
         taken
     }
 
-    fn starts_again_after_a_fault(&mut self) -> Result<(), Failure> {
-        if let Some(met) = self.world.met_fault.take() {
-            self.has_met_a_fault = true;
-            Life::starts_again(&mut self.world, met.device)?;
+    fn act(&mut self, test: &str, act: Act, choices: &mut WrittenChoices) -> Result<(), Failure> {
+        match act {
+            Act::Move(step) => self.life.take(&mut self.world, test, choices, step)?,
+            Act::DeliverMessage => {
+                self.life.begin_step(&mut self.world, Storage::MayFail)?;
+                let given = self.one_message(choices).map(|id| self.world.deliver(id));
+                self.life.storage.take_back(&mut self.world);
+                given.transpose()?;
+                self.world.observe()?;
+            }
+            Act::LoseMessage => {
+                if let Some(id) = self.one_message(choices) {
+                    self.world.network.take(id);
+                }
+            }
+            Act::StoreFault => {
+                let request = choices.below(NEXT_REQUESTS);
+                if let Some(fault) = StoreFault::WAYS.get(pick(choices, StoreFault::WAYS.len())).copied() {
+                    self.life.storage.plan(Due::Numbered(PlannedFault { request, fault }));
+                }
+            }
+            Act::RecordFault => {
+                let fault = StoreFault::WAYS.get(pick(choices, StoreFault::WAYS.len())).copied();
+                let role = Role::ALL.get(pick(choices, Role::ALL.len())).map(|(role, _)| *role);
+                let kind = cpb_record_kind::ALL.get(pick(choices, cpb_record_kind::ALL.len())).copied();
+                let is_deletion = choices.chance(1, 2);
+                if let (Some(fault), Some(role), Some(kind)) = (fault, role, kind) {
+                    let is_wanted =
+                        |device: &usize| self.reached.role_of(*device, &|device| self.life.role_of(device)) == role;
+                    let devices = (0..self.world.devices.len()).filter(is_wanted).collect();
+                    self.life.storage.plan(Due::OfARecord(RecordFault { devices, kind, is_deletion, fault }));
+                }
+            }
         }
         Ok(())
     }
 
-    fn act(&mut self, test: &str, act: Act, choices: &mut WrittenChoices) -> Result<(), Failure> {
-        let world = &mut self.world;
-        match act {
-            Act::Move(step) => self.life.take(world, test, choices, step)?,
-            Act::DeliverMessage | Act::LoseMessage => {
-                let place = pick(choices, world.network.len());
-                let Some(id) = world.network.in_flight().nth(place).map(|envelope| envelope.id) else {
-                    return Ok(());
-                };
-                if act == Act::DeliverMessage {
-                    world.deliver(id)?;
-                } else {
-                    world.network.take(id);
-                }
-                world.observe()?;
-            }
-            Act::StoreFault => {
-                let request = choices.below(NEXT_REQUESTS);
-                let fault = StoreFault::WAYS.get(pick(choices, StoreFault::WAYS.len()));
-                self.due = fault.map(|fault| PlannedFault { request, fault: *fault });
-            }
-        }
-        Ok(())
+    /// The number of a message that the network holds.
+    fn one_message(&self, choices: &mut WrittenChoices) -> Option<u64> {
+        let place = pick(choices, self.world.network.len());
+        self.world.network.in_flight().nth(place).map(|envelope| envelope.id)
     }
 
     fn end(&mut self, test: &str, end: End) -> Result<(), Failure> {
         let began = Instant::now();
-        self.starts_again_after_a_fault()?;
         let ended = match end {
             End::Working => self.life.works_again(&mut self.world, test),
             End::Closed => self.life.closes(&mut self.world, test),
@@ -721,11 +840,7 @@ impl Run {
 
     /// What the calls since `mark` returned, and the devices at rest.
     fn judge(&mut self, test: &str, mark: usize, judged: Judged) -> Result<(), Failure> {
-        let calls = if self.has_met_a_fault {
-            unlawful_calls(&self.world, mark, a_group_with_failing_storage_admits)
-        } else {
-            unlawful_calls(&self.world, mark, a_running_group_admits)
-        };
+        let calls = unlawful_calls(&self.world, mark, self.life.admits());
         if !calls.is_empty() {
             return Err(Failure::from(format!("calls that returned a status the text does not give them: {calls:?}")));
         }
@@ -776,7 +891,19 @@ mod tests {
             assert_eq!((script.suite, script.steps.len()), (suite, MOST_STEPS));
             met.extend(script.steps.iter().map(|step| step.act));
         }
-        assert_eq!(met.len(), Act::NUMBERED.len());
+        assert_eq!(met.len(), Act::random().len());
+    }
+
+    #[test]
+    fn a_script_gone_on_with_keeps_its_steps_in_their_order() {
+        let kept = Script::random(&mut Random::new(7), SUITES[0], 9);
+        for seed in 0..64 {
+            let longer = kept.gone_on_with(&mut Random::new(seed), SUITES[1], MOST_STEPS);
+            assert_eq!((longer.suite, longer.beginning, longer.seed), (SUITES[1], kept.beginning, kept.seed));
+            assert_eq!(longer.steps.len(), MOST_STEPS);
+            let mut steps = longer.steps.iter().take(kept.steps.len() + 1);
+            assert!(kept.steps.iter().all(|step| steps.any(|one| one == step)));
+        }
     }
 
     #[test]

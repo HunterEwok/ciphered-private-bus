@@ -30,14 +30,16 @@
 )]
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
+use cpb_conformance::builds::share_out;
 use cpb_conformance::fuzz::{self, Watchdog};
-use cpb_conformance::judge::a_running_group_admits;
 use cpb_conformance::lives::{
     CAPTURED_MEMBERS, CORE_MEMBERS, Life, Move, faults_of_a_life, moves_of_a_life, next_move, unlawful_calls,
 };
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::schedules::tell_the_run;
+use cpb_conformance::tally::{Stage, Tally};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::{Random, World};
 use cpb_sys::cpb_cipher_suite;
@@ -59,7 +61,7 @@ const CLOSED_ONE_IN: u64 = 4;
 /// lost packets.
 const LIVES_THAT_OWE_A_PACKET: usize = 12;
 /// In as many lives that all ended well each story came to its last step at least once.
-const LIVES_THAT_END_THEIR_STORIES: usize = 16;
+const LIVES_THAT_END_THEIR_STORIES: usize = 32;
 
 /// How a life went: how often each situation came about, how many packets devices had to take, and which
 /// condition kept the others from being owed.
@@ -120,13 +122,15 @@ fn found(world: &World, observed: String) -> Result<String, Failure> {
 
 /// Plays the life of `seed`, the one numbered `played` of the run; gives its findings and its account.
 fn play(
-    watchdog: &Watchdog,
+    (watchdog, tally): (&Watchdog, &mut Tally),
     (seed, suite, story): (u64, cpb_cipher_suite, Move),
     (played, lives): (u64, u64),
     is_told: bool,
 ) -> Result<(Vec<String>, Account), Failure> {
+    let mut began = Instant::now();
     let mut failed = Vec::new();
     let mut world = World::new(seed);
+    share_out(&mut world, suite)?;
     let mut random = Random::new(seed);
     let has_a_captured_host = story.needs_a_captured_host().unwrap_or(random.chance(1, 2));
     let is_closed = random.chance(1, CLOSED_ONE_IN);
@@ -139,6 +143,8 @@ fn play(
     );
     let mut life = Life::begin(&mut world, TEST, suite, has_a_captured_host, (CORE_MEMBERS, CAPTURED_MEMBERS))?;
     world.faults = faults_of_a_life(&mut random);
+    tally.life_begins(&mut world);
+    tally.spent(Stage::Beginning, &mut began);
     let mark = world.mark();
     let mut steps = Vec::new();
     for round in 0..STEPS_OF_A_LIFE {
@@ -146,8 +152,12 @@ fn play(
         let label = format!("{name}, step {round} ({next:?})");
         steps.push((world.mark(), label.clone()));
         watchdog.begin(watchdog.too_long(TEST, SECTION, seed, &label));
+        let before = tally.before(&world);
+        life.storage.step = steps.len();
         let outcome = life.take(&mut world, TEST, &mut random, next);
         watchdog.end();
+        tally.moved((&format!("{next:?}"), next.weight()), before, &world, |device| life.role_of(device));
+        tally.names(life.named_keys());
         let given = played.saturating_mul(STEPS_OF_A_LIFE).saturating_add(round).saturating_add(1);
         fuzz::progress(TEST, given, lives.saturating_mul(STEPS_OF_A_LIFE));
         if let Err(failure) = outcome {
@@ -155,6 +165,7 @@ fn play(
             break;
         }
     }
+    tally.spent(Stage::Moves, &mut began);
     if failed.is_empty() {
         steps.push((world.mark(), format!("{name}, after its steps")));
         let ended = if is_closed { life.closes(&mut world, TEST) } else { life.works_again(&mut world, TEST) };
@@ -162,7 +173,8 @@ fn play(
             failed.push(found(&world, format!("{name}, after its steps: {failure:?}"))?);
         }
     }
-    let calls = unlawful_calls(&world, mark, a_running_group_admits);
+    tally.spent(Stage::End, &mut began);
+    let calls = unlawful_calls(&world, mark, life.admits());
     let account = Account::of(&world, &life);
     let claim = Claim {
         test: TEST,
@@ -183,6 +195,9 @@ fn play(
             failed.push(format!("{name}, at rest: {failure}"));
         }
     }
+    tally.spent(Stage::Checks, &mut began);
+    tally.planned_faults(&life.storage);
+    tally.life_ends(None, !failed.is_empty());
     for finding in &mut failed {
         *finding = format!("{finding}\nthe life until then: {account:?}");
     }
@@ -235,10 +250,12 @@ fn fuzz_lives_of_a_group() -> Result<(), Failure> {
     let lives = u64::try_from(seeds.len()).unwrap_or(u64::MAX);
     let mut failed = Vec::new();
     let mut account = Account::default();
+    let mut tally = Tally::begin(TEST)?;
     for (played, seed) in (0_u64..).zip(&seeds) {
         let suite = suite_of(*seed, &suites).ok_or("no cipher suite has the life")?;
         let story = story_of(*seed, suites.len()).ok_or("no story is left for the life")?;
-        let (findings, of_the_life) = play(&watchdog, (*seed, suite, story), (played, lives), asked.is_some())?;
+        let (findings, of_the_life) =
+            play((&watchdog, &mut tally), (*seed, suite, story), (played, lives), asked.is_some())?;
         failed.extend(findings);
         account.add(of_the_life);
     }
@@ -275,12 +292,13 @@ mod tests {
     }
 
     #[test]
-    fn four_lives_in_a_row_have_the_four_stories_and_every_suite_meets_each() {
+    fn lives_in_a_row_have_every_story_and_every_suite_meets_each() {
         let of = |life: u64| story_of(SEED ^ life, SUITES.len());
-        let stories: BTreeSet<Option<Move>> = (0..4).map(of).collect();
+        let of_all_stories = u64::try_from(Move::STORIES.len()).unwrap_or_default();
+        let stories: BTreeSet<Option<Move>> = (0..of_all_stories).map(of).collect();
         assert_eq!(stories, Move::STORIES.into_iter().map(Some).collect());
         let suites = u64::try_from(SUITES.len()).unwrap_or_default();
-        let lives = 0..LIVES_OF_A_SUITE.saturating_mul(suites).saturating_mul(4);
+        let lives = 0..LIVES_OF_A_SUITE.saturating_mul(suites).saturating_mul(of_all_stories);
         let met: BTreeSet<_> =
             lives.map(|life| (suite_of(SEED ^ life, &SUITES).map(|suite| suite.0), of(life))).collect();
         assert_eq!(met.len(), SUITES.len().saturating_mul(Move::STORIES.len()));

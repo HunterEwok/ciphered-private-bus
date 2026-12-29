@@ -9,6 +9,12 @@ suite 0x0001
 beginning new-group
 end working
 seed 4
+reaches host reported CPB_EVENT_GROUP_STATE_ACCEPTED
+reaches member reported CPB_EVENT_SESSION_STARTED
+reaches member reported CPB_EVENT_GROUP_STATE_ACCEPTED
+reaches member refused CPB_CHECK_GROUP_STATE_NUMBER CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE
+reaches member reported CPB_EVENT_GROUP_STATE_ACCEPTED
+reaches member reported CPB_EVENT_PEER_SESSION_STARTED
 next-group-state 1
 new-session 1
 rest

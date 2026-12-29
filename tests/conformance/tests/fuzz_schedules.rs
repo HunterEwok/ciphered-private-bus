@@ -38,6 +38,7 @@
 
 use std::collections::HashMap;
 
+use cpb_conformance::builds::share_out;
 use cpb_conformance::full_load::check_common_keys;
 use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::group::{Group, group_with_members, settle_network};
@@ -302,6 +303,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         let suite = suite_of(seed, &suites).ok_or("no cipher suite has the schedule")?;
         let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
         let mut world = World::new(seed);
+        share_out(&mut world, suite)?;
         let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
         world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
         let mut random = Random::new(world.seed);

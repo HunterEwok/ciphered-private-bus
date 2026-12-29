@@ -16,6 +16,7 @@ use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role};
 use crate::captured::CapturedDevice;
 use crate::manage::{self, Change, KeyStore};
 use crate::oracle::ensure_oracle;
+use crate::reached::Role;
 use crate::{Claim, Failure, Strength, check};
 
 /// The most deliveries a step of the setup waits for before it calls the network quiet.
@@ -73,6 +74,15 @@ impl Group {
     #[must_use]
     pub fn member_lines(&self) -> Vec<u16> {
         self.members.iter().chain(&self.captured).map(|member| member.line).collect()
+    }
+
+    /// What a core device is in the group as the group owner knows it; none for a device that is not in it.
+    #[must_use]
+    pub fn role_of(&self, device: usize) -> Option<Role> {
+        if self.captured_host.is_none() && self.host.device == device {
+            return Some(Role::Host);
+        }
+        self.members.iter().any(|member| member.device == device).then_some(Role::Member)
     }
 }
 

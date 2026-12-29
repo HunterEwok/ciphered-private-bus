@@ -154,16 +154,19 @@ class LongTests:
     each_suite_apart: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
     whole: Mapping[str, float] = field(default_factory=dict)
 
+    def seconds(self, program: Program, test: str) -> float:
+        """About how long one process takes for the whole test."""
+        name = f"{program.name}::{test}"
+        if by_suite := self.each_suite_apart.get(name):
+            return sum(by_suite.values())
+        return self.whole.get(name, math.inf if is_long(test) else SECONDS_OF_ANOTHER_TEST)
+
     def tasks(self, program: Program, test: str, cipher_suites: list[str]) -> list[Task]:
         """The processes of one test, for a library that supports `cipher_suites`."""
-        name = f"{program.name}::{test}"
-        by_suite = self.each_suite_apart.get(name)
-        if by_suite is None:
-            otherwise = math.inf if is_long(test) else SECONDS_OF_ANOTHER_TEST
-            return [Task(program, test, None, self.whole.get(name, otherwise))]
-        if len(cipher_suites) > 1:
-            return [Task(program, test, suite, by_suite.get(suite, SECONDS_OF_ANOTHER_TEST)) for suite in cipher_suites]
-        return [Task(program, test, None, sum(by_suite.values()))]
+        by_suite = self.each_suite_apart.get(f"{program.name}::{test}")
+        if by_suite is None or len(cipher_suites) <= 1:
+            return [Task(program, test, None, self.seconds(program, test))]
+        return [Task(program, test, suite, by_suite.get(suite, SECONDS_OF_ANOTHER_TEST)) for suite in cipher_suites]
 
 
 def long_tests() -> LongTests:

@@ -11,7 +11,8 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use cpb_sys::{
-    CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_role, cpb_signing_key, cpb_status,
+    CPB_MIN_ENTROPY_LENGTH, Library, cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_role, cpb_signing_key,
+    cpb_status,
 };
 
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
@@ -341,6 +342,19 @@ pub struct PlannedFault {
     pub fault: StoreFault,
 }
 
+/// A fault of the next store request for a record of one kind, wherever it comes among the others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordFault {
+    /// The devices of which one makes the request.
+    pub devices: Vec<usize>,
+    /// The kind of the record.
+    pub kind: cpb_record_kind,
+    /// Whether the request is a deletion.
+    pub is_deletion: bool,
+    /// What goes wrong with it.
+    pub fault: StoreFault,
+}
+
 /// A store request that a planned fault met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetFault {
@@ -372,6 +386,19 @@ pub enum Answer {
     Cancel,
     /// Not now; the request waits.
     Hold,
+}
+
+/// What settles the network in place of `World::run_messages`: a test that chooses the order of the events itself.
+pub trait EventOrder: std::fmt::Debug {
+    /// Lets the messages in flight and what follows them happen, without moving the time.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface, or the network never went quiet.
+    fn settle(&mut self, world: &mut World) -> Result<(), String>;
+
+    /// Whether a message reached a device before an earlier one of the same sender.
+    fn has_overtaken(&self) -> bool;
 }
 
 /// The key store outside the library.
@@ -510,6 +537,9 @@ pub struct World {
     pub now: u64,
     /// The devices.
     pub devices: Vec<Device>,
+    /// The libraries of the devices that name none, in turns: the first device has the first one. With none, every
+    /// device has the library that the program links.
+    pub libraries: Vec<Library>,
     /// The group owners, each with the keys of its group.
     pub owners: Vec<GroupOwner>,
     /// The messages in flight.
@@ -572,19 +602,25 @@ pub struct World {
     pub quiet_deliveries: u64,
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
+    /// What says in which order the events happen when the network settles; none for the order of the messages.
+    pub event_order: Option<Box<dyn EventOrder>>,
     random: Random,
     /// What the network does with the messages in `step`, if a test gives it choices of their own: `random` then
     /// has no part in it.
     pub network_random: Option<Random>,
     /// The one store request that is to go wrong, until it is made.
     pub planned_fault: Option<PlannedFault>,
+    /// The one store request for a record of a kind that is to go wrong, until it is made.
+    pub planned_record_fault: Option<RecordFault>,
     /// The request that the last planned fault met.
     pub met_fault: Option<MetFault>,
+    /// Where in the history that was.
+    pub met_fault_at: usize,
     /// What a planned fault still brings.
     power_cut_due: Option<PowerCutDue>,
     /// How many store requests the application answered; a test may set it back to 0.
     pub stores_answered: u64,
-    /// How often a planned fault took the power of a device: what its core asked for before is gone.
+    /// How often a device lost its power and started again at once: what its core asked for before is gone.
     power_cuts: u64,
     /// The devices that lost a write or a deletion since they started.
     failed_since_a_start: BTreeSet<usize>,
@@ -629,6 +665,7 @@ impl World {
             seed,
             now: 0,
             devices: Vec::new(),
+            libraries: Vec::new(),
             owners: Vec::new(),
             network: Network::new(),
             history: Vec::new(),
@@ -656,10 +693,13 @@ impl World {
             changed: BTreeSet::new(),
             quiet_deliveries: 0,
             captured_devices: None,
+            event_order: None,
             random: Random::new(seed),
             network_random: None,
             planned_fault: None,
+            planned_record_fault: None,
             met_fault: None,
+            met_fault_at: 0,
             power_cut_due: None,
             stores_answered: 0,
             power_cuts: 0,
@@ -754,6 +794,7 @@ impl World {
         self.faults = Faults::default();
         self.store_policy = StorePolicy::default();
         self.planned_fault = None;
+        self.planned_record_fault = None;
         self.power_cut_due = None;
         self.isolated.clear();
         self.left_unconfirmed.clear();
@@ -865,8 +906,10 @@ impl World {
     }
 
     /// Adds a device without power and records; gives its position.
-    pub fn add_device(&mut self, name: &str, config: DeviceConfig) -> usize {
+    pub fn add_device(&mut self, name: &str, mut config: DeviceConfig) -> usize {
         let position = self.devices.len();
+        let turn = position.checked_rem(self.libraries.len()).unwrap_or_default();
+        config.library = config.library.or_else(|| self.libraries.get(turn).copied());
         let address = format!("device-{position}");
         self.devices.push(Device::new(name, address.as_bytes(), config));
         self.deadlines.push(None);
@@ -1576,13 +1619,20 @@ impl World {
         let Participant::Device(device) = participant else { return None };
         let number = self.stores_answered;
         self.stores_answered = number.saturating_add(1);
-        let planned = self.planned_fault.take_if(|planned| planned.request == number)?;
         let is_deletion = matches!(store.operation, Operation::Delete);
+        let is_for_the_record = |planned: &mut RecordFault| {
+            let is_of_the_kind = planned.kind.0 == store.name.kind && planned.is_deletion == is_deletion;
+            is_of_the_kind && planned.devices.contains(&device)
+        };
+        let by_number = self.planned_fault.take_if(|planned| planned.request == number).map(|planned| planned.fault);
+        let by_record = || self.planned_record_fault.take_if(is_for_the_record).map(|planned| planned.fault);
+        let fault = by_number.or_else(by_record)?;
         self.met_fault = Some(MetFault { device, name: store.name, is_deletion });
-        if let StoreFault::FailsAndPowerIsLost { after } = planned.fault {
+        self.met_fault_at = self.history.len();
+        if let StoreFault::FailsAndPowerIsLost { after } = fault {
             self.power_cut_due = Some(PowerCutDue { device, after });
         }
-        Some(planned.fault)
+        Some(fault)
     }
 
     /// Counts a request that `position` made after one that failed, or that it makes none now, `is_quiet`, and
@@ -1624,6 +1674,35 @@ impl World {
              returned {:?}; the store request that went wrong: {:?}",
             call.function, call.status, self.met_fault
         ))
+    }
+
+    /// The power of a device fails now, with every store request that waits carried out or none, as `left` says; it
+    /// starts again from the records it holds.
+    ///
+    /// # Errors
+    ///
+    /// The device did not start, or broke a rule of the interface.
+    pub fn lose_power_and_start(&mut self, position: usize, left: AfterPowerLoss) -> Result<(), String> {
+        self.cut_the_power(position, |_| left)
+    }
+
+    /// Whether the power of a device failed in the run, which started again at once: at a planned fault, or with
+    /// `lose_power_and_start`.
+    #[must_use]
+    pub const fn has_lost_power(&self) -> bool {
+        self.power_cuts > 0
+    }
+
+    /// Whether an `event_order` let a message reach a device before an earlier one of the same sender.
+    #[must_use]
+    pub fn has_overtaken(&self) -> bool {
+        self.event_order.as_ref().is_some_and(|order| order.has_overtaken())
+    }
+
+    /// Whether a write or a deletion of a device failed since it started.
+    #[must_use]
+    pub fn has_failed_since_a_start(&self, position: usize) -> bool {
+        self.failed_since_a_start.contains(&position)
     }
 
     /// Every device with power that lost a write or a deletion since it started loses its power, and starts again
@@ -2053,13 +2132,19 @@ impl World {
     }
 
     /// Delivers messages in flight, as `faults` says, until none is left or `steps` are taken,
-    /// without moving the time: deadlines wait for the test. Gives the steps taken.
+    /// without moving the time: deadlines wait for the test. Gives the steps taken. With an `event_order` that settles
+    /// the network, and the steps are its own.
     ///
     /// # Errors
     ///
     /// A participant broke a rule of the interface, or the messages of these steps together are longer than
     /// `MOST_BYTES_BEFORE_QUIET`.
     pub fn run_messages(&mut self, steps: usize) -> Result<usize, String> {
+        if let Some(mut order) = self.event_order.take() {
+            let settled = order.settle(self);
+            self.event_order = Some(order);
+            return settled.map(|()| 0);
+        }
         let mut counted = self.seen.len();
         let mut bytes = 0_usize;
         for taken in 0..steps {
@@ -2371,11 +2456,11 @@ impl ShownPeer {
 mod tests {
     use std::collections::BTreeSet;
 
-    use cpb_sys::{cpb_cipher_suite, cpb_status};
+    use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_status};
 
     use super::{
-        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, RecordOrder, ShownPeer,
-        StoreFault, World, is_evidence,
+        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, RecordFault, RecordOrder,
+        ShownPeer, StoreFault, World, is_evidence,
     };
     use crate::device::{DeviceConfig, Outputs, StoreRequest};
     use crate::interface::Destination;
@@ -2472,6 +2557,31 @@ mod tests {
         }
         assert_eq!(world.stores_answered, REQUESTS);
         assert_eq!(world.met_fault.map(|met| (met.device, met.name)), Some((position, NEVER_MADE.name)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_fault_meets_the_next_request_for_its_record() -> Result<(), String> {
+        const FAULT: StoreFault = StoreFault::PowerLostAfter;
+        let (mut world, position) = world_with_a_device()?;
+        let asked = |world: &mut World| world.fault_of(Participant::Device(position), &NEVER_MADE);
+        let wanted = RecordFault {
+            devices: vec![position],
+            kind: cpb_record_kind(NEVER_MADE.name.kind),
+            is_deletion: true,
+            fault: FAULT,
+        };
+        for other in [
+            RecordFault { devices: Vec::new(), ..wanted.clone() },
+            RecordFault { kind: cpb_record_kind::CPB_RECORD_REMOVED, ..wanted.clone() },
+            RecordFault { is_deletion: false, ..wanted.clone() },
+        ] {
+            world.planned_record_fault = Some(other);
+            assert_eq!(asked(&mut world), None);
+            assert!(world.planned_record_fault.is_some());
+        }
+        world.planned_record_fault = Some(wanted);
+        assert_eq!((asked(&mut world), asked(&mut world)), (Some(FAULT), None));
         Ok(())
     }
 

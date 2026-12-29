@@ -387,20 +387,27 @@ each way, and one for each choice among requests made at once. Both name each ki
 of its runs and the account of the first, which begins with `CPB_FUZZ_STORE_FAULT=` and the name of the run; with
 that variable the test that the account names plays that run alone, and the tests of the other acts play none. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
 removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
-the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
+the seed of the run says its suite. `orders_of_events.rs`
+leaves nothing to chance: a group goes through one act once for each order of a few of its events, which are the
+deliveries, the confirmations of store requests, one power loss of any device and one group state that the group
+owner approves beside the act. A run leaves the plain course at any one event, and two or three events in a row, by
+the length of the act, come in any order; of the orders that differ only in events which change nothing for each other
+one is played. `CPB_EVENTS_IN_ANY_ORDER` gives the row another length, and each event more makes three to five times
+the runs. A finding names the events of its run and comes again when its test is run again. No run lives long enough to reach the largest epoch or group state
 number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the
 same rest at each. `fuzz_lives.rs` plays the lives of a group among the
 devices of an attacker: the host is a core device or a captured one and two more captured devices are group
 members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
 takes the revocations back, a captured device passes on in its own session what the host signed, and the
 attacker gives earlier messages again, to their receiver or to another device, brings an owner key update
-alone, cuts a device off and starts a copy of one. Each life takes about half of these kinds of steps, and at
-least one of four that are several steps in a row: a device hears what a copy of it announced, packets come
-again after a revocation was taken back, a former host passes on what a new one that nobody hears yet signed,
-and a transfer to the host overtakes the line packet of its sender. A life takes one of the four more often
-than any other step, after a move of the host to a device of the kind it needs; four lives in a row have the
-four. The last result line of a run, and each life that fails, says how often each situation came about, and a run of
-sixteen lives that all ended well fails if one of the four never came to its last step. `kept_lives.rs` plays
+alone, cuts a device off and starts a copy of one. The storage of a core device fails or loses its power at a request,
+its application is slow to confirm its records, to send its messages or to take its events, and a device runs
+out of sessions. Each life takes about half of these kinds of steps, and at least one of the stories
+(`Move::STORIES` in `conformance/src/lives.rs`), which are several steps in a row, such as a device that hears what
+a copy of it announced, or packets that come again after a revocation was taken back. A life takes its story more
+often than any other step, after a move of the host to a device of the kind it needs; lives in a row have one story
+after another. The last result line of a run, and each life that fails, says how often each situation came about, and
+a run of many lives that all ended well fails if a story never came to its last step. `kept_lives.rs` plays
 lives that are written down, as the next section says. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
@@ -436,7 +443,9 @@ These variables before the command change the run:
 | `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
 | `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
 | `CPB_FUZZ_STORE_FAULT` | the one run of the tests `long_store_faults_` to play again, by the test that the finding names, as `0x0001,GroupStateNotSaved+NewHost,24,PowerLostAfter` | every run |
-| `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails | the folder `conformance/kept-lives` |
+| `CPB_FUZZ_TALLY` | a file that gets what the lives of a run of a whole group came to, as one JSON object ([What a Run Comes To](#what-a-run-comes-to)) | nothing is counted |
+| `CPB_MEMBER_LIBRARIES` | the folders of further libraries for the group members, separated by colons ([Devices with Different Builds](#devices-with-different-builds)) | every device has the library of `CPB_LIBRARY_DIR` |
+| `CPB_KEPT_LIVES` | a file or a folder of lives that `kept_lives_of_a_group` plays, with the account of each that fails, and of which it notes in `CPB_FUZZ_PROGRESS` what each came to | the folder `conformance/kept-lives` |
 
 Everything comes from the seed. The result line of a finding begins with what repeats it, such as
 `CPB_FUZZ_SEED=20261224 CPB_FUZZ_INPUTS=4321`: with these two and the name of the fuzzer in
@@ -449,13 +458,88 @@ the records it held at each startup, in order, and what it holds at the end. A v
 that is no number ends the run. An input whose calls have not returned within the limit ends the run with the
 result line of that input, which names the limit, as a fuzzer does with a hang.
 
+### What a Run Comes To
+
+A run that finds nothing says little as long as nobody knows what it tried. The runs of a whole group
+(`fuzz_lives_of_a_group`, `fuzz_written_lives_of_a_group`, `fuzz_schedules_with_failing_storage`,
+`fuzz_new_devices_with_failing_storage`, `fuzz_one_group_lives_on`) count what their lives came to
+(`conformance/src/tally.rs`) and write it to the file that `CPB_FUZZ_TALLY` names:
+
+| Name | What it counts |
+| --- | --- |
+| `moves` | for each kind of move, how often it was `taken`, and how often it `changed` something: a device did more than answer the call |
+| `lives_by_moves_that_changed` | the lives by their length: how many moves changed something, without those that only deliver messages |
+| `store_faults` | for each way in which a store request goes wrong and each kind of record, how many were `planned`; the requests they `met`; how many another one `replaced`, and how many `never_came` about |
+| `store_requests` | for each kind of record, what became of the requests to write and to delete it |
+| `statuses`, `refusals`, `events` | the statuses each function returned, the checks by which messages were refused, and the events |
+| `situations` | how often each situation came about that chance seldom brings, such as a message that comes while records wait, and how many lives came to all that a life of `conformance/kept-lives` is kept for; `never_came_to` names those that never did |
+| `standings` | how two devices stood to each other: whose group state is the later one, which of them is the host, which holds the current session of the other, which shows the permission, whether the first answered the session of the second, and what became of that answer. `Unknown` is what the interface and the network do not show |
+| `transitions` | a standing, what happened, and the standing after it |
+| `milliseconds` | how long the lives took: to begin, for their moves, to come to rest, and for the checks there |
+
+No epoch, group state number or boot count is part of a standing: a run that lasts longer does not come to new ones only
+because its numbers grow. The counts change no choice of a run.
+
+`tools/run_random_tests.py` adds the counts of its rounds up, by run and cipher suite. It shares the processor time out as
+`tools/random_shares.py` says: three quarters go to these five runs. A life in a suite with slow signatures takes up to
+some hundred times as long as one in the suite 0x0001, which therefore gets half of the time of each run.
+
+### Devices with Different Builds
+
+A group in use has a host with the whole library and group members whose build hosts no group and is made for little
+flash. The runs of a whole group and the test file `group_of_builds.rs` give the devices of one group such libraries
+in turns: the first device has that of `CPB_LIBRARY_DIR`, and the others also those whose folders
+`CPB_MEMBER_LIBRARIES` names, as far as they support the cipher suite. A device whose build cannot host is never made
+the host.
+
+```sh
+sh tools/build_core_library.sh COMMIT /tmp/whole
+sh tools/build_core_library.sh COMMIT /tmp/without-host host
+CPB_LIBRARY_PROFILE=microcontroller CPB_LIBRARY_FEATURES=key-in-library,suite-0x0001 \
+    sh tools/build_core_library.sh COMMIT /tmp/small
+cd tests && CPB_LIBRARY_DIR=/tmp/whole CPB_MEMBER_LIBRARIES=/tmp/without-host:/tmp/small CPB_PYTHON=/tmp/cpb-crypto/bin/python \
+    cargo test --package cpb-conformance --test group_of_builds --test fuzz_lives -- --include-ignored
+```
+
+A core belongs to the library that made it, and every call with that core goes there (`cpb-sys/src/libraries.rs`). The
+library of a device is part of its configuration: a device that is given another one while it has no power goes on
+with it from the records it holds.
+
+With 32-bit addresses the library and the tests are built for another target, on a computer that runs it and has the
+C libraries for `cc -m32`:
+
+```sh
+rustup target add i686-unknown-linux-gnu
+CPB_LIBRARY_TARGET=i686-unknown-linux-gnu sh tools/build_core_library.sh COMMIT /tmp/small-addresses
+cd tests && CPB_LIBRARY_DIR=/tmp/small-addresses CPB_PYTHON=/tmp/cpb-crypto/bin/python \
+    cargo test --target i686-unknown-linux-gnu --package cpb-conformance -- --include-ignored --skip long_
+```
+
+### A Bug Fix and the Run That Finds the Bug
+
+A change that corrects a bug comes with a test that shows the bug, and says which run would have found it. If a random
+life comes to the situation, the count of what the runs come to shows how often. If it never does, or too seldom for a run
+of minutes, the change gives the random lives what they lack:
+
+- a kind of step (`Move` in `conformance/src/lives.rs`), when no step does what the bug needs;
+- a story, a step of several in a row, when each step exists but chance does not put them one after another;
+- a way in which a store request or an application goes wrong (`conformance/src/lives/store_faults.rs`,
+  `conformance/src/lives/applications.rs`), when the bug needs a record or an event to wait;
+- a situation to count (`conformance/src/tally/rare.rs`), so that a later change of the lives or of the library that
+  leads past it shows among those that `never_came_to` it.
+
+A test plays one order of events; the random lives play the same situation in the middle of others, where the next bug
+of its kind is.
+
 ### Lives That Are Written Down
 
 A life of a group of core devices can be written down, and the same text gives the same life
 (`conformance/src/scripts.rs`): a line each for the cipher suite, how the group stands at the beginning, what the
 network does with the messages, how the life ends and the seed of the random values of the devices, and then a line
 for each step, whose name the numbers of its choices follow. A step is one of a random life that needs no captured
-device, the delivery or the loss of one message, or a store request that goes wrong:
+device, the delivery or the loss of one message, or a store request that goes wrong: `store-fault` for one of the next
+requests by its number, `record-fault` for the next one of a device of one role for a record of one kind, which means
+the same when a library asks for its records in another order:
 
 ```text
 suite 0x0001
@@ -472,10 +556,28 @@ A life begins from the records of a group that is made once, so that short lives
 stand in its own line alone: a line changed, added or taken out leaves the other steps as they were. A script
 has a form of bytes too, in which any bytes are one, for a search that changes them.
 
-`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. The finding of each test of `kept_lives.rs` ends
-with the script of its life: saved as a file of that folder, it is played from then on, and `tools/play_life.py` plays a
-file from elsewhere, and can take out of it the steps that the finding does not need. `long_speed_of_written_lives`
-measures how many lives a core plays in a second in each cipher suite and what takes the time, and writes that to the
+`kept_lives_of_a_group` plays the files of `conformance/kept-lives`. Each is kept for a situation, and says it in lines
+`reaches` between the seed and the steps, which the life has to come to in their order (`conformance/src/reached.rs`
+says what a line can name):
+
+```text
+reaches new-device store-fault PowerLostBeforeItAlone write CPB_RECORD_GROUP_STATE
+reaches member refused CPB_CHECK_GROUP_STATE_NUMBER CPB_MESSAGE_PACKET
+reaches copied-member returned cpb_core_start_session CPB_STATUS_STOPPED
+reaches host reported CPB_EVENT_READY
+```
+
+A life so has one of three outcomes: it passes; it fails, when a device breaks a rule; or it MISSED its situation, when it
+ends well without coming to what it says, or one of its store faults meets no request. A miss fails the test too, and
+names what was missed and what the life came to in its place: a library that takes other steps can lead a life past
+what it was kept for, which then tries nothing. Such a life is written anew.
+
+The finding of each test of `kept_lives.rs` ends with the script of its life. `tools/play_life.py` plays such a file,
+shows its outcome and what it came to in the words of the lines `reaches`, and can take out of it the steps that the
+finding, or the situation, does not need. With the lines that name its situation and saved in the folder, the life is
+played from then on. One in eight lives of `fuzz_written_lives_of_a_group` begins with the steps of a kept life and goes on
+by chance, so that chance also tries what may follow the situations it does not come to alone.
+`long_speed_of_written_lives` measures how many lives a core plays in a second in each cipher suite and what takes the time, and writes that to the
 file `CPB_FUZZ_PROGRESS` names.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with

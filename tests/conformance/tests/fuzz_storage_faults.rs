@@ -30,14 +30,17 @@
 )]
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use cpb_conformance::at_rest::rest;
+use cpb_conformance::builds::share_out;
 use cpb_conformance::course::{Act, Course, Scene};
 use cpb_conformance::found::{Findings, without_history};
 use cpb_conformance::full_load::check_full_load;
 use cpb_conformance::fuzz;
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::schedules::tell_the_run;
+use cpb_conformance::tally::{Stage, Tally, Weight};
 use cpb_conformance::{Claim, Failure, SUITES, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::world::{MetFault, PlannedFault, StoreFault};
@@ -422,10 +425,17 @@ fn fuzz_one_group_lives_on() -> Result<(), Failure> {
     let turn = fuzz::turn_of(SEED_OF_A_LONG_LIFE ^ run_seed, 0, 1, suites.len());
     let suite = suites.get(turn).copied().ok_or("the library supports no cipher suite (format 4.11)")?;
     let cycles = fuzz::inputs().div_ceil(INPUTS_OF_A_CYCLE).max(1);
+    let mut tally = Tally::begin(TEST)?;
+    let mut began = Instant::now();
     let mut world = World::new(run_seed);
+    share_out(&mut world, suite)?;
     let mut course = Course::begin(&mut world, TEST, suite, MEMBERS_OF_A_LONG_LIFE, Scene::A_NEW_GROUP)?;
+    tally.spent(Stage::Beginning, &mut began);
+    tally.life_begins(&mut world);
     for cycle in 1..=cycles {
-        let lived = live_a_cycle(&mut world, TEST, &mut course);
+        let lived = live_a_cycle(&mut world, TEST, &mut course, &mut tally);
+        tally.life_ends(None, lived.is_err());
+        tally.life_goes_on(&world);
         let claim = Claim {
             test: TEST,
             requirements: &[],
@@ -446,18 +456,27 @@ fn fuzz_one_group_lives_on() -> Result<(), Failure> {
 }
 
 /// The acts of a cycle, and the rest after them. A removed device is taken away.
-fn live_a_cycle(world: &mut World, test: &str, course: &mut Course) -> Result<(), Failure> {
+fn live_a_cycle(world: &mut World, test: &str, course: &mut Course, tally: &mut Tally) -> Result<(), Failure> {
+    let mut began = Instant::now();
     for act in Act::CYCLE {
         let leaving = course.group.members.first().map(|member| member.device).filter(|_| act == Act::Removal);
         course.prepare(world, test, act)?;
-        course.perform(world, test, act)?;
+        if !course.has_what_it_takes(act) {
+            continue;
+        }
+        let before = tally.before(world);
+        let performed = course.perform(world, test, act);
+        tally.moved((&format!("{act:?}"), Weight::Acts), before, world, |device| course.group.role_of(device));
+        performed?;
         if let Some(device) = leaving {
             world.lose_power(device)?;
         }
     }
+    tally.spent(Stage::Moves, &mut began);
     rest(world, test, "after a cycle")?;
     check_full_load(world, test)?;
     rest(world, test, "after the full load of a cycle")?;
+    tally.spent(Stage::Checks, &mut began);
     Ok(())
 }
 

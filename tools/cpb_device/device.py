@@ -1092,7 +1092,7 @@ class Device:
         self.code = {"type": type_name, "kind": value["header"]["kind"], **value}
         self.proposed_name = proposed_name
         if "group" in value:
-            self.group = value["group"]
+            self.bootstrap_into(value["group"])
         session = self.new_session()
         secret = value["code_secret"]
         announcement = {
@@ -1110,6 +1110,13 @@ class Device:
         destination = device_for(value["host"]) if "host" in value else ALL_DEVICES
         self.send(destination, data)
         self.tell("new_device_announced")
+
+    def bootstrap_into(self, group: dict[str, Any]) -> None:
+        """Holds the Group `group` it is bootstrapped into. The owner key updates it kept of a Group that it
+        held before do not lead to this one."""
+        if group != self.group:
+            self.owner_key_updates = []
+        self.group = group
 
     def signed_message(self, type_name: str, value: dict[str, Any], group: dict[str, Any], **signing: Any) -> bytes:
         """A message of bootstrapping signed with its device key over `group`, with the changes a
@@ -1161,7 +1168,7 @@ class Device:
         taken = self.decapsulated(value, self.wire.key_reference(value["device_key"]))
         if taken is None:
             return
-        self.group = value["group"]
+        self.bootstrap_into(value["group"])
         peer = self.peer_of(value, from_address)
         pipe = self.pipe_for(peer, BOOTSTRAPPING, value["group"], secret)
         pipe.taken_secret, pipe.taken_encapsulation = taken, value["encapsulation"]
@@ -1213,7 +1220,7 @@ class Device:
         taken = self.decapsulated(value, peer.device)
         if taken is None:
             return
-        self.group = value["group"]
+        self.bootstrap_into(value["group"])
         attempt = short_code.NewDeviceAttempt(
             self.wire, self.short_code_salt, value["group"], peer.device, self.reference
         )
@@ -1741,10 +1748,13 @@ class Device:
 
     # What the group owner does on the host (format.md, Sections 11.3 to 11.5).
 
-    def take_from_owner(self, messages: list[bytes]) -> None:
+    def take_from_owner(self, messages: list[bytes], group_copy: bytes | None = None) -> None:
         """Takes the full group states and owner key updates that the group owner approved for this
-        device, in order. A device of the attacker makes no group copy before it takes them."""
+        device, in order. A device of the attacker makes no group copy before it takes them. One that
+        becomes the host keeps the owner key updates of the `group_copy` it gets (Section 11.6)."""
         opened_in, taken_state = self.group, False
+        if group_copy is not None:
+            self.keep_updates_of(group_copy)
         for message in messages:
             type_name, value = self.wire.read_any(message)
             if type_name == "OwnerKeyUpdate":
@@ -1754,6 +1764,14 @@ class Device:
             else:
                 raise ValueError(f"the group owner approves no {type_name}")
         self.show_new_state(opened_in, taken_state=taken_state)
+
+    def keep_updates_of(self, group_copy: bytes) -> None:
+        """Keeps the owner key updates of `group_copy` that lead to the Group it holds, if they are more than
+        its own: it may have come to the group later than the host that made the copy."""
+        copied = self.wire.read("GroupCopy", group_copy)["owner_key_updates"]
+        leading = [update for update in copied if update["group"]["epoch"] < self.epoch]
+        if len(leading) > len(self.owner_key_updates):
+            self.owner_key_updates = leading
 
     def show_new_state(self, before: dict[str, Any] | None, *, taken_state: bool) -> None:
         """In another epoch than that of `before` it begins a session; in the same one it announces

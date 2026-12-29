@@ -569,7 +569,9 @@ what it was kept for, which then tries nothing. Such a life is written anew.
 The finding of each test of `kept_lives.rs` ends with the script of its life. `tools/play_life.py` plays such a file,
 shows its outcome and what it came to in the words of the lines `reaches`, and can take out of it the steps that the
 finding, or the situation, does not need. With the lines that name its situation and saved in the folder, the life is
-played from then on. `long_speed_of_written_lives` measures how many lives a core plays in a second in each cipher suite and what takes the time, and writes that to the
+played from then on. One in eight lives of `fuzz_written_lives_of_a_group` begins with the steps of a kept life and goes on
+by chance, so that chance also tries what may follow the situations it does not come to alone.
+`long_speed_of_written_lives` measures how many lives a core plays in a second in each cipher suite and what takes the time, and writes that to the
 file `CPB_FUZZ_PROGRESS` names.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with

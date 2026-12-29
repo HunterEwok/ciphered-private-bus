@@ -389,32 +389,50 @@ impl Script {
 
     /// A script with the choices of `random`, of `steps` steps in the cipher suite `suite`: half of them deliver.
     pub fn random(random: &mut Random, suite: cpb_cipher_suite, steps: usize) -> Self {
-        /// Of `TURNS` steps, those that deliver some messages and those after which the network is at rest.
-        const TURNS: u64 = 10;
-        const DELIVERING: u64 = 4;
-        const RESTING: u64 = 5;
         let bytes = random.bytes(RECORD_LENGTH);
         let mut script = Self { suite, ..Self::from_bytes(&bytes) };
-        for _ in 0..steps.min(MOST_STEPS) {
-            let act = match random.below(TURNS) {
-                turn if turn < DELIVERING => Act::Move(Move::Deliver),
-                turn if turn < RESTING => Act::Move(Move::Rest),
-                _ => {
-                    let acts = Act::random();
-                    acts.get(pick(random, acts.len())).copied().unwrap_or(Act::Move(Move::Deliver))
-                }
-            };
-            let mut choices = [0; CHOICES_OF_A_STEP];
-            for (choice, byte) in choices.iter_mut().zip(random.bytes(CHOICES_OF_A_STEP)) {
-                *choice = byte;
-            }
-            script.steps.push(Step { act, choices });
+        script.steps.extend((0..steps.min(MOST_STEPS)).map(|_| Step::random(random)));
+        script
+    }
+
+    /// This script in the cipher suite `suite`, one step the longer somewhere in every other case, and then with steps
+    /// of `random` up to `steps` in all: what a kept life came to is where a new one begins.
+    #[must_use]
+    pub fn gone_on_with(&self, random: &mut Random, suite: cpb_cipher_suite, steps: usize) -> Self {
+        let mut script = Self { suite, reaches: Vec::new(), ..self.clone() };
+        if random.chance(1, 2) {
+            let place = pick(random, script.steps.len().saturating_add(1));
+            script.steps.insert(place, Step::random(random));
         }
+        let more = steps.min(MOST_STEPS).saturating_sub(script.steps.len());
+        script.steps.extend((0..more).map(|_| Step::random(random)));
+        script.steps.truncate(MOST_STEPS);
         script
     }
 }
 
 impl Step {
+    /// A step with the choices of `random`: half of them deliver.
+    fn random(random: &mut Random) -> Self {
+        /// Of `TURNS` steps, those that deliver some messages and those after which the network is at rest.
+        const TURNS: u64 = 10;
+        const DELIVERING: u64 = 4;
+        const RESTING: u64 = 5;
+        let act = match random.below(TURNS) {
+            turn if turn < DELIVERING => Act::Move(Move::Deliver),
+            turn if turn < RESTING => Act::Move(Move::Rest),
+            _ => {
+                let acts = Act::random();
+                acts.get(pick(random, acts.len())).copied().unwrap_or(Act::Move(Move::Deliver))
+            }
+        };
+        let mut choices = [0; CHOICES_OF_A_STEP];
+        for (choice, byte) in choices.iter_mut().zip(random.bytes(CHOICES_OF_A_STEP)) {
+            *choice = byte;
+        }
+        Self { act, choices }
+    }
+
     /// The step of a record; none if no step has its number.
     fn from_record(record: &[u8]) -> Option<Self> {
         let (number, bytes) = record.split_first()?;
@@ -874,6 +892,18 @@ mod tests {
             met.extend(script.steps.iter().map(|step| step.act));
         }
         assert_eq!(met.len(), Act::random().len());
+    }
+
+    #[test]
+    fn a_script_gone_on_with_keeps_its_steps_in_their_order() {
+        let kept = Script::random(&mut Random::new(7), SUITES[0], 9);
+        for seed in 0..64 {
+            let longer = kept.gone_on_with(&mut Random::new(seed), SUITES[1], MOST_STEPS);
+            assert_eq!((longer.suite, longer.beginning, longer.seed), (SUITES[1], kept.beginning, kept.seed));
+            assert_eq!(longer.steps.len(), MOST_STEPS);
+            let mut steps = longer.steps.iter().take(kept.steps.len() + 1);
+            assert!(kept.steps.iter().all(|step| steps.any(|one| one == step)));
+        }
     }
 
     #[test]

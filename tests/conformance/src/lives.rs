@@ -17,7 +17,9 @@ use cpb_simulator::device::Call;
 use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{AdmissionRequest, CapturedOutputs, Choices, Faults, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{
+    cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_role, cpb_status, cpb_stop_reason,
+};
 
 use crate::Failure;
 use crate::account::NamedDevice;
@@ -542,6 +544,7 @@ impl Life {
             Move::NewSession => self.new_session(world, test, random)?,
             Move::PowerFailure => {
                 if let Some(member) = one_of(random, &self.living(world)) {
+                    self.finish_who_is_in_the_group(world)?;
                     world.lose_power(member.device)?;
                     world.start_device(member.device, Start::default())?;
                 }
@@ -693,6 +696,24 @@ impl Life {
         Ok(pairs)
     }
 
+    /// The application of a core host that has yet to store a group state with other group members answers what waits,
+    /// as before a device may lose its power: that group state would be lost, and the group owner of a life does not
+    /// repeat an admission or a removal.
+    fn finish_who_is_in_the_group(&self, world: &mut World) -> Result<(), Failure> {
+        let host = self.group.host.device;
+        let waits = world.devices.get(host).is_some_and(|holder| !holder.store.pending().is_empty());
+        if self.group.captured_host.is_some() || !waits {
+            return Ok(());
+        }
+        let (_, held) = world.shown_group_state(host, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_HOSTED)?;
+        let others = self.group.members.iter().chain(&self.group.captured);
+        let named = others.chain([&self.group.host]).count();
+        if held.is_some_and(|held| usize::from(held.line_count) != named) {
+            world.answer_held_stores(host)?;
+        }
+        Ok(())
+    }
+
     fn new_session(&mut self, world: &mut World, test: &str, random: &mut dyn Choices) -> Result<(), Failure> {
         let core = self.living(world).into_iter().map(Acting::Core);
         let devices: Vec<Acting> = core.chain(self.holders.iter().cloned().map(Acting::Captured)).collect();
@@ -818,7 +839,6 @@ impl Life {
         Ok(())
     }
 
-    /// A new device begins with a code of the host, `with_few_sessions` before the largest boot count or not.
     /// The core host issues a bootstrapping code; none if the codes of moves before took every place, for new devices
     /// that the host answered not (format 8.2).
     fn code_of_the_host(&mut self, world: &mut World, test: &str) -> Result<Option<Vec<u8>>, Failure> {
@@ -832,6 +852,7 @@ impl Life {
         Ok(Some(issued.code))
     }
 
+    /// A new device begins with a code of the host, `with_few_sessions` before the largest boot count or not.
     fn bootstrapping(&mut self, world: &mut World, test: &str, with_few_sessions: bool) -> Result<(), Failure> {
         if self.added >= MOST_ADDED {
             return Ok(());

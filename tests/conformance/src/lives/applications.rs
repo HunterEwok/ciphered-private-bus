@@ -68,11 +68,20 @@ impl Life {
     pub fn begin_step(&mut self, world: &mut World, storage: Storage) -> Result<(), Failure> {
         world.stores_answered = 0;
         match storage {
-            Storage::MayFail => self.storage.set_out(world),
+            Storage::MayFail => self.set_out(world)?,
             Storage::HostReady if self.group.captured_host.is_none() => catches_up(world, self.group.host.device)?,
             Storage::HostReady => {}
             Storage::Works => catch_up(world)?,
         }
+        Ok(())
+    }
+
+    /// The fault that is due, if there is one, may meet its request from now on.
+    fn set_out(&mut self, world: &mut World) -> Result<(), Failure> {
+        if self.storage.is_one_due() {
+            self.finish_who_is_in_the_group(world)?;
+        }
+        self.storage.set_out(world);
         Ok(())
     }
 
@@ -129,7 +138,7 @@ impl Life {
         self.storage.plan(due);
         self.meet("store faults planned");
         if is_followed {
-            self.storage.set_out(world);
+            self.set_out(world)?;
             if random.chance(1, 2) {
                 self.rest(world)?;
             } else {

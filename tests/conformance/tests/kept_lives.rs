@@ -11,8 +11,9 @@
 //! came to, for what it missed and for the kind of its finding. `tools/play_life.py` plays lives so. The finding of any
 //! test of this file ends with the script of its life, which is such a file once it says what it reaches.
 //!
-//! `fuzz_written_lives_of_a_group` plays random scripts: `CPB_FUZZ_INPUTS` steps in lives of `MOST_STEPS`. The
-//! seed of a life says its script, and `CPB_FUZZ_SCHEDULE_SEED` plays the life of one seed.
+//! `fuzz_written_lives_of_a_group` plays random scripts: `CPB_FUZZ_INPUTS` steps in lives of `MOST_STEPS`. One in
+//! `ONE_FROM_A_KEPT_LIFE` begins with the steps of a kept life and goes on by chance. The seed of a life says its
+//! script, and `CPB_FUZZ_SCHEDULE_SEED` plays the life of one seed.
 //!
 //! `long_speed_of_written_lives` measures how many lives a core plays in a second, and what takes the time: it
 //! writes a line for each cipher suite to the file that `CPB_FUZZ_PROGRESS` names. How a life ends is not its
@@ -31,6 +32,7 @@ use std::time::Duration;
 use cpb_conformance::found::name_of;
 use cpb_conformance::observe::{require_suites, supported_suites};
 use cpb_conformance::reached::{Situation, counted};
+use cpb_conformance::schedules::pick;
 use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Played, Player, Script, Times};
 use cpb_conformance::tally::{KEPT_LIFE_EXTENSION, KEPT_LIVES, Tally};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, fuzz, record};
@@ -43,6 +45,8 @@ const KEPT_LIVES_VARIABLE: &str = "CPB_KEPT_LIVES";
 const HEADER: &str = include_str!("../../../include/cpb.h");
 /// The seed of the random scripts, unless `CPB_FUZZ_SEED` gives another; each life mixes in its number.
 const SEED: u64 = 0x5343_5249_5054;
+/// Of so many random lives one begins as a kept life does: chance alone never comes to what some of them reach.
+const ONE_FROM_A_KEPT_LIFE: u64 = 8;
 /// How long lives are played in each cipher suite to measure their speed.
 const MEASURED_IN_A_SUITE: Duration = Duration::from_secs(20);
 
@@ -162,9 +166,13 @@ fn kept_lives_of_a_group() -> Result<(), Failure> {
 }
 
 /// The random script of the life with the seed `seed`: the seed alone says it.
-fn script_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<Script> {
+fn script_of(seed: u64, suites: &[cpb_cipher_suite], kept: &[Script]) -> Option<Script> {
     let suite = suites.get(fuzz::turn_of(0, SEED ^ seed, 1, suites.len())).copied()?;
-    Some(Script::random(&mut Random::new(seed), suite, MOST_STEPS))
+    let mut random = Random::new(seed);
+    if random.chance(1, ONE_FROM_A_KEPT_LIFE) {
+        return Some(kept.get(pick(&mut random, kept.len()))?.gone_on_with(&mut random, suite, MOST_STEPS));
+    }
+    Some(Script::random(&mut random, suite, MOST_STEPS))
 }
 
 /// Random scripts: whatever the order of the steps, the core devices do what the text says.
@@ -179,10 +187,11 @@ fn fuzz_written_lives_of_a_group() -> Result<(), Failure> {
     let lives = fuzz::inputs().div_ceil(steps).max(1);
     let asked = fuzz::schedule_seed_asked()?;
     let seeds = asked.map_or_else(|| (0..lives).map(|life| run_seed ^ life).collect(), |asked| vec![asked]);
+    let kept = files_at(Path::new(KEPT_LIVES))?.iter().map(|path| script_in(path)).collect::<Result<Vec<_>, _>>()?;
     let mut player = Player::counting(TEST, Tally::begin(TEST)?);
     let mut failed = Vec::new();
     for (played, seed) in (1_u64..).zip(seeds) {
-        let script = script_of(seed, &suites).ok_or("no script for the seed")?;
+        let script = script_of(seed, &suites, &kept).ok_or("no script for the seed")?;
         let name = format!("{}={seed}", fuzz::SCHEDULE_SEED_VARIABLE);
         failed.extend(player.play(&name, &script, Judged::FullLoad, asked.is_some())?.finding);
         fuzz::progress(TEST, played.saturating_mul(steps), lives.saturating_mul(steps));

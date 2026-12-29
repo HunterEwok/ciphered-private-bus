@@ -14,7 +14,7 @@
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,8 @@ pub const DEFAULT_INPUT_SECONDS: u64 = 5;
 pub const INPUT_SECONDS_VARIABLE: &str = "CPB_FUZZ_INPUT_SECONDS";
 /// The variable that gives the seed of the one schedule to play again.
 pub const SCHEDULE_SEED_VARIABLE: &str = "CPB_FUZZ_SCHEDULE_SEED";
+/// The words of the finding a run looks for (`name_sought`).
+const NAME_SOUGHT_VARIABLE: &str = "CPB_FUZZ_NAME_SOUGHT";
 /// The environment variable with the one run with a fault in a store request to play again.
 pub const STORE_FAULT_VARIABLE: &str = "CPB_FUZZ_STORE_FAULT";
 /// The variable that names a file to which the fuzzers append how far they are.
@@ -139,6 +141,13 @@ pub fn run_seed(fixed: u64) -> Result<u64, Failure> {
 /// `CPB_FUZZ_SCHEDULE_SEED` is set to something else than a number of 64 bits.
 pub fn schedule_seed_asked() -> Result<Option<u64>, Failure> {
     seed_asked(SCHEDULE_SEED_VARIABLE)
+}
+
+/// The words of the one finding a run looks for, of `CPB_FUZZ_NAME_SOUGHT`: a step of a life that goes wrong in another
+/// way is passed over, so that a common fault of an implementation does not hide a rare one.
+pub fn name_sought() -> Option<&'static str> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    NAME.get_or_init(|| std::env::var(NAME_SOUGHT_VARIABLE).ok()).as_deref()
 }
 
 /// The text of the variable `CPB_FUZZ_STORE_FAULT`: the one run with a fault in a store request to play again, as a

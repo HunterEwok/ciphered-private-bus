@@ -14,6 +14,7 @@ use cpb_simulator::{AdmissionRequest, DeviceConfig, IssuedCode, Participant, Sta
 use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role};
 
 use crate::captured::CapturedDevice;
+use crate::fuzz;
 use crate::manage::{self, Change, KeyStore};
 use crate::oracle::ensure_oracle;
 use crate::reached::Role;
@@ -99,6 +100,10 @@ pub fn step(
     observed: &str,
     held: bool,
 ) -> Result<(), Failure> {
+    let is_sought = held || fuzz::name_sought().is_none_or(|name| expected.contains(name) || observed.contains(name));
+    if !is_sought {
+        return Ok(());
+    }
     let claim = Claim { test, requirements: &[], section, expected, strength: Strength::Required };
     check(world, claim, observed, held)
 }

@@ -161,12 +161,24 @@ impl DeviceConfig {
         self.library.unwrap_or(Library::LINKED).during(act)
     }
 
+    /// Its limits as the application gives them: with a build that hosts no group, a device whose configuration says
+    /// nothing else has room for no hosted members, since a build without the host takes no other number (api.md 2.7,
+    /// `cpb_core_limits.max_hosted_members`).
+    fn limits_given(&self) -> cpb_core_limits {
+        const NO_HOSTED_MEMBERS: u32 = 0;
+        let can_host = self.library.unwrap_or(Library::LINKED).has(cpb_sys::cpb_build_feature::CPB_BUILD_FEATURE_HOST);
+        if can_host || self.limits.max_hosted_members != DEFAULT_MAX_HOSTED_MEMBERS {
+            return self.limits;
+        }
+        cpb_core_limits { max_hosted_members: NO_HOSTED_MEMBERS, ..self.limits }
+    }
+
     fn as_interface(&self) -> cpb_core_config {
         cpb_core_config {
             struct_size: struct_size::<cpb_core_config>(),
             cipher_suites: self.cipher_suites.as_ptr(),
             cipher_suite_count: u32::try_from(self.cipher_suites.len()).unwrap_or(u32::MAX),
-            limits: self.limits,
+            limits: self.limits_given(),
             device_key_location: self.device_key_location,
             default_receive_limit: self.default_receive_limit,
         }
@@ -248,6 +260,19 @@ impl Outputs {
     }
 }
 
+/// How far a core goes: one that refused a record, or the records together when it took them, goes no further, and its
+/// poll functions but that of the log return `CPB_STATUS_WRONG_STATE` (api.md A.1, `cpb_core_load_record`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Progress {
+    /// It refused no record.
+    #[default]
+    Usual,
+    /// It refused a record, and no poll function was called since that said so.
+    RefusedARecord,
+    /// A poll function said so: the application calls them no more, since each such call is an error the core logs.
+    RefusesPolls,
+}
+
 /// A core and its memory, while the device has power.
 #[derive(Debug)]
 struct Powered {
@@ -258,6 +283,8 @@ struct Powered {
     /// The `state_version` of the last event polled in this power cycle, or, before the first one,
     /// of the snapshot the device gave before its first session.
     event_version: Option<u64>,
+    /// How far the core goes after a record it refused.
+    progress: Progress,
 }
 
 /// What a device runs above its core, such as the application protocols: it takes each event of the
@@ -458,6 +485,7 @@ impl Device {
                 transmit_parts: Parts::default(),
                 store_parts: Parts::default(),
                 event_version: None,
+                progress: Progress::default(),
             });
             let named = std::env::var(DIAGNOSTICS_MODE_VARIABLE).ok();
             if let Some(mode) = diagnostics_mode_named(named.as_deref())? {
@@ -534,7 +562,7 @@ impl Device {
                     )
                 });
                 if status != cpb_status::CPB_STATUS_OK {
-                    return Ok(call("cpb_core_load_record", status));
+                    return Ok(self.heeded(call("cpb_core_load_record", status)));
                 }
                 offset = end;
                 if offset >= record.bytes.len() {
@@ -565,10 +593,8 @@ impl Device {
         let core = self.core()?;
         crate::times::suite_begins(cipher_suite);
         // SAFETY: the core is live.
-        Ok(call(
-            "cpb_core_generate_device_key",
-            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_generate_device_key(core, cipher_suite) }),
-        ))
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_generate_device_key(core, cipher_suite) });
+        Ok(self.heeded(call("cpb_core_generate_device_key", status)))
     }
 
     /// Starts the session (api.md 3.1, step 4).
@@ -585,10 +611,8 @@ impl Device {
             }
         }
         // SAFETY: the core is live.
-        Ok(call(
-            "cpb_core_start_session",
-            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_start_session(core, now) }),
-        ))
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_start_session(core, now) });
+        Ok(self.heeded(call("cpb_core_start_session", status)))
     }
 
     /// Gives a message from the transport, in parts of `part_size` bytes (api.md 4.1); returns the
@@ -657,10 +681,8 @@ impl Device {
     pub fn handle_timeout(&mut self, now: u64) -> Result<Call, String> {
         let core = self.core()?;
         // SAFETY: the core is live.
-        Ok(call(
-            "cpb_core_handle_timeout",
-            crate::times::of_library(|| unsafe { cpb_sys::cpb_core_handle_timeout(core, now) }),
-        ))
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_handle_timeout(core, now) });
+        Ok(self.heeded(call("cpb_core_handle_timeout", status)))
     }
 
     /// Confirms a store request: `Ok` once written, or `CPB_STATUS_STORAGE_FAILED` with the code of
@@ -797,7 +819,55 @@ impl Device {
         Ok(requests)
     }
 
+    /// The same call, after a note of whether the core refused a record with it.
+    pub(crate) fn heeded(&mut self, call: Call) -> Call {
+        const SAID_OF_A_SUITE_GIVEN: [&str; 2] = ["cpb_core_generate_device_key", "cpb_core_set_external_device_key"];
+        let is_refusal = match call.status {
+            cpb_status::CPB_STATUS_INVALID_RECORD | cpb_status::CPB_STATUS_RECORD_TOO_NEW => true,
+            // Said of a record whose cipher suite the configuration does not name, and of such an argument.
+            cpb_status::CPB_STATUS_UNSUPPORTED_CIPHER_SUITE => !SAID_OF_A_SUITE_GIVEN.contains(&call.function),
+            _ => false,
+        };
+        if let Some(powered) = self.powered.as_mut().filter(|_| is_refusal) {
+            powered.progress = Progress::RefusedARecord;
+        }
+        call
+    }
+
+    /// Whether a poll function returned `status` because the core refused a record before.
+    fn goes_no_further(&mut self, status: cpb_status) -> bool {
+        let Some(powered) = self.powered.as_mut() else { return false };
+        let is_refused = status == cpb_status::CPB_STATUS_WRONG_STATE && powered.progress != Progress::Usual;
+        if is_refused {
+            powered.progress = Progress::RefusesPolls;
+        }
+        is_refused
+    }
+
+    /// Whether the application has no use for the poll functions any more, that of the log apart.
+    fn refuses_polls(&self) -> bool {
+        self.powered.as_ref().is_some_and(|powered| powered.progress == Progress::RefusesPolls)
+    }
+
     fn poll_round(&mut self) -> Result<Outputs, String> {
+        let mut outputs = if self.refuses_polls() { Outputs::default() } else { self.poll_all_but_the_log()? };
+        while let Some(record) =
+            self.poll_one("cpb_core_poll_log", cpb_sys::cpb_core_poll_log, |record: &cpb_log_record| {
+                // SAFETY: filled by the call that just returned.
+                unsafe { LogRecord::from_interface("cpb_core_poll_log", record) }
+            })?
+        {
+            self.flow.note(&record);
+            let kept = if record.is_step() { &mut outputs.steps } else { &mut outputs.logs };
+            kept.push(record);
+        }
+        if !self.refuses_polls() {
+            outputs.deadline = self.poll_deadline()?;
+        }
+        Ok(outputs)
+    }
+
+    fn poll_all_but_the_log(&mut self) -> Result<Outputs, String> {
         let mut outputs = Outputs { stores: self.poll_stores()?, ..Outputs::default() };
         if !self.leaves_transmits {
             while let Some(transmit) = self.poll_transmit()? {
@@ -815,17 +885,6 @@ impl Device {
         if !self.leaves_signature_requests {
             outputs.signature_requests = self.poll_signature_requests()?;
         }
-        while let Some(record) =
-            self.poll_one("cpb_core_poll_log", cpb_sys::cpb_core_poll_log, |record: &cpb_log_record| {
-                // SAFETY: filled by the call that just returned.
-                unsafe { LogRecord::from_interface("cpb_core_poll_log", record) }
-            })?
-        {
-            self.flow.note(&record);
-            let kept = if record.is_step() { &mut outputs.steps } else { &mut outputs.logs };
-            kept.push(record);
-        }
-        outputs.deadline = self.poll_deadline()?;
         Ok(outputs)
     }
 
@@ -886,6 +945,7 @@ impl Device {
                     Err(message)
                 }
             },
+            other if self.goes_no_further(other) => Ok(None),
             other => Err(self.unexpected(function, other)),
         }
     }
@@ -937,6 +997,7 @@ impl Device {
                     return Ok(None);
                 }
                 cpb_status::CPB_STATUS_OK => {}
+                other if self.goes_no_further(other) => return Ok(None),
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
             let name = RecordName { kind: store.record_kind.0, index: store.record_index };
@@ -996,6 +1057,7 @@ impl Device {
                     return Ok(None);
                 }
                 cpb_status::CPB_STATUS_OK => {}
+                other if self.goes_no_further(other) => return Ok(None),
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
             self.count_output(FUNCTION, transmit.part.length)?;
@@ -1026,6 +1088,7 @@ impl Device {
         match unsafe { cpb_sys::cpb_core_poll_deadline(core, &raw mut deadline) } {
             cpb_status::CPB_STATUS_EMPTY => Ok(None),
             cpb_status::CPB_STATUS_OK => Ok(Some(deadline)),
+            other if self.goes_no_further(other) => Ok(None),
             other => Err(self.unexpected("cpb_core_poll_deadline", other)),
         }
     }
@@ -1074,7 +1137,7 @@ impl Device {
                 part.len(),
             )
         });
-        Ok(call("cpb_core_load_record", status))
+        Ok(self.heeded(call("cpb_core_load_record", status)))
     }
 
     /// The log record of the last call that failed (api.md 9.2): the call, and the record when it

@@ -94,8 +94,9 @@ impl World {
         command: impl FnOnce(*mut cpb_core) -> cpb_status,
     ) -> Result<Call, String> {
         let participant = Participant::Device(position);
-        let core = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?.core()?;
-        let call = Call { function, status: crate::times::of_library(|| command(core)) };
+        let device = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?;
+        let core = device.core()?;
+        let call = device.heeded(Call { function, status: crate::times::of_library(|| command(core)) });
         self.record_call(participant, call);
         self.settle(participant)?;
         Ok(call)

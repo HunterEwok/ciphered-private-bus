@@ -276,6 +276,12 @@ pub(super) fn load(core: &mut Core<'_>, kind: RecordKind, bytes: &[u8], part: us
     load_at(core, kind, index, bytes, part)
 }
 
+/// Has `core`, which made its device key, take the records of a group as at a start with the record of that
+/// key: a test then needs no second core.
+pub(super) fn take_records_again(core: &mut Core<'_>) {
+    core.group_taken = super::TakenGroup::NOT_YET;
+}
+
 /// Gives back the record `bytes` of `kind` under `index` in parts of `part` bytes.
 pub(super) fn load_at(
     core: &mut Core<'_>,

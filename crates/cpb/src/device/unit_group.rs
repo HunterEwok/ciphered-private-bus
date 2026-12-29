@@ -80,6 +80,7 @@ fn device_with_key(memory: &mut Memory) -> (Core<'_>, Vec<u8>) {
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     (core, public)
@@ -285,6 +286,7 @@ fn device_key_record() -> (Vec<u8>, Vec<u8>) {
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     let record = store_next(&mut core);
     assert_eq!(record.kind, RecordKind::DeviceKey);
     (record.bytes, core.device_public_key().unwrap().to_vec())

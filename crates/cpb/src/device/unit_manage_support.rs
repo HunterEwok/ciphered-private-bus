@@ -267,6 +267,7 @@ pub(super) fn new_device(memory: &mut Memory, config: Config, position: usize) -
     assert!(core.generate_device_key(suite).is_err(), "the seed is stored first");
     assert!(storage.store_next(&mut core).is_some());
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     assert!(storage.store_next(&mut core).is_some());
     let public = core.device_public_key().unwrap().to_vec();
     let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();

@@ -207,6 +207,7 @@ fn device_records() -> Vec<(RecordKind, Vec<u8>)> {
     assert!(core.generate_device_key(suite).is_err(), "the seed of the startup is stored first");
     let mut written = vec![store_next(&mut core)];
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     written.push(store_next(&mut core));
     let kinds: Vec<RecordKind> = written.iter().map(|polled| polled.kind).collect();
     assert_eq!(kinds, [RecordKind::BootCountAndSeed, RecordKind::DeviceKey]);

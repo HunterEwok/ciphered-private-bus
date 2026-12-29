@@ -25,7 +25,7 @@ use super::unit_session_support::{SESSION_LOAD_PART, START, external_core, join,
 use super::unit_state::numbered;
 use super::unit_support::{
     Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_record, store_next,
-    test_limits,
+    take_records_again, test_limits,
 };
 use crate::codec::{CipherSuite, DisplayName, LineIndex, MessageKind, Number, read_message_header};
 use crate::crypto::{Signer, suite_crypto};
@@ -388,6 +388,7 @@ fn device_on<'m>(memory: &'m mut Memory, position: usize, disk: &mut Disk) -> No
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     disk.apply(store_next(&mut core));
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     disk.apply(store_next(&mut core));
     let public = core.device_public_key().unwrap().to_vec();
     let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();

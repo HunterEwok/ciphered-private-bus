@@ -38,6 +38,7 @@ pub(super) fn keyed_core(memory: &mut Memory, config: Config) -> (Core<'_>, Vec<
     assert!(core.generate_device_key(suite).is_err(), "the seed of the startup is stored first");
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     (core, public)
@@ -59,6 +60,7 @@ pub(super) fn external_core_of<'m>(
     let mut core = memory.core(config);
     core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
     core.set_external_device_key(u32::from(suite.value()), public).unwrap();
+    take_records_again(&mut core);
     store_next(&mut core);
     core
 }

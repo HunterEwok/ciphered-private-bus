@@ -1382,12 +1382,12 @@ impl<'m> Core<'m> {
     /// without a group state; until then a call that changes the device, its group, its codes or its
     /// records gives `CPB_STATUS_WRONG_STATE` and changes nothing. A device that was given no record of
     /// a device key takes them as it makes or names its key ([`Self::generate_device_key`],
-    /// [`Self::set_external_device_key`]).
+    /// [`Self::set_external_device_key`]), and one that was given none takes none after it.
     ///
     /// # Errors
     ///
     /// - `CPB_STATUS_WRONG_STATE` after the session started or the core took the records given
-    ///   back, after a refused record, after [`Self::wipe`], or for the record of the random seed
+    ///   back, after the core made or was named its device key, after a refused record, after [`Self::wipe`], or for the record of the random seed
     ///   once the seed of this startup is made.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order, past the length of the record or
     ///   of another record begun before, and for `CPB_RECORD_GROUP_COPY`, which is not given back;
@@ -2047,6 +2047,7 @@ impl<'m> Core<'m> {
             return Err(failure);
         }
         self.device_key = Some(DeviceKey { suite, location: KeyLocation::InLibrary, stored: false });
+        self.group_taken = TakenGroup::holding(None);
         self.queue_record(StoreContent::DeviceKey)?;
         self.step(SECTION_START, here!());
         Ok(())
@@ -2086,6 +2087,7 @@ impl<'m> Core<'m> {
             .ok_or_else(|| Failure::new(Status::Internal, SECTION_START, here!()))?;
         target.copy_from_slice(public_key);
         self.device_key = Some(DeviceKey { suite, location: KeyLocation::External, stored: false });
+        self.group_taken = TakenGroup::holding(None);
         self.queue_record(StoreContent::DeviceKey)?;
         self.step(SECTION_START, here!());
         Ok(())

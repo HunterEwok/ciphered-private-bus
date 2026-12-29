@@ -871,6 +871,7 @@ fn after_a_restart_the_host_certifies_above_the_number_it_wrote() {
     assert!(core.generate_device_key(suite).is_err(), "the seed of the startup is stored first");
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     let key = store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     let group = group_with_host(&public);
@@ -1156,6 +1157,7 @@ fn a_host_with_its_key_in_the_library_asks_nobody_to_sign_its_first_certificate(
     assert!(core.generate_device_key(u32::from(first_suite().value())).is_err());
     let seed = store_next(&mut core);
     core.generate_device_key(u32::from(first_suite().value())).unwrap();
+    take_records_again(&mut core);
     let key = store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     let group = group_with_host(&public);

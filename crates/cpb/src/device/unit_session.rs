@@ -175,6 +175,7 @@ fn a_device_in_a_group_begins_no_session_before_the_record_of_its_device_key_is_
     let (_, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
     let group = group_with(&public, MEMBER_INDEX);
     core.set_external_device_key(u32::from(first_suite().value()), &public).unwrap();
+    take_records_again(&mut core);
     for (kind, bytes) in group.member_records(MEMBER_INDEX) {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }

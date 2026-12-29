@@ -122,6 +122,7 @@ fn nothing_is_written_of_a_group_before_the_device_key_is() {
     assert!(core.generate_device_key(suite).is_err());
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     core.create_group(suite, keys.public(0), keys.public(1)).unwrap();
     keys.answer(&mut core);
     let polled = poll_record(&mut core).unwrap();

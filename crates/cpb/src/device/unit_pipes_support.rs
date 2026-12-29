@@ -23,7 +23,9 @@ use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
 use super::unit_session_support::{START, join, join_as_host, join_as_uncertified_host, poll_message};
-use super::unit_support::{Memory, Rounds, entropy, first_suite, host_config, in_a_row, store_next};
+use super::unit_support::{
+    Memory, Rounds, entropy, first_suite, host_config, in_a_row, store_next, take_records_again,
+};
 use crate::codec::{
     Announcement, AnyMessage, CipherSuite, Element, LineIndex, Number, RefHashInput, RefHashValue, SessionAnnouncement,
     label,
@@ -110,6 +112,7 @@ fn core_with_key(suite: CipherSuite, memory: &mut Memory, config: Config, positi
     store_next(&mut core);
     core.generate_device_key(u32::from(suite.value())).unwrap();
     let key = store_next(&mut core).bytes;
+    take_records_again(&mut core);
     (core, key)
 }
 

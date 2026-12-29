@@ -557,6 +557,37 @@ fn a_device_given_the_record_of_its_seed_alone_makes_its_key_with_that_seed() {
 }
 
 #[test]
+fn a_device_that_made_or_was_named_its_key_is_given_no_record() {
+    for location in [KeyLocation::InLibrary, KeyLocation::External] {
+        let config = config_with(test_limits(), location);
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let number = u32::from(first_suite().value());
+        if location == KeyLocation::InLibrary {
+            core.add_entropy(&ENTROPY).unwrap();
+            assert_eq!(core.generate_device_key(number), Err(Status::SeedNotStored));
+            store_next(&mut core);
+            core.generate_device_key(number).unwrap();
+        } else {
+            let public = vec![ENTROPY_BYTE; first_suite().lengths().device_key];
+            core.set_external_device_key(number, &public).unwrap();
+        }
+        let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
+        let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
+        removed.truncate(length);
+        let state = core.state();
+        for (kind, record) in
+            [(RecordKind::Removed, &removed), (RecordKind::BootCountAndSeed, &first_seed_record().bytes)]
+        {
+            assert_eq!(load(&mut core, kind, record, LOAD_PART), Err(Status::WrongState), "{location:?}, {kind:?}");
+        }
+        assert_eq!(core.state(), state);
+        // The device goes on as a new one.
+        assert_eq!(store_next(&mut core).kind, RecordKind::DeviceKey);
+    }
+}
+
+#[test]
 fn a_device_given_other_records_and_no_device_key_makes_no_key() {
     let seed = first_seed_record();
     let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];

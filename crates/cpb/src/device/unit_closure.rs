@@ -538,6 +538,7 @@ fn a_host_whose_first_session_did_not_begin_asks_for_no_certificate() {
     let mut core = memory.core(config);
     core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
     core.set_external_device_key(u32::from(first_suite().value()), &public).unwrap();
+    take_records_again(&mut core);
     let group = group_with_host(&public).naming_recovery_key();
     for (kind, bytes) in group.host_records() {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();

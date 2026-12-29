@@ -4,13 +4,16 @@
 //! A group member whose session lifetime ends while its core has no place left for the record of the next session:
 //! the application has answered none of the store requests that hold the places of `max_queued_outputs` (api.md 5.2,
 //! 10). The core begins the next session itself (format 7.1), at the latest when it is told the time after the
-//! application has answered; no application begins one for it with `cpb_core_start_session`.
+//! application has answered; no application begins one for it with `cpb_core_start_session`. Until then
+//! `cpb_core_handle_timeout` returns `CPB_STATUS_CAPACITY`, and the session goes on with the deadline it had
+//! (api.md 4.2).
 
-use cpb_simulator::{Participant, Start, World};
+use cpb_simulator::{Call, Participant, Start, World};
 use cpb_sys::cpb_event_kind;
 
 use crate::Failure;
 use crate::group::{reported, state_of};
+use crate::refused_session::{is_refused_session, session_shown};
 
 /// The deadline that the core at `device` gave last (api.md 4.2, `cpb_core_poll_deadline`).
 #[must_use]
@@ -41,11 +44,15 @@ pub fn has_no_place_left(world: &World, device: usize) -> bool {
 }
 
 /// A session whose lifetime ended without a place for the record of the next one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct EndedSession {
     device: usize,
     boot_count: u32,
     mark: usize,
+    /// The session and its deadline before the core was told the time.
+    before: (String, u64),
+    /// What the core returned when it was told the time.
+    call: Call,
 }
 
 impl EndedSession {
@@ -56,10 +63,24 @@ impl EndedSession {
     /// The device broke a rule of the interface.
     pub fn at_the_deadline(world: &mut World, device: usize) -> Result<Option<Self>, Failure> {
         let Some(deadline) = deadline_of(world, device) else { return Ok(None) };
-        let ended = Self { device, boot_count: state_of(world, device)?.boot_count, mark: world.mark() };
+        let (state, mark) = (state_of(world, device)?, world.mark());
         let time = world.now.max(deadline);
-        world.tell_time(device, time)?;
-        Ok(Some(ended))
+        let call = world.tell_time(device, time)?;
+        let before = (session_shown(&state), deadline);
+        Ok(Some(Self { device, boot_count: state.boot_count, mark, before, call }))
+    }
+
+    /// Whether the core refused to begin the next session, and goes on in this one with the deadline it had; and what
+    /// was seen.
+    ///
+    /// # Errors
+    ///
+    /// The device gives no state.
+    pub fn goes_on(&self, world: &mut World) -> Result<(String, bool), Failure> {
+        let (shown, deadline) = (session_shown(&state_of(world, self.device)?), deadline_of(world, self.device));
+        let held = is_refused_session(&self.call) && (&shown, deadline) == (&self.before.0, Some(self.before.1));
+        let observed = format!("{:?}; {:?}, then {shown}, deadline {deadline:?}", self.call.status, self.before);
+        Ok((observed, held))
     }
 
     /// Whether the device has begun a session since.

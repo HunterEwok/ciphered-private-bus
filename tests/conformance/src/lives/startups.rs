@@ -16,7 +16,7 @@ use crate::Failure;
 use crate::failed_requests::{came_again, has_to_come_again, requests_since};
 use crate::group::{CODE_VALID_SECONDS, Member, new_device, state_of, step, step_ok};
 use crate::manage::{Change, update_owner_key_in_flight};
-use crate::schedules::pick;
+use crate::schedules::{lacks_a_group_state, pick};
 
 /// The last steps of the stories, as `Life::met` counts them.
 pub(super) const TOLD_BETWEEN_RECORDS: &str = "startups in which the time was told between two records";
@@ -142,7 +142,8 @@ impl Life {
     pub(super) fn new_device_without_a_seed(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         let host = self.group.host.device;
         // A host answers no new device before it holds a group state of its epoch.
-        let answers = self.group.captured_host.is_none() && lives(world, host) && state_of(world, host)?.ready;
+        let is_usual = self.group.captured_host.is_none() && lives(world, host) && !lacks_a_group_state(world, host);
+        let answers = is_usual && state_of(world, host)?.ready;
         if self.added >= MOST_ADDED || !answers {
             return Ok(());
         }

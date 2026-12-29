@@ -24,17 +24,19 @@ pub fn requests_since(world: &World, mark: usize) -> BTreeSet<Request> {
     (0..world.devices.len()).flat_map(of).collect()
 }
 
-/// Whether the text has a request that failed come again when the time is told. It names two that do not: the write
-/// of the boot count and the random seed, which a session waits for (api.md 5.2), and that of the key reference of a
-/// device whose copied key evidence came from the host, of which the device then keeps nothing (api.md A.3): a device
-/// with evidence of its own is one of those that asked to write it in `requests`.
+/// Whether the text has a request that failed come again when the time is told. It names three that do not: the write
+/// of the boot count and the random seed, which a session waits for (api.md 5.2); that of the counts of failed attempts
+/// with a short code, without which no attempt begins, so that the counts stored before stay right (api.md 5.2, 7.3);
+/// and that of the key reference of a device whose copied key evidence came from the host, of which the device then
+/// keeps nothing (api.md A.3): a device with evidence of its own is one of those that asked to write it in `requests`.
 #[must_use]
 pub fn has_to_come_again((device, kind, is_deletion): Request, requests: &BTreeSet<Request>) -> bool {
     let kind = cpb_record_kind(kind);
     if kind == cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE && !is_deletion {
         return requests.contains(&(device, cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE.0, false));
     }
-    kind != cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED
+    let is_of_an_attempt = kind == cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES && !is_deletion;
+    kind != cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED && !is_of_an_attempt
 }
 
 /// Whether the device that lost the request met by the planned fault asked for it again, at the latest when it is

@@ -134,6 +134,8 @@ pub enum Happening {
         /// Whether it was carried out.
         left: AfterPowerLoss,
     },
+    /// A core began with so many places for its outputs.
+    Places(u32),
     /// The records the application holds at a startup and gives back.
     RecordsHeld(Vec<(RecordName, RecordMark)>),
     /// A store request answered: written or failed.
@@ -1032,6 +1034,8 @@ impl World {
     pub fn prepare_device(&mut self, position: usize, start: Start) -> Result<Call, String> {
         let participant = Participant::Device(position);
         self.failed_since_a_start.remove(&position);
+        let places = self.device(position)?.config.limits.max_queued_outputs;
+        self.log(participant, Happening::Places(places));
         let call = self.device(position)?.power_on()?;
         if !self.called(participant, call).is_ok() {
             return Ok(call);

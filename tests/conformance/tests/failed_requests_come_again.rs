@@ -20,14 +20,15 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, group_with_members, hosted_group, new_device, settle_network, step_ok,
 };
 use cpb_conformance::observe::{required, supported_suites};
-use cpb_conformance::short_codes::{SESPAKE_SUITE, failed_attempts_in_a_window};
+use cpb_conformance::short_codes::{SESPAKE_SUITE, failed_attempts_in_a_window, short_code_events};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
+use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::{RecordFault, StoreFault};
-use cpb_simulator::{Start, World};
+use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
-    cpb_record_kind,
+    cpb_event_kind, cpb_record_kind,
 };
 
 /// The seed of every run in this file.
@@ -216,6 +217,65 @@ fn every_failed_request_comes_again_when_the_time_is_told() -> Result<(), Failur
             if record(&world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A new device cannot write the counts of its next attempt: the attempt does not begin, so its core does not ask for
+/// that record again when it is told the time, the record stays as it was, and the next attempt is counted as if there
+/// had been none between (api.md 5.2, 7.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_attempt_whose_counts_are_not_written_is_not_counted() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/failed_requests_come_again.rs::\
+                        an_attempt_whose_counts_are_not_written_is_not_counted";
+    const ONE_ATTEMPT: u32 = 1;
+    const COUNTED: u32 = 2;
+    let counts = cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES;
+    let name = RecordName { kind: counts.0, index: 0 };
+    let mut failed = Vec::new();
+    for suite in supported_suites().into_iter().filter(|suite| short_code_digits(*suite) > 0) {
+        let mut world = World::new(SEED);
+        let host = hosted_group(&mut world, TEST, suite)?.host.device;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+        step_ok(&world, TEST, "api.md 7.3", call)?;
+        let answer = failed_attempts_in_a_window(&mut world, TEST, (host, device), &digits, ONE_ATTEMPT)?;
+        let stored = |world: &World| world.devices.get(device).and_then(|holder| holder.store.get(name).cloned());
+        let before = stored(&world);
+
+        let fault = RecordFault { devices: vec![device], kind: counts, is_deletion: false, fault: StoreFault::Fails };
+        world.planned_record_fault = Some(fault);
+        let participant = Participant::Device(device);
+        let refused = world.inject(participant, &answer.from_address, answer.bytes.clone())?.status;
+        world.planned_record_fault = None;
+        let has_failed = world.met_fault.is_some();
+        let since = world.met_fault_at;
+        let told = world.tell_time(device, world.now)?.status;
+        let comes_again = world.stores_asked_since(participant, since).contains(&(name, true));
+        let is_as_before = before.is_some() && stored(&world) == before;
+
+        let mark = world.mark();
+        let next = world.inject(participant, &answer.from_address, answer.bytes)?.status;
+        let call = world.close_short_code_window(device)?;
+        step_ok(&world, TEST, "api.md 7.3", call)?;
+        let closed = short_code_events(&world, device, mark, cpb_event_kind::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED);
+        let claim = required(
+            TEST,
+            &[],
+            "api.md 5.2, 7.3; format 8.6",
+            "a new device whose write of the counts of failed attempts failed begins no attempt, does not ask for that \
+             record again when it is told the time and keeps the counts stored before; the next attempt raises them by one",
+        );
+        let observed = format!(
+            "the write failed {has_failed}; the message {refused:?}; cpb_core_handle_timeout {told:?}, asked again \
+             {comes_again}, the record as before {is_as_before}; the next attempt {next:?}, the window closed with \
+             {closed:?}"
+        );
+        let held = has_failed && !comes_again && is_as_before && matches!(closed.as_slice(), [(COUNTED, _, _)]);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

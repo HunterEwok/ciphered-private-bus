@@ -5,7 +5,8 @@
 //! every place of `max_queued_outputs`, so that the record of the next session has none (api.md 5.2, 10). The end of
 //! the session lifetime begins the next session all the same (format 7.1, C.3), at the latest when the core is told
 //! the time after a place is free, and the application calls no `cpb_core_start_session`: until then the core gives a
-//! deadline, by which the application knows when to tell it the time (api.md 4.2).
+//! deadline, by which the application knows when to tell it the time (api.md 4.2), returns `CPB_STATUS_CAPACITY` when
+//! it is told, and stays in the session it is in.
 
 #![deny(
     clippy::unwrap_used,
@@ -17,10 +18,12 @@
 use cpb_conformance::group::{group_with_members, settle_network, state_of, step};
 use cpb_conformance::manage::{Change, approve_in_flight};
 use cpb_conformance::observe::{require_suites, required, supported_suites};
+use cpb_conformance::runs::{member_at, send_transfer};
 use cpb_conformance::waiting::FEWEST_QUEUED_OUTPUTS;
 use cpb_conformance::without_room::{EndedSession, deadline_of, has_no_place_left, start_with_places};
 use cpb_conformance::{Failure, check};
-use cpb_simulator::World;
+use cpb_simulator::{Participant, World};
+use cpb_sys::cpb_status;
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4E4F_5F52_4F4F_4D5F;
@@ -64,6 +67,22 @@ fn a_session_that_ends_without_room_is_followed_by_another() -> Result<(), Failu
             is_full && deadline.is_some(),
         )?;
         let ended = EndedSession::at_the_deadline(&mut world, member)?.ok_or("the session has no deadline")?;
+        let (observed, held) = ended.goes_on(&mut world)?;
+        let expected = "a core that is told that the session lifetime has ended, and has no place for the record of \
+                        the next session, returns CPB_STATUS_CAPACITY and stays in the session, with the same deadline";
+        step(&world, TEST, "api.md 4.2, 5.2, 10", expected, &observed, held)?;
+        // The others hold the later group state by now and discard its packets; that it sends them shows its session.
+        let mark = world.mark();
+        let opened = send_transfer(&mut world, TEST, &member_at(&group, 0)?, &member_at(&group, 1)?)?;
+        let sent = world.sent_since(Participant::Device(member), mark).len();
+        step(
+            &world,
+            TEST,
+            "api.md 4.2, 6.1",
+            "the session goes on: the core opens a transfer in it and sends its packets",
+            &format!("cpb_core_open_transfer {opened:?}, messages sent {sent}"),
+            opened == cpb_status::CPB_STATUS_OK && sent > 0,
+        )?;
 
         world.stores_held.clear();
         world.answer_held_stores(member)?;

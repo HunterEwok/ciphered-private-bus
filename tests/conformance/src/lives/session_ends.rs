@@ -37,6 +37,18 @@ impl Life {
         self.pass_time(world, random)?;
         let is_without_room = lives(world, device) && has_no_place_left(world, device);
         let ended = if is_without_room { EndedSession::at_the_deadline(world, device)? } else { None };
+        if let Some(ended) = ended.as_ref().filter(|_| lives(world, device)) {
+            let (observed, held) = ended.goes_on(world)?;
+            step(
+                world,
+                test,
+                "api.md 4.2, 5.2, 10",
+                "a group member whose session lifetime ends while its core has no place for the record of the next \
+                 session returns CPB_STATUS_CAPACITY and stays in the session, with the same deadline",
+                &observed,
+                held,
+            )?;
+        }
         if ended.is_some() && random.chance(1, 2) {
             self.deliver_some(world, random)?;
         }

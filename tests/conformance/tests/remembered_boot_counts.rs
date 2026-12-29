@@ -743,8 +743,10 @@ fn an_answer_that_waits_is_not_given_for_a_copied_key() -> Result<(), Failure> {
     const TEST: &str =
         "tests/conformance/tests/remembered_boot_counts.rs::an_answer_that_waits_is_not_given_for_a_copied_key";
     let mut failed = Vec::new();
-    for suite in supported_suites(TEST, &mut failed) {
-        let mut two = pair(TEST, suite, false)?;
+    let receivers =
+        supported_suites(TEST, &mut failed).into_iter().flat_map(|suite| [false, true].map(|is_host| (suite, is_host)));
+    for (suite, is_host) in receivers {
+        let mut two = pair(TEST, suite, is_host)?;
         let lower = two.announcement_after(NewSession::LowerBootCount)?;
         let other = two.announcement_after(NewSession::AnotherSessionKey)?;
         let device = two.receiver.device;
@@ -768,7 +770,7 @@ fn an_answer_that_waits_is_not_given_for_a_copied_key() -> Result<(), Failure> {
             TEST,
             &[],
             "format 7.3, 7.5, 9.14",
-            "a group member that took evidence that the key of another is copied, and stored it, reports \
+            "a group member or a host that took evidence that the key of another is copied, and stored it, reports \
              CPB_EVENT_COPIED_KEY_EVIDENCE and gives no message for that device, nor the answer to an earlier \
              announcement that its application had not taken yet",
         );
@@ -778,7 +780,7 @@ fn an_answer_that_waits_is_not_given_for_a_copied_key() -> Result<(), Failure> {
         );
         let held = polled.is_ok() && is_known && to_the_copied.is_empty();
         if record(&two.world, claim, &observed, held)? == Outcome::Failed {
-            failed.push(format!("{suite:?}: {observed}"));
+            failed.push(format!("{suite:?}, a host {is_host}: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

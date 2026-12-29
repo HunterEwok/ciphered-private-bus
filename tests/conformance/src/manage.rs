@@ -11,7 +11,7 @@ use cpb_sys::{cpb_role, cpb_status};
 
 use crate::Failure;
 use crate::captured::{Captured, CapturedDevice, OwnerKeys};
-use crate::group::{Group, Member, settle_network, state_of, step, step_ok};
+use crate::group::{Group, Member, SETTLE_STEPS, settle_network, state_of, step, step_ok};
 use crate::json::{self, Value};
 
 /// The index of the group copy (api.md A.3).
@@ -202,6 +202,10 @@ pub fn approve_draft(world: &mut World, group: &Group, device: usize) -> Result<
     let begins_no_session = state_of(world, device)?.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE;
     let mark = world.mark();
     let call = approve_draft_once(world, group, device)?;
+    if begins_no_session && call.status == cpb_status::CPB_STATUS_SEED_NOT_STORED && world.event_order.is_some() {
+        // The seed is stored in its turn among the events.
+        world.run_messages(SETTLE_STEPS)?;
+    }
     let is_seed_written = world.writes_since(Participant::Device(device), mark).contains(&true);
     if begins_no_session && call.status == cpb_status::CPB_STATUS_SEED_NOT_STORED && is_seed_written {
         return approve_draft_once(world, group, device);

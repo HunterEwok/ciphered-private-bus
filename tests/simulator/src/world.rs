@@ -388,6 +388,19 @@ pub enum Answer {
     Hold,
 }
 
+/// What settles the network in place of `World::run_messages`: a test that chooses the order of the events itself.
+pub trait EventOrder: std::fmt::Debug {
+    /// Lets the messages in flight and what follows them happen, without moving the time.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface, or the network never went quiet.
+    fn settle(&mut self, world: &mut World) -> Result<(), String>;
+
+    /// Whether a message reached a device before an earlier one of the same sender.
+    fn has_overtaken(&self) -> bool;
+}
+
 /// The key store outside the library.
 pub trait Signer: std::fmt::Debug {
     /// Answers a request of `participant`.
@@ -589,6 +602,8 @@ pub struct World {
     pub quiet_deliveries: u64,
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
+    /// What says in which order the events happen when the network settles; none for the order of the messages.
+    pub event_order: Option<Box<dyn EventOrder>>,
     random: Random,
     /// What the network does with the messages in `step`, if a test gives it choices of their own: `random` then
     /// has no part in it.
@@ -605,7 +620,7 @@ pub struct World {
     power_cut_due: Option<PowerCutDue>,
     /// How many store requests the application answered; a test may set it back to 0.
     pub stores_answered: u64,
-    /// How often a planned fault took the power of a device: what its core asked for before is gone.
+    /// How often a device lost its power and started again at once: what its core asked for before is gone.
     power_cuts: u64,
     /// The devices that lost a write or a deletion since they started.
     failed_since_a_start: BTreeSet<usize>,
@@ -678,6 +693,7 @@ impl World {
             changed: BTreeSet::new(),
             quiet_deliveries: 0,
             captured_devices: None,
+            event_order: None,
             random: Random::new(seed),
             network_random: None,
             planned_fault: None,
@@ -1660,6 +1676,29 @@ impl World {
         ))
     }
 
+    /// The power of a device fails now, with every store request that waits carried out or none, as `left` says; it
+    /// starts again from the records it holds.
+    ///
+    /// # Errors
+    ///
+    /// The device did not start, or broke a rule of the interface.
+    pub fn lose_power_and_start(&mut self, position: usize, left: AfterPowerLoss) -> Result<(), String> {
+        self.cut_the_power(position, |_| left)
+    }
+
+    /// Whether the power of a device failed in the run, which started again at once: at a planned fault, or with
+    /// `lose_power_and_start`.
+    #[must_use]
+    pub const fn has_lost_power(&self) -> bool {
+        self.power_cuts > 0
+    }
+
+    /// Whether an `event_order` let a message reach a device before an earlier one of the same sender.
+    #[must_use]
+    pub fn has_overtaken(&self) -> bool {
+        self.event_order.as_ref().is_some_and(|order| order.has_overtaken())
+    }
+
     /// Whether a write or a deletion of a device failed since it started.
     #[must_use]
     pub fn has_failed_since_a_start(&self, position: usize) -> bool {
@@ -2093,13 +2132,19 @@ impl World {
     }
 
     /// Delivers messages in flight, as `faults` says, until none is left or `steps` are taken,
-    /// without moving the time: deadlines wait for the test. Gives the steps taken.
+    /// without moving the time: deadlines wait for the test. Gives the steps taken. With an `event_order` that settles
+    /// the network, and the steps are its own.
     ///
     /// # Errors
     ///
     /// A participant broke a rule of the interface, or the messages of these steps together are longer than
     /// `MOST_BYTES_BEFORE_QUIET`.
     pub fn run_messages(&mut self, steps: usize) -> Result<usize, String> {
+        if let Some(mut order) = self.event_order.take() {
+            let settled = order.settle(self);
+            self.event_order = Some(order);
+            return settled.map(|()| 0);
+        }
         let mut counted = self.seen.len();
         let mut bytes = 0_usize;
         for taken in 0..steps {

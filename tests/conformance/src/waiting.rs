@@ -28,7 +28,7 @@ use crate::states::message_kind;
 pub const FEWEST_QUEUED_OUTPUTS: u32 = 3;
 /// `StorePolicy::failure_one_in` under which every request fails.
 const EVERY_REQUEST: u64 = 1;
-/// More ways than a test means to go through: a core whose store requests do not end.
+/// More ways than a test means to go through, unless it says so: a core whose store requests do not end.
 const MOST_WAYS: usize = 5000;
 /// How often a device is told the time, at most, until it asks to store nothing more.
 const MOST_CALLS_OF_TIME: usize = 8;
@@ -89,15 +89,28 @@ impl Default for Share {
 }
 
 /// Every way through a run that chooses at each step among the actions possible there, one way after another.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Ways {
     share: Share,
+    most: usize,
     choices: Vec<Choice>,
     place: usize,
     gone: usize,
 }
 
+impl Default for Ways {
+    fn default() -> Self {
+        Self { share: Share::ALL, most: MOST_WAYS, choices: Vec::new(), place: 0, gone: 0 }
+    }
+}
+
 impl Ways {
+    /// The ways of one share, which are fewer than `most`.
+    #[must_use]
+    pub fn fewer_than(most: usize, share: Share) -> Self {
+        Self { most, ..Self::of(share) }
+    }
+
     /// The ways of one share. The plain course comes first in every share, since it shows where the others leave it.
     #[must_use]
     pub fn of(share: Share) -> Self {
@@ -131,8 +144,8 @@ impl Ways {
         if self.share.number == 0 || !self.is_plain() {
             self.gone = self.gone.saturating_add(1);
         }
-        if self.gone >= MOST_WAYS {
-            return Err(Failure::from(format!("more than {MOST_WAYS} orders of the inputs and the store requests")));
+        if self.gone >= self.most {
+            return Err(Failure::from(format!("more than {} orders of the inputs and the store requests", self.most)));
         }
         while let Some(Choice { chosen, among }) = self.choices.pop() {
             let next = chosen.saturating_add(1);
@@ -208,7 +221,8 @@ enum Act {
 }
 
 /// Each record of `device` that waits, with the first request for it, oldest first.
-fn waiting_requests(world: &World, device: usize) -> Vec<(u32, RecordName)> {
+#[must_use]
+pub fn waiting_requests(world: &World, device: usize) -> Vec<(u32, RecordName)> {
     let mut named = BTreeSet::new();
     let pending = world.devices.get(device).map(|holder| holder.store.pending()).unwrap_or_default();
     let first = pending.iter().filter(|pending| named.insert(pending.name));

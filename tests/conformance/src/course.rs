@@ -221,21 +221,25 @@ impl Course {
     fn bring_a_device(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         self.devices_made = self.devices_made.saturating_add(1);
         let name = format!("newcomer {}", self.devices_made);
-        let device = new_device(world, test, &name, self.group.suite)?;
+        // It is made before it has a part in the group: its first records wait for no order of events.
+        let held = std::mem::take(&mut world.store_policy.hold);
+        let made = new_device(world, test, &name, self.group.suite);
+        world.store_policy.hold = held;
+        let device = made?;
         let newcomer = member_of(world, device, name.as_bytes())?;
         self.newcomers.push(newcomer);
         Ok(())
     }
 
     /// Takes `act`, prepared with `prepare`, to its end; gives how often it was begun. An act that no fault met
-    /// has to come about at once; one whose devices lost a write or their power, after new sessions or a restart
-    /// of every device.
+    /// has to come about at once; one whose devices lost a write or their power, or were given a message before an
+    /// earlier one of the same sender, after new sessions or a restart of every device.
     ///
     /// # Errors
     ///
     /// The act did not lead where the text says, or a device broke a rule of the interface.
     pub fn perform(&mut self, world: &mut World, test: &str, act: Act) -> Result<usize, Failure> {
-        let before = self.stand(world)?;
+        let mut before = self.stand(world)?;
         if matches!(act, Act::GroupStateNotSaved | Act::OwnerKeyUpdateNotSaved) {
             self.leave_unsaved(world, test, act, &before)?;
             return Ok(1);
@@ -244,10 +248,13 @@ impl Course {
         let mut begun = 0;
         for attempt in 0..ATTEMPTS {
             begun = attempt.saturating_add(1);
+            // A transfer has to come whole at one attempt: another session may give its number again.
+            before.mark = world.mark();
             self.attempt(world, test, act, &before)?;
             settle_network(world, test)?;
             missing = self.missing(world, act, &before)?;
-            if missing.is_none() || world.met_fault.is_none() {
+            let is_disturbed = world.met_fault.is_some() || world.has_lost_power() || world.has_overtaken();
+            if missing.is_none() || !is_disturbed {
                 break;
             }
             for (device, _) in crate::schedules::devices(&self.group) {
@@ -506,6 +513,8 @@ impl Course {
             if world.take_group_copy(chosen.device, &copy, GROUP_COPY_PART, &next)?.is_ok() {
                 self.copied_epoch = Some(epoch);
             }
+            // The core takes the next command once the records of the group copy are stored.
+            settle_network(world, test)?;
             world.update_owner_key(chosen.device, &next, &after)?;
             settle_network(world, test)?;
         }

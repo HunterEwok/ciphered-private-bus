@@ -387,7 +387,13 @@ each way, and one for each choice among requests made at once. Both name each ki
 of its runs and the account of the first, which begins with `CPB_FUZZ_STORE_FAULT=` and the name of the run; with
 that variable the test that the account names plays that run alone, and the tests of the other acts play none. `fuzz_one_group_lives_on` keeps one group through cycles of admissions, new hosts, owner keys and
 removals, a cycle for every 100 inputs, and after each cycle the group is put to the rest described above;
-the seed of the run says its suite. No run lives long enough to reach the largest epoch or group state
+the seed of the run says its suite. `orders_of_events.rs`
+leaves nothing to chance: a group goes through one act once for each order of a few of its events, which are the
+deliveries, the confirmations of store requests, one power loss of any device and one group state that the group
+owner approves beside the act. A run leaves the plain course at any one event, and two or three events in a row, by
+the length of the act, come in any order; of the orders that differ only in events which change nothing for each other
+one is played. `CPB_EVENTS_IN_ANY_ORDER` gives the row another length, and each event more makes three to five times
+the runs. A finding names the events of its run and comes again when its test is run again. No run lives long enough to reach the largest epoch or group state
 number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the
 same rest at each. `fuzz_lives.rs` plays the lives of a group among the
 devices of an attacker: the host is a core device or a captured one and two more captured devices are group

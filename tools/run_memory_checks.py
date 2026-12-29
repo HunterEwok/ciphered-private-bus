@@ -31,6 +31,10 @@ kind, with the whole report and the command that repeats it, and FOLDER/findings
 Under Valgrind the first test with a report of a new kind runs once more at once, with --track-origins=yes, which
 is slower still: again.txt beside the report says where a value that nobody had written was created.
 
+The tests that go through every order of a few events of a group (tests/conformance/tests/orders_of_events.rs) take
+one event alone out of its order, unless CPB_EVENTS_IN_ANY_ORDER says more: longer rows try other orders of the same
+work of the library, which the tests without a checker do.
+
 The longest tests start first, as tests/long-tests.toml has their times. Ctrl-C or SIGTERM ends the run and every
 process of it, and it prints what it found so far. The exit status is 0 if nothing was found, 1 if something was, 2 if
 the run did not start, and 130 if it was stopped before every test had run.
@@ -67,6 +71,9 @@ REPORTED = 99
 LIBRARY_VARIABLE = "CPB_LIBRARY_DIR"
 TOOLCHAIN_VARIABLE = "CPB_SANITIZER_TOOLCHAIN"
 RESULTS_VARIABLE = "CPB_RESULTS_LOG"
+# How many events of a group come in any order, and how many a checker lets.
+EVENTS_VARIABLE = "CPB_EVENTS_IN_ANY_ORDER"
+FEWEST_EVENTS = "1"
 # A call takes many times longer under a checker; that is no finding of a fuzzer.
 SECONDS_FOR_ONE_INPUT = {"CPB_FUZZ_INPUT_SECONDS": "3600"}
 # The code built with checks or without optimization has larger frames than the released code.
@@ -370,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{library} is not the build that the checker {checker.name} needs")
         return NOT_STARTED
     os.environ.update(checker.variables)
+    os.environ.setdefault(EVENTS_VARIABLE, FEWEST_EVENTS)
     tests = tests_of_the_suites(arguments.filter)
     if not tests:
         print("there is no test to run")

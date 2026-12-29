@@ -276,8 +276,8 @@ use crate::codec::{CipherSuite, Label, MessageKind, Number, RefHashInput, RefHas
 use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, SuiteCrypto, library_signer, suite_crypto};
 use crate::status::Status;
 
-/// The tables of a core, in the memory the application gives (`api.md` 2.2).
-#[derive(Debug)]
+/// The tables of a core, in the memory the application gives (`api.md` 2.2). Their `Debug` shows nothing of it:
+/// it may hold secrets of a core that was there before.
 pub struct Tables<'m> {
     /// The records to store, `max_queued_outputs` entries.
     pub store: &'m mut [StoreSlot],
@@ -305,6 +305,12 @@ pub struct Tables<'m> {
     pub requests: &'m mut [RequestSlot],
     /// The areas of bytes, [`config::ByteAreas::total`] bytes.
     pub bytes: &'m mut [u8],
+}
+
+impl core::fmt::Debug for Tables<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("Tables").finish_non_exhaustive()
+    }
 }
 
 impl Tables<'_> {
@@ -338,8 +344,7 @@ impl Tables<'_> {
     }
 }
 
-/// The areas of bytes of a core.
-#[derive(Debug)]
+/// The areas of bytes of a core. Their `Debug` shows none of them: many hold secrets.
 struct Areas<'m> {
     record_in: &'m mut [u8],
     record_out: &'m mut [u8],
@@ -465,6 +470,12 @@ fn split_each<const PARTS: usize>(
         (*part, rest) = core::mem::take(&mut rest).split_at_mut_checked(length)?;
     }
     Some((parts, rest))
+}
+
+impl core::fmt::Debug for Areas<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("Areas").finish_non_exhaustive()
+    }
 }
 
 impl<'m> Areas<'m> {

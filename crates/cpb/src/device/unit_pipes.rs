@@ -14,6 +14,8 @@
 ))]
 
 use super::config::Limits;
+use core::fmt::Write as _;
+
 use super::events::EVENT_KIND_PEER_SESSION_STARTED;
 use super::log::KeyReference;
 use super::names::{KeyLocation, Rule};
@@ -722,6 +724,35 @@ fn a_cipher_suite_the_library_does_not_hold_is_named_before_the_state_at_member_
             assert_eq!(discarded_whole_and_in_parts(core, &other), Rule::CipherSuite, "node {index}");
         }
     }
+}
+
+/// Bytes in a row of a secret that the form of a core for a log must not show.
+const SHOWN_IN_A_ROW: usize = 4;
+
+#[test]
+fn the_debug_form_of_a_core_shows_no_byte_of_its_memory() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    settle(&mut nodes);
+    let to = nodes[FIRST].device();
+    let core = &nodes[HOST].core;
+    let shown = format!("{core:?}");
+    let mut secrets = vec![pipe_key(core, &to, true).unwrap(), pipe_key(core, &to, false).unwrap()];
+    secrets.extend([&*core.areas.device_private, &*core.areas.session_private].map(<[u8]>::to_vec));
+    for secret in &secrets {
+        let row = &secret[..SHOWN_IN_A_ROW];
+        assert!(row.iter().any(|byte| *byte != 0));
+        let listed = format!("{row:?}");
+        assert!(!shown.contains(listed.trim_matches(['[', ']'])));
+        let mut in_hexadecimal = String::new();
+        for byte in row {
+            write!(in_hexadecimal, "{byte:02x}").unwrap();
+        }
+        assert!(!shown.contains(&in_hexadecimal));
+    }
+    // Neither the areas are listed nor the memory given to a new core.
+    assert!(shown.contains("Areas { .. }"));
+    assert_eq!(format!("{:?}", Memory::new(&host_config(), 0).tables()), "Tables { .. }");
 }
 
 #[test]

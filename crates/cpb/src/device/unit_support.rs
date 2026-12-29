@@ -140,11 +140,9 @@ impl Memory {
         }
     }
 
-    /// A core in this memory.
-    pub(super) fn core(&mut self, config: Config) -> Core<'_> {
-        OUTPUTS_IN_A_ROW.set(0);
-        RECORDS_IN_A_ROW.set(0);
-        let tables = Tables {
+    /// The tables in this memory.
+    pub(super) fn tables(&mut self) -> Tables<'_> {
+        Tables {
             store: &mut self.store,
             events: &mut self.events,
             log: &mut self.log,
@@ -158,8 +156,14 @@ impl Memory {
             exchanges: &mut self.exchanges,
             requests: &mut self.requests,
             bytes: &mut self.bytes,
-        };
-        Core::new(config, tables).unwrap()
+        }
+    }
+
+    /// A core in this memory.
+    pub(super) fn core(&mut self, config: Config) -> Core<'_> {
+        OUTPUTS_IN_A_ROW.set(0);
+        RECORDS_IN_A_ROW.set(0);
+        Core::new(config, self.tables()).unwrap()
     }
 }
 

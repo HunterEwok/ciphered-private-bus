@@ -172,7 +172,7 @@ impl OwnShortCode {
     }
 
     /// Holds the registration of a new code, of `length` bytes, which is still to be written, with counts of
-    /// its own.
+    /// its own. A deletion of the registration before that failed is asked for again: the new one waits for it.
     fn take_new_code(&mut self, length: usize) {
         self.registration = Some(length);
         self.registration_record = OwedRecord::Owed;
@@ -182,6 +182,7 @@ impl OwnShortCode {
         self.failures = ShortCodeFailures::default();
         self.version = self.version.wrapping_add(1);
         self.failures_record = OwedRecord::None;
+        self.records.registration.retry();
     }
 
     /// Whether nonvolatile memory may hold counts other than zero, with a record of them lent if `is_lent`.

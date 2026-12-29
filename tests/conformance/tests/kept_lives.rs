@@ -12,7 +12,7 @@
 //! test of this file ends with the script of its life, which is such a file once it says what it reaches.
 //!
 //! `fuzz_written_lives_of_a_group` plays random scripts: `CPB_FUZZ_INPUTS` steps in lives of `MOST_STEPS`. One in
-//! `ONE_FROM_A_KEPT_LIFE` begins with the steps of a kept life and goes on by chance. The seed of a life says its
+//! eight begins with the steps of a kept life and goes on by chance. The seed of a life says its
 //! script, and `CPB_FUZZ_SCHEDULE_SEED` plays the life of one seed.
 //!
 //! `long_speed_of_written_lives` measures how many lives a core plays in a second, and what takes the time: it
@@ -32,9 +32,8 @@ use std::time::Duration;
 use cpb_conformance::found::name_of;
 use cpb_conformance::observe::{require_suites, supported_suites};
 use cpb_conformance::reached::{Situation, counted};
-use cpb_conformance::schedules::pick;
-use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Played, Player, Script, Times};
-use cpb_conformance::tally::{KEPT_LIFE_EXTENSION, KEPT_LIVES, Tally};
+use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Played, Player, Script, Times, files_at, script_in};
+use cpb_conformance::tally::{KEPT_LIVES, Tally};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, fuzz, record};
 use cpb_simulator::{Random, World};
 use cpb_sys::cpb_cipher_suite;
@@ -45,40 +44,12 @@ const KEPT_LIVES_VARIABLE: &str = "CPB_KEPT_LIVES";
 const HEADER: &str = include_str!("../../../include/cpb.h");
 /// The seed of the random scripts, unless `CPB_FUZZ_SEED` gives another; each life mixes in its number.
 const SEED: u64 = 0x5343_5249_5054;
-/// Of so many random lives one begins as a kept life does: chance alone never comes to what some of them reach.
-const ONE_FROM_A_KEPT_LIFE: u64 = 8;
 /// How long lives are played in each cipher suite to measure their speed.
 const MEASURED_IN_A_SUITE: Duration = Duration::from_secs(20);
-
-/// The files at `place`, in the order of their names; the file itself if it is one.
-fn files_at(place: &Path) -> Result<Vec<PathBuf>, Failure> {
-    if place.is_file() {
-        return Ok(vec![place.to_owned()]);
-    }
-    let mut files = Vec::new();
-    let cannot_read = |error: std::io::Error| format!("{} cannot be read: {error}", place.display());
-    for entry in std::fs::read_dir(place).map_err(cannot_read)? {
-        let path = entry.map_err(cannot_read)?.path();
-        if path.extension().is_some_and(|extension| extension == KEPT_LIFE_EXTENSION) {
-            files.push(path);
-        }
-    }
-    files.sort();
-    if files.is_empty() {
-        return Err(Failure::from(format!("{} holds no life", place.display())));
-    }
-    Ok(files)
-}
 
 /// The place that `KEPT_LIVES_VARIABLE` names, if it names one.
 fn place_asked() -> Option<PathBuf> {
     std::env::var_os(KEPT_LIVES_VARIABLE).filter(|place| !place.is_empty()).map(PathBuf::from)
-}
-
-/// The script in the file `path`.
-fn script_in(path: &Path) -> Result<Script, Failure> {
-    let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(Script::from_text(&text).map_err(|error| format!("{}: {error}", path.display()))?)
 }
 
 /// The kept lives are read: a file with a mistake would try nothing. Each says what it reaches; one that
@@ -169,10 +140,7 @@ fn kept_lives_of_a_group() -> Result<(), Failure> {
 fn script_of(seed: u64, suites: &[cpb_cipher_suite], kept: &[Script]) -> Option<Script> {
     let suite = suites.get(fuzz::turn_of(0, SEED ^ seed, 1, suites.len())).copied()?;
     let mut random = Random::new(seed);
-    if random.chance(1, ONE_FROM_A_KEPT_LIFE) {
-        return Some(kept.get(pick(&mut random, kept.len()))?.gone_on_with(&mut random, suite, MOST_STEPS));
-    }
-    Some(Script::random(&mut random, suite, MOST_STEPS))
+    Some(Script::of_a_random_life(&mut random, suite, kept))
 }
 
 /// Random scripts: whatever the order of the steps, the core devices do what the text says.

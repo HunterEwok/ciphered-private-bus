@@ -3,7 +3,7 @@
 
 //! Three ways to look for one finding with written lives (`cpb_conformance::scripts`), to compare them:
 //!
-//! - `new`: every life is a new random one;
+//! - `new`: every life is a new random one, as in `fuzz_written_lives_of_a_group`;
 //! - `changed`: one life in `ONE_CHANGED` is an earlier one, whichever it was, with a change of whole steps;
 //! - `guided`: as `changed`, but only of the lives that came to a transition between two devices
 //!   (`cpb_conformance::tally`) to which none had come before.
@@ -21,13 +21,14 @@
 )]
 
 use std::io::Write as _;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::{require_suites, supported_suites};
 use cpb_conformance::schedules::pick;
-use cpb_conformance::scripts::{Judged, MOST_STEPS, Player, Script};
-use cpb_conformance::tally::Tally;
+use cpb_conformance::scripts::{Judged, Player, Script, files_at, script_in};
+use cpb_conformance::tally::{KEPT_LIVES, Tally};
 use cpb_conformance::{Failure, fuzz};
 use cpb_simulator::Random;
 
@@ -64,6 +65,8 @@ fn search(test: &'static str, (way, name): (Way, &str), limit: Duration) -> Resu
     let suite = supported_suites().first().copied().ok_or("no cipher suite")?;
     let run_seed = fuzz::run_seed(SEED)?;
     let mut random = Random::new(run_seed);
+    let lives_kept =
+        files_at(Path::new(KEPT_LIVES))?.iter().map(|path| script_in(path)).collect::<Result<Vec<_>, _>>()?;
     let mut player = Player::counting(test, Tally::begin(test)?);
     let (mut earlier, mut found) = (Vec::<Script>::new(), None);
     let (mut lives, mut changed) = (0_usize, 0_usize);
@@ -78,7 +81,7 @@ fn search(test: &'static str, (way, name): (Way, &str), limit: Duration) -> Resu
                 changed = changed.saturating_add(1);
                 script.changed(&mut random)
             }
-            None => Script::random(&mut random, suite, MOST_STEPS),
+            None => Script::of_a_random_life(&mut random, suite, &lives_kept),
         };
         choosing = choosing.saturating_add(chose.elapsed());
         let before = player.so_far();

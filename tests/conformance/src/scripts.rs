@@ -23,6 +23,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use cpb_simulator::network::Envelope;
@@ -40,7 +41,7 @@ use crate::lives::store_faults::{Due, GivenFault};
 use crate::lives::{CORE_MEMBERS, FAULT_ONE_IN, Life, Move, Storage, unlawful_calls};
 use crate::reached::{Met, Reached, Role, Situation, counted, first_missed};
 use crate::schedules::{pick, tell_the_run};
-use crate::tally::{FaultFate, SoFar, Stage, Tally, Weight};
+use crate::tally::{FaultFate, KEPT_LIFE_EXTENSION, SoFar, Stage, Tally, Weight};
 use crate::{Claim, Failure, Outcome, SUITES, Strength, record};
 
 /// The bytes of the header and of each step.
@@ -49,6 +50,8 @@ pub const RECORD_LENGTH: usize = 8;
 const CHOICES_OF_A_STEP: usize = RECORD_LENGTH - 1;
 /// The most steps of a script: the bytes after them are not read.
 pub const MOST_STEPS: usize = 64;
+/// Of so many random lives one begins as a kept life does: chance alone never comes to what some of them reach.
+const ONE_FROM_A_KEPT_LIFE: u64 = 8;
 /// Step numbers are taken by their remainder of this; those that no step has are free for later ones.
 const STEP_NUMBERS: u8 = 64;
 /// A `HoldMessage` step keeps its message for fewer steps than this beyond one.
@@ -400,6 +403,17 @@ impl Script {
             }
         }
         Some(())
+    }
+
+    /// The script of a random life with the choices of `random`, in the cipher suite `suite`: one in
+    /// `ONE_FROM_A_KEPT_LIFE` begins with the steps of one of `kept` and goes on by chance.
+    pub fn of_a_random_life(random: &mut Random, suite: cpb_cipher_suite, kept: &[Self]) -> Self {
+        let goes_on = random.chance(1, ONE_FROM_A_KEPT_LIFE);
+        let begun = if goes_on { kept.get(pick(random, kept.len())) } else { None };
+        match begun {
+            Some(script) => script.gone_on_with(random, suite, MOST_STEPS),
+            None => Self::random(random, suite, MOST_STEPS),
+        }
     }
 
     /// A script with the choices of `random`, of `steps` steps in the cipher suite `suite`: half of them deliver.
@@ -940,6 +954,40 @@ impl Run {
         }
         Ok(())
     }
+}
+
+/// The files at `place`, in the order of their names; the file itself if it is one.
+///
+/// # Errors
+///
+/// The place cannot be read, or holds no life.
+pub fn files_at(place: &Path) -> Result<Vec<PathBuf>, Failure> {
+    if place.is_file() {
+        return Ok(vec![place.to_owned()]);
+    }
+    let mut files = Vec::new();
+    let cannot_read = |error: std::io::Error| format!("{} cannot be read: {error}", place.display());
+    for entry in std::fs::read_dir(place).map_err(cannot_read)? {
+        let path = entry.map_err(cannot_read)?.path();
+        if path.extension().is_some_and(|extension| extension == KEPT_LIFE_EXTENSION) {
+            files.push(path);
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        return Err(Failure::from(format!("{} holds no life", place.display())));
+    }
+    Ok(files)
+}
+
+/// The script in the file `path`.
+///
+/// # Errors
+///
+/// The file cannot be read, or holds no script.
+pub fn script_in(path: &Path) -> Result<Script, Failure> {
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(Script::from_text(&text).map_err(|error| format!("{}: {error}", path.display()))?)
 }
 
 #[cfg(test)]

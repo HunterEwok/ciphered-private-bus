@@ -13395,7 +13395,7 @@
    "description": "host 65535, a line that no group state has"
   },
   {
-   "id": "FullGroupState/group-state.host-65535",
+   "id": "FullGroupState/group-state-host-65535",
    "read_as": "message",
    "type": "FullGroupState",
    "receiver_minor_version": 0,
@@ -13465,7 +13465,7 @@
    "description": "boot_count 0, which means none"
   },
   {
-   "id": "HostLine/group-state.host-65535",
+   "id": "HostLine/group-state-host-65535",
    "read_as": "message",
    "type": "HostLine",
    "receiver_minor_version": 0,
@@ -13479,7 +13479,7 @@
    "description": "group_state.host 65535, a line that no group state has"
   },
   {
-   "id": "HostLine/host-line.proof.line-index-65535",
+   "id": "HostLine/host-line-proof-line-index-65535",
    "read_as": "message",
    "type": "HostLine",
    "receiver_minor_version": 0,
@@ -13493,7 +13493,7 @@
    "description": "host_line.proof.line_index 65535, a line that no group state has"
   },
   {
-   "id": "HostLine/own-line.proof.line-index-65535",
+   "id": "HostLine/own-line-proof-line-index-65535",
    "read_as": "message",
    "type": "HostLine",
    "receiver_minor_version": 0,
@@ -13507,7 +13507,7 @@
    "description": "own_line.proof.line_index 65535, a line that no group state has"
   },
   {
-   "id": "AnnouncementWithLine/line.proof.line-index-65535",
+   "id": "AnnouncementWithLine/line-proof-line-index-65535",
    "read_as": "message",
    "type": "AnnouncementWithLine",
    "receiver_minor_version": 0,
@@ -13521,7 +13521,7 @@
    "description": "line.proof.line_index 65535, a line that no group state has"
   },
   {
-   "id": "AnnouncementWithState/group-state.host-65535",
+   "id": "AnnouncementWithState/group-state-host-65535",
    "read_as": "message",
    "type": "AnnouncementWithState",
    "receiver_minor_version": 0,
@@ -13535,7 +13535,7 @@
    "description": "group_state.host 65535, a line that no group state has"
   },
   {
-   "id": "AnnouncementWithState/line.proof.line-index-65535",
+   "id": "AnnouncementWithState/line-proof-line-index-65535",
    "read_as": "message",
    "type": "AnnouncementWithState",
    "receiver_minor_version": 0,
@@ -13633,7 +13633,7 @@
    "description": "boot_count 0, which means none"
   },
   {
-   "id": "GroupCopy/full-group-state.group-state.host-65535",
+   "id": "GroupCopy/full-group-state-group-state-host-65535",
    "read_as": "message",
    "type": "GroupCopy",
    "receiver_minor_version": 0,
@@ -13647,7 +13647,7 @@
    "description": "full_group_state.group_state.host 65535, a line that no group state has"
   },
   {
-   "id": "CertificatePacketContent/group-state-certificate.host-number-0",
+   "id": "CertificatePacketContent/group-state-certificate-host-number-0",
    "read_as": "packet_content",
    "type": "CertificatePacketContent",
    "receiver_minor_version": 0,
@@ -13661,7 +13661,7 @@
    "description": "group_state_certificate.host_number 0, which means none"
   },
   {
-   "id": "CertificatePacketContent/group-state-certificate.host-65535",
+   "id": "CertificatePacketContent/group-state-certificate-host-65535",
    "read_as": "packet_content",
    "type": "CertificatePacketContent",
    "receiver_minor_version": 0,
@@ -13675,7 +13675,7 @@
    "description": "group_state_certificate.host 65535, a line that no group state has"
   },
   {
-   "id": "GroupStateUpdatePacketContent/group-state.host-65535",
+   "id": "GroupStateUpdatePacketContent/group-state-host-65535",
    "read_as": "packet_content",
    "type": "GroupStateUpdatePacketContent",
    "receiver_minor_version": 0,
@@ -13689,7 +13689,7 @@
    "description": "group_state.host 65535, a line that no group state has"
   },
   {
-   "id": "GroupStateUpdatePacketContent/host-line.proof.line-index-65535",
+   "id": "GroupStateUpdatePacketContent/host-line-proof-line-index-65535",
    "read_as": "packet_content",
    "type": "GroupStateUpdatePacketContent",
    "receiver_minor_version": 0,
@@ -13703,7 +13703,7 @@
    "description": "host_line.proof.line_index 65535, a line that no group state has"
   },
   {
-   "id": "GroupStateUpdatePacketContent/own-line.line.proof.line-index-65535",
+   "id": "GroupStateUpdatePacketContent/own-line-line-proof-line-index-65535",
    "read_as": "packet_content",
    "type": "GroupStateUpdatePacketContent",
    "receiver_minor_version": 0,
@@ -13717,7 +13717,7 @@
    "description": "own_line.line.proof.line_index 65535, a line that no group state has"
   },
   {
-   "id": "GroupStateUpdatePacketContent/group-state-certificate.host-number-0",
+   "id": "GroupStateUpdatePacketContent/group-state-certificate-host-number-0",
    "read_as": "packet_content",
    "type": "GroupStateUpdatePacketContent",
    "receiver_minor_version": 0,
@@ -13731,7 +13731,7 @@
    "description": "group_state_certificate.host_number 0, which means none"
   },
   {
-   "id": "GroupStateUpdatePacketContent/group-state-certificate.host-65535",
+   "id": "GroupStateUpdatePacketContent/group-state-certificate-host-65535",
    "read_as": "packet_content",
    "type": "GroupStateUpdatePacketContent",
    "receiver_minor_version": 0,
@@ -13745,7 +13745,7 @@
    "description": "group_state_certificate.host 65535, a line that no group state has"
   },
   {
-   "id": "BootstrapPacketContent/group-state.host-65535",
+   "id": "BootstrapPacketContent/group-state-host-65535",
    "read_as": "packet_content",
    "type": "BootstrapPacketContent",
    "receiver_minor_version": 0,
@@ -13759,7 +13759,7 @@
    "description": "group_state.host 65535, a line that no group state has"
   },
   {
-   "id": "BootstrapPacketContent/host-line-proof.line-index-65535",
+   "id": "BootstrapPacketContent/host-line-proof-line-index-65535",
    "read_as": "packet_content",
    "type": "BootstrapPacketContent",
    "receiver_minor_version": 0,
@@ -13773,7 +13773,7 @@
    "description": "host_line_proof.line_index 65535, a line that no group state has"
   },
   {
-   "id": "LinePacketContent/named-line.line.proof.line-index-65535",
+   "id": "LinePacketContent/named-line-line-proof-line-index-65535",
    "read_as": "packet_content",
    "type": "LinePacketContent",
    "receiver_minor_version": 0,

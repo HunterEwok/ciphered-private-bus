@@ -431,8 +431,9 @@ def hex_values(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def identifier_part(name: str) -> str:
-    """A name of a field or a type as a part of a vector identifier: lowercase words joined by hyphens."""
-    return re.sub("(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
+    """A name of a field or a type as a part of a vector identifier: lowercase words joined by hyphens,
+    those of a field inside other structures too."""
+    return re.sub("(?<=[a-z0-9])(?=[A-Z])|[_.]", "-", name).lower()
 
 
 def length_prefixes(type_name: str, data: bytes, context: codec.Context, schema: Schema) -> list[tuple[int, int, str]]:

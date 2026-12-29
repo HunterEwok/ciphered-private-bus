@@ -15,7 +15,9 @@
 
 use super::approved::{encode_recovery_key_proof, longest_recovery_key_proof, proof_place};
 use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
-use super::group::{encode_group_record, line_count_place, with_header};
+use super::group::{
+    encode_group_record, group_state_length, line_count_place, owner_key_confirmation_length, with_header,
+};
 use super::group_copy::COPY_PREFIX_LENGTH;
 use super::host::{
     check_lines, decode_full_group_state, hosted_keys_length, hosted_members, longest_full_group_state_taken,
@@ -167,6 +169,68 @@ fn wide(length: usize) -> u64 {
 /// A defect of the core.
 const fn internal(location: &'static core::ffi::CStr) -> Failure {
     Failure::new(Status::Internal, SECTION_COPY, location)
+}
+
+/// Bytes of a full group state of `whole` bytes, longer than the longest of `members` lines with every tail,
+/// that tell why it is; `held` are those that came. It is read as far as the header of its display names. With
+/// more lines it is beyond the limits of the core, and so it is if a message in it is of a later minor version,
+/// whose tail is then longer than any may be (format 3.3); otherwise it has bytes that belong to no field.
+fn long_state_wanted(held: &[u8], suite: CipherSuite, whole: u64, members: u16) -> Result<usize, Refused> {
+    let malformed = |location| Refused::by(Rule::Malformed, location);
+    let from = |place: usize| held.get(place..).unwrap_or(&[]);
+    let line_count_at = MESSAGE_HEADER_LENGTH.saturating_add(line_count_place(suite));
+    let line_count_end = line_count_at.saturating_add(size_of::<u16>());
+    if held.len() < line_count_end {
+        return Ok(line_count_end);
+    }
+    let left = whole.saturating_sub(wide(MESSAGE_HEADER_LENGTH));
+    let group_state = message_of_long_state(from(MESSAGE_HEADER_LENGTH), MessageKind::GroupState, left)?;
+    // Its owner key confirmation, the first field, may be longer in a later minor version too.
+    let left = group_state.saturating_sub(wide(MESSAGE_HEADER_LENGTH));
+    let confirmation_at = MESSAGE_HEADER_LENGTH.saturating_add(MESSAGE_HEADER_LENGTH);
+    let confirmation = message_of_long_state(from(confirmation_at), MessageKind::OwnerKeyConfirmation, left)?;
+    let lengths = (group_state, confirmation);
+    if lengths != (wide(group_state_length(suite)), wide(owner_key_confirmation_length(suite))) {
+        return Err(malformed(here!()));
+    }
+    let line_count = from(line_count_at).first_chunk().map(|bytes| u16::from_be_bytes(*bytes));
+    if line_count.is_none_or(|count| count > members) {
+        return Err(Refused::beyond_limits(here!()));
+    }
+    // The list of lines, and the display names after it.
+    let list_at = MESSAGE_HEADER_LENGTH.saturating_add(group_state_length(suite));
+    let lines_at = list_at.saturating_add(size_of::<u32>());
+    if held.len() < lines_at {
+        return Ok(lines_at);
+    }
+    let lines = from(list_at).first_chunk().and_then(|bytes| usize::try_from(u32::from_be_bytes(*bytes)).ok());
+    let names_at = lines_at.saturating_add(lines.unwrap_or(usize::MAX));
+    let names_header_end = names_at.saturating_add(MESSAGE_HEADER_LENGTH);
+    if names_header_end > longest_full_group_state_taken(suite, members) {
+        return Err(malformed(here!()));
+    }
+    if held.len() < names_header_end {
+        return Ok(names_header_end);
+    }
+    message_of_long_state(from(names_at), MessageKind::DisplayNames, whole.saturating_sub(wide(names_at)))?;
+    Err(malformed(here!()))
+}
+
+/// The length of the message of `kind` that begins `bytes`, in a full group state longer than the core has room
+/// for, of which `left` bytes are left from there on.
+fn message_of_long_state(bytes: &[u8], kind: MessageKind, left: u64) -> Result<u64, Refused> {
+    let header = read_message_header(bytes).map_err(|error| Refused::unreadable(&error, here!()))?;
+    if header.kind != kind {
+        return Err(Refused::by(Rule::Malformed, here!()));
+    }
+    let length = header.length.map_or(0, u64::from).saturating_add(wide(MESSAGE_HEADER_LENGTH));
+    if length > left {
+        return Err(Refused::by(Rule::Length, here!()));
+    }
+    if is_later_minor_version(header.minor_version) {
+        return Err(Refused::beyond_limits(here!()));
+    }
+    Ok(length)
 }
 
 impl Core<'_> {
@@ -356,40 +420,21 @@ impl Core<'_> {
             return Ok(Err(Refused::beyond_limits(here!())));
         }
         if copy.stage == Stage::FullGroupState {
-            return self.wanted_of_long_state(copy, suite);
+            return self.wanted_of_long_state(copy, suite, whole);
         }
         Ok(Err(Refused::by(Rule::Malformed, here!())))
     }
 
-    /// Bytes of a full group state longer than the longest the core hosts that tell why it is: those up to
-    /// `line_count`. With more lines than the core hosts it is beyond its limits; otherwise it has bytes
-    /// that belong to no field.
-    fn wanted_of_long_state(&self, copy: &IncomingCopy, suite: CipherSuite) -> Result<Result<usize, Refused>, Failure> {
-        let place = MESSAGE_HEADER_LENGTH.saturating_add(line_count_place(suite));
-        let end = place.saturating_add(size_of::<u16>());
-        if copy.held < end {
-            return Ok(Ok(end));
-        }
-        let bytes = self.areas.approved.get(with_header(0)..with_header(end)).ok_or_else(|| internal(here!()))?;
-        let group_state = bytes.get(MESSAGE_HEADER_LENGTH..).ok_or_else(|| internal(here!()))?;
-        match read_message_header(group_state) {
-            Ok(header) if is_later_minor_version(header.minor_version) => {
-                return Ok(Err(Refused::beyond_limits(here!())));
-            }
-            Ok(header) if header.kind == MessageKind::GroupState => {}
-            Ok(_) => return Ok(Err(Refused::by(Rule::Malformed, here!()))),
-            Err(error) => return Ok(Err(Refused::unreadable(&error, here!()))),
-        }
-        // Its owner key confirmation, the first field, may be longer in a later minor version too.
-        let confirmation = group_state.get(MESSAGE_HEADER_LENGTH..).ok_or_else(|| internal(here!()))?;
-        if read_message_header(confirmation).is_ok_and(|header| is_later_minor_version(header.minor_version)) {
-            return Ok(Err(Refused::beyond_limits(here!())));
-        }
-        let line_count = bytes.get(place..).and_then(|bytes| bytes.try_into().ok()).map(u16::from_be_bytes);
-        if line_count.ok_or_else(|| internal(here!()))? > hosted_members(self.config.limits()) {
-            return Ok(Err(Refused::beyond_limits(here!())));
-        }
-        Ok(Err(Refused::by(Rule::Malformed, here!())))
+    /// Bytes of a full group state longer than the longest the core hosts, of `whole` bytes, that tell why it
+    /// is, as [`long_state_wanted`] says.
+    fn wanted_of_long_state(
+        &self,
+        copy: &IncomingCopy,
+        suite: CipherSuite,
+        whole: u64,
+    ) -> Result<Result<usize, Refused>, Failure> {
+        let held = self.areas.approved.get(with_header(0)..with_header(copy.held)).ok_or_else(|| internal(here!()))?;
+        Ok(long_state_wanted(held, suite, whole, hosted_members(self.config.limits())))
     }
 
     /// Reads the message of `copy` that came whole, and goes on to the next.

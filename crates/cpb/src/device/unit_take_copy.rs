@@ -53,6 +53,8 @@ const FIRST_PART: usize = 20;
 const CHANGED: u8 = 1;
 /// A major version that no message has.
 const NO_MAJOR_VERSION: u8 = 0;
+/// A byte no kind of message has.
+const UNKNOWN_KIND: u8 = 0xEE;
 /// The bytes from one the test changes to the next.
 const STRIDE: usize = 37;
 /// The place of the minor version in the header of a message.
@@ -1246,6 +1248,55 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
         for limits in [hosts_all, limits(HOST_LINE.get())] {
             assert_eq!(refusal_of(&changed, keys.next(1), limits, Status::Discarded), rule);
         }
+    }
+}
+
+#[test]
+fn a_full_group_state_too_long_for_the_device_is_refused_by_what_its_messages_break() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let CopyHeaders { full_group_state, group_state, owner_key_confirmation, display_names, .. } =
+        CopyHeaders::of(&copy);
+    let members = HOST_LINE.get().checked_add(1).unwrap();
+    let limits = Limits { max_hosted_members: u32::from(members), ..managing_limits() };
+    let refusal = |copy: &[u8], status: Status| refusal_of(copy, keys.next(0), limits, status);
+    // The bytes after its display names are longer than all the device has room for.
+    let past = super::host::longest_full_group_state_taken(first_suite(), members);
+    let state_length = full_group_state.checked_add(LENGTH_PLACE).unwrap();
+    let long = with_more(with_longer_message(&copy, display_names, past), state_length, past);
+    assert_eq!(refusal(&long, Status::Discarded), Rule::Malformed);
+    // They are a tail longer than any may be if the display names are of a later minor version.
+    refusal(&with_later_minor_version(long.clone(), display_names), Status::Capacity);
+    // Each header in it breaks the rule that it breaks in a state the device has room for.
+    let headers = [
+        (group_state, MessageKind::GroupState),
+        (owner_key_confirmation, MessageKind::OwnerKeyConfirmation),
+        (display_names, MessageKind::DisplayNames),
+    ];
+    let breaks = [
+        (0, NO_MAJOR_VERSION, Rule::MajorVersion),
+        (KIND_PLACE, UNKNOWN_KIND, Rule::UnknownKind),
+        (KIND_PLACE, MessageKind::HostLine.value(), Rule::Malformed),
+        (LENGTH_PLACE, u8::MAX, Rule::Length),
+    ];
+    for (header, kind) in headers {
+        for (place, value, rule) in breaks {
+            for copy in [&copy, &long] {
+                let mut changed = copy.clone();
+                changed[header.checked_add(place).unwrap()] = value;
+                assert_eq!(refusal(&changed, Status::Discarded), rule, "{kind:?} {place} {value}");
+            }
+        }
+    }
+    // Its list of lines says that it is longer than what is left.
+    let lines = after_message(&copy, group_state);
+    for copy in [&copy, &long] {
+        let mut changed = copy.clone();
+        changed[lines] = u8::MAX;
+        assert_eq!(refusal(&changed, Status::Discarded), Rule::Malformed);
     }
 }
 

@@ -378,6 +378,30 @@ fn the_memory_size_refuses_what_is_not_a_configuration() {
 }
 
 #[test]
+fn a_configuration_of_a_host_needs_a_build_with_the_host_and_as_many_lines_as_a_group_state_has() {
+    use cpb::device::config::{MAX_HOSTED_MEMBERS, MIN_KEPT_OWNER_KEY_UPDATES};
+    let suites = suite_values();
+    let of_a_host = if cfg!(feature = "host") { Status::Ok } else { Status::NotBuilt };
+    let past_the_most = MAX_HOSTED_MEMBERS.checked_add(1).unwrap();
+    for (members, status) in [(0, Status::Ok), (1, of_a_host), (past_the_most, Status::InvalidArgument)] {
+        let mut config = config(&suites, KeyLocation::External);
+        config.limits.max_hosted_members = members;
+        config.limits.kept_owner_key_updates = MIN_KEPT_OWNER_KEY_UPDATES;
+        let size = memory_size(&config);
+        assert_eq!(size.err().unwrap_or(Status::Ok.value()), status.value(), "{members}");
+        // As much memory as a core that never hosts needs is enough to read the configuration.
+        let never = CoreConfig { limits: CoreLimits { max_hosted_members: 0, ..config.limits }, ..config };
+        let size = size.or_else(|_| memory_size(&never)).unwrap();
+        let mut memory = Memory::new(size);
+        let mut handle = null_mut();
+        // SAFETY: the memory is aligned, has `size` bytes and lives longer than the core.
+        let given = unsafe { cpb_core_init(&raw mut handle, memory.start(), size, &raw const config) };
+        assert_eq!(given, status.value(), "{members}");
+        assert_eq!(handle.is_null(), status != Status::Ok, "{members}");
+    }
+}
+
+#[test]
 fn a_core_lives_at_every_place_aligned_as_the_header_asks() {
     /// The blocks from the start of the memory to each place tried.
     const PLACES: usize = 2;

@@ -32,6 +32,7 @@ use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_START, SECTION_SUITES, here};
 use super::group;
 use super::host;
+use super::host_part::HostPart;
 use super::kept;
 use super::log::LogRecord;
 use super::messages;
@@ -129,8 +130,8 @@ impl Config {
     /// # Errors
     ///
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry;
-    /// `CPB_STATUS_NOT_BUILT` for a device key in the library in a build that holds none (`api.md`
-    /// 2.7); `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, a limit below its
+    /// `CPB_STATUS_NOT_BUILT` for a device key in the library in a build that holds none, or for hosted
+    /// group members in a build without the host (`api.md` 2.7); `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, a limit below its
     /// least value, more hosted group members than a group state has lines, or a host that keeps fewer
     /// than two owner key updates.
     pub fn new(
@@ -162,6 +163,9 @@ impl Config {
         }
         if limits.max_queued_outputs < MIN_QUEUED_OUTPUTS || limits.max_hosted_members > MAX_HOSTED_MEMBERS {
             return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
+        }
+        if limits.max_hosted_members > 0 {
+            HostPart::required(here!())?;
         }
         if limits.max_hosted_members > 0 && limits.kept_owner_key_updates < MIN_KEPT_OWNER_KEY_UPDATES {
             return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));

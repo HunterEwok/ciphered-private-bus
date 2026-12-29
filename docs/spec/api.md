@@ -185,6 +185,9 @@ or a number, or a structure the call fills. A call that breaks this returns
 states them, so a capacity stated larger than the buffer is may reach another pointer of the call;
 a pointer to no bytes overlaps nothing.
 
+With any other status than `CPB_STATUS_OK`, the bytes in the output buffers of a call have no
+meaning, and a length it gives back has one only with `CPB_STATUS_BUFFER_TOO_SMALL`.
+
 ### 2.3. Versions and Structure Sizes
 
 `CPB_API_VERSION_MAJOR`, `CPB_API_VERSION_MINOR` and `CPB_API_VERSION_PATCH` give the version of the
@@ -510,7 +513,8 @@ core continues from either without sending anything twice under one number. A fa
 boot count and the random seed leaves the session unannounced and the core without random values.
 The session stays unannounced until the application calls `cpb_core_start_session` or the core takes
 an announcement under its own key with a higher boot count; `cpb_core_handle_timeout` does not ask
-again for the write that a session waits for.
+again for the write that a session waits for. Until then a host answers no new device: it discards
+the announcements of new devices with `CPB_CHECK_NONE`, and its bootstrapping codes stay open.
 
 A record with `secret` set holds a private key or a random seed. The application SHOULD seal it with
 a key of the platform that never leaves it, and MAY seal every record. The core does not encrypt
@@ -835,8 +839,8 @@ Once the new device is bootstrapped, with a short code or any other, creates a g
 group copy (Section 8.5), the core asks to delete `CPB_RECORD_SHORT_CODE_REGISTRATION` and
 `CPB_RECORD_SHORT_CODE_FAILURES`; in the suite with SESPAKE it asks to delete the registration also
 once the code is spent, and keeps the counts until the device issues a new code. If a deletion
-fails, the core asks again after the next start, and it uses neither record of a device that is a
-new device no more. A device whose code is printed needs the registration from its maker again, as
+fails, the core asks again as for any record (Section 5.2), and it uses neither record of a device
+that is a new device no more. A device whose code is printed needs the registration from its maker again, as
 at manufacture, to be bootstrapped with that code after its records have been erased.
 
 ### 7.4. Removal from the Group
@@ -1054,7 +1058,7 @@ devices are bootstrapped again, and the application suspends again whom it needs
 A copy that fails a check gives `CPB_STATUS_DISCARDED` and changes nothing; the log record names the
 check (Section 9.2). A copy that the core has no room for gives `CPB_STATUS_CAPACITY` and changes
 nothing either: the limits of the core cannot hold its full group state, or a message in it has a
-tail of a later minor version ([FORMAT], Section 3.3) that the core cannot hold. This is a limit of
+tail longer than the format allows ([FORMAT], Section 3.3). This is a limit of
 the core, not a fault of the copy.
 
 ## 9. Errors and Diagnostics
@@ -1323,7 +1327,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_generate_device_key` | The CPB logical device | one | Makes the key pair of the device for a cipher suite and queues it as a record. For a device whose key is in the core and that has none yet. |
 | `cpb_core_set_external_device_key` | The CPB logical device | one | Gives the public key of a device key held outside the core (CPB_KEY_EXTERNAL). |
 | `cpb_core_get_device_key` | The CPB logical device | one | Copies the public key of the device, for example for a bootstrapping code that names it (format 8.1). |
-| `cpb_core_start_session` | The CPB logical device | one | Ends the current session, if any, and begins a new one: raises the boot count and, if this startup has not yet done so, makes a new random seed, queues both as one record, and announces the session once the application confirms the record (format 15). Called at every start, and when the application ends a session early. On a host without a group state it gives CPB_STATUS_WRONG_STATE: that core begins its first session when it takes a group state as its host (format 11.2). |
+| `cpb_core_start_session` | The CPB logical device | one | Ends the current session, if any, and begins a new one: raises the boot count and, if this startup has not yet done so, makes a new random seed, queues both as one record, and announces the session once the application confirms the record (format 15). Called at every start, and when the application ends a session early. On a host without a group state it gives CPB_STATUS_WRONG_STATE: that core begins its first session when it takes a group state as its host (format 11.2). While the table of records is full it gives CPB_STATUS_CAPACITY and changes nothing: the session before goes on, and the application calls again once records are confirmed. |
 | `cpb_core_set_session_lifetime` | The CPB logical device | one | Shortens the session lifetime below the maximum of the group state (goal 8). The lower of the two holds. |
 | `cpb_core_receive` | The CPB logical device | one | Gives the core one part of a bus message that the transport delivered whole (format 12). A message the application holds whole is one part with offset 0. A long one, such as a HostLine, may come in parts in order; the core reads it as a stream (format 13.3). A part with offset 0 begins a new message and drops one that is not yet whole. A part out of order, or past the end of the message, gives CPB_STATUS_INVALID_ARGUMENT and changes nothing: the message can go on. Whether the core takes a message, the status of its last part says. |
 | `cpb_core_handle_timeout` | The CPB logical device | one | Tells the core the time, when the deadline it gave has come: a session lifetime ends, a bootstrapping code closes. |
@@ -1429,7 +1433,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_RECORD_OWNER_KEY_UPDATE` | 16 | Host, and a device that took a group copy: one owner key update it keeps, made on it or taken in a group copy; the index is the epoch it leaves (format 13.3). |
 | `CPB_RECORD_OLDEST_KEPT_EPOCH` | 17 | Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3). Until it is confirmed and the updates no longer kept are deleted, the next change of the group on this device and a group copy wait. |
 | `CPB_RECORD_HOSTED_GROUP` | 18 | Host: the Group of an epoch in which it is or has been the host; the index is the epoch (format 13.3). The core is the host after a restart only with this record of the epoch it is in: a device that stops being the host deletes these records, and a group copy writes none. Until it is confirmed, the next change of the group on this device waits. |
-| `CPB_RECORD_ADMISSION_REQUEST` | 19 | Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5). Until it is confirmed, the core does not show the request, reports no event of it and does not announce its session to the new device; after a failed write it asks again when the device repeats its acknowledgement. |
+| `CPB_RECORD_ADMISSION_REQUEST` | 19 | Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5). Until it is confirmed, the core does not show the request, reports no event of it and does not announce its session to the new device; after a failed write it asks again as for any record (api.md 5.2). |
 | `CPB_RECORD_RECOVERY_KEY_PROOF` | 31 | Host, and a device that took a group copy: the recovery key proof of the Group it holds, which it puts into each group copy (format 6.9, 11.5). |
 | `CPB_RECORD_APPROVED_CHANGE` | 32 | Host, and a device that took a group copy: what the group owner approved and the device has not yet taken, a group state with its number, or an owner key update with its recovery key proof. Written before the group copy (format 11.3, 11.4). |
 | `CPB_RECORD_GROUP_COPY` | 33 | Host, and a device that took a group copy: the group copy with the last approved group state or owner key update, which the application saves outside this device. The bytes are the GroupCopy message itself, from its message header on, with nothing before it (format 11.5). It holds every display name and no private key. cpb_core_take_group_copy takes these bytes as they are on the device that is to become the host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT. |
@@ -1455,7 +1459,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
 | `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer). |
 | `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
-| `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. Also when a bootstrapping code or a message in a group copy has a tail of a later minor version that the core cannot hold (format 3.3). |
+| `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. Also when a bootstrapping code or a message in a group copy has a tail longer than the format allows (format 3.3). |
 | `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device has stopped in this group: its own key is copied, the group owner removed it, it took the group closure as a group member or as a device that has been bootstrapped, or its boot count can grow no more (format 13.2). It returns only by bootstrapping with a new device key (goals 2, 8 and 10). |
 | `CPB_STATUS_NOT_HOST` | 19 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call is for the host, and this device is not the host. |
 | `CPB_STATUS_STORAGE_FAILED` | 20 | `CPB_ERROR_CLASS_RETRY_LATER` | The application reported that it could not write a record; the core sends nothing that depends on it. |

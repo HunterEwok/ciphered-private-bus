@@ -297,8 +297,8 @@ typedef enum cpb_status {
     CPB_STATUS_NUMBER_EXHAUSTED = 16,
     /**
      * A table of the core is full: the limits given to memory_size are reached. Also when a
-     * bootstrapping code or a message in a group copy has a tail of a later minor version that the
-     * core cannot hold (format 3.3).
+     * bootstrapping code or a message in a group copy has a tail longer than the format allows
+     * (format 3.3).
      */
     CPB_STATUS_CAPACITY = 17,
     /**
@@ -1267,7 +1267,7 @@ typedef enum cpb_record_kind {
      * Host: an admission request it holds until the group owner decides on it; the index is the
      * slot (format 8.5). Until it is confirmed, the core does not show the request, reports no
      * event of it and does not announce its session to the new device; after a failed write it asks
-     * again when the device repeats its acknowledgement.
+     * again as for any record (api.md 5.2).
      */
     CPB_RECORD_ADMISSION_REQUEST = 19,
     /**
@@ -1765,7 +1765,8 @@ typedef struct cpb_core_limits {
     /**
      * The most group members of a group the core can host, at most 65535; 0 if the device never
      * hosts. A larger value gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and
-     * cpb_core_init.
+     * cpb_core_init, and one above 0 CPB_STATUS_NOT_BUILT in a build without the host
+     * (cpb_build_features).
      */
     uint32_t max_hosted_members;
     /**
@@ -1878,7 +1879,7 @@ typedef struct cpb_core_state {
      */
     uint32_t host_number;
     /**
-     * The boot count of the current session.
+     * The boot count of the current session; 0 before the first.
      */
     uint32_t boot_count;
     /**
@@ -2679,7 +2680,9 @@ cpb_status cpb_core_get_device_key(
  * the session once the application confirms the record (format 15). Called at every start, and when
  * the application ends a session early. On a host without a group state it gives
  * CPB_STATUS_WRONG_STATE: that core begins its first session when it takes a group state as its
- * host (format 11.2). Not thread-safe: call it for one object from one thread at a time.
+ * host (format 11.2). While the table of records is full it gives CPB_STATUS_CAPACITY and changes
+ * nothing: the session before goes on, and the application calls again once records are confirmed.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

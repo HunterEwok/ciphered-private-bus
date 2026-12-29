@@ -143,6 +143,11 @@ impl Lending {
         Self { destination, length, offset: 0, chain }
     }
 
+    /// Whether it goes to `device`.
+    pub(super) fn goes_to(&self, device: KeyReference) -> bool {
+        matches!(self.destination, Destination::Device { device: to, .. } if to == device)
+    }
+
     /// Whether it is a packet to the session of slot `slot` that is sealed as it is lent.
     pub(super) fn is_sealed_for(&self, slot: usize) -> bool {
         self.chain.as_ref().is_some_and(|chain| chain.is_packet_of(slot))

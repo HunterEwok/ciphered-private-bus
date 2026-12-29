@@ -290,6 +290,42 @@ fn a_second_session_under_one_boot_count_is_evidence_that_goes_to_the_host() {
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CopiedKey);
 }
 
+/// Has the first member answer the second one, whose session it holds under a higher boot count, with the
+/// announcement held, and then take evidence that the key of the second one is copied; `lent` says whether the
+/// application has the first part of that answer before.
+fn copied_while_it_is_answered(nodes: &mut [Node<'_>], group: &TestGroup, first_round: &[Passed], lent: bool) {
+    let earlier = from_node(first_round, SECOND);
+    let held = with_boot_count(&nodes[SECOND], group, &earlier, HIGHER_BOOT_COUNT);
+    give_to(nodes, FIRST, SECOND, &held).unwrap();
+    while poll_message(&mut nodes[FIRST].core).is_some() {}
+    assert_eq!(give_to(nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Session);
+    if lent {
+        assert!(nodes[FIRST].core.poll_transmit().unwrap().is_some());
+        assert!(nodes[FIRST].core.transmit.is_some(), "the answer has another part");
+    }
+    let other = second_session(&nodes[SECOND], group, &held);
+    taken_as_evidence(nodes, FIRST, SECOND, &other);
+    let record = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_eq!(record.kind, RecordKind::CopiedKeyEvidence);
+    written(&mut nodes[FIRST], &record);
+    events_of(&mut nodes[FIRST]);
+}
+
+/// A boot count above that of the first session of a device.
+const HIGHER_BOOT_COUNT: u32 = 3;
+
+#[test]
+fn an_answer_that_waits_for_a_device_is_not_sent_once_its_key_is_kept_as_copied() {
+    for lent in [false, true] {
+        let mut memories = memories(&copied_config(), DEVICES);
+        let (mut nodes, group, first_round) = settled_group(&mut memories);
+        copied_while_it_is_answered(&mut nodes, &group, &first_round, lent);
+        // The evidence for the host is the one message left.
+        evidence_sent_to_host(&mut nodes, FIRST);
+    }
+}
+
 #[test]
 fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_are_reported() {
     let mut memories = memories(&copied_host_config(), DEVICES);

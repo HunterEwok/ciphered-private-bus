@@ -611,11 +611,17 @@ impl Core<'_> {
     }
 
     /// Host: deletes the admission requests of the devices whose key it keeps as copied: it bootstraps none of
-    /// them (format 7.3).
+    /// them. Every exchange with such a device ends, also that of a bootstrapped device with its host: nothing
+    /// more is sent to it (format 7.3).
     pub(super) fn delete_requests_of_copied_keys(&mut self) {
         for slot in self.request_slots() {
             if self.held_request(slot).is_some_and(|request| self.is_copied(request.device)) {
                 self.delete_request(slot, false);
+            }
+        }
+        for slot in self.exchange_slots() {
+            if self.exchange(slot).is_some_and(|exchange| self.is_copied(exchange.device)) {
+                self.end_exchange(slot);
             }
         }
     }

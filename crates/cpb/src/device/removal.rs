@@ -96,6 +96,18 @@ pub(super) enum ClearReply {
     },
 }
 
+impl ClearReply {
+    /// The device it answers; `None` for the sender of a `KeyNotInGroup`, which names no device.
+    const fn device(self) -> Option<KeyReference> {
+        match self {
+            Self::NotInGroup { device, .. } | Self::Absence { device, .. } | Self::HeldAnnouncement { device, .. } => {
+                Some(device)
+            }
+            Self::WithState { .. } => None,
+        }
+    }
+}
+
 /// Which step of the removal notice a host answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
@@ -315,6 +327,17 @@ impl Core<'_> {
                 Step::NotInGroup => entry.not_in_group = false,
                 Step::Absence => entry.absence = false,
             }
+        }
+    }
+
+    /// Drops the answer in the clear that waits for `device`, and what is left of a message to it that the
+    /// application is given in parts.
+    pub(super) fn drop_message_to(&mut self, device: KeyReference) {
+        if self.clear_reply.is_some_and(|reply| reply.device() == Some(device)) {
+            self.clear_reply = None;
+        }
+        if self.transmit.as_ref().is_some_and(|lending| lending.goes_to(device)) {
+            self.transmit = None;
         }
     }
 

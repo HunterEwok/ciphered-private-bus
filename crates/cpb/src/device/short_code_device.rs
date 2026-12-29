@@ -823,12 +823,13 @@ impl Core<'_> {
             return Err(discard(Rule::Once, here!()));
         }
         let short = exchange.short.as_mut().ok_or_else(|| internal(here!()))?;
-        let keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
+        let mut keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
         let Ok(shared_key) = keys.check_host_tag(confirmation.confirm_p) else {
             self.end_own_attempt();
             return Err(discard(Rule::ShortCode, here!()));
         };
         self.derive_exchange_keys(OWN_EXCHANGE, shared_key)?;
+        keys.erase_shared_key();
         self.short_code.set_failures(self.short_code.failures.lowered());
         let exchange = self.exchange_mut(OWN_EXCHANGE).ok_or_else(|| internal(here!()))?;
         exchange.address = *from;

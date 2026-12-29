@@ -429,6 +429,39 @@ fn the_keys_of_a_code_are_made_once_for_a_device_and_its_salt() {
 }
 
 #[test]
+fn the_secrets_of_a_code_are_erased_once_the_keys_of_the_exchange_are_derived() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        let exchange_of = |node: &Node<'_>| {
+            let slot = node.core.exchange_slots().find(|slot| node.core.exchange(*slot).is_some())?;
+            let exchange = node.core.exchange(slot)?;
+            let short = exchange.short.as_ref()?;
+            let shared = short.keys.as_ref().is_some_and(crate::crypto::short_code::ShortCodeKeys::holds_shared_key);
+            Some((exchange.keys.is_some(), shared, !short.code_keys.as_bytes().is_empty()))
+        };
+        // The host derives the keys once the tag of the device verifies, and the device those of its side.
+        while [HOST, NEW].iter().any(|at| exchange_of(&nodes[*at]).is_none_or(|(derived, ..)| !derived)) {
+            // The host may send its bootstrap packet beside its confirmation, which gives the keys.
+            let message = messages_now(&mut nodes, &mut disk).swap_remove(0);
+            assert_eq!(pass(&mut nodes, &message), Ok(()));
+            for at in [HOST, NEW] {
+                if let Some((true, shared, code_keys)) = exchange_of(&nodes[at]) {
+                    assert!(!shared && !code_keys, "node {at}");
+                }
+            }
+        }
+        // The host makes them of the code again for a new session of the device.
+        store_to(&mut nodes[NEW], &mut disk);
+        nodes[NEW].take_events();
+        open_window(&mut nodes[NEW]);
+        let again = messages_now(&mut nodes, &mut disk).into_iter().find(|message| message.from == NEW).unwrap();
+        assert_eq!(pass(&mut nodes, &again), Ok(()));
+        assert_eq!(exchange_of(&nodes[HOST]), Some((false, false, true)));
+    }
+}
+
+#[test]
 fn an_answer_goes_to_the_address_the_last_message_of_the_attempt_came_from() {
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), THREE);

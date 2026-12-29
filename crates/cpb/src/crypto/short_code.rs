@@ -15,7 +15,7 @@
 
 use core::num::NonZeroU32;
 
-use zeroize::{ZeroizeOnDrop, Zeroizing};
+use zeroize::{Zeroize as _, ZeroizeOnDrop, Zeroizing};
 
 use super::{CryptoError, equal_in_constant_time};
 
@@ -60,7 +60,7 @@ pub struct ShortCodeKeys {
     /// Npc: the bytes of each of the three that are in use.
     pub(super) length: usize,
     /// Whether this side quits whatever tag it is shown: `z = 1` of RFC 8133, Section 4.3, for a
-    /// share that leaves a point of small order.
+    /// share that leaves a point of small order, or the shared key is erased.
     pub(super) quits: bool,
 }
 
@@ -117,6 +117,28 @@ impl ShortCodeKeys {
     ))]
     pub(super) fn unchecked_shared_key(&self) -> &[u8] {
         self.in_use(&self.shared_key)
+    }
+
+    /// Erases the shared key once the keys of the exchange are derived with it: no tag gives it again. The
+    /// tags stay, to be sent again.
+    pub fn erase_shared_key(&mut self) {
+        self.shared_key.zeroize();
+        self.quits = true;
+    }
+
+    /// Whether any byte of the shared key is still held.
+    #[cfg(all(
+        test,
+        any(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005"
+        )
+    ))]
+    pub(crate) fn holds_shared_key(&self) -> bool {
+        self.shared_key.iter().any(|byte| *byte != 0)
     }
 
     fn in_use<'k>(&self, bytes: &'k [u8; MAX_SHORT_CODE_TAG]) -> &'k [u8] {

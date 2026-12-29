@@ -870,6 +870,51 @@ fn a_host_lost_after_its_own_update_starts_wherever_the_power_goes_before_its_gr
     }
 }
 
+#[test]
+fn a_former_host_starts_as_a_member_with_what_a_core_that_deleted_too_early_left() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, group) = started_devices(&mut memories, config);
+    let reached = group.in_next_epoch(EARLIER);
+    let later = with_new_host(reached.in_next_epoch(LATER));
+    let message = host_line_with(&host_line_message(&later, FORMER_HOST_LINE), &[reached.owner_key_update(&later)]);
+    let mut memory = Memory::new(&config, 0);
+    let (node, storage) = host_lost_after_its_update(&mut memory, &storages[HOST], &message);
+    assert_eq!(node.core.state().role, Role::Member);
+    // In the order in which such a core deleted them; the recovery key proof apart from the others.
+    let order = [
+        RecordKind::OwnerKeyUpdate,
+        RecordKind::OldestKeptEpoch,
+        RecordKind::GroupStateCertificate,
+        RecordKind::FullGroupState,
+        RecordKind::HostedGroup,
+    ];
+    let kept = storage.kept();
+    let of_a_host: Vec<_> =
+        order.iter().flat_map(|one| kept.iter().filter(move |(kind, _)| kind == one)).copied().collect();
+    let is_of_a_host = |kind: &RecordKind| order.contains(kind) || *kind == RecordKind::RecoveryKeyProof;
+    // The record of what was approved stays beside the Group of the epoch the update led to.
+    for (deleted, has_proof) in (0..=of_a_host.len()).flat_map(|deleted| [(deleted, true), (deleted, false)]) {
+        let mut storage = storage.clone();
+        for (kind, index) in &of_a_host[..deleted] {
+            storage.remove(*kind, *index);
+        }
+        if !has_proof {
+            storage.remove(RecordKind::RecoveryKeyProof, 0);
+        }
+        assert!(storage.has(RecordKind::ApprovedChange));
+        assert_eq!(storage.bytes_of(RecordKind::Group, 0), reached.group_record());
+        let kept = storage.kept();
+        let mut memory = Memory::new(&config, 0);
+        let mut node = storage.try_start(&mut memory, config).unwrap_or_else(|status| panic!("{status:?}, {kept:?}"));
+        storage.store_all(&mut node);
+        let state = node.core.state();
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, LATER), "{kept:?}");
+        assert_eq!(storage.bytes_of(RecordKind::Group, 0), later.group_record());
+        assert!(!storage.kept().iter().any(|(kind, _)| is_of_a_host(kind)), "{kept:?}");
+    }
+}
+
 /// Writes the records `node` asks for into `storage`: of its next generation those that `written` names, the
 /// others lost as `lost` says; the Group of the epoch it hosts is always lost.
 fn write_part_of_generation(node: &mut Node<'_>, storage: &mut Storage, written: &[bool], lost: WriteLost) {

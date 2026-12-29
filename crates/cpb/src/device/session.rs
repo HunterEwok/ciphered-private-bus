@@ -800,7 +800,8 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Core::wipe`] or a refused record, and the errors of [`Core::start_session`]
-    /// when the new session cannot begin; the old one has ended then.
+    /// when the new session cannot begin: the old one goes on then, its deadline stays, and the next call
+    /// tries again.
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
             self.time = now;
@@ -817,7 +818,7 @@ impl Core<'_> {
             match self.session_deadline() {
                 Some(deadline) if deadline <= now => {
                     self.step(SECTION_TIME, here!());
-                    self.end_own_session();
+                    // It ends the session that is on once nothing keeps the new one from beginning.
                     self.begin_session()
                 }
                 _ => Ok(()),

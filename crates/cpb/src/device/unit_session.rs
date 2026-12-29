@@ -18,8 +18,10 @@
 use super::events::{EVENT_KIND_SESSION_STARTED, Event};
 use super::names::{KeyLocation, LogLevel, Role, Rule, StopReason};
 use super::session::{MILLISECONDS_PER_SECOND, PURPOSE_SESSION_ANNOUNCEMENT, SIGNING_KEY_DEVICE};
+use super::store::{StoreContent, StoreQueue};
 use super::transmit::Destination;
 use super::unit_group_support::*;
+use super::unit_pipes_support::fill_events;
 use super::unit_session_support::*;
 use super::unit_support::*;
 use crate::codec::{
@@ -232,7 +234,7 @@ fn an_external_device_key_is_asked_for_the_signature_of_the_announcement() {
     assert_eq!(core.last_error().unwrap().rule, Rule::Signature);
     assert!(poll_message(&mut core).is_none(), "a refused signature changes nothing");
     // Without room for the event of the session, nothing changes and the request stays open.
-    super::unit_pipes_support::fill_events(&mut core);
+    fill_events(&mut core);
     assert_eq!(core.supply_signature(request_id, &signature), Err(Status::Capacity));
     assert!(poll_message(&mut core).is_none());
     assert!(!event_kinds(&mut core).contains(&EVENT_KIND_SESSION_STARTED));
@@ -294,6 +296,55 @@ fn a_session_of_the_largest_boot_count_that_reaches_its_lifetime_stops_the_devic
     assert!(poll_record(&mut core).is_none(), "no boot count past the last");
     assert!(poll_message(&mut core).is_none(), "no session after it");
     assert!(core.areas.session_private.iter().all(|byte| *byte == 0), "the session private key is erased");
+}
+
+#[test]
+fn a_session_at_its_lifetime_lives_until_a_new_one_has_room_for_its_record() {
+    let config = test_config();
+    let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
+    let (mut core, public) = keyed_core(&mut memory, config);
+    let group = group_with(&public, MEMBER_INDEX);
+    join(&mut core, &group, MEMBER_INDEX);
+    while poll_message(&mut core).is_some() {}
+    event_kinds(&mut core);
+    let state = core.state();
+    let deadline = core.poll_deadline().unwrap().unwrap();
+    while StoreQueue::has_room(core.store_table, 1) {
+        core.store.queue(core.store_table, StoreContent::DeviceKey).unwrap();
+    }
+    for now in [deadline, deadline + MILLISECONDS_PER_SECOND] {
+        assert_eq!(core.handle_timeout(now), Err(Status::Capacity));
+        assert_eq!((core.state(), core.poll_deadline()), (state, Ok(Some(deadline))), "the session goes on");
+        assert!(core.areas.session_private.iter().any(|byte| *byte != 0));
+    }
+    let written = poll_record(&mut core).unwrap();
+    core.confirm_store(written.store_id, Status::Ok.value(), 0).unwrap();
+    core.handle_timeout(deadline).unwrap();
+    assert!(core.areas.session_private.iter().all(|byte| *byte == 0), "the session has ended");
+    while let Some(record) = poll_record(&mut core) {
+        core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
+    }
+    assert_eq!(core.state().boot_count, state.boot_count + 1);
+    assert!(poll_message(&mut core).is_some(), "the new session is announced");
+}
+
+#[test]
+fn a_session_of_the_largest_boot_count_lives_until_the_stop_after_it_can_be_reported() {
+    let config = test_config();
+    let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
+    let (mut core, public) = keyed_core(&mut memory, config);
+    let group = group_with(&public, MEMBER_INDEX);
+    join(&mut core, &group, MEMBER_INDEX);
+    while poll_message(&mut core).is_some() {}
+    core.boot_count = u32::MAX;
+    fill_events(&mut core);
+    let state = core.state();
+    let deadline = core.poll_deadline().unwrap().unwrap();
+    assert_eq!(core.handle_timeout(deadline), Err(Status::Capacity));
+    assert_eq!((core.state(), core.poll_deadline()), (state, Ok(Some(deadline))), "the session goes on");
+    event_kinds(&mut core);
+    assert_eq!(core.handle_timeout(deadline), Err(Status::Stopped));
+    assert_eq!(core.state().stop_reason, StopReason::BootCountExhausted);
 }
 
 #[test]

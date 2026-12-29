@@ -5,10 +5,7 @@
 //! network loses nothing, and once the application has caught up every device that was where the host was is there
 //! again without a new session, since the host tells a session of each change once (format 6.7, 9.6, 9.7; api.md 5.2).
 
-use std::collections::BTreeSet;
-
 use cpb_simulator::interface::EventDetail;
-use cpb_simulator::storage::AfterPowerLoss;
 use cpb_simulator::world::{Happening, RecordFault, StoreFault};
 use cpb_simulator::{Choices, Participant, World};
 use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_record_kind, cpb_role};
@@ -57,57 +54,28 @@ const fn stand(state: &cpb_core_state) -> (u16, u32, u32) {
 const OF_NAMES: [cpb_event_kind; 2] =
     [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES];
 
-/// What the history of a device says of the display names of its group state.
-#[derive(Debug, Default)]
-struct Names {
-    /// The application was last told of the group state without them.
-    are_lacking: bool,
-    /// The writes of a group state asked for and not answered.
-    asked: BTreeSet<u32>,
-    /// A group state was stored since the application was last told of one.
-    is_stored_untold: bool,
-    /// The power was lost since the application was last told.
-    is_power_lost: bool,
-}
-
-impl Names {
-    fn read(&mut self, happening: &Happening) {
-        match happening {
-            Happening::Event(event) if OF_NAMES.contains(&event.kind) => {
-                if let EventDetail::GroupState { group_display_name, .. } = &event.detail {
-                    let are_lacking = group_display_name.is_empty();
-                    *self = Self { are_lacking, asked: std::mem::take(&mut self.asked), ..Self::default() };
-                }
-            }
-            Happening::StoreAsked { store_id, name, record: Some(_) }
-                if name.kind == cpb_record_kind::CPB_RECORD_GROUP_STATE.0 =>
-            {
-                self.asked.insert(*store_id);
-            }
-            Happening::Stored { store_id, written } if self.asked.remove(store_id) => self.is_stored_untold |= written,
-            Happening::PowerLost => self.is_power_lost = true,
-            Happening::StoreAfterPowerLoss { store_id, left } if self.asked.remove(store_id) => {
-                self.is_stored_untold |= *left == AfterPowerLoss::New;
-            }
-            _ => {}
-        }
-    }
-
-    /// Whether the application lacks the names, which the host then gives. A core that lost its power after it stored a
-    /// group state, and before its application was told, tells nothing of what it holds in its records.
-    const fn are_owed(&self) -> bool {
-        self.are_lacking && !(self.is_stored_untold && self.is_power_lost)
+/// Whether the application lacks the display names of the group state of its device after `happening`, if it lacked them
+/// before that as `are_lacking` says. A start forgets what the application was told: the core tells the names it has
+/// in its records once more, and asks the host for those it has not (api.md A.2).
+fn are_lacking_after(are_lacking: bool, happening: &Happening) -> bool {
+    match happening {
+        Happening::Event(event) if OF_NAMES.contains(&event.kind) => match &event.detail {
+            EventDetail::GroupState { group_display_name, .. } => group_display_name.is_empty(),
+            _ => are_lacking,
+        },
+        Happening::PowerLost | Happening::RecordsRestored => true,
+        _ => are_lacking,
     }
 }
 
-/// Whether the application of `device` was last told of its group state without the display names, which its host then
-/// gives it (format 9.11; api.md A.2).
+/// Whether the application of `device` was not told the display names of its group state since the last start, although
+/// its records or its host give them (format 9.11; api.md A.2).
 fn lacks_names(world: &World, device: usize) -> bool {
-    let mut names = Names::default();
-    for entry in world.history.iter().filter(|entry| entry.participant == Participant::Device(device)) {
-        names.read(&entry.happening);
-    }
-    names.are_owed()
+    world
+        .history
+        .iter()
+        .filter(|entry| entry.participant == Participant::Device(device))
+        .fold(false, |are_lacking, entry| are_lacking_after(are_lacking, &entry.happening))
 }
 
 impl Life {
@@ -280,12 +248,8 @@ fn is_with_the_host(
 #[cfg(test)]
 mod tests {
     use cpb_simulator::interface::Event;
-    use cpb_simulator::storage::RecordName;
-    use cpb_simulator::world::RecordMark;
 
-    use super::{AfterPowerLoss, EventDetail, Happening, Names, OF_NAMES, cpb_record_kind, cpb_role};
-
-    const STORE: u32 = 1;
+    use super::{EventDetail, Happening, OF_NAMES, are_lacking_after, cpb_role};
 
     fn told(group_display_name: &[u8]) -> Happening {
         let detail = EventDetail::GroupState {
@@ -299,32 +263,17 @@ mod tests {
         Happening::Event(Event { kind: OF_NAMES[0], state_version: 0, detail })
     }
 
-    fn asked() -> Happening {
-        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_GROUP_STATE.0, index: 0 };
-        Happening::StoreAsked { store_id: STORE, name, record: Some(RecordMark { length: 0, hash: 0 }) }
-    }
-
-    /// Only a group state stored and not told before a loss of power leaves the names to the records.
     #[test]
-    fn names_are_owed_unless_a_loss_of_power_came_between_their_record_and_their_event() {
-        let answered = |written| Happening::Stored { store_id: STORE, written };
-        let left = |left| Happening::StoreAfterPowerLoss { store_id: STORE, left };
+    fn names_are_owed_after_a_group_state_without_them_and_after_each_start() {
         for (happenings, are_owed) in [
             (vec![told(b"")], true),
             (vec![told(b""), told(b"name")], false),
             (vec![told(b"name"), told(b"")], true),
-            (vec![told(b""), asked(), answered(true)], true),
-            (vec![told(b""), asked(), answered(true), Happening::PowerLost], false),
-            (vec![told(b""), asked(), answered(false), Happening::PowerLost], true),
-            (vec![told(b""), asked(), Happening::PowerLost, left(AfterPowerLoss::New)], false),
-            (vec![told(b""), asked(), Happening::PowerLost, left(AfterPowerLoss::Old)], true),
-            (vec![told(b""), asked(), answered(true), Happening::PowerLost, told(b"")], true),
+            (vec![told(b"name"), Happening::PowerLost], true),
+            (vec![told(b"name"), Happening::RecordsRestored], true),
+            (vec![told(b""), Happening::PowerLost, told(b"name")], false),
         ] {
-            let mut names = Names::default();
-            for happening in &happenings {
-                names.read(happening);
-            }
-            assert_eq!(names.are_owed(), are_owed, "{happenings:?}");
+            assert_eq!(happenings.iter().fold(false, are_lacking_after), are_owed, "{happenings:?}");
         }
     }
 }

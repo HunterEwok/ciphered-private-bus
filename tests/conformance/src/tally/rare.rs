@@ -177,9 +177,12 @@ impl Memory {
                 (had != Names::Told).then_some(Rare::LaterGroupStateBeforeTheNames)
             }
             (_, cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES) => {
-                let had = std::mem::take(&mut self.names);
-                let is_after_a_loss = had == Names::LackingSinceAPowerLoss;
-                Some(if is_after_a_loss { Rare::NamesAfterAPowerLoss } else { Rare::NamesAfterTheGroupState })
+                match std::mem::take(&mut self.names) {
+                    // Every start tells the names of the group state in the records.
+                    Names::Told => None,
+                    Names::Lacking => Some(Rare::NamesAfterTheGroupState),
+                    Names::LackingSinceAPowerLoss => Some(Rare::NamesAfterAPowerLoss),
+                }
             }
             (_, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED) => {
                 std::mem::take(&mut self.has_begun_a_closure).then_some(Rare::UpdateAfterAClosureBegan)
@@ -445,6 +448,8 @@ mod tests {
         assert_eq!(memory.told(&a_group_state(b"")), Some(Rare::LaterGroupStateBeforeTheNames));
         assert_eq!(memory.loses_its_power(), None);
         assert_eq!(memory.told(&names), Some(Rare::NamesAfterAPowerLoss));
+        assert_eq!(memory.loses_its_power(), None);
+        assert_eq!(memory.told(&names), None);
         assert_eq!(memory.told(&a_group_state(b"home")), None);
     }
 

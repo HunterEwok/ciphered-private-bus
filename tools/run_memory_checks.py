@@ -31,9 +31,9 @@ kind, with the whole report and the command that repeats it, and FOLDER/findings
 Under Valgrind the first test with a report of a new kind runs once more at once, with --track-origins=yes, which
 is slower still: again.txt beside the report says where a value that nobody had written was created.
 
-The long tests start first. Ctrl-C or SIGTERM ends the run and every process of it, and it prints what it found so
-far. The exit status is 0 if nothing was found, 1 if something was, 2 if the run did not start, and 130 if it
-was stopped before every test had run.
+The longest tests start first, as tests/long-tests.toml has their times. Ctrl-C or SIGTERM ends the run and every
+process of it, and it prints what it found so far. The exit status is 0 if nothing was found, 1 if something was, 2 if
+the run did not start, and 130 if it was stopped before every test had run.
 """
 
 from __future__ import annotations
@@ -150,7 +150,8 @@ def valgrind(suppressions: Path | None = None) -> Checker:
     return Checker(
         "valgrind",
         is_library_sanitized=False,
-        variables={"RUST_MIN_STACK": str(STACK_BYTES)},
+        # Valgrind slows the code of the tests as much as that of the library, which is optimized in any case.
+        variables={"RUST_MIN_STACK": str(STACK_BYTES), "CARGO_PROFILE_DEV_OPT_LEVEL": "2"},
         before=in_folder,
         read=memory_reports.of_valgrind,
         options=f" --suppressions {suppressions}" if suppressions else "",
@@ -168,10 +169,12 @@ class Test:
     suite: str
     program: run_tests.Program
     name: str
+    # About how long it takes without a checker, which slows all tests alike.
+    seconds: float = run_tests.SECONDS_OF_ANOTHER_TEST
 
     @property
     def is_long(self) -> bool:
-        return run_tests.is_long(self.name)
+        return self.seconds > run_tests.SECONDS_OF_ANOTHER_TEST
 
 
 @dataclass
@@ -317,16 +320,18 @@ class Run:
 
 
 def tests_of_the_suites(text: str) -> list[Test] | None:
-    """The tests of both suites whose names contain the text, built, the long ones first; none if a suite does
-    not build."""
+    """The tests of both suites whose names contain the text, built, the longest first as tests/long-tests.toml has
+    them; none if a suite does not build."""
+    named = run_tests.long_tests()
     tests = []
     for suite in run_tests.SUITES:
         programs = run_tests.build(suite)
         if programs is None:
             print(f"the tests of the suite {suite} do not build")
             return None
-        tests += [Test(suite, program, name) for program in programs for name in run_tests.tests_of(program)]
-    return sorted((test for test in tests if text in test.name), key=lambda test: not test.is_long)
+        for program in programs:
+            tests += [Test(suite, program, name, named.seconds(program, name)) for name in run_tests.tests_of(program)]
+    return sorted((test for test in tests if text in test.name), key=lambda test: -test.seconds)
 
 
 def is_sanitized(library: Path) -> bool:

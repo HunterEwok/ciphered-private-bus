@@ -216,17 +216,23 @@ class RunTest(unittest.TestCase):
 
 
 class MainTest(unittest.TestCase):
-    def test_the_long_tests_start_first(self) -> None:
+    def test_the_longest_tests_start_first(self) -> None:
         program = run_tests.Program("/bin/sh", Path("/"), "tests/packets.rs")
-        names = ["first", "module::long_second", "third", "long_other"]
+        names = ["first", "measured", "module::long_second", "third", "long_other", "of_every_suite"]
+        measured = {f"tests/packets.rs::{name}": seconds for name, seconds in (("measured", 30), ("long_other", 20))}
+        by_suite = {"tests/packets.rs::of_every_suite": {"0x0001": 15, "0x0002": 10}}
         with (
             mock.patch.object(run_tests, "SUITES", (run_tests.CORE_SUITE,)),
             mock.patch.object(run_tests, "build", return_value=[program]),
             mock.patch.object(run_tests, "tests_of", return_value=names),
+            mock.patch.object(run_tests, "long_tests", return_value=run_tests.LongTests(by_suite, measured)),
         ):
             tests = run_memory_checks.tests_of_the_suites("")
             chosen = run_memory_checks.tests_of_the_suites("ir")
-        self.assertEqual([test.name for test in tests or []], ["module::long_second", "long_other", "first", "third"])
+        # One that is long by its name and has not been measured counts as the longest.
+        expected = ["module::long_second", "measured", "of_every_suite", "long_other", "first", "third"]
+        self.assertEqual([test.name for test in tests or []], expected)
+        self.assertEqual([test.is_long for test in tests or []], [True] * 4 + [False] * 2)
         self.assertEqual([test.name for test in chosen or []], ["first", "third"])
 
     def test_a_stop_by_hand_ends_the_run_and_says_what_was_done(self) -> None:
@@ -234,7 +240,8 @@ class MainTest(unittest.TestCase):
         earlier = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
         self.addCleanup(lambda: [signal.signal(number, handler) for number, handler in earlier.items()])
         program = run_tests.Program("/bin/sh", Path("/"), "tests/packets.rs")
-        tests = [Test(run_tests.CORE_SUITE, program, name) for name in ("first", "long_second")]
+        seconds = {"first": run_tests.SECONDS_OF_ANOTHER_TEST, "second": 30}
+        tests = [Test(run_tests.CORE_SUITE, program, name, each) for name, each in seconds.items()]
         waits = Checker("sanitizers", True, {}, lambda _: ["sh", "-c", "sleep 1000"], memory_reports.of_sanitizers)
         timer = threading.Timer(1, os.kill, (os.getpid(), signal.SIGINT))
         with (

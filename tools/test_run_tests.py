@@ -126,8 +126,10 @@ class TaskTest(unittest.TestCase):
             with self.subTest(name):
                 path, _, test = name.partition("::")
                 source = (run_tests.TESTS / "conformance" / path).read_text(encoding="utf-8")
-                _, found, rest = source.partition(f"\nfn {test}() ")
+                # A test function, or the line of one in the table of a macro.
+                found = re.search(rf"\n(fn {test}\(\) |    {test}: )", source)
                 self.assertTrue(found)
+                rest = source[found.end() :]
                 if name in named.each_suite_apart:
                     self.assertRegex(rest.partition("\n}\n")[0], r"supported_suites\(|both_ways\(")
 

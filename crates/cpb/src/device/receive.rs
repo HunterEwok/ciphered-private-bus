@@ -391,13 +391,15 @@ impl Core<'_> {
             AnyMessage::KeyNotInGroup(message) => self.take_key_not_in_group(from, &message),
             AnyMessage::AnnouncementWithState(message) => self.take_announcement_with_state(from, &message, bytes),
             AnyMessage::CopiedKeyEvidence(message) => self.take_copied_key_evidence(&message, false),
-            AnyMessage::NewDeviceAnnouncement(message) if held.is_host() => {
+            // The host answers a new device in its session. It has none once the record of the session failed,
+            // until `cpb_core_start_session` begins the next (`api.md` 5.2).
+            AnyMessage::NewDeviceAnnouncement(message) if held.is_host() && self.session.is_some() => {
                 self.take_new_device_announcement(from, &message, bytes)
             }
             AnyMessage::BootstrapDeviceAnnouncement(message) if held.is_host() => {
                 self.take_bootstrap_device_announcement(from, &message, bytes)
             }
-            AnyMessage::ShortCodeAnnouncement(message) if held.is_host() => {
+            AnyMessage::ShortCodeAnnouncement(message) if held.is_host() && self.session.is_some() => {
                 self.take_short_code_announcement(from, &message, bytes)
             }
             AnyMessage::ShortCodeDeviceAnnouncement(message) if held.is_host() => {

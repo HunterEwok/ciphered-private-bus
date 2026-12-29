@@ -32,7 +32,7 @@ const TURNING_POINTS: [cpb_record_kind; 5] = [
     cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE,
 ];
 /// How many of the next store requests a fault chooses among that is for no record in particular.
-const NEXT_REQUESTS: u64 = 16;
+pub(super) const NEXT_REQUESTS: u64 = 16;
 
 /// How the application of a device is slow, or its core short of room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

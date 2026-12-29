@@ -30,6 +30,7 @@ pub mod core_commands;
 pub mod course;
 pub mod deliveries;
 pub mod event_orders;
+pub mod failed_requests;
 pub mod found;
 pub mod full_load;
 pub mod fuzz;

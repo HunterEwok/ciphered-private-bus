@@ -12,11 +12,10 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use std::collections::BTreeSet;
-
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::course::{Course, Scene};
+use cpb_conformance::failed_requests::{Request, came_again, has_to_come_again, requests_since};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, group_with_members, hosted_group, new_device, settle_network, step_ok,
 };
@@ -25,7 +24,7 @@ use cpb_conformance::short_codes::{SESPAKE_SUITE, failed_attempts_in_a_window};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::world::{RecordFault, StoreFault};
-use cpb_simulator::{Participant, Start, World};
+use cpb_simulator::{Start, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
     cpb_record_kind,
@@ -57,9 +56,6 @@ enum Play {
 
 const SHORT_CODE_PLAYS: [Play; 4] =
     [Play::ShortCodeIssued, Play::ShortCodeAttempt, Play::ShortCodeSpent, Play::ShortCodeTaken];
-
-/// A request for a record that a device made: the device, the kind of the record and whether it is a deletion.
-type Request = (usize, u32, bool);
 
 /// Plays `play` in `world` with `fault` planned from where the play itself begins; gives where in the history that
 /// was.
@@ -169,26 +165,6 @@ fn begin_an_attempt(
     settle_network(world, test)
 }
 
-/// The requests of the devices since `mark`, each once.
-fn requests_since(world: &World, mark: usize) -> BTreeSet<Request> {
-    let of = |device| {
-        let asked = world.stores_asked_since(Participant::Device(device), mark);
-        asked.into_iter().map(move |(name, is_write)| (device, name.kind, !is_write))
-    };
-    (0..world.devices.len()).flat_map(of).collect()
-}
-
-/// Whether the text has a failed request come again when the time is told. It names two that do not: the write of the
-/// boot count and the random seed, which a session waits for (api.md 5.2), and that of the key reference of a
-/// device whose copied key evidence came from the host, of which the device then keeps nothing (api.md A.3).
-fn has_to_come_again((device, kind, is_deletion): Request, requests: &BTreeSet<Request>) -> bool {
-    let kind = cpb_record_kind(kind);
-    if kind == cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE && !is_deletion {
-        return requests.contains(&(device, cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE.0, false));
-    }
-    kind != cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED
-}
-
 /// One request of `play` fails; what was seen, and whether it came again. `None` if the play did not make it.
 fn comes_again(
     test: &str,
@@ -202,21 +178,8 @@ fn comes_again(
     // A play that a failed request ends early is as good as one that goes on: the request is what is looked at.
     let played = play_in(&mut world, test, (suite, play), Some(fault));
     world.planned_record_fault = None;
-    let Some(met) = world.met_fault else { return played.map(|_| None) };
-    let participant = Participant::Device(met.device);
-    let is_asked =
-        |world: &World, mark| world.stores_asked_since(participant, mark).contains(&(met.name, !met.is_deletion));
-    let before = is_asked(&world, world.met_fault_at);
-    let mark = world.mark();
-    let told = if before { None } else { Some(world.tell_time(device, world.now)?.status) };
-    let after = is_asked(&world, mark);
-    let observed = format!(
-        "{suite:?}, {play:?}: device {device}, {} of {kind:?} (index {}) failed; asked again before the time was told: \
-         {before}; cpb_core_handle_timeout {told:?}, asked again after it: {after}",
-        if is_deletion { "the deletion" } else { "the write" },
-        met.name.index
-    );
-    Ok(Some((world, observed, before || after)))
+    let Some((observed, held)) = came_again(&mut world)? else { return played.map(|_| None) };
+    Ok(Some((world, format!("{suite:?}, {play:?}: {observed}"), held)))
 }
 
 /// Every kind of request in every play fails once, and comes again, but those that the text excepts.

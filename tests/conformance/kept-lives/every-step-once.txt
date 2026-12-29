@@ -61,3 +61,7 @@ rest
 copy 0 1
 heard-of-a-copy 0 0 1
 session-end-without-room 0 1
+interrupted-startup
+failed-request-again
+new-device-without-a-seed
+rest

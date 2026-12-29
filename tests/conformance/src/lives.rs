@@ -52,6 +52,7 @@ use store_faults::StoreFaults;
 mod applications;
 mod changes;
 mod session_ends;
+mod startups;
 pub mod store_faults;
 mod stories;
 
@@ -156,6 +157,14 @@ pub enum Move {
     /// The session lifetime of a group member ends while its core has no place for the record of the next session
     /// (format 7.1, C.3; api.md 5.2).
     SessionEndWithoutRoom,
+    /// The power of a device fails, and the time is told in the middle of its next startup, before the record of the
+    /// Group is given back (api.md 3.1).
+    InterruptedStartup,
+    /// A request for a record fails while the devices take a change of the group or a new device comes, and the time
+    /// is told after it (api.md 5.2).
+    FailedRequestAgain,
+    /// A new device comes to the host while its random seed is not written (api.md 2.5, 5.2).
+    NewDeviceWithoutASeed,
 }
 
 /// What a move asks of the storage of the core devices.
@@ -171,7 +180,7 @@ pub enum Storage {
 
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 32] = [
+    pub const OPTIONAL: [Self; 35] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -204,11 +213,14 @@ impl Move {
         Self::KeyAdmittedAgain,
         Self::ChangesInARow,
         Self::SessionEndWithoutRoom,
+        Self::InterruptedStartup,
+        Self::FailedRequestAgain,
+        Self::NewDeviceWithoutASeed,
     ];
 
     /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
     /// least one.
-    pub const STORIES: [Self; 9] = [
+    pub const STORIES: [Self; 12] = [
         Self::HeardOfACopy,
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
@@ -218,6 +230,9 @@ impl Move {
         Self::KeyAdmittedAgain,
         Self::ChangesInARow,
         Self::SessionEndWithoutRoom,
+        Self::InterruptedStartup,
+        Self::FailedRequestAgain,
+        Self::NewDeviceWithoutASeed,
     ];
 
     /// The situations (`Life::met`) with which a story comes to its last step; empty for a move that is none.
@@ -233,6 +248,9 @@ impl Move {
             Self::KeyAdmittedAgain => &[stories::ADMITTED_AGAIN, stories::COPIED_BEFORE_ADMITTED],
             Self::ChangesInARow => &[changes::FOLLOWED],
             Self::SessionEndWithoutRoom => &[session_ends::ENDED_WITHOUT_ROOM],
+            Self::InterruptedStartup => &[startups::TOLD_BETWEEN_RECORDS],
+            Self::FailedRequestAgain => &[startups::CAME_AGAIN],
+            Self::NewDeviceWithoutASeed => &[startups::CAME_WITHOUT_A_SEED],
             _ => &[],
         }
     }
@@ -251,9 +269,12 @@ impl Move {
     pub fn needs_a_captured_host(self) -> Option<bool> {
         match self {
             Self::Revocation | Self::RevocationTakenBack | Self::NewHostNotHeard => Some(true),
-            Self::OvertakenPackets | Self::ClosureLeftBehind | Self::KeyAdmittedAgain | Self::ChangesInARow => {
-                Some(false)
-            }
+            Self::OvertakenPackets
+            | Self::ClosureLeftBehind
+            | Self::KeyAdmittedAgain
+            | Self::ChangesInARow
+            | Self::FailedRequestAgain
+            | Self::NewDeviceWithoutASeed => Some(false),
             _ => None,
         }
     }
@@ -278,7 +299,10 @@ impl Move {
             | Self::ClosureLeftBehind
             | Self::KeyAdmittedAgain
             | Self::ChangesInARow
-            | Self::SessionEndWithoutRoom => Storage::Works,
+            | Self::SessionEndWithoutRoom
+            | Self::InterruptedStartup
+            | Self::FailedRequestAgain
+            | Self::NewDeviceWithoutASeed => Storage::Works,
             _ => Storage::MayFail,
         }
     }
@@ -594,6 +618,9 @@ impl Life {
             Move::KeyAdmittedAgain => self.key_admitted_again(world, test, random)?,
             Move::ChangesInARow => self.changes_in_a_row(world, test, random)?,
             Move::SessionEndWithoutRoom => self.session_end_without_room(world, test, random)?,
+            Move::InterruptedStartup => self.interrupted_startup(world, test, random)?,
+            Move::FailedRequestAgain => self.failed_request_again(world, test, random)?,
+            Move::NewDeviceWithoutASeed => self.new_device_without_a_seed(world, test)?,
         }
         Ok(())
     }

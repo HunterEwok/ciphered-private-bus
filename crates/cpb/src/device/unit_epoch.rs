@@ -33,7 +33,8 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    AnyMessage, MAX_EPOCH, MESSAGE_HEADER_LENGTH, MessageKind, PacketContent, SetupPacketContent, split_signature,
+    AnyMessage, LineIndex, MAX_EPOCH, MESSAGE_HEADER_LENGTH, MessageKind, Number, PacketContent, SetupPacketContent,
+    split_signature,
 };
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -41,24 +42,24 @@ use crate::status::Status;
 /// The epoch after that of the test group.
 const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 /// The line of the first group member.
-const FIRST_LINE: u16 = 0;
+const FIRST_LINE: LineIndex = LineIndex::FIRST;
 /// The line of the second one.
-const SECOND_LINE: u16 = 1;
+const SECOND_LINE: LineIndex = LineIndex::of(1);
 /// The messages of the host whose records a member that shows an earlier group state writes, one after
 /// the other: the `HostLine`, and the update after it, which brings the names.
 const TAKEN_FROM_THE_HOST: [MessageKind; 2] = [MessageKind::HostLine, MessageKind::Packet];
 /// The boot count of the first session of each core.
-const FIRST_BOOT_COUNT: u32 = 1;
+const FIRST_BOOT_COUNT: Number = Number::FIRST;
 /// The boot count of the session after it.
-const SECOND_BOOT_COUNT: u32 = 2;
+const SECOND_BOOT_COUNT: Number = Number::of(2);
 /// The length of a transfer the tests open.
 const TRANSFER_LENGTH: u32 = 16;
 /// The application protocol of the transfers of the tests.
 const PROTOCOL: u16 = 0x0D0E;
 /// The first transfer number.
-const FIRST_TRANSFER: u32 = 1;
+const FIRST_TRANSFER: Number = Number::FIRST;
 /// The first packet of a transfer.
-const FIRST_PACKET: u32 = 1;
+const FIRST_PACKET: Number = Number::FIRST;
 /// The length of a cipher suite in a message.
 const SUITE_LENGTH: usize = 2;
 
@@ -76,14 +77,14 @@ fn ready_nodes(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, TestGroup)
     let mut nodes = nodes_in(memories, state_config());
     let (earlier, next) = two_epochs(&nodes);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
     host_joins(&mut nodes[HOST].core, &earlier);
     assert_eq!(settle(&mut nodes), []);
     for node in &mut nodes {
         confirm_with(&mut node.core, Status::Ok);
     }
-    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(EARLIER), true));
     (nodes, earlier, next)
 }
 
@@ -98,7 +99,7 @@ fn members_between(
     let hosted = hosted(&earlier, &next);
     let update = earlier.owner_key_update(&next);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
         give(&mut nodes[member].core, &anyone(), &update).unwrap();
         confirm_with(&mut nodes[member].core, Status::Ok);
         assert_eq!(nodes[member].core.state().epoch, NEXT_EPOCH);
@@ -110,7 +111,10 @@ fn members_between(
 /// Checks that node `node` holds the epoch and boot count of a core that did not move.
 fn assert_not_moved(node: &Node<'_>) {
     let state = node.core.state();
-    assert_eq!((state.epoch, state.group_state_number, state.boot_count), (TEST_EPOCH, EARLIER, FIRST_BOOT_COUNT));
+    assert_eq!(
+        (state.epoch, state.group_state_number, state.boot_count),
+        (TEST_EPOCH, Some(EARLIER), Some(FIRST_BOOT_COUNT))
+    );
 }
 
 #[test]
@@ -133,13 +137,13 @@ fn a_member_moves_into_the_next_epoch_once_its_group_is_written() {
     nodes[FIRST].core.confirm_store(written.store_id, Status::Ok.value(), 0).unwrap();
 
     let state = nodes[FIRST].core.state();
-    assert_eq!((state.epoch, state.group_state_number), (NEXT_EPOCH, EARLIER), "the group state before is kept");
-    assert_eq!((state.boot_count, state.peer_count, state.ready), (SECOND_BOOT_COUNT, 0, false));
+    assert_eq!((state.epoch, state.group_state_number), (NEXT_EPOCH, Some(EARLIER)), "the group state before is kept");
+    assert_eq!((state.boot_count, state.peer_count, state.ready), (Some(SECOND_BOOT_COUNT), 0, false));
     assert_eq!(state.role, Role::Member);
     let (event, _) = nodes[FIRST].core.poll_event().unwrap().unwrap();
     assert!(matches!(
         event,
-        Event::EpochChanged { epoch: NEXT_EPOCH, group_state_number: EARLIER, role: Role::Member, .. }
+        Event::EpochChanged { epoch: NEXT_EPOCH, group_state_number: Some(EARLIER), role: Role::Member, .. }
     ));
     let Event::EpochChanged { own_name, group_name, application_data_hash, .. } = event else {
         panic!("not a change of the epoch")
@@ -274,7 +278,7 @@ fn a_member_in_its_new_epoch_obtains_the_group_state_of_that_epoch_from_the_host
         settle(&mut nodes);
     }
     for member in [FIRST, SECOND] {
-        assert_eq!(number_and_ready(&nodes, member), (LATER, true));
+        assert_eq!(number_and_ready(&nodes, member), (Some(LATER), true));
         assert_eq!(nodes[member].core.state().epoch, NEXT_EPOCH);
         let kinds = nodes[member].event_kinds();
         let place = |kind| kinds.iter().position(|other| *other == kind).unwrap();
@@ -312,7 +316,7 @@ fn any_group_state_of_the_new_epoch_is_later_than_the_one_kept() {
         confirm_with(&mut nodes[FIRST].core, Status::Ok);
         settle(&mut nodes);
     }
-    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(EARLIER), true));
 }
 
 /// Gives node `to` the announcement of node `from`, which it discards; whether it asks the host for the
@@ -337,7 +341,7 @@ fn a_group_state_of_the_same_number_in_another_epoch_is_another_one() {
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     join(&mut nodes[SECOND].core, &next, SECOND_LINE);
     let state_of = |node: &Node<'_>| (node.core.state().epoch, node.core.state().group_state_number);
-    assert_eq!([FIRST, SECOND].map(|node| state_of(&nodes[node])), [(NEXT_EPOCH, EARLIER); 2]);
+    assert_eq!([FIRST, SECOND].map(|node| state_of(&nodes[node])), [(NEXT_EPOCH, Some(EARLIER)); 2]);
     assert!(asks_after_announcement(&mut nodes, SECOND, FIRST, Rule::GroupStateNumber));
     assert!(!asks_after_announcement(&mut nodes, FIRST, SECOND, Rule::GroupStateNumber));
 }
@@ -375,7 +379,7 @@ fn a_member_without_a_group_state_of_its_epoch_takes_no_certificate_and_no_trans
         assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
         assert_eq!(discarded_by(&nodes[FIRST].core), Rule::GroupStateNumber);
         assert_eq!(nodes[FIRST].core.state_request_owed, asked);
-        assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
+        assert_eq!(number_and_ready(&nodes, FIRST), (Some(EARLIER), false));
     }
     let host = nodes[HOST].device();
     let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
@@ -399,7 +403,7 @@ fn a_member_takes_no_group_state_of_another_host_from_the_host_of_the_group_stat
     // The records of the group state the host sent are not written: the member holds the one before,
     // whose host that device is, and has a pipe with it in the new epoch.
     confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
-    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(EARLIER), false));
     // A group state of the new epoch whose host is the second member, with that host's line and its
     // certificate, in a packet of the device that was the host before.
     let other = group_of(&nodes, SECOND_LINE).in_next_epoch(LATER);
@@ -409,7 +413,7 @@ fn a_member_takes_no_group_state_of_another_host_from_the_host_of_the_group_stat
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Host);
     assert!(poll_record(&mut nodes[FIRST].core).is_none(), "a refused offer writes nothing");
-    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(EARLIER), false));
 }
 
 /// Starts the core of `node` from the records of `group` with `record` in place of its Group.
@@ -428,7 +432,7 @@ fn a_restart_goes_on_in_the_epoch_whose_group_is_written() {
     let (earlier, next) = two_epochs(&nodes);
     start_with_group(&mut nodes[FIRST], &earlier, &next.group_record()).unwrap();
     let state = nodes[FIRST].core.state();
-    assert_eq!((state.epoch, state.group_state_number, state.role), (NEXT_EPOCH, EARLIER, Role::Member));
+    assert_eq!((state.epoch, state.group_state_number, state.role), (NEXT_EPOCH, Some(EARLIER), Role::Member));
     let held = nodes[FIRST].core.group.unwrap();
     assert!(held.waits_for_state());
 }
@@ -446,7 +450,7 @@ fn a_member_that_passed_several_epochs_by_updates_alone_goes_on_after_a_restart(
         confirm_with(&mut nodes[FIRST].core, Status::Ok);
     }
     let core = &nodes[FIRST].core;
-    assert_eq!((core.state().epoch, core.state().group_state_number), (NEXT_EPOCH + 1, EARLIER));
+    assert_eq!((core.state().epoch, core.state().group_state_number), (NEXT_EPOCH + 1, Some(EARLIER)));
     let group = core.areas.group[..core.group_records.group.unwrap()].to_vec();
     assert_eq!(group, after.group_record());
     start_with_group(&mut nodes[SECOND], &earlier, &group).unwrap_err();
@@ -455,7 +459,7 @@ fn a_member_that_passed_several_epochs_by_updates_alone_goes_on_after_a_restart(
     let mut node = device_core(&mut again, state_config(), FIRST);
     start_with_group(&mut node, &earlier, &group).unwrap();
     let state = node.core.state();
-    assert_eq!((state.epoch, state.group_state_number, state.role), (NEXT_EPOCH + 1, EARLIER, Role::Member));
+    assert_eq!((state.epoch, state.group_state_number, state.role), (NEXT_EPOCH + 1, Some(EARLIER), Role::Member));
     assert!(node.core.group.unwrap().waits_for_state());
 }
 
@@ -572,7 +576,7 @@ fn events_of_the_last_move(waiting: usize, polled: usize) -> Vec<u32> {
     confirm_with(&mut node.core, Status::Ok);
     node.take_events();
     node.events.clear();
-    node.core.boot_count = u32::MAX;
+    node.core.boot_count = Some(Number::LAST);
     give(&mut node.core, &anyone(), &earlier.owner_key_update(&next)).unwrap();
     for _ in 0..waiting {
         node.core.report(Event::Ready).unwrap();

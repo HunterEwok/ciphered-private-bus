@@ -10,7 +10,7 @@ use cpb::status::Status;
 
 use crate::core_api::{
     CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, here, memory_of,
-    outputs_given_twice, struct_size_of, with_core, with_core_read,
+    number_or_zero, outputs_given_twice, struct_size_of, with_core, with_core_read,
 };
 use crate::fields::{given_address, given_reference, lent, put, write_fields};
 use crate::spans::Span;
@@ -66,7 +66,7 @@ unsafe fn write_peer(out: *mut PeerStateFields, peer: &PeerState<'_>, struct_siz
                 key_revoked: peer.marks.key_revoked,
                 key_copied: peer.marks.key_copied,
                 display_name: lent(peer.display_name),
-                boot_count: peer.boot_count,
+                boot_count: number_or_zero(peer.boot_count),
                 last_received: peer.last_received,
                 address_count: peer.address_count,
             }

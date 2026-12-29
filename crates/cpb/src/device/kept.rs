@@ -33,8 +33,8 @@ use super::config::{Config, Limits};
 use super::epoch::is_recovery_key;
 use super::failure::{Failure, here};
 use super::group::{
-    TAIL_ALLOWANCE, close, decode_group, encode_group_record, group_length, group_record_length, internal, open, place,
-    refused, refused_set, state_group, with_header,
+    OWN_TAIL, close, decode_group, encode_group_record, group_length, group_record_length, internal, open, place,
+    refused, refused_set, state_group, with_header, with_tails,
 };
 use super::host_part::HostPart;
 use super::names::{RecordKind, Rule};
@@ -75,14 +75,15 @@ const OLDEST_KEPT_EPOCH_RECORD: &str = "OldestKeptEpochRecord";
 const SECTION_KEPT: &core::ffi::CStr = c"format 13.3";
 
 /// Bytes of the longest `OwnerKeyUpdate` of `suite` a host keeps: that of this minor version and the
-/// tail allowance (format 6.5, 13.4).
+/// longest tail (format 3.3, 6.5, 13.4).
 pub(super) fn longest_kept_update(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     // `cipher_suite`, and that of `confirming_key`.
     let suites = size_of::<u16>().saturating_add(size_of::<u16>());
-    [suites, group_length(suite), lengths.owner_key, lengths.hash, lengths.owner_signature, TAIL_ALLOWANCE]
+    let length = [suites, group_length(suite), lengths.owner_key, lengths.hash, lengths.owner_signature]
         .into_iter()
-        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add);
+    with_tails(length, OWN_TAIL)
 }
 
 /// Bytes of the longest record of an owner key update of `suite` that a host of `members` lines
@@ -194,9 +195,6 @@ pub(super) fn decode_kept_update<'a>(bytes: &'a [u8], config: &Config) -> Result
         _ => return Err(RecordRefusal::invalid("origin")),
     };
     let message = reader.take_rest();
-    if message.len() > longest_kept_update(suite) {
-        return Err(RecordRefusal::invalid("owner_key_update"));
-    }
     let mut fields = Reader::new(message);
     let update = OwnerKeyUpdate::read(&mut fields, suite).map_err(refused)?;
     close(&fields)?;
@@ -336,6 +334,11 @@ impl Epochs {
     }
 }
 
+/// The mark of `epoch` among those of a row of epochs not longer than the number of marks.
+fn mark_of(epoch: u32) -> u64 {
+    1_u64.rotate_left(epoch)
+}
+
 /// Which updates of earlier epochs the core keeps, and which of their records are written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct KeptEpochs {
@@ -347,6 +350,8 @@ pub(super) struct KeptEpochs {
     dropped: Epochs,
     /// While records are given back: how many are of `dropped`, whose bounds they widen.
     dropped_given: u32,
+    /// While records are given back: which these are, each a bit at its epoch modulo the number of bits.
+    dropped_marks: u64,
     /// The epoch dropped in which the device was the host, whose Group is to be written.
     group_owed: Option<u32>,
     /// The epoch whose Group is no longer kept and whose record is to be deleted.
@@ -514,6 +519,15 @@ impl KeptEpochs {
             Epochs { from: self.dropped.from.min(epoch), end: self.dropped.end.max(end) }
         };
         self.dropped_given = self.dropped_given.saturating_add(1);
+        self.dropped_marks |= mark_of(epoch);
+    }
+
+    /// Whether the record of the update that leaves `epoch` was given back and is one of those not kept. In a
+    /// row with gaps longer than the marks an epoch given may pass for one that was not.
+    fn was_dropped_given(&self, epoch: u32) -> bool {
+        let has_gaps = self.dropped.count() != self.dropped_given;
+        let is_marked = self.dropped.count() <= u64::BITS && self.dropped_marks & mark_of(epoch) != 0;
+        self.dropped_given != 0 && self.dropped.has(epoch) && (!has_gaps || is_marked)
     }
 }
 
@@ -765,6 +779,7 @@ impl Core<'_> {
             self.kept.dropped = Epochs::default();
         }
         self.kept.dropped_given = 0;
+        self.kept.dropped_marks = 0;
     }
 
     /// Whether the record of the epoch of the oldest update is written.
@@ -962,7 +977,9 @@ impl Core<'_> {
                     .and_then(|record| decode_kept_update(record, &self.config).ok())
                     .map(|before| u32::from(before.update.group.epoch));
                 match before {
-                    Some(before) if before == index => return Err(RecordRefusal::invalid("record_index")),
+                    Some(before) if before == index || self.kept.was_dropped_given(index) => {
+                        return Err(RecordRefusal::invalid("record_index"));
+                    }
                     Some(before) if before > index => {
                         self.kept.drop_given(index);
                         return Ok(());
@@ -977,7 +994,9 @@ impl Core<'_> {
                 if u32::from(group.epoch) != index {
                     return Err(RecordRefusal::invalid("record_index"));
                 }
-                if hosted_group(areas.hosted_groups, group.epoch, &self.config).is_some() {
+                if hosted_group(areas.hosted_groups, group.epoch, &self.config).is_some()
+                    || [self.kept.group_aside, self.kept.group_dropped].contains(&Some(index))
+                {
                     return Err(RecordRefusal::invalid("record_index"));
                 }
                 let count = group_places(self.config.limits()).ok_or(RecordRefusal::invalid("length"))?;

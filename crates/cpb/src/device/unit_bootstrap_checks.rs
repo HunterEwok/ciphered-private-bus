@@ -20,7 +20,8 @@ use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
 use super::unit_support::built_suites;
 use crate::codec::{
     AnyMessage, BinderInput, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapPacketContent,
-    CODE_SECRET_LENGTH, CipherSuite, Element, Exchange, NewDeviceAnnouncement, OWN_MINOR_VERSION, ProvenLine, Reader,
+    CODE_SECRET_LENGTH, CipherSuite, Element, Exchange, LineIndex, NewDeviceAnnouncement, Number, OWN_MINOR_VERSION,
+    ProvenLine, Reader,
 };
 use crate::crypto::schedule::{PacketKeys, binder};
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -39,11 +40,11 @@ const ENCAPSULATION_BYTE: u8 = 0x63;
 /// The bytes of a value changed by a test.
 const OTHER_BYTE: u8 = 0x7F;
 /// The boot count of the new device.
-const BOOT_COUNT: u32 = 3;
+const BOOT_COUNT: Number = Number::of(3);
 /// The boot count of the host.
-const HOST_BOOT_COUNT: u32 = 9;
+const HOST_BOOT_COUNT: Number = Number::of(9);
 /// The line of the host.
-const HOST: u16 = 1;
+const HOST: LineIndex = LineIndex::of(1);
 /// The lines a group state is counted longer by.
 const ONE_LINE: u16 = 1;
 
@@ -186,7 +187,7 @@ fn a_new_device_announcement_needs_the_code_the_binder_and_the_key_named() {
         let other = hash_of(suite, OTHER_BYTE);
         assert_eq!(check(&code, &NewDeviceAnnouncement { code_number: &other, ..read }), refused);
         assert_eq!(check(&code, &NewDeviceAnnouncement { binder: &other, ..read }), refused);
-        assert_eq!(check(&code, &NewDeviceAnnouncement { boot_count: BOOT_COUNT + 1, ..read }), refused);
+        assert_eq!(check(&code, &NewDeviceAnnouncement { boot_count: BOOT_COUNT.plus(1), ..read }), refused);
         let CodeNames::ByHost { group, host, .. } = code.names else { panic!() };
         let names = CodeNames::ByHost { group, host, new_device: Some(&other) };
         assert_eq!(check(&ReadCode { names, ..code }, &read), refused);
@@ -244,7 +245,7 @@ fn a_host_announcement_is_taken_only_as_the_code_says() {
         }
         // Another key or Group than the code names; a code of the device names neither.
         let changed = BootstrapHostAnnouncement { device_key: &scene.device_public, ..announcement };
-        let next = scene.group.in_next_epoch(1);
+        let next = scene.group.in_next_epoch(Number::FIRST);
         let moved = BootstrapHostAnnouncement { group: next.group(), ..announcement };
         for form in [CodeForm::ByHost, CodeForm::ByHostNamed] {
             assert_eq!(check(form, &changed, &message), refused(Rule::BootstrappingCode));
@@ -298,7 +299,7 @@ fn a_device_answer_repeats_what_the_host_answered() {
             (BootstrapDeviceAnnouncement { code_number: &other, ..announcement }, Rule::BootstrappingCode),
             (BootstrapDeviceAnnouncement { device: &other, ..announcement }, Rule::BootstrappingCode),
             (BootstrapDeviceAnnouncement { session_key: &other_key, ..announcement }, Rule::Session),
-            (BootstrapDeviceAnnouncement { boot_count: BOOT_COUNT + 1, ..announcement }, Rule::Session),
+            (BootstrapDeviceAnnouncement { boot_count: BOOT_COUNT.plus(1), ..announcement }, Rule::Session),
             (BootstrapDeviceAnnouncement { addressee: &other, ..announcement }, Rule::Addressee),
             (BootstrapDeviceAnnouncement { addressee_session: &other, ..announcement }, Rule::Addressee),
         ];
@@ -325,13 +326,13 @@ fn a_bootstrap_packet_shows_the_group_state_and_the_line_of_its_host() {
             let content = BootstrapPacketContent { group_state, host_line: line.line, host_line_proof: line.proof };
             check_bootstrap_packet(scene.crypto(), &AnsweringHost { group, device_key: host_key }, &content, message)
         };
-        let (host_line, other_line) = (line_of(HOST), line_of(0));
+        let (host_line, other_line) = (line_of(HOST), line_of(LineIndex::FIRST));
         let host_line = ProvenLine::read(&mut Reader::new(&host_line), suite).unwrap();
         let other_line = ProvenLine::read(&mut Reader::new(&other_line), suite).unwrap();
         let group = scene.group.group();
         let refused = |rule| Err(Refused::Rule(rule));
         assert_eq!(check(&host_line, &scene.host_public, group, state_message), Ok(()));
-        let next = scene.group.in_next_epoch(1);
+        let next = scene.group.in_next_epoch(Number::FIRST);
         assert_eq!(check(&host_line, &scene.host_public, next.group(), state_message), refused(Rule::Epoch));
         let mut changed = state_message.to_vec();
         *changed.last_mut().unwrap() ^= 1;
@@ -399,7 +400,7 @@ fn both_sides_derive_the_same_keys_and_each_value_changes_them() {
         // The other direction, another code, another boot count, another encapsulation: other keys.
         assert!(!same(&sending, &derive(code, &device, &host)));
         assert!(!same(&sending, &derive(&[OTHER_BYTE; CODE_SECRET_LENGTH], &host, &device)));
-        assert!(!same(&sending, &derive(code, &share(&scene.host, HOST_BOOT_COUNT + 1, &secrets[0]), &device)));
+        assert!(!same(&sending, &derive(code, &share(&scene.host, HOST_BOOT_COUNT.plus(1), &secrets[0]), &device)));
         let other = hash_of(suite, OTHER_BYTE);
         assert!(!same(&sending, &derive(code, &KeyShare { encapsulation: &other, ..host }, &device)));
         let shown = format!("{host:?}");

@@ -3,7 +3,9 @@
 
 //! The sizes of format 13.4 in every suite, and every message read back from its bytes.
 
-use super::unit_samples::{Samples, VecSink, size};
+use serde_json::Value;
+
+use super::unit_samples::{Samples, VecSink, list_of, size};
 use super::*;
 
 /// One size per suite, in the order of [`REGISTERED_SUITES`]; `None` where the suite has no such
@@ -53,7 +55,7 @@ fn group_state_messages_have_the_sizes_of_13_4() {
     check("GroupStateLine", all([103, 1350, 1990, 2646, 102, 103]), |s| Some(size(s.suite, &s.line())));
     for hashes in 0..=MAX_PATH_HASHES {
         check("InclusionProof", all([4, 4, 4, 4, 4, 4]), |s| {
-            Some(size(s.suite, &s.proof(0, hashes)) - s.lengths.hash * hashes)
+            Some(size(s.suite, &s.proof(LineIndex::FIRST, hashes)) - s.lengths.hash * hashes)
         });
     }
 }
@@ -181,7 +183,7 @@ fn packets_have_the_sizes_of_13_4() {
         for hashes in 0..=TRIED_PATH_HASHES {
             check("Line packet", all([180, 1427, 2067, 2723, 179, 180]), |s| {
                 let content = PacketContent::Line(LinePacketContent {
-                    group_state_number: 1,
+                    group_state_number: Number::FIRST,
                     named_line: s.named_line(hashes, name_length),
                 });
                 Some(s.packet_size(&content) - name_length - s.lengths.hash * hashes)
@@ -194,6 +196,78 @@ fn packets_have_the_sizes_of_13_4() {
     check("Evidence packet, most", all([914, 11_251, 18_757, 23_761, 1035, 914]), |s| {
         Some(s.packet_size(&PacketContent::Evidence(EvidencePacketContent { evidence: s.evidence(true) })))
     });
+}
+
+/// The sizes of every type, which the format gives beside its text (format 13.4).
+const SCHEMA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format-schema.json");
+
+/// The size `bound` ("min" or "max") that the format gives the type `name` in each suite.
+fn size_in_the_format(name: &str, bound: &str) -> PerSuite {
+    let schema: Value = serde_json::from_str(&std::fs::read_to_string(SCHEMA).unwrap()).unwrap();
+    let is_named = |described: &&Value| described["name"] == name;
+    let sizes = &schema["types"].as_array().unwrap().iter().find(is_named).unwrap()["size"];
+    REGISTERED_SUITES.map(|suite| {
+        let size = &sizes[format!("{:#06x}", suite.value())][bound];
+        Some(usize::try_from(size.as_u64().unwrap()).unwrap())
+    })
+}
+
+/// The size of `content` alone, without the header and the tag of its packet.
+fn content_size(s: Samples, content: &PacketContent<'_>) -> usize {
+    let around = PACKET_HEADER_LENGTH.checked_add(s.lengths.aead_tag).unwrap();
+    s.packet_size(content).checked_sub(around).unwrap()
+}
+
+#[test]
+fn names_and_the_full_group_state_have_the_sizes_of_the_format() {
+    let name = |s: Samples, length| size(s.suite, &Samples::salted_name(length));
+    for length in [1, MAX_DISPLAY_NAME_LENGTH] {
+        // The least size has a group name of one byte and no member name.
+        check("DisplayNames", size_in_the_format("DisplayNames", "min"), |s| {
+            Some(size(s.suite, &s.display_names(length)) - name(s, length) - (length - 1))
+        });
+    }
+    // The least size has no line.
+    check("FullGroupState", size_in_the_format("FullGroupState", "min"), |s| {
+        Some(size(s.suite, &s.full_group_state()) - size(s.suite, &s.line()) - name(s, 1))
+    });
+}
+
+#[test]
+fn the_contents_of_packets_of_the_host_have_the_sizes_of_the_format() {
+    check("CertificatePacketContent", size_in_the_format("CertificatePacketContent", "min"), |s| {
+        let certificate = CertificatePacketContent { group_state_certificate: s.certificate() };
+        Some(content_size(s, &PacketContent::Certificate(certificate)))
+    });
+    for updates in 0..=TRIED_UPDATES {
+        check("GroupStateUpdatePacketContent", size_in_the_format("GroupStateUpdatePacketContent", "min"), |s| {
+            let list = (0..updates).map(|_| s.owner_key_update()).collect::<Vec<_>>();
+            let update = GroupStateUpdatePacketContent {
+                owner_key_updates: list_of(s.suite, &list, MAX_OWNER_KEY_UPDATE_ELEMENTS),
+                ..s.group_state_update()
+            };
+            // The least size has neither an owner key update nor the line of the receiver.
+            let own_line = size(s.suite, &s.receivers_line());
+            let more = updates * size(s.suite, &s.owner_key_update()) + own_line;
+            Some(content_size(s, &PacketContent::GroupStateUpdate(update)) - more)
+        });
+    }
+    for hashes in 0..=TRIED_PATH_HASHES {
+        check("BootstrapPacketContent", size_in_the_format("BootstrapPacketContent", "min"), |s| {
+            let bootstrap = BootstrapPacketContent {
+                group_state: s.group_state(1),
+                host_line: s.line(),
+                host_line_proof: s.proof(LineIndex::FIRST, hashes),
+            };
+            Some(content_size(s, &PacketContent::Bootstrap(bootstrap)) - s.lengths.hash * hashes)
+        });
+    }
+    for (bound, length) in [("min", 1), ("max", MAX_DISPLAY_NAME_LENGTH)] {
+        check("BootstrapAckPacketContent", size_in_the_format("BootstrapAckPacketContent", bound), |s| {
+            let proposed_display_name = DisplayName(Samples::bytes(length));
+            Some(content_size(s, &PacketContent::BootstrapAck(BootstrapAckPacketContent { proposed_display_name })))
+        });
+    }
 }
 
 #[test]

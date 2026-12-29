@@ -38,7 +38,7 @@ pub unsafe extern "C" fn cpb_core_open_transfer(
             let device = taken.then(|| given_reference(memory, receiver)).flatten();
             let device = device.ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             let number = core.open_transfer(now, device, max_transfer_length, application_protocol)?;
-            transfer_number.write(number);
+            transfer_number.write(number.get());
             Ok(())
         })
     }

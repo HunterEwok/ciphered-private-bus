@@ -4,7 +4,7 @@
 //! The table of the responder, line by line and in its order (`application-protocols.md` 3.6), its
 //! memory (3.7), notifications (3.8) and the places one device may take (9.4).
 
-use cpb::codec::MAX_PAYLOAD_LENGTH;
+use cpb::codec::{MAX_PAYLOAD_LENGTH, Number};
 use cpb::device::events::Event;
 use cpb::device::transfers::EndReason;
 use cpb::status::Status;
@@ -192,11 +192,11 @@ fn the_reports_about_a_transfer_go_to_the_one_that_sends_it() {
     let writable = |receiver, number| Event::TransferWritable {
         transfer: outgoing(receiver, number),
         writable_packets: 1,
-        next_packet_number: 1,
+        next_packet_number: Number::FIRST,
     };
     assert_eq!(bench.event(writable(FIRST, 2)), Handled::ForApplication);
     bench.device.data_results.push_back(Status::Blocked);
-    assert_eq!(bench.event(writable(SECOND, 0)), Handled::ForApplication);
+    assert_eq!(bench.event(writable(SECOND, 3)), Handled::ForApplication);
     bench.device.data_results.push_back(Status::Blocked);
     assert_eq!(bench.event(writable(FIRST, 1)), Handled::Taken);
     bench.device.data_results.push_back(Status::Blocked);

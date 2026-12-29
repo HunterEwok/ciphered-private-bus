@@ -14,7 +14,6 @@
 //! | it, and the group state of its number, the line of the host and the Group | is bootstrapped |
 //! | it, and less | is a new device: its bootstrapping did not end, and all of them are deleted |
 
-use super::bootstrap::NO_LINE;
 use super::bootstrap_exchange::internal;
 use super::failure::{Failure, here};
 use super::group::{self, HeldGroup, refused_set};
@@ -24,7 +23,7 @@ use super::names::Rule;
 use super::session::held_group;
 use super::store::{RecordPlace, StoreContent, StoreQueue};
 use super::{Core, DeviceKey, GroupRecordLengths, NEXT_INDEX, ONLY_INDEX};
-use crate::codec::{RefHashValue, label, split_signature};
+use crate::codec::{Number, RefHashValue, label, split_signature};
 use crate::crypto::suite_crypto;
 use crate::signed::verify_group_state;
 
@@ -37,7 +36,7 @@ impl Core<'_> {
     /// `CPB_STATUS_INVALID_RECORD`, naming the rule broken, for a whole set that is not that of a
     /// bootstrapped device: records of another suite, a group state whose signature does not verify, a
     /// line that is not that of its host or does not lead to its root.
-    pub(super) fn take_shown_set(&mut self, key: DeviceKey, number: u32) -> Result<Option<HeldGroup>, Failure> {
+    pub(super) fn take_shown_set(&mut self, key: DeviceKey, number: Number) -> Result<Option<HeldGroup>, Failure> {
         // The records shown are of the second generation; the first may hold the beginning of the set
         // of a group member.
         if self.held_index != NEXT_INDEX {
@@ -69,7 +68,7 @@ impl Core<'_> {
 
     /// Whether the Group, the group state numbered `number` and the line of the host that it was shown
     /// with are all there.
-    fn shown_set_is_whole(&self, number: u32) -> Result<bool, Failure> {
+    fn shown_set_is_whole(&self, number: Number) -> Result<bool, Failure> {
         let lengths = self.group_records;
         let (Some(group), Some(state), Some(line)) = (lengths.group, lengths.group_state, lengths.host_line) else {
             return Ok(false);
@@ -140,7 +139,7 @@ impl Core<'_> {
             group_state_number: state.group_state_number,
             host: state.host,
             line_count: state.line_count,
-            own_index: NO_LINE,
+            own_index: None,
             max_session_lifetime: state.max_session_lifetime,
             application_data_hash: group::held_data_hash(&state)?,
             group_state_hash,

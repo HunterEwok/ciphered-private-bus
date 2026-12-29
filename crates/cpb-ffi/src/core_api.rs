@@ -21,7 +21,7 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 
-use cpb::codec::CipherSuite;
+use cpb::codec::{CipherSuite, Number};
 use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES, MAX_OBJECT_SIZE};
 use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
@@ -283,6 +283,11 @@ pub struct TransportAddressFields {
 /// `CPB_MAX_TRANSPORT_ADDRESS_LENGTH`.
 pub const MAX_TRANSPORT_ADDRESS_LENGTH: usize = 64;
 
+/// How the interface writes a number there may not be: 0 is none (`api.md` 5.3).
+pub(crate) fn number_or_zero(number: Option<Number>) -> u32 {
+    number.map_or(0, Number::get)
+}
+
 /// `cpb_transfer`.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -300,7 +305,7 @@ impl From<&TransferId> for TransferFields {
         Self {
             peer: KeyReferenceFields::from(&transfer.device),
             direction: transfer.direction.value(),
-            transfer_number: transfer.transfer_number,
+            transfer_number: transfer.transfer_number.get(),
         }
     }
 }
@@ -1142,7 +1147,7 @@ unsafe fn write_transfer(place: *mut TransferFields, transfer: &TransferId) {
             TransferFields {
                 peer: KeyReferenceFields::from(&transfer.device),
                 direction: transfer.direction.value(),
-                transfer_number: transfer.transfer_number,
+                transfer_number: transfer.transfer_number.get(),
             }
         );
     }
@@ -1244,9 +1249,13 @@ pub(crate) unsafe fn write_event(
         match event {
             Event::GroupStateAccepted { epoch, group_state_number, role, .. }
             | Event::GroupDisplayNames { epoch, group_state_number, role, .. }
-            | Event::EpochChanged { epoch, group_state_number, role, .. }
             | Event::ConflictingGroupState { epoch, group_state_number, role, .. } => {
-                write_group_state(&raw mut (*detail).group_state, epoch, group_state_number, role, &lent_by_core);
+                let number = group_state_number.get();
+                write_group_state(&raw mut (*detail).group_state, epoch, number, role, &lent_by_core);
+            }
+            Event::EpochChanged { epoch, group_state_number, role, .. } => {
+                let number = number_or_zero(group_state_number);
+                write_group_state(&raw mut (*detail).group_state, epoch, number, role, &lent_by_core);
             }
             Event::PeerSessionStarted { device }
             | Event::KeyDropped { device }
@@ -1268,7 +1277,7 @@ pub(crate) unsafe fn write_event(
             Event::PacketAccepted { transfer, packet_number, end_of_transfer, payload: _ } => {
                 let place = &raw mut (*detail).packet_accepted;
                 write_fields!(place, EventPacketAccepted {
-                    packet_number: packet_number,
+                    packet_number: packet_number.get(),
                     end_of_transfer: end_of_transfer,
                     payload: lent(lent_bytes),
                 } then { transfer });
@@ -1278,7 +1287,7 @@ pub(crate) unsafe fn write_event(
                 let place = &raw mut (*detail).transfer_writable;
                 write_fields!(place, EventTransferWritable {
                     writable_packets: writable_packets,
-                    next_packet_number: next_packet_number,
+                    next_packet_number: next_packet_number.get(),
                 } then { transfer });
                 write_transfer(&raw mut (*place).transfer, &transfer);
             }
@@ -1379,8 +1388,8 @@ pub(crate) unsafe fn write_log_record(out: *mut LogRecordFields, record: &LogRec
                 message_kind: record.message_kind,
                 packet_kind: record.packet_kind,
                 device: KeyReferenceFields::from(&record.device),
-                transfer_number: record.transfer_number,
-                packet_number: record.packet_number,
+                transfer_number: number_or_zero(record.transfer_number),
+                packet_number: number_or_zero(record.packet_number),
                 underlying_code: record.underlying_code,
                 source_location: record.source_location.as_ptr(),
                 dropped_before: record.dropped_before,
@@ -1478,9 +1487,9 @@ pub(crate) unsafe fn write_state(out: *mut CoreStateFields, snapshot: &CoreState
                 stop_reason: snapshot.stop_reason.value(),
                 cipher_suite: snapshot.cipher_suite.map_or(0, |suite| u32::from(suite.value())),
                 epoch: snapshot.epoch,
-                group_state_number: snapshot.group_state_number,
-                host_number: snapshot.host_number,
-                boot_count: snapshot.boot_count,
+                group_state_number: number_or_zero(snapshot.group_state_number),
+                host_number: number_or_zero(snapshot.host_number),
+                boot_count: number_or_zero(snapshot.boot_count),
                 ready: snapshot.ready,
                 suspended: snapshot.suspended,
                 waits_for_owner_key_updates: snapshot.waits_for_owner_key_updates,
@@ -1574,8 +1583,8 @@ unsafe fn describe(
     described.message_kind = field!(message_kind);
     described.packet_kind = field!(packet_kind);
     described.device = KeyReference::new(device).ok_or(invalid)?;
-    described.transfer_number = field!(transfer_number);
-    described.packet_number = field!(packet_number);
+    described.transfer_number = Number::new(field!(transfer_number));
+    described.packet_number = Number::new(field!(packet_number));
     described.underlying_code = field!(underlying_code);
     described.source_location = {
         let text = field!(source_location);

@@ -18,7 +18,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::{null, null_mut};
 
-use cpb::codec::{CipherSuite, REGISTERED_SUITES};
+use cpb::codec::{CipherSuite, Number, REGISTERED_SUITES};
 use cpb::crypto::suite_crypto;
 use cpb::device::events::Event;
 use cpb::device::names::{GroupStateSource, KeyLocation, RecordKind, Role, Rule, StopReason};
@@ -288,7 +288,7 @@ pub(super) fn set_external_key(handle: *mut CoreHandle) -> Vec<u8> {
 }
 
 /// Gives back `bytes` as the record `kind` with index 0, in parts.
-fn load(handle: *mut CoreHandle, kind: u32, bytes: &[u8]) -> u32 {
+pub(super) fn load(handle: *mut CoreHandle, kind: u32, bytes: &[u8]) -> u32 {
     let length = u64::try_from(bytes.len()).unwrap();
     let mut offset = 0_u64;
     for part in bytes.chunks(LOAD_PART) {
@@ -375,6 +375,30 @@ fn the_memory_size_refuses_what_is_not_a_configuration() {
     let mut no_part = good;
     no_part.limits.max_message_part = 0;
     assert_eq!(memory_size(&no_part), Err(Status::InvalidArgument.value()));
+}
+
+#[test]
+fn a_configuration_of_a_host_needs_a_build_with_the_host_and_as_many_lines_as_a_group_state_has() {
+    use cpb::device::config::{MAX_HOSTED_MEMBERS, MIN_KEPT_OWNER_KEY_UPDATES};
+    let suites = suite_values();
+    let of_a_host = if cfg!(feature = "host") { Status::Ok } else { Status::NotBuilt };
+    let past_the_most = MAX_HOSTED_MEMBERS.checked_add(1).unwrap();
+    for (members, status) in [(0, Status::Ok), (1, of_a_host), (past_the_most, Status::InvalidArgument)] {
+        let mut config = config(&suites, KeyLocation::External);
+        config.limits.max_hosted_members = members;
+        config.limits.kept_owner_key_updates = MIN_KEPT_OWNER_KEY_UPDATES;
+        let size = memory_size(&config);
+        assert_eq!(size.err().unwrap_or(Status::Ok.value()), status.value(), "{members}");
+        // As much memory as a core that never hosts needs is enough to read the configuration.
+        let never = CoreConfig { limits: CoreLimits { max_hosted_members: 0, ..config.limits }, ..config };
+        let size = size.or_else(|_| memory_size(&never)).unwrap();
+        let mut memory = Memory::new(size);
+        let mut handle = null_mut();
+        // SAFETY: the memory is aligned, has `size` bytes and lives longer than the core.
+        let given = unsafe { cpb_core_init(&raw mut handle, memory.start(), size, &raw const config) };
+        assert_eq!(given, status.value(), "{members}");
+        assert_eq!(handle.is_null(), status != Status::Ok, "{members}");
+    }
 }
 
 #[test]
@@ -1016,7 +1040,15 @@ const EVENT_DATA_HASH: &[u8] = &[0xDA; 32];
 /// An epoch of the tests of events.
 const EVENT_EPOCH: u16 = 3;
 /// A group state number of the tests of events.
-const EVENT_GROUP_STATE_NUMBER: u32 = 17;
+const EVENT_GROUP_STATE_NUMBER: Number = number_of(17);
+
+/// The number `value`, which a test knows to be one.
+const fn number_of(value: u32) -> Number {
+    match Number::new(value) {
+        Some(number) => number,
+        None => panic!("0 is no number"),
+    }
+}
 
 #[test]
 fn an_event_about_a_group_state_lends_its_names_and_the_application_data_hash() {
@@ -1035,7 +1067,14 @@ fn an_event_about_a_group_state_lends_its_names_and_the_application_data_hash() 
     let given_later =
         Event::GroupDisplayNames { epoch, group_state_number, role, own_name, group_name, application_data_hash };
     assert_group_state_event(given_later, EVENT_KIND_GROUP_DISPLAY_NAMES);
-    let changed = Event::EpochChanged { epoch, group_state_number, role, own_name, group_name, application_data_hash };
+    let changed = Event::EpochChanged {
+        epoch,
+        group_state_number: Some(group_state_number),
+        role,
+        own_name,
+        group_name,
+        application_data_hash,
+    };
     assert_group_state_event(changed, EVENT_KIND_EPOCH_CHANGED);
     let conflicting =
         Event::ConflictingGroupState { epoch, group_state_number, role, own_name, group_name, application_data_hash };
@@ -1056,7 +1095,7 @@ fn assert_group_state_event(event: Event, kind: u32) {
     let detail = unsafe { fields.detail.group_state };
     assert_eq!(
         (detail.epoch, detail.group_state_number, detail.role),
-        (EVENT_EPOCH, EVENT_GROUP_STATE_NUMBER, Role::Member.value())
+        (EVENT_EPOCH, EVENT_GROUP_STATE_NUMBER.get(), Role::Member.value())
     );
     assert_eq!(
         (detail.own_display_name.bytes, detail.own_display_name.length),
@@ -1073,9 +1112,9 @@ fn assert_group_state_event(event: Event, kind: u32) {
 }
 
 /// A transfer number of the tests of events.
-const EVENT_TRANSFER: u32 = 9;
+const EVENT_TRANSFER: Number = number_of(9);
 /// A packet number of the tests of events.
-const EVENT_PACKET: u32 = 3;
+const EVENT_PACKET: Number = number_of(3);
 /// A transfer length of the tests of events.
 const EVENT_LENGTH: u32 = 12;
 /// A receive limit of the tests of events.
@@ -1097,7 +1136,7 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     let transfer = TransferId { device, direction: Direction::Incoming, transfer_number: EVENT_TRANSFER };
     let check = |fields: &TransferFields| {
         assert_eq!(&fields.peer.bytes[..EVENT_REFERENCE.len()], EVENT_REFERENCE);
-        assert_eq!((fields.direction, fields.transfer_number), (Direction::Incoming.value(), EVENT_TRANSFER));
+        assert_eq!((fields.direction, fields.transfer_number), (Direction::Incoming.value(), EVENT_TRANSFER.get()));
     };
     let opened = Event::TransferOpened {
         transfer,
@@ -1123,7 +1162,7 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     // SAFETY: the event fills the `packet_accepted` member of the union.
     let detail = unsafe { fields.detail.packet_accepted };
     check(&detail.transfer);
-    assert_eq!((detail.packet_number, detail.end_of_transfer), (EVENT_PACKET, true));
+    assert_eq!((detail.packet_number, detail.end_of_transfer), (EVENT_PACKET.get(), true));
     assert_eq!((detail.payload.bytes, detail.payload.length), (EVENT_PAYLOAD.as_ptr(), EVENT_PAYLOAD.len()));
     let empty = event_fields(accepted, EVENT_VERSION, u32::MAX, EventLent::default());
     // SAFETY: as above.
@@ -1135,7 +1174,7 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     // SAFETY: the event fills the `transfer_writable` member of the union.
     let detail = unsafe { fields.detail.transfer_writable };
     check(&detail.transfer);
-    assert_eq!((detail.writable_packets, detail.next_packet_number), (EVENT_LIMIT, EVENT_PACKET));
+    assert_eq!((detail.writable_packets, detail.next_packet_number), (EVENT_LIMIT, EVENT_PACKET.get()));
     let ended = Event::TransferEnded { transfer, reason: EndReason::PeerKeyRevoked };
     let fields = event_fields(ended, EVENT_VERSION, u32::MAX, EventLent::default());
     assert_eq!(fields.kind, EVENT_KIND_TRANSFER_ENDED);
@@ -1189,7 +1228,7 @@ fn an_event_of_each_kind() -> Vec<(Event, usize)> {
         (
             Event::EpochChanged {
                 epoch: EVENT_EPOCH,
-                group_state_number: EVENT_GROUP_STATE_NUMBER,
+                group_state_number: Some(EVENT_GROUP_STATE_NUMBER),
                 role: Role::Member,
                 own_name: place,
                 group_name: place,

@@ -307,7 +307,7 @@ impl Core<'_> {
             .exchange(slot)
             .filter(|exchange| exchange.device == device)
             .and_then(|exchange| exchange.short.as_ref())
-            .filter(|before| before.is_of(salt, iterations));
+            .filter(|before| before.is_of(salt, iterations) && !before.code_keys.as_bytes().is_empty());
         if let Some(before) = before {
             short.code_keys.copy_from(&before.code_keys);
         } else {
@@ -503,7 +503,7 @@ impl Core<'_> {
             &transcript,
             announcement.share_v,
         );
-        let keys = match made {
+        let mut keys = match made {
             Ok(keys) => keys,
             Err(CryptoError::Encoding) => return Ok(TagCheck::Failed),
             Err(_) => return Err(internal(here!())),
@@ -511,7 +511,7 @@ impl Core<'_> {
         let checked = if counts_in_a_row(suite) {
             TagCheck::Verified
         } else {
-            self.take_tag_of_device(slot, &keys, announcement.confirm_v)?
+            self.take_tag_of_device(slot, &mut keys, announcement.confirm_v)?
         };
         let exchange = self.exchange_mut(slot).ok_or_else(|| internal(here!()))?;
         let short = exchange.short.as_mut().ok_or_else(|| internal(here!()))?;
@@ -521,10 +521,13 @@ impl Core<'_> {
     }
 
     /// Checks the tag `tag` of the new device of slot `slot` and derives the keys of the exchange with the
-    /// shared key if it verifies.
-    fn take_tag_of_device(&mut self, slot: usize, keys: &ShortCodeKeys, tag: &[u8]) -> Result<TagCheck, Failure> {
+    /// shared key if it verifies. That key and what the host made of the code are erased then.
+    fn take_tag_of_device(&mut self, slot: usize, keys: &mut ShortCodeKeys, tag: &[u8]) -> Result<TagCheck, Failure> {
         let Ok(shared_key) = keys.check_new_device_tag(tag) else { return Ok(TagCheck::Failed) };
         self.derive_exchange_keys(slot, shared_key)?;
+        keys.erase_shared_key();
+        let exchange = self.exchange_mut(slot).ok_or_else(|| internal(here!()))?;
+        exchange.short.as_mut().ok_or_else(|| internal(here!()))?.code_keys.erase();
         Ok(TagCheck::Verified)
     }
 
@@ -626,8 +629,8 @@ impl Core<'_> {
         }
         self.note_short_code_message(slot, from)?;
         let short = self.exchange_mut(slot).and_then(|exchange| exchange.short.as_mut());
-        let keys = short.and_then(|short| short.keys.take()).ok_or_else(|| internal(here!()))?;
-        let TagCheck::Verified = self.take_tag_of_device(slot, &keys, confirmation.confirm_b)? else {
+        let mut keys = short.and_then(|short| short.keys.take()).ok_or_else(|| internal(here!()))?;
+        let TagCheck::Verified = self.take_tag_of_device(slot, &mut keys, confirmation.confirm_b)? else {
             self.end_failed_attempt(slot);
             return Err(discard(Rule::ShortCode, here!()));
         };

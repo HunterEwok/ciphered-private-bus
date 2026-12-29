@@ -23,6 +23,7 @@ use core::fmt;
 
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS};
 use super::host_part::HostPart;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
@@ -35,6 +36,7 @@ use crate::codec::{
 };
 use crate::crypto::schedule::{ScheduleError, ref_hash};
 use crate::crypto::{SuiteCrypto, equal_in_constant_time};
+use crate::status::Status;
 
 /// The secret of a bootstrapping code. No `Copy` and no `Clone`; its `Debug` shows only its name.
 pub(crate) struct CodeSecret(Zeroizing<[u8; CODE_SECRET_LENGTH]>);
@@ -171,6 +173,16 @@ pub(crate) fn read_code(bytes: &[u8], suite: CipherSuite) -> Result<ReadCode<'_>
         }
         _ => Err(Rule::UnknownKind),
     }
+}
+
+/// The failure of a call that was given a code which breaks `rule` as it is read: a tail longer than
+/// the core holds is beyond its limits (format 3.3), and anything else is no code.
+pub(super) const fn code_refused(rule: Rule, location: &'static core::ffi::CStr) -> Failure {
+    let (status, section) = match rule {
+        Rule::Capacity => (Status::Capacity, SECTION_LIMITS),
+        _ => (Status::InvalidArgument, SECTION_ARGUMENTS),
+    };
+    Failure::new(status, section, location).with_rule(rule)
 }
 
 /// Writes the bootstrapping code with `secret` that names `names`, in `suite`.

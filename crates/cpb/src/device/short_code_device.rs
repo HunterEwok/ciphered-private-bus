@@ -172,7 +172,7 @@ impl OwnShortCode {
     }
 
     /// Holds the registration of a new code, of `length` bytes, which is still to be written, with counts of
-    /// its own.
+    /// its own. A deletion of the registration before that failed is asked for again: the new one waits for it.
     fn take_new_code(&mut self, length: usize) {
         self.registration = Some(length);
         self.registration_record = OwedRecord::Owed;
@@ -182,6 +182,7 @@ impl OwnShortCode {
         self.failures = ShortCodeFailures::default();
         self.version = self.version.wrapping_add(1);
         self.failures_record = OwedRecord::None;
+        self.records.registration.retry();
     }
 
     /// Whether nonvolatile memory may hold counts other than zero, with a record of them lent if `is_lent`.
@@ -371,9 +372,6 @@ impl Core<'_> {
         }
         if !self.short_code.is_stored() {
             return Err(refuse(Status::WrongState, here!()));
-        }
-        if self.registration()?.suite != suite {
-            return Err(refuse(Status::InvalidRecord, here!()));
         }
         // Only a person who opens a new window sets the count back to zero; with SESPAKE only that of the
         // failed attempts in a row (format 8.6).
@@ -825,12 +823,13 @@ impl Core<'_> {
             return Err(discard(Rule::Once, here!()));
         }
         let short = exchange.short.as_mut().ok_or_else(|| internal(here!()))?;
-        let keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
+        let mut keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
         let Ok(shared_key) = keys.check_host_tag(confirmation.confirm_p) else {
             self.end_own_attempt();
             return Err(discard(Rule::ShortCode, here!()));
         };
         self.derive_exchange_keys(OWN_EXCHANGE, shared_key)?;
+        keys.erase_shared_key();
         self.short_code.set_failures(self.short_code.failures.lowered());
         let exchange = self.exchange_mut(OWN_EXCHANGE).ok_or_else(|| internal(here!()))?;
         exchange.address = *from;
@@ -907,6 +906,17 @@ impl Core<'_> {
         self.end_own_attempt();
     }
 
+    /// Refuses a registration given back that was made for another cipher suite than `suite`, that of the
+    /// device key: no exchange can use it.
+    pub(super) fn check_registration_suite(&self, suite: CipherSuite) -> Result<(), RecordRefusal> {
+        let Some(length) = self.short_code.registration else {
+            return Ok(());
+        };
+        let bytes = self.areas.own_short_code.get(..length).ok_or(RecordRefusal::invalid("length"))?;
+        let registration = decode_short_code_registration(bytes, &self.config)?;
+        if registration.suite == suite { Ok(()) } else { Err(RecordRefusal::invalid("cipher_suite")) }
+    }
+
     /// Whether a record of the short code of `kind` was given back already.
     pub(super) const fn short_code_record_loaded(&self, kind: RecordKind) -> bool {
         match kind {
@@ -926,7 +936,11 @@ impl Core<'_> {
             self.short_code.records.failures = RecordPlace::Held;
             return Ok(());
         }
-        decode_short_code_registration(bytes, &self.config)?;
+        let record = decode_short_code_registration(bytes, &self.config)?;
+        let exchange = crate::crypto::suite_crypto(record.suite).and_then(crate::crypto::SuiteCrypto::short_code);
+        exchange
+            .and_then(|exchange| exchange.check_registration(record.registration).ok())
+            .ok_or(RecordRefusal::invalid("registration"))?;
         let place = self.areas.own_short_code.get_mut(..length).ok_or(RecordRefusal::invalid("length"))?;
         place.copy_from_slice(bytes);
         self.short_code.registration = Some(length);

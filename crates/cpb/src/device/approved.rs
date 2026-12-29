@@ -18,7 +18,7 @@
 //! the same bytes under the other kind.
 
 use super::config::Config;
-use super::group::{close, encode_group_record, group_length, open, place, refused, with_header};
+use super::group::{OWN_TAIL, close, encode_group_record, group_length, open, place, refused, with_header, with_tails};
 use super::host::{decode_full_group_state, longest_full_group_state_record};
 use super::kept::longest_kept_update;
 use super::names::RecordKind;
@@ -53,11 +53,18 @@ pub(crate) fn recovery_key_proof_length(suite: CipherSuite) -> usize {
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
-/// Bytes of the record of a recovery key proof that a host of `members` lines keeps; 0 for a
+/// Bytes of the longest `RecoveryKeyProof` of `suite` the core holds: that of this minor version and the
+/// longest tail (format 3.3).
+#[must_use]
+pub(crate) fn longest_recovery_key_proof(suite: CipherSuite) -> usize {
+    with_tails(recovery_key_proof_length(suite), OWN_TAIL)
+}
+
+/// Bytes of the longest record of a recovery key proof that a host of `members` lines keeps; 0 for a
 /// device that never hosts.
 #[must_use]
 pub(crate) fn recovery_key_proof_record_length(suite: CipherSuite, members: u16) -> usize {
-    if members == 0 { 0 } else { with_header(recovery_key_proof_length(suite)).saturating_add(MADE_HERE_LENGTH) }
+    if members == 0 { 0 } else { with_header(longest_recovery_key_proof(suite)).saturating_add(MADE_HERE_LENGTH) }
 }
 
 /// Bytes of the longest record of an approved change that a host of `members` lines keeps; 0 for a
@@ -67,7 +74,7 @@ pub(crate) fn longest_approved_change_record(suite: CipherSuite, members: u16) -
     if members == 0 {
         return 0;
     }
-    let update = longest_kept_update(suite).saturating_add(recovery_key_proof_length(suite));
+    let update = longest_kept_update(suite).saturating_add(longest_recovery_key_proof(suite));
     longest_full_group_state_record(suite, members).max(with_header(update))
 }
 
@@ -140,9 +147,6 @@ pub(super) fn decode_approved_change<'a>(
         return Ok((suite, ApprovedChange::GroupState { message: messages, full, state }));
     }
     let (update, message) = read_with_bytes::<OwnerKeyUpdate<'_>>(&mut reader, suite, "owner_key_update")?;
-    if message.len() > longest_kept_update(suite) {
-        return Err(RecordRefusal::invalid("owner_key_update"));
-    }
     let (proof, proof_message) = read_with_bytes(&mut reader, suite, "recovery_key_proof")?;
     close(&reader)?;
     Ok((suite, ApprovedChange::OwnerKeyUpdate(ApprovedUpdate { message, update, proof_message, proof })))

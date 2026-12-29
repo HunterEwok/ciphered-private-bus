@@ -23,7 +23,7 @@ use super::session::held_group;
 use super::state::RecordsLeft;
 use super::store::{OwedRecord, StoreContent, StoreQueue};
 use super::waiting::MissingUpdates;
-use crate::codec::{Element, Group, List, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
+use crate::codec::{Element, Group, List, Number, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::next_epoch;
 use crate::signed::verify_signed;
@@ -329,8 +329,8 @@ impl Core<'_> {
         zeroize::Zeroize::zeroize(&mut *self.areas.next_group);
     }
 
-    /// Reports the move into `epoch`, with the group state of `group_state_number` still held.
-    fn report_epoch(&mut self, epoch: u16, group_state_number: u32) -> Result<(), Failure> {
+    /// Reports the move into `epoch`, with the group state still held.
+    fn report_epoch(&mut self, epoch: u16, group_state_number: Option<Number>) -> Result<(), Failure> {
         let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
         // A group state may have to name the device yet (goal 2).
         let role = if self.is_bootstrapped() { Role::NewDevice } else { Role::Member };
@@ -358,7 +358,7 @@ impl Core<'_> {
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy) else {
             return Ok(true);
         };
-        let number = self.group.map_or(0, |held| held.group_state_number);
+        let number = self.group.map(|held| held.group_state_number);
         for epoch in pending.reported.saturating_add(1)..pending.epoch {
             if !self.events.has_room(self.event_table) {
                 return Ok(false);
@@ -398,7 +398,7 @@ impl Core<'_> {
             self.drop_management();
         }
         self.missing_updates = MissingUpdates::None;
-        self.report_epoch(held.epoch, held.group_state_number)?;
+        self.report_epoch(held.epoch, Some(held.group_state_number))?;
         self.forget_peers();
         self.go_on_as_member(held);
         self.state_request_owed = false;

@@ -31,8 +31,8 @@ use super::ending::Ending;
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
-    self, AcceptedCertificate, ApplicationDataHash, GroupRecords, HeldGroup, NO_HOST_NUMBER,
-    encode_group_state_record_with, encode_host_line_record, encode_own_line_record, with_header,
+    self, AcceptedCertificate, ApplicationDataHash, GroupRecords, HeldGroup, encode_group_state_record_with,
+    encode_host_line_record, encode_own_line_record, with_header,
 };
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
@@ -43,13 +43,12 @@ use super::peers::{MarksReported, PeerLink};
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
 use super::store::{StoreContent, StoreQueue};
-use super::take_certificate::certificate_length;
 use super::transfers::EndReason;
 use super::transmit::Lending;
 use super::waiting::MissingUpdates;
 use crate::codec::{
-    AnyMessage, Counter, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
-    MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
+    AnyMessage, Counter, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, LineIndex,
+    List, MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, Number, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
     StateRequestPacketContent, label, split_signature,
 };
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -119,7 +118,7 @@ pub(super) struct PendingState {
     /// The epoch of the group state: the one held, or a later one its owner key updates reach.
     pub(super) epoch: u16,
     /// The number of the group state.
-    pub(super) group_state_number: u32,
+    pub(super) group_state_number: Number,
     /// The generation of its records.
     pub(super) generation: u32,
     /// Its records not yet written.
@@ -434,7 +433,7 @@ impl Core<'_> {
     /// `CPB_RECORD_REMOVED` and, once it is written, reports `CPB_EVENT_STOPPED` with
     /// `CPB_STOP_REMOVED` and takes no further step in the group (format 7.4, 7.6, 9.7; `api.md`
     /// 5.2, 7.4). It keeps no record of that group state: the removal is all it holds of it.
-    fn take_removal(&mut self, number: u32, device: Option<KeyReference>) -> Result<(), Refusal> {
+    fn take_removal(&mut self, number: Number, device: Option<KeyReference>) -> Result<(), Refusal> {
         self.drop_next_generation();
         self.check_room_for_ending().map_err(|rule| {
             let discard = Discard::new(rule, SECTION_STORE, here!());
@@ -579,9 +578,6 @@ impl Core<'_> {
         }
         let mut counter = Counter::new();
         certificate.write(suite, &mut counter).map_err(|_| Rule::Capacity)?;
-        if counter.total() > certificate_length(suite) {
-            return Err(Rule::Capacity);
-        }
         let start = plaintext.len().checked_sub(counter.total()).ok_or(Rule::None)?;
         let message = plaintext.get(start..).ok_or(Rule::None)?;
         let (to_be_signed, signature) =
@@ -738,7 +734,7 @@ impl Core<'_> {
     /// A message named the group state `number` of the epoch `epoch`, later than the one held: it is
     /// asked of the host (format 9.11), unless it is the one whose records are being written. The core takes
     /// no other meanwhile: a later one is asked for once that one is held.
-    pub(super) fn owe_state_request(&mut self, epoch: u16, number: u32) {
+    pub(super) fn owe_state_request(&mut self, epoch: u16, number: Number) {
         match self.pending_state {
             None => self.state_request_owed = true,
             Some(pending) if (pending.epoch, pending.group_state_number) < (epoch, number) => {
@@ -1027,10 +1023,7 @@ impl Core<'_> {
         held: HeldGroup,
         later_epoch: bool,
     ) -> Result<(), Failure> {
-        let accepted = match pending.certificate {
-            Some(length) => self.next_certificate_accepted(length)?,
-            None => None,
-        };
+        let accepted = pending.certificate.map(|length| self.next_certificate_accepted(length)).transpose()?;
         self.drop_next_certificate();
         self.report_acceptance(held)?;
         if later_epoch {
@@ -1058,22 +1051,19 @@ impl Core<'_> {
 
     /// The number and the hash of the group state certificate of `length` bytes in the area of the
     /// next certificate (format 6.7).
-    pub(super) fn next_certificate_accepted(&self, length: usize) -> Result<Option<AcceptedCertificate>, Failure> {
+    pub(super) fn next_certificate_accepted(&self, length: usize) -> Result<AcceptedCertificate, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let (suite, _) = self.group_crypto()?;
         let message = self.areas.certificate.get(..length).ok_or_else(|| internal(here!()))?;
         let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, suite) else {
             return Err(internal(here!()));
         };
-        if certificate.host_number == NO_HOST_NUMBER {
-            return Ok(None);
-        }
         let (to_be_signed, _) =
             split_signature(message, suite.lengths().device_signature).map_err(|_| internal(here!()))?;
         let reference = self.reference(label::GROUP_STATE_CERTIFICATE, to_be_signed)?;
         let mut hash = [0; MAX_HASH_LENGTH];
         hash.get_mut(..suite.lengths().hash).ok_or_else(|| internal(here!()))?.copy_from_slice(reference.as_bytes());
-        Ok(Some(AcceptedCertificate { host_number: certificate.host_number, hash }))
+        Ok(AcceptedCertificate { host_number: certificate.host_number, hash })
     }
 
     /// After a new group state, the place of every other device in it is decided anew (format
@@ -1098,7 +1088,7 @@ impl Core<'_> {
             peer.reported = MarksReported::default();
             peer.line_held = false;
             if peer.device == host_reference {
-                peer.line_index = held.host;
+                peer.line_index = Some(held.host);
                 peer.link = link_to_host;
                 peer.place_unknown = false;
             } else {
@@ -1149,7 +1139,7 @@ fn proves_absence(
     state: &GroupState<'_>,
 ) -> Result<bool, crate::crypto::CryptoError> {
     let count = u64::from(state.line_count);
-    let mut sides = [(0_u16, core::cmp::Ordering::Equal); MAX_ABSENCE_NEIGHBORS];
+    let mut sides = [(LineIndex::FIRST, core::cmp::Ordering::Equal); MAX_ABSENCE_NEIGHBORS];
     let mut taken: usize = 0;
     for neighbor in &proof.neighbors {
         let Ok(neighbor) = neighbor else { return Ok(false) };
@@ -1162,14 +1152,16 @@ fn proves_absence(
         *side = (position, neighbor.key.cmp(key));
         taken = taken.saturating_add(1);
     }
-    let last = state.line_count.checked_sub(1);
+    let last = state.line_count.checked_sub(1).and_then(LineIndex::new);
     let below = core::cmp::Ordering::Less;
     let above = core::cmp::Ordering::Greater;
     Ok(match (taken, sides) {
         (MAX_ABSENCE_NEIGHBORS, [(low, low_side), (high, high_side)]) => {
-            low.checked_add(1) == Some(high) && low_side == below && high_side == above
+            low.next() == Some(high) && low_side == below && high_side == above
         }
-        (ONE_NEIGHBOR, [(only, side), _]) => (only == 0 && side == above) || (Some(only) == last && side == below),
+        (ONE_NEIGHBOR, [(only, side), _]) => {
+            (only == LineIndex::FIRST && side == above) || (Some(only) == last && side == below)
+        }
         _ => false,
     })
 }

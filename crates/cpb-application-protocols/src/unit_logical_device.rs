@@ -18,7 +18,7 @@ fn the_peer_is_the_one_with_the_key_reference() {
     assert_ne!(boot_count(LAMP), boot_count(PHONE));
     for (here, there, reference) in [(PHONE, LAMP, lamp), (LAMP, PHONE, phone)] {
         let core = &network.devices[here].core;
-        assert_eq!(LogicalDevice::peer(core, &reference).unwrap().boot_count, boot_count(there));
+        assert_eq!(LogicalDevice::peer(core, &reference).unwrap().boot_count, boot_count(there).unwrap().get());
         // A device has no session with itself.
         assert_eq!(LogicalDevice::peer(core, &core.state().device), None);
     }

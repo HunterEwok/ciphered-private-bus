@@ -83,7 +83,7 @@ impl ApplicationProtocols<'_> {
                 copies: 1,
                 resumed: false,
                 first_sent: now,
-                sending: Some(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER }),
+                sending: Some(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER.get() }),
                 transfer: Some(number),
                 cause: None,
                 outcome: None,
@@ -154,7 +154,7 @@ impl ApplicationProtocols<'_> {
             .open_transfer(now, &held.device, packets_of(held.length), held.protocol)
             .map_err(Refusal::of_status)?;
         self.own_transfers.add(number);
-        held.sending = Some(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER });
+        held.sending = Some(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER.get() });
         held.transfer = Some(number);
         held.copies = held.copies.saturating_add(1);
         let copies = held.copies;
@@ -253,7 +253,7 @@ impl ApplicationProtocols<'_> {
                 copies: 1,
                 resumed: true,
                 first_sent: now,
-                sending: Some(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER }),
+                sending: Some(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER.get() }),
                 transfer: Some(number),
                 cause: None,
                 outcome: None,

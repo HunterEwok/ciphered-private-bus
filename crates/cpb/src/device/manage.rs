@@ -27,7 +27,7 @@ use super::approved::{
 use super::drafts::Draft;
 use super::epoch::recovery_key_hash;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_NUMBERS, SECTION_SIGNATURES, here};
-use super::group::{encode_group_record, with_header};
+use super::group::{OWN_TAIL, encode_group_record, with_header, with_tails};
 use super::host::hosted_members;
 use super::host_part::HostPart;
 use super::kept::Epochs;
@@ -323,10 +323,11 @@ pub(super) fn longest_owner_signature_content(suite: CipherSuite, members: u16) 
     if members == 0 {
         return 0;
     }
-    let longest = super::group::group_state_length(suite)
+    // A group state made here takes in the owner key confirmation as it came, with its tail.
+    let longest = with_tails(super::group::group_state_length(suite), OWN_TAIL)
         .max(super::kept::longest_kept_update(suite))
         .max(super::ending::longest_group_closure(suite))
-        .max(super::approved::recovery_key_proof_length(suite));
+        .max(super::approved::longest_recovery_key_proof(suite));
     super::session::signature_content_length(suite, longest)
 }
 
@@ -353,7 +354,7 @@ pub(super) fn owner_scratch_length(suite: CipherSuite, members: u16) -> usize {
     super::host::hosted_keys_length(suite, members)
         .max(suite.lengths().owner_signature)
         .max(super::kept::longest_kept_update(suite))
-        .max(super::approved::recovery_key_proof_length(suite))
+        .max(super::approved::longest_recovery_key_proof(suite))
 }
 
 /// A defect of the core.

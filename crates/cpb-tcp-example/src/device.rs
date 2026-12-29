@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use core::time::Duration;
 
-use cpb::codec::{CipherSuite, MessageKind};
+use cpb::codec::{CipherSuite, MessageKind, Number};
 use cpb::device::bootstrap_codes::CodeCloseReason;
 use cpb::device::config::{Config, Limits as DeviceLimits};
 use cpb::device::events::Event;
@@ -107,7 +107,7 @@ const TEXT_NAME: &str = "com.example.cpb-tcp.text";
 /// The longest text, in data packets.
 pub(crate) const LONGEST_TEXT_IN_PACKETS: u32 = 1;
 /// The number of the first data packet of a transfer, and the only one of a text.
-pub(crate) const FIRST_PACKET: u32 = 1;
+pub(crate) const FIRST_PACKET: Number = Number::FIRST;
 /// The most texts of which the program remembers that they began; an earlier one is not shown.
 const MOST_BEGUN_TEXTS: usize = 16;
 

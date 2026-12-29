@@ -48,10 +48,10 @@ const INTERFACE_FILE: &str = "_api.rs:";
 type CallAt = fn(*mut CoreHandle, *const c_void) -> u32;
 
 /// A call with something it reads: the function, what it reads, and the call.
-type Reads = (&'static str, CallAt);
+pub(super) type Reads = (&'static str, CallAt);
 
 /// What the calls find at the place given: a key reference, a transport address or bytes.
-fn start() -> Vec<u8> {
+pub(super) fn start() -> Vec<u8> {
     reference_bytes()
 }
 
@@ -63,7 +63,7 @@ fn refused_by_the_interface(core: *mut CoreHandle) -> bool {
 }
 
 /// Every call of every build that reads bytes, a key reference or an address, once for each.
-fn calls_that_read() -> Vec<Reads> {
+pub(super) fn calls_that_read() -> Vec<Reads> {
     vec![
         ("cpb_core_add_entropy", |core, place| call!(cpb_core_add_entropy(core, place.cast(), GIVEN))),
         ("cpb_core_load_record", |core, place| {
@@ -171,7 +171,7 @@ fn a_core_reads_what_lies_in_the_memory_of_another_core() {
 }
 
 #[cfg(feature = "host")]
-mod of_a_host {
+pub(super) mod of_a_host {
     use super::*;
     use crate::bootstrap_api::{cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code};
     use crate::host_api::{cpb_core_cancel_suspension, cpb_core_suspend_member};
@@ -183,7 +183,7 @@ mod of_a_host {
 
     /// Every call of a host that reads bytes or a key reference and that may leave a log record,
     /// once for each.
-    fn calls_that_read() -> Vec<Reads> {
+    pub(crate) fn calls_that_read() -> Vec<Reads> {
         vec![
             ("cpb_core_issue_bootstrapping_code", |core, place| {
                 let (mut code, mut length, mut number) = ([0; CODE_ROOM], 0, 0);

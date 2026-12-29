@@ -274,6 +274,8 @@ mod overlap_tests;
 #[cfg(test)]
 mod owner_key_tests;
 #[cfg(test)]
+mod refused_record_tests;
+#[cfg(test)]
 mod repeated_announcement_tests;
 #[cfg(test)]
 mod short_code_tests;

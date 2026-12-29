@@ -62,7 +62,7 @@ pub(crate) const GROUP_LIMITS: CoreLimits = CoreLimits {
     max_open_transfers: TRANSFERS,
     max_queued_packets: TRANSFERS,
     receive_window: WINDOW,
-    max_hosted_members: GROUP_SIZE,
+    max_hosted_members: if cfg!(feature = "host") { GROUP_SIZE } else { 0 },
     kept_owner_key_updates: KEPT_UPDATES,
     max_hosted_epochs: 0,
     max_admission_requests: 0,

@@ -123,8 +123,8 @@ impl Samples {
         GroupState {
             minor_version: OWN_MINOR_VERSION,
             owner_key_confirmation: self.owner_key_confirmation(),
-            group_state_number: 1,
-            host: 0,
+            group_state_number: Number::FIRST,
+            host: LineIndex::FIRST,
             max_session_lifetime: MIN_SESSION_LIFETIME,
             group_name_hash: self.hash(),
             application_data_hash: self.hash(),
@@ -144,12 +144,12 @@ impl Samples {
         }
     }
 
-    pub(super) fn proof(self, line_index: u16, path_hashes: usize) -> InclusionProof<'static> {
+    pub(super) fn proof(self, line_index: LineIndex, path_hashes: usize) -> InclusionProof<'static> {
         InclusionProof { line_index, path: Self::bytes(mul(self.lengths.hash, path_hashes)) }
     }
 
     pub(super) fn proven_line(self, path_hashes: usize) -> ProvenLine<'static> {
-        ProvenLine { line: self.line(), proof: self.proof(0, path_hashes) }
+        ProvenLine { line: self.line(), proof: self.proof(LineIndex::FIRST, path_hashes) }
     }
 
     pub(super) fn salted_name(name_length: usize) -> SaltedName<'static> {
@@ -163,7 +163,7 @@ impl Samples {
     /// The line of a receiver other than the host: line 1, with a key of its own.
     pub(super) fn receivers_line(self) -> NamedLine<'static> {
         let mut line = self.named_line(0, 1);
-        line.line.proof = self.proof(1, 0);
+        line.line.proof = self.proof(LineIndex::of(1), 0);
         line.line.line.member_key = keep(vec![RECEIVER_KEY_BYTE; self.lengths.device_key]);
         line
     }
@@ -173,8 +173,8 @@ impl Samples {
     }
 
     pub(super) fn two_neighbors(self, path_hashes: usize) -> KeyAbsenceProof<'static> {
-        let first = ProvenKey { key: self.hash(), proof: self.proof(0, path_hashes) };
-        let second = ProvenKey { key: self.hash(), proof: self.proof(1, path_hashes) };
+        let first = ProvenKey { key: self.hash(), proof: self.proof(LineIndex::FIRST, path_hashes) };
+        let second = ProvenKey { key: self.hash(), proof: self.proof(LineIndex::of(1), path_hashes) };
         KeyAbsenceProof { neighbors: list_of(self.suite, &[first, second], MAX_ABSENCE_NEIGHBORS) }
     }
 
@@ -206,9 +206,9 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: self.suite,
             group: self.group(),
-            group_state_number: 1,
-            host: 0,
-            host_number: 1,
+            group_state_number: Number::FIRST,
+            host: LineIndex::FIRST,
+            host_number: Number::FIRST,
             suspended: LineSet::EMPTY,
             revoked: LineSet::EMPTY,
             tail: &[],
@@ -242,7 +242,7 @@ impl Samples {
             epoch: 0,
             device: self.hash(),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             tail: &[],
             device_signature: Self::bytes(self.lengths.device_signature),
         }
@@ -254,7 +254,7 @@ impl Samples {
             epoch: 0,
             device: self.hash(),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             addressee: self.hash(),
             addressee_session: self.hash(),
             encapsulation: Self::bytes(self.lengths.encapsulation),
@@ -302,7 +302,7 @@ impl Samples {
         AnnouncementWithLine {
             minor_version: OWN_MINOR_VERSION,
             group_state_epoch: 0,
-            group_state_number: 1,
+            group_state_number: Number::FIRST,
             line: self.proven_line(path_hashes),
             announcement: Announcement::Session(self.session_announcement()),
             tail: &[],
@@ -360,7 +360,7 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             device_key: Self::bytes(self.lengths.device_key),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             code_number: self.hash(),
             binder: self.hash(),
             tail: &[],
@@ -375,7 +375,7 @@ impl Samples {
             group: self.group(),
             device_key: Self::bytes(self.lengths.device_key),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             code_number: self.hash(),
             addressee: self.hash(),
             addressee_session: self.hash(),
@@ -390,7 +390,7 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             device: self.hash(),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             code_number: self.hash(),
             addressee: self.hash(),
             addressee_session: self.hash(),
@@ -414,7 +414,7 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             device_key: Self::bytes(self.lengths.device_key),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             pbkdf_salt: Self::bytes(self.lengths.short_code_salt.unwrap_or(0)),
             pbkdf_iterations: self.pbkdf_iterations(),
             tail: &[],
@@ -429,7 +429,7 @@ impl Samples {
             group: self.group(),
             device_key: Self::bytes(self.lengths.device_key),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             addressee: self.hash(),
             addressee_session: self.hash(),
             encapsulation: Self::bytes(self.lengths.encapsulation),
@@ -444,7 +444,7 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             device: self.hash(),
             session_key: Self::bytes(self.lengths.session_key),
-            boot_count: 1,
+            boot_count: Number::FIRST,
             addressee: self.hash(),
             addressee_session: self.hash(),
             encapsulation: Self::bytes(self.lengths.encapsulation),
@@ -510,7 +510,7 @@ impl Samples {
 
     pub(super) fn group_state_update(self) -> GroupStateUpdatePacketContent<'static> {
         GroupStateUpdatePacketContent {
-            group_state_number: 1,
+            group_state_number: Number::FIRST,
             owner_key_updates: List::empty(self.suite),
             group_state: self.group_state(HOST_AND_RECEIVER_LINES),
             group_name: Self::salted_name(1),
@@ -525,13 +525,13 @@ impl Samples {
     pub(super) fn packet_contents(self) -> Vec<PacketContent<'static>> {
         vec![
             PacketContent::Setup(SetupPacketContent {
-                group_state_number: 1,
+                group_state_number: Number::FIRST,
                 transfer_number: MIN_TRANSFER_NUMBER,
                 max_transfer_length: MIN_TRANSFER_LENGTH,
                 application_protocol: 0,
             }),
             PacketContent::Data(DataPacketContent {
-                group_state_number: 1,
+                group_state_number: Number::FIRST,
                 transfer_number: MIN_TRANSFER_NUMBER,
                 packet_number: MIN_PACKET_NUMBER,
                 end_of_transfer: true,
@@ -542,14 +542,17 @@ impl Samples {
             PacketContent::Bootstrap(BootstrapPacketContent {
                 group_state: self.group_state(1),
                 host_line: self.line(),
-                host_line_proof: self.proof(0, 0),
+                host_line_proof: self.proof(LineIndex::FIRST, 0),
             }),
             PacketContent::BootstrapAck(BootstrapAckPacketContent {
                 proposed_display_name: DisplayName(Self::bytes(MAX_DISPLAY_NAME_LENGTH)),
             }),
             PacketContent::UpdateUnavailable(UpdateUnavailablePacketContent),
-            PacketContent::StateRequest(StateRequestPacketContent { group_state_number: 1 }),
-            PacketContent::Line(LinePacketContent { group_state_number: 1, named_line: self.named_line(0, 1) }),
+            PacketContent::StateRequest(StateRequestPacketContent { group_state_number: Number::FIRST }),
+            PacketContent::Line(LinePacketContent {
+                group_state_number: Number::FIRST,
+                named_line: self.named_line(0, 1),
+            }),
             PacketContent::Evidence(EvidencePacketContent { evidence: self.evidence(true) }),
         ]
     }
@@ -602,4 +605,47 @@ impl Samples {
         }
         messages
     }
+}
+
+/// `message` in a later minor version and with `tail`; `None` for a packet, which has no tail.
+pub(crate) fn with_tail<'a>(message: &AnyMessage<'a>, tail: &'a [u8]) -> Option<AnyMessage<'a>> {
+    macro_rules! with_tail {
+        ($($kind:ident),* $(,)?) => {
+            match *message {
+                AnyMessage::Packet(_) => None,
+                $(AnyMessage::$kind(fields) => {
+                    Some(AnyMessage::$kind($kind { minor_version: OWN_MINOR_VERSION + 1, tail, ..fields }))
+                })*
+            }
+        };
+    }
+    with_tail!(
+        GroupState,
+        FullGroupState,
+        DisplayNames,
+        GroupClosure,
+        OwnerKeyUpdate,
+        GroupStateCertificate,
+        SessionAnnouncement,
+        AddressedSessionAnnouncement,
+        CopiedKeyEvidence,
+        BootstrappingCode,
+        BootstrappingCodeNamedDevice,
+        BootstrappingCodeFromDevice,
+        NewDeviceAnnouncement,
+        BootstrapHostAnnouncement,
+        BootstrapDeviceAnnouncement,
+        HostLine,
+        AnnouncementWithLine,
+        ShortCodeAnnouncement,
+        ShortCodeHostAnnouncement,
+        ShortCodeDeviceAnnouncement,
+        ShortCodeConfirmation,
+        KeyNotInGroup,
+        AnnouncementWithState,
+        ShortCodeDeviceConfirmation,
+        GroupCopy,
+        RecoveryKeyProof,
+        OwnerKeyConfirmation,
+    )
 }

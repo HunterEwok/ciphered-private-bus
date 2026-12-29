@@ -41,8 +41,8 @@ const LIMITS: CoreLimits = CoreLimits { max_admission_requests: 1, max_bootstrap
 const NUMBER_LENGTH: usize = 4;
 /// Where the minor version stands in the header of a message.
 const MINOR_VERSION_PLACE: usize = 1;
-/// The bit a test changes.
-const CHANGED: u8 = 1;
+/// The bit of a byte that the tests change: not the lowest one, which makes a boot count of 1 no number.
+const CHANGED: u8 = 1 << 1;
 
 /// How the new device is bootstrapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,7 +201,9 @@ fn check_of_changed(suite: CipherSuite, code: Code, name: &str) -> Rule {
         ("device_signature" | "minor_version", _) => Rule::Once,
         // The binder is over every other field.
         (_, Code::Long) => Rule::BootstrappingCode,
-        ("session_key" | "boot_count", Code::Short) => Rule::Session,
+        ("session_key", Code::Short) => Rule::Session,
+        // A higher boot count is that of a later session, which the device did not sign.
+        ("boot_count", Code::Short) => Rule::Signature,
         ("pbkdf_iterations", Code::Short) if has_sespake(suite) => Rule::Malformed,
         (_, Code::Short) => Rule::Once,
     }

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The message vectors of `crates/cpb/testdata/`: every vector is read as the receiver reads it, taken or
+//! The message vectors of `vectors/`: every vector is read as the receiver reads it, taken or
 //! discarded as the vector says, with the check it names; what is taken is compared with the
 //! value of the vector field by field and written back to the same bytes.
 //!
-//! Signatures, hashes and encapsulations in the vectors are random bytes of the right length: the
-//! vectors check how bytes are read, not the cryptography. The labels of the structures the core
+//! Hashes and encapsulations in the vectors are random bytes of the right length: the vectors check how
+//! bytes are read, not the cryptography. Their signatures are those of the keys of the file, which the
+//! tests of the core check. The labels of the structures the core
 //! builds itself are random stand-ins too; where the core writes the label the text fixes, the
 //! comparison puts the vector's label in its place.
 
@@ -19,7 +20,7 @@ use super::frame::read_whole;
 use super::unit_samples::{Samples, VecSink, add, keep, list_of};
 use super::*;
 
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-c4ce412/format");
+pub(crate) const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -65,7 +66,7 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-fn unhex(text: &str) -> &'static [u8] {
+pub(crate) fn unhex(text: &str) -> &'static [u8] {
     assert_eq!(text.len() % HEX_DIGITS_PER_BYTE, 0, "hexadecimal of whole bytes");
     let bytes = (0..text.len())
         .step_by(HEX_DIGITS_PER_BYTE)
@@ -120,6 +121,18 @@ macro_rules! json_numbers {
 
 json_numbers!(u8, u16, u32, u64);
 
+impl Json for Number {
+    fn json(&self, _suite: CipherSuite) -> Value {
+        Value::from(self.get())
+    }
+}
+
+impl Json for LineIndex {
+    fn json(&self, _suite: CipherSuite) -> Value {
+        Value::from(self.get())
+    }
+}
+
 /// A flag is written as its byte (`end_of_transfer`, format 9.5).
 impl Json for bool {
     fn json(&self, _suite: CipherSuite) -> Value {
@@ -154,7 +167,7 @@ impl Json for DisplayName<'_> {
 impl Json for LineSet<'_> {
     fn json(&self, suite: CipherSuite) -> Value {
         object(vec![
-            ("list", Value::Array(self.written_list().map(Value::from).collect())),
+            ("list", Value::Array(self.written_list().map(LineIndex::get).map(Value::from).collect())),
             ("runs", Value::Array(self.written_runs().map(|run| run.json(suite)).collect())),
             ("bitmap", Value::from(hex(self.written_bitmap()))),
         ])
@@ -528,7 +541,7 @@ fn kind_of(value: &Value) -> MessageKind {
     MessageKind::ALL.iter().copied().find(|kind| snake(&format!("{kind:?}")) == name).unwrap()
 }
 
-fn group_of(value: &Value) -> Group<'static> {
+pub(crate) fn group_of(value: &Value) -> Group<'static> {
     Group {
         confirming_key: bytes_of(&value["confirming_key"]),
         epoch: number(&value["epoch"]),
@@ -611,11 +624,11 @@ fn build(name: &str, value: &Value, suite: CipherSuite) -> Option<Vec<u8>> {
                 group: group_of(&value["group"]),
                 sender: bytes_of(&value["sender"]),
                 sender_session: bytes_of(&value["sender_session"]),
-                sender_boot_count: number(&value["sender_boot_count"]),
+                sender_boot_count: Number::of(number(&value["sender_boot_count"])),
                 sender_encapsulation: bytes_of(&value["sender_encapsulation"]),
                 receiver: bytes_of(&value["receiver"]),
                 receiver_session: bytes_of(&value["receiver_session"]),
-                receiver_boot_count: number(&value["receiver_boot_count"]),
+                receiver_boot_count: Number::of(number(&value["receiver_boot_count"])),
                 receiver_encapsulation: bytes_of(&value["receiver_encapsulation"]),
             }
             .write(&mut sink)
@@ -625,7 +638,7 @@ fn build(name: &str, value: &Value, suite: CipherSuite) -> Option<Vec<u8>> {
             BinderInput {
                 device_key: bytes_of(&value["device_key"]),
                 session_key: bytes_of(&value["session_key"]),
-                boot_count: number(&value["boot_count"]),
+                boot_count: Number::of(number(&value["boot_count"])),
             }
             .write(suite, &mut sink)
             .unwrap();

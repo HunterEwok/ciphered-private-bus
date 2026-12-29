@@ -223,9 +223,13 @@ mod unit_short_code_state;
 #[cfg(test)]
 mod unit_short_code_support;
 #[cfg(test)]
+mod unit_signature_content;
+#[cfg(test)]
 mod unit_state;
 #[cfg(test)]
 mod unit_support;
+#[cfg(test)]
+mod unit_tails;
 #[cfg(test)]
 mod unit_take_copy;
 #[cfg(test)]
@@ -270,12 +274,12 @@ use self::store::{StoreContent, StoreQueue, StoreSlot};
 use self::taken_sessions::TakenSessionSlot;
 use self::transfers::{QueueSlot, TransferSlot, TransferState};
 use self::transmit::Lending;
-use crate::codec::{CipherSuite, Label, MessageKind, RefHashInput, RefHashValue, label};
+use crate::codec::{CipherSuite, Label, MessageKind, Number, RefHashInput, RefHashValue, label};
 use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, SuiteCrypto, library_signer, suite_crypto};
 use crate::status::Status;
 
-/// The tables of a core, in the memory the application gives (`api.md` 2.2).
-#[derive(Debug)]
+/// The tables of a core, in the memory the application gives (`api.md` 2.2). Their `Debug` shows nothing of it:
+/// it may hold secrets of a core that was there before.
 pub struct Tables<'m> {
     /// The records to store, `max_queued_outputs` entries.
     pub store: &'m mut [StoreSlot],
@@ -303,6 +307,12 @@ pub struct Tables<'m> {
     pub requests: &'m mut [RequestSlot],
     /// The areas of bytes, [`config::ByteAreas::total`] bytes.
     pub bytes: &'m mut [u8],
+}
+
+impl core::fmt::Debug for Tables<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("Tables").finish_non_exhaustive()
+    }
 }
 
 impl Tables<'_> {
@@ -336,8 +346,7 @@ impl Tables<'_> {
     }
 }
 
-/// The areas of bytes of a core.
-#[derive(Debug)]
+/// The areas of bytes of a core. Their `Debug` shows none of them: many hold secrets.
 struct Areas<'m> {
     record_in: &'m mut [u8],
     record_out: &'m mut [u8],
@@ -463,6 +472,12 @@ fn split_each<const PARTS: usize>(
         (*part, rest) = core::mem::take(&mut rest).split_at_mut_checked(length)?;
     }
     Some((parts, rest))
+}
+
+impl core::fmt::Debug for Areas<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("Areas").finish_non_exhaustive()
+    }
 }
 
 impl<'m> Areas<'m> {
@@ -918,13 +933,13 @@ pub struct CoreState {
     pub cipher_suite: Option<CipherSuite>,
     /// The epoch it holds; 0 without a group.
     pub epoch: u16,
-    /// The number of the group state it holds; 0 without a group.
-    pub group_state_number: u32,
-    /// The host number of the group state certificate it holds, for the host the last one it issued; 0
-    /// without one, and for a group member until it has taken one in the epoch it is in.
-    pub host_number: u32,
-    /// The boot count of its session, or the last one stored before it.
-    pub boot_count: u32,
+    /// The number of the group state it holds; `None` without one.
+    pub group_state_number: Option<Number>,
+    /// The host number of the group state certificate it holds, for the host the last one it issued;
+    /// `None` without one, and for a group member until it has taken one in the epoch it is in.
+    pub host_number: Option<Number>,
+    /// The boot count of its session, or the last one stored before it, if there was one.
+    pub boot_count: Option<Number>,
     /// Whether it took a group state certificate in this session, and so may send transfers.
     pub ready: bool,
     /// Whether the group state certificate it holds suspends its outgoing transfers.
@@ -980,19 +995,19 @@ pub struct Core<'m> {
     time: u64,
     random: RandomSource,
     device_key: Option<DeviceKey>,
-    /// The boot count of the current session, or of the last one.
-    boot_count: u32,
-    /// The highest boot count known to be in nonvolatile memory.
-    stored_boot_count: u32,
+    /// The boot count of the current session, or of the last one; `None` before the first.
+    boot_count: Option<Number>,
+    /// The highest boot count known to be in nonvolatile memory, if any is.
+    stored_boot_count: Option<Number>,
     boot_record_loaded: bool,
     /// The number of the group state that removed the device, from its record given back
     /// (format 7.6).
-    removed_by: Option<u32>,
+    removed_by: Option<Number>,
     /// The code number the event polled last names, which it lends ([`Self::event_code_number`]).
     polled_code_number: KeyReference,
     /// The number of the group state it was shown in bootstrapping, from its record given back, until
     /// the first session takes the records (goal 2).
-    shown_group_state: Option<u32>,
+    shown_group_state: Option<Number>,
     /// Where that record stands in nonvolatile memory.
     shown_record: store::RecordPlace,
     /// Where the record of the Group of a group shown stands, until the device holds that group.
@@ -1025,7 +1040,7 @@ pub struct Core<'m> {
     group: Option<HeldGroup>,
     /// The epoch and the number of the group state held about which it reported another one under that
     /// number (goal 2), which it does once. No record has them.
-    reported_conflict: Option<(u16, u32)>,
+    reported_conflict: Option<(u16, Number)>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
     transmit: Option<Lending>,
@@ -1046,7 +1061,7 @@ pub struct Core<'m> {
     /// timeout or with the next session.
     next_records_wait: bool,
     /// The number of the group state held, if its display names came after it and are not reported yet.
-    names_to_report: Option<u32>,
+    names_to_report: Option<Number>,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
     /// An end of the part the device has in the group, whose record is being written (see
@@ -1123,8 +1138,8 @@ impl<'m> Core<'m> {
             time: 0,
             random: RandomSource::new(),
             device_key: None,
-            boot_count: 0,
-            stored_boot_count: 0,
+            boot_count: None,
+            stored_boot_count: None,
             boot_record_loaded: false,
             removed_by: None,
             polled_code_number: KeyReference::default(),
@@ -1242,6 +1257,21 @@ impl<'m> Core<'m> {
         }
     }
 
+    /// Whether the core serves its application: one that was wiped or refused a record does nothing more
+    /// (`api.md` 3.4; A.3, `cpb_core_load_record`).
+    pub(crate) const fn serves(&self) -> bool {
+        !matches!(self.phase, Phase::RecordRefused | Phase::Wiped)
+    }
+
+    /// Refuses every call on a wiped core, and on one that refused a record every call but those that tell
+    /// what happened to it and [`Self::wipe`].
+    const fn check_serves(&self) -> Result<(), Failure> {
+        if matches!(self.phase, Phase::RecordRefused) {
+            return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+        }
+        self.check_not_wiped()
+    }
+
     /// Refuses every call on a wiped core.
     const fn check_not_wiped(&self) -> Result<(), Failure> {
         if matches!(self.phase, Phase::Wiped) {
@@ -1253,7 +1283,7 @@ impl<'m> Core<'m> {
     /// Whether records were given back that the core has not taken yet: it takes them with its first
     /// session, or with the time it is told next if they make it a host without a group state (`api.md`
     /// 5.3). Until then more of them may come, in any order (`api.md` 3.1).
-    const fn holds_records_not_taken(&self) -> bool {
+    pub(super) const fn holds_records_not_taken(&self) -> bool {
         matches!(self.phase, Phase::Loading)
             && !matches!(self.records_given, GivenRecords::None)
             && !self.group_taken.taken
@@ -1293,9 +1323,9 @@ impl<'m> Core<'m> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a value that names no mode; `CPB_STATUS_WRONG_STATE` after
-    /// [`Self::wipe`].
+    /// [`Self::wipe`] or a refused record.
     pub fn set_diagnostics_mode(&mut self, mode: u32) -> Result<(), Status> {
-        let result = self.check_not_wiped().and_then(|()| {
+        let result = self.check_serves().and_then(|()| {
             DiagnosticsMode::from_value(mode)
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_DIAGNOSTICS, here!()))
         });
@@ -1341,7 +1371,7 @@ impl<'m> Core<'m> {
 
     /// Makes the seed of this startup and queues the record of `boot_count` with it. Nothing
     /// changes when it fails.
-    fn make_startup_seed(&mut self, boot_count: u32) -> Result<u32, Failure> {
+    fn make_startup_seed(&mut self, boot_count: Option<Number>) -> Result<u32, Failure> {
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
@@ -1365,12 +1395,12 @@ impl<'m> Core<'m> {
     /// without a group state; until then a call that changes the device, its group, its codes or its
     /// records gives `CPB_STATUS_WRONG_STATE` and changes nothing. A device that was given no record of
     /// a device key takes them as it makes or names its key ([`Self::generate_device_key`],
-    /// [`Self::set_external_device_key`]).
+    /// [`Self::set_external_device_key`]), and one that was given none takes none after it.
     ///
     /// # Errors
     ///
     /// - `CPB_STATUS_WRONG_STATE` after the session started or the core took the records given
-    ///   back, after a refused record, after [`Self::wipe`], or for the record of the random seed
+    ///   back, after the core made or was named its device key, after a refused record, after [`Self::wipe`], or for the record of the random seed
     ///   once the seed of this startup is made.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order, past the length of the record or
     ///   of another record begun before, and for `CPB_RECORD_GROUP_COPY`, which is not given back;
@@ -1415,7 +1445,7 @@ impl<'m> Core<'m> {
         if RecordKind::from_value(record_kind).is_some_and(RecordKind::is_kept_by_host) {
             HostPart::required(here!())?;
         }
-        self.check_not_wiped()?;
+        self.check_serves()?;
         // A start of a session that failed took the records given back.
         if self.phase != Phase::Loading || self.group_taken.taken {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
@@ -1551,8 +1581,9 @@ impl<'m> Core<'m> {
                     self.areas.erase_device_key();
                     return Err(record_failure(refusal, here!()));
                 }
-                self.device_key = Some(DeviceKey { suite: record.suite, location: record.location, stored: true });
-                Ok(())
+                let suite = record.suite;
+                self.device_key = Some(DeviceKey { suite, location: record.location, stored: true });
+                self.check_registration_suite(suite).map_err(|refusal| record_failure(refusal, here!()))
             }
             RecordKind::BootCountAndSeed => {
                 let (boot_count, persistent) =
@@ -1578,9 +1609,10 @@ impl<'m> Core<'m> {
                 kept.copy_from_slice(bytes);
                 self.load_copied_reference(index, kept).map_err(|refusal| record_failure(refusal, here!()))
             }
-            RecordKind::ShortCodeRegistration | RecordKind::ShortCodeFailures => {
-                self.load_short_code_record(kind, length).map_err(|refusal| record_failure(refusal, here!()))
-            }
+            RecordKind::ShortCodeRegistration | RecordKind::ShortCodeFailures => self
+                .load_short_code_record(kind, length)
+                .and_then(|()| self.device_key.map_or(Ok(()), |key| self.check_registration_suite(key.suite)))
+                .map_err(|refusal| record_failure(refusal, here!())),
             RecordKind::OwnerKeyUpdate | RecordKind::OldestKeptEpoch | RecordKind::HostedGroup => {
                 self.load_kept_record(kind, index, length).map_err(|refusal| record_failure(refusal, here!()))
             }
@@ -1643,21 +1675,22 @@ impl<'m> Core<'m> {
     /// (`api.md` 5.2; format 6.1, 6.2, 6.7). A set that is refused makes the core unusable, as a
     /// refused record does.
     fn take_group_records(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
-        let taken = self.take_owner_records(key).and_then(|without_state| {
-            if without_state {
-                return Ok(None);
-            }
-            let taken = self.take_group_set(key)?;
-            self.check_closure_record()?;
-            if let Some(held) = taken {
-                self.take_kept_epochs(held.suite, held.epoch, Some(held.state_epoch))?;
-                if self.former_host.deletes() {
-                    self.kept.drop_before(u32::from(held.epoch));
+        let taken =
+            self.check_closure_has_group().and_then(|()| self.take_owner_records(key)).and_then(|without_state| {
+                if without_state {
+                    return Ok(None);
                 }
-                self.take_given_management(held)?;
-            }
-            Ok(taken)
-        });
+                let taken = self.take_group_set(key)?;
+                self.check_closure_record()?;
+                if let Some(held) = taken {
+                    self.take_kept_epochs(held.suite, held.epoch, Some(held.state_epoch))?;
+                    if self.former_host.deletes() {
+                        self.kept.drop_before(u32::from(held.epoch));
+                    }
+                    self.take_given_management(held)?;
+                }
+                Ok(taken)
+            });
         if let Err(failure) = &taken
             && failure.status != Status::Internal
         {
@@ -1947,13 +1980,9 @@ impl<'m> Core<'m> {
     /// `location`. Records given back before do not stand in the way: a device that was given no
     /// record of a device key is a new one (`api.md` 3.1).
     fn check_new_device_key(&self, location: KeyLocation) -> Result<(), Failure> {
-        self.check_not_wiped()?;
-        match self.phase {
-            Phase::Stopped(_) => return Err(Failure::new(Status::Stopped, SECTION_START, here!())),
-            Phase::RecordRefused | Phase::Wiped => {
-                return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
-            }
-            Phase::Loading | Phase::Started => {}
+        self.check_serves()?;
+        if matches!(self.phase, Phase::Stopped(_)) {
+            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
         }
         if self.config.device_key_location() != location || self.device_key.is_some() || self.loading.is_some() {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
@@ -1964,15 +1993,19 @@ impl<'m> Core<'m> {
     /// Takes the records given back to a device that holds no device key, as it makes or names one: that
     /// is when such a device takes them, as another does with its first session, and none comes after it
     /// (`api.md` 3.1). A device without a device key holds no record but that of the boot count and the
-    /// random seed and the registration of a printed short bootstrapping code (`api.md` 2.5, 7.3): any
-    /// other set is refused, and the core goes no further.
-    fn take_records_without_a_key(&mut self) -> Result<(), Failure> {
+    /// random seed and the registration of a printed short bootstrapping code for the cipher suite of that
+    /// key, `suite` (`api.md` 2.5, 7.3): any other set is refused, and the core goes no further.
+    fn take_records_without_a_key(&mut self, suite: CipherSuite) -> Result<(), Failure> {
         if !self.holds_records_not_taken() {
             return Ok(());
         }
         if self.records_given != GivenRecords::OfNoKey {
             self.refuse_records();
             return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()));
+        }
+        if let Err(refusal) = self.check_registration_suite(suite) {
+            self.refuse_records();
+            return Err(record_failure(refusal, here!()));
         }
         self.group_taken = TakenGroup::holding(None);
         Ok(())
@@ -1988,7 +2021,7 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
     /// - `CPB_STATUS_INVALID_RECORD` if records were given back, no device key among them, and one
     ///   of them is neither the record of the boot count and the random seed nor the registration
-    ///   of a short bootstrapping code; the core then takes no further step. Otherwise the call
+    ///   of a short bootstrapping code for `cipher_suite`; the core then takes no further step. Otherwise the call
     ///   takes the records given back, and none is given back after it.
     /// - `CPB_STATUS_NEEDS_ENTROPY`, or `CPB_STATUS_SEED_NOT_STORED` until the record of the seed
     ///   of this startup is confirmed: the call then queued that record, if it was not queued yet.
@@ -2001,7 +2034,7 @@ impl<'m> Core<'m> {
     fn make_device_key(&mut self, cipher_suite: u32) -> Result<(), Failure> {
         self.check_new_device_key(KeyLocation::InLibrary)?;
         let suite = self.configured_suite(cipher_suite)?;
-        self.take_records_without_a_key()?;
+        self.take_records_without_a_key(suite)?;
         self.ready_random()?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
@@ -2034,6 +2067,7 @@ impl<'m> Core<'m> {
             return Err(failure);
         }
         self.device_key = Some(DeviceKey { suite, location: KeyLocation::InLibrary, stored: false });
+        self.group_taken = TakenGroup::holding(None);
         self.queue_record(StoreContent::DeviceKey)?;
         self.step(SECTION_START, here!());
         Ok(())
@@ -2062,7 +2096,7 @@ impl<'m> Core<'m> {
         if public_key.len() != suite.lengths().device_key {
             return Err(Failure::new(Status::InvalidArgument, SECTION_START, here!()));
         }
-        self.take_records_without_a_key()?;
+        self.take_records_without_a_key(suite)?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
@@ -2073,15 +2107,17 @@ impl<'m> Core<'m> {
             .ok_or_else(|| Failure::new(Status::Internal, SECTION_START, here!()))?;
         target.copy_from_slice(public_key);
         self.device_key = Some(DeviceKey { suite, location: KeyLocation::External, stored: false });
+        self.group_taken = TakenGroup::holding(None);
         self.queue_record(StoreContent::DeviceKey)?;
         self.step(SECTION_START, here!());
         Ok(())
     }
 
-    /// The public key of the device (`cpb_core_get_device_key`), or `None` if the core holds none.
+    /// The public key of the device (`cpb_core_get_device_key`), or `None` if the core holds none or
+    /// refused a record.
     #[must_use]
     pub fn device_public_key(&self) -> Option<&[u8]> {
-        let key = self.device_key.filter(|_| !matches!(self.phase, Phase::Wiped))?;
+        let key = self.device_key.filter(|_| self.serves())?;
         self.areas.device_public.get(..key.suite.lengths().device_key)
     }
 
@@ -2129,16 +2165,12 @@ impl<'m> Core<'m> {
     }
 
     fn begin_session(&mut self) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         if self.ends_after_deletions() {
             return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
         }
-        match self.phase {
-            Phase::Stopped(_) => return Err(Failure::new(Status::Stopped, SECTION_START, here!())),
-            Phase::RecordRefused | Phase::Wiped => {
-                return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
-            }
-            Phase::Loading | Phase::Started => {}
+        if matches!(self.phase, Phase::Stopped(_)) {
+            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
         }
         let Some(key) = self.device_key.filter(|_| self.loading.is_none()) else {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
@@ -2204,15 +2236,15 @@ impl<'m> Core<'m> {
             return Err(Failure::new(Status::Stopped, SECTION_NUMBERS, here!()));
         };
         let store_id = if self.random.startup_seed_made() {
-            self.queue_record(StoreContent::BootCountAndSeed { boot_count, seed_number: 0 })?
+            self.queue_record(StoreContent::BootCountAndSeed { boot_count: Some(boot_count), seed_number: 0 })?
         } else {
-            self.make_startup_seed(boot_count)?
+            self.make_startup_seed(Some(boot_count))?
         };
         // The session that was on ends here, once nothing can fail (format 7.1).
         self.end_own_session();
         self.retry_failed_records();
         self.transmit = None;
-        self.boot_count = boot_count;
+        self.boot_count = Some(boot_count);
         self.group = group;
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
@@ -2303,11 +2335,11 @@ impl<'m> Core<'m> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`]; `CPB_STATUS_INTERNAL` if a record cannot be
-    /// written, a defect.
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record; `CPB_STATUS_INTERNAL` if a
+    /// record cannot be written, a defect.
     pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
         let result = self
-            .check_not_wiped()
+            .check_serves()
             .map(|()| {
                 if !matches!(self.phase, Phase::Stopped(_)) {
                     let advanced = self.advance_management();
@@ -2449,7 +2481,7 @@ impl<'m> Core<'m> {
     /// Writes the next record into the area of records lent if none is being lent, and gives the
     /// slot and the bounds of its next part.
     fn next_store_part(&mut self) -> Result<Option<(usize, usize, usize)>, Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         if self.store.lending().is_none() {
             let next = StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other));
@@ -2606,14 +2638,15 @@ impl<'m> Core<'m> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a `store_id` of no record polled whole and not yet
-    /// confirmed, or a result other than the two; `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// confirmed, or a result other than the two; `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a
+    /// refused record.
     pub fn confirm_store(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Status> {
         let outcome = self.take_confirmation(store_id, result, underlying_code);
         self.finish(outcome)
     }
 
     fn take_confirmation(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         let written = match Status::from_value(result) {
             Some(Status::Ok) => true,
             Some(Status::StorageFailed) => false,
@@ -2701,7 +2734,7 @@ impl<'m> Core<'m> {
     }
 
     /// Takes the confirmation of the record `store_id` of a boot count and a random seed.
-    fn boot_count_stored(&mut self, store_id: u32, boot_count: u32, seed_number: u32, written: bool) {
+    fn boot_count_stored(&mut self, store_id: u32, boot_count: Option<Number>, seed_number: u32, written: bool) {
         let session = self.session.as_mut().filter(|session| session.store_id == store_id);
         if written {
             self.random.seed_stored(seed_number);
@@ -2725,9 +2758,9 @@ impl<'m> Core<'m> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record.
     pub fn poll_event(&mut self) -> Result<Option<(Event, u64)>, Status> {
-        let result = self.check_not_wiped();
+        let result = self.check_serves();
         self.finish(result)?;
         self.advance_and_log();
         let polled = self.events.pop(self.event_table);
@@ -2770,12 +2803,6 @@ impl<'m> Core<'m> {
         }
     }
 
-    /// Whether the core has been wiped.
-    #[must_use]
-    pub(crate) const fn is_wiped(&self) -> bool {
-        matches!(self.phase, Phase::Wiped)
-    }
-
     /// The snapshot of what the core holds (`cpb_core_get_state`).
     #[must_use]
     pub fn state(&self) -> CoreState {
@@ -2803,14 +2830,14 @@ impl<'m> Core<'m> {
                 .map(|group| self.epoch_reported().unwrap_or(group.epoch))
                 .or(without_state.map(|without| without.epoch))
                 .unwrap_or(0),
-            group_state_number: group.map_or(0, |group| group.group_state_number),
+            group_state_number: group.map(|group| group.group_state_number),
             host_number: match self.hosted.and_then(|hosted| hosted.issued) {
-                Some(issued) => issued.host_number,
+                Some(issued) => Some(issued.host_number),
                 // Of a certificate of the epoch before it keeps only what its record needs (format 6.7).
                 None => group
                     .filter(|group| !group.waits_for_state())
                     .and_then(|group| group.certificate)
-                    .map_or(0, |certificate| certificate.host_number),
+                    .map(|certificate| certificate.host_number),
             },
             boot_count: self.boot_count,
             ready: self.is_ready(),
@@ -2869,8 +2896,8 @@ impl<'m> Core<'m> {
         self.areas.erase();
         self.clear_tables();
         self.device_key = None;
-        self.boot_count = 0;
-        self.stored_boot_count = 0;
+        self.boot_count = None;
+        self.stored_boot_count = None;
         self.boot_record_loaded = false;
         self.removed_by = None;
         self.polled_code_number = KeyReference::default();

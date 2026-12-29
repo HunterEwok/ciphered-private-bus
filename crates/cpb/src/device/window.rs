@@ -11,6 +11,8 @@
 //! A receiver marks the numbers it takes; a sender marks the numbers the application gives, to
 //! say the lowest one not yet given.
 
+use crate::codec::Number;
+
 /// Bits of one byte of the window.
 const BITS_PER_BYTE: u32 = 8;
 
@@ -75,12 +77,16 @@ impl Window {
 
     /// The lowest number neither marked nor forgotten, as far as the window remembers.
     #[must_use]
-    pub(crate) const fn lowest_unmarked(self) -> u32 {
-        self.prefix.saturating_add(1)
+    pub(crate) const fn lowest_unmarked(self) -> Number {
+        match Number::new(self.prefix.saturating_add(1)) {
+            Some(number) => number,
+            None => Number::FIRST,
+        }
     }
 
     /// Marks `number` in a window of `width` numbers whose bits are `bits`.
-    pub(crate) fn mark(&mut self, bits: &mut [u8], width: u32, number: u32) -> Mark {
+    pub(crate) fn mark(&mut self, bits: &mut [u8], width: u32, number: Number) -> Mark {
+        let number = number.get();
         if number <= self.threshold {
             return Mark::Forgotten;
         }

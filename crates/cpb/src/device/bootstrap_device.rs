@@ -28,14 +28,14 @@ use zeroize::Zeroize;
 use super::bootstrap_checks::{
     AnsweringHost, ExchangeSide, check_bootstrap_packet, check_host_answer, write_new_device_content,
 };
-use super::bootstrap_codes::{CodeNames, CodeSecret, ReadCode, code_number, read_code, write_code};
+use super::bootstrap_codes::{CodeNames, CodeSecret, ReadCode, code_number, code_refused, read_code, write_code};
 use super::bootstrap_exchange::{
     OWN_EXCHANGE, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
 };
 use super::bootstrap_host::refusal;
 use super::epoch::names_its_confirming_key;
 use super::events::Event;
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS, SECTION_START, here};
+use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_START, here};
 use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::manage_records::Leftover;
@@ -49,8 +49,8 @@ use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, BootstrapAckPacketContent, BootstrapHostAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH,
-    CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, OWN_MINOR_VERSION,
-    PacketContent, ProvenLine, Sink, SliceWriter, label,
+    CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, Number,
+    OWN_MINOR_VERSION, PacketContent, ProvenLine, Sink, SliceWriter, label,
 };
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -122,12 +122,12 @@ struct ShownWriting {
     /// Whether one of the records could not be written: all are asked for again later.
     failed: bool,
     /// The number of the group state.
-    group_state_number: u32,
+    group_state_number: Number,
 }
 
 impl ShownWriting {
     /// The records of the group state numbered `group_state_number`, none of them queued yet.
-    const fn new(group_state_number: u32) -> Self {
+    const fn new(group_state_number: Number) -> Self {
         Self { marked: false, queued: 0, written: 0, mark_queued: false, failed: false, group_state_number }
     }
 }
@@ -243,8 +243,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_INVALID_ARGUMENT` for bytes that are no bootstrapping code in the cipher suite of
     ///   the device key, a code that names another device, a name of no or too many bytes, and with
     ///   `CPB_CHECK_RECOVERY_KEY` for a code whose Group names its own confirming key as its recovery key.
-    /// - `CPB_STATUS_CAPACITY` for a code of a later minor version that is longer than those of this one, if
-    ///   the core has no room for it beside a name of this length.
+    /// - `CPB_STATUS_CAPACITY` for a code of a later minor version whose tail is longer than any may be.
     /// - The errors of [`Self::start_session`].
     pub fn start_bootstrapping(&mut self, now: u64, code: &[u8], name: &[u8]) -> Result<(), Status> {
         if self.phase != Phase::Wiped {
@@ -267,7 +266,7 @@ impl Core<'_> {
         if name.is_empty() || name.len() > MAX_DISPLAY_NAME_LENGTH {
             return Err(invalid(here!()));
         }
-        let read = read_code(code, suite).map_err(|rule| invalid(here!()).with_rule(rule))?;
+        let read = read_code(code, suite).map_err(|rule| code_refused(rule, here!()))?;
         if read.names.new_device().is_some_and(|named| named != device.as_bytes()) {
             return Err(invalid(here!()).with_rule(Rule::BootstrappingCode));
         }
@@ -277,11 +276,6 @@ impl Core<'_> {
             if names_its_confirming_key(crypto, &group)? {
                 return Err(invalid(here!()).with_rule(Rule::RecoveryKey));
             }
-        }
-        // The place is that of the longest code of this minor version: one of a later version may be longer.
-        if self.areas.own_code.len() < code.len().saturating_add(name.len()) {
-            let longer = Failure::new(Status::Capacity, SECTION_LIMITS, here!());
-            return Err(longer.with_rule(Rule::Capacity));
         }
         self.begin_session()?;
         let (place, rest) = self.areas.own_code.split_at_mut_checked(code.len()).ok_or_else(|| internal(here!()))?;
@@ -456,8 +450,11 @@ impl Core<'_> {
         // Before its announcement is made the device has none a host could answer.
         let session = self.announced_session().ok_or_else(|| none(here!()))?;
         // It answers one host: the first that checks (format 8.4).
-        if self.exchange(OWN_EXCHANGE).is_some() {
-            return Err(discard(Rule::Once, SECTION_HOST_ANSWER, here!()));
+        if let Some(exchange) = self.exchange(OWN_EXCHANGE) {
+            // The answer it took has the number of its code.
+            let of_code = announcement.code_number == exchange.code_number.as_bytes();
+            let rule = if of_code { Rule::Once } else { Rule::BootstrappingCode };
+            return Err(discard(rule, SECTION_HOST_ANSWER, here!()));
         }
         let (suite, crypto) = self.group_crypto()?;
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
@@ -744,7 +741,7 @@ impl Core<'_> {
             return Ok(());
         }
         let link = PeerLink { is_host: true, may_send_to: false, may_receive_from: false };
-        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: held.host, link })
+        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: Some(held.host), link })
     }
 
     /// Ends the exchange and the bootstrapping of a bootstrapped device once the host sent its

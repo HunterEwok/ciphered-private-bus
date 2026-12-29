@@ -27,8 +27,8 @@ use super::unit_session_support::{START, external_core, poll_message};
 use super::unit_state::{AskedAgain, decoded, fail_record, host_line_message, numbered, update_with};
 use super::unit_support::{Memory, Polled, built_suites, first_suite};
 use crate::codec::{
-    Announcement, AnyMessage, CipherSuite, Element, KeyNotInGroup, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement,
-    SliceWriter,
+    Announcement, AnyMessage, CipherSuite, Element, KeyNotInGroup, LineIndex, MessageKind, Number, OWN_MINOR_VERSION,
+    SessionAnnouncement, SliceWriter,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -36,11 +36,11 @@ use crate::status::Status;
 /// A host and one new device.
 const PAIR: usize = 2;
 /// The group state of the host when it bootstraps the device.
-const SHOWN: u32 = 2;
+const SHOWN: Number = Number::of(2);
 /// The group state that names the device.
-const NAMING: u32 = 3;
+const NAMING: Number = Number::of(3);
 /// The line of the device in it.
-const NEW_LINE: u16 = 1;
+const NEW_LINE: LineIndex = LineIndex::of(1);
 /// The generation of the records of the group state a new device is shown.
 const SHOWN_GENERATION: u32 = 1;
 /// The records of a group state shown, in the order in which they are written.
@@ -62,7 +62,7 @@ fn a_bootstrapped_device_goes_on_after_a_restart() {
     start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     let state = nodes[NEW].core.state();
-    assert_eq!((state.role, state.group_state_number, state.ready), (Role::NewDevice, SHOWN, false));
+    assert_eq!((state.role, state.group_state_number, state.ready), (Role::NewDevice, Some(SHOWN), false));
     let hosted = nodes[HOST].core.state().application_data_hash;
     assert_eq!((state.application_data_hash, hosted.as_bytes().is_empty()), (hosted, false));
     // It is no new device any more, for a code and for the host.
@@ -97,13 +97,13 @@ fn the_records_of_the_group_state_that_names_a_bootstrapped_device_are_asked_for
             give_new(&mut nodes, &message).unwrap();
             let failed = fail_record(&mut nodes[NEW].core, failing);
             let state = nodes[NEW].core.state();
-            assert_eq!((state.role, state.group_state_number), (Role::NewDevice, SHOWN));
+            assert_eq!((state.role, state.group_state_number), (Role::NewDevice, Some(SHOWN)));
             again.call(&mut nodes[NEW].core);
             let written = store_all(&mut nodes[NEW]);
             let same = |polled: &&Polled| polled.kind == failing && polled.bytes == failed.last().unwrap().bytes;
             assert_eq!(written.iter().filter(same).count(), 1, "{failing:?} {again:?}");
             let state = nodes[NEW].core.state();
-            assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING), "{failing:?} {again:?}");
+            assert_eq!((state.role, state.group_state_number), (Role::Member, Some(NAMING)), "{failing:?} {again:?}");
         }
     }
 }
@@ -153,7 +153,7 @@ fn a_changed_record_of_a_bootstrapped_device_is_refused() {
 
 /// The records of a device that was shown `group` with its line `line`, that line of the generation
 /// `generation`.
-fn shown_records(group: &TestGroup, line: u16, generation: u32) -> Vec<(RecordKind, Vec<u8>)> {
+fn shown_records(group: &TestGroup, line: LineIndex, generation: u32) -> Vec<(RecordKind, Vec<u8>)> {
     vec![
         (RecordKind::Group, group.group_record()),
         (RecordKind::GroupState, group.group_state_record_of(SHOWN_GENERATION, false)),
@@ -262,7 +262,7 @@ fn naming_message(nodes: &mut [Node<'_>], group: &TestGroup, naming: Naming) -> 
         Naming::HostLine => host_line_message(group, NEW_LINE),
         Naming::Update => {
             let private = device_private(&nodes[HOST].core);
-            let content = update_with(&private, group, NEW, |parts| parts.number = SHOWN);
+            let content = update_with(&private, group, NEW, |parts| parts.number = SHOWN.get());
             let new = nodes[NEW].device();
             sealed_by(&mut nodes[HOST].core, &new, &decoded(&content))
         }
@@ -283,7 +283,7 @@ fn a_group_state_that_names_the_device_makes_it_a_group_member() {
         assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "not before its records are written");
         store_on(&mut nodes[NEW], &mut disks[NEW]);
         let state = nodes[NEW].core.state();
-        assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING));
+        assert_eq!((state.role, state.group_state_number), (Role::Member, Some(NAMING)));
         assert!(nodes[NEW].event_kinds().contains(&EVENT_KIND_GROUP_STATE_ACCEPTED));
         store_on(&mut nodes[NEW], &mut disks[NEW]);
         assert!(!disks[NEW].holds(RecordKind::ShownGroupState), "{naming:?}");
@@ -318,7 +318,7 @@ fn an_update_with_the_group_state_shown_that_names_the_device_is_accepted_as_a_l
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "not before its records are written");
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     let state = nodes[NEW].core.state();
-    assert_eq!((state.role, state.group_state_number), (Role::Member, SHOWN));
+    assert_eq!((state.role, state.group_state_number), (Role::Member, Some(SHOWN)));
     assert_eq!(nodes[NEW].event_kinds(), [EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY]);
     // The same packet again brings nothing new.
     let message = naming_message(&mut nodes, &group, Naming::Update);
@@ -360,14 +360,14 @@ fn bootstrapped_with_external_key<'m>(
 }
 
 /// Gives the new device of `nodes` a group state `number` that names it.
-fn name_new_device_in(nodes: &mut [Node<'_>], number: u32) {
+fn name_new_device_in(nodes: &mut [Node<'_>], number: Number) {
     nodes[NEW].event_kinds();
     let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
     let group = numbered(TestGroup::new(first_suite(), &members, HOST_LINE), number);
     let message = host_line_message(&group, NEW_LINE);
     assert_eq!(give_new(nodes, &message), Ok(()));
     store_all(&mut nodes[NEW]);
-    assert_eq!(nodes[NEW].core.state().group_state_number, number);
+    assert_eq!(nodes[NEW].core.state().group_state_number, Some(number));
 }
 
 #[test]
@@ -378,8 +378,8 @@ fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the
     let sent_to_all =
         |nodes: &mut [Node<'_>]| sent(nodes).into_iter().find(|message| message.destination == Destination::AllDevices);
     // A cancelled signature drops the announcement that waited for it.
-    let named = nodes[NEW].core.state().group_state_number + 1;
-    name_new_device_in(&mut nodes, named);
+    let named = nodes[NEW].core.state().group_state_number.map(|number| number.plus(1));
+    name_new_device_in(&mut nodes, named.unwrap());
     let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
     assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
     let request_id = request.request_id;
@@ -390,7 +390,7 @@ fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the
     assert!(sent_to_all(&mut nodes).is_none());
 
     // The next announcement of the session asks again.
-    name_new_device_in(&mut nodes, named + 1);
+    name_new_device_in(&mut nodes, named.unwrap().plus(1));
     let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
     assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
     let (request_id, content) = (request.request_id, request.signed_content.to_vec());
@@ -410,8 +410,8 @@ fn a_key_not_in_group_asks_for_the_signature_of_the_announcement_its_answer_carr
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut external_memory = Memory::new(&external_bootstrap_config(), 0);
     let (mut nodes, _) = bootstrapped_with_external_key(&mut memories, &mut external_memory);
-    let named = nodes[NEW].core.state().group_state_number + 1;
-    name_new_device_in(&mut nodes, named);
+    let named = nodes[NEW].core.state().group_state_number.map(|number| number.plus(1));
+    name_new_device_in(&mut nodes, named.unwrap());
     // The announcement to the group is dropped with its signature: nothing waits for one any more.
     let request_id = nodes[NEW].core.poll_signature_request().unwrap().unwrap().request_id;
     nodes[NEW].core.cancel_signature_request(request_id).unwrap();
@@ -466,7 +466,7 @@ fn a_restart_while_the_records_of_a_member_are_written_loses_nothing() {
         records[..written].iter().for_each(|record| disk.apply(record.clone()));
         let mut node = disk.restart(&mut again, &nodes[NEW]);
         start_on(&mut node, &mut disk).unwrap();
-        let expected = if written < whole { (Role::NewDevice, SHOWN) } else { (Role::Member, NAMING) };
+        let expected = if written < whole { (Role::NewDevice, Some(SHOWN)) } else { (Role::Member, Some(NAMING)) };
         assert_eq!((node.core.state().role, node.core.state().group_state_number), expected, "{written} records");
         store_on(&mut node, &mut disk);
         assert_eq!(disk.holds(RecordKind::ShownGroupState), written < whole);
@@ -482,7 +482,7 @@ fn a_group_state_that_does_not_name_the_device_changes_nothing() {
     let message = absence_host_line(&later, &[HOST_LINE]);
     assert_eq!(give_new(&mut nodes, &message), Err(Rule::None));
     let state = nodes[NEW].core.state();
-    assert_eq!((state.role, state.group_state_number), (Role::NewDevice, SHOWN));
+    assert_eq!((state.role, state.group_state_number), (Role::NewDevice, Some(SHOWN)));
     assert!(store_all(&mut nodes[NEW]).is_empty());
     assert!(!nodes[NEW].event_kinds().contains(&EVENT_KIND_HOST_LOST));
 }
@@ -529,7 +529,7 @@ fn a_later_session_of_the_own_key_stops_a_bootstrapped_device() {
         epoch: group.group().epoch,
         device: device.as_bytes(),
         session_key: &session_key[..first_suite().lengths().session_key],
-        boot_count: state.boot_count + 1,
+        boot_count: state.boot_count.unwrap().plus(1),
         tail: &[],
         device_signature: &[],
     };

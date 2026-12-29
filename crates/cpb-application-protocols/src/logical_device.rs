@@ -3,6 +3,7 @@
 
 //! What the protocols need of the CPB logical device below them, and [`Core`] as one.
 
+use cpb::codec::Number;
 use cpb::device::Core;
 use cpb::device::events::PayloadPlace;
 use cpb::device::log::KeyReference;
@@ -112,9 +113,9 @@ impl LogicalDevice for Core<'_> {
     fn state(&self) -> DeviceState {
         let state = Core::state(self);
         DeviceState {
-            boot_count: state.boot_count,
+            boot_count: state.boot_count.map_or(0, Number::get),
             epoch: state.epoch,
-            group_state_number: state.group_state_number,
+            group_state_number: state.group_state_number.map_or(0, Number::get),
             // The certificate of an earlier session does not stop it from sending (format 6.7).
             suspended: state.suspended && state.ready,
             state_version: state.state_version,
@@ -126,7 +127,7 @@ impl LogicalDevice for Core<'_> {
         (0..self.peer_count()).filter_map(|position| Core::peer(self, position).ok()).find_map(|peer| {
             (peer.device == *device).then_some(PeerDevice {
                 ready: certificate_taken || peer.link.is_host,
-                boot_count: peer.boot_count,
+                boot_count: peer.boot_count.map_or(0, Number::get),
                 link: peer.link,
                 marks: peer.marks,
             })
@@ -152,7 +153,7 @@ impl LogicalDevice for Core<'_> {
         max_transfer_length: u32,
         application_protocol: u16,
     ) -> Result<u32, Status> {
-        Core::open_transfer(self, now, receiver.as_bytes(), max_transfer_length, application_protocol)
+        Core::open_transfer(self, now, receiver.as_bytes(), max_transfer_length, application_protocol).map(Number::get)
     }
 
     fn send_data(

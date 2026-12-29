@@ -28,8 +28,8 @@ use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, Refusal};
 use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{
-    Announcement, AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, List,
-    MAX_ABSENCE_NEIGHBORS, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, ProvenKey, SessionAnnouncement, SliceWriter,
+    Announcement, AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, LineIndex,
+    List, MAX_ABSENCE_NEIGHBORS, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, ProvenKey, SessionAnnouncement, SliceWriter,
     label,
 };
 use crate::crypto::SuiteCrypto;
@@ -506,8 +506,8 @@ fn absence_neighbors<'p>(
         }
     }
     let paths: &'p [LinePath; MAX_ABSENCE_NEIGHBORS] = paths;
-    let mut neighbors =
-        [ProvenKey { key: &[], proof: InclusionProof { line_index: 0, path: &[] } }; MAX_ABSENCE_NEIGHBORS];
+    let mut neighbors = [ProvenKey { key: &[], proof: InclusionProof { line_index: LineIndex::FIRST, path: &[] } };
+        MAX_ABSENCE_NEIGHBORS];
     let mut taken: usize = 0;
     for ((position, path), length) in positions.iter().zip(paths.iter()).zip(lengths.iter()) {
         let Some(position) = position else { continue };
@@ -515,7 +515,7 @@ fn absence_neighbors<'p>(
         *neighbor = ProvenKey {
             key: index.key_at_position(*position).ok_or_else(|| internal(here!()))?,
             proof: InclusionProof {
-                line_index: u16::try_from(*position).map_err(|_| internal(here!()))?,
+                line_index: LineIndex::at(*position).ok_or_else(|| internal(here!()))?,
                 path: path.get(..*length).ok_or_else(|| internal(here!()))?,
             },
         };

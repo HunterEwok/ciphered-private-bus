@@ -5,7 +5,7 @@
 //! of the length, or later a hash or a signature that reads its input as a stream.
 
 use super::error::{EncodeError, EncodeProblem, Place};
-use super::numbers::is_group_state_number;
+use super::numbers::{Number, is_group_state_number};
 
 /// Where written bytes go. A writer takes a `&mut dyn Sink`, so that the library holds it once and not once
 /// more for each kind of sink.
@@ -149,13 +149,18 @@ pub(crate) fn put_u32(sink: &mut dyn Sink, value: u32, place: Place) -> Result<(
     sink.put(&value.to_be_bytes(), place)
 }
 
-/// Writes the `group_state_number` of a group state; 0 and `closure_state_number`, which names the
-/// closure of a group, have no encoding there (format 6.1, 6.6).
-pub(crate) fn put_state_number(sink: &mut dyn Sink, value: u32, place: Place) -> Result<(), EncodeError> {
+/// Writes a number that is counted from 1.
+pub(crate) fn put_number(sink: &mut dyn Sink, value: Number, place: Place) -> Result<(), EncodeError> {
+    put_u32(sink, value.get(), place)
+}
+
+/// Writes the `group_state_number` of a group state; `closure_state_number`, which names the closure of a
+/// group, has no encoding there (format 6.1, 6.6).
+pub(crate) fn put_state_number(sink: &mut dyn Sink, value: Number, place: Place) -> Result<(), EncodeError> {
     if !is_group_state_number(value) {
         return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, place));
     }
-    put_u32(sink, value, place)
+    put_number(sink, value, place)
 }
 
 /// Writes a byte string of a fixed length (format 2.2, item 2); a string of another length has

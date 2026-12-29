@@ -3,7 +3,9 @@
 
 //! The lengths of the messages the core makes and takes whole, from which the areas that hold
 //! them are sized (format 7, 9, 13.4; `api.md` 2.2). A message the core takes is held whole up to
-//! the largest of its kind in this minor version and `TAIL_ALLOWANCE` more (format 3.3).
+//! the largest of its kind in this minor version with the longest tail of it and of each message inside
+//! (format 3.3). A message made here has no tail of its own, but it passes on group states and
+//! announcements as they came, with theirs.
 
 use crate::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, MESSAGE_HEADER_LENGTH, PACKET_HEADER_LENGTH};
 
@@ -12,8 +14,8 @@ use super::bootstrap_exchange::{
     longest_bootstrapping_message, new_device_announcement_length,
 };
 use super::group::{
-    LONGEST_SALTED_NAME, TAIL_ALLOWANCE, group_length, group_state_length, longest_line, longest_line_set,
-    longest_proof,
+    GROUP_STATE_TAILS, LONGEST_SALTED_NAME, OWN_TAIL, group_length, group_state_length, longest_line, longest_line_set,
+    longest_proof, with_tails,
 };
 use super::short_code_exchange;
 
@@ -28,6 +30,8 @@ const PACKET_KIND_LENGTH: usize = 1;
 const DATA_FIELDS: usize = FOUR_BYTES + FOUR_BYTES + FOUR_BYTES + 1;
 /// The most neighbors of a proof of absence (format 6.8).
 const ABSENCE_NEIGHBORS: usize = 2;
+/// The tails of the two announcements in a `CopiedKeyEvidence` (format 7.3).
+pub(super) const ANNOUNCED_TAILS: usize = OWN_TAIL + OWN_TAIL;
 
 /// Bytes of a `SessionAnnouncement` of `suite` (format 7.1, 13.4).
 #[must_use]
@@ -194,13 +198,14 @@ pub(crate) fn longest_host_line(suite: CipherSuite) -> usize {
     .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
-/// Bytes of the longest message the core makes with `suite`.
+/// Bytes of the longest message the core makes with `suite`, the tails of what it passes on included.
 #[must_use]
 pub(crate) fn longest_message_sent(suite: CipherSuite) -> usize {
     [
         longest_announcement_with_line(suite),
-        longest_announcement_with_state(suite),
-        longest_copied_key_evidence(suite),
+        with_tails(longest_announcement_with_state(suite), GROUP_STATE_TAILS),
+        with_tails(longest_copied_key_evidence(suite), ANNOUNCED_TAILS),
+        with_tails(longest_evidence_packet(suite), ANNOUNCED_TAILS),
         longest_line_packet(suite),
         longest_data_packet(suite),
         new_device_announcement_length(suite),
@@ -216,7 +221,7 @@ pub(crate) fn longest_message_sent(suite: CipherSuite) -> usize {
 
 /// Bytes of the longest message the host makes with `suite` beyond those of any device: the
 /// certificate packet, the group state update packet, the `HostLine` and the messages of bootstrapping;
-/// none for a device that hosts no member.
+/// none for a device that hosts no member. The tails of the group state it passes on are included.
 #[must_use]
 pub(crate) fn longest_host_message_sent(suite: CipherSuite, hosted_members: u16) -> usize {
     if hosted_members == 0 {
@@ -224,37 +229,40 @@ pub(crate) fn longest_host_message_sent(suite: CipherSuite, hosted_members: u16)
     }
     [
         longest_certificate_packet(suite),
-        longest_update_packet(suite),
-        longest_host_line(suite),
+        with_tails(longest_update_packet(suite), GROUP_STATE_TAILS),
+        with_tails(longest_host_line(suite), GROUP_STATE_TAILS),
         host_answer_length(suite),
         short_code_exchange::host_announcement_length(suite),
         short_code_exchange::confirmation_length(suite),
-        longest_bootstrap_packet(suite),
+        with_tails(longest_bootstrap_packet(suite), GROUP_STATE_TAILS),
     ]
     .into_iter()
     .max()
     .unwrap_or(0)
 }
 
-/// Bytes of the longest message the core takes whole with `suite`, its tail included.
+/// Bytes of the longest message the core takes whole with `suite`, every tail of it included; a packet has
+/// none of its own.
 #[must_use]
 pub(crate) fn longest_message_taken(suite: CipherSuite) -> usize {
     [
-        longest_announcement_with_line(suite),
-        longest_announcement_with_state(suite),
-        longest_copied_key_evidence(suite),
-        longest_evidence_packet(suite),
+        // Its own tail and that of the announcement.
+        with_tails(longest_announcement_with_line(suite), OWN_TAIL + OWN_TAIL),
+        with_tails(longest_announcement_with_state(suite), OWN_TAIL + GROUP_STATE_TAILS + OWN_TAIL),
+        with_tails(longest_copied_key_evidence(suite), OWN_TAIL + ANNOUNCED_TAILS),
+        with_tails(longest_evidence_packet(suite), OWN_TAIL + ANNOUNCED_TAILS),
         longest_line_packet(suite),
         longest_data_packet(suite),
-        longest_certificate_packet(suite),
-        longest_update_packet(suite),
-        longest_host_line(suite),
-        longest_bootstrapping_message(suite),
+        // The tail of the certificate.
+        with_tails(longest_certificate_packet(suite), OWN_TAIL),
+        with_tails(longest_update_packet(suite), GROUP_STATE_TAILS + OWN_TAIL),
+        with_tails(longest_host_line(suite), OWN_TAIL + GROUP_STATE_TAILS),
+        with_tails(longest_bootstrapping_message(suite), OWN_TAIL),
+        with_tails(longest_bootstrap_packet(suite), GROUP_STATE_TAILS),
     ]
     .into_iter()
     .max()
     .unwrap_or(0)
-    .saturating_add(TAIL_ALLOWANCE)
 }
 
 #[cfg(test)]

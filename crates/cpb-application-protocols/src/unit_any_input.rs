@@ -73,7 +73,7 @@ fn no_input_stops_the_protocols_or_repeats_an_execution() {
         let mut executed = HashSet::new();
         for _ in 0..STEPS {
             let sender = random.one_of(&[FIRST, SECOND, THIRD]);
-            let number = random.below(FEW);
+            let number = 1 + random.below(FEW);
             let boot = bench.device.state.boot_count;
             for results in [&mut bench.device.data_results, &mut bench.device.open_results] {
                 results.clear();

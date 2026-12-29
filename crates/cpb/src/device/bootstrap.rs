@@ -27,10 +27,6 @@ use super::transmit::{Lending, TransportAddress};
 use crate::codec::{AnyMessage, KEY_POINTER_LENGTH, MessageKind, PacketContent, PacketHeader};
 use crate::limits::FailedOpen;
 
-/// The line index of a device that the group state held does not name: no line has it, since a group
-/// state has at most 65 535 lines (format 6.1).
-pub(super) const NO_LINE: u16 = u16::MAX;
-
 /// The section of the bootstrap packets.
 pub(super) const SECTION_PACKETS: &core::ffi::CStr = c"format 9.9";
 /// The section of packets without a number of their own.
@@ -42,7 +38,7 @@ const SECTION_KINDS: &core::ffi::CStr = c"format 9.4";
 
 /// Whether `held` is the group of a bootstrapped device, whose group state names no line of it.
 pub(super) const fn names_no_own_line(held: &HeldGroup) -> bool {
-    held.own_index == NO_LINE
+    held.own_index.is_none()
 }
 
 /// Why a device without a group discards a message of `kind` while it bootstraps with no code, and the
@@ -62,7 +58,7 @@ const fn without_bootstrapping(kind: Option<MessageKind>) -> (Rule, &'static cor
 impl Peer {
     /// Whether it is a device the host bootstrapped, which no group state held names yet.
     pub(super) const fn is_bootstrapped(&self) -> bool {
-        self.line_index == NO_LINE
+        self.line_index.is_none()
     }
 
     /// Whether the pipe with it has its keys and a group state held names it: what a host sends to the

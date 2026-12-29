@@ -17,13 +17,14 @@
 use super::Core;
 use super::log::KeyReference;
 use super::names::RecordKind;
-use super::packets::seal_into;
+use super::packets::seal_written;
+use super::peers::PipeKeys;
 use super::unit_group_support::{Bytes, TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_pipes_support::RANDOMNESS_BYTE;
 use super::unit_support::first_suite;
 use crate::codec::{
-    CertificatePacketContent, Element, Group, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
-    PacketContent, Reader, encode_line_set,
+    Element, Group, GroupStateCertificate, LineIndex, LineSet, Number, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
+    PacketContent, PacketKind, Place, Reader, Sink, encode_line_set,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::tests::sign_signed;
@@ -35,15 +36,15 @@ pub(super) const LATER_MINOR_VERSION: u8 = OWN_MINOR_VERSION + 1;
 #[derive(Clone, Debug)]
 pub(super) struct CertificateFields {
     /// `group_state_number`.
-    pub(super) group_state_number: u32,
+    pub(super) group_state_number: Number,
     /// `host`.
-    pub(super) host: u16,
+    pub(super) host: LineIndex,
     /// `host_number`.
-    pub(super) host_number: u32,
+    pub(super) host_number: Number,
     /// The lines in `suspended`.
-    pub(super) suspended: Vec<u16>,
+    pub(super) suspended: Vec<LineIndex>,
     /// The lines in `revoked`.
-    pub(super) revoked: Vec<u16>,
+    pub(super) revoked: Vec<LineIndex>,
     /// The number of lines both sets are written for: that of the group state, unless a test
     /// writes them for another.
     pub(super) set_lines: u16,
@@ -57,7 +58,7 @@ pub(super) struct CertificateFields {
 impl CertificateFields {
     /// A certificate of the group state of the tests by its host, numbered `host_number`, that
     /// suspends and revokes nothing.
-    pub(super) fn of(group: &TestGroup, host_number: u32) -> Self {
+    pub(super) fn of(group: &TestGroup, host_number: Number) -> Self {
         Self {
             group_state_number: TEST_GROUP_STATE_NUMBER,
             host: group.host,
@@ -72,7 +73,7 @@ impl CertificateFields {
 }
 
 /// The encoded `LineSet` of `indexes` in a group state of `line_count` lines.
-pub(super) fn line_set(indexes: &[u16], line_count: u16) -> Vec<u8> {
+pub(super) fn line_set(indexes: &[LineIndex], line_count: u16) -> Vec<u8> {
     let mut bytes = Bytes::default();
     encode_line_set(&mut bytes, indexes, line_count).unwrap();
     bytes.0
@@ -109,6 +110,17 @@ pub(super) fn certificate(group: &TestGroup, fields: &CertificateFields, private
     whole.0
 }
 
+/// A host number whose bytes stand nowhere else in a message of the tests.
+pub(super) const MARKED_HOST_NUMBER: Number = Number::of(0x0BAD_F00D);
+
+/// `message` with 0 in place of [`MARKED_HOST_NUMBER`]: the host number of no certificate (format 6.7).
+pub(super) fn without_host_number(mut message: Vec<u8>) -> Vec<u8> {
+    let marked = MARKED_HOST_NUMBER.get().to_be_bytes();
+    let at = message.windows(marked.len()).position(|bytes| bytes == marked).unwrap();
+    message[at..].iter_mut().zip(marked).for_each(|(byte, _)| *byte = 0);
+    message
+}
+
 /// The private device key `core` holds in the library.
 pub(super) fn device_private(core: &Core<'_>) -> Vec<u8> {
     let crypto = suite_crypto(first_suite()).unwrap();
@@ -118,23 +130,33 @@ pub(super) fn device_private(core: &Core<'_>) -> Vec<u8> {
 /// `content` sealed by `sender` under the key of its pipe to `to`, as the next packet of that
 /// key.
 pub(super) fn sealed_by(sender: &mut Core<'_>, to: &KeyReference, content: &PacketContent<'_>) -> Vec<u8> {
-    let suite = first_suite();
-    let crypto = suite_crypto(suite).unwrap();
+    let mut encoded = Bytes::default();
+    content.encode(first_suite(), &mut encoded).unwrap();
+    sealed_bytes_by(sender, to, &encoded.0)
+}
+
+/// As [`sealed_by`], with a content of the bytes `content`, whatever they are.
+pub(super) fn sealed_bytes_by(sender: &mut Core<'_>, to: &KeyReference, content: &[u8]) -> Vec<u8> {
     let slot = sender.peer_slot(to.as_bytes()).unwrap();
     let keys = sender.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
+    sealed_bytes(keys, content)
+}
+
+/// The packet with the bytes `content` that `keys` seals next.
+pub(super) fn sealed_bytes(keys: &mut PipeKeys, content: &[u8]) -> Vec<u8> {
+    let suite = first_suite();
+    let crypto = suite_crypto(suite).unwrap();
+    let place = Place::new("Packet", "sealed", "9.1");
     // As long as the packet, which may be longer than the areas of the core.
-    let mut encoded = Bytes::default();
-    content.encode(suite, &mut encoded).unwrap();
-    let mut out = [&[0; PACKET_HEADER_LENGTH][..], &encoded.0, &vec![0; suite.lengths().aead_tag]].concat();
-    let length = seal_into(crypto, suite, keys, content, &mut out).unwrap().unwrap();
-    out.truncate(length);
+    let mut out = [&[0; PACKET_HEADER_LENGTH][..], content, &vec![0; suite.lengths().aead_tag]].concat();
+    let length = seal_written(crypto, suite, keys, |writer| writer.put(content, place), &mut out).unwrap().unwrap();
+    assert_eq!(length, out.len());
     out
 }
 
 /// A certificate packet with `certificate`, sealed by `host` for `to`.
 pub(super) fn certificate_packet(host: &mut Core<'_>, to: &KeyReference, certificate: &[u8]) -> Vec<u8> {
-    let message = GroupStateCertificate::read(&mut Reader::new(certificate), first_suite()).unwrap();
-    sealed_by(host, to, &PacketContent::Certificate(CertificatePacketContent { group_state_certificate: message }))
+    sealed_bytes_by(host, to, &[&[PacketKind::Certificate.value()], certificate].concat())
 }
 
 /// The record of a group state certificate of `fields`, signed with `private`.

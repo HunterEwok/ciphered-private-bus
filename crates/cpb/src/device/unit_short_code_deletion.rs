@@ -278,6 +278,43 @@ fn a_code_issued_while_the_registration_of_a_spent_one_is_deleted_stays() {
     }
 }
 
+#[test]
+fn a_code_issued_after_a_record_of_the_code_before_failed_asks_for_it_again() {
+    let Some(suite) = sespake() else { return };
+    // The deletion of the registration fails, or one of the records after it, which only a new code asks for.
+    for written in 0..RECORDS_OF_NEXT_CODE {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk) = nearly_spent(suite, &mut memories);
+        fail_at_the_device(&mut nodes, &mut disk, START);
+        short_code_events(&mut nodes[NEW]);
+        let mut digits = [0; super::short_code_records::MAX_SHORT_CODE_DIGITS];
+        for _ in 0..written {
+            if disk.holds(RecordKind::ShortCodeRegistration) {
+                store_one(&mut nodes[NEW], &mut disk);
+                nodes[NEW].core.issue_short_code(crate::codec::MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+            } else {
+                store_one(&mut nodes[NEW], &mut disk);
+            }
+        }
+        let refused = poll_record(&mut nodes[NEW].core).unwrap();
+        nodes[NEW].core.confirm_store(refused.store_id, Status::StorageFailed.value(), 0).unwrap();
+        assert!(poll_record(&mut nodes[NEW].core).is_none(), "nothing goes on before it is written");
+        // No time passes for the core before the person sees the next code and opens its window.
+        nodes[NEW].core.issue_short_code(crate::codec::MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        store_with_deletions(&mut nodes[NEW], &mut disk, Status::Ok);
+        assert_eq!(code_records_on(&disk), CODE_RECORDS);
+        assert_eq!(counts_on(&mut disk), ShortCodeFailures::default());
+        open_window(&mut nodes[NEW]);
+    }
+}
+
+/// Writes the next record of `node` to `disk`.
+fn store_one(node: &mut Node<'_>, disk: &mut Disk) {
+    let polled = poll_record(&mut node.core).unwrap();
+    node.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+    disk.apply(polled);
+}
+
 /// How a test treats the records of a device that issues a code after a spent one.
 #[derive(Clone, Copy, Debug)]
 enum Storing {

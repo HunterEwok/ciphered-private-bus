@@ -28,7 +28,7 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use super::unit_take_copy::{copy_of, give_copy};
-use crate::codec::{Element, GroupCopy, MessageKind, Reader};
+use crate::codec::{Element, GroupCopy, LineIndex, MessageKind, Reader};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -86,7 +86,7 @@ fn confirmation_in(storage: &Storage) -> Vec<u8> {
 fn a_group_member_takes_no_group_state_of_another_owner_key_in_its_epoch() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
-    let own = u16::try_from(FIRST).unwrap();
+    let own = LineIndex::at(FIRST).unwrap();
     let (private, public) = another_owner_key();
     // The confirming key confirmed that key too, and every signature verifies.
     let of_other_key = later.clone().with_owner_key(private.clone(), public.clone());
@@ -105,12 +105,12 @@ fn a_group_member_takes_no_group_state_of_another_owner_key_in_its_epoch() {
     settle_apart(&mut nodes);
     // The number of the certificate that came with it is written next.
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
 
     // The same in a group state update packet of the host.
-    let ahead = numbered(later, LATER + 1);
+    let ahead = numbered(later, LATER.plus(1));
     let host_private = device_private(&nodes[HOST].core);
-    let offer = |group: &TestGroup| update_with(&host_private, group, FIRST, |parts| parts.number = LATER);
+    let offer = |group: &TestGroup| update_with(&host_private, group, FIRST, |parts| parts.number = LATER.get());
     let refused = [
         (ahead.clone().with_owner_key(private, public), Rule::OwnerKey),
         (ahead.clone().with_unsigned_confirmation(), Rule::Signature),
@@ -124,7 +124,7 @@ fn a_group_member_takes_no_group_state_of_another_owner_key_in_its_epoch() {
     let packet = sealed_between(&mut nodes, HOST, FIRST, &offer(&ahead));
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER + 1, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER.plus(1)), true));
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn a_group_copy_is_taken_by_its_signatures_whatever_owner_key_the_device_holds()
     let (private, public) = another_owner_key();
     assert_eq!(public, keys.owner(NEXT));
     let of_other_key = group.clone().with_owner_key(private, public.clone());
-    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, u16::try_from(FIRST).unwrap());
+    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, LineIndex::at(FIRST).unwrap());
     host_starts(&mut nodes[HOST], &mut storages[HOST], &of_other_key);
     nodes[HOST].core.draft_begin().unwrap();
     // The host approves with the owner key of the group state it holds, and with no other.
@@ -149,7 +149,7 @@ fn a_group_copy_is_taken_by_its_signatures_whatever_owner_key_the_device_holds()
     let copy = copy_of(&storages[HOST]);
     // From the network the member does not take that group state.
     let later = numbered(of_other_key, LATER);
-    let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    let message = host_line_message(&later, LineIndex::at(FIRST).unwrap());
     assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &message), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::OwnerKey);
     // The copy it takes: the group owner gave it on this device (format 11.5).
@@ -157,7 +157,7 @@ fn a_group_copy_is_taken_by_its_signatures_whatever_owner_key_the_device_holds()
     give_copy(&mut member.core, &copy, keys.next(0), copy.len()).unwrap();
     storages[FIRST].store_all(member);
     assert_eq!(member.core.state().role, Role::Member);
-    assert_eq!(member.core.whole_group_state(GroupStateSource::Copy).unwrap().group_state_number, LATER);
+    assert_eq!(member.core.whole_group_state(GroupStateSource::Copy).unwrap().group_state_number, Some(LATER));
 }
 
 #[test]

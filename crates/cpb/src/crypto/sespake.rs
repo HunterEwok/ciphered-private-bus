@@ -162,6 +162,10 @@ impl ShortCodeCrypto for Sespake {
         write_q_pw(&*stretch(code, salt, iterations)?, registration)
     }
 
+    fn check_registration(&self, registration: &[u8]) -> Result<(), CryptoError> {
+        DEVICE_CURVE.decode(registration).map(|q_pw| drop(Zeroizing::new(q_pw)))
+    }
+
     fn code_keys(
         &self,
         code: &[u8],

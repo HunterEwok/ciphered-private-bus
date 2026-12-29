@@ -36,8 +36,8 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    AnyMessage, HostLine, LinePacketContent, NamedLine, OwnerKeyUpdate, PacketContent, SessionAnnouncement,
-    SetupPacketContent, StateRequestPacketContent,
+    AnyMessage, HostLine, LineIndex, LinePacketContent, NamedLine, Number, OwnerKeyUpdate, PacketContent,
+    SessionAnnouncement, SetupPacketContent, StateRequestPacketContent,
 };
 use crate::status::Status;
 
@@ -83,7 +83,7 @@ fn members_epochs_behind(memories: &mut [Memory], config: Config, from: usize) -
     let mut nodes = nodes_in(memories, config);
     let groups = epochs(&nodes, LINKS);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &groups[0], u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &groups[0], LineIndex::at(member).unwrap());
     }
     load_kept(&mut nodes[HOST], &groups, from);
     if from == 0 {
@@ -132,7 +132,7 @@ fn members_come_to(nodes: &mut [Node<'_>], reached: &TestGroup) {
     for member in [FIRST, SECOND] {
         let state = nodes[member].core.state();
         assert_eq!((state.epoch, state.role), (reached.epoch, Role::Member));
-        assert_eq!(number_and_ready(nodes, member), (reached.group_state_number, true));
+        assert_eq!(number_and_ready(nodes, member), (Some(reached.group_state_number), true));
         let (own, group_name) = nodes[member].core.held_names();
         assert!(!own.is_empty() && !group_name.is_empty());
     }
@@ -166,7 +166,7 @@ fn the_host_answers_a_line_of_an_earlier_epoch_with_a_host_line_of_the_updates_s
     host_joins(&mut nodes[HOST].core, &groups[LINKS]);
     sent_by(&mut nodes[HOST]);
     for (member, behind) in [(FIRST, 0), (SECOND, 2)] {
-        join(&mut nodes[member].core, &groups[behind], u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &groups[behind], LineIndex::at(member).unwrap());
         let announcement = poll_message(&mut nodes[member].core).unwrap().bytes;
         give_to(&mut nodes, HOST, member, &announcement).unwrap();
         let sent = sent_by(&mut nodes[HOST]);
@@ -223,7 +223,7 @@ fn an_epoch_the_host_neither_was_the_host_in_nor_keeps_the_update_of_is_not_serv
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
     let groups = epochs(&nodes, LINKS);
-    join(&mut nodes[FIRST].core, &groups[0], 0);
+    join(&mut nodes[FIRST].core, &groups[0], LineIndex::FIRST);
     load_records(&mut nodes[HOST].core, &kept_records(&groups[1..]));
     host_joins(&mut nodes[HOST].core, &groups[LINKS]);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
@@ -245,7 +245,7 @@ fn a_removed_device_of_an_earlier_epoch_is_shown_its_removal_with_the_updates_si
         last.group_state_number = REMOVING;
         last.sign();
         // A later number of an earlier epoch is an earlier group state (format 5).
-        join(&mut nodes[FIRST].core, &numbered(groups[0].clone(), REMOVING + 1), 0);
+        join(&mut nodes[FIRST].core, &numbered(groups[0].clone(), REMOVING.plus(1)), LineIndex::FIRST);
         load_kept(&mut nodes[HOST], &groups, from);
         host_joins(&mut nodes[HOST].core, &groups[LINKS]);
         sent_by(&mut nodes[HOST]);
@@ -282,7 +282,7 @@ fn a_removed_device_that_took_an_update_alone_gets_the_updates_since_the_epoch_o
     last.host = without.host;
     last.group_state_number = REMOVING;
     last.sign();
-    join(&mut nodes[FIRST].core, &groups[0], 0);
+    join(&mut nodes[FIRST].core, &groups[0], LineIndex::FIRST);
     give(&mut nodes[FIRST].core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
     write_records(&mut nodes[FIRST].core);
     assert_eq!(nodes[FIRST].core.state().epoch, groups[1].epoch);
@@ -307,7 +307,7 @@ fn a_removed_device_of_an_epoch_the_host_does_not_serve_gets_no_answer() {
     let mut nodes = nodes_in(&mut memories, config);
     let first_epoch = epochs(&nodes, 0).remove(0);
     let next = without_first(&nodes, REMOVING).naming_recovery_key().in_next_epoch(REMOVING);
-    join(&mut nodes[FIRST].core, &first_epoch, 0);
+    join(&mut nodes[FIRST].core, &first_epoch, LineIndex::FIRST);
     host_joins(&mut nodes[HOST].core, &next);
     sent_by(&mut nodes[HOST]);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
@@ -350,7 +350,7 @@ fn host_between_epochs(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>
     let mut nodes = nodes_in(memories, config);
     let groups = epochs(&nodes, 1);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &groups[0], u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &groups[0], LineIndex::at(member).unwrap());
     }
     give(&mut nodes[FIRST].core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
     write_records(&mut nodes[FIRST].core);
@@ -387,7 +387,7 @@ fn a_host_between_epochs_serves_the_members_of_both_epochs() {
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, groups) = host_between_epochs(&mut memories, config);
     let state = nodes[HOST].core.state();
-    assert_eq!((state.epoch, state.group_state_number, state.role), (groups[1].epoch, EARLIER, Role::Host));
+    assert_eq!((state.epoch, state.group_state_number, state.role), (groups[1].epoch, Some(EARLIER), Role::Host));
     for (member, group) in [(FIRST, &groups[1]), (SECOND, &groups[0])] {
         let peer = peer_of(&nodes, HOST, member);
         assert!(peer.pipe.keys.is_some());
@@ -404,7 +404,7 @@ fn a_host_between_epochs_serves_the_members_of_both_epochs() {
     };
     assert_eq!(open(&mut nodes, &first), Err(Status::NotReady));
     assert_eq!(open(&mut nodes, &second), Ok(()));
-    let own_line = groups[0].own_line_record(0);
+    let own_line = groups[0].own_line_record(LineIndex::FIRST);
     let record = decode_own_line(&own_line, &config).unwrap();
     let named_line = NamedLine { line: record.line.line, name: record.name.unwrap() };
     let contents = [
@@ -412,7 +412,7 @@ fn a_host_between_epochs_serves_the_members_of_both_epochs() {
         PacketContent::Line(LinePacketContent { group_state_number: EARLIER, named_line }),
         PacketContent::Setup(SetupPacketContent {
             group_state_number: EARLIER,
-            transfer_number: 1,
+            transfer_number: Number::FIRST,
             max_transfer_length: TRANSFER_LENGTH,
             application_protocol: PROTOCOL,
         }),
@@ -430,11 +430,11 @@ fn a_host_between_epochs_goes_on_from_its_records() {
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
     let groups = epochs(&nodes, 1);
-    join(&mut nodes[FIRST].core, &groups[1], 0);
-    join(&mut nodes[SECOND].core, &groups[0], 1);
+    join(&mut nodes[FIRST].core, &groups[1], LineIndex::FIRST);
+    join(&mut nodes[SECOND].core, &groups[0], LineIndex::of(1));
     host_starts_between(&mut nodes[HOST], &groups, &groups[0]);
     let state = nodes[HOST].core.state();
-    assert_eq!((state.epoch, state.group_state_number, state.role), (groups[1].epoch, EARLIER, Role::Host));
+    assert_eq!((state.epoch, state.group_state_number, state.role), (groups[1].epoch, Some(EARLIER), Role::Host));
     let sent = sent_by(&mut nodes[HOST]);
     assert_eq!(sent.len(), 1);
     let announcement = poll_message(&mut nodes[SECOND].core).unwrap().bytes;
@@ -456,7 +456,7 @@ fn a_host_between_epochs_brings_a_member_to_its_group_state_of_the_epoch_before(
     let groups = epochs(&nodes, 1);
     let later = numbered(groups[0].clone(), LATER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &groups[0], u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &groups[0], LineIndex::at(member).unwrap());
     }
     host_starts_between(&mut nodes[HOST], &groups, &later);
     for _ in 0..ROUNDS {
@@ -466,7 +466,7 @@ fn a_host_between_epochs_brings_a_member_to_its_group_state_of_the_epoch_before(
         }
     }
     let state = nodes[SECOND].core.state();
-    assert_eq!((state.epoch, state.group_state_number), (groups[0].epoch, LATER));
+    assert_eq!((state.epoch, state.group_state_number), (groups[0].epoch, Some(LATER)));
 }
 
 #[test]
@@ -495,7 +495,8 @@ fn a_state_request_names_a_number_of_the_epoch_of_its_session() {
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, _) = members_epochs_behind(&mut memories, config, 0);
     // A later number of an earlier epoch is an earlier group state (format 5).
-    let request = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: u32::MAX - 1 });
+    let request =
+        PacketContent::StateRequest(StateRequestPacketContent { group_state_number: Number::of(u32::MAX - 1) });
     let host = nodes[HOST].device();
     let packet = sealed_by(&mut nodes[FIRST].core, &host, &request);
     give_to(&mut nodes, HOST, FIRST, &packet).unwrap();
@@ -509,7 +510,7 @@ fn two_sessions_of_one_boot_count_in_two_epochs_are_evidence_and_one_session_is_
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
     let groups = epochs(&nodes, LINKS);
-    join(&mut nodes[FIRST].core, &groups[0], 0);
+    join(&mut nodes[FIRST].core, &groups[0], LineIndex::FIRST);
     load_kept(&mut nodes[HOST], &groups, 0);
     host_joins(&mut nodes[HOST].core, &groups[LINKS]);
     let earlier = poll_message(&mut nodes[FIRST].core).unwrap().bytes;

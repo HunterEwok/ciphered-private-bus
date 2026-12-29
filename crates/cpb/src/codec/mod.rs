@@ -48,7 +48,7 @@ pub use error::EncodeError;
 pub(crate) use error::{Check, DecodeError, EncodeProblem, Place};
 #[doc(hidden)]
 pub use frame::{AnyMessage, MESSAGE_HEADER_LENGTH};
-pub(crate) use frame::{is_later_minor_version, read_whole};
+pub(crate) use frame::{is_later_minor_version, kind_defined, read_whole};
 pub(crate) use frame::{message_header_bytes, named_cipher_suite, read_message_header, split_signature};
 pub(crate) use group_copy::RecoveryKeyProof;
 pub(crate) use group_state::{
@@ -61,7 +61,8 @@ pub(crate) use line_set::{LineSet, bitmap_length};
 pub(crate) use list::{Element, List};
 pub(crate) use numbers::*;
 pub use numbers::{
-    MAX_DISPLAY_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PACKET_NUMBER, MIN_PBKDF_ITERATIONS,
+    LineIndex, MAX_DISPLAY_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PACKET_NUMBER,
+    MIN_PBKDF_ITERATIONS, NotANumber, Number,
 };
 #[doc(hidden)]
 pub use numbers::{OWN_MAJOR_VERSION, OWN_MINOR_VERSION};
@@ -79,6 +80,29 @@ pub(crate) use session::{
     CopiedKeyEvidence, KeyNotInGroup, SessionAnnouncement,
 };
 pub use suite::{CipherSuite, FailureUnit, REGISTERED_SUITES, SuiteLengths};
+#[cfg(all(
+    test,
+    any(
+        feature = "suite-0x0001",
+        feature = "suite-0x0002",
+        feature = "suite-0x0003",
+        feature = "suite-0x0004",
+        feature = "suite-0x0005"
+    )
+))]
+pub(crate) use unit_samples::with_tail;
+#[cfg(all(
+    test,
+    any(
+        feature = "suite-0x0001",
+        feature = "suite-0x0002",
+        feature = "suite-0x0003",
+        feature = "suite-0x0004",
+        feature = "suite-0x0005",
+        feature = "suite-0x0006"
+    )
+))]
+pub(crate) use unit_vectors::{VECTOR_DIRECTORY, group_of, unhex};
 #[doc(hidden)]
 pub use writer::SliceWriter;
 pub(crate) use writer::{Counter, Sink};

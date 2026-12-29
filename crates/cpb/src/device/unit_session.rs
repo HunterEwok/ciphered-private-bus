@@ -25,7 +25,8 @@ use super::unit_pipes_support::fill_events;
 use super::unit_session_support::*;
 use super::unit_support::*;
 use crate::codec::{
-    Announcement, AnyMessage, CipherSuite, Element, MessageKind, RefHashInput, RefHashValue, SessionAnnouncement, label,
+    Announcement, AnyMessage, CipherSuite, Element, LineIndex, MessageKind, Number, RefHashInput, RefHashValue,
+    SessionAnnouncement, label,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, suite_crypto};
@@ -35,16 +36,16 @@ use crate::status::Status;
 /// Devices of the test group: the device under test, another member and the host.
 const MEMBERS: usize = 3;
 /// The line of the group member under test.
-const MEMBER_INDEX: u16 = 0;
+const MEMBER_INDEX: LineIndex = LineIndex::FIRST;
 /// The line of the host.
-const HOST_INDEX: u16 = 2;
+const HOST_INDEX: LineIndex = LineIndex::of(2);
 /// A session lifetime shorter than that of the test group, in seconds.
 const SHORT_LIFETIME: u32 = 60;
 /// A byte of the random input of the signatures the tests make.
 const RANDOMNESS_BYTE: u8 = 0x17;
 
 /// The test group with `public` at `index` and bytes of the right length for the other keys.
-fn group_with(public: &[u8], index: u16) -> TestGroup {
+fn group_with(public: &[u8], index: LineIndex) -> TestGroup {
     let suite = first_suite();
     let members: Vec<Vec<u8>> = (0..MEMBERS)
         .map(|position| {
@@ -68,7 +69,7 @@ fn key_reference(suite: CipherSuite, public: &[u8]) -> Vec<u8> {
 
 /// Checks that `announcement` is the session announcement of the device of `public` in `group`,
 /// with `boot_count`, signed with its device key over the Group of the epoch.
-fn assert_announces(announcement: &SessionAnnouncement<'_>, group: &TestGroup, public: &[u8], boot_count: u32) {
+fn assert_announces(announcement: &SessionAnnouncement<'_>, group: &TestGroup, public: &[u8], boot_count: Number) {
     let suite = group.suite;
     assert_eq!(announcement.epoch, TEST_EPOCH);
     assert_eq!(announcement.device, key_reference(suite, public).as_slice());
@@ -82,7 +83,7 @@ fn assert_announces(announcement: &SessionAnnouncement<'_>, group: &TestGroup, p
 
 /// The session announcement inside the `AnnouncementWithLine` of a group member at `index`, after
 /// checking its group state and its line.
-fn announcement_with_line<'a>(bytes: &'a [u8], group: &TestGroup, index: u16) -> SessionAnnouncement<'a> {
+fn announcement_with_line<'a>(bytes: &'a [u8], group: &TestGroup, index: LineIndex) -> SessionAnnouncement<'a> {
     let AnyMessage::AnnouncementWithLine(message) = AnyMessage::decode(bytes, group.suite).unwrap() else {
         panic!("a group member sends its announcement with its line");
     };
@@ -113,7 +114,7 @@ fn a_member_announces_its_session_with_its_line_once_the_boot_count_is_stored() 
     let sent = poll_message(&mut core).unwrap();
     assert_eq!(sent.destination, Destination::AllDevices);
     let announcement = announcement_with_line(&sent.bytes, &group, MEMBER_INDEX);
-    assert_announces(&announcement, &group, &public, core.state().boot_count);
+    assert_announces(&announcement, &group, &public, core.state().boot_count.unwrap());
     assert_eq!(announcement.session_key, &core.areas.session_public[..group.suite.lengths().session_key]);
     assert!(poll_message(&mut core).is_none(), "the announcement is given once");
 }
@@ -129,7 +130,7 @@ fn the_host_announces_its_session_alone() {
     let AnyMessage::SessionAnnouncement(announcement) = AnyMessage::decode(&sent.bytes, group.suite).unwrap() else {
         panic!("the host sends its announcement alone");
     };
-    assert_announces(&announcement, &group, &public, core.state().boot_count);
+    assert_announces(&announcement, &group, &public, core.state().boot_count.unwrap());
 }
 
 #[test]
@@ -174,6 +175,7 @@ fn a_device_in_a_group_begins_no_session_before_the_record_of_its_device_key_is_
     let (_, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
     let group = group_with(&public, MEMBER_INDEX);
     core.set_external_device_key(u32::from(first_suite().value()), &public).unwrap();
+    take_records_again(&mut core);
     for (kind, bytes) in group.member_records(MEMBER_INDEX) {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
@@ -188,7 +190,7 @@ fn a_device_in_a_group_begins_no_session_before_the_record_of_its_device_key_is_
 
 /// A core whose device key is held outside, at `index` of its group: the core, the group, the
 /// private key.
-fn with_external_key(memory: &mut Memory, index: u16) -> (super::Core<'_>, TestGroup, Vec<u8>) {
+fn with_external_key(memory: &mut Memory, index: LineIndex) -> (super::Core<'_>, TestGroup, Vec<u8>) {
     let config = config_with(test_limits(), KeyLocation::External);
     let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
     let mut core = external_core(memory, config, &public);
@@ -244,7 +246,7 @@ fn an_external_device_key_is_asked_for_the_signature_of_the_announcement() {
     let sent = poll_message(&mut core).unwrap();
     let announcement = announcement_with_line(&sent.bytes, &group, MEMBER_INDEX);
     assert_eq!(announcement.device_signature, signature.as_slice());
-    assert_announces(&announcement, &group, &public, core.state().boot_count);
+    assert_announces(&announcement, &group, &public, core.state().boot_count.unwrap());
     assert_eq!(core.supply_signature(request_id, &signature), Err(Status::InvalidArgument), "the request is closed");
 }
 
@@ -281,7 +283,7 @@ fn a_session_of_the_largest_boot_count_that_reaches_its_lifetime_stops_the_devic
     while poll_message(&mut core).is_some() {}
     while core.poll_event().unwrap().is_some() {}
     // The session runs under the last boot count.
-    core.boot_count = u32::MAX;
+    core.boot_count = Some(Number::LAST);
     let deadline = core.poll_deadline().unwrap().unwrap();
     assert_eq!(core.handle_timeout(deadline), Err(Status::Stopped), "as a start after the last session");
     assert_eq!(
@@ -291,7 +293,7 @@ fn a_session_of_the_largest_boot_count_that_reaches_its_lifetime_stops_the_devic
     let state = core.state();
     assert_eq!(
         (state.role, state.stop_reason, state.boot_count),
-        (Role::Stopped, StopReason::BootCountExhausted, u32::MAX)
+        (Role::Stopped, StopReason::BootCountExhausted, Some(Number::LAST))
     );
     assert!(poll_record(&mut core).is_none(), "no boot count past the last");
     assert!(poll_message(&mut core).is_none(), "no session after it");
@@ -324,7 +326,7 @@ fn a_session_at_its_lifetime_lives_until_a_new_one_has_room_for_its_record() {
     while let Some(record) = poll_record(&mut core) {
         core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
     }
-    assert_eq!(core.state().boot_count, state.boot_count + 1);
+    assert_eq!(core.state().boot_count, state.boot_count.map(|number| number.plus(1)));
     assert!(poll_message(&mut core).is_some(), "the new session is announced");
 }
 
@@ -336,7 +338,7 @@ fn a_session_of_the_largest_boot_count_lives_until_the_stop_after_it_can_be_repo
     let group = group_with(&public, MEMBER_INDEX);
     join(&mut core, &group, MEMBER_INDEX);
     while poll_message(&mut core).is_some() {}
-    core.boot_count = u32::MAX;
+    core.boot_count = Some(Number::LAST);
     fill_events(&mut core);
     let state = core.state();
     let deadline = core.poll_deadline().unwrap().unwrap();
@@ -376,12 +378,12 @@ fn the_session_ends_at_its_lifetime_and_a_new_one_is_announced() {
     assert!(core.areas.session_private.iter().all(|byte| *byte == 0), "the session private key is erased");
     assert!(poll_message(&mut core).is_none(), "the new session waits for its record");
     confirm_records(&mut core);
-    assert_eq!(core.state().boot_count, first_boot_count + 1);
+    assert_eq!(core.state().boot_count, first_boot_count.map(|number| number.plus(1)));
     assert_eq!(event_kinds(&mut core), [EVENT_KIND_SESSION_STARTED, EVENT_KIND_SESSION_STARTED]);
     let second = poll_message(&mut core).unwrap();
     let old = announcement_with_line(&first.bytes, &group, MEMBER_INDEX);
     let new = announcement_with_line(&second.bytes, &group, MEMBER_INDEX);
-    assert_announces(&new, &group, &public, first_boot_count + 1);
+    assert_announces(&new, &group, &public, first_boot_count.unwrap().plus(1));
     assert_ne!(old.session_key, new.session_key, "a new session has a new key pair");
     assert_eq!(core.poll_deadline(), Ok(Some(START + short + short)));
 }

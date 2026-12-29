@@ -23,7 +23,7 @@ use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::*;
-use crate::codec::{FIRST_EPOCH, MIN_PBKDF_ITERATIONS, MessageKind, read_message_header};
+use crate::codec::{FIRST_EPOCH, MIN_PBKDF_ITERATIONS, MessageKind, Number, read_message_header};
 use crate::status::Status;
 
 /// The position of a new device in a test.
@@ -33,7 +33,7 @@ const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 /// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
 const REMOVED_LENGTH: usize = 8;
 /// The number of a group state that removed a device.
-const REMOVED_BY: u32 = 4;
+const REMOVED_BY: Number = Number::of(4);
 
 /// A device of a group that is a host after an owner key update, with a group state approved after it that is
 /// not taken yet: its storage has each record of the group owner's work. After it that of a group member.
@@ -103,7 +103,7 @@ fn records_of_a_member_or_a_host_without_a_group_are_refused_and_stay() {
             storage.load_into(&mut core);
             core.add_entropy(&entropy(1)).unwrap();
             assert_eq!(core.start_session(START), Err(Status::InvalidRecord), "{kind:?} {with_proof}");
-            assert!(poll_record(&mut core).is_none());
+            assert_eq!(core.poll_store().map(|part| part.is_some()), Err(Status::WrongState));
         }
     }
 }
@@ -447,7 +447,7 @@ fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
         storage.load_into(&mut core);
         assert_eq!(core.start_session(START), Err(Status::NeedsEntropy), "{position}");
         let state = core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, 0), "{position}");
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, None), "{position}");
         core.add_entropy(&entropy(1)).unwrap();
         core.start_session(START).unwrap();
         assert_eq!(core.state().role, *role, "{position}");
@@ -460,7 +460,7 @@ fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
         storage.load_into(&mut core);
         assert_eq!(core.start_session(START), Err(Status::InvalidRecord), "{position}");
         let state = core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, 0), "{position}");
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, None), "{position}");
     }
 }
 

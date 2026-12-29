@@ -20,8 +20,8 @@ use super::manage::{Change, Manager};
 use super::names::RecordKind;
 use super::session::held_group;
 use crate::codec::{
-    CipherSuite, DisplayName, Element, EncodeError, EncodeProblem, FIRST_GROUP_STATE_NUMBER, GroupState,
-    MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MIN_SESSION_LIFETIME, NewLine, OWN_MINOR_VERSION,
+    CipherSuite, DisplayName, Element, EncodeError, EncodeProblem, FIRST_GROUP_STATE_NUMBER, GroupState, LineIndex,
+    MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MIN_SESSION_LIFETIME, NewLine, Number, OWN_MINOR_VERSION,
     OwnerKeyConfirmation, Place, RefHashValue, SALT_LENGTH, SaltedName, Sink, bitmap_length, label,
     write_new_full_group_state,
 };
@@ -110,7 +110,7 @@ impl<'a> Entries<'a> {
     }
 
     /// The entry of `line`.
-    fn entry(&mut self, line: u16) -> Option<Entry<'_>> {
+    fn entry(&mut self, line: LineIndex) -> Option<Entry<'_>> {
         let start = usize::from(line).checked_mul(self.length)?;
         let entry = self.bytes.get_mut(start..start.checked_add(self.length)?)?;
         let (name, rest) = entry.split_at_mut_checked(NAME_ROOM)?;
@@ -120,7 +120,7 @@ impl<'a> Entries<'a> {
 
     /// Moves the lines after `line` of `line_count` up by one and erases the last entry, with the
     /// permissions to that line.
-    fn remove(&mut self, line: u16, line_count: u16) -> Option<()> {
+    fn remove(&mut self, line: LineIndex, line_count: u16) -> Option<()> {
         let start = usize::from(line).checked_mul(self.length)?;
         let end = usize::from(line_count).checked_mul(self.length)?;
         let next = start.checked_add(self.length)?;
@@ -128,10 +128,10 @@ impl<'a> Entries<'a> {
         self.bytes.get(..end)?;
         self.bytes.copy_within(next..end, start);
         self.bytes.get_mut(last..end)?.fill(0);
-        for index in 0..line_count.checked_sub(1)? {
+        for index in LineIndex::all_of(line_count.checked_sub(1)?) {
             let receivers = self.entry(index)?.receivers;
-            for bit in line..line_count {
-                let next = bit.checked_add(1).is_some_and(|next| next < line_count && bit_of(receivers, next));
+            for bit in LineIndex::all_of(line_count).filter(|bit| *bit >= line) {
+                let next = bit.next().is_some_and(|next| next.is_below(line_count) && bit_of(receivers, next));
                 set_bit(receivers, bit, next)?;
             }
         }
@@ -153,7 +153,7 @@ impl<'a> Lines<'a> {
     }
 
     /// The line of index `line`.
-    pub(super) fn line(&self, line: u16) -> Option<NewLine<'a>> {
+    pub(super) fn line(&self, line: LineIndex) -> Option<NewLine<'a>> {
         let start = usize::from(line).checked_mul(self.length)?;
         let entry = self.bytes.get(start..start.checked_add(self.length)?)?;
         let (name, rest) = entry.split_at_checked(NAME_ROOM)?;
@@ -247,7 +247,9 @@ impl Core<'_> {
             let name = full.display_names.group_name;
             put_name(group_name, Some(name.salt), name.name.0).ok_or_else(|| internal(here!()))?;
             let line_count = full.group_state.line_count;
-            for ((line, name), index) in full.lines.iter().zip(&full.display_names.member_names).zip(0..line_count) {
+            for ((line, name), index) in
+                full.lines.iter().zip(&full.display_names.member_names).zip(LineIndex::all_of(line_count))
+            {
                 let (line, name) = (line.map_err(|_| internal(here!()))?, name.map_err(|_| internal(here!()))?);
                 let entry = entries.entry(index).ok_or_else(|| internal(here!()))?;
                 entry.key.copy_from_slice(line.member_key);
@@ -277,19 +279,19 @@ impl Core<'_> {
     /// As [`Self::draft_begin`], and `CPB_STATUS_WRONG_STATE` without a draft;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a code number of no admission request, a device that has a line,
     /// or bytes that are no display name; `CPB_STATUS_CAPACITY` for one line more than the core hosts.
-    pub fn draft_add_member(&mut self, code_number: Option<&[u8]>, name: &[u8]) -> Result<u16, Status> {
+    pub fn draft_add_member(&mut self, code_number: Option<&[u8]>, name: &[u8]) -> Result<LineIndex, Status> {
         let result = self.add_draft_line(code_number, name);
         self.finish(result)
     }
 
-    fn add_draft_line(&mut self, code_number: Option<&[u8]>, name: &[u8]) -> Result<u16, Failure> {
+    fn add_draft_line(&mut self, code_number: Option<&[u8]>, name: &[u8]) -> Result<LineIndex, Failure> {
         let (suite, mut draft) = self.open_draft()?;
         // The key of the line is read from another area of the core.
         let area = core::mem::take(&mut self.areas.draft);
         let added = self.write_draft_line((suite, draft), code_number, name, area);
         self.areas.draft = area;
         let line = added?;
-        draft.line_count = line.saturating_add(1);
+        draft.line_count = draft.line_count.saturating_add(1);
         self.management.draft = Some(draft);
         self.step(SECTION_DRAFT, here!());
         Ok(line)
@@ -302,7 +304,7 @@ impl Core<'_> {
         code_number: Option<&[u8]>,
         name: &[u8],
         area: &mut [u8],
-    ) -> Result<u16, Failure> {
+    ) -> Result<LineIndex, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_DRAFT, location);
         if !is_display_name(name) {
@@ -315,15 +317,13 @@ impl Core<'_> {
         };
         let key = key.ok_or_else(|| invalid(here!()))?;
         let (_, mut entries) = Entries::split(area, suite, members).ok_or_else(|| internal(here!()))?;
-        for line in 0..draft.line_count {
+        for line in LineIndex::all_of(draft.line_count) {
             if entries.entry(line).ok_or_else(|| internal(here!()))?.key == key {
                 return Err(invalid(here!()));
             }
         }
-        let line = draft.line_count;
-        if line >= members {
-            return Err(Failure::new(Status::Capacity, SECTION_LIMITS, here!()));
-        }
+        let line = LineIndex::new(draft.line_count).filter(|line| line.is_below(members));
+        let line = line.ok_or_else(|| Failure::new(Status::Capacity, SECTION_LIMITS, here!()))?;
         let entry = entries.entry(line).ok_or_else(|| internal(here!()))?;
         entry.key.copy_from_slice(key);
         put_name(entry.name, None, name).ok_or_else(|| internal(here!()))?;
@@ -367,21 +367,21 @@ impl Core<'_> {
     }
 
     /// The draft and the line it adds for the new device `device`, if there is one.
-    fn line_added_for(&self, device: &KeyReference) -> Result<Option<(CipherSuite, Draft, u16)>, Failure> {
+    fn line_added_for(&self, device: &KeyReference) -> Result<Option<(CipherSuite, Draft, LineIndex)>, Failure> {
         let Some(draft) = self.management.draft else { return Ok(None) };
         let suite = self.managed_suite().ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))?;
         let line = self.line_in_draft(suite, draft, device.as_bytes())?;
-        Ok(line.filter(|line| *line >= draft.begun_with).map(|line| (suite, draft, line)))
+        Ok(line.filter(|line| !line.is_below(draft.begun_with)).map(|line| (suite, draft, line)))
     }
 
     /// Takes `line` out of `draft`, with every permission to it and from it.
-    fn take_line_out(&mut self, suite: CipherSuite, mut draft: Draft, line: u16) -> Result<(), Failure> {
+    fn take_line_out(&mut self, suite: CipherSuite, mut draft: Draft, line: LineIndex) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let members = hosted_members(self.config.limits());
         let (_, mut entries) = Entries::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
         entries.remove(line, draft.line_count).ok_or_else(|| internal(here!()))?;
         draft.line_count = draft.line_count.saturating_sub(1);
-        if line < draft.begun_with {
+        if line.is_below(draft.begun_with) {
             draft.begun_with = draft.begun_with.saturating_sub(1);
         }
         self.management.draft = Some(draft);
@@ -394,7 +394,7 @@ impl Core<'_> {
     /// # Errors
     ///
     /// As [`Self::draft_add_member`]; `CPB_STATUS_INVALID_ARGUMENT` for a device without a line.
-    pub fn draft_find_member(&self, device: &[u8]) -> Result<u16, Status> {
+    pub fn draft_find_member(&self, device: &[u8]) -> Result<LineIndex, Status> {
         self.draft_line_of(device).map_err(|failure| failure.status)
     }
 
@@ -426,14 +426,16 @@ impl Core<'_> {
     ) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let (suite, draft) = self.open_draft()?;
+        let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_DRAFT, location);
+        let sender = LineIndex::new(sender).filter(|sender| sender.is_below(draft.line_count));
+        let sender = sender.ok_or_else(|| invalid(here!()))?;
         let end = first_receiver.checked_add(count).filter(|end| *end <= draft.line_count);
-        let end = end
-            .filter(|_| sender < draft.line_count)
-            .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()))?;
+        let end = end.ok_or_else(|| invalid(here!()))?;
         let members = hosted_members(self.config.limits());
         let (_, mut entries) = Entries::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
         let receivers = entries.entry(sender).ok_or_else(|| internal(here!()))?.receivers;
-        for receiver in (first_receiver..end).filter(|receiver| *receiver != sender) {
+        let range = first_receiver..end;
+        for receiver in LineIndex::all_of(end).filter(|line| range.contains(&line.get()) && *line != sender) {
             set_bit(receivers, receiver, allowed).ok_or_else(|| internal(here!()))?;
         }
         self.step(SECTION_DRAFT, here!());
@@ -528,19 +530,19 @@ impl Core<'_> {
     }
 
     /// The line of `device` in the draft.
-    fn draft_line_of(&self, device: &[u8]) -> Result<u16, Failure> {
+    fn draft_line_of(&self, device: &[u8]) -> Result<LineIndex, Failure> {
         let (suite, draft) = self.open_draft()?;
         let line = self.line_in_draft(suite, draft, device)?;
         line.ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()))
     }
 
     /// The line of `device` in `draft`, if it has one.
-    fn line_in_draft(&self, suite: CipherSuite, draft: Draft, device: &[u8]) -> Result<Option<u16>, Failure> {
+    fn line_in_draft(&self, suite: CipherSuite, draft: Draft, device: &[u8]) -> Result<Option<LineIndex>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
         let members = hosted_members(self.config.limits());
         let lines = Lines::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
-        for line in 0..draft.line_count {
+        for line in LineIndex::all_of(draft.line_count) {
             let key = lines.line(line).ok_or_else(|| internal(here!()))?.member_key;
             let mut hash = [0; MAX_HASH_LENGTH];
             reference(crypto, label::KEY_REFERENCE, RefHashValue::Bytes(key), &mut hash)?;
@@ -565,12 +567,12 @@ impl Core<'_> {
     }
 
     /// The line of this device in `draft`, if it has one.
-    fn own_draft_line(&mut self, suite: CipherSuite, draft: Draft) -> Result<Option<u16>, Failure> {
+    fn own_draft_line(&mut self, suite: CipherSuite, draft: Draft) -> Result<Option<LineIndex>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let own_key = self.areas.device_public.get(..suite.lengths().device_key).ok_or_else(|| internal(here!()))?;
         let members = hosted_members(self.config.limits());
         let (_, mut entries) = Entries::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
-        for line in 0..draft.line_count {
+        for line in LineIndex::all_of(draft.line_count) {
             if entries.entry(line).ok_or_else(|| internal(here!()))?.key == own_key {
                 return Ok(Some(line));
             }
@@ -580,7 +582,7 @@ impl Core<'_> {
 
     /// The number of the next group state (format 6.1): the first one of its epoch, or the one after the
     /// group state the core hosts.
-    fn next_state_number(&self) -> Result<u32, Failure> {
+    fn next_state_number(&self) -> Result<Number, Failure> {
         match self.group.filter(|held| !held.waits_for_state()) {
             Some(held) => next_group_state_number(held.group_state_number)
                 .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_STATE_NUMBER, here!())),
@@ -626,7 +628,7 @@ impl Core<'_> {
         let (group_name, mut entries) = Entries::split(areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
         let not_made = |not_ready: super::random::NotReady| not_ready.failure(here!());
         salt_name(group_name, &mut self.random).map_err(not_made)?;
-        for line in 0..draft.line_count {
+        for line in LineIndex::all_of(draft.line_count) {
             let entry = entries.entry(line).ok_or_else(|| internal(here!()))?;
             salt_name(entry.name, &mut self.random).map_err(not_made)?;
             if line == host {

@@ -23,7 +23,7 @@ use super::records::{BOOT_COUNT_AND_SEED_LENGTH, RECORD_HEADER_LENGTH};
 use super::store::{StoreContent, StoreQueue, StoreSlot};
 use super::unit_support::*;
 use super::{Core, GivenRecords, Tables, TakenGroup};
-use crate::codec::CipherSuite;
+use crate::codec::{CipherSuite, Number};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -151,7 +151,10 @@ fn a_new_device_needs_48_random_bytes_and_a_stored_seed_before_its_key() {
     assert_eq!(session.bytes[state_offset..], seed.bytes[state_offset..]);
     assert_eq!(core.load_record(RecordKind::DeviceKey.value(), 0, 1, 0, &[0]), Err(Status::WrongState));
     let state = core.state();
-    assert_eq!((state.role, state.boot_count, state.stop_reason), (Role::Outside, 1, StopReason::None));
+    assert_eq!(
+        (state.role, state.boot_count, state.stop_reason),
+        (Role::Outside, Some(Number::FIRST), StopReason::None)
+    );
     assert_eq!(usize::from(state.device.length()), first_suite().lengths().hash);
 }
 
@@ -422,7 +425,7 @@ const TEST_PROTOCOL: u16 = 7;
 /// A limit of received packets of the tests.
 const TEST_RECEIVE_LIMIT: u32 = 3;
 /// A transfer number of the tests.
-const TEST_TRANSFER: u32 = 1;
+const TEST_TRANSFER: Number = Number::FIRST;
 /// The bytes of entropy an application gives in the tests.
 const ENTROPY: [u8; MIN_ENTROPY_LENGTH] = [ENTROPY_BYTE; MIN_ENTROPY_LENGTH];
 
@@ -438,8 +441,8 @@ fn commands_of_the_bus(core: &mut Core<'_>) -> [Result<(), Status>; BUS_COMMANDS
         core.add_entropy(&ENTROPY),
         core.cancel_transfer(NOW, &reference, TEST_TRANSFER),
         core.set_receive_limit(TEST_PROTOCOL, TEST_RECEIVE_LIMIT),
-        core.forget_transfers(&reference, TEST_TRANSFER),
-        core.forget_packets(&reference, TEST_TRANSFER, TEST_TRANSFER),
+        core.forget_transfers(&reference, TEST_TRANSFER.get()),
+        core.forget_packets(&reference, TEST_TRANSFER, TEST_TRANSFER.get()),
     ]
 }
 
@@ -518,7 +521,7 @@ fn first_seed_record() -> Polled {
 }
 
 /// The number of the group state in the record of a removal of the tests.
-const REMOVING_STATE: u32 = 2;
+const REMOVING_STATE: Number = Number::of(2);
 
 #[test]
 fn a_device_given_the_record_of_its_seed_alone_makes_its_key_with_that_seed() {
@@ -554,6 +557,37 @@ fn a_device_given_the_record_of_its_seed_alone_makes_its_key_with_that_seed() {
 }
 
 #[test]
+fn a_device_that_made_or_was_named_its_key_is_given_no_record() {
+    for location in [KeyLocation::InLibrary, KeyLocation::External] {
+        let config = config_with(test_limits(), location);
+        let mut memory = Memory::new(&config, FILL_BYTE);
+        let mut core = memory.core(config);
+        let number = u32::from(first_suite().value());
+        if location == KeyLocation::InLibrary {
+            core.add_entropy(&ENTROPY).unwrap();
+            assert_eq!(core.generate_device_key(number), Err(Status::SeedNotStored));
+            store_next(&mut core);
+            core.generate_device_key(number).unwrap();
+        } else {
+            let public = vec![ENTROPY_BYTE; first_suite().lengths().device_key];
+            core.set_external_device_key(number, &public).unwrap();
+        }
+        let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
+        let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
+        removed.truncate(length);
+        let state = core.state();
+        for (kind, record) in
+            [(RecordKind::Removed, &removed), (RecordKind::BootCountAndSeed, &first_seed_record().bytes)]
+        {
+            assert_eq!(load(&mut core, kind, record, LOAD_PART), Err(Status::WrongState), "{location:?}, {kind:?}");
+        }
+        assert_eq!(core.state(), state);
+        // The device goes on as a new one.
+        assert_eq!(store_next(&mut core).kind, RecordKind::DeviceKey);
+    }
+}
+
+#[test]
 fn a_device_given_other_records_and_no_device_key_makes_no_key() {
     let seed = first_seed_record();
     let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
@@ -577,7 +611,7 @@ fn a_device_given_other_records_and_no_device_key_makes_no_key() {
         assert_eq!(make(&mut core), Err(Status::InvalidRecord), "{location:?}");
         assert_eq!(make(&mut core), Err(Status::WrongState));
         assert_eq!(load(&mut core, RecordKind::DeviceKey, &seed.bytes, LOAD_PART), Err(Status::WrongState));
-        assert!(poll_record(&mut core).is_none());
+        assert_eq!(core.poll_store().map(|part| part.is_some()), Err(Status::WrongState));
     }
 }
 
@@ -657,7 +691,7 @@ fn the_wipe_leaves_only_zeros_and_every_later_call_is_refused() {
         let _ = core.poll_store().unwrap();
         assert!(!core.random.holds_nothing());
         core.wipe().unwrap();
-        assert!(core.is_wiped());
+        assert!(matches!(core.phase, super::Phase::Wiped));
         assert!(core.random.holds_nothing(), "the wipe erases the generators and the waiting bytes");
         assert_eq!(core.wipe(), Err(Status::WrongState));
         assert_eq!(core.add_entropy(&[ENTROPY_BYTE]), Err(Status::WrongState));

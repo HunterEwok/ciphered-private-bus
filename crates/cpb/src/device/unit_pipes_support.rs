@@ -23,9 +23,12 @@ use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
 use super::unit_session_support::{START, join, join_as_host, join_as_uncertified_host, poll_message};
-use super::unit_support::{Memory, Rounds, entropy, first_suite, host_config, in_a_row, store_next};
+use super::unit_support::{
+    Memory, Rounds, entropy, first_suite, host_config, in_a_row, store_next, take_records_again,
+};
 use crate::codec::{
-    Announcement, AnyMessage, CipherSuite, Element, RefHashInput, RefHashValue, SessionAnnouncement, label,
+    Announcement, AnyMessage, CipherSuite, Element, LineIndex, Number, RefHashInput, RefHashValue, SessionAnnouncement,
+    label,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, suite_crypto};
@@ -109,6 +112,7 @@ fn core_with_key(suite: CipherSuite, memory: &mut Memory, config: Config, positi
     store_next(&mut core);
     core.generate_device_key(u32::from(suite.value())).unwrap();
     let key = store_next(&mut core).bytes;
+    take_records_again(&mut core);
     (core, key)
 }
 
@@ -118,7 +122,7 @@ pub(super) fn device_key_record(config: Config, position: usize) -> Vec<u8> {
 }
 
 /// The group of the keys of `nodes`, in order, with the host at `host`.
-pub(super) fn group_of(nodes: &[Node<'_>], host: u16) -> TestGroup {
+pub(super) fn group_of(nodes: &[Node<'_>], host: LineIndex) -> TestGroup {
     let members: Vec<Vec<u8>> = nodes.iter().map(|node| node.public.clone()).collect();
     TestGroup::new(first_suite(), &members, host)
 }
@@ -127,7 +131,7 @@ pub(super) fn group_of(nodes: &[Node<'_>], host: u16) -> TestGroup {
 /// full group state, and it issues no certificate.
 pub(super) fn join_all(nodes: &mut [Node<'_>], group: &TestGroup) {
     for (index, node) in nodes.iter_mut().enumerate() {
-        let line = u16::try_from(index).unwrap();
+        let line = LineIndex::at(index).unwrap();
         if line == group.host {
             join_as_uncertified_host(&mut node.core, group);
         } else {
@@ -261,7 +265,7 @@ pub(super) const SECOND: usize = 1;
 /// The host.
 pub(super) const HOST: usize = 2;
 /// The line of the host.
-pub(super) const HOST_LINE: u16 = 2;
+pub(super) const HOST_LINE: LineIndex = LineIndex::of(2);
 /// The part length of the test that gives a message in parts.
 pub(super) const RECEIVE_PART: usize = 7;
 /// A byte of the random input of the signatures the tests make.
@@ -298,7 +302,7 @@ pub(super) fn hosted_nodes(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup
         if index == HOST {
             join_as_host(&mut node.core, &group);
         } else {
-            join(&mut node.core, &group, u16::try_from(index).unwrap());
+            join(&mut node.core, &group, LineIndex::at(index).unwrap());
         }
     }
     (nodes, group)
@@ -325,7 +329,7 @@ pub(super) fn give_to(nodes: &mut [Node<'_>], to: usize, from: usize, bytes: &[u
 /// Checks that node `from` sends one message now: the announcement it holds of the session of
 /// node `to` with `boot_count`, byte for byte as it came, to that node at its address, with no
 /// record and no event (format 7.3).
-pub(super) fn assert_sent_back(nodes: &mut [Node<'_>], from: usize, to: usize, boot_count: u32) {
+pub(super) fn assert_sent_back(nodes: &mut [Node<'_>], from: usize, to: usize, boot_count: Number) {
     let sent = poll_message(&mut nodes[from].core).unwrap();
     assert!(poll_message(&mut nodes[from].core).is_none());
     assert_eq!(nodes[from].core.poll_event().unwrap(), None);

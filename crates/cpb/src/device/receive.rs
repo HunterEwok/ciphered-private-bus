@@ -5,7 +5,7 @@
 //!
 //! The application gives each message in parts in order, the first at offset 0; the core holds
 //! them in its area of messages taken, which is as long as the longest message this minor version
-//! takes and [`TAIL_ALLOWANCE`] more (format 3.3). A part at offset 0 begins a new message and
+//! takes with the longest tails (format 3.3). A part at offset 0 begins a new message and
 //! drops one not yet whole. A message longer than the area is discarded when its last part comes,
 //! with `CPB_CHECK_CAPACITY`. A whole message is read in the suite of the group held (format 3.5)
 //! and taken as its kind says; one the core does not take is discarded: the call returns
@@ -31,9 +31,9 @@ use super::peers::{
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, MESSAGE_HEADER_LENGTH,
-    MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet, named_cipher_suite,
-    read_message_header,
+    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, LineIndex,
+    MESSAGE_HEADER_LENGTH, MessageKind, Number, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet,
+    named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -91,8 +91,8 @@ pub(super) struct Discard {
     section: &'static core::ffi::CStr,
     source_location: &'static core::ffi::CStr,
     device: KeyReference,
-    transfer_number: u32,
-    packet_number: u32,
+    transfer_number: Option<Number>,
+    packet_number: Option<Number>,
 }
 
 impl Discard {
@@ -102,7 +102,7 @@ impl Discard {
         section: &'static core::ffi::CStr,
         source_location: &'static core::ffi::CStr,
     ) -> Self {
-        Self { rule, section, source_location, device: KeyReference::NONE, transfer_number: 0, packet_number: 0 }
+        Self { rule, section, source_location, device: KeyReference::NONE, transfer_number: None, packet_number: None }
     }
 
     /// The same, naming the device.
@@ -115,9 +115,9 @@ impl Discard {
         self.rule
     }
 
-    /// The same, naming the transfer and packet numbers, 0 for none.
-    pub(super) const fn numbers(self, transfer_number: u32, packet_number: u32) -> Self {
-        Self { transfer_number, packet_number, ..self }
+    /// The same, naming the transfer and, if there is one, the packet number.
+    pub(super) const fn numbers(self, transfer_number: Number, packet_number: Option<Number>) -> Self {
+        Self { transfer_number: Some(transfer_number), packet_number, ..self }
     }
 }
 
@@ -149,6 +149,8 @@ pub(super) const fn rule_of(error: &DecodeError) -> Rule {
         Check::CipherSuite => Rule::CipherSuite,
         Check::Length => Rule::Length,
         Check::Malformed => Rule::Malformed,
+        // A device keeps room for the longest tail, and for no longer one.
+        Check::TailLength => Rule::Capacity,
     }
 }
 
@@ -166,10 +168,10 @@ pub(super) fn check_header(header: &[u8], message_length: u64) -> Result<(), Rul
 
 /// Whether the message of `message_length` bytes whose header `header` holds is a packet longer
 /// than any packet of `suite` (format 9.2, 9.10): malformed however long the area for messages.
-pub(super) fn packet_past_its_limit(header: &[u8], message_length: u64, suite: Option<CipherSuite>) -> bool {
+pub(super) fn packet_past_its_limit(header: &[u8], message_length: u64, suite: CipherSuite) -> bool {
     let packet = read_message_header(header).is_ok_and(|read| read.kind == MessageKind::Packet);
     let sealed_length = usize::try_from(message_length).unwrap_or(usize::MAX).saturating_sub(PACKET_HEADER_LENGTH);
-    packet && suite.is_some_and(|suite| longer_than_any_packet(sealed_length, suite))
+    packet && longer_than_any_packet(sealed_length, suite)
 }
 
 /// The bytes that `announcement` takes as it is written.
@@ -184,7 +186,7 @@ fn length_written(announcement: &Announcement<'_>, suite: CipherSuite) -> Result
 /// The facts of a line that checked: whose line, and what the group state says of the two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LineFacts {
-    pub(super) line_index: u16,
+    pub(super) line_index: Option<LineIndex>,
     pub(super) link: PeerLink,
 }
 
@@ -208,7 +210,7 @@ impl Core<'_> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.check_not_wiped().and_then(|()| self.take_part(from, message_length, offset, part));
+        let result = self.check_serves().and_then(|()| self.take_part(from, message_length, offset, part));
         match result {
             Ok(None) => {
                 self.advance_and_log();
@@ -412,6 +414,20 @@ impl Core<'_> {
         }
     }
 
+    /// The suite the core reads messages in: that of the group held or of the bootstrapping begun.
+    fn reading_suite(&self) -> Option<CipherSuite> {
+        self.group.map(|held| held.suite).or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
+    }
+
+    /// Whether a message breaks the rule `broken` in the suite the core reads it in, or in every suite of the
+    /// configuration if the core has neither a group nor a bootstrapping.
+    pub(super) fn breaks_in_its_suite(&self, broken: impl Fn(CipherSuite) -> bool) -> bool {
+        match self.reading_suite() {
+            Some(suite) => broken(suite),
+            None => self.config.suites().all(broken),
+        }
+    }
+
     /// Reads `bytes` by the rules of format 3.5 without taking it: in the suite of the group held
     /// or of the bootstrapping begun. A device with neither reads it in the suite the message
     /// names, if the configuration has it, and else in every suite of the configuration: a
@@ -422,11 +438,8 @@ impl Core<'_> {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let header = bytes.get(..MESSAGE_HEADER_LENGTH).unwrap_or(bytes);
         check_header(header, length).map_err(|rule| reading(rule, here!()))?;
-        let suite = self
-            .group
-            .map(|held| held.suite)
-            .or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
-            .or_else(|| named_cipher_suite(bytes).filter(|suite| self.config.supports(*suite)));
+        let suite =
+            self.reading_suite().or_else(|| named_cipher_suite(bytes).filter(|suite| self.config.supports(*suite)));
         if let Some(suite) = suite {
             return AnyMessage::decode(bytes, suite).map(|_| ()).map_err(|error| reading(rule_of(&error), here!()));
         }
@@ -504,7 +517,7 @@ impl Core<'_> {
             (self.own_line_facts()?.0.line.line.permissions.contains(held.host), true)
         };
         let facts =
-            LineFacts { line_index: held.host, link: PeerLink { is_host: true, may_send_to, may_receive_from } };
+            LineFacts { line_index: Some(held.host), link: PeerLink { is_host: true, may_send_to, may_receive_from } };
         self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)?;
         self.owe_evidence_to_host();
         Ok(())
@@ -539,11 +552,11 @@ impl Core<'_> {
         let line = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
         // The host sends to every group member; it receives where the member's line permits it.
         let facts = LineFacts {
-            line_index,
+            line_index: Some(line_index),
             link: PeerLink {
                 is_host: false,
                 may_send_to: true,
-                may_receive_from: line.permissions.contains(held.own_index),
+                may_receive_from: held.is_receiver_in(&line.permissions),
             },
         };
         self.take_checked_announcement(from, announcement, MemberKey::Hosted(line_index), facts, device)
@@ -625,24 +638,24 @@ impl Core<'_> {
         // 3. A permission links the two; the host exchanges packets with every group member.
         let (own, _) = self.own_line_facts()?;
         let own_permits = own.line.line.permissions.contains(their_index);
-        let their_permits = line.line.permissions.contains(held.own_index);
+        let their_permits = held.is_receiver_in(&line.line.permissions);
         if !held.is_host() && !own_permits && !their_permits {
             // The line of a device whose place in a later group state was not known yet: no
             // permission links the two any longer, so their pipe ends and its session is not held
             // any more (format 7.2, 7.5).
             if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
-                self.take_place(slot, their_index, PeerLink::default())?;
+                self.take_place(slot, Some(their_index), PeerLink::default())?;
                 self.step(SECTION_ANNOUNCEMENT, here!());
             }
             return Err(discard(Rule::Permission, here!()));
         }
         // 4. Keys the group state certificate held revokes (format 6.7); copied keys were refused
         // before (format 7.3).
-        if self.certificate_marks(their_index).1 {
+        if self.certificate_marks(Some(their_index)).1 {
             return Err(discard(Rule::KeyRevoked, here!()));
         }
         let facts = LineFacts {
-            line_index: their_index,
+            line_index: Some(their_index),
             link: PeerLink {
                 is_host: false,
                 may_send_to: held.is_host() || own_permits,
@@ -725,14 +738,10 @@ impl Core<'_> {
         if new_session && !self.encapsulation_takes(announcement.session_key())? {
             return Err(discard(Rule::Malformed, c"format 4.9", here!()));
         }
-        // The announcement is kept as it came, to be sent back (format 7.3); one too long for its
-        // place is not taken.
+        // The announcement is kept as it came, to be sent back (format 7.3).
         let announcement_length = length_written(announcement, held.suite)?;
         // The first announcement of a session known from a bootstrapping exchange is kept too.
         let keeps = new_session || place.is_some_and(|slot| self.holds_no_announcement(slot));
-        if keeps && announcement_length > super::peers::held_announcement_room(held.suite) {
-            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
-        }
         // The encapsulation of an addressed announcement, before anything is kept: a rejected
         // one changes nothing.
         let mut their_secret = zeroize::Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
@@ -915,7 +924,7 @@ impl Core<'_> {
     }
 
     /// The boot count of the session held in slot `slot`.
-    fn held_boot_count(&self, slot: usize) -> Option<u32> {
+    fn held_boot_count(&self, slot: usize) -> Option<Number> {
         self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).map(|peer| peer.boot_count)
     }
 
@@ -1030,10 +1039,7 @@ impl Core<'_> {
             Announcement::Session(session) => session.write_to_be_signed(suite, &mut writer),
             Announcement::Addressed(addressed) => addressed.write_to_be_signed(suite, &mut writer),
         };
-        if written.is_err() {
-            // A tail longer than this minor version and the tail allowance hold.
-            return Err(Discard::new(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()).into());
-        }
+        written.map_err(|_| internal(here!()))?;
         let length = writer.written();
         let to_be_signed = areas.signature_content.get(..length).ok_or_else(|| internal(here!()))?;
         let signature = match announcement {
@@ -1068,5 +1074,5 @@ pub(super) enum MemberKey<'k> {
     /// The key of the line that came with the announcement.
     Given(&'k [u8]),
     /// The key of the line of this index of the group state the host holds.
-    Hosted(u16),
+    Hosted(LineIndex),
 }

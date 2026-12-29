@@ -11,6 +11,7 @@ use core::ffi::CStr;
 
 use super::failure::Failure;
 use super::names::{DiagnosticsMode, LogLevel, Rule};
+use crate::codec::Number;
 use crate::status::Status;
 
 /// `CPB_MAX_HASH_LENGTH`: the longest key reference the interface carries.
@@ -89,10 +90,10 @@ pub struct LogRecord {
     pub packet_kind: u32,
     /// The device involved.
     pub device: KeyReference,
-    /// The transfer number involved, or 0.
-    pub transfer_number: u32,
-    /// The packet number involved, or 0.
-    pub packet_number: u32,
+    /// The transfer number involved, if any.
+    pub transfer_number: Option<Number>,
+    /// The packet number involved, if any.
+    pub packet_number: Option<Number>,
     /// The code of the failure underneath; 0 if none.
     pub underlying_code: i32,
     /// The place in the source of the library that made the record.
@@ -115,8 +116,8 @@ impl Default for LogRecord {
             message_kind: 0,
             packet_kind: 0,
             device: KeyReference::NONE,
-            transfer_number: 0,
-            packet_number: 0,
+            transfer_number: None,
+            packet_number: None,
             underlying_code: 0,
             source_location: c"",
             dropped_before: 0,
@@ -174,8 +175,8 @@ impl LogRecord {
         write!(
             out,
             "; transfer {}, packet {}, code {}; time {}; at {}",
-            self.transfer_number,
-            self.packet_number,
+            self.transfer_number.map_or(0, Number::get),
+            self.packet_number.map_or(0, Number::get),
             self.underlying_code,
             self.time,
             self.source_location.to_str().unwrap_or("")

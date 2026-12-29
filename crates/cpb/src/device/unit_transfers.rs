@@ -1265,6 +1265,30 @@ fn a_transfer_ended_because_its_number_can_come_again_does_not_hold_its_number()
 }
 
 #[test]
+fn the_transfers_of_a_session_end_before_the_next_one_is_reported() {
+    for fills in [false, true] {
+        let mut memories = memories(&transfer_config(), DEVICES);
+        let (mut nodes, _) = ready(&mut memories);
+        let numbers = [SECOND, HOST].map(|to| open(&mut nodes, FIRST, to).unwrap());
+        assert_eq!(settle(&mut nodes), []);
+        events_of(&mut nodes, FIRST);
+        nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
+        if fills {
+            // Room for one event comes at a time.
+            fill_events(&mut nodes[FIRST].core);
+        }
+        confirm_records(&mut nodes[FIRST].core);
+        let (events, _) = events_of(&mut nodes, FIRST);
+        let started = events.iter().position(|event| *event == Event::SessionStarted).unwrap();
+        let ended = events[..started].iter().filter(|event| {
+            matches!(event, Event::TransferEnded { transfer, reason: EndReason::SessionEnded }
+                if numbers.contains(&transfer.transfer_number))
+        });
+        assert_eq!(ended.count(), numbers.len(), "{events:?}");
+    }
+}
+
+#[test]
 fn a_setup_packet_of_an_ended_transfer_is_not_sent() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);

@@ -279,7 +279,8 @@ impl Core<'_> {
             self.set_announcing(Announcing::Unannounced);
             return Ok(());
         }
-        if !self.events.has_room(self.event_table) {
+        // The application is told of the end of the transfers of the session before it is told of this one.
+        if !self.report_ended_transfers()? || !self.events.has_room(self.event_table) {
             return Ok(());
         }
         let key = self.device_key.ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;

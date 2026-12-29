@@ -1025,20 +1025,28 @@ impl Core<'_> {
         }
     }
 
-    /// Reports the transfers that ended, and that the queue has room again to each blocked
-    /// transfer, as far as the table of events has room.
-    pub(super) fn report_transfers(&mut self) -> Result<(), Failure> {
+    /// Reports the transfers that ended, as far as the table of events has room; whether it reported all.
+    pub(super) fn report_ended_transfers(&mut self) -> Result<bool, Failure> {
         for slot in 0..self.transfer_table.len() {
             let Some(transfer) = self.transfer_table.get(slot).and_then(|entry| entry.transfer.as_ref()) else {
                 continue;
             };
             let Some(reason) = transfer.ending else { continue };
             if !self.events.has_room(self.event_table) {
-                return Ok(());
+                return Ok(false);
             }
             let id = transfer.id;
             self.report(Event::TransferEnded { transfer: id, reason })?;
             self.free_transfer(slot);
+        }
+        Ok(true)
+    }
+
+    /// Reports the transfers that ended, and that the queue has room again to each blocked
+    /// transfer, as far as the table of events has room.
+    pub(super) fn report_transfers(&mut self) -> Result<(), Failure> {
+        if !self.report_ended_transfers()? {
+            return Ok(());
         }
         let room = self.queue_room();
         if room == 0 {

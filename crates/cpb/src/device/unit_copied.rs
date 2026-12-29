@@ -587,15 +587,45 @@ fn a_record_of_evidence_that_fails_to_be_written_is_asked_for_again() {
     assert_evidence_record(&again, FIRST_SLOT, &evidence);
     written(&mut nodes[FIRST], &again);
     assert_eq!(evidence_sent_to_host(&mut nodes, FIRST), evidence);
-    // A record of the key reference that fails: the evidence goes to the host again, and the
-    // record after it.
+    // A record of the key reference that fails is asked for again, and so is the deletion after it.
     let failed = poll_record(&mut nodes[FIRST].core).unwrap();
     assert_eq!(failed.kind, RecordKind::CopiedKeyReference);
     nodes[FIRST].core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
     assert!(poll_record(&mut nodes[FIRST].core).is_none(), "the evidence is kept");
-    assert_eq!(evidence_sent_to_host(&mut nodes, FIRST), evidence);
+    assert!(poll_message(&mut nodes[FIRST].core).is_none(), "the host has it already");
+    nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
     let reference = poll_record(&mut nodes[FIRST].core).unwrap();
     assert_reference_record(&reference, FIRST_SLOT, &nodes[SECOND]);
+    written(&mut nodes[FIRST], &reference);
+    for result in [Status::StorageFailed, Status::Ok] {
+        let deletion = poll_record(&mut nodes[FIRST].core).unwrap();
+        assert_eq!((deletion.kind, deletion.operation), (RecordKind::CopiedKeyEvidence, StoreOperation::Delete));
+        nodes[FIRST].core.confirm_store(deletion.store_id, result.value(), 0).unwrap();
+        assert!(poll_record(&mut nodes[FIRST].core).is_none());
+        nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
+    }
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+}
+
+#[test]
+fn a_key_reference_of_evidence_from_the_host_that_fails_is_asked_for_again() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    let evidence = AnyMessage::decode(&evidence, first_suite()).unwrap();
+    let AnyMessage::CopiedKeyEvidence(evidence) = evidence else { panic!() };
+    assert!(nodes[FIRST].core.take_evidence_packet(&evidence).is_ok());
+    let failed = poll_record(&mut nodes[FIRST].core).unwrap();
+    nodes[FIRST].core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    let copied = |event: &Event| matches!(event, Event::CopiedKeyEvidence { .. });
+    assert!(!events_of(&mut nodes[FIRST]).iter().any(copied), "nothing is acted on before it is stored");
+    nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
+    let again = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_reference_record(&again, FIRST_SLOT, &nodes[SECOND]);
+    written(&mut nodes[FIRST], &again);
+    assert!(events_of(&mut nodes[FIRST]).iter().any(copied));
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
 }
 
 /// Restarts the first group member in `memory` with its records of `group` and `copied`, each a

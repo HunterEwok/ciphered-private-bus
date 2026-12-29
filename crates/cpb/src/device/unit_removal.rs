@@ -139,7 +139,7 @@ const EXTRA_BYTE: u8 = 0;
 const SESSION_FILL_BYTE_OF_RESTART: u8 = 0x6D;
 
 #[test]
-fn a_removal_whose_record_fails_is_dropped_and_taken_again_when_shown_again() {
+fn a_removal_whose_record_fails_is_asked_for_again_as_time_passes_or_it_is_shown_again() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = members_behind(&mut memories);
     let removing = without_first(&nodes, REMOVING);
@@ -152,6 +152,8 @@ fn a_removal_whose_record_fails_is_dropped_and_taken_again_when_shown_again() {
     assert_eq!(nodes[FIRST].core.state().role, Role::Member);
     assert_eq!(stop_reasons(&mut nodes[FIRST]), []);
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+    assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::StorageFailed), [(RecordKind::Removed, ONLY_INDEX)]);
+    nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
     assert_removed(&mut nodes[FIRST]);
 }
 

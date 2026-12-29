@@ -241,6 +241,8 @@ fn a_lost_or_failed_record_leaves_no_half_of_an_owner_key_update() {
         assert_eq!(held, after, "{kind:?}");
     }
     assert_eq!(failed.first().map(|(kind, _)| *kind), Some(RecordKind::ApprovedChange));
+    // Among them the group of a host in the epoch before, with which it answers the devices left there.
+    assert!([RecordKind::HostedGroup, RecordKind::Group].iter().all(|one| failed.iter().any(|(kind, _)| kind == one)));
 }
 
 #[test]

@@ -25,7 +25,7 @@ use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, Passed, collect, fill_events, memories};
 use super::unit_session_support::{START, poll_message};
-use super::unit_state::host_line_message;
+use super::unit_state::{AskedAgain, host_line_message};
 use super::unit_support::{Memory, Polled, Rounds, WriteLost, built_suites, every_part_of, first_suite, poll_record};
 use super::{Core, KeyReference};
 use crate::codec::{MessageKind, PacketKind};
@@ -151,32 +151,47 @@ fn a_host_that_is_one_no_longer_forgets_its_codes_and_exchanges() {
 }
 
 #[test]
-fn a_record_that_failed_is_written_again_in_the_next_session() {
-    let mut memories = memories(&bootstrap_config(), PAIR);
-    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
-    let (code, _) = issue(&mut nodes[HOST], None);
-    start(&mut nodes[NEW], &code);
-    let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
-    assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
-    let acknowledgement = sent(&mut nodes).swap_remove(0);
-    assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement.bytes), Ok(()));
-    assert!(store_without(&mut nodes[HOST], &mut disks[HOST], RecordKind::AdmissionRequest));
-    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
-    nodes[HOST].core.start_session(START).unwrap();
-    assert!(store_on(&mut nodes[HOST], &mut disks[HOST]).contains(&RecordKind::AdmissionRequest));
-    let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
-    nodes[HOST].take_events();
-    // The same for its deletion.
-    nodes[HOST].core.drop_admission_request(&number).unwrap();
-    assert!(store_without(&mut nodes[HOST], &mut disks[HOST], RecordKind::AdmissionRequest));
-    assert!(disks[HOST].holds(RecordKind::AdmissionRequest));
-    nodes[HOST].core.start_session(START).unwrap();
-    store_on(&mut nodes[HOST], &mut disks[HOST]);
-    assert!(!disks[HOST].holds(RecordKind::AdmissionRequest));
+fn a_record_of_an_admission_request_that_failed_is_asked_for_again_with_the_same_bytes() {
+    for again in AskedAgain::ALL {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
+        let acknowledgement = sent(&mut nodes).swap_remove(0);
+        assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement.bytes), Ok(()));
+        let failed = poll_record(&mut nodes[HOST].core).unwrap();
+        assert_eq!((failed.operation, failed.kind), (StoreOperation::Write, RecordKind::AdmissionRequest));
+        nodes[HOST].core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
+        assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+        assert!(poll_record(&mut nodes[HOST].core).is_none());
+        again.call(&mut nodes[HOST].core);
+        store_on(&mut nodes[HOST], &mut disks[HOST]);
+        let written = disks[HOST].records.iter().find(|(kind, _, _)| *kind == RecordKind::AdmissionRequest).unwrap();
+        assert_eq!((written.1, &written.2), (failed.index, &failed.bytes), "{again:?}");
+        let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
+        nodes[HOST].take_events();
+        // The same for its deletion.
+        nodes[HOST].core.drop_admission_request(&number).unwrap();
+        assert!(store_without(&mut nodes[HOST], &mut disks[HOST], RecordKind::AdmissionRequest));
+        assert!(disks[HOST].holds(RecordKind::AdmissionRequest));
+        assert!(poll_record(&mut nodes[HOST].core).is_none());
+        again.call(&mut nodes[HOST].core);
+        store_on(&mut nodes[HOST], &mut disks[HOST]);
+        assert!(!disks[HOST].holds(RecordKind::AdmissionRequest), "{again:?}");
+    }
 }
 
 #[test]
-fn the_record_of_the_group_state_shown_is_deleted_in_the_next_session_if_it_could_not_be() {
+fn the_record_of_the_group_state_shown_whose_deletion_failed_is_deleted_as_time_passes_or_in_the_next_session() {
+    for again in AskedAgain::ALL {
+        deletes_the_group_state_shown_after_a_failure(again);
+    }
+}
+
+/// A group member whose deletion of the group state shown fails, and is asked for again as `asked` says.
+fn deletes_the_group_state_shown_after_a_failure(asked: AskedAgain) {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut again = Memory::new(&bootstrap_config(), 0);
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
@@ -190,7 +205,7 @@ fn the_record_of_the_group_state_shown_is_deleted_in_the_next_session_if_it_coul
     assert!(disks[NEW].holds(RecordKind::ShownGroupState));
     assert_eq!(nodes[NEW].core.state().role, Role::Member);
     let failed = disks[NEW].clone();
-    nodes[NEW].core.start_session(START).unwrap();
+    asked.call(&mut nodes[NEW].core);
     nodes[NEW].take_events();
     let deleted = |records: &[RecordKind]| records.iter().filter(|kind| **kind == RecordKind::ShownGroupState).count();
     assert_eq!(deleted(&store_on(&mut nodes[NEW], &mut disks[NEW])), 1);

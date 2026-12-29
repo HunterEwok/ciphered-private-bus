@@ -363,7 +363,7 @@ fn evidence_that_its_own_key_is_copied_stops_the_host_after_the_closure() {
 }
 
 #[test]
-fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was() {
+fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was_until_it_is_written() {
     let mut memories = memories(&closing_config(), DEVICES);
     let (mut nodes, group, _) = settled(&mut memories, one_epoch);
     let host = &mut nodes[HOST];
@@ -372,7 +372,29 @@ fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was() {
     assert_eq!((host.core.state().role, host.core.state().ready), (Role::Host, true));
     assert!(host.event_kinds().is_empty());
     host.core.certify_group_state(MESSAGE_TIME).unwrap();
+    write_records(&mut host.core);
+    // It is asked for again as time passes, or when the closure comes again.
+    host.core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert_eq!(confirm_with(&mut host.core, Status::StorageFailed), [(RecordKind::GroupClosure, ONLY_INDEX)]);
+    assert_eq!(host.core.state().role, Role::Host);
     host_closes(host, &group);
+}
+
+#[test]
+fn a_group_closure_whose_record_failed_ends_the_group_once_time_passes_and_it_is_written() {
+    let mut memories = memories(&closing_config(), DEVICES);
+    let (mut nodes, group, _) = settled(&mut memories, one_epoch);
+    let host = &mut nodes[HOST];
+    give(&mut host.core, &anyone(), &group.group_closure()).unwrap();
+    let failed = poll_record(&mut host.core).unwrap();
+    host.core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(poll_record(&mut host.core).is_none());
+    host.core.handle_timeout(MESSAGE_TIME).unwrap();
+    let again = poll_record(&mut host.core).unwrap();
+    assert_eq!((again.kind, &again.bytes), (RecordKind::GroupClosure, &failed.bytes));
+    host.core.confirm_store(again.store_id, Status::Ok.value(), 0).unwrap();
+    write_records(&mut host.core);
+    assert_eq!(host.core.state().role, Role::HostAfterClosure);
 }
 
 /// The events the host reports of the group closure, after those that waited, in the session with the

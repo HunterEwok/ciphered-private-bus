@@ -62,7 +62,6 @@ fn assert_goes_on(node: &mut Node<'_>) {
     assert!(state.ready);
     assert!(node.event_kinds().is_empty());
     assert_eq!(poll_record(&mut node.core), None);
-    assert_eq!(node.core.group_records.group_closure, None);
 }
 
 #[test]
@@ -111,7 +110,7 @@ fn a_group_closure_is_taken_only_as_format_6_6_allows() {
 }
 
 #[test]
-fn an_end_whose_record_fails_is_dropped_and_its_message_may_come_again() {
+fn an_end_whose_record_fails_is_asked_for_again_as_time_passes_or_its_message_comes_again() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, group) = ready_nodes(&mut memories);
     let closure = group.group_closure();
@@ -121,8 +120,10 @@ fn an_end_whose_record_fails_is_dropped_and_its_message_may_come_again() {
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
     confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
     assert_goes_on(&mut nodes[FIRST]);
-    assert!(nodes[FIRST].core.areas.group_closure.iter().all(|byte| *byte == 0));
     give(&mut nodes[FIRST].core, &anyone(), &closure).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
+    assert_goes_on(&mut nodes[FIRST]);
+    nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
     assert_ends(&mut nodes[FIRST], RecordKind::GroupClosure, StopReason::GroupClosed);
 }
 

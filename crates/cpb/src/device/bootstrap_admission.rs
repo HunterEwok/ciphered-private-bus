@@ -93,7 +93,7 @@ enum Deletion {
     Owed,
     /// It is queued.
     Writing,
-    /// It failed: it is written again in the next session.
+    /// It failed: it is asked for again later.
     Failed,
 }
 
@@ -386,7 +386,7 @@ impl Core<'_> {
         self.request_table.iter().any(|entry| matches!(entry.deletion, Deletion::Owed | Deletion::Writing))
     }
 
-    /// Has what could not be written written again, when a session begins.
+    /// Has the writes and the deletions that failed asked for again.
     pub(super) fn retry_admission_requests(&mut self) {
         for entry in self.request_table.iter_mut() {
             if let Some(request) = entry.request.as_mut().filter(|request| request.stage == RequestStage::WriteFailed) {

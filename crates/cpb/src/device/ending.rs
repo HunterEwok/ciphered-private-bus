@@ -15,7 +15,7 @@ use super::names::{RecordKind, Rule, StopReason};
 use super::receive::{Discard, Refusal};
 use super::records::RecordRefusal;
 use super::session::held_group;
-use super::store::{StoreContent, StoreQueue};
+use super::store::{OwedRecord, StoreContent, StoreQueue};
 use crate::codec::{CipherSuite, Element, Group, GroupClosure, MESSAGE_HEADER_LENGTH, Reader, Sink, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::signed::verify_signed;
@@ -70,8 +70,8 @@ impl Ending {
 pub(super) struct PendingEnding {
     /// The end.
     ending: Ending,
-    /// Whether its record is written.
-    stored: bool,
+    /// Where its record stands.
+    record: OwedRecord,
     /// Whether the core was the host until then: it deletes the records of a host before it stops.
     was_host: bool,
 }
@@ -186,20 +186,38 @@ impl Core<'_> {
             self.drop_next_generation();
         }
         self.queue_record(StoreContent::Ending(ending))?;
-        self.pending_ending = Some(PendingEnding { ending, stored: false, was_host: false });
+        if ending != Ending::GroupClosed {
+            self.drop_failed_ending();
+        }
+        self.pending_ending = Some(PendingEnding { ending, record: OwedRecord::Writing, was_host: false });
         self.step(section, here!());
         Ok(())
     }
 
     /// Takes the confirmation of the record of `ending`: a record written makes the core stop at
-    /// the next chance; one that failed drops the end, whose message may come again.
+    /// the next chance; one that failed is asked for again later.
     pub(super) fn ending_record_stored(&mut self, ending: Ending, written: bool) {
-        let Some(pending) = self.pending_ending.as_mut().filter(|pending| pending.ending == ending) else {
-            return;
-        };
-        if written {
-            pending.stored = true;
-        } else {
+        if let Some(pending) = self.pending_ending.as_mut().filter(|pending| pending.ending == ending) {
+            pending.record.confirmed(written);
+        }
+    }
+
+    /// Has the record of an end asked for again if it could not be written.
+    pub(super) fn retry_ending(&mut self) {
+        if let Some(pending) = self.pending_ending.as_mut() {
+            pending.record.retry();
+        }
+    }
+
+    /// Whether an end holds back every other change of the group held. One whose record failed gives way: its
+    /// message may come again, and a later group state or the Group of the next epoch says more than it.
+    pub(super) fn writes_ending(&self) -> bool {
+        self.pending_ending.is_some_and(|pending| pending.record != OwedRecord::Failed)
+    }
+
+    /// Drops an end whose record failed as another change of the group held begins.
+    pub(super) fn drop_failed_ending(&mut self) {
+        if !self.writes_ending() {
             self.drop_ending();
         }
     }
@@ -214,7 +232,15 @@ impl Core<'_> {
     /// Stops the core after an end whose record is written, once the table of events has room for
     /// `CPB_EVENT_STOPPED`.
     pub(super) fn advance_ending(&mut self) -> Result<(), Failure> {
-        let Some(mut pending) = self.pending_ending.filter(|pending| pending.stored) else { return Ok(()) };
+        let Some(mut pending) = self.pending_ending else { return Ok(()) };
+        if pending.record == OwedRecord::Owed && StoreQueue::has_room(self.store_table, ENDING_RECORDS) {
+            self.queue_record(StoreContent::Ending(pending.ending))?;
+            pending.record = OwedRecord::Writing;
+            self.pending_ending = Some(pending);
+        }
+        if pending.record.is_missing() {
+            return Ok(());
+        }
         if pending.ending == Ending::GroupClosed && self.group.is_some_and(|held| held.is_host()) {
             // The end is over before the session begins, which may stop the core.
             self.pending_ending = None;
@@ -242,7 +268,7 @@ impl Core<'_> {
     /// Has the core stop by `ending`, whose record was given back, once the records of a host given back
     /// with it are deleted.
     pub(super) fn end_after_deletions(&mut self, ending: Ending) {
-        self.pending_ending = Some(PendingEnding { ending, stored: true, was_host: true });
+        self.pending_ending = Some(PendingEnding { ending, record: OwedRecord::None, was_host: true });
         self.step(SECTION_STORE, here!());
     }
 

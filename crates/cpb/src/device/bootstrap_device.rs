@@ -119,8 +119,17 @@ struct ShownWriting {
     written: usize,
     /// Whether the first record is queued.
     mark_queued: bool,
+    /// Whether one of the records could not be written: all are asked for again later.
+    failed: bool,
     /// The number of the group state.
     group_state_number: u32,
+}
+
+impl ShownWriting {
+    /// The records of the group state numbered `group_state_number`, none of them queued yet.
+    const fn new(group_state_number: u32) -> Self {
+        Self { marked: false, queued: 0, written: 0, mark_queued: false, failed: false, group_state_number }
+    }
 }
 
 /// The bootstrapping a new device began.
@@ -144,9 +153,10 @@ impl Bootstrapping {
         Self { suite, code_length: 0, name_length, short: true, repeat: Repeat::NEW, shown: None }
     }
 
-    /// Whether the device took the bootstrap packet and writes what it shows.
-    pub(super) const fn is_shown(&self) -> bool {
-        self.shown.is_some()
+    /// Whether the device took the bootstrap packet and writes what it shows. While that waits after a write
+    /// that failed, the device asks the host for the packet as before.
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown.is_some_and(|shown| !shown.failed)
     }
 }
 
@@ -514,7 +524,7 @@ impl Core<'_> {
         let device = exchange.device;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_PACKETS, location).of(device));
         let bootstrapping = self.bootstrapping.ok_or_else(|| internal(here!()))?;
-        if bootstrapping.shown.is_some() {
+        if bootstrapping.is_shown() {
             return Err(discard(Rule::Once, here!()));
         }
         // Records of one dropped before may still wait for their confirmation, which must not count for
@@ -541,19 +551,15 @@ impl Core<'_> {
                     Ok((state, line))
                 });
         let Ok((state_length, line_length)) = written else {
-            self.areas.erase_next_generation();
+            self.drop_shown_records();
             return Err(discard(Rule::Capacity, here!()));
         };
+        // What was written of a packet before, whose records failed, may not be of the same group state.
+        self.delete_shown_records();
         self.group_records.next_group_state = Some(state_length);
         self.group_records.next_host_line = Some(line_length);
         self.bootstrapping = Some(Bootstrapping {
-            shown: Some(ShownWriting {
-                marked: false,
-                queued: 0,
-                written: 0,
-                mark_queued: false,
-                group_state_number: content.group_state.group_state_number,
-            }),
+            shown: Some(ShownWriting::new(content.group_state.group_state_number)),
             ..bootstrapping
         });
         self.restart_repeats();
@@ -573,7 +579,7 @@ impl Core<'_> {
             self.end_acknowledged();
             return Ok(());
         }
-        let Some(mut shown) = bootstrapping.shown else { return Ok(()) };
+        let Some(mut shown) = bootstrapping.shown.filter(|shown| !shown.failed) else { return Ok(()) };
         // The records of this group state take the place of those of one shown before: the deletion
         // of what is left of that one would delete them, and a loss of power would leave records of both.
         if self.deletes_shown_records() {
@@ -604,10 +610,10 @@ impl Core<'_> {
         if !self.shown_record_stored(content, written) {
             return false;
         }
-        if let StoreContent::Generation { kind, .. } = content {
-            self.note_member_record(*kind, self.next_index(), written);
+        if written && let StoreContent::Generation { kind, .. } = content {
+            self.note_member_record(*kind, self.next_index(), true);
         }
-        // Its bootstrapping ended while the record was being written, or one of the records failed.
+        // Its bootstrapping ended while the record was being written.
         if !self.takes_group_shown() {
             self.delete_shown_records();
         }
@@ -627,12 +633,15 @@ impl Core<'_> {
         let Some(shown) = self.bootstrapping.as_mut().and_then(|bootstrapping| bootstrapping.shown.as_mut()) else {
             return self.group.is_none() || marks;
         };
+        if shown.failed {
+            return true;
+        }
         if !written {
-            // The host sends the bootstrap packet again when the device repeats its answer.
-            if let Some(bootstrapping) = self.bootstrapping.as_mut() {
-                bootstrapping.shown = None;
-            }
-            self.drop_shown_records();
+            // They are asked for again later, or taken anew from the bootstrap packet, which the host sends
+            // again when the device repeats its answer.
+            shown.failed = true;
+            StoreQueue::unqueue(self.store_table, is_of_group_shown);
+            self.arm_repeat();
             return true;
         }
         if marks {
@@ -643,16 +652,32 @@ impl Core<'_> {
         true
     }
 
-    /// Drops the records of a group state shown, one of which could not be written; the Group of the
-    /// exchange stays, and the last message is sent again.
+    /// Drops what the bootstrap packet showed: the Group of the exchange stays.
     fn drop_shown_records(&mut self) {
-        StoreQueue::unqueue(self.store_table, |content| {
-            matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)
-        });
+        if let Some(bootstrapping) = self.bootstrapping.as_mut() {
+            bootstrapping.shown = None;
+        }
         self.areas.erase_next_generation();
         self.group_records.next_group_state = None;
         self.group_records.next_host_line = None;
-        self.arm_repeat();
+        self.delete_shown_records();
+    }
+
+    /// Has the records of a group state shown asked for again, all of them if the write of one failed, and
+    /// the deletion of `CPB_RECORD_SHOWN_GROUP_STATE` if that failed.
+    pub(super) fn retry_shown_records(&mut self) {
+        self.shown_record.retry();
+        // A record still being written would count for the next round; and a window whose time has passed
+        // closes.
+        if self.writes_shown_records() || self.window_end().is_some_and(|end| end <= self.time) {
+            return;
+        }
+        if let Some(bootstrapping) = self.bootstrapping.as_mut()
+            && let Some(shown) = bootstrapping.shown.as_mut().filter(|shown| shown.failed)
+        {
+            *shown = ShownWriting::new(shown.group_state_number);
+            bootstrapping.repeat.at = None;
+        }
     }
 
     /// Holds the group whose records are all written: the device is bootstrapped, reports it, and

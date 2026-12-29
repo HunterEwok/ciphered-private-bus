@@ -160,6 +160,7 @@ impl Core<'_> {
         // An update made on the device does not come this way: a host that takes one from others is
         // the host no longer (format 6.5, 11.6).
         let member_records = if held.is_host() { self.write_member_records()? } else { RecordsLeft::default() };
+        self.drop_failed_ending();
         let reported = epoch.saturating_sub(1);
         self.pending_epoch =
             Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false, reported });
@@ -291,7 +292,7 @@ impl Core<'_> {
     /// still wait for its confirmation, which must not count for the next.
     pub(super) fn writes_group_change(&self) -> bool {
         self.pending_state.is_some()
-            || self.pending_ending.is_some()
+            || self.writes_ending()
             || self.pending_epoch.is_some()
             || StoreQueue::holds(self.store_table, |content| {
                 matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)

@@ -659,6 +659,7 @@ impl Core<'_> {
             self.queue_record(StoreContent::Generation { kind, generation }).map_err(|_| Rule::Capacity)?;
         }
         self.next_records_wait = false;
+        self.drop_failed_ending();
         self.pending_state = Some(PendingState {
             epoch,
             group_state_number,

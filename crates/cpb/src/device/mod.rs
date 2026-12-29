@@ -2233,6 +2233,9 @@ impl<'m> Core<'m> {
         self.next_records_wait = false;
         self.retry_evidence_records();
         self.group_record.retry();
+        self.retry_ending();
+        self.retry_admission_requests();
+        self.retry_shown_records();
         self.short_code.retry_records();
     }
 

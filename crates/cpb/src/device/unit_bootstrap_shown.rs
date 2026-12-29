@@ -176,17 +176,20 @@ fn a_new_session_keeps_the_group_state_that_names_the_device() {
 fn a_record_that_could_not_be_written_leaves_the_exchange_alone() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);
-    let [first, _] = two_packets(&mut nodes);
+    let [first, second] = two_packets(&mut nodes);
     assert_eq!(deliver(&mut nodes, NEW, HOST, &first.bytes), Ok(()));
     let polled = poll_record(&mut nodes[NEW].core).unwrap();
     assert_eq!(polled.kind, RecordKind::ShownGroupState);
     let now = nodes[NEW].core.time;
     nodes[NEW].core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
     let new = &nodes[NEW].core;
-    assert!(holds_no_next_state(new));
     assert!(new.group_records.next_group.is_some());
     // The intervals began again with the packet.
     assert_eq!(new.own_repeat_time(), now.checked_add(FIRST_REPEAT_INTERVAL));
+    // The packet of the host that comes again is taken in place of the one whose records failed.
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &second.bytes), Ok(()));
+    store_all(&mut nodes[NEW]);
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
 }
 
 #[test]

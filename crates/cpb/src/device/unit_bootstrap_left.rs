@@ -16,7 +16,7 @@
 use super::names::{RecordKind, Role, StoreOperation};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{TestGroup, confirming_key_pair};
-use super::unit_pipes_support::{Node, memories};
+use super::unit_pipes_support::{Node, collect, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START};
 use super::unit_state::numbered;
 use super::unit_support::{Memory, Polled, first_suite, load, poll_record};
@@ -199,17 +199,24 @@ fn a_bootstrapping_given_up_leaves_no_record_of_the_group_shown() {
 }
 
 #[test]
-fn a_record_that_failed_has_the_others_of_the_group_shown_deleted_before_they_are_written_again() {
+fn a_record_that_failed_has_all_of_the_group_shown_written_again_as_time_passes() {
     for failed in SHOWN_KINDS {
         let mut memories = memories(&bootstrap_config(), PAIR);
         let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
         shown(&mut nodes, &mut disks);
         store_shown_without(&mut nodes[NEW], &mut disks[NEW], failed);
-        store_on(&mut nodes[NEW], &mut disks[NEW]);
-        assert!(is_outside(&disks[NEW]), "{failed:?}: {:?}", kinds_on(&disks[NEW]));
-        // The device asks for the packet again, and is bootstrapped with it.
-        let again = repeated(&mut nodes);
-        deliver_all(&mut nodes, &again);
+        assert!(poll_record(&mut nodes[NEW].core).is_none(), "{failed:?}");
+        // A loss of power now leaves a device that starts outside any group.
+        let mut lost = Memory::new(&bootstrap_config(), 0);
+        let mut disk = disks[NEW].clone();
+        let mut node = disk.restart(&mut lost, &nodes[NEW]);
+        start_on(&mut node, &mut disk).unwrap();
+        assert!(is_outside(&disk), "{failed:?}: {:?}", kinds_on(&disk));
+        // The device asks for its records again, without the host.
+        let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
+        nodes[NEW].core.handle_timeout(at).unwrap();
+        assert!(collect(&mut nodes).is_empty(), "{failed:?}");
+        assert_eq!(write_next(&mut nodes[NEW], &mut disks[NEW]), (StoreOperation::Write, SHOWN_KINDS[0]));
         settle_on(&mut nodes, &mut disks);
         assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "{failed:?}");
         assert!(SHOWN_KINDS.iter().all(|kind| disks[NEW].holds(*kind)));

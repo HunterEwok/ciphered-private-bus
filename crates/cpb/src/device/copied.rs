@@ -149,6 +149,13 @@ enum CopiedState {
     },
     /// The record of the key reference of evidence from the host is being written.
     StoringReference,
+    /// Writing the record of a key reference failed, and the application is asked again.
+    ReferenceNotStored {
+        /// The length of the record of the evidence passed to the host; `None` for evidence from the host.
+        passed: Option<usize>,
+        /// Whether it waits for `cpb_core_handle_timeout` or a new session first.
+        waits: bool,
+    },
     /// Evidence about the own key waits for the own announcement of `boot_count`: the place of
     /// the slot holds the first `written` bytes of its record, up to the announcement received. Every
     /// session begun meanwhile has that boot count, until one is announced.
@@ -204,9 +211,14 @@ enum CopiedState {
     StaleEvidence {
         /// The length of the record of the evidence.
         length: usize,
+        /// Whether it waits for `cpb_core_handle_timeout` or a new session first: the deletion failed.
+        waits: bool,
     },
-    /// The record of the evidence is being deleted.
-    Deleting,
+    /// The record of the evidence, of `length` bytes, is being deleted.
+    Deleting {
+        /// The length of the record of the evidence.
+        length: usize,
+    },
     /// Only the key reference is kept.
     Reference,
     /// Evidence about the own key, stored: the core stops.
@@ -214,14 +226,23 @@ enum CopiedState {
 }
 
 impl CopiedState {
-    /// Whether it holds evidence whose record failed, and that waits to be asked for again.
+    /// Whether the record of what it holds failed to be written, and waits to be asked for again.
     const fn waits(self) -> bool {
-        matches!(self, Self::EvidenceNotStored { waits: true, .. } | Self::OwnWhole { waits: true, .. })
+        matches!(
+            self,
+            Self::EvidenceNotStored { waits: true, .. }
+                | Self::OwnWhole { waits: true, .. }
+                | Self::ReferenceNotStored { waits: true, .. }
+        )
     }
 
-    /// Lets such evidence have its record asked for again.
+    /// Lets a write or a deletion that failed be asked for again.
     const fn retry(&mut self) {
-        if let Self::EvidenceNotStored { waits, .. } | Self::OwnWhole { waits, .. } = self {
+        if let Self::EvidenceNotStored { waits, .. }
+        | Self::OwnWhole { waits, .. }
+        | Self::ReferenceNotStored { waits, .. }
+        | Self::StaleEvidence { waits, .. } = self
+        {
             *waits = false;
         }
     }
@@ -320,8 +341,8 @@ impl Core<'_> {
         }
     }
 
-    /// Has the records of evidence that failed written again (`cpb_core_handle_timeout`, and when a session
-    /// begins).
+    /// Has the writes and the deletions of records of copied keys that failed asked for again
+    /// (`cpb_core_handle_timeout`, and when a session begins).
     pub(super) fn retry_evidence_records(&mut self) {
         for entry in self.copied_table.iter_mut() {
             entry.state.retry();
@@ -347,7 +368,8 @@ impl Core<'_> {
                 | CopiedState::EvidenceNotStored { referenced: true, .. } => entry.state = CopiedState::Reference,
                 CopiedState::StoringEvidence { .. }
                 | CopiedState::EvidenceNotStored { .. }
-                | CopiedState::StoringReference => *entry = CopiedSlot::default(),
+                | CopiedState::StoringReference
+                | CopiedState::ReferenceNotStored { passed: None, .. } => *entry = CopiedSlot::default(),
                 _ => {}
             }
         }
@@ -793,18 +815,19 @@ impl Core<'_> {
             (CopiedState::StoringEvidence { length, .. }, true) => CopiedState::Acting { length, to_host: true },
             (CopiedState::StoringReference, true) => CopiedState::Acting { length: 0, to_host: false },
             (CopiedState::StoringOwn { .. }, true) => CopiedState::Own,
-            // A record of the evidence that is not deleted is deleted again after the next restart.
-            (CopiedState::Deleting, _) => CopiedState::Reference,
+            (CopiedState::Deleting { .. }, true) => CopiedState::Reference,
+            (CopiedState::Deleting { length }, false) => CopiedState::StaleEvidence { length, waits: true },
             // The evidence stays in its place, and its record is asked for again (`api.md` 5.2).
             (CopiedState::StoringEvidence { length, referenced }, false) => {
                 CopiedState::EvidenceNotStored { length, referenced, waits: true }
             }
             (CopiedState::StoringOwn { length }, false) => CopiedState::OwnWhole { length, waits: true },
-            (CopiedState::StoringReference, false) => CopiedState::Free,
+            (CopiedState::StoringReference, false) => CopiedState::ReferenceNotStored { passed: None, waits: true },
             // The key reference is kept; the record of the evidence goes.
-            (CopiedState::Passing { length }, true) => CopiedState::StaleEvidence { length },
-            // The evidence is sent again, and its key reference written again after it.
-            (CopiedState::Passing { length }, false) => CopiedState::ToHost { length, waits: false },
+            (CopiedState::Passing { length }, true) => CopiedState::StaleEvidence { length, waits: false },
+            (CopiedState::Passing { length }, false) => {
+                CopiedState::ReferenceNotStored { passed: Some(length), waits: true }
+            }
             (state, _) => state,
         };
         if entry.state == CopiedState::Free {
@@ -856,7 +879,7 @@ impl Core<'_> {
                 }
                 // The host keeps evidence about a line of its group state that it passed to an
                 // earlier host as a group member.
-                CopiedState::StaleEvidence { length }
+                CopiedState::StaleEvidence { length, .. }
                     if self.hosted.is_some() && self.hosted_line_of(entry.device.as_bytes()).is_some() =>
                 {
                     self.host_keeps(slot, entry.device, length)?;
@@ -875,11 +898,19 @@ impl Core<'_> {
                         self.revoke_copied_line(line)?;
                     }
                 }
-                CopiedState::StaleEvidence { .. }
+                CopiedState::ReferenceNotStored { passed, waits: false }
+                    if self.queue_record(StoreContent::CopiedReference { slot }).is_ok() =>
+                {
+                    if let Some(entry) = self.copied_table.get_mut(slot) {
+                        entry.state =
+                            passed.map_or(CopiedState::StoringReference, |length| CopiedState::Passing { length });
+                    }
+                }
+                CopiedState::StaleEvidence { length, waits: false }
                     if self.queue_record(StoreContent::DeleteCopiedEvidence { slot }).is_ok() =>
                 {
                     if let Some(entry) = self.copied_table.get_mut(slot) {
-                        entry.state = CopiedState::Deleting;
+                        entry.state = CopiedState::Deleting { length };
                     }
                 }
                 _ => {}
@@ -1168,7 +1199,7 @@ impl Core<'_> {
             | (CopiedState::Reference, CopiedState::ToHost { length, .. })
                 if entry.device == device =>
             {
-                CopiedState::StaleEvidence { length }
+                CopiedState::StaleEvidence { length, waits: false }
             }
             _ => return Err(RecordRefusal::invalid("index")),
         };

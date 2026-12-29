@@ -234,6 +234,9 @@ impl Core<'_> {
             },
         };
         self.queue_record(StoreContent::Managed(record))?;
+        if matches!(change.step, Step::Taking(_)) {
+            self.drop_failed_ending();
+        }
         Ok(())
     }
 

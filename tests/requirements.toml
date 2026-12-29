@@ -407,7 +407,7 @@ tests = ["tests/conformance/tests/short_code_records.rs::a_device_that_is_new_no
 id = "F-044"
 document = "format"
 section = "8.6"
-phrase = "The new device MUST delete the registration of a spent code, which serves no further attempt, again after its next startup if that fails, and keeps the count until it issues a new code."
+phrase = "The new device MUST delete the registration of a spent code, which serves no further attempt, again as soon as it can write if that fails, at the latest after its next startup, and keeps the count until it issues a new code."
 party = "core"
 tests = ["tests/conformance/tests/short_code_records.rs::a_spent_code_stays_spent_when_its_deletion_is_undone", "tests/conformance/tests/short_codes.rs::a_short_code_is_spent_after_its_failed_attempts_in_all"]
 
@@ -674,7 +674,7 @@ tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announceme
 [[receiver_check]]
 id = "R-098"
 section = "5"
-phrase = "A message or packet with either value in a field `group_state_number` is malformed."
+phrase = "A message or packet with 0 or `closure_state_number` in a field `group_state_number` is malformed."
 tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]

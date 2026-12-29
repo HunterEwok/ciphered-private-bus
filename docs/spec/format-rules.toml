@@ -81,6 +81,8 @@ says = "Fields that a later minor version adds to a message."
 rules = [
   { says = "A later minor version may add fields to a message only at its end; for a signed message, the end is the place immediately before the signature." },
   { says = "Fields that a later minor version adds are the tail." },
+  { says = "The tail of a message is at most `max_tail_length` bytes in every minor version, and each message inside another one has a tail of its own." },
+  { says = "A device takes a message with a tail of up to that length wherever it takes the message without one; in suite 0x0005 the longest packet bounds the messages in a packet as well.", see = ["failed_packets"] },
   { says = "If the message's `minor_version` is greater than the receiver's, the receiver reads the fields it knows, skips the bytes up to the signature (or up to the end of an unsigned message), and checks the signature over the whole signed part, tail included.", why = "[USB2], Section 9.5, does the same with a descriptor longer than defined, and X.509 with a non-critical extension ([RFC5280], Section 4.2)." },
   { id = "R-002", check = "CPB_CHECK_MALFORMED", says = "If the message's `minor_version` is equal to or less than the receiver's, the receiver knows every field, and a message with bytes beyond them is malformed." },
   { says = "The signature is the last field of a signed message and its length is set by the cipher suite, so the receiver finds it from `length` without reading the tail." },
@@ -224,7 +226,7 @@ rules = [
   { says = "A group state is ordered by the pair (epoch, `group_state_number`), epoch first." },
   { says = "`group_state_number` begins at `first_group_state_number` in each epoch." },
   { says = "The value `closure_state_number` belongs to the group closure, which is the greatest group state of its epoch, and no other group state uses it." },
-  { id = "R-098", check = "CPB_CHECK_MALFORMED", says = "A message or packet with either value in a field `group_state_number` is malformed." },
+  { id = "R-098", check = "CPB_CHECK_MALFORMED", says = "A message or packet with 0 or `closure_state_number` in a field `group_state_number` is malformed." },
 ]
 
 [topics.references_to_devices]
@@ -412,7 +414,7 @@ rules = [
   { says = "`revoked` is the set of line indexes of group members whose key the host revokes because it keeps it as copied, by copied key evidence or by the key reference alone.", why = "[GOALS], goal 8." },
   { says = "A group state certificate carries no evidence: the host sends the evidence that it holds to each group member that exchanges packets with that device, in evidence packets.", see = ["evidence"] },
   { says = "While the group state certificate it holds lists a line in `revoked`, the group member exchanges no packets with that device." },
-  { says = "When a later group state certificate no longer lists the line, the group member deals with the device again, as with a suspension that the host lifts." },
+  { says = "When a later group state certificate no longer lists the line, the group member deals with the device again; an announcement of the device that it discarded meanwhile does not come again before the next group state or the next session of either." },
   { says = "A group member refuses a device for good only on evidence it has taken and checked itself about the key of a line it holds.", why = "The revocation also tells it that the host owes it that evidence, if it holds it." },
   { id = "R-021", check = "CPB_CHECK_MALFORMED", says = "The host revokes only the keys of other group members: a GroupStateCertificate whose `revoked` holds `host` is malformed, and a host that holds evidence about its own key stops.", see = ["copied_key_evidence"] },
 ]
@@ -784,7 +786,7 @@ rules = [
     { name = "CPB_CHECK_ONCE", when = "The new device has answered already." },
     { name = "CPB_CHECK_SESSION", when = "It is the same new device with a lower `boot_count`." },
     { name = "CPB_CHECK_BOOTSTRAPPING_CODE", when = "It is another device, and the first one has answered already." },
-  ], says = "To the same new device announcement, byte for byte, the host sends the same answer again until the new device has answered; it answers no other one that a code brings once a new device has answered for that code, and none with a lower `boot_count` of the same device." },
+  ], says = "To the same new device announcement, byte for byte, the host sends the same answer again until the new device has answered; once a new device has answered for a code, the host answers for that code only an announcement of the same device with a higher `boot_count`, with which the exchange begins anew; it answers none with a lower `boot_count` of the same device.", why = "A new device that lost power during the exchange begins again with the code it has." },
   { says = "`device_key` is the whole public key: the host may not know it yet." },
   { says = "The signature of a new device announcement covers not SignatureContent but what the bootstrapping code names of the group.", why = "The new device may not yet know the group." },
   { says = "The host and the new device hold the same bootstrapping code and build the same bytes." },
@@ -922,7 +924,7 @@ says = "The end of the registration that a new device keeps of its short bootstr
 rules = [
   { id = "F-043", level = "MUST", says = "When the new device takes the bootstrap packet, with whichever bootstrapping code, creates a group or takes a group copy, it MUST delete the registration and the count of failed attempts from nonvolatile memory and erase the registration from volatile memory.", see = ["bootstrap", "creation_of_the_group", "group_copy"] },
   { says = "The new device first stores what makes it a new device no more and then deletes them." },
-  { says = "If the deletion fails or is interrupted, the device does not use what is left and deletes it after its next startup." },
+  { says = "If the deletion fails or is interrupted, the device does not use what is left and deletes it as soon as it can write again, at the latest after its next startup." },
   { says = "A window that closes in any other way leaves both as they are, unless the code is spent, as in suite 0x0005." },
 ]
 
@@ -943,7 +945,7 @@ rules = [
   { says = "The new device raises its counts before it sends ShortCodeDeviceAnnouncement and lowers them once MAC_A has verified (Steps 4 and 25)." },
   { says = "After `max_short_code_failures_in_a_row` failed attempts in a row the window closes, and a person may open a new window with the same code, as Note 5 allows; a new window sets back only that count." },
   { says = "After `max_short_code_failures` failed attempts the code is spent, as Note 6 requires: a device that shows its code issues a new one, and a device whose code is printed on it is bootstrapped with a bootstrapping code of `bootstrapping_code`.", see = ["bootstrapping_code"] },
-  { id = "F-044", level = "MUST", says = "The new device MUST delete the registration of a spent code, which serves no further attempt, again after its next startup if that fails, and keeps the count until it issues a new code." },
+  { id = "F-044", level = "MUST", says = "The new device MUST delete the registration of a spent code, which serves no further attempt, again as soon as it can write if that fails, at the latest after its next startup, and keeps the count until it issues a new code." },
   { says = "The host raises its counts when it takes ShortCodeDeviceAnnouncement, before it sends ShortCodeConfirmation, and lowers them only once MAC_B has verified; an exchange that ends in any other way stays counted.", why = "MAC_A lets whoever receives it test one guess ([RFC8133], Section 4.3, Steps 2 and 30)." },
   { id = "R-088", says = "The host closes the code after `max_short_code_failures_in_a_row` failed attempts in a row, until a person types it again, and after `max_short_code_failures` in all: at once if it saw the last of them fail, by a check of its own, and otherwise when it takes the next ShortCodeDeviceAnnouncement for that code, which it discards before it makes another MAC_A." },
 ]
@@ -3026,7 +3028,7 @@ does = ["Sends the same BootstrapHostAnnouncement again."]
 sends = ["bootstrap_host_announcement"]
 
 [[outcomes.cases]]
-when = "The input carries the number of a code for which a new device has answered already, or a lower `boot_count` of the device that the host has answered for that code."
+when = "A new device has answered already for the code whose number the input carries, and the input is not of that device with a higher `boot_count`; or the input has a lower `boot_count` of the device that the host has answered for that code."
 does = ["Discards it."]
 check = [
   { name = "CPB_CHECK_ONCE", when = "The input is the one that the host has answered." },
@@ -3101,7 +3103,7 @@ does = ["Discards it."]
 
 [[outcomes.cases]]
 when = "The input comes again in the same exchange with the same encapsulation, and the bootstrap acknowledgement has not come yet."
-does = ["Discards it and counts nothing.", "Sends its ShortCodeConfirmation again, and after it the bootstrap packet, if it has sent one."]
+does = ["Discards it and counts nothing.", "Sends its ShortCodeConfirmation again, and after it the bootstrap packet, if it has sent one; in suite 0x0005, once it has taken the ShortCodeDeviceConfirmation, only the bootstrap packet."]
 check = "CPB_CHECK_ONCE"
 sends = ["short_code_confirmation", "bootstrap"]
 

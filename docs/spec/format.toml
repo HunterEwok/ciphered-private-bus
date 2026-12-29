@@ -96,6 +96,34 @@ unit = "group states"
 says = "The group state number of the first group state of each epoch."
 origin = "0 is no group state number, as the serial number of a D-Bus message must not be zero ([DBUS])."
 
+[numbers.first_host_number]
+value = 1
+unit = "group state certificates"
+schema = false
+says = "The host number of the first group state certificate of a group state."
+origin = "0 is no host number, as with `first_group_state_number`."
+
+[numbers.first_boot_count]
+value = 1
+unit = "sessions"
+schema = false
+says = "The boot count of the first session of a device."
+origin = "0 is no boot count, as with `first_group_state_number`."
+
+[numbers.last_line_index]
+value = 65_534
+unit = "lines"
+schema = false
+says = "The greatest line index."
+origin = "`max_members` less 1, since line indexes count from 0."
+
+[numbers.max_tail_length]
+value = 256
+unit = "bytes"
+schema = false
+says = "The most bytes that later minor versions add to one message."
+origin = "Definition: room for a hash of 64 bytes and several fields beside it, for which a device keeps memory."
+
 [numbers.closure_state_number]
 value = 4_294_967_295
 unit = "group states"
@@ -500,6 +528,7 @@ why = "One group state a second lasts about 136 years within an epoch; with 2 by
 
 [quantities.line_index]
 type = "LineIndex"
+last = "last_line_index"
 says = "The position of a line in a group state, counted from zero and below `line_count`."
 
 [quantities.line_count]
@@ -524,11 +553,13 @@ why = "A 32-bit number of seconds, as `ticket_lifetime` in [RFC8446], Section 4.
 
 [quantities.host_number]
 type = "uint32"
+first = "first_host_number"
 says = "The number of a group state certificate among those of one group state; it grows with each."
 why = "A certificate a second lasts about 136 years within one group state; the CRL number of [RFC5280], Section 5.2.3, is of the same kind."
 
 [quantities.boot_count]
 type = "uint32"
+first = "first_boot_count"
 says = "The boot count of the device in this session."
 why = "A new session every second lasts about 136 years."
 

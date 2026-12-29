@@ -1044,11 +1044,10 @@ impl Core<'_> {
             Err(failure) if failure.status == Status::Stopped => return Ok(()),
             begun => begun?,
         }
-        // The records say nothing the core needs after a restart: the record of the group state
-        // carries its Group, and the host gives its certificate again. No record of an earlier Group
-        // is still to be polled: it was queued before those of this group state.
+        // A start of a group member needs neither record: that of the group state carries its Group, and the
+        // host gives its certificate again. A former host deletes nothing before its Group is written.
         if later_epoch {
-            self.queue_record(StoreContent::Group)?;
+            self.owe_group_record()?;
         }
         if let Some(accepted) = accepted {
             self.store_number_of(accepted)?;

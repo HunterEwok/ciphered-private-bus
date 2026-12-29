@@ -15,7 +15,9 @@
 //! the group it hosted: it issues no group state certificate and brings no group member to a later
 //! epoch. It then goes on as a group member, or stops as removed.
 //!
-//! A former host that goes on deletes the records of a host, one at a time and in this order: the
+//! A former host that goes on deletes the records of a host once the Group it goes on with is written: beside
+//! the Group of an epoch it hosted, a start of the device needs them all. A start that finds that Group beside
+//! a later group state writes the Group of that group state first. They go one at a time and in this order: the
 //! owner key updates it kept, the epoch of the oldest one, the group state certificate it issued
 //! last, the full group state, and the Groups of the epochs in which it was the host. While one of
 //! these Groups is there and none of the epoch the device holds, a start of the device finds that it
@@ -214,6 +216,7 @@ impl Core<'_> {
         if let Some(held) = self.group.as_mut() {
             held.hosts = None;
         }
+        self.drop_group_record();
         self.end_own_session();
         self.forget_peers();
         self.drop_every_update();

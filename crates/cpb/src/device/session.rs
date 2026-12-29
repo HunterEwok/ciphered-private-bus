@@ -810,6 +810,7 @@ impl Core<'_> {
             self.retry_certificate_records();
             self.next_records_wait = false;
             self.retry_evidence_records();
+            self.group_record.retry();
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();

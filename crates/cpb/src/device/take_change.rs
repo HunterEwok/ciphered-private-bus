@@ -355,7 +355,7 @@ impl Core<'_> {
         self.transmit = None;
         self.clear_reply = None;
         self.abandon_long_message();
-        StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::Group);
+        self.drop_group_record();
         self.areas.erase_member();
         self.group_records = GroupRecordLengths {
             group: self.group_records.group,

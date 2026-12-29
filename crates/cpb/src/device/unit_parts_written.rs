@@ -93,5 +93,9 @@ fn a_host_starts_with_any_part_of_the_records_of_a_new_host() {
     let later = |group: &TestGroup| in_next_epoch(group, &with_new_host(group.in_next_epoch(LATER)), HOST);
     let (after, sets) = after_any_part(HOST, &later);
     assert_eq!(after, (Role::Member, NEXT_EPOCH, LATER));
-    assert!(sets.contains(&GENERATION_RECORDS) && sets.iter().any(|records| *records > GENERATION_RECORDS), "{sets:?}");
+    // The records of the group state wait together, and its Group with the boot count of the new session.
+    assert_eq!(sets[..2], [GENERATION_RECORDS, GROUP_AND_BOOT_COUNT], "{sets:?}");
 }
+
+/// The records of the Group a group state brought and of the boot count of the session that begins with it.
+const GROUP_AND_BOOT_COUNT: usize = 2;

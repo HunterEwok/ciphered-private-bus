@@ -293,7 +293,10 @@ impl Core<'_> {
             if !StoreQueue::has_room(self.store_table, 1) {
                 break;
             }
-            if entry.deletion == Deletion::Owed && !self.store_has_request(slot) {
+            if entry.deletion == Deletion::Owed {
+                if self.store_has_request(slot) || !self.may_delete_records_of_a_host() {
+                    continue;
+                }
                 self.queue_record(StoreContent::DeleteAdmissionRequest { slot })?;
                 self.set_deletion(slot, Deletion::Writing);
             } else if entry.request.is_some_and(|request| request.stage == RequestStage::WriteOwed) {

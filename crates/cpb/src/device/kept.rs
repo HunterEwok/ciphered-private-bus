@@ -784,7 +784,7 @@ impl Core<'_> {
 
     /// Writes the next record of what is kept of earlier epochs, one at a time (see [`self`]).
     pub(super) fn advance_kept(&mut self) -> Result<(), Failure> {
-        if !self.keeps_updates() || self.kept.waits {
+        if !self.keeps_updates() || self.kept.waits || !self.may_delete_records_of_a_host() {
             return Ok(());
         }
         if StoreQueue::holds(self.store_table, StoreContent::is_of_kept_epochs)

@@ -157,6 +157,41 @@ impl RecordPlace {
     }
 }
 
+/// Where a record stands that the core asks for until it is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum OwedRecord {
+    /// It is written, or none is to be.
+    #[default]
+    None,
+    /// It is to be queued.
+    Owed,
+    /// It is queued.
+    Writing,
+    /// It could not be written: it is asked for again later.
+    Failed,
+}
+
+impl OwedRecord {
+    /// Whether it is still to be written.
+    pub(crate) fn is_missing(self) -> bool {
+        self != Self::None
+    }
+
+    /// Takes the confirmation of the record queued. One owed since is still to be written.
+    pub(crate) fn confirmed(&mut self, written: bool) {
+        if *self == Self::Writing {
+            *self = if written { Self::None } else { Self::Failed };
+        }
+    }
+
+    /// Has a record that failed asked for again: as time passes, or when a session begins.
+    pub(crate) fn retry(&mut self) {
+        if *self == Self::Failed {
+            *self = Self::Owed;
+        }
+    }
+}
+
 /// Where a record is in its life.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum SlotState {

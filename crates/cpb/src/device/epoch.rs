@@ -21,7 +21,7 @@ use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::state::RecordsLeft;
-use super::store::{StoreContent, StoreQueue};
+use super::store::{OwedRecord, StoreContent, StoreQueue};
 use super::waiting::MissingUpdates;
 use crate::codec::{Element, Group, List, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
@@ -200,8 +200,45 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// Has the record of the Group held written, which a group state of a later epoch brought.
+    pub(super) fn owe_group_record(&mut self) -> Result<(), Failure> {
+        self.drop_group_record();
+        self.group_record = OwedRecord::Owed;
+        self.advance_group_record()
+    }
+
+    /// The record of the Group held is written no more.
+    pub(super) fn drop_group_record(&mut self) {
+        StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::Group);
+        self.group_record = OwedRecord::None;
+    }
+
+    /// Queues the record of the Group held if it is owed. While the record of a later Group is being written,
+    /// which takes its place, it waits: that one makes it needless.
+    pub(super) fn advance_group_record(&mut self) -> Result<(), Failure> {
+        if self.group_record != OwedRecord::Owed
+            || self.pending_epoch.is_some()
+            || self.management.is_taking()
+            || StoreQueue::holds(self.store_table, |content| *content == StoreContent::Group)
+            || !StoreQueue::has_room(self.store_table, GROUP_RECORDS)
+        {
+            return Ok(());
+        }
+        self.queue_record(StoreContent::Group)?;
+        self.group_record = OwedRecord::Writing;
+        Ok(())
+    }
+
+    /// Whether a former host has the records of a host deleted now: not before the Group it goes on with is
+    /// written. A start of the device finds the Group of an epoch it hosted until then, and needs them beside
+    /// it.
+    pub(super) fn may_delete_records_of_a_host(&self) -> bool {
+        !(self.former_host.deletes() && self.group_record.is_missing())
+    }
+
     /// Queues the record of the Group of the next epoch once those a host writes before it are written.
     pub(super) fn advance_epoch_records(&mut self) -> Result<(), Failure> {
+        self.advance_group_record()?;
         self.advance_kept()?;
         self.ask_for_next_records()?;
         if !self.next_records_wait
@@ -229,6 +266,8 @@ impl Core<'_> {
     pub(super) fn take_next_group(&mut self) {
         self.areas.group.swap_with_slice(self.areas.next_group);
         self.group_records.group = self.group_records.next_group;
+        // Its record is written, unless a group state brought it.
+        self.group_record = OwedRecord::None;
         self.drop_next_group();
     }
 

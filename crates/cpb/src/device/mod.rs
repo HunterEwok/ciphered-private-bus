@@ -997,6 +997,8 @@ pub struct Core<'m> {
     shown_record: store::RecordPlace,
     /// Where the record of the Group of a group shown stands, until the device holds that group.
     shown_group_record: store::RecordPlace,
+    /// The record of the Group held, which a group state of a later epoch brought.
+    group_record: store::OwedRecord,
     /// Whether the host took the group closure (see [`closure`]).
     closure: closure::Closure,
     /// Whether it waits for owner key updates the host no longer keeps (see [`waiting`]).
@@ -1129,6 +1131,7 @@ impl<'m> Core<'m> {
             shown_group_state: None,
             shown_record: store::RecordPlace::None,
             shown_group_record: store::RecordPlace::None,
+            group_record: store::OwedRecord::None,
             closure: closure::Closure::NotTaken,
             missing_updates: waiting::MissingUpdates::None,
             copied_suite: None,
@@ -1670,6 +1673,7 @@ impl<'m> Core<'m> {
         self.areas.erase_group();
         self.group_records = GroupRecordLengths::default();
         self.kept = kept::KeptEpochs::default();
+        self.group_record = store::OwedRecord::None;
         self.group = None;
         self.hosted = None;
         self.management = manage::Management::default();
@@ -1825,6 +1829,9 @@ impl<'m> Core<'m> {
         )
         .map_err(|_| internal(here!()))?;
         self.group_records.group = Some(length);
+        // The record of the earlier Group is still there: the one held takes its place before anything else
+        // that a start of the device needs beside the earlier one is deleted.
+        self.group_record = store::OwedRecord::Owed;
         Ok(())
     }
 
@@ -2208,6 +2215,7 @@ impl<'m> Core<'m> {
         self.retry_certificate_records();
         self.next_records_wait = false;
         self.retry_evidence_records();
+        self.group_record.retry();
         self.transmit = None;
         self.boot_count = boot_count;
         self.group = group;
@@ -2251,6 +2259,7 @@ impl<'m> Core<'m> {
         self.drop_management();
         self.drop_ending();
         self.drop_next_group();
+        self.drop_group_record();
         self.abandon_long_message();
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.draft = None;
@@ -2642,13 +2651,10 @@ impl<'m> Core<'m> {
             ) => self.kept_record_stored(content, written),
             (StoreContent::DeleteShownGroupState, written) => self.shown_record.deleted(written),
             (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written)?,
-            // The record of the group state held carries its Group too: one not stored changes nothing. A
-            // record of the short code whose deletion failed is given back after the next start, and its
+            (StoreContent::Group, written) => self.group_record.confirmed(written),
+            // A record of the short code whose deletion failed is given back after the next start, and its
             // deletion is asked for again then.
-            (
-                StoreContent::Group | StoreContent::DeleteShortCodeRegistration | StoreContent::DeleteShortCodeFailures,
-                _,
-            ) => {}
+            (StoreContent::DeleteShortCodeRegistration | StoreContent::DeleteShortCodeFailures, _) => {}
             (StoreContent::Ending(ending), written) => self.ending_record_stored(ending, written),
             (
                 StoreContent::CopiedEvidence { .. }
@@ -2846,6 +2852,7 @@ impl<'m> Core<'m> {
         self.shown_group_state = None;
         self.shown_record = store::RecordPlace::None;
         self.shown_group_record = store::RecordPlace::None;
+        self.group_record = store::OwedRecord::None;
         self.codes = OpenCodes::default();
         self.bootstrapping = None;
         self.short_code = short_code_device::OwnShortCode::default();

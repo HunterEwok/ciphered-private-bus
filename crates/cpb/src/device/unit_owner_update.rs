@@ -26,6 +26,7 @@ use super::session::SIGNING_KEY_RECOVERY;
 use super::transmit::Destination;
 use super::unit_behind::sent_by;
 use super::unit_bootstrap_support::kind_of;
+use super::unit_chain::host_line_with;
 use super::unit_former_host::with_new_host;
 use super::unit_group_support::{Bytes, TEST_EPOCH};
 use super::unit_manage_support::*;
@@ -804,5 +805,65 @@ fn a_host_keeps_the_latest_updates_and_the_groups_of_the_epochs_before_them() {
     for member in &mut started[..HOST] {
         assert!(member.core.state().waits_for_owner_key_updates);
         assert!(member.event_kinds().contains(&EVENT_KIND_UPDATE_UNAVAILABLE));
+    }
+}
+
+/// A host in the epoch after the first, which an update made on it reached, whose record of what was approved
+/// is not deleted yet, and which has just written the group state of another host of the epoch after it.
+fn host_lost_after_its_update<'m>(memory: &'m mut Memory, before: &Storage, later: &[u8]) -> (Node<'m>, Storage) {
+    let config = managing_config();
+    let mut storage = before.clone();
+    let mut node = storage.start(memory, config);
+    storage.store_all(&mut node);
+    update(&mut node, &OwnerKeys::new(), 0);
+    storage.fail_deletion_of(&mut node, RecordKind::ApprovedChange);
+    give(&mut node.core, &anyone(), later).unwrap();
+    while node.core.state().role == Role::Host {
+        node.take_events();
+        assert!(storage.store_next(&mut node.core).is_some());
+    }
+    (node, storage)
+}
+
+/// Writes `most` records of `node` into `storage`; its Group is lost each time, as `lost` says.
+fn write_but_the_group(node: &mut Node<'_>, storage: &mut Storage, most: usize, lost: WriteLost) {
+    let mut left = most;
+    while left > 0 {
+        node.take_events();
+        let Some(polled) = poll_record(&mut node.core) else { return };
+        if polled.kind != RecordKind::Group {
+            storage.confirm(&mut node.core, polled);
+            left = left.saturating_sub(1);
+        } else if lost == WriteLost::Failed {
+            node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+        }
+    }
+}
+
+/// More records than a former host writes and deletes beside its Group.
+const MOST_RECORDS: usize = 16;
+
+#[test]
+fn a_host_lost_after_its_own_update_starts_wherever_the_power_goes_before_its_group_is_written() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, group) = started_devices(&mut memories, config);
+    let reached = group.in_next_epoch(EARLIER);
+    let later = with_new_host(reached.in_next_epoch(LATER));
+    let message = host_line_with(&host_line_message(&later, FORMER_HOST_LINE), &[reached.owner_key_update(&later)]);
+    for (lost, most) in WriteLost::ALL.into_iter().flat_map(|lost| (0..=MOST_RECORDS).map(move |most| (lost, most))) {
+        let mut memories = [(); 2].map(|()| Memory::new(&config, 0));
+        let [memory, started] = &mut memories;
+        let (mut node, mut storage) = host_lost_after_its_update(memory, &storages[HOST], &message);
+        write_but_the_group(&mut node, &mut storage, most, lost);
+        // The power is lost here.
+        let mut node = storage.try_start(started, config).unwrap_or_else(|status| {
+            panic!("{lost:?} after {most} records: {status:?}, {:?}", storage.kept());
+        });
+        storage.store_all(&mut node);
+        let state = node.core.state();
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, LATER));
+        assert_eq!(storage.bytes_of(RecordKind::Group, 0), later.group_record());
+        assert!(!storage.has(RecordKind::FullGroupState) && !storage.has(RecordKind::HostedGroup));
     }
 }

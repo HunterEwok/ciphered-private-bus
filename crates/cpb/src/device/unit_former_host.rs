@@ -717,6 +717,107 @@ fn a_former_host_that_starts_again_before_its_records_are_deleted_goes_on_deleti
     }
 }
 
+/// The records of a host in the epoch after `LINKS` others, whose updates it keeps from the first on, with the
+/// recovery key proof it was given; the group of that epoch, and that of the next one, whose host is the
+/// second member.
+fn records_of_a_long_host(nodes: &[Node<'_>]) -> (Stored, [TestGroup; 2]) {
+    let mut groups = epochs(nodes, LINKS + 1);
+    let later = with_new_host(groups.pop().unwrap());
+    let hosted = groups.last().unwrap();
+    let mut stored = records_of_host(hosted);
+    stored.insert((RecordKind::RecoveryKeyProof.value(), ONLY_INDEX), hosted.recovery_key_proof_record());
+    stored.extend(kept_records(&groups).into_iter().map(|(kind, index, bytes)| ((kind.value(), index), bytes)));
+    (stored, [groups.pop().unwrap(), later])
+}
+
+/// Lets the write of the Group of `core` be lost as `lost` says, and confirms every other record it asks for
+/// into `stored`.
+fn lose_the_group(core: &mut Core<'_>, stored: &mut Stored, lost: WriteLost) {
+    let mut asked = false;
+    while let Some(polled) = poll_record(core) {
+        let writes_the_group = polled.kind == RecordKind::Group && polled.operation == StoreOperation::Write;
+        asked |= writes_the_group;
+        let key = (polled.kind.value(), polled.index);
+        let status = match (writes_the_group, lost) {
+            (true, WriteLost::PowerLost) => continue,
+            (true, WriteLost::Failed) => Status::StorageFailed,
+            (false, _) => Status::Ok,
+        };
+        if status == Status::Ok && polled.operation == StoreOperation::Delete {
+            assert!(stored.remove(&key).is_some(), "{:?} {} was written", polled.kind, polled.index);
+        } else if status == Status::Ok {
+            stored.insert(key, polled.bytes);
+        }
+        core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+        event_kinds(core);
+    }
+    assert!(asked, "the core asks for the record of its Group");
+}
+
+/// Writes into `stored` what `core` still asks for, its Group before any deletion, and checks that nothing of
+/// a host is left and that the record of the Group is that of `reached`.
+fn write_the_group_first(core: &mut Core<'_>, stored: &mut Stored, reached: &TestGroup) {
+    let before = of_a_host(stored);
+    let group = (RecordKind::Group.value(), ONLY_INDEX);
+    while stored[&group] != reached.group_record() {
+        assert_eq!(of_a_host(stored), before, "nothing of a host is deleted before the Group is written");
+        assert!(store_one(core, stored), "the core asks for the record of its Group");
+    }
+    while store_one(core, stored) {}
+    assert_eq!(of_a_host(stored), 0);
+}
+
+#[test]
+fn a_former_host_deletes_nothing_until_the_group_it_goes_on_with_is_written() {
+    for lost in WriteLost::ALL {
+        let mut memories = memories(&former_config(), DEVICES);
+        let nodes = nodes_in(&mut memories, former_config());
+        let (mut stored, [hosted, later]) = records_of_a_long_host(&nodes);
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let mut node = started_from(&mut memory, &mut stored, true);
+        host_takes(&mut node, &hosted, &later);
+        let before = of_a_host(&stored);
+        lose_the_group(&mut node.core, &mut stored, lost);
+        assert_eq!(node.core.state().role, Role::Member, "{lost:?}");
+        // The power is lost here, and once more before the Group is written.
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let mut node = given_back(&mut memory, &stored);
+        assert_eq!(node.core.start_session(START), Ok(()), "{lost:?}");
+        lose_the_group(&mut node.core, &mut stored, lost);
+        assert_eq!((node.core.state().role, of_a_host(&stored)), (Role::Member, before), "{lost:?}");
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let mut node = given_back(&mut memory, &stored);
+        assert_eq!(node.core.start_session(START), Ok(()), "{lost:?}");
+        write_the_group_first(&mut node.core, &mut stored, &later);
+        let state = node.core.state();
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, LATER));
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let node = started_from(&mut memory, &mut stored, true);
+        assert_eq!((node.core.state().role, node.core.state().epoch), (Role::Member, later.epoch));
+    }
+}
+
+#[test]
+fn the_group_of_a_former_host_that_failed_is_asked_for_again_and_the_deletions_follow_it() {
+    for again in AskedAgain::ALL {
+        let mut memories = memories(&former_config(), DEVICES);
+        let nodes = nodes_in(&mut memories, former_config());
+        let (mut stored, [hosted, later]) = records_of_a_long_host(&nodes);
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let mut node = started_from(&mut memory, &mut stored, true);
+        host_takes(&mut node, &hosted, &later);
+        for _ in 0..FAILURES {
+            lose_the_group(&mut node.core, &mut stored, WriteLost::Failed);
+            again.call(&mut node.core);
+        }
+        write_the_group_first(&mut node.core, &mut stored, &later);
+        assert!(!node.core.former_host.deletes());
+    }
+}
+
+/// How often the record of a Group fails in a test: more than once.
+const FAILURES: usize = 2;
+
 #[test]
 fn a_host_started_again_that_is_lost_deletes_the_certificate_it_was_given_back() {
     let mut memories = memories(&former_config(), DEVICES);

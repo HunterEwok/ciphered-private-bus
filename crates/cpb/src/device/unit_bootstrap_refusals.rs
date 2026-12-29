@@ -188,6 +188,25 @@ fn a_message_of_the_exchange_counts_once() {
 }
 
 #[test]
+fn a_second_answer_of_a_host_is_checked_for_its_code_number_first() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let answer = message_of_bootstrapping(&mut nodes, HOST, MessageKind::BootstrapHostAnnouncement).bytes;
+    let AnyMessage::BootstrapHostAnnouncement(read) = AnyMessage::decode(&answer, first_suite()).unwrap() else {
+        panic!();
+    };
+    let start = read.code_number.as_ptr().addr() - answer.as_ptr().addr();
+    let mut of_another_code = answer.clone();
+    of_another_code[start] = !of_another_code[start];
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of_another_code), Err(Rule::BootstrappingCode));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &answer), Ok(()));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of_another_code), Err(Rule::BootstrappingCode));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &answer), Err(Rule::Once));
+}
+
+#[test]
 fn the_host_answers_again_only_the_same_message_of_the_same_session() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);

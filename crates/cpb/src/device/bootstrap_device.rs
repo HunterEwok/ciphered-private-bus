@@ -450,8 +450,11 @@ impl Core<'_> {
         // Before its announcement is made the device has none a host could answer.
         let session = self.announced_session().ok_or_else(|| none(here!()))?;
         // It answers one host: the first that checks (format 8.4).
-        if self.exchange(OWN_EXCHANGE).is_some() {
-            return Err(discard(Rule::Once, SECTION_HOST_ANSWER, here!()));
+        if let Some(exchange) = self.exchange(OWN_EXCHANGE) {
+            // The answer it took has the number of its code.
+            let of_code = announcement.code_number == exchange.code_number.as_bytes();
+            let rule = if of_code { Rule::Once } else { Rule::BootstrappingCode };
+            return Err(discard(rule, SECTION_HOST_ANSWER, here!()));
         }
         let (suite, crypto) = self.group_crypto()?;
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;

@@ -229,8 +229,12 @@ impl Core<'_> {
     /// are to be deleted. False for a device that has none of them.
     pub(super) fn take_records_of_a_removed_host(&mut self) -> bool {
         let given = self.group_records;
-        // Any other record of a host is deleted before the Groups of the epochs it was the host in.
-        if !self.has_hosted() && given.issued_certificate.is_none() && !self.holds_requests() {
+        // Any of them may be the last one left: a deletion that failed does not hold back the others.
+        let has_managed = given.full_group_state.is_some()
+            || given.recovery_key_proof.is_some()
+            || given.approved_change.is_some()
+            || self.has_given_kept_records();
+        if !has_managed && !self.has_hosted() && given.issued_certificate.is_none() && !self.holds_requests() {
             return false;
         }
         self.group_records = super::GroupRecordLengths::default();

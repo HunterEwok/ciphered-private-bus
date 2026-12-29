@@ -986,11 +986,47 @@ fn a_removed_host_that_starts_again_deletes_what_is_left_and_then_stops() {
         let left = of_a_host(&stored);
         let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
         let mut node = given_back(&mut memory, &stored);
+        // The application begins no session on a host without a group state (`api.md` 3.1), and this device
+        // has to stop: it is none, whatever is left, also as time passes.
+        for _ in AskedAgain::ALL {
+            assert_eq!(node.core.state().role, Role::Outside, "after {deleted} deletions");
+            node.core.handle_timeout(START).unwrap();
+            assert!(poll_record(&mut node.core).is_none());
+        }
         delete_after_start(&mut node, &mut stored, left);
         assert_eq!(of_a_host(&stored), 0, "after {deleted} deletions");
         assert_eq!(node.core.state().stop_reason, StopReason::Removed);
         assert_eq!(node.event_kinds(), [EVENT_KIND_STOPPED]);
         assert!(poll_record(&mut node.core).is_none());
+    }
+}
+
+#[test]
+fn a_removed_host_with_any_part_of_the_records_of_a_host_stops_and_deletes_them() {
+    let whole = records_of_a_removed_host(LINKS);
+    let kinds = [RecordKind::GroupStateCertificate, RecordKind::FullGroupState, RecordKind::RecoveryKeyProof];
+    // A deletion that failed leaves its record beside those deleted before and after it.
+    for (kept, hosted) in kinds.into_iter().flat_map(|kind| [(kind, true), (kind, false)]) {
+        let of_hosting = [RecordKind::OwnerKeyUpdate, RecordKind::OldestKeptEpoch, RecordKind::HostedGroup];
+        let mut stored = whole.clone();
+        stored.retain(|(kind, _), _| {
+            let is_one_of = |some: &[RecordKind]| some.iter().any(|one| one.value() == *kind);
+            *kind == kept.value()
+                || (hosted && is_one_of(&of_hosting))
+                || !(is_one_of(&kinds) || is_one_of(&of_hosting))
+        });
+        let left = of_a_host(&stored);
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let mut node = given_back(&mut memory, &stored);
+        for _ in AskedAgain::ALL {
+            assert_eq!(node.core.state().role, Role::Outside, "{kept:?} {hosted}");
+            node.core.handle_timeout(START).unwrap();
+            assert!(poll_record(&mut node.core).is_none());
+        }
+        delete_after_start(&mut node, &mut stored, left);
+        assert_eq!(of_a_host(&stored), 0, "{kept:?} {hosted}");
+        assert_eq!(node.core.state().stop_reason, StopReason::Removed);
+        assert_eq!(node.event_kinds(), [EVENT_KIND_STOPPED]);
     }
 }
 

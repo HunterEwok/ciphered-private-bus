@@ -211,10 +211,12 @@ impl Core<'_> {
         Ok(if is_without_state { GivenRole::WithoutState } else { GivenRole::Other })
     }
 
-    /// Whether the records given back are those of a host without a group state, which are not taken yet.
+    /// Whether the records given back are those of a host without a group state, which are not taken yet. A host
+    /// that was removed is none: the call that begins a session stops it.
     pub(super) fn is_given_without_state(&self) -> bool {
         self.phase == Phase::Loading
             && self.loading.is_none()
+            && self.removed_by.is_none()
             && !self.group_taken.taken
             && self.given_role().is_ok_and(|role| role == GivenRole::WithoutState)
     }

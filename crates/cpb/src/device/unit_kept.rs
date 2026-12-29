@@ -33,6 +33,8 @@ use crate::status::Status;
 const KEPT: u32 = 2;
 /// The Groups of earlier epochs it keeps beside them.
 const EPOCHS: u32 = 2;
+/// The updates of which a test gives some back.
+const UPDATES_GIVEN: usize = 6;
 /// A bit that the tests change.
 const FLIPPED_BIT: u8 = 1;
 /// The mark in the record of an update from a group copy, of one that the host of its group made, and of
@@ -191,6 +193,57 @@ fn a_record_of_what_is_kept_is_taken_once_under_its_own_epoch() {
             let refused = load_at(&mut node.core, kind, *last, &bytes, SESSION_LOAD_PART);
             assert_eq!(refused, Err(Status::InvalidRecord), "{kind:?} under {indexes:?}");
         }
+    }
+}
+
+/// Checks that a core takes the record of `kind` of each epoch of `taken`, counted from [`TEST_EPOCH`], and
+/// refuses that of `again` the second time.
+fn assert_refuses_again(kind: RecordKind, taken: &[usize], again: usize) {
+    let config = keeping(KEPT, EPOCHS);
+    let mut memories = memories(&config, DEVICES);
+    let nodes = nodes_in(&mut memories, config);
+    let groups = epochs(&nodes, UPDATES_GIVEN);
+    let updates = kept_records(&groups);
+    let mut memory = Memory::new(&keeping(KEPT, EPOCHS), 0);
+    let mut node = device_core(&mut memory, keeping(KEPT, EPOCHS), HOST);
+    let mut give = |after: usize| {
+        let bytes = match kind {
+            RecordKind::HostedGroup => groups[after].hosted_group_record(),
+            _ => updates[after].2.clone(),
+        };
+        load_at(&mut node.core, kind, index(after), &bytes, SESSION_LOAD_PART)
+    };
+    for after in taken {
+        assert_eq!(give(*after), Ok(()), "{kind:?} {after} of {taken:?}");
+    }
+    assert_eq!(give(again), Err(Status::InvalidRecord), "{kind:?} {again} after {taken:?}");
+}
+
+#[test]
+fn an_update_given_back_that_another_took_the_place_of_is_taken_once() {
+    // The updates of epochs `KEPT` + 1 apart have one place, which the later one takes.
+    let kind = RecordKind::OwnerKeyUpdate;
+    for (taken, again) in [
+        (&[0, 3][..], 0),
+        (&[3, 0], 0),
+        (&[0, 1, 2, 3, 4], 0),
+        (&[0, 1, 2, 3, 4], 1),
+        (&[0, 3, 2, 5], 0),
+        (&[0, 3, 2, 5], 2),
+        // One between two of them is another one.
+        (&[0, 3, 2, 5, 4, 1], 1),
+    ] {
+        assert_refuses_again(kind, taken, again);
+    }
+}
+
+#[test]
+fn a_group_given_back_that_has_no_place_is_taken_once() {
+    // There are places for `EPOCHS` + 1 Groups. The latest one is set aside when they are taken, and the
+    // earliest makes room for another one.
+    let kind = RecordKind::HostedGroup;
+    for (taken, again) in [(&[0, 1, 2, 3][..], 3), (&[3, 0, 1, 2], 3), (&[0, 1, 2, 3, 4], 0), (&[1, 2, 3, 4, 0], 0)] {
+        assert_refuses_again(kind, taken, again);
     }
 }
 

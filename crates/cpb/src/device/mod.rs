@@ -2210,13 +2210,7 @@ impl<'m> Core<'m> {
         };
         // The session that was on ends here, once nothing can fail (format 7.1).
         self.end_own_session();
-        // Records that failed are tried again in the new session.
-        self.retry_managed_records();
-        self.retry_kept_records();
-        self.retry_certificate_records();
-        self.next_records_wait = false;
-        self.retry_evidence_records();
-        self.group_record.retry();
+        self.retry_failed_records();
         self.transmit = None;
         self.boot_count = boot_count;
         self.group = group;
@@ -2228,6 +2222,18 @@ impl<'m> Core<'m> {
         self.phase = Phase::Started;
         self.step(SECTION_START, here!());
         Ok(())
+    }
+
+    /// Has the writes and the deletions that failed asked for again: as time passes, or when a session begins.
+    /// Not that of the boot count and the random seed, which only a new session asks for (`api.md` 5.2).
+    fn retry_failed_records(&mut self) {
+        self.retry_managed_records();
+        self.retry_kept_records();
+        self.retry_certificate_records();
+        self.next_records_wait = false;
+        self.retry_evidence_records();
+        self.group_record.retry();
+        self.short_code.retry_records();
     }
 
     /// Whether the record of the first session can be made: a refused start takes nothing of the records
@@ -2665,9 +2671,12 @@ impl<'m> Core<'m> {
             (StoreContent::DeleteShownGroupState, written) => self.shown_record.deleted(written),
             (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written)?,
             (StoreContent::Group, written) => self.group_record.confirmed(written),
-            // A record of the short code whose deletion failed is given back after the next start, and its
-            // deletion is asked for again then.
-            (StoreContent::DeleteShortCodeRegistration | StoreContent::DeleteShortCodeFailures, _) => {}
+            (StoreContent::DeleteShortCodeRegistration, written) => {
+                self.short_code.records.registration.deleted(written);
+            }
+            (StoreContent::DeleteShortCodeFailures, written) => {
+                self.short_code.records.failures.deleted(written);
+            }
             (StoreContent::Ending(ending), written) => self.ending_record_stored(ending, written),
             (
                 StoreContent::CopiedEvidence { .. }

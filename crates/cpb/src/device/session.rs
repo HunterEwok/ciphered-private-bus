@@ -805,13 +805,7 @@ impl Core<'_> {
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
             self.time = now;
-            // Records that failed are tried again now.
-            self.retry_managed_records();
-            self.retry_kept_records();
-            self.retry_certificate_records();
-            self.next_records_wait = false;
-            self.retry_evidence_records();
-            self.group_record.retry();
+            self.retry_failed_records();
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();

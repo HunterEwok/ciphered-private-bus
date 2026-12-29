@@ -1986,7 +1986,8 @@ class Device:
         the owner key updates `updates` in place of its own if there are any."""
         full = self.wire.read("FullGroupState", full_group_state)
         links = [self.wire.read("OwnerKeyUpdate", update) for update in updates]
-        return self.update_as_host_of(HostState(full, full["lines"]), device, held_number, links)
+        hosted = HostState(full, full["lines"], host_number=FIRST_HOST_NUMBER)
+        return self.update_as_host_of(hosted, device, held_number, links)
 
     def update_as_host_of(
         self, hosted: HostState, device: bytes, held_number: int, links: list[dict[str, Any]] | None = None

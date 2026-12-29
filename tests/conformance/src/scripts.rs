@@ -25,6 +25,7 @@ use std::collections::btree_map::Entry;
 use std::fmt;
 use std::time::{Duration, Instant};
 
+use cpb_simulator::network::Envelope;
 use cpb_simulator::world::{PlannedFault, RecordFault, StoreFault};
 use cpb_simulator::{Choices, Faults, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
@@ -39,7 +40,7 @@ use crate::lives::store_faults::{Due, GivenFault};
 use crate::lives::{CORE_MEMBERS, FAULT_ONE_IN, Life, Move, Storage, unlawful_calls};
 use crate::reached::{Met, Reached, Role, Situation, counted, first_missed};
 use crate::schedules::{pick, tell_the_run};
-use crate::tally::{FaultFate, Stage, Tally, Weight};
+use crate::tally::{FaultFate, SoFar, Stage, Tally, Weight};
 use crate::{Claim, Failure, Outcome, SUITES, Strength, record};
 
 /// The bytes of the header and of each step.
@@ -50,6 +51,11 @@ const CHOICES_OF_A_STEP: usize = RECORD_LENGTH - 1;
 pub const MOST_STEPS: usize = 64;
 /// Step numbers are taken by their remainder of this; those that no step has are free for later ones.
 const STEP_NUMBERS: u8 = 64;
+/// A `HoldMessage` step keeps its message for fewer steps than this beyond one.
+const MOST_STEPS_HELD: u64 = 12;
+/// The moves that change what the group owner signed.
+const GROUP_CHANGES: [Move; 6] =
+    [Move::NextGroupState, Move::Permission, Move::Removal, Move::Admission, Move::OwnerKeyUpdate, Move::NewHost];
 /// How many of the next store requests a `StoreFault` step chooses among.
 const NEXT_REQUESTS: u64 = 16;
 /// The time limit of a step counts this many signatures of the group owner: moving the host makes up to six, and
@@ -140,11 +146,13 @@ pub enum Act {
     /// means the same when a library asks for its records in another order. Its choices are the way in
     /// `StoreFault::WAYS`, the role in `Role::ALL`, the kind in `cpb_record_kind::ALL`, and 1 for a deletion.
     RecordFault,
+    /// The network keeps one message, whichever it holds, and has it again behind the others some steps later.
+    HoldMessage,
 }
 
 impl Act {
     /// The number and the name of each: a number, once given, is of that step for good.
-    const NUMBERED: [(u8, &'static str, Self); 28] = [
+    const NUMBERED: [(u8, &'static str, Self); 29] = [
         (1, "deliver-some", Self::Move(Move::Deliver)),
         (2, "rest", Self::Move(Move::Rest)),
         (3, "transfer", Self::Move(Move::Transfer)),
@@ -173,12 +181,17 @@ impl Act {
         (26, "late-answers", Self::Move(Move::LateAnswers)),
         (27, "lost-packets", Self::Move(Move::LostPackets)),
         (28, "last-sessions", Self::Move(Move::LastSessions)),
+        (29, "hold-message", Self::HoldMessage),
     ];
 
     /// The steps of random scripts. `RecordFault` is none: most roles and kinds of record that it can name go with no
     /// store request, and `Move::FailingRecord` chooses among those that do.
     fn random() -> Vec<Self> {
-        Self::NUMBERED.iter().map(|(_, _, act)| *act).filter(|act| *act != Self::RecordFault).collect()
+        Self::NUMBERED
+            .iter()
+            .map(|(_, _, act)| *act)
+            .filter(|act| ![Self::RecordFault, Self::HoldMessage].contains(act))
+            .collect()
     }
 
     fn name(self) -> &'static str {
@@ -189,7 +202,9 @@ impl Act {
     const fn weight(self) -> Weight {
         match self {
             Self::Move(step) => step.weight(),
-            Self::DeliverMessage | Self::LoseMessage | Self::StoreFault | Self::RecordFault => Weight::Delivers,
+            Self::DeliverMessage | Self::LoseMessage | Self::StoreFault | Self::RecordFault | Self::HoldMessage => {
+                Weight::Delivers
+            }
         }
     }
 }
@@ -395,6 +410,44 @@ impl Script {
         script
     }
 
+    /// This script with one change of whole steps: two deliveries change places, a message is held back, a device loses
+    /// its power, a change of the group comes at another time, or other steps follow the first ones.
+    #[must_use]
+    pub fn changed(&self, random: &mut Random) -> Self {
+        const WAYS: u64 = 5;
+        let mut script = self.clone();
+        let places = |script: &Self, is_one: fn(Act) -> bool| -> Vec<usize> {
+            script.steps.iter().enumerate().filter(|(_, step)| is_one(step.act)).map(|(place, _)| place).collect()
+        };
+        let anywhere = pick(random, script.steps.len().saturating_add(1));
+        match random.below(WAYS) {
+            0 => {
+                let delivers = |act| matches!(act, Act::Move(Move::Deliver) | Act::DeliverMessage);
+                let deliveries = places(&script, delivers);
+                let one = deliveries.get(pick(random, deliveries.len())).copied();
+                let other = deliveries.get(pick(random, deliveries.len())).copied();
+                if let Some((one, other)) = one.zip(other) {
+                    script.steps.swap(one, other);
+                }
+            }
+            1 => script.steps.insert(anywhere, Step::with_choices(Act::HoldMessage, random)),
+            2 => script.steps.insert(anywhere, Step::with_choices(Act::Move(Move::PowerFailure), random)),
+            3 => {
+                let changes = places(&script, |act| GROUP_CHANGES.iter().any(|change| act == Act::Move(*change)));
+                if let Some(from) = changes.get(pick(random, changes.len())).copied() {
+                    let change = script.steps.remove(from);
+                    script.steps.insert(anywhere.min(script.steps.len()), change);
+                }
+            }
+            _ => {
+                script.steps.truncate(anywhere);
+                script.steps.extend((anywhere..MOST_STEPS).map(|_| Step::random(random)));
+            }
+        }
+        script.steps.truncate(MOST_STEPS);
+        script
+    }
+
     /// This script in the cipher suite `suite`, one step the longer somewhere in every other case, and then with steps
     /// of `random` up to `steps` in all: what a kept life came to is where a new one begins.
     #[must_use]
@@ -426,6 +479,10 @@ impl Step {
                 acts.get(pick(random, acts.len())).copied().unwrap_or(Act::Move(Move::Deliver))
             }
         };
+        Self::with_choices(act, random)
+    }
+
+    fn with_choices(act: Act, random: &mut Random) -> Self {
         let mut choices = [0; CHOICES_OF_A_STEP];
         for (choice, byte) in choices.iter_mut().zip(random.bytes(CHOICES_OF_A_STEP)) {
             *choice = byte;
@@ -620,6 +677,12 @@ impl Player {
         Ok((world, life.clone()))
     }
 
+    /// How much the lives so far came to.
+    #[must_use]
+    pub fn so_far(&self) -> SoFar {
+        self.tally.so_far()
+    }
+
     /// Plays the life of `script` and records what came of it. The result line and a finding begin with `name`,
     /// which says how to play that life alone. If `is_told`, a finding has the account of the run.
     ///
@@ -632,7 +695,8 @@ impl Player {
         self.tally.life_begins(&mut world);
         let times = Times { beginning: began.elapsed(), ..Times::default() };
         let mark = world.mark();
-        let mut run = Run { reached: Reached::begin(&world), world, life, times, steps: Vec::new(), doing: "" };
+        let mut run =
+            Run { reached: Reached::begin(&world), world, life, times, steps: Vec::new(), held: Vec::new(), doing: "" };
         let outcome = run
             .take_the_steps(self.test, &self.watchdog, &mut self.tally, script)
             .and_then(|()| run.end(self.test, script.end))
@@ -716,6 +780,8 @@ struct Run {
     steps: Vec<(usize, String)>,
     /// The name of the step under way, or `AFTER_THE_STEPS`.
     doing: &'static str,
+    /// The messages that the network keeps, each until a step.
+    held: Vec<(usize, Envelope)>,
 }
 
 impl Run {
@@ -750,6 +816,8 @@ impl Run {
             tally.names(self.life.named_keys());
             taken.map_err(|failure| format!("{label}: {failure:?}"))?;
         }
+        let held = std::mem::take(&mut self.held);
+        self.give_back(held);
         self.steps.push((self.world.mark(), AFTER_THE_STEPS.to_owned()));
         self.doing = AFTER_THE_STEPS;
         self.times.steps = began.elapsed();
@@ -780,12 +848,22 @@ impl Run {
     fn take(&mut self, test: &str, number: usize, step: Step) -> Result<(), Failure> {
         self.world.network_random = Some(Random::new(step.seed()));
         self.life.storage.step = number;
-        let taken = self.act(test, step.act, &mut WrittenChoices::new(step.choices));
+        let (due, held) = std::mem::take(&mut self.held).into_iter().partition(|(until, _)| *until <= number);
+        self.held = held;
+        self.give_back(due);
+        let taken = self.act(test, number, step.act, &mut WrittenChoices::new(step.choices));
         self.world.network_random = None;
         taken
     }
 
-    fn act(&mut self, test: &str, act: Act, choices: &mut WrittenChoices) -> Result<(), Failure> {
+    /// The network has messages again that it kept.
+    fn give_back(&mut self, held: Vec<(usize, Envelope)>) {
+        for (_, message) in held {
+            self.world.network.put_back(message);
+        }
+    }
+
+    fn act(&mut self, test: &str, number: usize, act: Act, choices: &mut WrittenChoices) -> Result<(), Failure> {
         match act {
             Act::Move(step) => self.life.take(&mut self.world, test, choices, step)?,
             Act::DeliverMessage => {
@@ -798,6 +876,13 @@ impl Run {
             Act::LoseMessage => {
                 if let Some(id) = self.one_message(choices) {
                     self.world.network.take(id);
+                }
+            }
+            Act::HoldMessage => {
+                let id = self.one_message(choices);
+                let steps = usize::try_from(choices.below(MOST_STEPS_HELD)).unwrap_or(0).saturating_add(2);
+                if let Some(message) = id.and_then(|id| self.world.network.take(id)) {
+                    self.held.push((number.saturating_add(steps), message));
                 }
             }
             Act::StoreFault => {

@@ -42,6 +42,7 @@ allowed-confusables = ["×", "–", "‘", "’"]
 "tools/run_tests.py" = ["S603"]
 # It runs the test programs Cargo built, and cargo-fuzz.
 "tools/run_random_tests.py" = ["S603"]
+"tools/compare_searches.py" = ["S603", "S607"]
 "tools/process_groups.py" = ["S603"]
 # It runs nm and rustc.
 "tools/run_memory_checks.py" = ["S603", "S607"]

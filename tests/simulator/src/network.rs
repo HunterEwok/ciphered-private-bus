@@ -98,6 +98,11 @@ impl Network {
         self.in_flight.remove(position)
     }
 
+    /// Puts a message that was taken out of flight back, behind those in flight.
+    pub fn put_back(&mut self, envelope: Envelope) {
+        self.in_flight.push_back(envelope);
+    }
+
     /// Takes the message at a position of the queue.
     pub fn take_at(&mut self, position: usize) -> Option<Envelope> {
         self.in_flight.remove(position)

@@ -100,7 +100,7 @@ pub fn step(
     observed: &str,
     held: bool,
 ) -> Result<(), Failure> {
-    let is_sought = held || fuzz::name_sought().is_none_or(|name| expected.contains(name) || observed.contains(name));
+    let is_sought = held || [expected, observed].iter().any(|text| fuzz::is_sought(text).unwrap_or(true));
     if !is_sought {
         return Ok(());
     }

@@ -117,6 +117,8 @@ struct Counts {
     rare: Times<Rare>,
     kept: Times<String>,
     reach: Reach,
+    /// The time that following the pairs of devices took.
+    following: Duration,
 }
 
 fn count<Thing: Ord>(times: &mut Times<Thing>, thing: Thing) {
@@ -199,6 +201,19 @@ impl Counts {
     }
 }
 
+/// How much the lives of a run came to until now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SoFar {
+    /// Different standings of two devices (`pairs`).
+    pub standings: usize,
+    /// Different transitions between them.
+    pub transitions: usize,
+    /// The named situations.
+    pub situations: usize,
+    /// The time that following the lives took.
+    pub following: Duration,
+}
+
 /// Counts what a life goes through beside what the run is held to.
 #[derive(Debug)]
 struct Watch {
@@ -261,12 +276,14 @@ impl Observer for Watch {
 
     fn after_step(&mut self, world: &mut World) -> Result<(), String> {
         self.inner.after_step(world)?;
+        let began = Instant::now();
         let before = self.steps.looks.clone();
         let step = self.steps.next(world);
         self.count_the_history(world, step.from);
         let mut counts = self.counts.borrow_mut();
         self.rarities.after_step(world, (&before, &self.steps), &step, &mut counts.rare);
         self.pairs.after_step(world, &self.steps, &step, &mut counts.reach);
+        counts.following = counts.following.saturating_add(began.elapsed());
         Ok(())
     }
 
@@ -398,6 +415,18 @@ impl Tally {
             counts: Rc::default(),
             kept: Vec::new(),
             life: LifeSoFar::default(),
+        }
+    }
+
+    /// How much the lives so far came to.
+    #[must_use]
+    pub fn so_far(&self) -> SoFar {
+        let counts = self.counts.borrow();
+        SoFar {
+            standings: counts.reach.standings.len(),
+            transitions: counts.reach.transitions.len(),
+            situations: counts.situations().values().filter(|times| **times != 0).count(),
+            following: counts.following,
         }
     }
 

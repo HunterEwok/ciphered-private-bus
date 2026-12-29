@@ -45,7 +45,7 @@ pub const DEFAULT_INPUT_SECONDS: u64 = 5;
 pub const INPUT_SECONDS_VARIABLE: &str = "CPB_FUZZ_INPUT_SECONDS";
 /// The variable that gives the seed of the one schedule to play again.
 pub const SCHEDULE_SEED_VARIABLE: &str = "CPB_FUZZ_SCHEDULE_SEED";
-/// The words of the finding a run looks for (`name_sought`).
+/// The words of the finding a run looks for (`is_sought`).
 const NAME_SOUGHT_VARIABLE: &str = "CPB_FUZZ_NAME_SOUGHT";
 /// The environment variable with the one run with a fault in a store request to play again.
 pub const STORE_FAULT_VARIABLE: &str = "CPB_FUZZ_STORE_FAULT";
@@ -143,11 +143,14 @@ pub fn schedule_seed_asked() -> Result<Option<u64>, Failure> {
     seed_asked(SCHEDULE_SEED_VARIABLE)
 }
 
-/// The words of the one finding a run looks for, of `CPB_FUZZ_NAME_SOUGHT`: a step of a life that goes wrong in another
-/// way is passed over, so that a common fault of an implementation does not hide a rare one.
-pub fn name_sought() -> Option<&'static str> {
-    static NAME: OnceLock<Option<String>> = OnceLock::new();
-    NAME.get_or_init(|| std::env::var(NAME_SOUGHT_VARIABLE).ok()).as_deref()
+/// Whether `text` has one of the words that `CPB_FUZZ_NAME_SOUGHT` names, separated by `|`; none if the run looks for
+/// any finding. A step of a life that goes wrong in another way than the one sought is passed over, so that a common
+/// fault of an implementation does not hide a rare one.
+#[must_use]
+pub fn is_sought(text: &str) -> Option<bool> {
+    static NAMES: OnceLock<Option<String>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| std::env::var(NAME_SOUGHT_VARIABLE).ok()).as_deref()?;
+    Some(names.split('|').any(|name| text.contains(name)))
 }
 
 /// The text of the variable `CPB_FUZZ_STORE_FAULT`: the one run with a fault in a store request to play again, as a

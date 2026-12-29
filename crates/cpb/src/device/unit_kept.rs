@@ -17,7 +17,6 @@
 
 use super::Core;
 use super::config::{Config, Limits};
-use super::group::TAIL_ALLOWANCE;
 use super::kept::{OLDEST_KEPT_EPOCH_FORM, OWNER_KEY_UPDATE_FORM};
 use super::names::{KeyLocation, RecordKind, Rule, StoreOperation};
 use super::records::ONLY_INDEX;
@@ -27,7 +26,7 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, event_kinds, join};
 use super::unit_state::{anyone, host_joins, host_line_message, state_limits};
 use super::unit_support::*;
-use crate::codec::OWN_MINOR_VERSION;
+use crate::codec::{MAX_TAIL_LENGTH, OWN_MINOR_VERSION};
 use crate::status::Status;
 
 /// The owner key updates a host of these tests keeps.
@@ -204,7 +203,7 @@ fn a_group_member_that_may_host_keeps_no_update() {
     let updates = links_of(&groups);
     let core = &mut nodes[FIRST].core;
     join(core, &groups[0], 0);
-    // One longer than a host keeps is taken as any other.
+    // One with the longest tail is taken as any other.
     let long = long_update(&groups);
     let chain = host_line_with(&host_line_message(&groups[3], 0), &updates[1..]);
     for message in [&long, &chain] {
@@ -241,8 +240,8 @@ fn a_device_that_never_hosts_keeps_nothing_and_takes_none_of_these_records() {
     }
 }
 
-/// The owner key update from `groups[0]` to `groups[1]` with a tail of a later minor version, longer
-/// than a host keeps one.
+/// The owner key update from `groups[0]` to `groups[1]` with the longest tail of a later minor
+/// version.
 fn long_update(groups: &[TestGroup]) -> Vec<u8> {
     let next = &groups[1];
     groups[0].owner_key_update_of_version(
@@ -250,7 +249,7 @@ fn long_update(groups: &[TestGroup]) -> Vec<u8> {
         &next.recovery_key_hash,
         &next.confirming_private,
         OWN_MINOR_VERSION + 1,
-        &[FLIPPED_BIT; TAIL_ALLOWANCE + 1],
+        &[FLIPPED_BIT; MAX_TAIL_LENGTH],
     )
 }
 

@@ -13,11 +13,13 @@
 //! The first check that fails is remembered and refuses the copy with its last part; a copy that cannot be
 //! read is refused by the rule of reading it breaks.
 
-use super::approved::{encode_recovery_key_proof, proof_place, recovery_key_proof_length};
+use super::approved::{encode_recovery_key_proof, longest_recovery_key_proof, proof_place};
 use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
 use super::group::{encode_group_record, line_count_place, with_header};
 use super::group_copy::COPY_PREFIX_LENGTH;
-use super::host::{check_lines, decode_full_group_state, hosted_keys_length, hosted_members, longest_full_group_state};
+use super::host::{
+    check_lines, decode_full_group_state, hosted_keys_length, hosted_members, longest_full_group_state_taken,
+};
 use super::host_part::HostPart;
 use super::kept::{Epochs, Origin, longest_kept_update, put_update, update_message};
 use super::manage::{Change, Step, Subject};
@@ -27,9 +29,9 @@ use super::receive::{check_header, rule_of};
 use super::store::{StoreContent, StoreQueue};
 use super::{Core, Phase};
 use crate::codec::{
-    CipherSuite, DecodeError, Element, FullGroupState, Group, MAX_OWNER_KEY_UPDATE_ELEMENTS, MESSAGE_HEADER_LENGTH,
-    MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RecoveryKeyProof, Sink, is_later_minor_version,
-    read_message_header, split_signature,
+    CipherSuite, DecodeError, Element, FullGroupState, Group, MAX_OWNER_KEY_UPDATE_ELEMENTS, MAX_TAIL_LENGTH,
+    MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RecoveryKeyProof, Sink,
+    is_later_minor_version, read_message_header, split_signature,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::limits::next_epoch;
@@ -75,9 +77,12 @@ impl Refused {
         Self { status: Status::Discarded, rule, section: SECTION_COPY, location }
     }
 
-    /// A copy that breaks a rule of reading.
+    /// A copy that breaks a rule of reading, or has a message with a tail longer than any may have.
     const fn unreadable(error: &DecodeError, location: &'static core::ffi::CStr) -> Self {
-        Self::by(rule_of(error), location)
+        match rule_of(error) {
+            Rule::Capacity => Self::beyond_limits(location),
+            rule => Self::by(rule, location),
+        }
     }
 
     /// A copy beyond the limits of the core.
@@ -270,9 +275,11 @@ impl Core<'_> {
         let mut left = bytes;
         while !left.is_empty() && copy.dropped.is_none() {
             if copy.stage == Stage::Tail {
-                // Only a later minor version has more fields (format 3.3).
+                // Only a later minor version has more fields, and as many as a tail holds (format 3.3).
                 if !is_later_minor_version(copy.minor_version) {
                     copy.dropped = Some(Refused::by(Rule::Malformed, here!()));
+                } else if copy.length.saturating_sub(copy.before) > wide(MAX_TAIL_LENGTH) {
+                    copy.dropped = Some(Refused::beyond_limits(here!()));
                 }
                 return Ok(());
             }
@@ -315,10 +322,11 @@ impl Core<'_> {
             Stage::Prefix => return Ok(Ok(COPY_PREFIX_LENGTH)),
             Stage::Tail => return Ok(Ok(0)),
             Stage::Update => (MessageKind::OwnerKeyUpdate, longest_kept_update(suite)),
-            Stage::FullGroupState => {
-                (MessageKind::FullGroupState, longest_full_group_state(suite, hosted_members(self.config.limits())))
-            }
-            Stage::Proof => (MessageKind::RecoveryKeyProof, recovery_key_proof_length(suite)),
+            Stage::FullGroupState => (
+                MessageKind::FullGroupState,
+                longest_full_group_state_taken(suite, hosted_members(self.config.limits())),
+            ),
+            Stage::Proof => (MessageKind::RecoveryKeyProof, longest_recovery_key_proof(suite)),
         };
         if copy.held < MESSAGE_HEADER_LENGTH {
             return Ok(Ok(MESSAGE_HEADER_LENGTH));
@@ -343,7 +351,7 @@ impl Core<'_> {
         if let Some(whole) = usize::try_from(whole).ok().filter(|whole| *whole <= longest) {
             return Ok(Ok(whole));
         }
-        // Only a tail of a later minor version can be longer than what the core has room for (format 3.3).
+        // Only tails longer than any may be make a message longer than what the core has room for (format 3.3).
         if is_later_minor_version(header.minor_version) {
             return Ok(Err(Refused::beyond_limits(here!())));
         }
@@ -507,7 +515,7 @@ impl Core<'_> {
         let header = |sink: &mut dyn Sink| sink.put(&[], FULL_GROUP_STATE);
         encode_group_record(RecordKind::FullGroupState, suite, &header, self.areas.approved)
             .map_err(|_| internal(here!()))?;
-        // The core holds a group state no longer than one it writes and the tail allowance.
+        // The group state may have more lines than the core hosts.
         let record = self.areas.approved.get(..record_length).ok_or_else(|| internal(here!()))?;
         if decode_full_group_state(record, &self.config).is_err() {
             return Ok(Err(Refused::beyond_limits(here!())));

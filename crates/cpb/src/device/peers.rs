@@ -17,7 +17,7 @@
 
 use zeroize::Zeroize;
 
-use super::group::TAIL_ALLOWANCE;
+use super::group::{OWN_TAIL, with_tails};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::messages::{addressed_announcement_length, session_announcement_length};
 use super::transmit::TransportAddress;
@@ -50,11 +50,10 @@ pub(crate) fn peer_bytes_length(suite: CipherSuite) -> usize {
 }
 
 /// Bytes the core keeps for the announcement of a session it holds, as it came: the longer of
-/// the two announcements of this minor version and [`TAIL_ALLOWANCE`] more (format 3.3, 7.3). A
-/// longer one is not taken, and its log record names `CPB_CHECK_CAPACITY`.
+/// the two announcements of this minor version and the longest tail (format 3.3, 7.3).
 #[must_use]
 pub(crate) fn held_announcement_room(suite: CipherSuite) -> usize {
-    addressed_announcement_length(suite).max(session_announcement_length(suite)).saturating_add(TAIL_ALLOWANCE)
+    with_tails(addressed_announcement_length(suite).max(session_announcement_length(suite)), OWN_TAIL)
 }
 
 /// The bytes of one peer, split by use.

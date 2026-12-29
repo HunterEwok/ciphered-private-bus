@@ -27,7 +27,9 @@ use super::store::StoreQueue;
 use super::transfers::EndReason;
 use super::transmit::TransportAddress;
 use super::unit_group_support::*;
-use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
+use super::unit_packets_support::{
+    CertificateFields, certificate, certificate_packet, device_private, sealed_by, sealed_bytes_by,
+};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join, poll_message};
 use super::unit_support::*;
@@ -658,7 +660,7 @@ pub(super) fn update_with(
 /// `content` sealed by node `from` for node `to`.
 pub(super) fn sealed_between(nodes: &mut [Node<'_>], from: usize, to: usize, content: &[u8]) -> Vec<u8> {
     let receiver = nodes[to].device();
-    sealed_by(&mut nodes[from].core, &receiver, &decoded(content))
+    sealed_bytes_by(&mut nodes[from].core, &receiver, content)
 }
 
 /// `content` read as a packet content of the suite of the tests.

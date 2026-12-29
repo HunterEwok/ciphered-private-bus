@@ -377,7 +377,7 @@ impl TestGroup {
     }
 
     /// The signature of a group owner over `to_be_signed` in the Group of this epoch.
-    fn owner_signature(&self, private: &[u8], to_be_signed: &[u8]) -> Vec<u8> {
+    pub(super) fn owner_signature(&self, private: &[u8], to_be_signed: &[u8]) -> Vec<u8> {
         let crypto = self.crypto();
         let randomness = vec![UNCHECKED_HASH_BYTE; crypto.private_lengths().signature(Signer::Owner).randomness];
         let mut signature = vec![0; self.suite.lengths().owner_signature];

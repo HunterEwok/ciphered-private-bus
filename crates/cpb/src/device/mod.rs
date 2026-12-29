@@ -227,6 +227,8 @@ mod unit_state;
 #[cfg(test)]
 mod unit_support;
 #[cfg(test)]
+mod unit_tails;
+#[cfg(test)]
 mod unit_take_copy;
 #[cfg(test)]
 mod unit_taken_sessions;

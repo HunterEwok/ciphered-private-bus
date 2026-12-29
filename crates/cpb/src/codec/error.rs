@@ -4,8 +4,8 @@
 //! Why a message is discarded or a value cannot be written, with the place of the text.
 
 /// The rule of the message format that a discarded message breaks (format 3.5), in the order in
-/// which Section 3.5 lists them: a later rule is one that a reading reaches after the earlier
-/// ones. The interface gives the same rules as `cpb_check` (api.md A.6).
+/// which Section 3.5 lists them, and the limit of a tail (format 3.3): a later rule is one that a
+/// reading reaches after the earlier ones. The interface gives the same rules as `cpb_check` (api.md A.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Check {
     /// The major version differs from the receiver's own (format 3.2, 3.6).
@@ -20,6 +20,8 @@ pub(crate) enum Check {
     /// A malformed list, a value outside its field, or bytes beyond the last field (format 2.2,
     /// 3.3, 3.5).
     Malformed,
+    /// A tail longer than any minor version adds to one message (format 3.3).
+    TailLength,
 }
 
 /// A place in the message format: a field of a structure and the section that defines it.

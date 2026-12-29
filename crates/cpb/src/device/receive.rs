@@ -5,7 +5,7 @@
 //!
 //! The application gives each message in parts in order, the first at offset 0; the core holds
 //! them in its area of messages taken, which is as long as the longest message this minor version
-//! takes and [`TAIL_ALLOWANCE`] more (format 3.3). A part at offset 0 begins a new message and
+//! takes with the longest tails (format 3.3). A part at offset 0 begins a new message and
 //! drops one not yet whole. A message longer than the area is discarded when its last part comes,
 //! with `CPB_CHECK_CAPACITY`. A whole message is read in the suite of the group held (format 3.5)
 //! and taken as its kind says; one the core does not take is discarded: the call returns
@@ -149,6 +149,8 @@ pub(super) const fn rule_of(error: &DecodeError) -> Rule {
         Check::CipherSuite => Rule::CipherSuite,
         Check::Length => Rule::Length,
         Check::Malformed => Rule::Malformed,
+        // A device keeps room for the longest tail, and for no longer one.
+        Check::TailLength => Rule::Capacity,
     }
 }
 
@@ -725,14 +727,10 @@ impl Core<'_> {
         if new_session && !self.encapsulation_takes(announcement.session_key())? {
             return Err(discard(Rule::Malformed, c"format 4.9", here!()));
         }
-        // The announcement is kept as it came, to be sent back (format 7.3); one too long for its
-        // place is not taken.
+        // The announcement is kept as it came, to be sent back (format 7.3).
         let announcement_length = length_written(announcement, held.suite)?;
         // The first announcement of a session known from a bootstrapping exchange is kept too.
         let keeps = new_session || place.is_some_and(|slot| self.holds_no_announcement(slot));
-        if keeps && announcement_length > super::peers::held_announcement_room(held.suite) {
-            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
-        }
         // The encapsulation of an addressed announcement, before anything is kept: a rejected
         // one changes nothing.
         let mut their_secret = zeroize::Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
@@ -1030,10 +1028,7 @@ impl Core<'_> {
             Announcement::Session(session) => session.write_to_be_signed(suite, &mut writer),
             Announcement::Addressed(addressed) => addressed.write_to_be_signed(suite, &mut writer),
         };
-        if written.is_err() {
-            // A tail longer than this minor version and the tail allowance hold.
-            return Err(Discard::new(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()).into());
-        }
+        written.map_err(|_| internal(here!()))?;
         let length = writer.written();
         let to_be_signed = areas.signature_content.get(..length).ok_or_else(|| internal(here!()))?;
         let signature = match announcement {

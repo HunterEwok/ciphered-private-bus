@@ -36,8 +36,9 @@ use crate::tree::{TreeHash, inclusion_path, leaf_hash, root_of};
 use super::config::{Config, Limits};
 use super::failure::{Failure, here};
 use super::group::{
-    EMPTY_LINE_SET, HeldGroup, LONGEST_SALTED_NAME, TAIL_ALLOWANCE, close, encode_group_state_record,
+    EMPTY_LINE_SET, GROUP_STATE_TAILS, HeldGroup, LONGEST_SALTED_NAME, OWN_TAIL, close, encode_group_state_record,
     encode_own_line_record, group_state_length, internal, open, reference, refused, refused_set, with_header,
+    with_tails,
 };
 use super::host_part::HostPart;
 use super::log::MAX_HASH_LENGTH;
@@ -69,6 +70,10 @@ const MARK_BITMAPS: usize = 2;
 const BITS_PER_BYTE: usize = 8;
 /// The bit of index 0 of a byte of a bitmap: its highest bit (format 5).
 const FIRST_BIT_OF_BYTE: u8 = 0x80;
+
+/// The tails of a `FullGroupState`: its own, those of its group state and that of its display names (format
+/// 6.3, 6.4).
+const FULL_GROUP_STATE_TAILS: usize = OWN_TAIL + GROUP_STATE_TAILS + OWN_TAIL;
 
 /// The names of the records in the places of their fields.
 const FULL_GROUP_STATE_RECORD: &str = "FullGroupStateRecord";
@@ -104,6 +109,13 @@ pub(crate) fn longest_full_group_state(suite: CipherSuite, members: u16) -> usiz
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
+/// Bytes of the longest `FullGroupState` of `suite` with `members` lines that a host takes, with every tail
+/// of it; 0 for no line.
+#[must_use]
+pub(crate) fn longest_full_group_state_taken(suite: CipherSuite, members: u16) -> usize {
+    if members == 0 { 0 } else { with_tails(longest_full_group_state(suite, members), FULL_GROUP_STATE_TAILS) }
+}
+
 /// Bytes of the longest record of a full group state of `suite` that a host of `members` lines
 /// keeps; 0 for a device that never hosts.
 #[must_use]
@@ -111,7 +123,7 @@ pub(crate) fn longest_full_group_state_record(suite: CipherSuite, members: u16) 
     if members == 0 {
         return 0;
     }
-    with_header(longest_full_group_state(suite, members).saturating_add(TAIL_ALLOWANCE))
+    with_header(longest_full_group_state_taken(suite, members))
 }
 
 /// Bytes of the record of the last group state certificate a host of `suite` issued; 0 for a
@@ -210,11 +222,6 @@ pub fn decode_full_group_state<'a>(
     let mut state_reader = Reader::new(inner);
     GroupState::read(&mut state_reader, suite).map_err(refused)?;
     let state_length = inner.len().saturating_sub(state_reader.remaining());
-    // The host keeps the group state as a group member does: no longer than the core holds
-    // (format 3.3).
-    if state_length > group_state_length(suite).saturating_add(TAIL_ALLOWANCE) {
-        return Err(RecordRefusal::invalid("group_state"));
-    }
     let state = inner.get(..state_length).ok_or(RecordRefusal::invalid("group_state"))?;
     Ok((suite, full, state))
 }

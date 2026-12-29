@@ -18,7 +18,6 @@
 ))]
 
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
-use super::group::TAIL_ALLOWANCE;
 use super::host::FIRST_HOST_NUMBER;
 use super::names::{RecordKind, Rule};
 use super::peers::{Peer, PeerLink, PeerPart, peer_part};
@@ -36,8 +35,8 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    AnnouncementWithLine, AnyMessage, Element, LinePacketContent, NamedLine, OWN_MINOR_VERSION, PacketContent,
-    ProvenLine, Reader, SetupPacketContent,
+    AnnouncementWithLine, AnyMessage, Element, LinePacketContent, MAX_TAIL_LENGTH, NamedLine, OWN_MINOR_VERSION,
+    PacketContent, ProvenLine, Reader, SetupPacketContent,
 };
 use crate::status::Status;
 
@@ -207,21 +206,18 @@ fn a_new_group_state_restarts_the_transfer_numbers_of_both_sides() {
     give_to(&mut nodes, FIRST, HOST, &setup).unwrap();
 }
 
-/// The fields of a later minor version at the end of a group state: one byte more than the core holds
-/// (`group::TAIL_ALLOWANCE`).
-const ONE_BYTE_TAIL: &[u8] = &[0];
+/// More fields of a later minor version at the end of a group state than any version has.
+const TOO_LONG_TAIL: &[u8] = &[0; MAX_TAIL_LENGTH + 1];
 
 #[test]
 fn a_group_state_offered_that_is_longer_than_the_device_holds_is_discarded_for_its_length() {
-    assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = on_earlier(&mut memories);
     let mut later = numbered(group_of(&nodes, HOST_LINE), LATER);
-    later.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
+    later.sign_with_tail(LATER_MINOR_VERSION, TOO_LONG_TAIL);
     let host_private = device_private(&nodes[HOST].core);
     let update = update_with(&host_private, &later, FIRST, |parts| parts.number = EARLIER);
     let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
-    // The message is well formed; the device has no room for it.
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, Rule::Capacity);
     assert!(poll_record(&mut nodes[FIRST].core).is_none());

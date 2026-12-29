@@ -23,12 +23,14 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, keyed_core};
 use super::unit_state::{EARLIER, LATER, anyone, confirm_with, state_config};
 use super::unit_support::*;
-use crate::codec::OWN_MINOR_VERSION;
+use crate::codec::{MAX_TAIL_LENGTH, OWN_MINOR_VERSION};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
 /// A byte after the last field of a message or of a record.
 const EXTRA_BYTE: u8 = 0;
+/// More fields of a later minor version at the end of a message than any version has.
+const TOO_LONG_TAIL: &[u8] = &[EXTRA_BYTE; MAX_TAIL_LENGTH + 1];
 /// No epochs after the one held.
 const NO_LINKS: usize = 0;
 
@@ -95,9 +97,9 @@ fn a_group_closure_is_taken_only_as_format_6_6_allows() {
         (signed(&later_public, &later_private), Rule::RecoveryKey),
         (signed(&closing_public, &group.confirming_private), Rule::Signature),
         (broken, Rule::Signature),
-        // One with a tail longer than the core holds.
+        // One with a tail longer than any message has.
         (
-            group.group_closure_signed(&closing_public, &closing_private, OWN_MINOR_VERSION + 1, &[EXTRA_BYTE]),
+            group.group_closure_signed(&closing_public, &closing_private, OWN_MINOR_VERSION + 1, TOO_LONG_TAIL),
             Rule::Capacity,
         ),
     ];
@@ -225,7 +227,7 @@ fn the_records_of_an_end_are_read_as_strictly_as_a_message() {
     let crypto = suite_crypto(first_suite()).unwrap();
     let (private, public) = confirming_key_pair(crypto, TEST_EPOCH + 1);
     let closure = group.group_closure_record(&group.group_closure());
-    let tailed = group.group_closure_signed(&public, &private, OWN_MINOR_VERSION + 1, &[EXTRA_BYTE]);
+    let tailed = group.group_closure_signed(&public, &private, OWN_MINOR_VERSION + 1, TOO_LONG_TAIL);
     assert_eq!(closure[size_of::<u16>()..][..size_of::<u16>()], GROUP_CLOSURE_FORM.to_be_bytes());
     let refused = [
         (ONLY_INDEX, closure[..closure.len() - 1].to_vec()),

@@ -27,7 +27,7 @@ use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_pipes_support::{Node, memories};
 use super::unit_session_support::{START, external_core, join_as_host};
 use super::unit_support::{Memory, first_suite};
-use crate::codec::{MAX_DISPLAY_NAME_LENGTH, MessageKind};
+use crate::codec::{MAX_DISPLAY_NAME_LENGTH, MAX_TAIL_LENGTH, MessageKind};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -292,7 +292,7 @@ fn the_lengths_of_the_messages_are_those_the_memory_is_made_for() {
     let device = nodes[NEW].device();
     let (code, _) = issue(&mut nodes[HOST], Some(&device));
     let longest_name = vec![b'n'; MAX_DISPLAY_NAME_LENGTH];
-    assert_eq!(code.len() + longest_name.len(), own_code_length(suite), "the longest code");
+    assert_eq!(code.len() + MAX_TAIL_LENGTH + longest_name.len(), own_code_length(suite), "the longest code");
     nodes[NEW].core.start_bootstrapping(START, &code, &longest_name).unwrap();
     for (from, kind, length) in [
         (NEW, MessageKind::NewDeviceAnnouncement, new_device_announcement_length(suite)),

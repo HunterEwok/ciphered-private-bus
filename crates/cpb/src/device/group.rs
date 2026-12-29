@@ -21,7 +21,7 @@
 //!   state they name: for any other the device has accepted none yet (format 6.7).
 //!
 //! A group state the core holds whole is at most the size of a `GroupState` of this minor version
-//! and `TAIL_ALLOWANCE` more (format 3.3).
+//! with the longest tails (format 3.3).
 //!
 //! The records of the group state, the own line and the host's line belong together: each of them
 //! carries a `generation`, one number for the three, and is written under the record index of its
@@ -50,9 +50,10 @@
 //! group state update packet of the same group state (format 9.7).
 
 use crate::codec::{
-    CipherSuite, DecodeError, Element, EncodeError, EncodeProblem, Group, GroupState, GroupStateLine, InclusionProof,
-    Label, MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, Place, ProvenLine, Reader,
-    RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter, bitmap_length, label, split_signature,
+    CipherSuite, DecodeError, Element, EncodeError, Group, GroupState, GroupStateLine, InclusionProof, Label,
+    MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, Place, ProvenLine,
+    Reader, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter, bitmap_length, label,
+    split_signature,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{SuiteCrypto, suite_crypto};
@@ -79,11 +80,18 @@ pub(crate) const HOST_LINE_FORM: u16 = 1;
 /// The form of `CPB_RECORD_CERTIFICATE_NUMBER` that this library writes.
 pub(crate) const CERTIFICATE_NUMBER_FORM: u16 = 1;
 
-/// Bytes of the tail of a later minor version (format 3.3) that the core holds beyond the largest
-/// message of a kind in this minor version, wherever it holds a message whole: the group state it
-/// keeps, the buffer of a message being received, an owner key update. The text sets no limit to a
-/// tail; a message that does not fit is not taken, and its log record names `CPB_CHECK_CAPACITY`.
-pub(crate) const TAIL_ALLOWANCE: usize = 0;
+/// The one tail of a message that has no other message inside.
+pub(crate) const OWN_TAIL: usize = 1;
+/// The tails of a `GroupState`: its own and that of its owner key confirmation (format 6.1, 6.10).
+pub(crate) const GROUP_STATE_TAILS: usize = OWN_TAIL + OWN_TAIL;
+
+/// Bytes of a message of `length` bytes in this minor version with the longest tail of a later one in
+/// `tails` of it and of the messages inside (format 3.3): the core holds a message whole wherever it
+/// takes one, whatever tails it has.
+#[must_use]
+pub(crate) const fn with_tails(length: usize, tails: usize) -> usize {
+    length.saturating_add(MAX_TAIL_LENGTH.saturating_mul(tails))
+}
 
 /// Bytes of a `CipherSuite` field (format 4.1).
 const SUITE_FIELD: usize = 2;
@@ -216,9 +224,14 @@ pub(crate) fn group_record_length(suite: CipherSuite) -> usize {
 #[must_use]
 pub(crate) fn longest_group_state_record(suite: CipherSuite) -> usize {
     with_header(
-        [GENERATION_FIELD, NAME_MARK_FIELD, LONGEST_SALTED_NAME, group_state_length(suite), TAIL_ALLOWANCE]
-            .into_iter()
-            .fold(0, usize::saturating_add),
+        [
+            GENERATION_FIELD,
+            NAME_MARK_FIELD,
+            LONGEST_SALTED_NAME,
+            with_tails(group_state_length(suite), GROUP_STATE_TAILS),
+        ]
+        .into_iter()
+        .fold(0, usize::saturating_add),
     )
 }
 
@@ -445,7 +458,7 @@ fn write_optional_name(
 /// # Errors
 ///
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
-/// `CPB_STATUS_INVALID_RECORD` for a group state that is malformed, longer than the core holds, or
+/// `CPB_STATUS_INVALID_RECORD` for a group state that is malformed, or
 /// followed by other bytes.
 #[doc(hidden)]
 pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupStateRecord<'a>, RecordRefusal> {
@@ -453,9 +466,6 @@ pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupS
     let generation = read_generation(&mut reader, GROUP_STATE_RECORD)?;
     let group_name = read_optional_name(&mut reader, suite, GROUP_STATE_RECORD)?;
     let message = reader.take_rest();
-    if message.len() > group_state_length(suite).saturating_add(TAIL_ALLOWANCE) {
-        return Err(RecordRefusal::invalid("group_state"));
-    }
     let mut fields = Reader::new(message);
     let state = GroupState::read(&mut fields, suite).map_err(refused)?;
     close(&fields)?;
@@ -537,30 +547,12 @@ pub(crate) fn encode_group_state_record(
     )
 }
 
-/// Passes on to a sink no more bytes than the core holds of one message.
-struct AtMost<'s> {
-    /// Where the bytes go.
-    sink: &'s mut dyn Sink,
-    /// The bytes it still passes on.
-    left: usize,
-}
-
-impl Sink for AtMost<'_> {
-    fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
-        let longer = EncodeError::new(EncodeProblem::BufferTooSmall, place);
-        self.left = self.left.checked_sub(bytes.len()).ok_or(longer)?;
-        self.sink.put(bytes, place)
-    }
-}
-
 /// Writes the record of a group state of `generation` whose `GroupState` message `write` writes,
 /// with the group's display name if the core holds it.
 ///
 /// # Errors
 ///
-/// As [`encode_group_record`], and for a group state longer than the core holds, the longest of this
-/// minor version and [`TAIL_ALLOWANCE`] more (format 3.3): the core would not read the record of it,
-/// whatever room the area has.
+/// As [`encode_group_record`].
 pub(crate) fn encode_group_state_record_with(
     suite: CipherSuite,
     generation: u32,
@@ -574,7 +566,7 @@ pub(crate) fn encode_group_state_record_with(
         &|sink| {
             sink.put(&generation.to_be_bytes(), place(GROUP_STATE_RECORD, "generation"))?;
             write_optional_name(sink, suite, group_name, GROUP_STATE_RECORD)?;
-            write(&mut AtMost { sink, left: group_state_length(suite).saturating_add(TAIL_ALLOWANCE) })
+            write(sink)
         },
         out,
     )

@@ -6,7 +6,7 @@
 //! 6, 8, 9, 11, 13.1).
 
 use super::frame::{Extent, write_message};
-use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul};
+use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul, with_tail};
 use super::writer::{put_u16, put_u32};
 use super::*;
 
@@ -316,6 +316,23 @@ fn a_tail_is_read_only_in_a_later_minor_version() {
     // And such a message has no encoding.
     let own_with_tail = SessionAnnouncement { tail, ..samples.session_announcement() };
     assert!(encode_any(CHACHA, &AnyMessage::SessionAnnouncement(own_with_tail)).is_err());
+}
+
+#[test]
+fn every_message_takes_a_tail_of_the_longest_length_and_none_longer() {
+    let too_long = [0; MAX_TAIL_LENGTH + 1];
+    let (_, longest) = too_long.split_last().unwrap();
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        let confirmation = AnyMessage::OwnerKeyConfirmation(samples.owner_key_confirmation());
+        for message in samples.messages().into_iter().chain([confirmation]) {
+            let (Some(tailed), Some(beyond)) = (with_tail(&message, longest), with_tail(&message, &too_long)) else {
+                continue;
+            };
+            assert_eq!(AnyMessage::decode(&message_bytes(suite, &tailed), suite), Ok(tailed));
+            assert_refused(&message_bytes(suite, &beyond), suite, Check::TailLength, "tail");
+        }
+    }
 }
 
 fn encode_any(suite: CipherSuite, message: &AnyMessage<'_>) -> Result<(), EncodeError> {

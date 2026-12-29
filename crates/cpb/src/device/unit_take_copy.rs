@@ -29,8 +29,8 @@ use super::unit_session_support::{START, poll_message};
 use super::unit_state::{EARLIER, LATER, anyone};
 use super::unit_support::*;
 use crate::codec::{
-    Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION,
-    OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Reader,
+    Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind,
+    OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Reader,
 };
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -728,7 +728,7 @@ fn a_copy_beyond_the_limits_of_the_device_or_without_its_line_is_refused() {
     assert_eq!(refusal_of(&changed(update), keys.next(1), limits, Status::Discarded), Rule::Signature);
     // So they do where the group state is too long to be held whole.
     let state = CopyHeaders::of(&copy).full_group_state;
-    let longest = super::host::longest_full_group_state(first_suite(), HOST_LINE);
+    let longest = super::host::longest_full_group_state_taken(first_suite(), HOST_LINE);
     let longer = with_longer_message(&changed(update), state, longest);
     assert_eq!(refusal_of(&longer, keys.next(1), limits, Status::Discarded), Rule::Signature);
     // A later group state without a line of the device: the group owner removed it.
@@ -1201,7 +1201,7 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
     let longer_update = with_more(with_longer_message(&copy, PREFIX_LENGTH, more), LIST_PLACE, more);
     assert_eq!(refusal(&longer_update), Rule::Malformed);
     assert_eq!(refusal(&with_longer_message(&copy, proof, more)), Rule::Malformed);
-    let longest = super::host::longest_full_group_state(first_suite(), HOST_LINE.checked_add(1).unwrap());
+    let longest = super::host::longest_full_group_state_taken(first_suite(), HOST_LINE.checked_add(1).unwrap());
     let longer_state = with_longer_message(&copy, state, longest);
     assert_eq!(refusal(&with_longer_message(&copy, state, more)), Rule::Malformed);
     let limits = |lines: u16| Limits { max_hosted_members: u32::from(lines), ..managing_limits() };
@@ -1209,15 +1209,17 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
     assert_eq!(refusal_of(&longer_state, keys.next(1), hosts_all, Status::Discarded), Rule::Malformed);
     // With more lines than the device hosts it is beyond its limits, whatever follows them.
     refusal_of(&longer_state, keys.next(1), limits(HOST_LINE), Status::Capacity);
-    // What a later minor version adds has no place.
+    // No later minor version adds as many fields as these.
+    let too_many = MAX_TAIL_LENGTH.checked_add(1).unwrap();
+    let too_long_update = with_more(with_longer_message(&copy, PREFIX_LENGTH, too_many), LIST_PLACE, too_many);
     let group_state = state.checked_add(MESSAGE_HEADER_LENGTH).unwrap();
     for (longer, place) in [
-        (&longer_update, PREFIX_LENGTH),
+        (&too_long_update, PREFIX_LENGTH),
         (&longer_state, state),
         (&longer_state, group_state),
         // The owner key confirmation, the first field of the group state.
         (&longer_state, group_state.checked_add(MESSAGE_HEADER_LENGTH).unwrap()),
-        (&with_longer_message(&copy, proof, more), proof),
+        (&with_longer_message(&copy, proof, too_many), proof),
     ] {
         let later = with_later_minor_version(longer.clone(), place);
         refusal_of(&later, keys.next(1), hosts_all, Status::Capacity);

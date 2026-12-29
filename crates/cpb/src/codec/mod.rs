@@ -79,6 +79,17 @@ pub(crate) use session::{
     CopiedKeyEvidence, KeyNotInGroup, SessionAnnouncement,
 };
 pub use suite::{CipherSuite, FailureUnit, REGISTERED_SUITES, SuiteLengths};
+#[cfg(all(
+    test,
+    any(
+        feature = "suite-0x0001",
+        feature = "suite-0x0002",
+        feature = "suite-0x0003",
+        feature = "suite-0x0004",
+        feature = "suite-0x0005"
+    )
+))]
+pub(crate) use unit_samples::with_tail;
 #[doc(hidden)]
 pub use writer::SliceWriter;
 pub(crate) use writer::{Counter, Sink};

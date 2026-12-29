@@ -10,7 +10,7 @@
 
 use super::Core;
 use super::failure::{Failure, here};
-use super::group::{close, encode_group_record, group_length, open, place, refused, with_header};
+use super::group::{OWN_TAIL, close, encode_group_record, group_length, open, place, refused, with_header, with_tails};
 use super::names::{RecordKind, Rule, StopReason};
 use super::receive::{Discard, Refusal};
 use super::records::RecordRefusal;
@@ -88,9 +88,9 @@ pub(crate) fn group_closure_length(suite: CipherSuite) -> usize {
 }
 
 /// Bytes of the longest `GroupClosure` of `suite` the core holds: that of this minor version and
-/// the tail allowance (`group::TAIL_ALLOWANCE`).
+/// the longest tail (format 3.3).
 pub(super) fn longest_group_closure(suite: CipherSuite) -> usize {
-    group_closure_length(suite).saturating_add(super::group::TAIL_ALLOWANCE)
+    with_tails(group_closure_length(suite), OWN_TAIL)
 }
 
 /// Bytes of the longest record of the group closure of `suite`.
@@ -154,9 +154,6 @@ impl Core<'_> {
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
         check_group_closure(crypto, &group, closure, message)
             .map_err(|rule| discard(rule, SECTION_CLOSURE, here!()))?;
-        if message.len() > longest_group_closure(suite) {
-            return Err(discard(Rule::Capacity, SECTION_CLOSURE, here!()));
-        }
         let length = encode_group_record(
             RecordKind::GroupClosure,
             suite,

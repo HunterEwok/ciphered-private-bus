@@ -17,13 +17,14 @@
 use super::Core;
 use super::log::KeyReference;
 use super::names::RecordKind;
-use super::packets::seal_into;
+use super::packets::seal_written;
+use super::peers::PipeKeys;
 use super::unit_group_support::{Bytes, TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_pipes_support::RANDOMNESS_BYTE;
 use super::unit_support::first_suite;
 use crate::codec::{
-    CertificatePacketContent, Element, Group, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
-    PacketContent, Reader, encode_line_set,
+    Element, Group, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, PacketContent, PacketKind,
+    Place, Reader, Sink, encode_line_set,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::tests::sign_signed;
@@ -118,23 +119,33 @@ pub(super) fn device_private(core: &Core<'_>) -> Vec<u8> {
 /// `content` sealed by `sender` under the key of its pipe to `to`, as the next packet of that
 /// key.
 pub(super) fn sealed_by(sender: &mut Core<'_>, to: &KeyReference, content: &PacketContent<'_>) -> Vec<u8> {
-    let suite = first_suite();
-    let crypto = suite_crypto(suite).unwrap();
+    let mut encoded = Bytes::default();
+    content.encode(first_suite(), &mut encoded).unwrap();
+    sealed_bytes_by(sender, to, &encoded.0)
+}
+
+/// As [`sealed_by`], with a content of the bytes `content`, whatever they are.
+pub(super) fn sealed_bytes_by(sender: &mut Core<'_>, to: &KeyReference, content: &[u8]) -> Vec<u8> {
     let slot = sender.peer_slot(to.as_bytes()).unwrap();
     let keys = sender.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
+    sealed_bytes(keys, content)
+}
+
+/// The packet with the bytes `content` that `keys` seals next.
+pub(super) fn sealed_bytes(keys: &mut PipeKeys, content: &[u8]) -> Vec<u8> {
+    let suite = first_suite();
+    let crypto = suite_crypto(suite).unwrap();
+    let place = Place::new("Packet", "sealed", "9.1");
     // As long as the packet, which may be longer than the areas of the core.
-    let mut encoded = Bytes::default();
-    content.encode(suite, &mut encoded).unwrap();
-    let mut out = [&[0; PACKET_HEADER_LENGTH][..], &encoded.0, &vec![0; suite.lengths().aead_tag]].concat();
-    let length = seal_into(crypto, suite, keys, content, &mut out).unwrap().unwrap();
-    out.truncate(length);
+    let mut out = [&[0; PACKET_HEADER_LENGTH][..], content, &vec![0; suite.lengths().aead_tag]].concat();
+    let length = seal_written(crypto, suite, keys, |writer| writer.put(content, place), &mut out).unwrap().unwrap();
+    assert_eq!(length, out.len());
     out
 }
 
 /// A certificate packet with `certificate`, sealed by `host` for `to`.
 pub(super) fn certificate_packet(host: &mut Core<'_>, to: &KeyReference, certificate: &[u8]) -> Vec<u8> {
-    let message = GroupStateCertificate::read(&mut Reader::new(certificate), first_suite()).unwrap();
-    sealed_by(host, to, &PacketContent::Certificate(CertificatePacketContent { group_state_certificate: message }))
+    sealed_bytes_by(host, to, &[&[PacketKind::Certificate.value()], certificate].concat())
 }
 
 /// The record of a group state certificate of `fields`, signed with `private`.

@@ -18,7 +18,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::events::Event;
 use super::failure::{Failure, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
-use super::group;
+use super::group::{self, OWN_TAIL, with_tails};
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel};
 use super::peers::Answer;
@@ -153,11 +153,11 @@ pub struct SignatureRequest<'a> {
     pub signed_content: &'a [u8],
 }
 
-/// Bytes of the longest `SignatureContent` the core signs with the device key in `suite`: that of
-/// an addressed session announcement (format 3.4, 7.2).
+/// Bytes of the longest `SignatureContent` the core signs with the device key in `suite`, or checks of
+/// another device: that of an addressed session announcement with its tail (format 3.3, 3.4, 7.2).
 #[must_use]
 pub(crate) fn longest_signature_content(suite: CipherSuite) -> usize {
-    signature_content_length(suite, super::messages::addressed_announcement_length(suite))
+    signature_content_length(suite, with_tails(super::messages::addressed_announcement_length(suite), OWN_TAIL))
 }
 
 /// Bytes of the `SignatureContent` in `suite` whose `to_be_signed` is `to_be_signed` bytes long

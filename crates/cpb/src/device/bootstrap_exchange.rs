@@ -27,7 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::Core;
 use super::bootstrap_checks::{ExchangeSide, KeyShare, exchange_keys};
 use super::failure::{Failure, SECTION_SIGNATURES, here};
-use super::group::{group_length, group_state_length, longest_line, longest_proof};
+use super::group::{OWN_TAIL, group_length, group_state_length, longest_line, longest_proof, with_tails};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::messages::packet_length;
 use super::names::{KeyLocation, LogLevel, Rule};
@@ -186,13 +186,13 @@ pub(crate) fn exchange_bytes_length(suite: CipherSuite) -> usize {
     ])
 }
 
-/// Bytes a new device keeps of the bootstrapping code it began with, at its longest, and of the display
+/// Bytes a new device keeps of the bootstrapping code it began with, at its longest with its tail, and of the display
 /// name it proposes, in `suite` (format 8.1).
 #[must_use]
 pub(crate) fn own_code_length(suite: CipherSuite) -> usize {
     let hash = suite.lengths().hash;
     let named_by_host = sum([MESSAGE_HEADER_LENGTH, CODE_SECRET_LENGTH, SUITE_FIELD, group_length(suite), hash, hash]);
-    named_by_host.saturating_add(MAX_DISPLAY_NAME_LENGTH)
+    with_tails(named_by_host, OWN_TAIL).saturating_add(MAX_DISPLAY_NAME_LENGTH)
 }
 
 /// Where the own answer of an exchange stands: the bootstrap host announcement of a host, the bootstrap

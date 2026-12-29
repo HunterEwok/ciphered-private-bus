@@ -19,21 +19,18 @@ use serde_json::Value;
 use super::Core;
 use super::bootstrap_codes::CodeCloseReason;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
-use super::group::TAIL_ALLOWANCE;
 use super::names::{RecordKind, Role, Rule, StopReason};
-use super::packets::seal_into;
 use super::unit_bootstrap_support::*;
 use super::unit_copied::evidence_of;
 use super::unit_group_support::TestGroup;
-use super::unit_packets_support::{LATER_MINOR_VERSION, device_private, sealed_by};
+use super::unit_packets_support::{LATER_MINOR_VERSION, device_private, sealed_by, sealed_bytes};
 use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, signed_with};
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{
-    AnyMessage, BootstrapPacketContent, Element, LinePacketContent, MESSAGE_HEADER_LENGTH, MessageKind, NamedLine,
-    PACKET_HEADER_LENGTH, PacketContent, PacketKind, ProvenLine, Reader,
+    Element, LinePacketContent, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, NamedLine, PacketContent,
+    PacketKind, Reader,
 };
-use crate::crypto::suite_crypto;
 use crate::limits::FailedOpenCounter;
 use crate::status::Status;
 
@@ -199,41 +196,32 @@ fn a_bootstrapped_device_and_its_host_take_no_packet_of_group_members_from_each_
     assert_eq!(deliver(&mut nodes, NEW, HOST, &packet), Ok(()));
 }
 
-/// Every content of the vectors sealed by node `from` under its key of the one exchange it holds.
-fn sealed_in_exchange(core: &mut Core<'_>, content: &PacketContent<'_>) -> Vec<u8> {
-    let suite = first_suite();
+/// The packet with the bytes `content` that `core` seals under its key of the one exchange it holds.
+fn sealed_in_exchange(core: &mut Core<'_>, content: &[u8]) -> Vec<u8> {
     let slot = core.exchange_slots().find(|slot| core.exchange(*slot).is_some_and(|held| held.keys.is_some())).unwrap();
-    let keys = core.exchange_mut(slot).unwrap().keys.as_mut().unwrap();
-    let mut encoded = super::unit_group_support::Bytes::default();
-    content.encode(suite, &mut encoded).unwrap();
-    let mut out = [&[0; PACKET_HEADER_LENGTH][..], &encoded.0, &vec![0; suite.lengths().aead_tag]].concat();
-    let length = seal_into(suite_crypto(suite).unwrap(), suite, keys, content, &mut out).unwrap().unwrap();
-    out.truncate(length);
-    out
+    sealed_bytes(core.exchange_mut(slot).unwrap().keys.as_mut().unwrap(), content)
 }
 
 /// More log records than a device queues for one message.
 const MOST_LOG_RECORDS: usize = 64;
-/// The fields of a later minor version at the end of a message: one byte more than the core holds
-/// (`group::TAIL_ALLOWANCE`).
-const ONE_BYTE_TAIL: &[u8] = &[0];
+/// More fields of a later minor version at the end of a message than any version has.
+const TOO_LONG_TAIL: &[u8] = &[0; MAX_TAIL_LENGTH + 1];
 
 /// The group state of `group` signed again with a field of a later minor version: in the group state itself
 /// or, if `in_confirmation`, in its owner key confirmation.
 fn group_state_with_a_tail(group: &TestGroup, in_confirmation: bool) -> TestGroup {
     let mut longer = group.clone();
     if in_confirmation {
-        longer.confirmation_tail = ONE_BYTE_TAIL.to_vec();
+        longer.confirmation_tail = TOO_LONG_TAIL.to_vec();
         longer.sign();
     } else {
-        longer.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
+        longer.sign_with_tail(LATER_MINOR_VERSION, TOO_LONG_TAIL);
     }
     longer
 }
 
 #[test]
 fn a_group_state_shown_that_is_longer_than_the_device_holds_is_discarded_and_nothing_of_it_written() {
-    assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
     for in_confirmation in [false, true] {
         let mut memories = memories(&bootstrap_config(), PAIR);
         let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
@@ -241,16 +229,7 @@ fn a_group_state_shown_that_is_longer_than_the_device_holds_is_discarded_and_not
         let (code, _) = issue(&mut nodes[HOST], None);
         start(&mut nodes[NEW], &code);
         let shown = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
-        let Ok(AnyMessage::GroupState(group_state)) = AnyMessage::decode(&longer.state, first_suite()) else {
-            panic!("the group state with a tail is well formed")
-        };
-        let line = longer.proven_line(HOST_LINE);
-        let line = ProvenLine::read(&mut Reader::new(&line), first_suite()).unwrap();
-        let content = PacketContent::Bootstrap(BootstrapPacketContent {
-            group_state,
-            host_line: line.line,
-            host_line_proof: line.proof,
-        });
+        let content = [&[PacketKind::Bootstrap.value()], &longer.state[..], &longer.proven_line(HOST_LINE)].concat();
         let packet = sealed_in_exchange(&mut nodes[HOST].core, &content);
         // The device holds no group state that long: it writes no record of it, and reports no error of
         // its own.
@@ -286,7 +265,7 @@ fn nothing_but_the_packets_of_bootstrapping_is_taken_under_the_keys_of_an_exchan
             if content.kind() == taken {
                 continue;
             }
-            let packet = sealed_in_exchange(&mut nodes[from].core, &content);
+            let packet = sealed_in_exchange(&mut nodes[from].core, bytes);
             assert_eq!(deliver(&mut nodes, to, from, &packet), Err(Rule::PacketKindForKey), "{name}");
         }
     }

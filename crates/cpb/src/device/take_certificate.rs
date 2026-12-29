@@ -25,7 +25,7 @@ use zeroize::Zeroize;
 use super::certify::marks_of;
 use super::events::Event;
 use super::failure::{Failure, here};
-use super::group::{AcceptedCertificate, NO_HOST_NUMBER, TAIL_ALLOWANCE, decode_host_line};
+use super::group::{AcceptedCertificate, NO_HOST_NUMBER, OWN_TAIL, decode_host_line, with_tails};
 use super::host::{set_bit, split_marks};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::messages::longest_certificate;
@@ -52,7 +52,7 @@ pub(super) const MARKS_KEPT: usize = 2;
 
 /// Bytes of the group state certificate the core keeps whole in `suite`, with its tail.
 pub(super) fn certificate_length(suite: CipherSuite) -> usize {
-    longest_certificate(suite).saturating_add(TAIL_ALLOWANCE)
+    with_tails(longest_certificate(suite), OWN_TAIL)
 }
 
 /// The group state certificate in force for the group state the core holds (format 6.7), and those taken
@@ -194,12 +194,6 @@ impl Core<'_> {
         }
         if certificate.check_against(held.line_count).is_err() {
             return Err(discard(Rule::Malformed, SECTION_CERTIFICATE, here!()));
-        }
-        // Up to the longest of this minor version and the tail allowance (`group::TAIL_ALLOWANCE`): it may
-        // have to wait whole. The area of messages taken also holds a group state update packet, so a
-        // certificate packet may bring a longer one, which is not taken.
-        if message.len() > certificate_length(suite) {
-            return Err(discard(Rule::Capacity, SECTION_CERTIFICATE, here!()));
         }
         let (to_be_signed, signature) =
             split_signature(message, lengths.device_signature).map_err(|_| internal(here!()))?;

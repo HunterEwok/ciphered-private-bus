@@ -23,7 +23,7 @@ use super::bootstrap_checks::{
 };
 use super::bootstrap_codes::{
     CODES_OF_A_SLOT, CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, OpenSecret,
-    ReadCode, code_number, read_code, write_code,
+    ReadCode, code_number, code_refused, read_code, write_code,
 };
 use super::bootstrap_exchange::{
     AnnouncementHash, ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
@@ -214,7 +214,8 @@ impl Core<'_> {
     ///
     /// As [`Self::issue_bootstrapping_code`]; `CPB_STATUS_INVALID_ARGUMENT` also for bytes that are no
     /// bootstrapping code of a new device in the cipher suite of the group, for a code open
-    /// already, or for one whose code number an admission request held has.
+    /// already, or for one whose code number an admission request held has; `CPB_STATUS_CAPACITY` also for a
+    /// code of a later minor version whose tail is longer than any may be.
     pub fn accept_bootstrapping_code(&mut self, now: u64, valid_seconds: u32, code: &[u8]) -> Result<u32, Status> {
         if self.phase != Phase::Wiped {
             self.time = now;
@@ -233,7 +234,7 @@ impl Core<'_> {
         if valid_seconds == 0 {
             return Err(invalid(here!()));
         }
-        let read = read_code(code, suite).map_err(|rule| invalid(here!()).with_rule(rule))?;
+        let read = read_code(code, suite).map_err(|rule| code_refused(rule, here!()))?;
         let CodeNames::ByDevice { new_device } = read.names else {
             return Err(invalid(here!()).with_rule(Rule::BootstrappingCode));
         };

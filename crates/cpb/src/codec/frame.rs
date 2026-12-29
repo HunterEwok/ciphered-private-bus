@@ -16,7 +16,7 @@ use super::group_state::{
 };
 use super::kinds::MessageKind;
 use super::list::Element;
-use super::numbers::{CODE_SECRET_LENGTH, OWN_MAJOR_VERSION, OWN_MINOR_VERSION};
+use super::numbers::{CODE_SECRET_LENGTH, MAX_TAIL_LENGTH, OWN_MAJOR_VERSION, OWN_MINOR_VERSION};
 use super::packet::Packet;
 use super::reader::Reader;
 use super::session::{
@@ -302,10 +302,18 @@ pub(crate) const fn is_later_minor_version(minor_version: u8) -> bool {
 /// Takes the bytes after the last known field: the tail of a later minor version, which the
 /// receiver skips; in its own or an earlier minor version such bytes make the message malformed
 /// (format 3.3).
+///
+/// # Errors
+///
+/// `Check::Malformed` for bytes in no later minor version, and `Check::TailLength` for more than
+/// [`MAX_TAIL_LENGTH`].
 pub(crate) fn read_tail<'a>(fields: &mut Reader<'a>, minor_version: u8) -> Result<&'a [u8], DecodeError> {
     let tail = fields.take_rest();
     if !tail.is_empty() && !is_later_minor_version(minor_version) {
         return Err(DecodeError::malformed(TAIL_PLACE));
+    }
+    if tail.len() > MAX_TAIL_LENGTH {
+        return Err(DecodeError::new(Check::TailLength, TAIL_PLACE));
     }
     Ok(tail)
 }

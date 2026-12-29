@@ -157,7 +157,7 @@ impl Core<'_> {
             return LongMessage::dropped_by(Rule::GroupClosed);
         }
         // Held whole up to the longest message of this minor version without owner key updates and
-        // the tail allowance (`group::TAIL_ALLOWANCE`); longer only for its owner key updates.
+        // its longest tails (format 3.3); longer only for its owner key updates.
         let past_the_area = LongMessage::dropped_by(Rule::Capacity);
         let (Some(held), Phase::Started, Ok(length)) = (self.group, self.phase, usize::try_from(receiving.length()))
         else {

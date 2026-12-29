@@ -28,8 +28,8 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{join, poll_message};
 use super::unit_support::*;
 use crate::codec::{
-    AnnouncementWithLine, AnyMessage, CipherSuite, Element, MAX_MEMBERS, REGISTERED_SUITES, SALT_LENGTH,
-    SessionAnnouncement,
+    AnnouncementWithLine, AnyMessage, CipherSuite, Element, MAX_MEMBERS, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH,
+    REGISTERED_SUITES, SALT_LENGTH, SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -346,9 +346,23 @@ fn a_host_holds_no_more_lines_than_it_hosts_in_a_suite_of_shorter_hashes() {
     assert_eq!(core.last_error().unwrap().rule, Rule::Capacity);
 }
 
-/// The fields of a later minor version at the end of a group state: one byte more than the core
-/// holds (`group::TAIL_ALLOWANCE`).
-const ONE_BYTE_TAIL: &[u8] = &[0];
+/// More fields of a later minor version at the end of a group state than any version has.
+const TOO_LONG_TAIL: &[u8] = &[0; MAX_TAIL_LENGTH + 1];
+
+/// The record `record` of a full group state with `state` in the place of its group state `before`.
+fn with_group_state(record: &[u8], before: &[u8], state: &[u8]) -> Vec<u8> {
+    /// The bytes of the length in the header of a message (format 3.1).
+    const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
+    let start = record.windows(before.len()).position(|bytes| bytes == before).unwrap();
+    let (header, rest) = record.split_at(start);
+    // The header of the full group state stands before its first field, the group state.
+    let (outer, header) = header.split_at(start.checked_sub(MESSAGE_HEADER_LENGTH).unwrap());
+    let rest = &rest[before.len()..];
+    let mut header = header.to_vec();
+    let length = u32::try_from(state.len().checked_add(rest.len()).unwrap()).unwrap();
+    header[LENGTH_FIELD].copy_from_slice(&length.to_be_bytes());
+    [outer, &header, state, rest].concat()
+}
 
 #[test]
 fn a_full_group_state_whose_group_state_is_longer_than_the_core_holds_is_refused_when_given_back() {
@@ -356,8 +370,9 @@ fn a_full_group_state_whose_group_state_is_longer_than_the_core_holds_is_refused
     let mut memory = Memory::new(&config, 0);
     let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, config);
     let mut group = hosted_group(&public);
-    group.sign_with_tail(super::unit_packets_support::LATER_MINOR_VERSION, ONE_BYTE_TAIL);
-    let record = group.full_group_state_record();
+    let (state, whole) = (group.state.clone(), group.full_group_state_record());
+    group.sign_with_tail(super::unit_packets_support::LATER_MINOR_VERSION, TOO_LONG_TAIL);
+    let record = with_group_state(&whole, &state, &group.state);
     assert!(record.len() <= core.areas.full_group_state.len(), "the whole record fits its area");
     assert_eq!(load(&mut core, RecordKind::FullGroupState, &record, LOAD_PART), Err(Status::InvalidRecord));
 }

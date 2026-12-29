@@ -603,3 +603,46 @@ impl Samples {
         messages
     }
 }
+
+/// `message` in a later minor version and with `tail`; `None` for a packet, which has no tail.
+pub(crate) fn with_tail<'a>(message: &AnyMessage<'a>, tail: &'a [u8]) -> Option<AnyMessage<'a>> {
+    macro_rules! with_tail {
+        ($($kind:ident),* $(,)?) => {
+            match *message {
+                AnyMessage::Packet(_) => None,
+                $(AnyMessage::$kind(fields) => {
+                    Some(AnyMessage::$kind($kind { minor_version: OWN_MINOR_VERSION + 1, tail, ..fields }))
+                })*
+            }
+        };
+    }
+    with_tail!(
+        GroupState,
+        FullGroupState,
+        DisplayNames,
+        GroupClosure,
+        OwnerKeyUpdate,
+        GroupStateCertificate,
+        SessionAnnouncement,
+        AddressedSessionAnnouncement,
+        CopiedKeyEvidence,
+        BootstrappingCode,
+        BootstrappingCodeNamedDevice,
+        BootstrappingCodeFromDevice,
+        NewDeviceAnnouncement,
+        BootstrapHostAnnouncement,
+        BootstrapDeviceAnnouncement,
+        HostLine,
+        AnnouncementWithLine,
+        ShortCodeAnnouncement,
+        ShortCodeHostAnnouncement,
+        ShortCodeDeviceAnnouncement,
+        ShortCodeConfirmation,
+        KeyNotInGroup,
+        AnnouncementWithState,
+        ShortCodeDeviceConfirmation,
+        GroupCopy,
+        RecoveryKeyProof,
+        OwnerKeyConfirmation,
+    )
+}

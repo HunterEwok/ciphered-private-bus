@@ -15,11 +15,11 @@
 ))]
 
 use super::Core;
-use super::group::{self, TAIL_ALLOWANCE};
+use super::group;
 use super::names::{RecordKind, Role, Rule};
 use super::unit_group_support::*;
 use super::unit_support::*;
-use crate::codec::{CipherSuite, Counter, REGISTERED_SUITES, encode_line_set};
+use crate::codec::{CipherSuite, Counter, MAX_TAIL_LENGTH, REGISTERED_SUITES, encode_line_set};
 use crate::status::Status;
 
 /// A byte of the application's random source in the tests.
@@ -46,8 +46,8 @@ const HOST_NUMBER: u32 = 9;
 const CERTIFICATE_HASH_BYTE: u8 = 0xC4;
 /// The minor version of a group state with a tail.
 const LATER_MINOR_VERSION: u8 = 1;
-/// One byte of a tail.
-const ONE_BYTE_TAIL: &[u8] = &[0];
+/// One byte more than the longest tail.
+const TOO_LONG_TAIL: &[u8] = &[0; MAX_TAIL_LENGTH + 1];
 
 /// `GroupState` in each registered suite (format 13.4).
 const GROUP_STATE_SIZES: [usize; 6] = [448, 32_734, 14_628, 14_708, 702, 448];
@@ -602,8 +602,7 @@ fn a_record_of_the_group_read_alone_is_refused_when_it_is_given_back() {
     let mut shorter = group.own_line_record(OWN_INDEX);
     shorter.pop();
     let mut tailed = group_of(&public);
-    tailed.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
-    assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
+    tailed.sign_with_tail(LATER_MINOR_VERSION, TOO_LONG_TAIL);
     // The core writes no record of such a group state: the fields before the message are those of the
     // record it writes of the group state without the tail.
     let written = group.group_state_record();

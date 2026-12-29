@@ -29,8 +29,8 @@ use super::unit_packets_support::*;
 use super::unit_pipes_support::*;
 use super::unit_support::*;
 use crate::codec::{
-    DisplayName, LinePacketContent, LineSet, NamedLine, PacketContent, PacketKind, Reader, StateRequestPacketContent,
-    UpdateUnavailablePacketContent,
+    DisplayName, LinePacketContent, LineSet, MAX_TAIL_LENGTH, NamedLine, PacketContent, PacketKind, Reader,
+    StateRequestPacketContent, UpdateUnavailablePacketContent,
 };
 use crate::crypto::suite_crypto;
 use crate::limits::{FailedOpenCounter, SealCounter};
@@ -582,17 +582,14 @@ fn a_certificate_of_another_group_or_of_a_wrong_form_is_discarded_and_the_longes
     assert_eq!(certify(&mut nodes, &group, &beyond, FIRST), Err(Status::Discarded));
     assert_eq!(refused(&nodes, FIRST), Rule::Malformed);
     assert!(!nodes[FIRST].core.state().ready);
-    // The longest the core holds whole, with the tail of a later minor version, is taken, its
-    // tail too; one with a longer tail is not held (`group::TAIL_ALLOWANCE`).
-    let shortest = certificate(&group, &fields, &device_private(&nodes[HOST].core)).len();
-    let area = super::take_certificate::certificate_length(first_suite());
+    // One with the longest tail of a later minor version is taken; no version has a longer tail.
     let mut too_long = fields.clone();
-    too_long.tail = vec![TAIL_BYTE; area - shortest + 1];
+    too_long.tail = vec![TAIL_BYTE; MAX_TAIL_LENGTH + 1];
     let packet = from_host(&mut nodes, &group, &too_long, FIRST);
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     assert_eq!(refused(&nodes, FIRST), Rule::Capacity);
     let mut longest = fields.clone();
-    longest.tail = vec![TAIL_BYTE; area - shortest];
+    longest.tail = vec![TAIL_BYTE; MAX_TAIL_LENGTH];
     let packet = from_host(&mut nodes, &group, &longest, FIRST);
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
     write_certificate_number(&mut nodes[FIRST].core);

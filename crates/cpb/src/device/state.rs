@@ -43,7 +43,6 @@ use super::peers::{MarksReported, PeerLink};
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
 use super::store::{StoreContent, StoreQueue};
-use super::take_certificate::certificate_length;
 use super::transfers::EndReason;
 use super::transmit::Lending;
 use super::waiting::MissingUpdates;
@@ -579,9 +578,6 @@ impl Core<'_> {
         }
         let mut counter = Counter::new();
         certificate.write(suite, &mut counter).map_err(|_| Rule::Capacity)?;
-        if counter.total() > certificate_length(suite) {
-            return Err(Rule::Capacity);
-        }
         let start = plaintext.len().checked_sub(counter.total()).ok_or(Rule::None)?;
         let message = plaintext.get(start..).ok_or(Rule::None)?;
         let (to_be_signed, signature) =

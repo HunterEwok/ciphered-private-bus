@@ -33,8 +33,8 @@ use super::config::{Config, Limits};
 use super::epoch::is_recovery_key;
 use super::failure::{Failure, here};
 use super::group::{
-    TAIL_ALLOWANCE, close, decode_group, encode_group_record, group_length, group_record_length, internal, open, place,
-    refused, refused_set, state_group, with_header,
+    OWN_TAIL, close, decode_group, encode_group_record, group_length, group_record_length, internal, open, place,
+    refused, refused_set, state_group, with_header, with_tails,
 };
 use super::host_part::HostPart;
 use super::names::{RecordKind, Rule};
@@ -75,14 +75,15 @@ const OLDEST_KEPT_EPOCH_RECORD: &str = "OldestKeptEpochRecord";
 const SECTION_KEPT: &core::ffi::CStr = c"format 13.3";
 
 /// Bytes of the longest `OwnerKeyUpdate` of `suite` a host keeps: that of this minor version and the
-/// tail allowance (format 6.5, 13.4).
+/// longest tail (format 3.3, 6.5, 13.4).
 pub(super) fn longest_kept_update(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     // `cipher_suite`, and that of `confirming_key`.
     let suites = size_of::<u16>().saturating_add(size_of::<u16>());
-    [suites, group_length(suite), lengths.owner_key, lengths.hash, lengths.owner_signature, TAIL_ALLOWANCE]
+    let length = [suites, group_length(suite), lengths.owner_key, lengths.hash, lengths.owner_signature]
         .into_iter()
-        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add);
+    with_tails(length, OWN_TAIL)
 }
 
 /// Bytes of the longest record of an owner key update of `suite` that a host of `members` lines
@@ -194,9 +195,6 @@ pub(super) fn decode_kept_update<'a>(bytes: &'a [u8], config: &Config) -> Result
         _ => return Err(RecordRefusal::invalid("origin")),
     };
     let message = reader.take_rest();
-    if message.len() > longest_kept_update(suite) {
-        return Err(RecordRefusal::invalid("owner_key_update"));
-    }
     let mut fields = Reader::new(message);
     let update = OwnerKeyUpdate::read(&mut fields, suite).map_err(refused)?;
     close(&fields)?;

@@ -17,6 +17,10 @@ pub(crate) const CODE_SECRET_LENGTH: usize = 32;
 pub(crate) const KEY_POINTER_LENGTH: usize = 8;
 /// `max_members`: the most lines of a group state (format 2.4).
 pub(crate) const MAX_MEMBERS: u16 = 65_535;
+
+/// `max_tail_length`: the most bytes that later minor versions add to one message; each message inside
+/// another one has a tail of its own (format 3.3).
+pub(crate) const MAX_TAIL_LENGTH: usize = 256;
 /// The epoch a new group is created with (format 11.2).
 pub(crate) const FIRST_EPOCH: u16 = 0;
 /// `max_epoch`: the greatest epoch number (format 2.4).

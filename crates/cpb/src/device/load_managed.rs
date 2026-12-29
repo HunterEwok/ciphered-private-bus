@@ -223,11 +223,12 @@ impl Core<'_> {
     // The core takes them.
 
     /// Takes the records given back if they make the device a host without a group state, which has no
-    /// session to take them with, or a new device with records to delete.
+    /// session to take them with (`api.md` 3.1). The set may not be whole yet when the time is told: what
+    /// looks like the records of a new device is taken with the first session alone.
     pub(super) fn take_records_without_state(&mut self) -> Result<(), Failure> {
         let waits = self.phase == Phase::Loading && self.loading.is_none() && !self.group_taken.taken;
         let Some(key) = self.device_key.filter(|_| waits && self.removed_by.is_none()) else { return Ok(()) };
-        if !matches!(self.given_role()?, GivenRole::WithoutState | GivenRole::NewDevice) {
+        if self.given_role()? != GivenRole::WithoutState {
             return Ok(());
         }
         self.take_given_group(key)?;

@@ -347,6 +347,32 @@ fn records_are_given_back_in_any_order_whatever_is_polled_between_them() {
 }
 
 #[test]
+fn a_device_told_the_time_beside_a_part_of_its_records_takes_the_rest() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    for (storage, role) in stored_devices(&keys) {
+        let key = (RecordKind::DeviceKey, 0);
+        let others = storage.kept().into_iter().filter(|record| *record != key).collect::<Vec<_>>();
+        for first in 0..others.len() {
+            let mut memory = Memory::new(&config, 0);
+            let mut core = memory.core(config);
+            core.add_entropy(&entropy(1)).unwrap();
+            give_back(&mut core, &storage, key).unwrap();
+            give_back(&mut core, &storage, others[first]).unwrap();
+            core.handle_timeout(START).unwrap();
+            assert!(has_nothing_queued(&mut core), "{role:?} {:?}", others[first]);
+            for record in others.iter().cycle().skip(first).skip(1).take(others.len().saturating_sub(1)) {
+                assert_eq!(give_back(&mut core, &storage, *record), Ok(()), "{role:?} {first} {record:?}");
+            }
+            core.handle_timeout(START).unwrap();
+            let without_state = core.state().role == Role::HostWithoutGroupState;
+            assert!(without_state || core.start_session(START).is_ok(), "{role:?} {first}");
+            assert_eq!(core.state().role, role, "{first}");
+        }
+    }
+}
+
+#[test]
 fn a_call_that_changes_the_device_between_its_records_is_refused_and_changes_nothing() {
     let keys = OwnerKeys::new();
     let config = managing_config();

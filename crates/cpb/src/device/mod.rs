@@ -225,6 +225,8 @@ mod unit_short_code_support;
 #[cfg(test)]
 mod unit_signature_content;
 #[cfg(test)]
+mod unit_start_names;
+#[cfg(test)]
 mod unit_state;
 #[cfg(test)]
 mod unit_support;
@@ -1060,7 +1062,8 @@ pub struct Core<'m> {
     /// A record of the group state or of the Group being written failed: it is asked for again at the next
     /// timeout or with the next session.
     next_records_wait: bool,
-    /// The number of the group state held, if its display names came after it and are not reported yet.
+    /// The number of the group state held, if its display names came after it or with the records given back,
+    /// and are not reported yet.
     names_to_report: Option<Number>,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
@@ -2246,6 +2249,10 @@ impl<'m> Core<'m> {
         self.transmit = None;
         self.boot_count = Some(boot_count);
         self.group = group;
+        if self.phase == Phase::Loading {
+            // The application has no names after a restart: once for it, not for each session.
+            self.names_to_report = group.filter(|held| held.names).map(|held| held.group_state_number);
+        }
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
         // The sessions answered and the message waiting belong to the session that ended.

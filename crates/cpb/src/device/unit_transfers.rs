@@ -1105,6 +1105,7 @@ fn the_host_takes_the_setup_packet_of_a_member_whose_line_packet_has_not_come() 
         if passed.is_empty() {
             break;
         }
+        nodes.iter_mut().for_each(Node::take_events);
         for message in &passed {
             for to in 0..nodes.len() {
                 let is_lost = message.from == FIRST && to == HOST && holds_line_or_keys(&nodes[HOST].core, &first).1;

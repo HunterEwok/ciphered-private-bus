@@ -964,11 +964,14 @@ impl Core<'_> {
             own_name,
             group_name,
             application_data_hash,
-        })
+        })?;
+        // It gives the names too, in place of those of an earlier group state that waited for room.
+        self.names_to_report = None;
+        Ok(())
     }
 
     /// Reports `CPB_EVENT_GROUP_DISPLAY_NAMES`, once the table of events has room, if the names of the group
-    /// state held came after it (format 9.7).
+    /// state held came after it (format 9.7) or with the records given back.
     pub(super) fn report_group_names(&mut self) -> Result<(), Failure> {
         let Some(held) = self.group.filter(|held| self.names_to_report == Some(held.group_state_number)) else {
             return Ok(());

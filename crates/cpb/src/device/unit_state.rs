@@ -825,6 +825,8 @@ fn names_reported(node: &mut Node<'_>) -> (Vec<u32>, Vec<[Vec<u8>; 3]>) {
 fn the_names_of_a_group_state_taken_without_them_are_reported_in_a_later_session_too() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
+    // Among them are the names of the group state it started with.
+    nodes[FIRST].events.clear();
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();

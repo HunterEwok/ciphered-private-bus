@@ -175,9 +175,10 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`]; `CPB_STATUS_INTERNAL` for a defect.
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record; `CPB_STATUS_INTERNAL` for a
+    /// defect.
     pub fn poll_transmit(&mut self) -> Result<Option<TransmitPart<'_>>, Status> {
-        let result = self.check_not_wiped().map(|()| self.advance_and_log()).and_then(|()| self.next_transmit_part());
+        let result = self.check_serves().map(|()| self.advance_and_log()).and_then(|()| self.next_transmit_part());
         let Some(lent) = self.finish(result)? else {
             return Ok(None);
         };

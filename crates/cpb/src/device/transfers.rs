@@ -1206,7 +1206,7 @@ impl Core<'_> {
 
     /// Refuses a command of sending outside a started session.
     fn check_sending_phase(&self) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         match self.phase {
             // The host sends no transfer after the group closure (format 6.6).
             Phase::Started if self.is_closed() => Err(Failure::new(Status::GroupClosed, SECTION_SENDING, here!())),

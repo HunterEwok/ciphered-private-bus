@@ -521,10 +521,10 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`]; `CPB_STATUS_INTERNAL` for a defect.
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record; `CPB_STATUS_INTERNAL` for a
+    /// defect.
     pub fn poll_signature_request(&mut self) -> Result<Option<SignatureRequest<'_>>, Status> {
-        let result =
-            self.check_not_wiped().map(|()| self.advance_and_log()).and_then(|()| self.next_signature_request());
+        let result = self.check_serves().map(|()| self.advance_and_log()).and_then(|()| self.next_signature_request());
         let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
@@ -619,14 +619,14 @@ impl Core<'_> {
     /// bytes or does not verify with the device key over the content asked (`CPB_CHECK_SIGNATURE`);
     /// the request stays open. `CPB_STATUS_CAPACITY` when the table of events has no room for
     /// `CPB_EVENT_SESSION_STARTED` of a signed announcement; the request stays open.
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record.
     pub fn supply_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Status> {
         let result = self.take_signature(request_id, signature);
         self.finish(result)
     }
 
     fn take_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, location);
         let Some(session) =
             self.session.filter(|session| session.announcing == Announcing::SignatureRequested(request_id))
@@ -704,14 +704,14 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a request that is not open; `CPB_STATUS_WRONG_STATE` after
-    /// [`Core::wipe`].
+    /// [`Core::wipe`] or a refused record.
     pub fn cancel_signature_request(&mut self, request_id: u32) -> Result<(), Status> {
         let result = self.drop_signature_request(request_id);
         self.finish(result)
     }
 
     fn drop_signature_request(&mut self, request_id: u32) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         if !self.session.is_some_and(|session| session.announcing == Announcing::SignatureRequested(request_id)) {
             return self
                 .drop_group_announcement_request(request_id)
@@ -784,9 +784,9 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record.
     pub fn poll_deadline(&self) -> Result<Option<u64>, Status> {
-        if self.is_wiped() {
+        if !self.serves() {
             return Err(Status::WrongState);
         }
         Ok([self.session_deadline(), self.bootstrapping_deadline()].into_iter().flatten().min())

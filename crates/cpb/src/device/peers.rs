@@ -17,11 +17,11 @@
 
 use zeroize::Zeroize;
 
+use super::Core;
 use super::group::{OWN_TAIL, with_tails};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::messages::{addressed_announcement_length, session_announcement_length};
 use super::transmit::TransportAddress;
-use super::{Core, Phase};
 use crate::codec::{CipherSuite, LineIndex, MAX_DISPLAY_NAME_LENGTH, Number, PacketKind};
 use crate::crypto::schedule::PacketKeys;
 use crate::limits::{FailedOpenCounter, SealCounter};
@@ -589,9 +589,9 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a position at or past `peer_count`;
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record.
     pub fn peer(&self, position: u32) -> Result<PeerState<'_>, Status> {
-        if self.phase == Phase::Wiped {
+        if !self.serves() {
             return Err(Status::WrongState);
         }
         let position = usize::try_from(position).map_err(|_| Status::InvalidArgument)?;
@@ -639,9 +639,10 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a device whose session the core does not hold or a
-    /// position at or past its `address_count`; `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    /// position at or past its `address_count`; `CPB_STATUS_WRONG_STATE` after
+    /// [`Core::wipe`] or a refused record.
     pub fn peer_address(&self, device: &[u8], position: u32) -> Result<(TransportAddress, u64), Status> {
-        if self.phase == Phase::Wiped {
+        if !self.serves() {
             return Err(Status::WrongState);
         }
         let slot = self.peer_slot(device).ok_or(Status::InvalidArgument)?;

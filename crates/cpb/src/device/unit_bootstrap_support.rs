@@ -364,7 +364,9 @@ impl Disk {
 /// Starts the session of `node` and writes the records of it.
 pub(super) fn start_on(node: &mut Node<'_>, disk: &mut Disk) -> Result<(), Status> {
     let started = node.core.start_session(START);
-    store_on(node, disk);
+    if node.core.serves() {
+        store_on(node, disk);
+    }
     started
 }
 

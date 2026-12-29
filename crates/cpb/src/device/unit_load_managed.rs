@@ -103,7 +103,7 @@ fn records_of_a_member_or_a_host_without_a_group_are_refused_and_stay() {
             storage.load_into(&mut core);
             core.add_entropy(&entropy(1)).unwrap();
             assert_eq!(core.start_session(START), Err(Status::InvalidRecord), "{kind:?} {with_proof}");
-            assert!(poll_record(&mut core).is_none());
+            assert_eq!(core.poll_store().map(|part| part.is_some()), Err(Status::WrongState));
         }
     }
 }

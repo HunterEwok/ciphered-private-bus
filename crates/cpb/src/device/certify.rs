@@ -131,7 +131,7 @@ impl Core<'_> {
     fn change_and_certify(&mut self, change: Change<'_>) -> Result<(), Failure> {
         HostPart::required(here!())?;
         let refuse = |status, location| Failure::new(status, SECTION_HOST, location);
-        self.check_not_wiped()?;
+        self.check_serves()?;
         match self.phase {
             Phase::Started => {}
             Phase::Stopped(_) => return Err(refuse(Status::Stopped, here!())),

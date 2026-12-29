@@ -95,7 +95,7 @@ impl Core<'_> {
     pub(super) fn check_bootstraps(&self) -> Result<HostPart, Failure> {
         let part = HostPart::required(here!())?;
         let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
-        self.check_not_wiped()?;
+        self.check_serves()?;
         match self.phase {
             Phase::Started => {}
             Phase::Stopped(_) => return Err(refuse(Status::Stopped, here!())),

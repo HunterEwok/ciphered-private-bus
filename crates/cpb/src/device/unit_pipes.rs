@@ -733,7 +733,7 @@ fn a_stopped_core_is_wiped_and_refuses_every_later_call() {
     core.stop(super::StopReason::BootCountExhausted).unwrap();
     assert_eq!(core.start_session(MESSAGE_TIME), Err(Status::Stopped));
     assert_eq!(core.wipe(), Ok(()));
-    assert!(core.is_wiped());
+    assert!(matches!(core.phase, Phase::Wiped));
     assert_eq!(core.start_session(MESSAGE_TIME), Err(Status::WrongState));
     assert_eq!(core.wipe(), Err(Status::WrongState));
 }

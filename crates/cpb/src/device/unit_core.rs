@@ -580,7 +580,7 @@ fn a_device_given_other_records_and_no_device_key_makes_no_key() {
         assert_eq!(make(&mut core), Err(Status::InvalidRecord), "{location:?}");
         assert_eq!(make(&mut core), Err(Status::WrongState));
         assert_eq!(load(&mut core, RecordKind::DeviceKey, &seed.bytes, LOAD_PART), Err(Status::WrongState));
-        assert!(poll_record(&mut core).is_none());
+        assert_eq!(core.poll_store().map(|part| part.is_some()), Err(Status::WrongState));
     }
 }
 
@@ -660,7 +660,7 @@ fn the_wipe_leaves_only_zeros_and_every_later_call_is_refused() {
         let _ = core.poll_store().unwrap();
         assert!(!core.random.holds_nothing());
         core.wipe().unwrap();
-        assert!(core.is_wiped());
+        assert!(matches!(core.phase, super::Phase::Wiped));
         assert!(core.random.holds_nothing(), "the wipe erases the generators and the waiting bytes");
         assert_eq!(core.wipe(), Err(Status::WrongState));
         assert_eq!(core.add_entropy(&[ENTROPY_BYTE]), Err(Status::WrongState));

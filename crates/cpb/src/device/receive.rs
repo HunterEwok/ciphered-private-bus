@@ -210,7 +210,7 @@ impl Core<'_> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.check_not_wiped().and_then(|()| self.take_part(from, message_length, offset, part));
+        let result = self.check_serves().and_then(|()| self.take_part(from, message_length, offset, part));
         match result {
             Ok(None) => {
                 self.advance_and_log();

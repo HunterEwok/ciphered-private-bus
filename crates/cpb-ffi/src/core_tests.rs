@@ -288,7 +288,7 @@ pub(super) fn set_external_key(handle: *mut CoreHandle) -> Vec<u8> {
 }
 
 /// Gives back `bytes` as the record `kind` with index 0, in parts.
-fn load(handle: *mut CoreHandle, kind: u32, bytes: &[u8]) -> u32 {
+pub(super) fn load(handle: *mut CoreHandle, kind: u32, bytes: &[u8]) -> u32 {
     let length = u64::try_from(bytes.len()).unwrap();
     let mut offset = 0_u64;
     for part in bytes.chunks(LOAD_PART) {

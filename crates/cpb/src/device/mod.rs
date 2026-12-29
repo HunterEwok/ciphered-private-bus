@@ -1244,6 +1244,21 @@ impl<'m> Core<'m> {
         }
     }
 
+    /// Whether the core serves its application: one that was wiped or refused a record does nothing more
+    /// (`api.md` 3.4; A.3, `cpb_core_load_record`).
+    pub(crate) const fn serves(&self) -> bool {
+        !matches!(self.phase, Phase::RecordRefused | Phase::Wiped)
+    }
+
+    /// Refuses every call on a wiped core, and on one that refused a record every call but those that tell
+    /// what happened to it and [`Self::wipe`].
+    const fn check_serves(&self) -> Result<(), Failure> {
+        if matches!(self.phase, Phase::RecordRefused) {
+            return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+        }
+        self.check_not_wiped()
+    }
+
     /// Refuses every call on a wiped core.
     const fn check_not_wiped(&self) -> Result<(), Failure> {
         if matches!(self.phase, Phase::Wiped) {
@@ -1295,9 +1310,9 @@ impl<'m> Core<'m> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a value that names no mode; `CPB_STATUS_WRONG_STATE` after
-    /// [`Self::wipe`].
+    /// [`Self::wipe`] or a refused record.
     pub fn set_diagnostics_mode(&mut self, mode: u32) -> Result<(), Status> {
-        let result = self.check_not_wiped().and_then(|()| {
+        let result = self.check_serves().and_then(|()| {
             DiagnosticsMode::from_value(mode)
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_DIAGNOSTICS, here!()))
         });
@@ -1417,7 +1432,7 @@ impl<'m> Core<'m> {
         if RecordKind::from_value(record_kind).is_some_and(RecordKind::is_kept_by_host) {
             HostPart::required(here!())?;
         }
-        self.check_not_wiped()?;
+        self.check_serves()?;
         // A start of a session that failed took the records given back.
         if self.phase != Phase::Loading || self.group_taken.taken {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
@@ -1949,13 +1964,9 @@ impl<'m> Core<'m> {
     /// `location`. Records given back before do not stand in the way: a device that was given no
     /// record of a device key is a new one (`api.md` 3.1).
     fn check_new_device_key(&self, location: KeyLocation) -> Result<(), Failure> {
-        self.check_not_wiped()?;
-        match self.phase {
-            Phase::Stopped(_) => return Err(Failure::new(Status::Stopped, SECTION_START, here!())),
-            Phase::RecordRefused | Phase::Wiped => {
-                return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
-            }
-            Phase::Loading | Phase::Started => {}
+        self.check_serves()?;
+        if matches!(self.phase, Phase::Stopped(_)) {
+            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
         }
         if self.config.device_key_location() != location || self.device_key.is_some() || self.loading.is_some() {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
@@ -2080,10 +2091,11 @@ impl<'m> Core<'m> {
         Ok(())
     }
 
-    /// The public key of the device (`cpb_core_get_device_key`), or `None` if the core holds none.
+    /// The public key of the device (`cpb_core_get_device_key`), or `None` if the core holds none or
+    /// refused a record.
     #[must_use]
     pub fn device_public_key(&self) -> Option<&[u8]> {
-        let key = self.device_key.filter(|_| !matches!(self.phase, Phase::Wiped))?;
+        let key = self.device_key.filter(|_| self.serves())?;
         self.areas.device_public.get(..key.suite.lengths().device_key)
     }
 
@@ -2131,16 +2143,12 @@ impl<'m> Core<'m> {
     }
 
     fn begin_session(&mut self) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         if self.ends_after_deletions() {
             return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
         }
-        match self.phase {
-            Phase::Stopped(_) => return Err(Failure::new(Status::Stopped, SECTION_START, here!())),
-            Phase::RecordRefused | Phase::Wiped => {
-                return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
-            }
-            Phase::Loading | Phase::Started => {}
+        if matches!(self.phase, Phase::Stopped(_)) {
+            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
         }
         let Some(key) = self.device_key.filter(|_| self.loading.is_none()) else {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
@@ -2305,11 +2313,11 @@ impl<'m> Core<'m> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`]; `CPB_STATUS_INTERNAL` if a record cannot be
-    /// written, a defect.
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record; `CPB_STATUS_INTERNAL` if a
+    /// record cannot be written, a defect.
     pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
         let result = self
-            .check_not_wiped()
+            .check_serves()
             .map(|()| {
                 if !matches!(self.phase, Phase::Stopped(_)) {
                     let advanced = self.advance_management();
@@ -2451,7 +2459,7 @@ impl<'m> Core<'m> {
     /// Writes the next record into the area of records lent if none is being lent, and gives the
     /// slot and the bounds of its next part.
     fn next_store_part(&mut self) -> Result<Option<(usize, usize, usize)>, Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         if self.store.lending().is_none() {
             let next = StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other));
@@ -2608,14 +2616,15 @@ impl<'m> Core<'m> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a `store_id` of no record polled whole and not yet
-    /// confirmed, or a result other than the two; `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// confirmed, or a result other than the two; `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a
+    /// refused record.
     pub fn confirm_store(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Status> {
         let outcome = self.take_confirmation(store_id, result, underlying_code);
         self.finish(outcome)
     }
 
     fn take_confirmation(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         let written = match Status::from_value(result) {
             Some(Status::Ok) => true,
             Some(Status::StorageFailed) => false,
@@ -2727,9 +2736,9 @@ impl<'m> Core<'m> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record.
     pub fn poll_event(&mut self) -> Result<Option<(Event, u64)>, Status> {
-        let result = self.check_not_wiped();
+        let result = self.check_serves();
         self.finish(result)?;
         self.advance_and_log();
         let polled = self.events.pop(self.event_table);
@@ -2770,12 +2779,6 @@ impl<'m> Core<'m> {
             Phase::Wiped => None,
             _ => self.last_error.as_ref(),
         }
-    }
-
-    /// Whether the core has been wiped.
-    #[must_use]
-    pub(crate) const fn is_wiped(&self) -> bool {
-        matches!(self.phase, Phase::Wiped)
     }
 
     /// The snapshot of what the core holds (`cpb_core_get_state`).

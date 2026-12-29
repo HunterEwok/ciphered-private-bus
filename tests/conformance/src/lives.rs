@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{CapturedOutputs, Choices, Faults, Participant, Start, World};
+use cpb_simulator::{AdmissionRequest, CapturedOutputs, Choices, Faults, Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 use crate::Failure;
@@ -48,6 +48,7 @@ use crate::tally::Weight;
 use store_faults::StoreFaults;
 
 mod applications;
+mod changes;
 pub mod store_faults;
 mod stories;
 
@@ -146,6 +147,9 @@ pub enum Move {
     /// A captured group member is removed, bootstraps again under the same key and is admitted, while messages for it
     /// may wait in the host (format 7.6, 9.7).
     KeyAdmittedAgain,
+    /// The host orders suspensions in a row, and the group owner approves a group state, while a device answers its
+    /// store requests late, leaves its events or loses a write (format 6.7, 9.6, 9.7).
+    ChangesInARow,
 }
 
 /// What a move asks of the storage of the core devices.
@@ -161,7 +165,7 @@ pub enum Storage {
 
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 30] = [
+    pub const OPTIONAL: [Self; 31] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -192,11 +196,12 @@ impl Move {
         Self::LostPackets,
         Self::ClosureLeftBehind,
         Self::KeyAdmittedAgain,
+        Self::ChangesInARow,
     ];
 
     /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
     /// least one.
-    pub const STORIES: [Self; 7] = [
+    pub const STORIES: [Self; 8] = [
         Self::HeardOfACopy,
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
@@ -204,6 +209,7 @@ impl Move {
         Self::LostPackets,
         Self::ClosureLeftBehind,
         Self::KeyAdmittedAgain,
+        Self::ChangesInARow,
     ];
 
     /// The situations (`Life::met`) with which a story comes to its last step; empty for a move that is none.
@@ -216,7 +222,8 @@ impl Move {
             Self::OvertakenPackets => &[stories::OVERTOOK],
             Self::LostPackets => &[stories::SENT_AFTER_A_LOSS],
             Self::ClosureLeftBehind => &[stories::UPDATED_AFTER_A_CLOSURE],
-            Self::KeyAdmittedAgain => &[stories::ADMITTED_AGAIN],
+            Self::KeyAdmittedAgain => &[stories::ADMITTED_AGAIN, stories::COPIED_BEFORE_ADMITTED],
+            Self::ChangesInARow => &[changes::FOLLOWED],
             _ => &[],
         }
     }
@@ -235,7 +242,9 @@ impl Move {
     pub fn needs_a_captured_host(self) -> Option<bool> {
         match self {
             Self::Revocation | Self::RevocationTakenBack | Self::NewHostNotHeard => Some(true),
-            Self::OvertakenPackets | Self::ClosureLeftBehind | Self::KeyAdmittedAgain => Some(false),
+            Self::OvertakenPackets | Self::ClosureLeftBehind | Self::KeyAdmittedAgain | Self::ChangesInARow => {
+                Some(false)
+            }
             _ => None,
         }
     }
@@ -260,7 +269,8 @@ impl Move {
             | Self::OvertakenPackets
             | Self::LostPackets
             | Self::ClosureLeftBehind
-            | Self::KeyAdmittedAgain => Storage::Works,
+            | Self::KeyAdmittedAgain
+            | Self::ChangesInARow => Storage::Works,
             _ => Storage::MayFail,
         }
     }
@@ -311,6 +321,8 @@ pub struct Life {
     /// The lines that the last certificate of a captured host names, by key reference.
     suspended: BTreeSet<Vec<u8>>,
     revoked: BTreeSet<Vec<u8>>,
+    /// The removed captured devices whose key a host reported copied: the group owner admits none of them again.
+    copied_before_admitted: BTreeSet<Vec<u8>>,
     /// The device cut off.
     cut_off: Option<Participant>,
     /// The core devices that began to bootstrap and that the group owner has not admitted.
@@ -403,6 +415,7 @@ impl Life {
             copied: None,
             suspended: BTreeSet::new(),
             revoked: BTreeSet::new(),
+            copied_before_admitted: BTreeSet::new(),
             cut_off: None,
             arriving: Vec::new(),
             near_their_last_session: Vec::new(),
@@ -570,6 +583,7 @@ impl Life {
             Move::LostPackets => self.lost_packets(world, random)?,
             Move::ClosureLeftBehind => self.closure_left_behind(world, test, random)?,
             Move::KeyAdmittedAgain => self.key_admitted_again(world, test, random)?,
+            Move::ChangesInARow => self.changes_in_a_row(world, test, random)?,
         }
         Ok(())
     }
@@ -694,7 +708,7 @@ impl Life {
 
     /// The core at `device` begins a session. One that refuses it for want of room holds what it held, and half of
     /// the time its application answers what waits and begins the session then (`refused_session`).
-    fn new_session_of(
+    pub(super) fn new_session_of(
         &mut self,
         world: &mut World,
         test: &str,
@@ -852,8 +866,10 @@ impl Life {
             let named = self.group.members.iter().chain(&self.group.captured).chain(&self.removed);
             named.chain([&self.group.host]).any(|member| member.key == key)
         };
-        let requests: Vec<_> =
-            one_for_each_device(requests).into_iter().filter(|request| !is_named(&request.device_key)).collect();
+        let is_admitted = |request: &AdmissionRequest| {
+            !is_named(&request.device_key) && !self.copied_before_admitted.contains(&request.device)
+        };
+        let requests: Vec<_> = one_for_each_device(requests).into_iter().filter(is_admitted).collect();
         if requests.is_empty() {
             return Ok(());
         }

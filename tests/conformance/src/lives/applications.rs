@@ -143,7 +143,12 @@ impl Life {
     }
 
     /// The group owner approves the next group state on the host, whose application has caught up.
-    fn next_group_state(&mut self, world: &mut World, test: &str, random: &mut dyn Choices) -> Result<(), Failure> {
+    pub(super) fn next_group_state(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        random: &mut dyn Choices,
+    ) -> Result<(), Failure> {
         self.begin_step(world, Storage::HostReady)?;
         self.act(world, test, random, Move::NextGroupState)
     }
@@ -269,7 +274,7 @@ pub(super) fn is_slow_no_more(world: &mut World, device: usize) -> Result<(), Fa
 }
 
 /// From now on the application of `device` answers every store request and takes every output at once.
-fn takes_all_at_once(world: &mut World, device: usize) {
+pub(super) fn takes_all_at_once(world: &mut World, device: usize) {
     world.stores_held.retain(|held| *held != device);
     if let Some(holder) = world.devices.get_mut(device) {
         holder.leaves_transmits = false;

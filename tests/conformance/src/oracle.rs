@@ -1195,7 +1195,10 @@ fn shows_no_group_yet(view: &View, state: &cpb_core_state) -> bool {
 
 /// The checks of one snapshot against the one before and the events reported until it.
 fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec<Broken>) {
-    let host_revoked = view.host.as_ref().is_some_and(|host| view.revoked.contains(host));
+    // A new group state ends every suspension and revocation, and only its event tells so (api.md A.2): an application
+    // that has not taken it may still name the host of that group state among those of the one before.
+    let is_told_all = view.events == Events::Taken;
+    let host_revoked = is_told_all && view.host.as_ref().is_some_and(|host| view.revoked.contains(host));
     if state.role == cpb_role::CPB_ROLE_MEMBER && host_revoked {
         broken.push(Broken {
             property: "certificate_that_revokes_the_key_of_its_host_is_refused",
@@ -1203,7 +1206,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
             observed: format!("device {device} reported a key revocation of the host of its group state"),
         });
     }
-    let host_suspended = view.host.as_ref().is_some_and(|host| view.suspended.contains(host));
+    let host_suspended = is_told_all && view.host.as_ref().is_some_and(|host| view.suspended.contains(host));
     if state.role == cpb_role::CPB_ROLE_MEMBER && host_suspended {
         broken.push(Broken {
             property: "certificate_that_suspends_its_own_host_is_refused",
@@ -1492,6 +1495,11 @@ mod tests {
             let mut found = Vec::new();
             snapshot(oracle.view(DEVICE), DEVICE, &state, &mut found);
             assert_eq!(named(&found), broken);
+            // The event of a later group state, which ends it, may wait in the core.
+            oracle.view(DEVICE).events = Events::Left;
+            found.clear();
+            snapshot(oracle.view(DEVICE), DEVICE, &state, &mut found);
+            assert!(found.is_empty());
         }
     }
 

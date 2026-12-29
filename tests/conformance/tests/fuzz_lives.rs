@@ -61,7 +61,7 @@ const CLOSED_ONE_IN: u64 = 4;
 /// lost packets.
 const LIVES_THAT_OWE_A_PACKET: usize = 12;
 /// In as many lives that all ended well each story came to its last step at least once.
-const LIVES_THAT_END_THEIR_STORIES: usize = 28;
+const LIVES_THAT_END_THEIR_STORIES: usize = 32;
 
 /// How a life went: how often each situation came about, how many packets devices had to take, and which
 /// condition kept the others from being owed.

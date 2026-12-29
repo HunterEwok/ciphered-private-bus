@@ -8,11 +8,12 @@
 
 use cpb_simulator::interface::Destination;
 use cpb_simulator::{Choices, Envelope, Participant, World};
-use cpb_sys::{cpb_message_kind, cpb_role};
+use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_role};
 
 use super::{Acting, Life, lives, one_of, packets_taken};
 use crate::Failure;
-use crate::captured::CapturedDevice;
+use crate::announcements::alone;
+use crate::captured::{CapturedDevice, bytes_of};
 use crate::group::{Member, step_ok};
 use crate::json::{self, Value};
 use crate::manage::{self, Change, FormerHost, move_host_to_captured_in_flight};
@@ -37,6 +38,7 @@ pub(super) const OVERTOOK: &str = "transfers to the host that overtook the packe
 pub(super) const SENT_AFTER_A_LOSS: &str = "transfers after every packet between the two devices was lost";
 pub(super) const UPDATED_AFTER_A_CLOSURE: &str = "owner key updates after a group closure was begun";
 pub(super) const ADMITTED_AGAIN: &str = "removed devices admitted again under the same key";
+pub(super) const COPIED_BEFORE_ADMITTED: &str = "keys of removed devices copied before they were admitted again";
 
 impl Life {
     /// The network brings what it holds, or at times only some of it.
@@ -341,6 +343,7 @@ impl Life {
         }
         world.observe()?;
         self.pass_time(world, random)?;
+        self.has_left_the_closure(world, test, host)?;
         captured.sign_for(world);
         for (participant, request) in std::mem::take(&mut world.held_signatures) {
             if participant == Participant::Device(host) && lives(world, host) {
@@ -348,6 +351,25 @@ impl Life {
             }
         }
         Ok(())
+    }
+
+    /// The device on which an owner key update was made has moved to its epoch, whatever became of the closure.
+    fn has_left_the_closure(&self, world: &mut World, test: &str, host: usize) -> Result<(), Failure> {
+        let is_the_host = self.group.captured_host.is_none() && self.group.host.device == host;
+        if !is_the_host || !lives(world, host) || world.stores_held.contains(&host) {
+            return Ok(());
+        }
+        let epoch = manage::epoch_of_owner(world, &self.group)?;
+        let state = super::state_of(world, host)?;
+        super::step(
+            world,
+            test,
+            "format 6.5, 6.6; api.md 8.4",
+            "a host that took an owner key update while a closure of the epoch before waited for its signature is in \
+             the epoch of the update",
+            &format!("the group owner is in epoch {epoch}; {}", super::shown(&state)),
+            state.epoch == epoch,
+        )
     }
 
     /// The group owner removes a captured group member, which may show the host the group state it holds and be
@@ -365,7 +387,9 @@ impl Life {
         }
         let is_named =
             |holder: &CapturedDevice| self.group.captured.iter().any(|one| one.reference == holder.reference);
-        let removed: Vec<CapturedDevice> = self.holders.iter().filter(|holder| !is_named(holder)).cloned().collect();
+        let is_free =
+            |holder: &&CapturedDevice| !is_named(holder) && !self.copied_before_admitted.contains(&holder.reference);
+        let removed: Vec<CapturedDevice> = self.holders.iter().filter(is_free).cloned().collect();
         let member = one_of(random, &self.captured_members()).filter(|_| removed.is_empty() || random.chance(1, 2));
         let (device, is_still_named) = match member {
             Some(member) => (member, true),
@@ -400,6 +424,9 @@ impl Life {
         world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = random.chance(1, 2);
         self.captured()?.command(world, &device, "start_session", [])?;
         self.pass_time(world, random)?;
+        if random.chance(1, 4) {
+            self.announces_two_sessions(world, test, &device)?;
+        }
         self.admission(world, test)?;
         world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = false;
         world.settle(Participant::Device(host))?;
@@ -407,6 +434,43 @@ impl Life {
             self.meet(ADMITTED_AGAIN);
         }
         self.pass_time(world, random)
+    }
+
+    /// The host is given two announcements of a captured device under one boot count, each with a session public key of
+    /// its own: copied key evidence, after which it holds no admission request with that key (format 7.3, 8.5).
+    fn announces_two_sessions(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        device: &CapturedDevice,
+    ) -> Result<(), Failure> {
+        let position = self.group.host.device;
+        let host = Participant::Device(position);
+        let mark = world.mark();
+        for has_another_key in [false, true] {
+            let captured = self.captured()?;
+            let fields = [("changes", json::object([])), ("fresh_session_key", Value::Bool(has_another_key))];
+            let answer = captured.command(world, device, "announcement", fields)?;
+            let announcement = alone(world, &captured, device, bytes_of(&answer, "bytes")?)?;
+            world.observe()?;
+            world.inject(host, &device.address, announcement)?;
+        }
+        let mut told = world.events_since(host, mark).into_iter().map(|event| event.kind);
+        if told.any(|kind| kind == cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE) {
+            self.meet(COPIED_BEFORE_ADMITTED);
+            self.copied_before_admitted.insert(device.reference.clone());
+            let (_, requests) = world.admission_requests(position)?;
+            let of_the_copy = requests.iter().filter(|request| request.device_key == device.key).count();
+            super::step(
+                world,
+                test,
+                "format 7.3, 8.5",
+                "a host that reports the key of a new device as copied holds no admission request with it",
+                &format!("{of_the_copy} admission requests with the key"),
+                of_the_copy == 0 || world.stores_held.contains(&position),
+            )?;
+        }
+        Ok(())
     }
 
     /// The network brings all it holds but the messages that `stays_behind` picks, which it gives back.

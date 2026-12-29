@@ -1568,8 +1568,9 @@ impl<'m> Core<'m> {
                     self.areas.erase_device_key();
                     return Err(record_failure(refusal, here!()));
                 }
-                self.device_key = Some(DeviceKey { suite: record.suite, location: record.location, stored: true });
-                Ok(())
+                let suite = record.suite;
+                self.device_key = Some(DeviceKey { suite, location: record.location, stored: true });
+                self.check_registration_suite(suite).map_err(|refusal| record_failure(refusal, here!()))
             }
             RecordKind::BootCountAndSeed => {
                 let (boot_count, persistent) =
@@ -1595,9 +1596,10 @@ impl<'m> Core<'m> {
                 kept.copy_from_slice(bytes);
                 self.load_copied_reference(index, kept).map_err(|refusal| record_failure(refusal, here!()))
             }
-            RecordKind::ShortCodeRegistration | RecordKind::ShortCodeFailures => {
-                self.load_short_code_record(kind, length).map_err(|refusal| record_failure(refusal, here!()))
-            }
+            RecordKind::ShortCodeRegistration | RecordKind::ShortCodeFailures => self
+                .load_short_code_record(kind, length)
+                .and_then(|()| self.device_key.map_or(Ok(()), |key| self.check_registration_suite(key.suite)))
+                .map_err(|refusal| record_failure(refusal, here!())),
             RecordKind::OwnerKeyUpdate | RecordKind::OldestKeptEpoch | RecordKind::HostedGroup => {
                 self.load_kept_record(kind, index, length).map_err(|refusal| record_failure(refusal, here!()))
             }
@@ -1977,15 +1979,19 @@ impl<'m> Core<'m> {
     /// Takes the records given back to a device that holds no device key, as it makes or names one: that
     /// is when such a device takes them, as another does with its first session, and none comes after it
     /// (`api.md` 3.1). A device without a device key holds no record but that of the boot count and the
-    /// random seed and the registration of a printed short bootstrapping code (`api.md` 2.5, 7.3): any
-    /// other set is refused, and the core goes no further.
-    fn take_records_without_a_key(&mut self) -> Result<(), Failure> {
+    /// random seed and the registration of a printed short bootstrapping code for the cipher suite of that
+    /// key, `suite` (`api.md` 2.5, 7.3): any other set is refused, and the core goes no further.
+    fn take_records_without_a_key(&mut self, suite: CipherSuite) -> Result<(), Failure> {
         if !self.holds_records_not_taken() {
             return Ok(());
         }
         if self.records_given != GivenRecords::OfNoKey {
             self.refuse_records();
             return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()));
+        }
+        if let Err(refusal) = self.check_registration_suite(suite) {
+            self.refuse_records();
+            return Err(record_failure(refusal, here!()));
         }
         self.group_taken = TakenGroup::holding(None);
         Ok(())
@@ -2001,7 +2007,7 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
     /// - `CPB_STATUS_INVALID_RECORD` if records were given back, no device key among them, and one
     ///   of them is neither the record of the boot count and the random seed nor the registration
-    ///   of a short bootstrapping code; the core then takes no further step. Otherwise the call
+    ///   of a short bootstrapping code for `cipher_suite`; the core then takes no further step. Otherwise the call
     ///   takes the records given back, and none is given back after it.
     /// - `CPB_STATUS_NEEDS_ENTROPY`, or `CPB_STATUS_SEED_NOT_STORED` until the record of the seed
     ///   of this startup is confirmed: the call then queued that record, if it was not queued yet.
@@ -2014,7 +2020,7 @@ impl<'m> Core<'m> {
     fn make_device_key(&mut self, cipher_suite: u32) -> Result<(), Failure> {
         self.check_new_device_key(KeyLocation::InLibrary)?;
         let suite = self.configured_suite(cipher_suite)?;
-        self.take_records_without_a_key()?;
+        self.take_records_without_a_key(suite)?;
         self.ready_random()?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
@@ -2076,7 +2082,7 @@ impl<'m> Core<'m> {
         if public_key.len() != suite.lengths().device_key {
             return Err(Failure::new(Status::InvalidArgument, SECTION_START, here!()));
         }
-        self.take_records_without_a_key()?;
+        self.take_records_without_a_key(suite)?;
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }

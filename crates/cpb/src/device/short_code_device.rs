@@ -373,9 +373,6 @@ impl Core<'_> {
         if !self.short_code.is_stored() {
             return Err(refuse(Status::WrongState, here!()));
         }
-        if self.registration()?.suite != suite {
-            return Err(refuse(Status::InvalidRecord, here!()));
-        }
         // Only a person who opens a new window sets the count back to zero; with SESPAKE only that of the
         // failed attempts in a row (format 8.6).
         let failures = if counts_in_a_row(suite) { self.short_code.failures.failures } else { 0 };
@@ -908,6 +905,17 @@ impl Core<'_> {
         self.end_own_attempt();
     }
 
+    /// Refuses a registration given back that was made for another cipher suite than `suite`, that of the
+    /// device key: no exchange can use it.
+    pub(super) fn check_registration_suite(&self, suite: CipherSuite) -> Result<(), RecordRefusal> {
+        let Some(length) = self.short_code.registration else {
+            return Ok(());
+        };
+        let bytes = self.areas.own_short_code.get(..length).ok_or(RecordRefusal::invalid("length"))?;
+        let registration = decode_short_code_registration(bytes, &self.config)?;
+        if registration.suite == suite { Ok(()) } else { Err(RecordRefusal::invalid("cipher_suite")) }
+    }
+
     /// Whether a record of the short code of `kind` was given back already.
     pub(super) const fn short_code_record_loaded(&self, kind: RecordKind) -> bool {
         match kind {
@@ -927,7 +935,11 @@ impl Core<'_> {
             self.short_code.records.failures = RecordPlace::Held;
             return Ok(());
         }
-        decode_short_code_registration(bytes, &self.config)?;
+        let record = decode_short_code_registration(bytes, &self.config)?;
+        let exchange = crate::crypto::suite_crypto(record.suite).and_then(crate::crypto::SuiteCrypto::short_code);
+        exchange
+            .and_then(|exchange| exchange.check_registration(record.registration).ok())
+            .ok_or(RecordRefusal::invalid("registration"))?;
         let place = self.areas.own_short_code.get_mut(..length).ok_or(RecordRefusal::invalid("length"))?;
         place.copy_from_slice(bytes);
         self.short_code.registration = Some(length);

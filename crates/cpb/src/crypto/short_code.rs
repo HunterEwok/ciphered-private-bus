@@ -185,6 +185,14 @@ pub trait ShortCodeCrypto: Sync {
         registration: &mut [u8],
     ) -> Result<(), CryptoError>;
 
+    /// Checks a `registration` that comes from nonvolatile memory: that [`Self::register`] can have made it.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Length`] if it has the wrong length, [`CryptoError::Encoding`] if its point is not one
+    /// of the curve or its scalar is not below the order of the group.
+    fn check_registration(&self, registration: &[u8]) -> Result<(), CryptoError>;
+
     /// Makes what the host keeps of the code that a person typed.
     ///
     /// # Errors

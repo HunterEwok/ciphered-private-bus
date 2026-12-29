@@ -21,7 +21,7 @@ use super::unit_bootstrap_support::{Disk, NEW, bootstrap_config, host_and_new_of
 use super::unit_pipes_support::memories;
 use super::unit_session_support::SESSION_LOAD_PART;
 use super::unit_short_code_support::*;
-use super::unit_support::{Memory, load_at};
+use super::unit_support::{Memory, entropy, load, load_at};
 use crate::codec::{
     CipherSuite, MAX_PBKDF_ITERATIONS, MAX_SHORT_CODE_FAILURES, MAX_SHORT_CODE_FAILURES_IN_A_ROW, MIN_PBKDF_ITERATIONS,
     SESPAKE_PBKDF_ITERATIONS,
@@ -38,6 +38,8 @@ const PAIR: usize = 2;
 const FILL: u8 = 0x5A;
 /// Where the form is in a record.
 const FORM_AT: usize = 3;
+/// The bytes of a scalar of the suites with SPAKE2+.
+const W0_LENGTH: usize = 32;
 /// Where the cipher suite is in a record.
 const SUITE_AT: usize = 5;
 
@@ -235,5 +237,74 @@ fn a_new_device_takes_its_records_of_the_short_code_once_and_at_their_place() {
             assert_eq!(refused, Err(Status::RecordTooNew), "{kind:?}");
         }
         assert_eq!(count, PAIR);
+    }
+}
+
+/// Whether a new core that is given `records`, whole and in their order, refuses the last with
+/// `INVALID_RECORD`, and takes each before it.
+fn refuses_the_last(records: &[(RecordKind, &[u8])]) -> bool {
+    let mut memory = Memory::new(&bootstrap_config(), 0);
+    let mut core = memory.core(bootstrap_config());
+    let (last, before) = records.split_last().unwrap();
+    for (kind, bytes) in before {
+        load(&mut core, *kind, bytes, bytes.len()).unwrap();
+    }
+    load(&mut core, last.0, last.1, last.1.len()) == Err(Status::InvalidRecord)
+}
+
+#[test]
+fn a_registration_with_a_value_that_no_code_gives_is_refused_at_the_start() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let mut disk = Disk::default();
+        issue_short(&mut nodes[NEW], &mut disk);
+        let kind = RecordKind::ShortCodeRegistration;
+        let good = disk.bytes_mut(kind).clone();
+        assert!(!refuses_the_last(&[(kind, &good)]));
+
+        let mut no_point = good.clone();
+        *no_point.last_mut().unwrap() ^= 1;
+        assert!(refuses_the_last(&[(kind, &no_point)]));
+        if !counts_in_a_row(suite) {
+            // `w0` is the first value of a registration of SPAKE2+, after all that stands before it.
+            let salt = suite.lengths().short_code_salt.unwrap();
+            let start = super::records::RECORD_HEADER_LENGTH + size_of::<u16>() + salt + size_of::<u32>();
+            let mut above_the_order = good.clone();
+            above_the_order[start..start + W0_LENGTH].fill(u8::MAX);
+            assert!(refuses_the_last(&[(kind, &above_the_order)]));
+        }
+    }
+}
+
+#[test]
+fn a_registration_of_another_cipher_suite_than_the_device_key_is_refused_at_the_start() {
+    let [ours, other] = short_code_suites()[..] else {
+        return;
+    };
+    for (suite, other) in [(ours, other), (other, ours)] {
+        let records = |suite| {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+            let mut disk = Disk::default();
+            nodes[NEW].core.queue_record(super::store::StoreContent::DeviceKey).unwrap();
+            issue_short(&mut nodes[NEW], &mut disk);
+            let key = disk.bytes_mut(RecordKind::DeviceKey).clone();
+            (key, disk.bytes_mut(RecordKind::ShortCodeRegistration).clone())
+        };
+        let ((key, good), (_, registration)) = (records(suite), records(other));
+        let key = (RecordKind::DeviceKey, &key[..]);
+        let registration = (RecordKind::ShortCodeRegistration, &registration[..]);
+        assert!(!refuses_the_last(&[key, (RecordKind::ShortCodeRegistration, &good)]));
+        assert!(refuses_the_last(&[key, registration]));
+        assert!(refuses_the_last(&[registration, key]));
+
+        // A device without a key makes one of the cipher suite of its printed code only.
+        let mut memory = Memory::new(&bootstrap_config(), 0);
+        let mut core = memory.core(bootstrap_config());
+        load(&mut core, registration.0, registration.1, registration.1.len()).unwrap();
+        core.add_entropy(&entropy(FILL)).unwrap();
+        assert_eq!(core.generate_device_key(u32::from(suite.value())), Err(Status::InvalidRecord));
+        assert_eq!(core.generate_device_key(u32::from(other.value())), Err(Status::WrongState));
     }
 }

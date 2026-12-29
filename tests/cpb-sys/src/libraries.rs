@@ -144,8 +144,12 @@ pub unsafe extern "C" fn cpb_core_init(
     let library = CHOSEN.get();
     // SAFETY: the caller keeps to the header.
     let status = unsafe { (library.functions.cpb_core_init)(core, memory, memory_size, config) };
+    if core.is_null() {
+        // No core was made: the library refuses the call.
+        return status;
+    }
     if status == cpb_status::CPB_STATUS_OK && HAS_ANOTHER.load(Ordering::Acquire) {
-        // SAFETY: the call succeeded, so that `core` was a valid pointer.
+        // SAFETY: the caller gives a valid pointer or NULL, and it is not NULL.
         let made = unsafe { *core };
         OF_CORES.lock().unwrap_or_else(PoisonError::into_inner).insert(made.addr(), library);
     }

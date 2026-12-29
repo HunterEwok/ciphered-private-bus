@@ -6,7 +6,8 @@
 //! `CPB_EVENT_GROUP_STATE_ACCEPTED` tells them. A `HostLine` carries none: that event is then without names, the
 //! member asks its host for them, and `CPB_EVENT_GROUP_DISPLAY_NAMES` tells them once, for the group state it holds.
 //! While it lacks them it asks once in each session in which it exchanges packets with its host, also after a restart
-//! (format 9.11).
+//! (format 9.11). After each start `CPB_EVENT_GROUP_DISPLAY_NAMES` tells a group member and a host once the names they
+//! have in their records.
 
 #![deny(
     clippy::unwrap_used,
@@ -16,10 +17,10 @@
 )]
 
 use cpb_conformance::captured::supported_suites;
-use cpb_conformance::catalog::restart;
+use cpb_conformance::catalog::{remove_member_and_tell_it, restart};
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, bootstrap_with_host_code, hosted_group, new_device_with, settle_network,
-    state_of, step, step_ok,
+    GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, bootstrap_with_host_code, created_group_with,
+    hosted_group, new_device_with, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::manage::{Change, approve};
 use cpb_conformance::observe::{STATE_REQUEST_LENGTH, deliver_holding, held_names, milliseconds, required};
@@ -28,7 +29,8 @@ use cpb_conformance::states::message_kind;
 use cpb_conformance::waiting::FEWEST_QUEUED_OUTPUTS;
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
-use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
+use cpb_simulator::results::Outcome;
+use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
@@ -48,6 +50,8 @@ const ASKED_ONCE: usize = 1;
 const NOT_ASKED: usize = 0;
 /// How long a session goes on after the names were lost on the way.
 const SECONDS_WITHOUT_NAMES: u32 = 60;
+/// How often a device starts again in a test of what each start tells.
+const STARTS: usize = 2;
 
 /// How a group member comes to a new session.
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +76,11 @@ impl Told {
         Self { kind, number, own_name: MEMBER_NAME.to_vec(), group_name: group_name.to_vec() }
     }
 
+    /// What a start tells of a group state in the records of the device called `own_name`.
+    fn at_a_start(own_name: &[u8], number: u32, group_name: &[u8]) -> Self {
+        Self { own_name: own_name.to_vec(), ..Self::named(NAMES, number, group_name) }
+    }
+
     const fn nameless(number: u32) -> Self {
         Self { kind: ACCEPTED, number, own_name: Vec::new(), group_name: Vec::new() }
     }
@@ -84,6 +93,24 @@ fn listed(told: &[Told]) -> String {
         format!("{:?} of group state {} named {own:?} and {group:?}", told.kind, told.number)
     });
     format!("[{}]", texts.collect::<Vec<_>>().join(", "))
+}
+
+/// What a device told of group states and names since `mark`.
+fn told_by(world: &World, device: usize, mark: usize) -> Vec<Told> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .into_iter()
+        .filter(|event| [ACCEPTED, NAMES].contains(&event.kind))
+        .filter_map(|event| match &event.detail {
+            EventDetail::GroupState { group_state_number, own_display_name, group_display_name, .. } => Some(Told {
+                kind: event.kind,
+                number: *group_state_number,
+                own_name: own_display_name.clone(),
+                group_name: group_display_name.clone(),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A group with one member.
@@ -209,22 +236,7 @@ impl Named {
 
     /// What the member told of group states and names since `mark`.
     fn told_since(&self, mark: usize) -> Vec<Told> {
-        self.world
-            .events_since(self.participant(), mark)
-            .into_iter()
-            .filter(|event| [ACCEPTED, NAMES].contains(&event.kind))
-            .filter_map(|event| match &event.detail {
-                EventDetail::GroupState { group_state_number, own_display_name, group_display_name, .. } => {
-                    Some(Told {
-                        kind: event.kind,
-                        number: *group_state_number,
-                        own_name: own_display_name.clone(),
-                        group_name: group_display_name.clone(),
-                    })
-                }
-                _ => None,
-            })
-            .collect()
+        told_by(&self.world, self.member.device, mark)
     }
 
     /// Whether the member took a `HostLine` since `mark`.
@@ -249,10 +261,16 @@ impl Named {
         Ok(packets.len())
     }
 
+    /// Whether the application of the member leaves its events in the core.
+    fn leaves_events(&mut self, leaves_events: bool) -> Result<(), Failure> {
+        self.world.devices.get_mut(self.member.device).ok_or("no such device")?.leaves_events = leaves_events;
+        Ok(())
+    }
+
     /// The application of the member takes no event while the host opens as many transfers to it as its core holds
     /// outputs. Gives the answers of the core to their setup packets.
     fn events_fill_the_core(&mut self) -> Result<Vec<cpb_status>, Failure> {
-        self.world.devices.get_mut(self.member.device).ok_or("no such device")?.leaves_events = true;
+        self.leaves_events(true)?;
         let mark = self.world.mark();
         for _ in 0..FEWEST_QUEUED_OUTPUTS {
             open_run_transfer(&mut self.world, &self.group.host, &self.member, SHORT_TRANSFER)?;
@@ -364,7 +382,7 @@ fn names_wait_for_room_among_the_events() -> Result<(), Failure> {
     let (mark, answer) = run.lacks_names(TEST)?;
     let filled = run.events_fill_the_core()?;
     let mut given = vec![run.world.deliver_to(&answer, run.participant())?.status];
-    run.world.devices.get_mut(run.member.device).ok_or("no such device")?.leaves_events = false;
+    run.leaves_events(false)?;
     run.world.settle(run.participant())?;
     // A core that had no room for the packet did not take it: its application gives it again.
     if given != [cpb_status::CPB_STATUS_OK] {
@@ -467,7 +485,8 @@ fn names_lost_on_the_way_come_in_the_next_session() -> Result<(), Failure> {
 }
 
 /// A group member that has the names of its group state, from a `HostLine` and the packet after it or from a packet
-/// alone, neither asks for them nor tells them again, in a new session and after a power loss.
+/// alone, neither asks for them nor tells them again in a new session; after a power loss it tells them once more and
+/// does not ask.
 ///
 /// Requirement: T-062
 #[test]
@@ -479,7 +498,7 @@ fn stored_names_are_not_asked_for_again() -> Result<(), Failure> {
     for is_behind in [true, false] {
         let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
         let number = run.unheard();
-        let (mark, expected) = if is_behind {
+        let (mark, mut expected) = if is_behind {
             let mark = run.falls_behind(TEST)?;
             settle_network(&mut run.world, TEST)?;
             (mark, vec![Told::nameless(number), Told::named(NAMES, number, UNHEARD_NAME)])
@@ -494,9 +513,223 @@ fn stored_names_are_not_asked_for_again() -> Result<(), Failure> {
             let says = "a group member that has stored the names of its group state does not ask its host for them in \
                         a new session, also after a power loss";
             failed.extend(run.asks(TEST, says, (start, NOT_ASKED), &when)?);
+            if matches!(session, NewSession::AfterPowerLoss) {
+                let name = if is_behind { UNHEARD_NAME } else { LATER_NAME };
+                expected.push(Told::named(NAMES, number, name));
+            }
             let says = "a group member that has reported the names of its group state reports neither them nor the \
-                        group state again in a new session, also after a power loss";
+                        group state again in a new session, and after a power loss the names alone, once";
             failed.extend(run.tells((TEST, suite), says, (mark, &expected), &format!("; {when}"))?);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member and a host start again from the records of a group state with its names: each start tells the names
+/// once, and a second session of the same start tells them no more.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn each_start_tells_the_names_once() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/group_display_names.rs::each_start_tells_the_names_once";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+        let holders = [(run.member.device, MEMBER_NAME), (run.group.host.device, HOST_NAME)];
+        for ((device, own_name), start) in
+            holders.into_iter().flat_map(|holder| (0..STARTS).map(move |start| (holder, start)))
+        {
+            let mark = run.world.mark();
+            restart(&mut run.world, TEST, device)?;
+            let first = told_by(&run.world, device, mark);
+            let call = run.world.start_session(device)?;
+            step_ok(&run.world, TEST, "api.md 3.1, 4.3", call)?;
+            settle_network(&mut run.world, TEST)?;
+            let both = told_by(&run.world, device, mark);
+            let asked = run.requests_since(mark);
+            let claim = required(
+                TEST,
+                &["T-062"],
+                "format 6.3; api.md 3.1, A.2",
+                "a group member and a host that hold a group state with its names in their records report \
+                 CPB_EVENT_GROUP_DISPLAY_NAMES once after each start, with the names of the group and of the device, \
+                 not again in a second session of that start, and ask nobody for them",
+            );
+            let name = String::from_utf8_lossy(own_name);
+            let observed = format!(
+                "{suite:?}, {name:?}, start {start}: {}; with the second session: {}; state request packets {asked}",
+                listed(&first),
+                listed(&both)
+            );
+            let expected = [Told::at_a_start(own_name, run.first, GROUP_NAME)];
+            let held = first == expected && both == expected && asked == NOT_ASKED;
+            if record(&run.world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The names came after a `HostLine` and were stored, and the power failed before the application took their event: the
+/// start tells them.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn names_whose_event_a_power_loss_took_come_after_the_start() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/group_display_names.rs::names_whose_event_a_power_loss_took_come_after_the_start";
+    let suite = life_cycle_suite();
+    let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+    let (mark, answer) = run.lacks_names(TEST)?;
+    run.leaves_events(true)?;
+    let call = run.world.deliver_to(&answer, run.participant())?;
+    step_ok(&run.world, TEST, "api.md 4.2, format 9.7", call)?;
+    let number = run.unheard();
+    let before = run.told_since(mark);
+    let start = run.world.mark();
+    run.world.lose_power(run.member.device)?;
+    run.leaves_events(false)?;
+    let call = run.world.start_device(run.member.device, Start::default())?;
+    step_ok(&run.world, TEST, "api.md 3.1", call)?;
+    settle_network(&mut run.world, TEST)?;
+    let mut failed = Vec::new();
+    let says = "a group member that stored the names of its group state does not ask its host for them after a start, \
+                also if its application never took their event";
+    failed.extend(run.asks(TEST, says, (start, NOT_ASKED), "after the start")?);
+    let expected = [Told::nameless(number), Told::named(NAMES, number, UNHEARD_NAME)];
+    let says = "a group member that lost power after it stored the names of its group state and before its application \
+                took their event reports them after the start by one CPB_EVENT_GROUP_DISPLAY_NAMES";
+    failed.extend(run.tells((TEST, suite), says, (mark, &expected), &format!("; before: {}", listed(&before)))?);
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The application of a group member whose core holds the fewest outputs takes no event after the start until the core
+/// is full: the names are told once it takes them.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn names_after_a_start_wait_for_room_among_the_events() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/group_display_names.rs::names_after_a_start_wait_for_room_among_the_events";
+    let suite = life_cycle_suite();
+    let mut config = DeviceConfig::new(suite);
+    config.limits.max_queued_outputs = FEWEST_QUEUED_OUTPUTS;
+    let mut run = Named::new(TEST, config, suite)?;
+    let mark = run.world.mark();
+    run.leaves_events(true)?;
+    restart(&mut run.world, TEST, run.member.device)?;
+    let filled = run.events_fill_the_core()?;
+    let before = run.told_since(mark);
+    run.leaves_events(false)?;
+    run.world.settle(run.participant())?;
+    run.world.tell_time(run.member.device, run.world.now)?;
+    settle_network(&mut run.world, TEST)?;
+    let expected = [Told::named(NAMES, run.first, GROUP_NAME)];
+    let says = "a group member whose core has no room for one more event after a start reports \
+                CPB_EVENT_GROUP_DISPLAY_NAMES once its application takes the events";
+    let more = format!("; setup packets while no event is taken {filled:?}, told by then {}", listed(&before));
+    let failed = run.tells((TEST, suite), says, (mark, &expected), &more)?;
+    fail_if_any(TEST, SEED, &failed.into_iter().collect::<Vec<_>>())
+}
+
+/// A group member starts again from the records of a group state that came with a `HostLine`, without names: the start
+/// tells none, and they are told once the host has given them.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_start_tells_no_names_that_the_records_lack() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/group_display_names.rs::a_start_tells_no_names_that_the_records_lack";
+    let suite = life_cycle_suite();
+    let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+    run.exchanges_no_packet(TEST)?;
+    let participant = run.participant();
+    run.world.isolated.push(participant);
+    let mark = run.world.mark();
+    restart(&mut run.world, TEST, run.member.device)?;
+    let mut failed = Vec::new();
+    let says = "a group member that starts with a group state from a HostLine without its names, and hears of nobody, \
+                reports neither the group state nor names";
+    failed.extend(run.tells((TEST, suite), says, (mark, &[]), "")?);
+    run.world.isolated.retain(|isolated| *isolated != participant);
+    let _ = run.comes_to(TEST, NewSession::Begun)?;
+    let expected = [Told::named(NAMES, run.unheard(), UNHEARD_NAME)];
+    let says = "a group member that started without the names of its group state reports them once its host has given \
+                them, by one CPB_EVENT_GROUP_DISPLAY_NAMES";
+    failed.extend(run.tells((TEST, suite), says, (mark, &expected), "")?);
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A later group state reaches a group member after a start whose events its application has not taken yet: the names
+/// of the group state before are told before the later one or not at all.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_later_group_state_overtakes_no_names_of_a_start() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/group_display_names.rs::a_later_group_state_overtakes_no_names_of_a_start";
+    let suite = life_cycle_suite();
+    let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+    let mark = run.world.mark();
+    run.leaves_events(true)?;
+    restart(&mut run.world, TEST, run.member.device)?;
+    approve(&mut run.world, TEST, &run.group, &[Change::GroupName(LATER_NAME)])?;
+    run.leaves_events(false)?;
+    run.world.settle(run.participant())?;
+    settle_network(&mut run.world, TEST)?;
+    let of_the_start = Told::named(NAMES, run.first, GROUP_NAME);
+    let later = Told::named(ACCEPTED, run.unheard(), LATER_NAME);
+    let told = run.told_since(mark);
+    let observed = listed(&told);
+    let claim = required(
+        TEST,
+        &["T-062"],
+        "format 6.3, 9.7; api.md A.2",
+        "a group member that takes a later group state before its application takes the events of the start reports \
+         the later one last, once and with its names, and before it at most the names of the one in its records",
+    );
+    let held = told == [of_the_start, later.clone()] || told == [later];
+    let failed = record(&run.world, claim, &observed, held)? == Outcome::Failed;
+    fail_if_any(TEST, SEED, &failed.then_some(observed).into_iter().collect::<Vec<_>>())
+}
+
+/// A device that the group owner removed and that has stopped, and a host whose group has no group state yet, start
+/// again: neither tells names.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_start_without_a_group_state_in_use_tells_no_names() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/group_display_names.rs::a_start_without_a_group_state_in_use_tells_no_names";
+    let suite = life_cycle_suite();
+    let mut run = Named::new(TEST, DeviceConfig::new(suite), suite)?;
+    let removed = run.member.device;
+    let mut group = run.group.clone();
+    remove_member_and_tell_it(&mut run.world, TEST, &mut group, &run.member)?;
+    let host = created_group_with(&mut run.world, TEST, DeviceConfig::new(suite))?.host.device;
+    let mut failed = Vec::new();
+    for (device, who) in [(removed, "removed group member"), (host, "host without a group state")] {
+        let mark = run.world.mark();
+        run.world.lose_power(device)?;
+        let prepared = run.world.prepare_device(device, Start::default())?;
+        let started = run.world.start_session(device)?;
+        settle_network(&mut run.world, TEST)?;
+        let told = told_by(&run.world, device, mark);
+        let claim = required(
+            TEST,
+            &["T-062"],
+            "format 6.3; api.md 3.1, A.2",
+            "a stopped device and a host without a group state report no CPB_EVENT_GROUP_DISPLAY_NAMES after a start",
+        );
+        let observed = format!("{who}: {:?}, session {:?}; told {}", prepared.status, started.status, listed(&told));
+        if record(&run.world, claim, &observed, told.is_empty())? == Outcome::Failed {
+            failed.push(observed);
         }
     }
     fail_if_any(TEST, SEED, &failed)

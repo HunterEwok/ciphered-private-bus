@@ -4,7 +4,7 @@
 //! What devices tell of the display names of the group and of themselves (format 6.3, 7.4; api.md A.2). This part of
 //! the oracle looks at every `CPB_EVENT_GROUP_STATE_ACCEPTED`, which gives both names or neither, and at every
 //! `CPB_EVENT_GROUP_DISPLAY_NAMES`, which gives them once for the group state that was told last, if that came
-//! without.
+//! without, and once after each start for the group state that a group member or a host has in its records.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +17,8 @@ use cpb_sys::{cpb_event_kind, cpb_role};
 use crate::owed::Finding;
 
 const SECTION: &str = "format 6.3, 7.4; api.md A.2";
+/// The roles in which a host holds a group state: also after the group closure (format C.1).
+const HOSTS: [cpb_role; 2] = [cpb_role::CPB_ROLE_HOST, cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE];
 
 /// What the application of a device knows of the names in the group state it was told last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,7 +30,7 @@ enum Names {
 }
 
 /// The oracle's memory of the names each device told since its last start; a device without an entry has told no
-/// group state since, and may still owe the names of one it told before.
+/// group state since, and owes the names of the one it holds.
 #[derive(Clone, Debug, Default)]
 pub struct ToldNames {
     names: BTreeMap<usize, Names>,
@@ -89,12 +91,17 @@ impl ToldNames {
             return None;
         }
         let before = self.names.insert(device, Names::Told(order));
-        let is_lacking = before.is_none_or(|before| before == Names::Lacking(order));
-        let is_right = is_lacking && lacking == 0 && *role == cpb_role::CPB_ROLE_MEMBER.0;
+        let is_member = *role == cpb_role::CPB_ROLE_MEMBER.0;
+        let is_due = match before {
+            None => is_member || HOSTS.iter().any(|host| host.0 == *role),
+            Some(told) => is_member && told == Names::Lacking(order),
+        };
+        let is_right = is_due && lacking == 0;
         (!is_right).then(|| Finding {
             section: SECTION,
-            expected: "a group member reports CPB_EVENT_GROUP_DISPLAY_NAMES once, with both names, for the group state \
-                       it reported last, if it reported that one without names",
+            expected: "CPB_EVENT_GROUP_DISPLAY_NAMES gives both names once: a group member reports it for the group \
+                       state it reported last, if it reported that one without names, and a group member or a host \
+                       after a start for the group state it holds",
             observed: observed(before),
         })
     }
@@ -120,10 +127,14 @@ mod tests {
     const NAMES: cpb_event_kind = cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES;
 
     fn told(kind: cpb_event_kind, number: u32, own_name: &[u8], group_name: &[u8]) -> Happening {
+        told_as(cpb_role::CPB_ROLE_MEMBER, kind, number, [own_name, group_name])
+    }
+
+    fn told_as(role: cpb_role, kind: cpb_event_kind, number: u32, [own_name, group_name]: [&[u8]; 2]) -> Happening {
         let detail = EventDetail::GroupState {
             epoch: 0,
             group_state_number: number,
-            role: cpb_role::CPB_ROLE_MEMBER.0,
+            role: role.0,
             own_display_name: own_name.to_vec(),
             group_display_name: group_name.to_vec(),
             application_data_hash: Vec::new(),
@@ -149,6 +160,20 @@ mod tests {
         assert!(is_wrong([nameless(), told(ACCEPTED, LATER, NONE, NONE), names(HELD)]));
         assert!(is_wrong([told(ACCEPTED, HELD, NAME, NAME), names(HELD)]));
         assert!(!is_wrong([nameless(), Happening::PowerLost, names(HELD)]));
+    }
+
+    #[test]
+    fn names_come_once_after_each_start() {
+        let taken = || told(ACCEPTED, HELD, NAME, NAME);
+        let names = |role| told_as(role, NAMES, HELD, [NAME, NAME]);
+        for role in [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST, cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE] {
+            assert!(!is_wrong([taken(), Happening::PowerLost, names(role), Happening::PowerLost, names(role)]));
+            assert!(is_wrong([taken(), Happening::PowerLost, names(role), names(role)]));
+            assert!(is_wrong([Happening::PowerLost, told(ACCEPTED, LATER, NAME, NAME), names(role)]));
+        }
+        let host = cpb_role::CPB_ROLE_HOST;
+        assert!(is_wrong([told_as(host, ACCEPTED, HELD, [NONE, NONE]), names(host)]));
+        assert!(is_wrong([Happening::PowerLost, names(cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE)]));
     }
 
     #[test]

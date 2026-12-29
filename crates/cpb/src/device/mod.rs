@@ -223,6 +223,8 @@ mod unit_short_code_state;
 #[cfg(test)]
 mod unit_short_code_support;
 #[cfg(test)]
+mod unit_signature_content;
+#[cfg(test)]
 mod unit_state;
 #[cfg(test)]
 mod unit_support;

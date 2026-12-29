@@ -5,8 +5,9 @@
 //! discarded as the vector says, with the check it names; what is taken is compared with the
 //! value of the vector field by field and written back to the same bytes.
 //!
-//! Signatures, hashes and encapsulations in the vectors are random bytes of the right length: the
-//! vectors check how bytes are read, not the cryptography. The labels of the structures the core
+//! Hashes and encapsulations in the vectors are random bytes of the right length: the vectors check how
+//! bytes are read, not the cryptography. Their signatures are those of the keys of the file, which the
+//! tests of the core check. The labels of the structures the core
 //! builds itself are random stand-ins too; where the core writes the label the text fixes, the
 //! comparison puts the vector's label in its place.
 
@@ -19,7 +20,7 @@ use super::frame::read_whole;
 use super::unit_samples::{Samples, VecSink, add, keep, list_of};
 use super::*;
 
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/format");
+pub(crate) const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -65,7 +66,7 @@ fn hex(bytes: &[u8]) -> String {
     text
 }
 
-fn unhex(text: &str) -> &'static [u8] {
+pub(crate) fn unhex(text: &str) -> &'static [u8] {
     assert_eq!(text.len() % HEX_DIGITS_PER_BYTE, 0, "hexadecimal of whole bytes");
     let bytes = (0..text.len())
         .step_by(HEX_DIGITS_PER_BYTE)
@@ -540,7 +541,7 @@ fn kind_of(value: &Value) -> MessageKind {
     MessageKind::ALL.iter().copied().find(|kind| snake(&format!("{kind:?}")) == name).unwrap()
 }
 
-fn group_of(value: &Value) -> Group<'static> {
+pub(crate) fn group_of(value: &Value) -> Group<'static> {
     Group {
         confirming_key: bytes_of(&value["confirming_key"]),
         epoch: number(&value["epoch"]),

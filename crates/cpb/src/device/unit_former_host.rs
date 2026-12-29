@@ -335,6 +335,7 @@ pub(super) fn given_back<'m>(memory: &'m mut Memory, stored: &Stored) -> Node<'m
     for ((kind, index), bytes) in stored.iter().filter(|((kind, _), _)| !of_device.contains(kind)) {
         let kind = *RecordKind::ALL.iter().find(|known| known.value() == *kind).unwrap();
         load_at(&mut node.core, kind, *index, bytes, SESSION_LOAD_PART).unwrap();
+        poll_between_records(&mut node.core);
     }
     node
 }

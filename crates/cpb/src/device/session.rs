@@ -482,8 +482,9 @@ impl Core<'_> {
     /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
-        // A stopped core takes no further step (format 9.8).
-        if matches!(self.phase, Phase::Stopped(_)) {
+        // A stopped core takes no further step (format 9.8), and one that has not taken the records given back
+        // takes none on them: they may not be whole, and say nothing of the device yet (`api.md` 3.1).
+        if matches!(self.phase, Phase::Stopped(_)) || self.holds_records_not_taken() {
             return;
         }
         let advanced = self

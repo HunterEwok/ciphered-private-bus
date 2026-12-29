@@ -1341,6 +1341,38 @@ fn the_host_keeps_the_key_reference_alone_of_a_copied_device_that_the_group_owne
 }
 
 #[test]
+fn a_host_keeps_the_records_of_a_copied_key_whatever_is_polled_before_it_takes_them() {
+    let config = copied_host_config();
+    let mut memories = memories(&config, DEVICES);
+    let (nodes, group, first_round) = settled_hosted_group(&mut memories);
+    let earlier = from_node(&first_round, FIRST);
+    let later = second_session(&nodes[FIRST], &group, &earlier);
+    let mut evidence = Vec::new();
+    for value in [u16::try_from(RecordKind::CopiedKeyEvidence.value()).unwrap(), EVIDENCE_FORM, first_suite().value()] {
+        evidence.extend_from_slice(&value.to_be_bytes());
+    }
+    evidence.extend_from_slice(&evidence_of(&group, &nodes[FIRST].public, &earlier, &later));
+    let of_group = group.host_records().into_iter();
+    let mut records = of_group.map(|(kind, bytes)| (kind, index_of(kind, &bytes, &config), bytes)).collect::<Vec<_>>();
+    records.push((RecordKind::CopiedKeyEvidence, FIRST_SLOT, evidence));
+    records.push((RecordKind::CopiedKeyReference, FIRST_SLOT, reference_record(&nodes[FIRST])));
+    for first in 0..records.len() {
+        let mut memory = Memory::new(&config, PIPE_FILL_BYTE);
+        let mut host = device_core(&mut memory, config, HOST);
+        for (kind, index, bytes) in records.iter().cycle().skip(first).take(records.len()) {
+            load_at(&mut host.core, *kind, *index, bytes, SESSION_LOAD_PART).unwrap();
+            poll_between_records(&mut host.core);
+        }
+        host.core.start_session(START).unwrap();
+        while let Some(polled) = poll_record(&mut host.core) {
+            assert_eq!(polled.operation, StoreOperation::Write, "{first} {:?}", polled.kind);
+            written(&mut host, &polled);
+        }
+        assert!(host.core.is_copied(nodes[FIRST].device()), "{first}");
+    }
+}
+
+#[test]
 fn the_host_deletes_evidence_given_back_about_a_device_its_group_state_does_not_name() {
     let mut memories = memories(&copied_host_config(), DEVICES);
     let (nodes, group, first_round) = settled_hosted_group(&mut memories);

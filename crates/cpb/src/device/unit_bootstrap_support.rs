@@ -24,8 +24,8 @@ use super::unit_pipes_support::{Node, Passed, collect, device_core, device_core_
 use super::unit_session_support::{SESSION_LOAD_PART, START, external_core, join, join_as_host};
 use super::unit_state::numbered;
 use super::unit_support::{
-    Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_record, store_next,
-    take_records_again, test_limits,
+    Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_between_records,
+    poll_record, store_next, take_records_again, test_limits,
 };
 use crate::codec::{CipherSuite, DisplayName, LineIndex, MessageKind, Number, read_message_header};
 use crate::crypto::{Signer, suite_crypto};
@@ -349,6 +349,7 @@ impl Disk {
         let mut core = memory.core(bootstrap_config());
         for (kind, index, bytes) in &self.records {
             load_at(&mut core, *kind, *index, bytes, SESSION_LOAD_PART)?;
+            poll_between_records(&mut core);
         }
         core.add_entropy(&entropy(RESTART_ENTROPY_BYTE)).unwrap();
         Ok(Node {

@@ -303,6 +303,26 @@ pub(super) fn load_at(
     Ok(())
 }
 
+/// Checks that `core` asks for nothing between the records given back to it, neither when it is polled nor once
+/// it is told the time: it has not taken them. Records that make the device a host without a group state are
+/// taken by that call, so the time is not told beside them.
+pub(super) fn poll_between_records(core: &mut Core<'_>) {
+    assert_nothing_queued(core);
+    if !core.is_given_without_state() {
+        core.handle_timeout(super::unit_session_support::START).unwrap();
+        assert_nothing_queued(core);
+    }
+}
+
+/// Checks that `core` has no record to write, no event, no message to send and no signature request.
+fn assert_nothing_queued(core: &mut Core<'_>) {
+    let record = poll_record(core).map(|polled| (polled.kind, polled.index, polled.operation));
+    assert_eq!(record, None, "a record is asked for");
+    assert_eq!(core.poll_event().unwrap(), None);
+    assert!(super::unit_session_support::poll_message(core).is_none(), "a message is sent");
+    assert!(core.poll_signature_request().unwrap().is_none(), "a signature is asked for");
+}
+
 /// Bytes of the application's random source, all equal to `byte`.
 pub(super) fn entropy(byte: u8) -> [u8; super::random::MIN_ENTROPY_LENGTH] {
     [byte; super::random::MIN_ENTROPY_LENGTH]

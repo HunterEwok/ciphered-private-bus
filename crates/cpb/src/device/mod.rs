@@ -1281,7 +1281,7 @@ impl<'m> Core<'m> {
     /// Whether records were given back that the core has not taken yet: it takes them with its first
     /// session, or with the time it is told next if they make it a host without a group state (`api.md`
     /// 5.3). Until then more of them may come, in any order (`api.md` 3.1).
-    const fn holds_records_not_taken(&self) -> bool {
+    pub(super) const fn holds_records_not_taken(&self) -> bool {
         matches!(self.phase, Phase::Loading)
             && !matches!(self.records_given, GivenRecords::None)
             && !self.group_taken.taken

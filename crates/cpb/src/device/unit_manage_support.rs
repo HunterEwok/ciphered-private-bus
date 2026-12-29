@@ -225,10 +225,11 @@ impl Storage {
         self.records.insert((kind.value(), index), bytes);
     }
 
-    /// Gives every record to `core`.
+    /// Gives every record to `core`, which is polled and told the time after each.
     pub(super) fn load_into(&self, core: &mut Core<'_>) {
         for ((kind, index), bytes) in &self.records {
             load_at(core, RecordKind::from_value(*kind).unwrap(), *index, bytes, SESSION_LOAD_PART).unwrap();
+            poll_between_records(core);
         }
     }
 

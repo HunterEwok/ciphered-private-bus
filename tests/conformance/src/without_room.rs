@@ -18,16 +18,17 @@ pub fn deadline_of(world: &World, device: usize) -> Option<u64> {
     world.deadlines.get(device).copied().flatten()
 }
 
-/// Starts `device` again with a core that has `places` places for its outputs.
+/// Starts `device` again with a core that has `places` places for its outputs; gives how many it had.
 ///
 /// # Errors
 ///
 /// The device does not exist or broke a rule of the interface.
-pub fn start_with_places(world: &mut World, device: usize, places: u32) -> Result<(), Failure> {
+pub fn start_with_places(world: &mut World, device: usize, places: u32) -> Result<u32, Failure> {
     world.lose_power(device)?;
-    world.devices.get_mut(device).ok_or("no such device")?.config.limits.max_queued_outputs = places;
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let before = std::mem::replace(&mut holder.config.limits.max_queued_outputs, places);
     world.start_device(device, Start::default())?;
-    Ok(())
+    Ok(before)
 }
 
 /// Whether every place of the core at `device` holds a record that its application has not answered yet.

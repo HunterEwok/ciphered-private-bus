@@ -621,6 +621,10 @@ fn holding(world: &mut World, device: usize) -> Result<Option<Holding>, Failure>
             let text = format!("holds {} records of the {} admission requests it gives", held.len(), requests.len());
             holding.find("format 8.5", &text);
         }
+        let of_copies = requests.iter().filter(|request| holding.past.copied.contains(&request.device)).count();
+        if of_copies != 0 {
+            holding.find("format 7.3, 8.5", &format!("gives {of_copies} admission requests with a copied key"));
+        }
     }
     let holds_the_host = holds_its_host(world, device, holding.state.peer_count)?;
     holding.compare_the_copied_keys(holds_the_host);

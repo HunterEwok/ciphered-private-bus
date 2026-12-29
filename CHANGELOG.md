@@ -17,6 +17,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - The Cargo profile `microcontroller`, for a microcontroller with little flash: with the cipher suite 0x0001 a group
   member takes 342 KB on an Arm Cortex-M4F, and its packets and sessions take more time. The price is in the
   [README of the C library](crates/cpb-ffi/README.md).
+- The random runs of a whole group count what their lives come to, such as rare situations, store faults and how two
+  devices stand to each other, and `tools/run_random_tests.py` gives them most of the processor time.
+- `tools/play_life.py` plays several lives, shows what each came to, and keeps the situation a life is kept for when it
+  takes steps out of it.
+- `tools/build_core_library.sh` builds the library with a chosen Cargo profile, features or target, and the devices of
+  one group in the conformance suite can have different builds of it.
 
 ### Changed
 

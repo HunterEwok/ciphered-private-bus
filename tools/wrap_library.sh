@@ -5,7 +5,8 @@
 # Makes a shared library libcpb.so of a static library of include/cpb.h, in which only the
 # functions of the header are visible (tests/cpb-sys/exports.map). The conformance suite links the
 # shared library, so that the runtime of the library, which may be Rust without the standard
-# library, never meets the runtime of the suite in one link.
+# library, never meets the runtime of the suite in one link. The library calls its own functions,
+# also when another library with the same names is in the program (-Bsymbolic).
 #
 #   sh tools/wrap_library.sh STATIC_LIBRARY OUTPUT_FOLDER [DECLARATIONS]
 #
@@ -36,5 +37,5 @@ mkdir -p "$output"
 # NATIVE_LIBRARIES and the list of functions are lists of linker options, split on purpose.
 # shellcheck disable=SC2086
 "$compiler" -shared -o "$output/libcpb.so" $undefined "$static_library" \
-    -Wl,--version-script="$exports" -Wl,-z,defs ${NATIVE_LIBRARIES:-} -lc
+    -Wl,--version-script="$exports" -Wl,-Bsymbolic -Wl,-z,defs ${NATIVE_LIBRARIES:-} -lc
 echo "wrote $output/libcpb.so"

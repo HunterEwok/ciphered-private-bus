@@ -4,7 +4,6 @@
 //! The end of a session lifetime at a time at which the core has no place for the record of the next session
 //! (`crate::without_room`), as a move of a life.
 
-use cpb_simulator::device::DEFAULT_MAX_QUEUED_OUTPUTS;
 use cpb_simulator::{Choices, World};
 
 use super::{Life, NAMES, lives, one_of};
@@ -30,7 +29,7 @@ impl Life {
         self.reach_all(world);
         let Some(member) = one_of(random, &self.honest_members(world)) else { return Ok(()) };
         let device = member.device;
-        start_with_places(world, device, FEWEST_QUEUED_OUTPUTS)?;
+        let places_before = start_with_places(world, device, FEWEST_QUEUED_OUTPUTS)?;
         self.pass_time(world, random)?;
         world.stores_held.push(device);
         let name = one_of(random, &NAMES).unwrap_or_default();
@@ -63,6 +62,7 @@ impl Life {
                 has_a_session || has_stopped,
             )?;
         }
-        start_with_places(world, device, DEFAULT_MAX_QUEUED_OUTPUTS)
+        start_with_places(world, device, places_before)?;
+        Ok(())
     }
 }

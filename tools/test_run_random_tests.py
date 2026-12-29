@@ -19,9 +19,12 @@ from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
+import random_counts
 import random_findings
+import random_shares
 import run_fuzzers
 import run_random_tests
+import run_suite_fuzzers
 import run_tests
 from random_findings import Case, Findings
 from run_random_tests import Run, SuiteFuzzer, Target
@@ -36,6 +39,7 @@ MUCH_MEMORY = 1024**5
 EXECUTABLE = 0o700
 INPUTS_OF_THE_TARGET = 12
 FAILED_INPUT = 77
+INPUTS_OF_A_PART = 300
 
 PASSES = 'echo "$CPB_FUZZ_SEED" >> seeds.txt; echo "fuzz_a: 1000 of 1600 inputs" > "$CPB_FUZZ_PROGRESS"'
 FAILS = """
@@ -49,6 +53,18 @@ exit 101
 """
 CRASHES = "echo the last words; kill -SEGV $$"
 GIVES_AND_SLEEPS = 'echo "fuzz_a: 1000 of 1600 inputs" > "$CPB_FUZZ_PROGRESS"; echo >> given.txt; sleep 1000'
+COUNTS = """
+echo "$CPB_CONFORMANCE_ONLY_SUITE $CPB_FUZZ_INPUTS" >> suites.txt
+echo '{"test":"t","lives":2,"situations":{"seldom":1,"never":0},"standings":{"Equal":1}}' > "$CPB_FUZZ_TALLY"
+"""
+FAILS_AND_GOES_ON = (
+    COUNTS
+    + """
+echo '{"observed":"CPB_FUZZ_SCHEDULE_SEED=5: lost","outcome":"failed"}' >> "$CPB_RESULTS_LOG"
+echo >> given.txt
+sleep 1000
+"""
+)
 SLEEPS = "sleep 1000 & echo $! >> children.txt; wait"
 FINDS_AN_INPUT = """
 for option; do case $option in -artifact_prefix=*) echo input > "${option#-artifact_prefix=}crash-01";; esac; done
@@ -78,6 +94,13 @@ class RunTest(unittest.TestCase):
         path.chmod(EXECUTABLE)
         program = run_tests.Program(str(path), self.folder, "tests/fuzz_inputs.rs")
         return SuiteFuzzer(name=name, suite=run_tests.CORE_SUITE, program=program)
+
+    def in_a_suite(self, script: str) -> SuiteFuzzer:
+        """A run of a group in one cipher suite."""
+        fuzzer = self.fuzzer("fuzz_a", script)
+        fuzzer.part = random_shares.Part("0x0002", 1, INPUTS_OF_A_PART)
+        fuzzer.name = "fuzz_a 0x0002"
+        return fuzzer
 
     def run_of(self, *works: run_random_tests.Work) -> Run:
         return Run(works, SEED, self.folder, self.folder / "corpus", Findings(self.folder / "findings"))
@@ -206,6 +229,78 @@ class RunTest(unittest.TestCase):
         self.assertIn("messages crash-01\n", (case / "finding.txt").read_text())
         self.assertIn("SUMMARY: AddressSanitizer", (case / "finding.txt").read_text())
         self.assertEqual(target.inputs, INPUTS_OF_THE_TARGET * target.rounds)
+
+    def test_the_time_goes_by_the_shares(self) -> None:
+        much, little = self.fuzzer("fuzz_much", "sleep 0.05"), self.fuzzer("fuzz_little", "sleep 0.05")
+        much.share = 9
+        self.go(self.run_of(much, little), lambda: much.rounds > 4 * JOBS)
+        self.assertGreater(much.rounds, 2 * little.rounds)
+
+    def test_a_round_in_one_suite_says_so_and_is_repeated_there(self) -> None:
+        fuzzer = self.in_a_suite(COUNTS + FAILS)
+        run = self.run_of(fuzzer)
+        self.go(run, lambda: fuzzer.rounds > 0)
+        self.assertIn(f"0x0002 {INPUTS_OF_A_PART}", self.lines("suites.txt"))
+        found = (self.folder / "findings" / "kind-1" / random_findings.FIRST_CASE / "finding.txt").read_text()
+        self.assertIn(
+            "to repeat it: CPB_CONFORMANCE_ONLY_SUITE=0x0002 CPB_FUZZ_SCHEDULE_SEED=5 "
+            "python3 tools/run_tests.py --suite core --filter fuzz_a\n",
+            found,
+        )
+        self.assertEqual(run.findings.of_test("fuzz_a"), fuzzer.rounds)
+
+    def test_the_counts_of_the_rounds_become_one(self) -> None:
+        fuzzer = self.in_a_suite(COUNTS)
+        self.go(self.run_of(fuzzer), lambda: fuzzer.rounds > JOBS)
+        times = fuzzer.counts["lives"] // 2
+        self.assertGreaterEqual(times, fuzzer.rounds)
+        self.assertEqual(fuzzer.counts["situations"], {"seldom": times, "never": 0})
+        self.assertEqual(fuzzer.counts["standings"], {"Equal": times})
+        self.assertEqual(fuzzer.counts[random_counts.NEVER], ["never"])
+
+    def test_a_round_that_is_stopped_leaves_its_counts_and_its_findings(self) -> None:
+        fuzzer = self.in_a_suite(FAILS_AND_GOES_ON)
+        run = self.run_of(fuzzer)
+        self.go(run, lambda: len(self.lines("given.txt")) == JOBS)
+        self.assertEqual((fuzzer.rounds, fuzzer.counts["lives"]), (0, 2 * JOBS))
+        self.assertEqual(run.findings.count(), f"{JOBS} findings of 1 kinds")
+        case = self.folder / "findings" / "kind-1" / random_findings.FIRST_CASE
+        self.assertIn("CPB_FUZZ_SCHEDULE_SEED=5 python3", (case / "finding.txt").read_text())
+
+
+class SharesTest(unittest.TestCase):
+    SUITES = ("0x0001", "0x0002", "0x0003")
+
+    def test_the_shares_are_parts_of_a_hundred(self) -> None:
+        of_groups = random_shares.RUNS_OF_A_GROUP.values()
+        self.assertEqual(sum(of_groups) + random_shares.OTHER_FUZZERS + random_shares.TARGETS, 100)
+
+    def test_the_fastest_suite_gets_half_of_a_run_of_a_group(self) -> None:
+        test, whole = next(iter(random_shares.RUNS_OF_A_GROUP.items()))
+        shares = {part.suite: part.share for part in random_shares.by_suite(test, list(self.SUITES))}
+        self.assertEqual(shares, {"0x0001": whole / 2, "0x0002": whole / 4, "0x0003": whole / 4})
+        for suites in (self.SUITES[:1], self.SUITES[1:]):
+            parts = random_shares.by_suite(test, list(suites))
+            self.assertEqual(([part.suite for part in parts], sum(part.share for part in parts)), ([*suites], whole))
+        self.assertEqual(random_shares.by_suite("fuzz_group_copies", list(self.SUITES)), [])
+
+    def test_every_suite_of_a_run_of_a_group_is_a_work_of_its_own(self) -> None:
+        program = run_tests.Program("/bin/true", Path("/"), "tests/fuzz_lives.rs")
+        fuzzers = [
+            run_suite_fuzzers.Fuzzer(run_tests.CORE_SUITE, program, test)
+            for test in ("fuzz_lives_of_a_group", "fuzz_a", "fuzz_b")
+        ]
+        with (
+            mock.patch.object(run_tests, "SUITES", {run_tests.CORE_SUITE: ()}),
+            mock.patch.object(run_tests, "supported_cipher_suites", return_value=list(self.SUITES)),
+            mock.patch.object(run_suite_fuzzers, "fuzzers_of", return_value=fuzzers),
+        ):
+            works = run_random_tests.suite_works() or []
+        names = [f"fuzz_lives_of_a_group {suite}" for suite in self.SUITES]
+        self.assertEqual([work.name for work in works], [*names, "fuzz_a", "fuzz_b"])
+        self.assertEqual([work.share for work in works][-2:], [random_shares.OTHER_FUZZERS / 2] * 2)
+        works[0].started[0] = 1
+        self.assertEqual([work.started for work in works[1:]], [{}] * (len(works) - 1))
 
 
 class MainTest(unittest.TestCase):

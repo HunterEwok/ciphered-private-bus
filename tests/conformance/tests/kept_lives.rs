@@ -4,13 +4,16 @@
 //! Lives of a group of core devices that are written down (`cpb_conformance::scripts`).
 //!
 //! `kept_lives_of_a_group` plays the files of `kept-lives`: lives that once went wrong, or that have to keep
-//! coming about. `CPB_KEPT_LIVES` names another file or folder to play in their place; a life that fails then adds
-//! the account of its run (`cpb_conformance::account`), and a line with the kind of its finding to the file that
-//! `CPB_FUZZ_PROGRESS` names. `tools/play_life.py` plays one life so. The finding of any test of this file ends with
-//! the script of its life, which is such a file as it stands.
+//! coming about. Each says in its lines `reaches` what it has to come to (`cpb_conformance::reached`), and one that
+//! ends well without coming to it MISSED its situation, which fails the test too: it tries nothing any more.
+//! `CPB_KEPT_LIVES` names another file or folder to play in their place; a life that fails then adds the account of
+//! its run (`cpb_conformance::account`), and the file that `CPB_FUZZ_PROGRESS` names gets a line for each thing a life
+//! came to, for what it missed and for the kind of its finding. `tools/play_life.py` plays lives so. The finding of any
+//! test of this file ends with the script of its life, which is such a file once it says what it reaches.
 //!
-//! `fuzz_written_lives_of_a_group` plays random scripts: `CPB_FUZZ_INPUTS` steps in lives of `MOST_STEPS`. The
-//! seed of a life says its script, and `CPB_FUZZ_SCHEDULE_SEED` plays the life of one seed.
+//! `fuzz_written_lives_of_a_group` plays random scripts: `CPB_FUZZ_INPUTS` steps in lives of `MOST_STEPS`. One in
+//! `ONE_FROM_A_KEPT_LIFE` begins with the steps of a kept life and goes on by chance. The seed of a life says its
+//! script, and `CPB_FUZZ_SCHEDULE_SEED` plays the life of one seed.
 //!
 //! `long_speed_of_written_lives` measures how many lives a core plays in a second, and what takes the time: it
 //! writes a line for each cipher suite to the file that `CPB_FUZZ_PROGRESS` names. How a life ends is not its
@@ -28,19 +31,22 @@ use std::time::Duration;
 
 use cpb_conformance::found::name_of;
 use cpb_conformance::observe::{require_suites, supported_suites};
-use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Player, Script, Times};
+use cpb_conformance::reached::{Situation, counted};
+use cpb_conformance::schedules::pick;
+use cpb_conformance::scripts::{Beginning, Judged, MOST_STEPS, Played, Player, Script, Times};
+use cpb_conformance::tally::{KEPT_LIFE_EXTENSION, KEPT_LIVES, Tally};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, fuzz, record};
 use cpb_simulator::{Random, World};
 use cpb_sys::cpb_cipher_suite;
 
 /// The variable that names a file or a folder of lives to play in place of `KEPT_LIVES`.
 const KEPT_LIVES_VARIABLE: &str = "CPB_KEPT_LIVES";
-/// The folder of the lives that are kept.
-const KEPT_LIVES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/kept-lives");
-/// What the name of a kept life ends with.
-const KEPT_LIFE_EXTENSION: &str = "txt";
+/// The interface, whose functions a kept life may name.
+const HEADER: &str = include_str!("../../../include/cpb.h");
 /// The seed of the random scripts, unless `CPB_FUZZ_SEED` gives another; each life mixes in its number.
 const SEED: u64 = 0x5343_5249_5054;
+/// Of so many random lives one begins as a kept life does: chance alone never comes to what some of them reach.
+const ONE_FROM_A_KEPT_LIFE: u64 = 8;
 /// How long lives are played in each cipher suite to measure their speed.
 const MEASURED_IN_A_SUITE: Duration = Duration::from_secs(20);
 
@@ -75,20 +81,61 @@ fn script_in(path: &Path) -> Result<Script, Failure> {
     Ok(Script::from_text(&text).map_err(|error| format!("{}: {error}", path.display()))?)
 }
 
-/// The kept lives are read: a file with a mistake would try nothing.
+/// The kept lives are read: a file with a mistake would try nothing. Each says what it reaches; one that
+/// `CPB_KEPT_LIVES` names need not, such as the finding of a random life.
 #[test]
 fn kept_lives_are_scripts() -> Result<(), Failure> {
-    for path in files_at(&place_asked().unwrap_or_else(|| PathBuf::from(KEPT_LIVES)))? {
+    let asked = place_asked();
+    let need_not_reach = asked.is_some();
+    for path in files_at(&asked.unwrap_or_else(|| PathBuf::from(KEPT_LIVES)))? {
         let script = script_in(&path)?;
+        let fails = |what: String| Err(Failure::from(format!("{} {what}", path.display())));
         if script.steps.is_empty() {
-            return Err(Failure::from(format!("{} has no step", path.display())));
+            return fails("has no step".to_owned());
+        }
+        if script.reaches.is_empty() && !need_not_reach {
+            return fails("does not say what it reaches".to_owned());
+        }
+        let is_declared = |function: &&str| HEADER.contains(&format!("{function}("));
+        if let Some(function) =
+            script.reaches.iter().filter_map(Situation::function).find(|function| !is_declared(function))
+        {
+            return fails(format!("reaches a status of {function}, which include/cpb.h does not declare"));
         }
     }
     Ok(())
 }
 
-/// Every kept life comes to its end by the text; one of a cipher suite the library does not support is played in
-/// the first that it does.
+/// Notes what a life came to in the file `CPB_FUZZ_PROGRESS`, for `tools/play_life.py`.
+fn note_what_came(name: &str, life: &Played) {
+    fuzz::note(&format!("life {name}"));
+    for (situation, times) in counted(&life.reached) {
+        fuzz::note(&format!("reached {times} x {situation}"));
+    }
+    if let Some(missed) = life.missed.as_ref().and_then(|missed| missed.lines().next()) {
+        fuzz::note(&format!("missed {missed}"));
+    }
+    if let Some(kind) = &life.kind {
+        fuzz::note(&format!("finding {}: {kind}", name_of(kind)));
+    }
+}
+
+/// Records that a kept life came to its end but not to what it is kept for.
+fn record_a_miss(test: &str, name: &str, missed: &str) -> Result<String, Failure> {
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "a measure of the tests",
+        expected: "a kept life comes to what its file says that it reaches: otherwise it tries nothing",
+        strength: Strength::Required,
+    };
+    let observed = format!("{name}: MISSED: {missed}");
+    record(&World::new(SEED), claim, &observed, false)?;
+    Ok(observed)
+}
+
+/// Every kept life comes to its end by the text, and to what its file says that it reaches; one of a cipher suite
+/// the library does not support is played in the first that it does.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn kept_lives_of_a_group() -> Result<(), Failure> {
@@ -107,8 +154,11 @@ fn kept_lives_of_a_group() -> Result<(), Failure> {
         }
         let name = path.display().to_string();
         let life = player.play(&name, &script, Judged::FullLoad, is_told)?;
-        if let Some(kind) = life.kind.filter(|_| is_told) {
-            fuzz::note(&format!("finding {}: {kind}", name_of(&kind)));
+        if is_told {
+            note_what_came(&name, &life);
+        }
+        if let Some(missed) = life.missed.as_ref().filter(|_| life.finding.is_none()) {
+            failed.push(record_a_miss(TEST, &name, missed)?);
         }
         failed.extend(life.finding);
     }
@@ -116,9 +166,13 @@ fn kept_lives_of_a_group() -> Result<(), Failure> {
 }
 
 /// The random script of the life with the seed `seed`: the seed alone says it.
-fn script_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<Script> {
+fn script_of(seed: u64, suites: &[cpb_cipher_suite], kept: &[Script]) -> Option<Script> {
     let suite = suites.get(fuzz::turn_of(0, SEED ^ seed, 1, suites.len())).copied()?;
-    Some(Script::random(&mut Random::new(seed), suite, MOST_STEPS))
+    let mut random = Random::new(seed);
+    if random.chance(1, ONE_FROM_A_KEPT_LIFE) {
+        return Some(kept.get(pick(&mut random, kept.len()))?.gone_on_with(&mut random, suite, MOST_STEPS));
+    }
+    Some(Script::random(&mut random, suite, MOST_STEPS))
 }
 
 /// Random scripts: whatever the order of the steps, the core devices do what the text says.
@@ -133,10 +187,11 @@ fn fuzz_written_lives_of_a_group() -> Result<(), Failure> {
     let lives = fuzz::inputs().div_ceil(steps).max(1);
     let asked = fuzz::schedule_seed_asked()?;
     let seeds = asked.map_or_else(|| (0..lives).map(|life| run_seed ^ life).collect(), |asked| vec![asked]);
-    let mut player = Player::new(TEST);
+    let kept = files_at(Path::new(KEPT_LIVES))?.iter().map(|path| script_in(path)).collect::<Result<Vec<_>, _>>()?;
+    let mut player = Player::counting(TEST, Tally::begin(TEST)?);
     let mut failed = Vec::new();
     for (played, seed) in (1_u64..).zip(seeds) {
-        let script = script_of(seed, &suites).ok_or("no script for the seed")?;
+        let script = script_of(seed, &suites, &kept).ok_or("no script for the seed")?;
         let name = format!("{}={seed}", fuzz::SCHEDULE_SEED_VARIABLE);
         failed.extend(player.play(&name, &script, Judged::FullLoad, asked.is_some())?.finding);
         fuzz::progress(TEST, played.saturating_mul(steps), lives.saturating_mul(steps));

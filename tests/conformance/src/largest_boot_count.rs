@@ -5,6 +5,9 @@
 //! the record of the boot count comes from another device, which raised its own to a value near the largest one
 //! (format 7.3); a device that starts from that record reaches the largest boot count by its own starts.
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
@@ -67,6 +70,26 @@ pub fn record_near_the_largest_boot_count(
     let device = world.devices.get(raised).ok_or("no such device")?;
     let kept = device.store.get(name).cloned().ok_or("the device keeps no boot count")?;
     Ok((name, kept))
+}
+
+/// As `record_near_the_largest_boot_count`, made once for each cipher suite and kept for the later calls.
+///
+/// # Errors
+///
+/// As `record_near_the_largest_boot_count`.
+pub fn kept_record_near_the_largest_boot_count(
+    test: &str,
+    suite: cpb_cipher_suite,
+) -> Result<(RecordName, Record), Failure> {
+    static KEPT: Mutex<BTreeMap<u32, (RecordName, Record)>> = Mutex::new(BTreeMap::new());
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(record) = kept.get(&suite.0) {
+        return Ok(record.clone());
+    }
+    let record = record_near_the_largest_boot_count(test, suite)?;
+    kept.insert(suite.0, record.clone());
+    drop(kept);
+    Ok(record)
 }
 
 /// The device, which holds no group yet, starts again from its own records with `boot_count` in place of that of

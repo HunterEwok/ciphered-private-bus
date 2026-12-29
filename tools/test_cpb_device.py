@@ -737,6 +737,27 @@ class GroupCopyTest(unittest.TestCase):
                     self.assertIsNone(self.failed(device, copied))
                 self.assertEqual(self.member.epoch, 0)
 
+    def test_a_new_host_keeps_the_owner_key_updates_of_the_copy(self) -> None:
+        """It may have come to the group after some of them, and a member left in an earlier epoch needs them."""
+        updates = [self.owner.key_update(advance=True) for _ in range(TWO_EPOCHS)]
+        state = self.state()
+        copied = self.owner.group_copy(state, updates)
+        self.member.take_from_owner(updates, copied)
+        epochs = [update["group"]["epoch"] for update in self.member.owner_key_updates]
+        self.assertEqual(epochs, list(range(TWO_EPOCHS)))
+        late = Device(STATE_SUITE, b"late", b"late")
+        late.bootstrap_into(self.member.group)
+        late.take_from_owner([], copied)
+        self.assertEqual(late.owner_key_updates, self.member.owner_key_updates)
+
+    def test_a_device_forgets_the_updates_of_a_group_it_left(self) -> None:
+        earlier = self.member.group
+        self.member.take_from_owner([self.owner.key_update(advance=True)])
+        self.member.bootstrap_into(self.member.group)
+        self.assertEqual(len(self.member.owner_key_updates), 1)
+        self.member.bootstrap_into(earlier)
+        self.assertEqual(self.member.owner_key_updates, [])
+
     def test_a_wrong_copy_fails_the_check_of_what_is_wrong(self) -> None:
         state, earlier_proof = self.state(), self.owner.recovery_key_proof()
         first, second = (self.owner.key_update(advance=True) for _ in range(TWO_EPOCHS))

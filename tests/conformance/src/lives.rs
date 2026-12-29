@@ -16,11 +16,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{CapturedOutputs, Choices, Faults, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_simulator::{AdmissionRequest, CapturedOutputs, Choices, Faults, Participant, Start, World};
+use cpb_sys::{
+    cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_role, cpb_status, cpb_stop_reason,
+};
 
 use crate::Failure;
 use crate::account::NamedDevice;
+use crate::builds::can_host;
 use crate::captured::{
     Captured, CapturedDevice, Content, bytes_change, bytes_of, captured_host_with_members, holds_pipe_with, join,
     join_captured_host, owner_held_group, sealed,
@@ -32,15 +35,24 @@ use crate::group::{
     held_admission_requests, new_device, one_for_each_device, settle_network, state_of, step, step_ok,
 };
 use crate::json::{self, Value};
+use crate::largest_boot_count::{kept_record_near_the_largest_boot_count, start_near_the_largest_boot_count};
 use crate::manage::{
     self, Change, FormerHost, approve_in_flight, approve_on_captured_host, approve_on_new_host, close_group_in_flight,
     move_host_to_captured_in_flight, update_owner_key_in_flight, update_owner_key_on,
 };
+use crate::open_codes::may_have_no_place_left;
 use crate::owed::{reason_of_a_stop, what_followed};
+use crate::reached::Role;
+use crate::refused_session::{had_no_place_left, is_refused_session, session_shown};
 use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
+use crate::tally::Weight;
+use store_faults::StoreFaults;
 
+mod applications;
+mod changes;
 mod session_ends;
+pub mod store_faults;
 mod stories;
 
 /// Core devices besides the host at the start of a life.
@@ -120,14 +132,46 @@ pub enum Move {
     /// A group member begins a session, and its transfer to the host overtakes what it sent there before
     /// (format 7.5, 9.13).
     OvertakenPackets,
+    /// One of the next store requests goes wrong: it fails, or the power of the device fails with it.
+    FailingRecord,
+    /// The application of a core device becomes slow to answer its store requests or to take its messages or its
+    /// events, or its core begins again with room for the fewest outputs; or a slow one catches up.
+    SlowApplication,
+    /// The application of a device answers some of the store requests that wait, the oldest first.
+    LateAnswers,
+    /// A device with few sessions left before the largest boot count begins to bootstrap (format 13.2).
+    LastSessions,
+    /// The packets between two core devices are lost since one of them began a session, and it opens a transfer to the
+    /// other (format 7.5, 9.13).
+    LostPackets,
+    /// The group owner begins to close the group, and updates the owner key before the closure is signed
+    /// (format 6.6, 11.4).
+    ClosureLeftBehind,
+    /// A captured group member is removed, bootstraps again under the same key and is admitted, while messages for it
+    /// may wait in the host (format 7.6, 9.7).
+    KeyAdmittedAgain,
+    /// The host orders suspensions in a row, and the group owner approves a group state, while a device answers its
+    /// store requests late, leaves its events or loses a write (format 6.7, 9.6, 9.7).
+    ChangesInARow,
     /// The session lifetime of a group member ends while its core has no place for the record of the next session
     /// (format 7.1, C.3; api.md 5.2).
     SessionEndWithoutRoom,
 }
 
+/// What a move asks of the storage of the core devices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storage {
+    /// Nothing: a store request may go wrong in it, since the life relies on no outcome of a call.
+    MayFail,
+    /// The host has stored everything when the move begins, so that it takes what the group owner approves.
+    HostReady,
+    /// Every device stores what it is asked to at once.
+    Works,
+}
+
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 24] = [
+    pub const OPTIONAL: [Self; 32] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -151,16 +195,28 @@ impl Move {
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
         Self::OvertakenPackets,
+        Self::FailingRecord,
+        Self::SlowApplication,
+        Self::LateAnswers,
+        Self::LastSessions,
+        Self::LostPackets,
+        Self::ClosureLeftBehind,
+        Self::KeyAdmittedAgain,
+        Self::ChangesInARow,
         Self::SessionEndWithoutRoom,
     ];
 
     /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
     /// least one.
-    pub const STORIES: [Self; 5] = [
+    pub const STORIES: [Self; 9] = [
         Self::HeardOfACopy,
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
         Self::OvertakenPackets,
+        Self::LostPackets,
+        Self::ClosureLeftBehind,
+        Self::KeyAdmittedAgain,
+        Self::ChangesInARow,
         Self::SessionEndWithoutRoom,
     ];
 
@@ -168,12 +224,25 @@ impl Move {
     #[must_use]
     pub const fn last_situations(self) -> &'static [&'static str] {
         match self {
-            Self::HeardOfACopy => &[stories::ADDRESSED_HEARD, stories::PLAIN_HEARD],
+            Self::HeardOfACopy => &[stories::ADDRESSED_HEARD, stories::PLAIN_HEARD, stories::SAME_COUNT_HEARD],
             Self::RevocationTakenBack => &[stories::PACKETS_AGAIN],
             Self::NewHostNotHeard => &[stories::PASSED_ON_UNHEARD],
             Self::OvertakenPackets => &[stories::OVERTOOK],
+            Self::LostPackets => &[stories::SENT_AFTER_A_LOSS],
+            Self::ClosureLeftBehind => &[stories::UPDATED_AFTER_A_CLOSURE],
+            Self::KeyAdmittedAgain => &[stories::ADMITTED_AGAIN, stories::COPIED_BEFORE_ADMITTED],
+            Self::ChangesInARow => &[changes::FOLLOWED],
             Self::SessionEndWithoutRoom => &[session_ends::ENDED_WITHOUT_ROOM],
             _ => &[],
+        }
+    }
+
+    /// What the move is to the length of a life.
+    #[must_use]
+    pub const fn weight(self) -> Weight {
+        match self {
+            Self::Deliver | Self::Rest | Self::FailingRecord | Self::LateAnswers => Weight::Delivers,
+            _ => Weight::Acts,
         }
     }
 
@@ -182,8 +251,35 @@ impl Move {
     pub fn needs_a_captured_host(self) -> Option<bool> {
         match self {
             Self::Revocation | Self::RevocationTakenBack | Self::NewHostNotHeard => Some(true),
-            Self::OvertakenPackets => Some(false),
+            Self::OvertakenPackets | Self::ClosureLeftBehind | Self::KeyAdmittedAgain | Self::ChangesInARow => {
+                Some(false)
+            }
             _ => None,
+        }
+    }
+
+    /// What the move asks of the storage of the core devices.
+    #[must_use]
+    pub const fn storage(self) -> Storage {
+        match self {
+            Self::NextGroupState
+            | Self::Permission
+            | Self::Removal
+            | Self::Bootstrapping
+            | Self::LastSessions
+            | Self::Admission
+            | Self::OwnerKeyUpdate => Storage::HostReady,
+            Self::NewHost
+            | Self::Copy
+            | Self::HeardOfACopy
+            | Self::NewHostNotHeard
+            | Self::OvertakenPackets
+            | Self::LostPackets
+            | Self::ClosureLeftBehind
+            | Self::KeyAdmittedAgain
+            | Self::ChangesInARow
+            | Self::SessionEndWithoutRoom => Storage::Works,
+            _ => Storage::MayFail,
         }
     }
 }
@@ -233,8 +329,20 @@ pub struct Life {
     /// The lines that the last certificate of a captured host names, by key reference.
     suspended: BTreeSet<Vec<u8>>,
     revoked: BTreeSet<Vec<u8>>,
+    /// The removed captured devices whose key a host reported copied: the group owner admits none of them again.
+    copied_before_admitted: BTreeSet<Vec<u8>>,
     /// The device cut off.
     cut_off: Option<Participant>,
+    /// The core devices that began to bootstrap and that the group owner has not admitted.
+    arriving: Vec<Member>,
+    /// Those that began with few sessions left before the largest boot count.
+    near_their_last_session: Vec<usize>,
+    /// The device whose core has room for the fewest outputs: the group owner does not make it the host.
+    with_few_outputs: Option<usize>,
+    /// Whether an application was slow at any time.
+    had_a_slow_application: bool,
+    /// The store requests that go wrong.
+    pub storage: StoreFaults,
     /// How many devices began to bootstrap.
     added: usize,
     /// How many devices the group owner removed with a `Removal`.
@@ -315,7 +423,13 @@ impl Life {
             copied: None,
             suspended: BTreeSet::new(),
             revoked: BTreeSet::new(),
+            copied_before_admitted: BTreeSet::new(),
             cut_off: None,
+            arriving: Vec::new(),
+            near_their_last_session: Vec::new(),
+            with_few_outputs: None,
+            had_a_slow_application: false,
+            storage: StoreFaults::default(),
             added: 0,
             taken_out: 0,
             met: BTreeMap::new(),
@@ -333,10 +447,29 @@ impl Life {
         &self.met
     }
 
+    /// What a core device is in the group as the group owner knows it; none for a device it does not know of.
+    #[must_use]
+    pub fn role_of(&self, device: usize) -> Option<Role> {
+        let is_the_device = |member: &Member| member.device == device;
+        match &self.copied {
+            Some((_, copy)) if *copy == device => Some(Role::Copy),
+            Some((copied, _)) if is_the_device(copied) => Some(Role::CopiedMember),
+            _ if self.removed.iter().any(is_the_device) => Some(Role::RemovedDevice),
+            _ => self.group.role_of(device),
+        }
+    }
+
     /// Every core device with its key reference, for the account of a run.
     #[must_use]
     pub fn named_devices(&self) -> Vec<NamedDevice> {
         self.core_devices().into_iter().map(|member| (member.device, member.reference)).collect()
+    }
+
+    /// The key references that the group state names, the host's among them.
+    #[must_use]
+    pub fn named_keys(&self) -> BTreeSet<Vec<u8>> {
+        let members = self.members().into_iter().map(|member| member.reference().to_vec());
+        members.chain([self.group.host.reference.clone()]).collect()
     }
 
     fn meet(&mut self, situation: &'static str) {
@@ -350,9 +483,11 @@ impl Life {
         host.into_iter().chain(&self.group.members).chain(&self.removed).cloned().collect()
     }
 
-    /// The core devices that run and have not stopped, whether the group owner has removed them or not.
+    /// The core devices that run and have not stopped, whether the group owner has removed them or has not admitted
+    /// them yet.
     fn living(&self, world: &mut World) -> Vec<Member> {
-        self.core_devices().into_iter().filter(|member| lives(world, member.device)).collect()
+        let devices = self.core_devices().into_iter().chain(self.arriving.iter().cloned());
+        devices.filter(|member| lives(world, member.device)).collect()
     }
 
     /// The core group members that no attacker holds a copy of and that have not stopped.
@@ -399,14 +534,23 @@ impl Life {
                 self.host_of_a_kind(world, test, random, is_captured)?;
             }
         }
+        self.begin_step(world, step.storage())?;
+        let taken = self.act(world, test, random, step);
+        self.storage.take_back(world);
+        taken?;
+        Ok(world.observe()?)
+    }
+
+    fn act(&mut self, world: &mut World, test: &str, random: &mut dyn Choices, step: Move) -> Result<(), Failure> {
         match step {
             Move::Deliver => self.deliver_some(world, random)?,
             Move::Rest => self.rest(world)?,
             Move::Transfer => self.transfer(world, random)?,
             Move::CapturedTransfer => self.captured_transfer(world, random)?,
-            Move::NewSession => self.new_session(world, random)?,
+            Move::NewSession => self.new_session(world, test, random)?,
             Move::PowerFailure => {
                 if let Some(member) = one_of(random, &self.living(world)) {
+                    self.finish_who_is_in_the_group(world)?;
                     world.lose_power(member.device)?;
                     world.start_device(member.device, Start::default())?;
                 }
@@ -422,7 +566,8 @@ impl Life {
             }
             Move::Permission => self.permission(world, test, random)?,
             Move::Removal => self.removal(world, test, random)?,
-            Move::Bootstrapping => self.bootstrapping(world, test)?,
+            Move::Bootstrapping => self.bootstrapping(world, test, false)?,
+            Move::LastSessions => self.bootstrapping(world, test, true)?,
             Move::Admission => self.admission(world, test)?,
             Move::OwnerKeyUpdate => {
                 update_owner_key_in_flight(world, test, &self.group)?;
@@ -441,9 +586,16 @@ impl Life {
             Move::RevocationTakenBack => self.revocation_taken_back(world, random)?,
             Move::NewHostNotHeard => self.new_host_not_heard(world, random)?,
             Move::OvertakenPackets => self.overtaken_packets(world, random)?,
+            Move::FailingRecord => self.failing_record(world, test, random)?,
+            Move::SlowApplication => self.slow_application(world, test, random)?,
+            Move::LateAnswers => applications::late_answers(world, random)?,
+            Move::LostPackets => self.lost_packets(world, random)?,
+            Move::ClosureLeftBehind => self.closure_left_behind(world, test, random)?,
+            Move::KeyAdmittedAgain => self.key_admitted_again(world, test, random)?,
+            Move::ChangesInARow => self.changes_in_a_row(world, test, random)?,
             Move::SessionEndWithoutRoom => self.session_end_without_room(world, test, random)?,
         }
-        Ok(world.observe()?)
+        Ok(())
     }
 
     /// Takes what the device cut off sent off the network.
@@ -482,10 +634,20 @@ impl Life {
 
     /// The sender is a ready device, if there is one: another is refused.
     fn transfer(&self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
-        let living = self.living(world);
-        let mut is_ready = |member: &Member| state_of(world, member.device).is_ok_and(|state| state.ready);
-        let ready: Vec<Member> = living.iter().filter(|member| is_ready(member)).cloned().collect();
-        let Some(sender) = one_of(random, if ready.is_empty() { &living } else { &ready }) else { return Ok(()) };
+        // One that no group state names yet is refused every receiver.
+        let is_new = !self.arriving.is_empty() && random.chance(1, 4);
+        let living = if is_new { self.arriving.clone() } else { self.living(world) };
+        let living: Vec<Member> = living.into_iter().filter(|member| lives(world, member.device)).collect();
+        let mut shows = |member: &Member, is_so: fn(&cpb_core_state) -> bool| {
+            state_of(world, member.device).is_ok_and(|state| is_so(&state))
+        };
+        let in_a_group: Vec<Member> = living
+            .into_iter()
+            .filter(|member| shows(member, |state| state.role != cpb_role::CPB_ROLE_OUTSIDE))
+            .collect();
+        let ready: Vec<Member> =
+            in_a_group.iter().filter(|member| shows(member, |state| state.ready)).cloned().collect();
+        let Some(sender) = one_of(random, if ready.is_empty() { &in_a_group } else { &ready }) else { return Ok(()) };
         let mut receivers: Vec<Vec<u8>> = self.core_devices().into_iter().map(|member| member.reference).collect();
         receivers.extend(self.holders.iter().map(|holder| holder.reference.clone()));
         receivers.retain(|reference| *reference != sender.reference);
@@ -541,17 +703,59 @@ impl Life {
         Ok(pairs)
     }
 
-    fn new_session(&self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
+    /// The application of a core host that has yet to store a group state with other group members answers what waits,
+    /// as before a device may lose its power: that group state would be lost, and the group owner of a life does not
+    /// repeat an admission or a removal.
+    fn finish_who_is_in_the_group(&self, world: &mut World) -> Result<(), Failure> {
+        let host = self.group.host.device;
+        let waits = world.devices.get(host).is_some_and(|holder| !holder.store.pending().is_empty());
+        if self.group.captured_host.is_some() || !waits {
+            return Ok(());
+        }
+        let (_, held) = world.shown_group_state(host, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_HOSTED)?;
+        let others = self.group.members.iter().chain(&self.group.captured);
+        let named = others.chain([&self.group.host]).count();
+        if held.is_some_and(|held| usize::from(held.line_count) != named) {
+            world.answer_held_stores(host)?;
+        }
+        Ok(())
+    }
+
+    fn new_session(&mut self, world: &mut World, test: &str, random: &mut dyn Choices) -> Result<(), Failure> {
         let core = self.living(world).into_iter().map(Acting::Core);
         let devices: Vec<Acting> = core.chain(self.holders.iter().cloned().map(Acting::Captured)).collect();
         match one_of(random, &devices) {
-            Some(Acting::Core(member)) => {
-                world.start_session(member.device)?;
-            }
+            Some(Acting::Core(member)) => self.new_session_of(world, test, random, member.device)?,
             Some(Acting::Captured(holder)) => {
                 self.captured()?.command(world, &holder, "start_session", [])?;
             }
             None => {}
+        }
+        Ok(())
+    }
+
+    /// The core at `device` begins a session. One that refuses it for want of room holds what it held, and half of
+    /// the time its application answers what waits and begins the session then (`refused_session`).
+    pub(super) fn new_session_of(
+        &mut self,
+        world: &mut World,
+        test: &str,
+        random: &mut dyn Choices,
+        device: usize,
+    ) -> Result<(), Failure> {
+        const SECTION: &str = "api.md 5.2, 10";
+        let before = session_shown(&state_of(world, device)?);
+        let call = world.start_session(device)?;
+        if !is_refused_session(&call) {
+            return Ok(());
+        }
+        self.meet("sessions refused for want of room");
+        let after = session_shown(&state_of(world, device)?);
+        step(world, test, SECTION, &format!("a refused session changes nothing: {before}"), &after, before == after)?;
+        if random.chance(1, 2) {
+            applications::catches_up(world, device)?;
+            let call = world.start_session(device)?;
+            step_ok(world, test, SECTION, call)?;
         }
         Ok(())
     }
@@ -642,7 +846,21 @@ impl Life {
         Ok(())
     }
 
-    fn bootstrapping(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
+    /// The core host issues a bootstrapping code; none if the codes of moves before took every place, for new devices
+    /// that the host answered not (format 8.2).
+    fn code_of_the_host(&mut self, world: &mut World, test: &str) -> Result<Option<Vec<u8>>, Failure> {
+        let host = self.group.host.device;
+        let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        if call.status == cpb_status::CPB_STATUS_CAPACITY && may_have_no_place_left(world, host) {
+            self.meet("bootstrapping codes without a place");
+            return Ok(None);
+        }
+        step_ok(world, test, "api.md 7.2, format 8.1", call)?;
+        Ok(Some(issued.code))
+    }
+
+    /// A new device begins with a code of the host, `with_few_sessions` before the largest boot count or not.
+    fn bootstrapping(&mut self, world: &mut World, test: &str, with_few_sessions: bool) -> Result<(), Failure> {
         if self.added >= MOST_ADDED {
             return Ok(());
         }
@@ -652,11 +870,18 @@ impl Life {
             let issued = self.captured()?.command(world, host, "issue_code", [])?;
             bytes_of(&issued, "code")?
         } else {
-            let (call, issued) = world.issue_bootstrapping_code(self.group.host.device, CODE_VALID_SECONDS, None)?;
-            step_ok(world, test, "api.md 7.2, format 8.1", call)?;
-            issued.code
+            let Some(code) = self.code_of_the_host(world, test)? else { return Ok(()) };
+            code
         };
         let device = new_device(world, test, &name, self.group.suite)?;
+        if with_few_sessions {
+            let record = kept_record_near_the_largest_boot_count(test, self.group.suite)?;
+            start_near_the_largest_boot_count(world, test, device, record)?;
+            self.near_their_last_session.push(device);
+            self.meet("devices with few sessions left");
+        }
+        let (key, reference) = (world.device_key(device)?, world.key_reference_of(device)?);
+        self.arriving.push(Member { device, key, reference, line: 0, name: name.clone().into_bytes() });
         let call = world.start_bootstrapping(device, &code, name.as_bytes())?;
         step_ok(world, test, "api.md 7.2, format 8.2", call)
     }
@@ -669,8 +894,10 @@ impl Life {
             let named = self.group.members.iter().chain(&self.group.captured).chain(&self.removed);
             named.chain([&self.group.host]).any(|member| member.key == key)
         };
-        let requests: Vec<_> =
-            one_for_each_device(requests).into_iter().filter(|request| !is_named(&request.device_key)).collect();
+        let is_admitted = |request: &AdmissionRequest| {
+            !is_named(&request.device_key) && !self.copied_before_admitted.contains(&request.device)
+        };
+        let requests: Vec<_> = one_for_each_device(requests).into_iter().filter(is_admitted).collect();
         if requests.is_empty() {
             return Ok(());
         }
@@ -707,7 +934,8 @@ impl Life {
             let call = manage::approve_draft(world, &self.group, host)?;
             step_ok(world, test, "api.md 8.3, format 11.3", call)?;
         }
-        add_admitted(world, &mut self.group, lines)?;
+        let admitted = add_admitted(world, &mut self.group, lines)?;
+        self.arriving.retain(|device| admitted.iter().all(|member| member.device != device.device));
         self.forget_the_certificate();
         self.meet("admissions");
         Ok(())
@@ -717,7 +945,10 @@ impl Life {
     fn candidates(&self, world: &mut World) -> Result<Vec<Acting>, Failure> {
         let mut candidates = Vec::new();
         for member in self.honest_members(world) {
-            if state_of(world, member.device)?.role == cpb_role::CPB_ROLE_MEMBER {
+            let is_named = state_of(world, member.device)?.role == cpb_role::CPB_ROLE_MEMBER;
+            let goes_on = !self.near_their_last_session.contains(&member.device);
+            let can_be_one = can_host(world, member.device) && self.with_few_outputs != Some(member.device);
+            if is_named && goes_on && can_be_one {
                 candidates.push(Acting::Core(member));
             }
         }
@@ -779,6 +1010,8 @@ impl Life {
         let was_captured = self.group.captured_host.is_some();
         match new_host {
             Acting::Core(member) => {
+                // What the group owner does next on the new host waits for the records of the step before.
+                applications::is_slow_no_more(world, member.device)?;
                 if !give_last_copy(world, &self.group, member.device)? {
                     return Ok(false);
                 }
@@ -918,12 +1151,21 @@ impl Life {
         random: &mut dyn Choices,
         is_cut_off: bool,
     ) -> Result<(), Failure> {
-        let members = self.honest_members(world);
-        if self.copied.is_some() || members.len() <= LEAST_CORE_MEMBERS {
+        if self.copied.is_some() {
+            return Ok(());
+        }
+        let arriving: Vec<Member> =
+            self.arriving.iter().filter(|device| lives(world, device.device)).cloned().collect();
+        let is_new = !arriving.is_empty() && random.chance(1, 3);
+        let members = if is_new { arriving } else { self.honest_members(world) };
+        if !is_new && members.len() <= LEAST_CORE_MEMBERS {
             return Ok(());
         }
         let Some(member) = one_of(random, &members) else { return Ok(()) };
-        if state_of(world, member.device)?.role != cpb_role::CPB_ROLE_MEMBER {
+        if !is_new && state_of(world, member.device)?.role != cpb_role::CPB_ROLE_MEMBER {
+            return Ok(());
+        }
+        if has_no_session_after(world, member.device)? {
             return Ok(());
         }
         if is_cut_off {
@@ -940,26 +1182,12 @@ impl Life {
         Ok(())
     }
 
-    /// A device loses its power and starts again from the records it holds, unless it stopped: what a failed write
-    /// left undone is done after a restart at the latest (api.md 5.2).
-    ///
-    /// # Errors
-    ///
-    /// The device broke a rule of the interface.
-    pub fn starts_again(world: &mut World, device: usize) -> Result<(), Failure> {
-        if lives(world, device) {
-            world.lose_power(device)?;
-            world.start_device(device, Start::default())?;
-            world.observe()?;
-        }
-        Ok(())
-    }
-
-    /// The life ends in quiet: the network loses nothing and reaches everyone, and the copy of a device has no
-    /// power.
+    /// The life ends in quiet: the network loses nothing and reaches everyone, storage works, no application is slow,
+    /// and the copy of a device has no power.
     fn quiet(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         world.faults = Faults::default();
         self.reach_all(world);
+        applications::catch_up(world)?;
         if let Some((_, copy)) = &self.copied {
             world.devices.get_mut(*copy).ok_or("no such device")?.power_off();
         }
@@ -978,7 +1206,7 @@ impl Life {
         }
         for member in self.living(world) {
             // Hearing the session of another device may have stopped this one.
-            if lives(world, member.device) {
+            if lives(world, member.device) && !has_no_session_after(world, member.device)? {
                 let call = world.start_session(member.device)?;
                 step_ok(world, test, "api.md 3.1, 4.3", call)?;
                 settle_network(world, test)?;
@@ -1011,9 +1239,13 @@ impl Life {
         }
         self.begin_sessions(world, test)?;
         let of_the_host = self.group_state_of_the_host(world)?;
-        let members = self.honest_members(world);
+        let mut members = self.honest_members(world);
         for member in self.group.members.iter().filter(|member| !self.is_copied(member)) {
             let state = state_of(world, member.device)?;
+            if self.near_their_last_session.contains(&member.device) && state.boot_count == u32::MAX {
+                members.retain(|other| other.device != member.device);
+                continue;
+            }
             let is_with_the_host = (state.epoch, state.group_state_number) == of_the_host;
             let is_ready = state.role == cpb_role::CPB_ROLE_MEMBER && state.ready && !state.suspended;
             step(
@@ -1087,6 +1319,9 @@ impl Life {
         settle_network(world, test)?;
         for member in self.group.members.iter().filter(|member| !self.is_copied(member)) {
             let state = state_of(world, member.device)?;
+            if self.near_their_last_session.contains(&member.device) && state.boot_count == u32::MAX {
+                continue;
+            }
             step(
                 world,
                 test,
@@ -1119,6 +1354,11 @@ fn one_of<Thing: Clone>(random: &mut dyn Choices, things: &[Thing]) -> Option<Th
 fn lives(world: &mut World, device: usize) -> bool {
     let is_powered = world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered);
     is_powered && state_of(world, device).is_ok_and(|state| state.role != cpb_role::CPB_ROLE_STOPPED)
+}
+
+/// Whether a device is in the session under the largest boot count: it can begin no other (format 13.2).
+fn has_no_session_after(world: &mut World, device: usize) -> Result<bool, Failure> {
+    Ok(state_of(world, device)?.boot_count == u32::MAX)
 }
 
 /// What a device shows, for a result line.
@@ -1205,7 +1445,8 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
         match &entry.happening {
             Happening::Call(call) | Happening::Delivered { call, .. } if place >= mark => {
                 let is_of_a_stopped = stopped.contains(&device) && call.status == cpb_status::CPB_STATUS_STOPPED;
-                if !is_of_a_stopped && !admits(call.function, call.status) {
+                let is_put_off = is_refused_session(call) && had_no_place_left(world, place, device);
+                if !is_of_a_stopped && !is_put_off && !admits(call.function, call.status) {
                     found.push(format!("device {device}: {} returned {:?}", call.function, call.status));
                 }
             }
@@ -1279,8 +1520,8 @@ mod tests {
             let story = super::one_of(&mut random, &Move::STORIES).ok_or("no story")?;
             for step in 0..STEPS {
                 let next = next_move(&mut random, &Move::OPTIONAL, story);
-                // A new device is a core.
-                if next == Move::Bootstrapping {
+                // These moves make a new core device.
+                if [Move::Bootstrapping, Move::LastSessions, Move::KeyAdmittedAgain].contains(&next) {
                     continue;
                 }
                 life.take(&mut world, TEST, &mut random, next)
@@ -1302,6 +1543,7 @@ mod tests {
             "removals",
             "revocations",
             "revocations taken back",
+            "store faults planned",
             "stories begun",
             "stories without a host of their kind",
             "stories without a second captured device in the epoch",

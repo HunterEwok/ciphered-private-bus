@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# A new device writes its first group state and loses power: the lines of itself and its host are stored, the group
-# state is not. The two records stay under their indexes until a later write replaces them (api.md A.3).
+# An admitted device writes the first group state that names it and loses power: the lines of itself and its host are
+# stored, the group state is not. The two records stay under their indexes until a later write replaces them (api.md
+# A.3).
 suite 0x0001
 beginning later-epoch
-network
 end working
-seed 0
-bootstrapping 239 222 159 171 197 186 75
-overtaken-packets 39 148 0 201 147 230 54
-store-fault 35 225 223 36 48 114 154
-admission 173 91 119 64 193 95 123
-next-deadline 10 29 134 180 118 9 216
-removal 107 138 236 66 121 86 136
-rest 229 49 13 247 32 253 215
+seed 1
+reaches member store carried-out write CPB_RECORD_GROUP
+reaches member store carried-out write CPB_RECORD_OWN_LINE
+reaches member store carried-out write CPB_RECORD_HOST_LINE
+reaches member store-fault PowerLostBeforeItAlone write CPB_RECORD_GROUP_STATE
+reaches member reported CPB_EVENT_READY
+bootstrapping
+rest
+admission
+record-fault 3 1 3
+rest

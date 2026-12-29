@@ -32,7 +32,7 @@ use cpb_conformance::kept_group::KeptGroup;
 use cpb_conformance::manage::{approve_draft, owner_moved, recovery_keys};
 use cpb_conformance::observe::required;
 use cpb_conformance::states::message_kind;
-use cpb_conformance::waiting::{Application, Bounds, Marks, Way, Ways, come_to_rest, interleave_in_group};
+use cpb_conformance::waiting::{Application, Bounds, Marks, Share, Way, Ways, come_to_rest, interleave_in_group};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::{Call, Participant, World};
@@ -75,21 +75,6 @@ enum Change {
     /// The same evidence comes to the first group member, which passes it on to the host.
     EvidenceToFirst,
 }
-
-const SEQUENCES: [&[Change]; 12] = [
-    &[Change::GroupState, Change::GroupState],
-    &[Change::GroupState, Change::SuspendSecond],
-    &[Change::SuspendFirst, Change::GroupState],
-    &[Change::OwnerKey, Change::GroupState],
-    &[Change::GroupState, Change::OwnerKey, Change::GroupState],
-    &[Change::OwnerKey, Change::OwnerKey, Change::GroupState],
-    &[Change::EvidenceToHost, Change::GroupState],
-    &[Change::GroupState, Change::EvidenceToHost],
-    &[Change::EvidenceToFirst, Change::GroupState],
-    &[Change::GroupState, Change::EvidenceToFirst],
-    &[Change::EvidenceToFirst, Change::SuspendSecond],
-    &[Change::EvidenceToFirst, Change::OwnerKey, Change::GroupState],
-];
 
 /// Whose records wait.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,47 +393,60 @@ fn wrong_group_states(world: &World, device: usize, mark: usize, due: &Due) -> O
     })
 }
 
-/// The device `slow` goes every way through every sequence within `bounds`; gives what did not hold.
-fn group_goes_every_way(
-    test: &str,
+/// One device goes one share of the ways through one sequence of changes, within each of its bounds.
+#[derive(Clone, Copy, Debug)]
+struct Case {
+    test: &'static str,
     slow: Slow,
     application: Application,
-    all_bounds: [Bounds; 2],
-) -> Result<Vec<String>, Failure> {
-    let changing = Changing::new(test, slow)?;
-    let mut failed = Vec::new();
-    for (changes, bounds) in SEQUENCES.iter().flat_map(|changes| all_bounds.map(|bounds| (*changes, bounds))) {
-        let mut ways = Ways::default();
-        let mut renewed = 0_usize;
-        loop {
-            let mut way = Way::default();
-            let found = changing.go(test, changes, (application, bounds), &mut ways, &mut way);
-            let wrong = match &found {
-                Ok((_, wrong, is_renewed)) => {
-                    renewed = renewed.saturating_add(usize::from(*is_renewed));
-                    wrong.clone()
-                }
-                Err(failure) => vec![format!("{failure:?}")],
-            };
-            if !wrong.is_empty() {
-                let finding = format!("{changes:?}: {}; then {}", way.told, wrong.join("; "));
-                let world = found.as_ref().map_or(&changing.kept.world, |(world, ..)| world);
-                record(world, claim(test), &finding, false)?;
-                failed.push(finding);
-                if failed.len() >= MOST_FINDINGS {
-                    return Ok(failed);
-                }
-            }
-            if !ways.go_on()? {
-                break;
-            }
-        }
-        if failed.is_empty() {
-            let observed = format!("{changes:?}, {bounds:?}: {} ways, new sessions after {renewed}", ways.gone());
-            record(&changing.kept.world, claim(test), &observed, true)?;
-        }
+    changes: &'static [Change],
+    share: Share,
+}
+
+impl Case {
+    const fn bounds(&self) -> [Bounds; 2] {
+        if self.application.leaves_events { FEWER_BOUNDS } else { BOUNDS }
     }
-    Ok(failed)
+
+    /// Goes the ways; fails with what did not hold.
+    fn go(&self) -> Result<(), Failure> {
+        let Self { test, slow, application, changes, share } = *self;
+        let changing = Changing::new(test, slow)?;
+        let mut failed = Vec::new();
+        for bounds in self.bounds() {
+            let mut ways = Ways::of(share);
+            let mut renewed = 0_usize;
+            loop {
+                let mut way = Way::default();
+                let found = changing.go(test, changes, (application, bounds), &mut ways, &mut way);
+                let wrong = match &found {
+                    Ok((_, wrong, is_renewed)) => {
+                        renewed = renewed.saturating_add(usize::from(*is_renewed));
+                        wrong.clone()
+                    }
+                    Err(failure) => vec![format!("{failure:?}")],
+                };
+                if !wrong.is_empty() {
+                    let finding = format!("{changes:?}: {}; then {}", way.told, wrong.join("; "));
+                    let world = found.as_ref().map_or(&changing.kept.world, |(world, ..)| world);
+                    record(world, claim(test), &finding, false)?;
+                    failed.push(finding);
+                    if failed.len() >= MOST_FINDINGS {
+                        return fail_if_any(test, SEED, &failed);
+                    }
+                }
+                if !ways.go_on()? {
+                    break;
+                }
+            }
+            if failed.is_empty() {
+                let observed =
+                    format!("{changes:?}, {bounds:?}, {share:?}: {} ways, new sessions after {renewed}", ways.gone());
+                record(&changing.kept.world, claim(test), &observed, true)?;
+            }
+        }
+        fail_if_any(test, SEED, &failed)
+    }
 }
 
 const fn claim(test: &str) -> cpb_conformance::Claim<'_> {
@@ -466,42 +464,109 @@ const fn claim(test: &str) -> cpb_conformance::Claim<'_> {
     )
 }
 
-/// A group member stores its records late or fails to while the group changes.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_slow_member_comes_to_the_last_state_of_the_group() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/group_changes_in_a_row.rs::a_slow_member_comes_to_the_last_state_of_the_group";
-    fail_if_any(TEST, SEED, &group_goes_every_way(TEST, Slow::FirstMember, TAKES_ALL, BOUNDS)?)
+/// A test for each case, `NUMBER of SHARES` counted from 1, and the list of all cases.
+macro_rules! cases {
+    ($($name:ident: $slow:ident, $application:ident, [$($change:ident),+], $number:literal of $shares:literal;)+) => {
+        const CASES: &[Case] = &[$(cases!(@case $name, $slow, $application, [$($change),+], $number, $shares)),+];
+        $(
+            #[test]
+            #[ignore = "needs an implementation of include/cpb.h"]
+            fn $name() -> Result<(), Failure> {
+                cases!(@case $name, $slow, $application, [$($change),+], $number, $shares).go()
+            }
+        )+
+    };
+    (@case $name:ident, $slow:ident, $application:ident, [$($change:ident),+], $number:literal, $shares:literal) => {
+        Case {
+            test: concat!("tests/conformance/tests/group_changes_in_a_row.rs::", stringify!($name)),
+            slow: Slow::$slow,
+            application: $application,
+            changes: &[$(Change::$change),+],
+            share: Share { number: $number - 1, shares: $shares },
+        }
+    };
 }
 
-/// The same with the fewest outputs a core can hold, and an application that takes no event until all is at rest
-/// or nothing else is left to do.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_slow_member_with_few_outputs_comes_to_the_last_state() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/group_changes_in_a_row.rs::a_slow_member_with_few_outputs_comes_to_the_last_state";
-    let found = group_goes_every_way(TEST, Slow::FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, FEWER_BOUNDS)?;
-    fail_if_any(TEST, SEED, &found)
+// A device stores its records late or fails to while the group changes: a group member or the host. With few outputs
+// its core holds the fewest there can be, and its application takes no event until all is at rest or nothing else is
+// left to do. The sequences with the most ways are shared out, so that no test goes through many more than the others.
+cases! {
+    slow_member_two_group_states: FirstMember, TAKES_ALL, [GroupState, GroupState], 1 of 1;
+    slow_member_group_state_then_suspension: FirstMember, TAKES_ALL, [GroupState, SuspendSecond], 1 of 1;
+    slow_member_suspension_then_group_state: FirstMember, TAKES_ALL, [SuspendFirst, GroupState], 1 of 1;
+    slow_member_owner_key_then_group_state: FirstMember, TAKES_ALL, [OwnerKey, GroupState], 1 of 1;
+    slow_member_group_state_owner_key_group_state_1: FirstMember, TAKES_ALL, [GroupState, OwnerKey, GroupState], 1 of 4;
+    slow_member_group_state_owner_key_group_state_2: FirstMember, TAKES_ALL, [GroupState, OwnerKey, GroupState], 2 of 4;
+    slow_member_group_state_owner_key_group_state_3: FirstMember, TAKES_ALL, [GroupState, OwnerKey, GroupState], 3 of 4;
+    slow_member_group_state_owner_key_group_state_4: FirstMember, TAKES_ALL, [GroupState, OwnerKey, GroupState], 4 of 4;
+    slow_member_two_owner_keys_then_group_state_1: FirstMember, TAKES_ALL, [OwnerKey, OwnerKey, GroupState], 1 of 3;
+    slow_member_two_owner_keys_then_group_state_2: FirstMember, TAKES_ALL, [OwnerKey, OwnerKey, GroupState], 2 of 3;
+    slow_member_two_owner_keys_then_group_state_3: FirstMember, TAKES_ALL, [OwnerKey, OwnerKey, GroupState], 3 of 3;
+    slow_member_evidence_to_host_then_group_state: FirstMember, TAKES_ALL, [EvidenceToHost, GroupState], 1 of 1;
+    slow_member_group_state_then_evidence_to_host: FirstMember, TAKES_ALL, [GroupState, EvidenceToHost], 1 of 1;
+    slow_member_evidence_to_member_then_group_state: FirstMember, TAKES_ALL, [EvidenceToFirst, GroupState], 1 of 1;
+    slow_member_group_state_then_evidence_to_member: FirstMember, TAKES_ALL, [GroupState, EvidenceToFirst], 1 of 1;
+    slow_member_evidence_to_member_then_suspension: FirstMember, TAKES_ALL, [EvidenceToFirst, SuspendSecond], 1 of 1;
+    slow_member_evidence_to_member_owner_key_group_state_1: FirstMember, TAKES_ALL, [EvidenceToFirst, OwnerKey, GroupState], 1 of 2;
+    slow_member_evidence_to_member_owner_key_group_state_2: FirstMember, TAKES_ALL, [EvidenceToFirst, OwnerKey, GroupState], 2 of 2;
+    slow_member_few_outputs_two_group_states: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, GroupState], 1 of 1;
+    slow_member_few_outputs_group_state_then_suspension: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, SuspendSecond], 1 of 1;
+    slow_member_few_outputs_suspension_then_group_state: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [SuspendFirst, GroupState], 1 of 1;
+    slow_member_few_outputs_owner_key_then_group_state: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [OwnerKey, GroupState], 1 of 1;
+    slow_member_few_outputs_group_state_owner_key_group_state: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, OwnerKey, GroupState], 1 of 1;
+    slow_member_few_outputs_two_owner_keys_then_group_state: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [OwnerKey, OwnerKey, GroupState], 1 of 1;
+    slow_member_few_outputs_evidence_to_host_then_group_state: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToHost, GroupState], 1 of 1;
+    slow_member_few_outputs_group_state_then_evidence_to_host: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, EvidenceToHost], 1 of 1;
+    slow_member_few_outputs_evidence_to_member_then_group_state: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToFirst, GroupState], 1 of 1;
+    slow_member_few_outputs_group_state_then_evidence_to_member: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, EvidenceToFirst], 1 of 1;
+    slow_member_few_outputs_evidence_to_member_then_suspension: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToFirst, SuspendSecond], 1 of 1;
+    slow_member_few_outputs_evidence_to_member_owner_key_group_state: FirstMember, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToFirst, OwnerKey, GroupState], 1 of 1;
+    slow_host_two_group_states: Host, TAKES_ALL, [GroupState, GroupState], 1 of 1;
+    slow_host_group_state_then_suspension: Host, TAKES_ALL, [GroupState, SuspendSecond], 1 of 1;
+    slow_host_suspension_then_group_state: Host, TAKES_ALL, [SuspendFirst, GroupState], 1 of 1;
+    slow_host_owner_key_then_group_state: Host, TAKES_ALL, [OwnerKey, GroupState], 1 of 1;
+    slow_host_group_state_owner_key_group_state_1: Host, TAKES_ALL, [GroupState, OwnerKey, GroupState], 1 of 5;
+    slow_host_group_state_owner_key_group_state_2: Host, TAKES_ALL, [GroupState, OwnerKey, GroupState], 2 of 5;
+    slow_host_group_state_owner_key_group_state_3: Host, TAKES_ALL, [GroupState, OwnerKey, GroupState], 3 of 5;
+    slow_host_group_state_owner_key_group_state_4: Host, TAKES_ALL, [GroupState, OwnerKey, GroupState], 4 of 5;
+    slow_host_group_state_owner_key_group_state_5: Host, TAKES_ALL, [GroupState, OwnerKey, GroupState], 5 of 5;
+    slow_host_two_owner_keys_then_group_state_1: Host, TAKES_ALL, [OwnerKey, OwnerKey, GroupState], 1 of 4;
+    slow_host_two_owner_keys_then_group_state_2: Host, TAKES_ALL, [OwnerKey, OwnerKey, GroupState], 2 of 4;
+    slow_host_two_owner_keys_then_group_state_3: Host, TAKES_ALL, [OwnerKey, OwnerKey, GroupState], 3 of 4;
+    slow_host_two_owner_keys_then_group_state_4: Host, TAKES_ALL, [OwnerKey, OwnerKey, GroupState], 4 of 4;
+    slow_host_evidence_to_host_then_group_state: Host, TAKES_ALL, [EvidenceToHost, GroupState], 1 of 1;
+    slow_host_group_state_then_evidence_to_host: Host, TAKES_ALL, [GroupState, EvidenceToHost], 1 of 1;
+    slow_host_evidence_to_member_then_group_state: Host, TAKES_ALL, [EvidenceToFirst, GroupState], 1 of 1;
+    slow_host_group_state_then_evidence_to_member: Host, TAKES_ALL, [GroupState, EvidenceToFirst], 1 of 1;
+    slow_host_evidence_to_member_then_suspension: Host, TAKES_ALL, [EvidenceToFirst, SuspendSecond], 1 of 1;
+    slow_host_evidence_to_member_owner_key_group_state_1: Host, TAKES_ALL, [EvidenceToFirst, OwnerKey, GroupState], 1 of 2;
+    slow_host_evidence_to_member_owner_key_group_state_2: Host, TAKES_ALL, [EvidenceToFirst, OwnerKey, GroupState], 2 of 2;
+    slow_host_few_outputs_two_group_states: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, GroupState], 1 of 1;
+    slow_host_few_outputs_group_state_then_suspension: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, SuspendSecond], 1 of 1;
+    slow_host_few_outputs_suspension_then_group_state: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [SuspendFirst, GroupState], 1 of 1;
+    slow_host_few_outputs_owner_key_then_group_state: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [OwnerKey, GroupState], 1 of 1;
+    slow_host_few_outputs_group_state_owner_key_group_state: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, OwnerKey, GroupState], 1 of 1;
+    slow_host_few_outputs_two_owner_keys_then_group_state: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [OwnerKey, OwnerKey, GroupState], 1 of 1;
+    slow_host_few_outputs_evidence_to_host_then_group_state: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToHost, GroupState], 1 of 1;
+    slow_host_few_outputs_group_state_then_evidence_to_host: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, EvidenceToHost], 1 of 1;
+    slow_host_few_outputs_evidence_to_member_then_group_state: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToFirst, GroupState], 1 of 1;
+    slow_host_few_outputs_group_state_then_evidence_to_member: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [GroupState, EvidenceToFirst], 1 of 1;
+    slow_host_few_outputs_evidence_to_member_then_suspension: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToFirst, SuspendSecond], 1 of 1;
+    slow_host_few_outputs_evidence_to_member_owner_key_group_state: Host, HOLDS_FEW_AND_LEAVES_EVENTS, [EvidenceToFirst, OwnerKey, GroupState], 1 of 1;
 }
 
-/// A host stores its records late or fails to while the group changes.
+/// Every sequence is gone through with a slow group member and a slow host, with much room and with little, and every
+/// share of its ways has a test.
 #[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_slow_host_brings_its_group_to_the_last_state() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/group_changes_in_a_row.rs::a_slow_host_brings_its_group_to_the_last_state";
-    fail_if_any(TEST, SEED, &group_goes_every_way(TEST, Slow::Host, TAKES_ALL, BOUNDS)?)
-}
-
-/// The same with the fewest outputs a core can hold, and an application that takes no event until all is at rest
-/// or nothing else is left to do.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_slow_host_with_few_outputs_brings_its_group_there() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/group_changes_in_a_row.rs::a_slow_host_with_few_outputs_brings_its_group_there";
-    let found = group_goes_every_way(TEST, Slow::Host, HOLDS_FEW_AND_LEAVES_EVENTS, FEWER_BOUNDS)?;
-    fail_if_any(TEST, SEED, &found)
+fn every_share_of_every_sequence_has_a_test() {
+    const SEQUENCES: usize = 12;
+    let mut shares: BTreeMap<String, Vec<Share>> = BTreeMap::new();
+    for Case { slow, application, changes, share, .. } in CASES {
+        shares.entry(format!("{changes:?} {slow:?} {application:?}")).or_default().push(*share);
+    }
+    assert_eq!(shares.len(), SEQUENCES * 2 * 2);
+    for (case, listed) in shares {
+        let every: Vec<Share> = (0..listed.len()).map(|number| Share { number, shares: listed.len() }).collect();
+        assert_eq!(listed, every, "{case}");
+    }
 }

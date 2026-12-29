@@ -22,6 +22,11 @@
 # is too slow for them otherwise. RUSTFLAGS reach every build: --cfg cpb_mldsa_backend="mldsa_native" chooses the
 # other implementation of ML-DSA.
 #
+# CPB_LIBRARY_PROFILE names another Cargo profile than release, such as microcontroller, CPB_LIBRARY_FEATURES the
+# features to build with in place of every one, separated by commas, and CPB_LIBRARY_TARGET another target of Rust
+# than this computer, such as i686-unknown-linux-gnu, whose C compiler and libraries are those of cc -m32: a
+# library as a device with little flash or with 32-bit addresses gets it, which this computer can run.
+#
 #   sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER [PART_LEFT_OUT]
 #   CPB_CONFORMANCE_SUITE=application-protocols sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER
 #
@@ -61,7 +66,24 @@ case ${CPB_CONFORMANCE_SUITE:-core} in
         ;;
     *) echo "CPB_CONFORMANCE_SUITE is core or application-protocols" >&2; exit 2 ;;
 esac
-target=
+profile=${CPB_LIBRARY_PROFILE:-release}
+chosen_features=${CPB_LIBRARY_FEATURES:-}
+if [ -n "$chosen_features" ] && [ -n "$part_left_out" ]; then
+    echo "PART_LEFT_OUT and CPB_LIBRARY_FEATURES both choose the features" >&2
+    exit 2
+fi
+if [ "$profile" != release ] && [ "${CPB_LIBRARY_BUILD:-released}" != released ]; then
+    echo "CPB_LIBRARY_BUILD=$CPB_LIBRARY_BUILD changes the profile release, not $profile" >&2
+    exit 2
+fi
+target=${CPB_LIBRARY_TARGET:-}
+compiler_flags=
+if [ -n "$target" ]; then
+    export CARGO_BUILD_TARGET="$target"
+    case $target in
+        i?86-*) compiler_flags=-m32 ;;
+    esac
+fi
 undefined_symbols=
 optimized_packages=
 case ${CPB_LIBRARY_BUILD:-released} in
@@ -111,7 +133,10 @@ fi
 # output goes to the log, of which only the line that lists the system libraries is read. Cargo writes the
 # log without colours, whatever CARGO_TERM_COLOR says: the codes of a colour would end up in that line.
 status=0
-if [ -z "$part_left_out" ]; then
+if [ -n "$chosen_features" ]; then
+    built_with=$chosen_features
+    set -- --no-default-features --features "$chosen_features"
+elif [ -z "$part_left_out" ]; then
     built_with=all
     set -- --all-features
 else
@@ -128,13 +153,17 @@ fi
 if [ -n "$optimized_packages" ]; then
     set -- "$@" --config "$optimized_packages"
 fi
-(cd "$checkout" && cargo rustc --color never --quiet --release --locked --package "$package" --lib "$@" \
+if [ "$profile" != release ]; then
+    # A profile that optimizes the whole program at once does so only for a static library alone.
+    set -- "$@" --crate-type staticlib
+fi
+(cd "$checkout" && cargo rustc --color never --quiet --profile "$profile" --locked --package "$package" --lib "$@" \
     --target-dir "$work/target" -- --print native-static-libs) >"$build_log" 2>&1 || status=$?
 if [ "$status" -ne 0 ]; then
     echo "the build of $package at $commit failed with exit status $status; its output is not shown" >&2
     exit 1
 fi
-static_library=$work/target/${target:+$target/}release/lib$(printf '%s' "$package" | tr - _).a
+static_library=$work/target/${target:+$target/}$profile/lib$(printf '%s' "$package" | tr - _).a
 if [ ! -f "$static_library" ]; then
     echo "the build of $package left no static library" >&2
     exit 1
@@ -143,11 +172,13 @@ native=$(sed -n 's/^.*native-static-libs: //p' "$build_log" | tail -n 1)
 compiler=$(cd "$checkout" && rustc --version)
 
 cp "$static_library" "$output/libcpb.a"
-NATIVE_LIBRARIES="$native $undefined_symbols" sh "$root/tools/wrap_library.sh" "$output/libcpb.a" "$output" "$declarations"
+NATIVE_LIBRARIES="$compiler_flags $native $undefined_symbols" sh "$root/tools/wrap_library.sh" "$output/libcpb.a" "$output" "$declarations"
 {
     echo "commit: $commit"
     echo "package: $package"
     echo "features: $built_with"
+    if [ "$profile" != release ]; then echo "profile: $profile"; fi
+    if [ -n "$target" ]; then echo "target: $target"; fi
     echo "build: ${CPB_LIBRARY_BUILD:-released}${RUSTFLAGS:+, flags of the compiler: $RUSTFLAGS}"
     echo "compiler: $compiler"
     echo "system libraries: $native"

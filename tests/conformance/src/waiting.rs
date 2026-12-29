@@ -28,7 +28,7 @@ use crate::states::message_kind;
 pub const FEWEST_QUEUED_OUTPUTS: u32 = 3;
 /// `StorePolicy::failure_one_in` under which every request fails.
 const EVERY_REQUEST: u64 = 1;
-/// More ways than a test means to go through: a core whose store requests do not end.
+/// More ways than a test means to go through, unless it says so: a core whose store requests do not end.
 const MOST_WAYS: usize = 5000;
 /// How often a device is told the time, at most, until it asks to store nothing more.
 const MOST_CALLS_OF_TIME: usize = 8;
@@ -61,15 +61,66 @@ struct Choice {
     among: usize,
 }
 
+/// One of `shares` shares of the ways through a run, which runs of their own go through side by side; the first has the
+/// number 0. A way belongs to the share that the first step at which it leaves the plain course counts out, and the
+/// plain course, whose choices are all the first ones, to the first share: every way is in one share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Share {
+    /// The number of this share.
+    pub number: usize,
+    /// How many there are.
+    pub shares: usize,
+}
+
+impl Share {
+    /// The one share of ways that are not shared out.
+    pub const ALL: Self = Self { number: 0, shares: 1 };
+
+    /// Whether the ways that leave the plain course at the step `place` are of this share.
+    fn has(self, place: usize) -> bool {
+        place.checked_rem(self.shares) == Some(self.number)
+    }
+}
+
+impl Default for Share {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
 /// Every way through a run that chooses at each step among the actions possible there, one way after another.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Ways {
+    share: Share,
+    most: usize,
     choices: Vec<Choice>,
     place: usize,
     gone: usize,
 }
 
+impl Default for Ways {
+    fn default() -> Self {
+        Self { share: Share::ALL, most: MOST_WAYS, choices: Vec::new(), place: 0, gone: 0 }
+    }
+}
+
 impl Ways {
+    /// The ways of one share, which are fewer than `most`.
+    #[must_use]
+    pub fn fewer_than(most: usize, share: Share) -> Self {
+        Self { most, ..Self::of(share) }
+    }
+
+    /// The ways of one share. The plain course comes first in every share, since it shows where the others leave it.
+    #[must_use]
+    pub fn of(share: Share) -> Self {
+        Self { share, ..Self::default() }
+    }
+
+    fn is_plain(&self) -> bool {
+        self.choices.iter().all(|choice| choice.chosen == 0)
+    }
+
     /// The choice of the next step of this way among `among` actions.
     pub fn choose(&mut self, among: usize) -> usize {
         let place = self.place;
@@ -90,13 +141,16 @@ impl Ways {
     pub fn go_on(&mut self) -> Result<bool, Failure> {
         self.choices.truncate(self.place);
         self.place = 0;
-        self.gone = self.gone.saturating_add(1);
-        if self.gone >= MOST_WAYS {
-            return Err(Failure::from(format!("more than {MOST_WAYS} orders of the inputs and the store requests")));
+        if self.share.number == 0 || !self.is_plain() {
+            self.gone = self.gone.saturating_add(1);
+        }
+        if self.gone >= self.most {
+            return Err(Failure::from(format!("more than {} orders of the inputs and the store requests", self.most)));
         }
         while let Some(Choice { chosen, among }) = self.choices.pop() {
             let next = chosen.saturating_add(1);
-            if next < among {
+            let is_of_this_share = !self.is_plain() || self.share.has(self.choices.len());
+            if next < among && is_of_this_share {
                 self.choices.push(Choice { chosen: next, among });
                 return Ok(true);
             }
@@ -104,7 +158,7 @@ impl Ways {
         Ok(false)
     }
 
-    /// How many ways were gone through.
+    /// How many ways of the share were gone through.
     #[must_use]
     pub const fn gone(&self) -> usize {
         self.gone
@@ -167,7 +221,8 @@ enum Act {
 }
 
 /// Each record of `device` that waits, with the first request for it, oldest first.
-fn waiting_requests(world: &World, device: usize) -> Vec<(u32, RecordName)> {
+#[must_use]
+pub fn waiting_requests(world: &World, device: usize) -> Vec<(u32, RecordName)> {
     let mut named = BTreeSet::new();
     let pending = world.devices.get(device).map(|holder| holder.store.pending()).unwrap_or_default();
     let first = pending.iter().filter(|pending| named.insert(pending.name));
@@ -556,7 +611,7 @@ mod tests {
     use cpb_simulator::interface::{Event, EventDetail};
     use cpb_sys::cpb_event_kind;
 
-    use super::{Marks, Ways, orders};
+    use super::{Marks, Share, Ways, orders};
     use crate::Failure;
 
     const DEVICE: &[u8] = b"device";
@@ -577,6 +632,42 @@ mod tests {
         }
         assert_eq!(gone, [(0, None), (1, Some(0)), (2, Some(0)), (2, Some(1))]);
         assert_eq!(ways.gone(), gone.len());
+        Ok(())
+    }
+
+    #[test]
+    fn shares_of_the_ways_hold_each_way_once() -> Result<(), Failure> {
+        const ACTIONS: [usize; 4] = [2, 1, 3, 2];
+        /// A fifth step with as many actions, after the last choice that is not the first of its step.
+        const MORE_ACTIONS: usize = 2;
+        let of_a_share = |share: Share| -> Result<Vec<Vec<usize>>, Failure> {
+            let mut ways = Ways::of(share);
+            let mut gone = Vec::new();
+            loop {
+                let mut way = ACTIONS.map(|among| ways.choose(among)).to_vec();
+                if way.last() != Some(&0) {
+                    way.push(ways.choose(MORE_ACTIONS));
+                }
+                gone.push(way);
+                if !ways.go_on()? {
+                    break;
+                }
+            }
+            // The plain course opens every share and counts in the first alone.
+            let counted = gone.split_off(usize::from(share.number != 0));
+            assert_eq!(ways.gone(), counted.len());
+            Ok(counted)
+        };
+        let all = of_a_share(Share::ALL)?;
+        assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
+        for shares in [2, 3, all.len()] {
+            let mut together = Vec::new();
+            for number in 0..shares {
+                together.extend(of_a_share(Share { number, shares })?);
+            }
+            together.sort();
+            assert_eq!(together, all, "{shares} shares");
+        }
         Ok(())
     }
 

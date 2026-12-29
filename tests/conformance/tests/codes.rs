@@ -14,6 +14,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::captured::MAX_TAIL_LENGTH;
 use cpb_conformance::catalog::{
     SHORT_CODE_WINDOW_SECONDS, short_code_digits, short_code_suites, skip_without_short_code,
 };
@@ -733,11 +734,15 @@ enum CodeKind {
 
 const CODE_KINDS: [CodeKind; 3] = [CodeKind::Unnamed, CodeKind::NamedDevice, CodeKind::FromDevice];
 
-/// `code` as the next minor version could make it: with a tail of one byte, which the receiver skips
+/// The tails of a bootstrapping code: the shortest, the longest that a device has to take (format 3.3), and one
+/// byte more.
+const CODE_TAILS: [usize; 3] = [1, MAX_TAIL_LENGTH, MAX_TAIL_LENGTH + 1];
+
+/// `code` as the next minor version could make it: with a tail of `length` bytes, which the receiver skips
 /// (format 3.3).
-fn code_of_a_later_minor_version(code: &[u8]) -> Result<Vec<u8>, Failure> {
+fn code_of_a_later_minor_version(code: &[u8], length: usize) -> Result<Vec<u8>, Failure> {
     let mut later = code.to_vec();
-    later.push(TAIL_BYTE);
+    later.resize(later.len().saturating_add(length), TAIL_BYTE);
     let after_header = later.len().checked_sub(LENGTH_FIELD.end).ok_or("the code has no header")?;
     let length = u32::try_from(after_header).map_err(|_| "the code is longer than a header can say")?;
     later.get_mut(LENGTH_FIELD).ok_or("the code has no header")?.copy_from_slice(&length.to_be_bytes());
@@ -746,9 +751,9 @@ fn code_of_a_later_minor_version(code: &[u8]) -> Result<Vec<u8>, Failure> {
     Ok(later)
 }
 
-/// A new device is given a bootstrapping code of a later minor version, one byte longer than its own version
-/// makes it. With a display name of one byte `cpb_core_start_bootstrapping` returns `CPB_STATUS_OK`: the tail is
-/// no fault (format 3.3). With the longest display name it may have no room for both: it then returns
+/// A new device is given a bootstrapping code of a later minor version, longer than its own version makes it.
+/// With a tail of up to `max_tail_length` bytes `cpb_core_start_bootstrapping` returns `CPB_STATUS_OK`, also with
+/// the longest display name (format 3.3). With a longer tail it may have no room: it then returns
 /// `CPB_STATUS_CAPACITY` and changes nothing.
 ///
 /// Requirement: T-111
@@ -760,7 +765,10 @@ fn a_code_of_a_later_minor_version_is_taken_or_has_no_room() -> Result<(), Failu
     require_suites(TEST, &suites)?;
     let mut failed = Vec::new();
     for (suite, kind) in suites.into_iter().flat_map(|suite| CODE_KINDS.map(|kind| (suite, kind))) {
-        for name_length in [SHORTEST_DISPLAY_NAME, LONGEST_DISPLAY_NAME] {
+        for (tail, name_length) in CODE_TAILS
+            .into_iter()
+            .flat_map(|tail| [SHORTEST_DISPLAY_NAME, LONGEST_DISPLAY_NAME].map(|name_length| (tail, name_length)))
+        {
             let mut world = World::new(SEED);
             let host = hosted_group(&mut world, TEST, suite)?.host.device;
             let device = new_device(&mut world, TEST, "new device", suite)?;
@@ -777,7 +785,7 @@ fn a_code_of_a_later_minor_version_is_taken_or_has_no_room() -> Result<(), Failu
                 CodeKind::FromDevice => world.issue_device_bootstrapping_code(device)?,
             };
             step_ok(&world, TEST, "api.md 7.2", call)?;
-            let later = code_of_a_later_minor_version(&code)?;
+            let later = code_of_a_later_minor_version(&code, tail)?;
             let before = snapshot(&mut world, device)?;
             let mark = world.mark();
             let status = world.start_bootstrapping(device, &later, &vec![NAME_BYTE; name_length])?.status;
@@ -785,13 +793,12 @@ fn a_code_of_a_later_minor_version_is_taken_or_has_no_room() -> Result<(), Failu
             let same = snapshot(&mut world, device)? == before
                 && world.sent_since(Participant::Device(device), mark).is_empty();
             let taken = status == cpb_status::CPB_STATUS_OK && announced;
-            let no_room = status == cpb_status::CPB_STATUS_CAPACITY && same && name_length != SHORTEST_DISPLAY_NAME;
-            let expected = "cpb_core_start_bootstrapping with a bootstrapping code of a later minor version, one byte \
-                            longer, returns CPB_STATUS_OK and the new device sends a NewDeviceAnnouncement; only with a \
-                            longer display name than one byte it may return CPB_STATUS_CAPACITY instead and change and \
-                            send nothing";
+            let no_room = status == cpb_status::CPB_STATUS_CAPACITY && same && tail > MAX_TAIL_LENGTH;
+            let expected = "cpb_core_start_bootstrapping with a bootstrapping code of a later minor version returns \
+                            CPB_STATUS_OK and the new device sends a NewDeviceAnnouncement; only with a tail of more \
+                            than 256 bytes it may return CPB_STATUS_CAPACITY instead and change and send nothing";
             let observed = format!(
-                "{suite:?}, {kind:?}, a display name of {name_length} bytes: {status:?}, announced {announced}, \
+                "{suite:?}, {kind:?}, a tail of {tail} bytes, a display name of {name_length} bytes: {status:?}, announced {announced}, \
                  unchanged {same}"
             );
             let claim = required(TEST, &["T-111"], "format 3.3, 8.1, 8.2; api.md 7.2, A.4", expected);

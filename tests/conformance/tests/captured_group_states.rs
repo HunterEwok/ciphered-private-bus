@@ -21,7 +21,7 @@
 use cpb_conformance::captured::{
     BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED, TAILS,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members,
-    confirmation_changes, flip, join, join_captured_host, owner_held_group_of_a_captured_host,
+    confirmation_changes, flip, has_to_be_taken, join, join_captured_host, owner_held_group_of_a_captured_host,
     owner_held_group_with_a_member, sealed, sealed_bytes, start_and_pair, supported_suites,
 };
 use cpb_conformance::catalog::remove_member;
@@ -928,12 +928,12 @@ struct Updated {
 }
 
 impl Updated {
-    /// The group member takes the packet, whose group state has the number `later`, or has no room for it, and
-    /// starts again as what it then is.
-    fn is_allowed(&self, later: u32) -> bool {
+    /// The group member takes the packet, whose group state has the number `later`, or, where it does not have to,
+    /// has no room for it, and starts again as what it then is.
+    fn is_allowed(&self, later: u32, has_to_be_taken: bool) -> bool {
         let taken = self.status == cpb_status::CPB_STATUS_OK && self.held == later;
         let no_room = self.status == cpb_status::CPB_STATUS_DISCARDED && self.names_capacity && self.held < later;
-        (taken || no_room)
+        (taken || (no_room && !has_to_be_taken))
             && self.start == cpb_status::CPB_STATUS_OK
             && self.held_after_the_start == self.held
             && !self.fails_internally
@@ -967,8 +967,8 @@ fn takes_the_update_and_starts_again(
 
 /// A host of a later minor version sends a group member the next group state: the group state in its update
 /// packet, the owner key confirmation in that, or both have a tail, short or long, and the group owner signed
-/// each over its tail. The group member skips the tails, or has no room for them and discards the packet; it
-/// starts again from the records it asked for with the group state it then held (format 3.3, 6.1, 9.7).
+/// each over its tail. The group member skips tails of up to `max_tail_length` bytes, and longer ones too or has
+/// no room for them and discards the packet; it starts again from the records it asked for with the group state it then held (format 3.3, 6.1, 9.7).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn an_update_packet_of_a_later_minor_version_is_taken_or_has_no_room() -> Result<(), Failure> {
@@ -991,11 +991,12 @@ fn an_update_packet_of_a_later_minor_version_is_taken_or_has_no_room() -> Result
             let packet = sealed_bytes(&mut world, &captured, &host, &member.reference, &content)?;
             let later = held.saturating_add(1);
             let updated = takes_the_update_and_starts_again(&mut world, member.device, (&host, packet));
-            let is_allowed = updated.as_ref().is_ok_and(|updated| updated.is_allowed(later));
+            let is_allowed =
+                updated.as_ref().is_ok_and(|updated| updated.is_allowed(later, has_to_be_taken((tail, inner_tail))));
             let expected = "a group member given a group state update packet whose GroupState or its \
                             OwnerKeyConfirmation is of a later minor version, with a tail that its signature covers, \
-                            takes the group state, or discards the packet with CPB_CHECK_CAPACITY in the log and \
-                            keeps the one it holds; no call and no log record gives CPB_STATUS_INTERNAL, and after a \
+                            takes the group state; with a tail of more than 256 bytes it may discard the packet \
+                            instead, with CPB_CHECK_CAPACITY in the log, and keep the one it holds; no call and no log record gives CPB_STATUS_INTERNAL, and after a \
                             power loss it starts with CPB_STATUS_OK and the group state it then held";
             let observed = format!(
                 "{suite:?}, {tail} bytes after the fields of the GroupState, {inner_tail} after those of its \

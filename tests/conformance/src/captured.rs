@@ -99,18 +99,29 @@ pub struct Answer {
 
 /// The byte the tails of a later minor version are filled with.
 const TAIL_BYTE: u8 = 0x5a;
-/// The bytes a later minor version adds: the fewest, and more than one byte can count.
+/// The most bytes that a later minor version adds to one message (`max_tail_length`, format 3.3).
+pub const MAX_TAIL_LENGTH: usize = 256;
+/// The fewest bytes of a tail, and more than a device has to take.
 const SHORT_TAIL: usize = 1;
 const LONG_TAIL: usize = 289;
 /// The tails of a group state in a packet of its host and of the owner key confirmation in it.
-pub const TAILS: [(usize, usize); 6] = [
+pub const TAILS: [(usize, usize); 9] = [
     (SHORT_TAIL, 0),
+    (MAX_TAIL_LENGTH, 0),
     (LONG_TAIL, 0),
     (0, SHORT_TAIL),
+    (0, MAX_TAIL_LENGTH),
     (0, LONG_TAIL),
     (SHORT_TAIL, SHORT_TAIL),
+    (MAX_TAIL_LENGTH, MAX_TAIL_LENGTH),
     (LONG_TAIL, LONG_TAIL),
 ];
+
+/// Whether a device has to take a message with these tails: none is longer than a later minor version adds.
+#[must_use]
+pub const fn has_to_be_taken((tail, inner_tail): (usize, usize)) -> bool {
+    tail <= MAX_TAIL_LENGTH && inner_tail <= MAX_TAIL_LENGTH
+}
 
 /// The captured devices of one test.
 #[derive(Clone, Debug)]
@@ -203,6 +214,20 @@ impl Captured {
         let process = Process { child, input, output, names: Vec::new(), python: chosen, errors: Some(errors) };
         let captured = Self { process: Rc::new(RefCell::new(process)) };
         world.captured_devices = Some(Box::new(captured.clone()));
+        Ok(captured)
+    }
+
+    /// As `attach`, with devices and owners that write as the next minor version, which adds `tail` bytes to every
+    /// message, and to every message inside it, before the signature or at the end of an unsigned one (format 3.3).
+    /// They read the messages of this version.
+    ///
+    /// # Errors
+    ///
+    /// The process cannot be started.
+    pub fn attach_a_later_minor_version(world: &mut World, tail: usize) -> Result<Self, Failure> {
+        let captured = Self::attach(world)?;
+        let tail = json::hex(&vec![TAIL_BYTE; tail]);
+        captured.request(&json::object([("command", Value::Text("write_tails".to_owned())), ("tail", tail)]))?;
         Ok(captured)
     }
 

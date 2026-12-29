@@ -17,7 +17,7 @@ structure); it checks no signature, hash or proof.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from cpb_format import rules
@@ -27,6 +27,9 @@ from cpb_format.schema import Schema, load, suite_name
 BYTE_ORDER = "big"
 MESSAGE_HEADER = "MessageHeader"
 HEADER_FIELD = "header"
+MINOR_VERSION_FIELD = "minor_version"
+# The tail of a message as it was read, beside its fields (Section 3.3).
+TAIL_FIELD = "tail"
 SUITE_FIELD = "cipher_suite"
 CIPHER_SUITE_TYPE = "CipherSuite"
 MESSAGE_KIND_TYPE = "MessageKind"
@@ -62,10 +65,12 @@ class Cursor:
 
 @dataclass(frozen=True)
 class Context:
-    """What a reader or writer knows besides the bytes: the cipher suite and its own minor version."""
+    """What a reader or writer knows besides the bytes: the cipher suite, its own minor version and, for one that
+    writes as a later minor version would, the fields which that adds to every message."""
 
     suite: int
     minor_version: int = MINOR_VERSION
+    tail: bytes = b""
 
 
 def field_length(schema: Schema, field: dict[str, Any], suite: int) -> int:
@@ -184,7 +189,7 @@ class Reader:
         return self.read_struct(cursor, field["type"], [suite_box[0]])
 
     def read_nested_message(self, cursor: Cursor, type_name: str, suite_box: list[int]) -> dict[str, Any]:
-        context = Context(suite_box[0], self.context.minor_version)
+        context = replace(self.context, suite=suite_box[0])
         rest = cursor.data[cursor.position :]
         # The order of Section 3.5: the major version and the kind, the cipher suite, then the length.
         read_expected_header(type_name, rest, self.schema)
@@ -248,8 +253,12 @@ def read_message(type_name: str, data: bytes, context: Context, schema: Schema |
     length = int.from_bytes(data[HEADER_PREFIX_LENGTH:HEADER_LENGTH], BYTE_ORDER)
     if HEADER_LENGTH + length != len(data):
         raise FormatError(rules.CHECK_LENGTH, "3.5", f"length {length} and {len(data) - HEADER_LENGTH} bytes after it")
-    body = strip_tail(type_name, data, header, context, schema)
-    return Reader(schema, context).read_struct(Cursor(body), type_name, [context.suite])
+    tail = tail_of(type_name, data, header, context, schema)
+    body = data[: tail.start] + data[tail.stop :]
+    value = Reader(schema, context).read_struct(Cursor(body), type_name, [context.suite])
+    if context.tail and data[tail]:
+        value[TAIL_FIELD] = data[tail]
+    return value
 
 
 def suite_offset(schema: Schema, type_name: str, suite: int) -> int | None:
@@ -309,21 +318,25 @@ def check_suite_before_length(type_name: str, data: bytes, context: Context, sch
     rules.cipher_suite_value(schema, rules.SUITE_FIELD, number, [context.suite])
 
 
+def tail_of(type_name: str, data: bytes, header: dict[str, Any], context: Context, schema: Schema) -> slice:
+    """Where the tail of a later minor version stands in a message (Section 3.3): before the signature of a signed
+    message and at the end of an unsigned one; empty where the receiver knows every field."""
+    if header[MINOR_VERSION_FIELD] <= context.minor_version or type_name in rules.NO_TAIL:
+        return slice(len(data), len(data))
+    known, suite = measure(type_name, data, context, schema)
+    last = schema.types[type_name]["fields"][-1]
+    is_signed = last["name"].endswith(rules.SIGNATURE_SUFFIX)
+    signature_length = field_length(schema, last, suite) if is_signed else 0
+    return slice(known - signature_length, len(data) - signature_length)
+
+
 def strip_tail(type_name: str, data: bytes, header: dict[str, Any], context: Context, schema: Schema) -> bytes:
     """The bytes the receiver reads: a later minor version's tail removed (Section 3.3).
 
-    The tail stands before the signature of a signed message and at the end of an unsigned one.
     The reader then requires that the fields it knows fill the rest exactly.
     """
-    if header["minor_version"] <= context.minor_version or type_name in rules.NO_TAIL:
-        return data
-    known, suite = measure(type_name, data, context, schema)
-    fields = schema.types[type_name]["fields"]
-    last = fields[-1]
-    if last["name"].endswith(rules.SIGNATURE_SUFFIX):
-        signature_length = field_length(schema, last, suite)
-        return data[: known - signature_length] + data[len(data) - signature_length :]
-    return data[:known]
+    tail = tail_of(type_name, data, header, context, schema)
+    return data[: tail.start] + data[tail.stop :]
 
 
 def measure(type_name: str, data: bytes, context: Context, schema: Schema) -> tuple[int, int]:
@@ -381,7 +394,7 @@ class Writer:
         if is_message(self.schema, field["type"]):
             if isinstance(value, bytes):  # a message written before, kept as it is
                 return value
-            return write(field["type"], value, Context(suite_box[0], self.context.minor_version), self.schema)
+            return write(field["type"], value, replace(self.context, suite=suite_box[0]), self.schema)
         return self.write_struct(field["type"], value, [suite_box[0]])
 
     def write_enum(self, field: dict[str, Any], value: str | int, suite_box: list[int]) -> bytes:
@@ -420,11 +433,18 @@ def write(type_name: str, value: dict[str, Any], context: Context, schema: Schem
     header = value.get(HEADER_FIELD, {})
     rest_fields = schema.types[type_name]["fields"][1:]
     suite_box = [context.suite]
-    body = b"".join(writer.write_field(field, value[field["name"]], suite_box) for field in rest_fields)
+    written = [writer.write_field(field, value[field["name"]], suite_box) for field in rest_fields]
+    # A message that was read keeps the minor version and the tail that it came with (Section 3.3).
+    is_new = MINOR_VERSION_FIELD not in header
+    tail = context.tail if is_new else value.get(TAIL_FIELD, b"")
+    is_signed = rest_fields[-1]["name"].endswith(rules.SIGNATURE_SUFFIX)
+    written.insert(len(written) - int(is_signed), tail)
+    body = b"".join(written)
+    minor_version = MINOR_VERSION + int(bool(tail)) if is_new else header[MINOR_VERSION_FIELD]
     kind = schema.enum_values(MESSAGE_KIND_TYPE)[header.get("kind", rules.MESSAGE_KINDS[type_name])]
     length = header.get("length", len(body))
     return (
-        bytes([header.get("major_version", MAJOR_VERSION), header.get("minor_version", MINOR_VERSION), kind])
+        bytes([header.get("major_version", MAJOR_VERSION), minor_version, kind])
         + length.to_bytes(LENGTH_FIELD_WIDTH, BYTE_ORDER)
         + body
     )

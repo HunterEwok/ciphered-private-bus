@@ -90,6 +90,8 @@ SESPAKE_SUITE = 0x0005
 SHORT_CODE_SUITES = (*SPAKE2PLUS_OF_SUITE, SESPAKE_SUITE)
 SHORT_CODES = (b"20202021", b"20202021202")
 LATER_MINOR = MINOR_VERSION + 1
+# The most bytes that a later minor version adds to one message (Section 3.3).
+LATER_TAIL_LENGTH = 256
 # The messages inside a full group state, by structure, and the fields that hold them (Section 6.4).
 STATE_PARTS = {"GroupState": "group_state", "DisplayNames": "display_names"}
 
@@ -188,6 +190,22 @@ class GroupLifeTest(unittest.TestCase):
         for suite in SUITES:
             with self.subTest(suite=suite):
                 self.life_of_a_group(suite)
+
+    def test_devices_of_a_later_minor_version_are_read(self) -> None:
+        """Every message that the devices and the owner write has the tail, each message inside it too, and
+        the signatures cover it (Section 3.3); a device that writes no tail reads them."""
+        tail = bytes(range(LATER_TAIL_LENGTH))
+        with mock.patch.object(Wire, "tail", tail):
+            _, host, member, _ = self.joined_group(STATE_SUITE)
+            announcement = member.session_announcement()
+        group_state = member.group_state or {}
+        self.assertEqual(group_state["header"]["minor_version"], LATER_MINOR)
+        self.assertEqual([group_state["tail"], group_state["owner_key_confirmation"]["tail"]], [tail, tail])
+        reader = Device(STATE_SUITE, b"reader", b"reader")
+        read = reader.wire.read("SessionAnnouncement", announcement)
+        self.assertEqual((read["device"], "tail" in read), (member.reference, False))
+        group = host.require_group()
+        self.assertTrue(reader.wire.verifies("SessionAnnouncement", announcement, member.public_key, group))
 
     def joined_group(self, suite: int) -> tuple[Owner, Device, Device, Network]:
         """A host and a group member that joined it with a code the host issued."""

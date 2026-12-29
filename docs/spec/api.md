@@ -453,6 +453,11 @@ test that gives the same times gets the same outputs. The core takes each time a
 keeps no greatest one: a time below an earlier one moves no deadline already set and brings back
 nothing that has ended, and a new deadline counts from the time of its call.
 
+When the lifetime of a session has ended and a table of the core has no room for what the next
+session needs, `cpb_core_handle_timeout` gives `CPB_STATUS_CAPACITY`: the session goes on, its
+deadline stays, and the next call tries again. The application first takes the requests and events
+that wait and confirms the records.
+
 ### 4.3. Commands of the Application
 
 | Command | Functions |
@@ -500,7 +505,9 @@ The core asks again for a write or a deletion that failed at the next `cpb_core_
 `cpb_core_start_session` and, after a restart, once the records are loaded. `cpb_core_poll_deadline`
 gives no time for it: the application calls `cpb_core_handle_timeout` with the time when it can
 write again. A host without a group state has no session, so only that call and a restart bring the
-request again.
+request again. A raised count of failed attempts with a short bootstrapping code is not asked for
+again: the core makes no attempt whose count could not be written (Section 7.3), and the count is
+what it was before.
 
 The core sends nothing that depends on a record before the application confirms it ([GOALS],
 assumptions 4 to 6). The boot count and the random seed are stored before the session is announced,

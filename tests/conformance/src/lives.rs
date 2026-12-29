@@ -40,6 +40,7 @@ use crate::owed::{reason_of_a_stop, what_followed};
 use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
 
+mod session_ends;
 mod stories;
 
 /// Core devices besides the host at the start of a life.
@@ -119,11 +120,14 @@ pub enum Move {
     /// A group member begins a session, and its transfer to the host overtakes what it sent there before
     /// (format 7.5, 9.13).
     OvertakenPackets,
+    /// The session lifetime of a group member ends while its core has no place for the record of the next session
+    /// (format 7.1, C.3; api.md 5.2).
+    SessionEndWithoutRoom,
 }
 
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 23] = [
+    pub const OPTIONAL: [Self; 24] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -147,12 +151,18 @@ impl Move {
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
         Self::OvertakenPackets,
+        Self::SessionEndWithoutRoom,
     ];
 
     /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
     /// least one.
-    pub const STORIES: [Self; 4] =
-        [Self::HeardOfACopy, Self::RevocationTakenBack, Self::NewHostNotHeard, Self::OvertakenPackets];
+    pub const STORIES: [Self; 5] = [
+        Self::HeardOfACopy,
+        Self::RevocationTakenBack,
+        Self::NewHostNotHeard,
+        Self::OvertakenPackets,
+        Self::SessionEndWithoutRoom,
+    ];
 
     /// The situations (`Life::met`) with which a story comes to its last step; empty for a move that is none.
     #[must_use]
@@ -162,6 +172,7 @@ impl Move {
             Self::RevocationTakenBack => &[stories::PACKETS_AGAIN],
             Self::NewHostNotHeard => &[stories::PASSED_ON_UNHEARD],
             Self::OvertakenPackets => &[stories::OVERTOOK],
+            Self::SessionEndWithoutRoom => &[session_ends::ENDED_WITHOUT_ROOM],
             _ => &[],
         }
     }
@@ -430,6 +441,7 @@ impl Life {
             Move::RevocationTakenBack => self.revocation_taken_back(world, random)?,
             Move::NewHostNotHeard => self.new_host_not_heard(world, random)?,
             Move::OvertakenPackets => self.overtaken_packets(world, random)?,
+            Move::SessionEndWithoutRoom => self.session_end_without_room(world, test, random)?,
         }
         Ok(world.observe()?)
     }

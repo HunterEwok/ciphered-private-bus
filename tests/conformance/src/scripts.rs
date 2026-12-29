@@ -131,7 +131,7 @@ pub enum Act {
 
 impl Act {
     /// The number and the name of each: a number, once given, is of that step for good.
-    const NUMBERED: [(u8, &'static str, Self); 22] = [
+    const NUMBERED: [(u8, &'static str, Self); 23] = [
         (1, "deliver-some", Self::Move(Move::Deliver)),
         (2, "rest", Self::Move(Move::Rest)),
         (3, "transfer", Self::Move(Move::Transfer)),
@@ -154,6 +154,7 @@ impl Act {
         (20, "deliver-message", Self::DeliverMessage),
         (21, "lose-message", Self::LoseMessage),
         (22, "store-fault", Self::StoreFault),
+        (29, "session-end-without-room", Self::Move(Move::SessionEndWithoutRoom)),
     ];
 
     fn name(self) -> &'static str {

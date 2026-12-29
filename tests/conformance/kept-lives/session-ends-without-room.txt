@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The session lifetime of a group member ends while the records of a group state that it takes hold every place of its
+# core, and once they are written the member begins its next session itself.
+suite 0x0001
+beginning new-group
+end working
+seed 1
+session-end-without-room
+rest
+transfer
+rest

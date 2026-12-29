@@ -35,3 +35,4 @@ partition
 overtaken-packets
 copy 0 1
 heard-of-a-copy 0 0 1
+session-end-without-room 0 1

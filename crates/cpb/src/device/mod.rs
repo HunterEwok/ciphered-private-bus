@@ -2163,6 +2163,7 @@ impl<'m> Core<'m> {
         if self.management.without_state.is_some() {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         }
+        self.check_session_record()?;
         // The records are all given back before the first session (`api.md` 3.1).
         let group = if self.phase == Phase::Loading { self.take_given_group(key)? } else { self.group };
         // A device in a group sends what depends on its device key: not before its record is
@@ -2227,6 +2228,18 @@ impl<'m> Core<'m> {
         self.phase = Phase::Started;
         self.step(SECTION_START, here!());
         Ok(())
+    }
+
+    /// Whether the record of the first session can be made: a refused start takes nothing of the records
+    /// given back (`api.md` 3.1).
+    fn check_session_record(&self) -> Result<(), Failure> {
+        if self.phase != Phase::Loading {
+            return Ok(());
+        }
+        if !StoreQueue::has_room(self.store_table, 1) {
+            return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
+        }
+        self.random.check_startup_seed().map_err(|not_ready| not_ready.failure(here!()))
     }
 
     /// Stops the core in its group (`api.md` 3.3) and queues `CPB_EVENT_STOPPED`.

@@ -16,6 +16,7 @@
 use super::Core;
 use super::names::{RecordKind, Role, StopReason};
 use super::records::encode_removed;
+use super::store::StoreQueue;
 use super::unit_copied::reference_record;
 use super::unit_group_support::TEST_EPOCH;
 use super::unit_manage_support::*;
@@ -462,6 +463,41 @@ fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
         assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, 0), "{position}");
     }
 }
+
+#[test]
+fn a_refused_start_begins_nothing_and_the_next_one_takes_the_records() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let of_a_group = stored_group_devices(&keys);
+    let without_group = stored_devices(&keys).into_iter().filter(|(_, role)| *role == Role::Outside);
+    for (mut storage, role) in of_a_group.into_iter().chain(without_group) {
+        storage.remove(RecordKind::BootCountAndSeed, 0);
+        for refused in [Status::NeedsEntropy, Status::Capacity] {
+            let mut memory = Memory::new(&config, 0);
+            let mut core = memory.core(config);
+            storage.load_into(&mut core);
+            if refused == Status::Capacity {
+                core.add_entropy(&entropy(1)).unwrap();
+                fill_records(&mut core);
+            }
+            let before = core.state();
+            for _ in 0..REFUSED_STARTS {
+                assert_eq!(core.start_session(START), Err(refused), "{role:?}");
+                assert_eq!(core.state(), before, "{role:?} {refused:?}");
+            }
+            StoreQueue::unqueue(core.store_table, |_| true);
+            assert!(has_nothing_queued(&mut core), "{role:?} {refused:?}");
+            assert_eq!(core.state(), before, "{role:?} {refused:?}");
+            core.add_entropy(&entropy(1)).unwrap();
+            core.start_session(START).unwrap();
+            assert_eq!(core.state().role, role, "{refused:?}");
+            Storage::default().store_next(&mut core).unwrap();
+        }
+    }
+}
+
+/// How often a test asks for a session that is refused.
+const REFUSED_STARTS: usize = 2;
 
 /// Where the cipher suite stands in the record of a key reference, after its kind and its form.
 const SUITE_OF_REFERENCE: core::ops::Range<usize> = 4..6;

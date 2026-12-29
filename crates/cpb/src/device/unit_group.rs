@@ -291,7 +291,7 @@ fn device_key_record() -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn a_start_tried_again_after_a_failure_takes_the_generation_the_first_try_took() {
+fn a_start_tried_again_after_a_refusal_takes_the_later_generation() {
     let (key_record, public) = device_key_record();
     let mut memory = Memory::new(&test_config(), FILL_BYTE);
     let mut core = memory.core(test_config());
@@ -304,8 +304,8 @@ fn a_start_tried_again_after_a_failure_takes_the_generation_the_first_try_took()
     load_all_at(&mut core, SECOND_INDEX, &generation_records(&group, LATER_GENERATION));
     // No random seed of this startup and no bytes of the application yet.
     assert_eq!(core.start_session(NOW), Err(Status::NeedsEntropy));
-    // The records were taken: none is given back after it.
-    assert_eq!(load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART), Err(Status::WrongState));
+    // The refusal took none of the records.
+    assert!(!core.group_taken.taken && core.group.is_none());
     core.add_entropy(&entropy(ENTROPY_BYTE)).unwrap();
     core.start_session(NOW).unwrap();
     assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER + 1);

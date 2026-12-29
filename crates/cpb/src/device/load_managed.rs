@@ -20,7 +20,7 @@
 use super::approved::{ApprovedChange, decode_approved_change, decode_recovery_key_proof};
 use super::failure::{Failure, here};
 use super::former_host::FormerHost;
-use super::group::{HeldGroup, decode_group_state, refused_set};
+use super::group::{HeldGroup, refused_set, state_group};
 use super::host::decode_full_group_state;
 use super::host_part::HostPart;
 use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
@@ -151,23 +151,28 @@ impl Core<'_> {
         })
     }
 
-    /// Whether a group state of `epoch` is among the records of a group member given back, under either index: the
-    /// one the device holds is under the second index as often as under the first.
-    fn has_given_state_of(&self, epoch: u16) -> Result<bool, Failure> {
-        let lengths = self.group_records;
-        let given = [
-            (lengths.group_state, &*self.areas.group_state),
-            (lengths.next_group_state, &*self.areas.next_group_state),
+    /// The epoch of the latest group state whose records as a group member holds it are all given back, under
+    /// either index: the one the device holds is under the second as often as under the first. What is left of
+    /// a set that was not all written says nothing: the device did not come to hold that group state.
+    fn given_state_epoch(&self) -> Result<Option<u16>, Failure> {
+        let (lengths, areas) = (self.group_records, &self.areas);
+        let sets = [
+            (
+                (lengths.group_state, lengths.own_line, lengths.host_line),
+                (&*areas.group_state, &*areas.own_line, &*areas.host_line),
+            ),
+            (
+                (lengths.next_group_state, lengths.next_own_line, lengths.next_host_line),
+                (&*areas.next_group_state, &*areas.next_own_line, &*areas.next_host_line),
+            ),
         ];
-        for (length, area) in given {
-            let Some(length) = length else { continue };
-            let record = area.get(..length).ok_or_else(|| internal(here!()))?;
-            let state = decode_group_state(record, &self.config).map_err(|_| internal(here!()))?;
-            if state.state.group().epoch == epoch {
-                return Ok(true);
+        let mut latest = None;
+        for (lengths, areas) in sets {
+            if super::whole_generation(&self.config, lengths, areas)?.is_some() {
+                latest = latest.max(Some(state_group(areas.0, lengths.0, &self.config)?.epoch));
             }
         }
-        Ok(false)
+        Ok(latest)
     }
 
     /// What the records of the group given back make of the device.
@@ -185,11 +190,11 @@ impl Core<'_> {
         let epoch = self.given_group()?.epoch;
         let hosts = lengths.full_group_state.is_some() && self.hosts_epoch(epoch);
         match self.given_change_stands()? {
-            Some(GivenChange::Taken(Subject::GroupState)) if !has_member => {
+            Some(GivenChange::Taken(Subject::GroupState)) if self.given_state_epoch()?.is_none() => {
                 return Ok(if hosts { GivenRole::Other } else { GivenRole::NewHost });
             }
-            // A group state of the epoch reached was taken after the update.
-            Some(GivenChange::Taken(Subject::OwnerKeyUpdate)) if !self.has_given_state_of(epoch)? => {
+            // Unless a group state of the epoch reached, or of a later one, was taken after the update.
+            Some(GivenChange::Taken(Subject::OwnerKeyUpdate)) if self.given_state_epoch()? < Some(epoch) => {
                 let was_host = lengths.full_group_state.is_some()
                     && epoch.checked_sub(1).is_some_and(|left| self.hosts_epoch(left) && self.left_as_host(left));
                 return Ok(if hosts {

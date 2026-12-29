@@ -28,7 +28,7 @@ use super::unit_behind::sent_by;
 use super::unit_bootstrap_support::kind_of;
 use super::unit_chain::host_line_with;
 use super::unit_former_host::with_new_host;
-use super::unit_group_support::{Bytes, TEST_EPOCH};
+use super::unit_group_support::{Bytes, TEST_EPOCH, TestGroup};
 use super::unit_manage_support::*;
 use super::unit_pipes::pipe_key;
 use super::unit_pipes_support::*;
@@ -865,5 +865,107 @@ fn a_host_lost_after_its_own_update_starts_wherever_the_power_goes_before_its_gr
         assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, LATER));
         assert_eq!(storage.bytes_of(RecordKind::Group, 0), later.group_record());
         assert!(!storage.has(RecordKind::FullGroupState) && !storage.has(RecordKind::HostedGroup));
+    }
+}
+
+/// Writes the records `node` asks for into `storage`: of its next generation those that `written` names, the
+/// others lost as `lost` says; the Group of the epoch it hosts is always lost.
+fn write_part_of_generation(node: &mut Node<'_>, storage: &mut Storage, written: &[bool], lost: WriteLost) {
+    let mut of_generation = written.iter();
+    while let Some(polled) = poll_record(&mut node.core) {
+        let writes = match polled.kind {
+            RecordKind::HostedGroup => false,
+            RecordKind::OwnLine | RecordKind::HostLine | RecordKind::GroupState => *of_generation.next().unwrap(),
+            _ => true,
+        };
+        if writes {
+            storage.confirm(&mut node.core, polled);
+        } else if lost == WriteLost::Failed {
+            node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+        }
+        node.take_events();
+    }
+    // After one that failed the core asks for no other of them.
+    assert!(lost == WriteLost::Failed || of_generation.next().is_none(), "every record was asked for");
+}
+
+/// Starts the host of `storage` again, whose Group of the epoch it hosts was not written, beside what is left of
+/// the records of another host's group state: it is the host and writes that Group, also for the next start.
+fn starts_as_host(storage: &mut Storage, epoch: u16, case: &str) {
+    for _ in 0..STARTS {
+        let config = managing_config();
+        let mut memory = Memory::new(&config, u8::MAX);
+        let started = storage.try_start(&mut memory, config);
+        let mut node = started.unwrap_or_else(|status| panic!("{case}: {status:?}, {:?}", storage.kept()));
+        storage.store_all(&mut node);
+        assert_eq!((node.core.state().role, node.core.state().epoch), (Role::Host, epoch), "{case}");
+        assert!(storage.kept().contains(&(RecordKind::HostedGroup, u32::from(epoch))), "{case}");
+        assert!(!storage.has(RecordKind::GroupState) && !storage.has(RecordKind::OwnLine), "{case}");
+    }
+}
+
+/// The starts of a device in a test: one with what was left, and one with what that one wrote.
+const STARTS: usize = 2;
+
+#[test]
+fn a_host_whose_hosted_group_is_not_written_starts_beside_part_of_the_records_of_another_host() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, group) = started_devices(&mut memories, config);
+    let reached = group.in_next_epoch(EARLIER);
+    let next = with_new_host(reached.in_next_epoch(LATER));
+    let line = |group: &TestGroup| host_line_message(group, FORMER_HOST_LINE);
+    // A group state of the epoch reached, one of the epoch after it, and the update to that epoch alone.
+    let messages = [
+        line(&with_new_host(reached.clone())),
+        host_line_with(&line(&next), &[reached.owner_key_update(&next)]),
+        reached.owner_key_update(&next),
+    ];
+    for (message, lost) in messages.iter().flat_map(|message| WriteLost::ALL.map(|lost| (message, lost))) {
+        for written in every_part_of(GENERATION).into_iter().filter(|written| written.contains(&false)) {
+            let mut memory = Memory::new(&config, 0);
+            let mut storage = storages[HOST].clone();
+            let mut node = storage.start(&mut memory, config);
+            storage.store_all(&mut node);
+            update(&mut node, &OwnerKeys::new(), 0);
+            for _ in UPDATE_RECORDS {
+                assert!(storage.store_next(&mut node.core).is_some());
+            }
+            write_part_of_generation(&mut node, &mut storage, &[], lost);
+            give(&mut node.core, &anyone(), message).unwrap();
+            write_part_of_generation(&mut node, &mut storage, &written, lost);
+            starts_as_host(&mut storage, NEXT_EPOCH, &format!("{written:?} {lost:?}"));
+        }
+    }
+}
+
+/// The records of a group state and its lines.
+const GENERATION: usize = 3;
+
+#[test]
+fn a_new_host_whose_hosted_group_is_not_written_starts_beside_part_of_the_records_of_another_host() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, group) = started_devices(&mut memories, config);
+    let later = with_new_host(group.in_next_epoch(LATER));
+    let message = host_line_with(&host_line_message(&later, FORMER_HOST_LINE), &[group.owner_key_update(&later)]);
+    // It took the first group state approved on it, and lost the power before it wrote more.
+    let mut hosting = storages[HOST].clone();
+    hosting.remove(RecordKind::HostedGroup, u32::from(TEST_EPOCH));
+    hosting.remove(RecordKind::GroupStateCertificate, 0);
+    hosting.put(RecordKind::ApprovedChange, 0, group.approved_change_record());
+    for (written, lost) in
+        every_part_of(GENERATION).into_iter().flat_map(|written| WriteLost::ALL.map(|lost| (written.clone(), lost)))
+    {
+        let mut memory = Memory::new(&config, 0);
+        let mut storage = hosting.clone();
+        let mut node = storage.start(&mut memory, config);
+        write_part_of_generation(&mut node, &mut storage, &[], lost);
+        assert_eq!(node.core.state().role, Role::Host);
+        give(&mut node.core, &anyone(), &message).unwrap();
+        write_part_of_generation(&mut node, &mut storage, &written, lost);
+        if written.contains(&false) {
+            starts_as_host(&mut storage, TEST_EPOCH, &format!("{written:?} {lost:?}"));
+        }
     }
 }

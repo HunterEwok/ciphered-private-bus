@@ -1010,10 +1010,21 @@ fn a_session_key_encap_refuses_is_discarded_and_the_session_held_stays() {
     assert_eq!(pipe_key(&nodes[FIRST].core, &second, true).unwrap(), keys);
 }
 
+/// The most sealed bytes that a packet of `suite` holds, one with a limit, found by halving.
+#[cfg(feature = "suite-0x0005")]
+pub(super) fn most_sealed_bytes(suite: crate::codec::CipherSuite) -> usize {
+    let (mut held, mut past) = (suite.lengths().aead_tag, usize::MAX / 2);
+    while past.saturating_sub(held) > 1 {
+        let middle = held.midpoint(past);
+        if crate::codec::longer_than_any_packet(middle, suite) { past = middle } else { held = middle }
+    }
+    held
+}
+
 #[cfg(feature = "suite-0x0005")]
 #[test]
 fn a_packet_heavier_than_any_of_its_suite_is_malformed_however_long_the_area_for_messages() {
-    use crate::codec::{CipherSuite, PACKET_HEADER_LENGTH, longer_than_any_packet};
+    use crate::codec::{CipherSuite, PACKET_HEADER_LENGTH};
     let config = test_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, _) = started_group(&mut memories, config);
@@ -1022,12 +1033,8 @@ fn a_packet_heavier_than_any_of_its_suite_is_malformed_however_long_the_area_for
     // is read before the packet is discarded.
     let suite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
     core.group = core.group.map(|held| super::group::HeldGroup { suite, ..held });
-    // The most sealed bytes a packet of the suite holds, found by halving.
-    let (mut held, mut past) = (suite.lengths().aead_tag, usize::MAX / 2);
-    while past - held > 1 {
-        let middle = held + (past - held) / 2;
-        if longer_than_any_packet(middle, suite) { past = middle } else { held = middle }
-    }
+    let held = most_sealed_bytes(suite);
+    let past = held + 1;
     let area = core.areas.message_in.len();
     assert!(PACKET_HEADER_LENGTH + held > area, "both packets are longer than the area");
     let from = TransportAddress::new(b"far").unwrap();

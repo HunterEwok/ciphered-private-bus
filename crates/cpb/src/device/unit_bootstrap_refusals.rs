@@ -427,6 +427,25 @@ fn a_new_device_takes_no_group_that_names_its_own_confirming_key_as_its_recovery
     }
 }
 
+#[cfg(feature = "suite-0x0005")]
+#[test]
+fn a_new_device_calls_a_packet_heavier_than_any_of_its_suite_malformed() {
+    use super::unit_pipes::most_sealed_bytes;
+    use crate::codec::{CipherSuite, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH};
+    let suite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    let most = most_sealed_bytes(suite);
+    for (sealed, rule) in [(most, Rule::Capacity), (most + 1, Rule::Malformed)] {
+        let mut packet = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, MessageKind::Packet.value()];
+        packet.resize(PACKET_HEADER_LENGTH + sealed, 0);
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &packet), Err(rule), "{sealed} sealed bytes");
+    }
+}
+
 #[test]
 fn a_stopped_host_refuses_the_functions_of_the_codes_as_stopped() {
     let mut memories = memories(&bootstrap_config(), PAIR);

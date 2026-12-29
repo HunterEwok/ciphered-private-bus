@@ -146,8 +146,7 @@ impl Core<'_> {
         if let Err(rule) = check_header(header, receiving.length()) {
             return LongMessage::dropped_by(rule);
         }
-        let suite = self.group.map(|held| held.suite);
-        if packet_past_its_limit(header, receiving.length(), suite) {
+        if self.breaks_in_its_suite(|suite| packet_past_its_limit(header, receiving.length(), suite)) {
             return LongMessage::dropped_by(Rule::Malformed);
         }
         if self.is_stopping() {

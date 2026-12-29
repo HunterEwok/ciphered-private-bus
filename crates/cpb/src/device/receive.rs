@@ -168,10 +168,10 @@ pub(super) fn check_header(header: &[u8], message_length: u64) -> Result<(), Rul
 
 /// Whether the message of `message_length` bytes whose header `header` holds is a packet longer
 /// than any packet of `suite` (format 9.2, 9.10): malformed however long the area for messages.
-pub(super) fn packet_past_its_limit(header: &[u8], message_length: u64, suite: Option<CipherSuite>) -> bool {
+pub(super) fn packet_past_its_limit(header: &[u8], message_length: u64, suite: CipherSuite) -> bool {
     let packet = read_message_header(header).is_ok_and(|read| read.kind == MessageKind::Packet);
     let sealed_length = usize::try_from(message_length).unwrap_or(usize::MAX).saturating_sub(PACKET_HEADER_LENGTH);
-    packet && suite.is_some_and(|suite| longer_than_any_packet(sealed_length, suite))
+    packet && longer_than_any_packet(sealed_length, suite)
 }
 
 /// The bytes that `announcement` takes as it is written.
@@ -414,6 +414,20 @@ impl Core<'_> {
         }
     }
 
+    /// The suite the core reads messages in: that of the group held or of the bootstrapping begun.
+    fn reading_suite(&self) -> Option<CipherSuite> {
+        self.group.map(|held| held.suite).or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
+    }
+
+    /// Whether a message breaks the rule `broken` in the suite the core reads it in, or in every suite of the
+    /// configuration if the core has neither a group nor a bootstrapping.
+    pub(super) fn breaks_in_its_suite(&self, broken: impl Fn(CipherSuite) -> bool) -> bool {
+        match self.reading_suite() {
+            Some(suite) => broken(suite),
+            None => self.config.suites().all(broken),
+        }
+    }
+
     /// Reads `bytes` by the rules of format 3.5 without taking it: in the suite of the group held
     /// or of the bootstrapping begun. A device with neither reads it in the suite the message
     /// names, if the configuration has it, and else in every suite of the configuration: a
@@ -424,11 +438,8 @@ impl Core<'_> {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let header = bytes.get(..MESSAGE_HEADER_LENGTH).unwrap_or(bytes);
         check_header(header, length).map_err(|rule| reading(rule, here!()))?;
-        let suite = self
-            .group
-            .map(|held| held.suite)
-            .or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
-            .or_else(|| named_cipher_suite(bytes).filter(|suite| self.config.supports(*suite)));
+        let suite =
+            self.reading_suite().or_else(|| named_cipher_suite(bytes).filter(|suite| self.config.supports(*suite)));
         if let Some(suite) = suite {
             return AnyMessage::decode(bytes, suite).map(|_| ()).map_err(|error| reading(rule_of(&error), here!()));
         }

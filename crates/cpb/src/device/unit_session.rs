@@ -15,7 +15,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::events::{EVENT_KIND_SESSION_STARTED, Event};
+use super::events::{EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_SESSION_STARTED, Event};
 use super::names::{KeyLocation, LogLevel, Role, Rule, StopReason};
 use super::session::{MILLISECONDS_PER_SECOND, PURPOSE_SESSION_ANNOUNCEMENT, SIGNING_KEY_DEVICE};
 use super::store::{StoreContent, StoreQueue};
@@ -108,7 +108,7 @@ fn a_member_announces_its_session_with_its_line_once_the_boot_count_is_stored() 
     }
     core.start_session(START).unwrap();
     assert!(poll_message(&mut core).is_none(), "nothing is announced before the record is confirmed");
-    assert!(event_kinds(&mut core).is_empty());
+    assert_eq!(event_kinds(&mut core), [EVENT_KIND_GROUP_DISPLAY_NAMES]);
     confirm_records(&mut core);
     assert_eq!(event_kinds(&mut core), [EVENT_KIND_SESSION_STARTED]);
     let sent = poll_message(&mut core).unwrap();
@@ -162,7 +162,7 @@ fn a_failed_record_of_the_boot_count_leaves_the_session_unannounced() {
     let polled = poll_record(&mut core).unwrap();
     core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
     assert!(poll_message(&mut core).is_none());
-    assert!(event_kinds(&mut core).is_empty());
+    assert_eq!(event_kinds(&mut core), [EVENT_KIND_GROUP_DISPLAY_NAMES]);
     assert!(core.areas.session_private.iter().all(|byte| *byte == 0), "no key pair was made");
 }
 
@@ -215,7 +215,7 @@ fn an_external_device_key_is_asked_for_the_signature_of_the_announcement() {
     let (mut core, group, private) = with_external_key(&mut memory, MEMBER_INDEX);
     let suite = group.suite;
     assert!(poll_message(&mut core).is_none(), "the announcement waits for its signature");
-    assert!(event_kinds(&mut core).is_empty());
+    assert_eq!(event_kinds(&mut core), [EVENT_KIND_GROUP_DISPLAY_NAMES]);
 
     let request = core.poll_signature_request().unwrap().unwrap();
     let (request_id, content) = (request.request_id, request.signed_content.to_vec());
@@ -263,7 +263,7 @@ fn a_cancelled_signature_leaves_the_session_unannounced_until_the_next_session()
     assert_eq!(core.cancel_signature_request(request_id), Err(Status::InvalidArgument));
     assert!(core.poll_signature_request().unwrap().is_none());
     assert!(poll_message(&mut core).is_none());
-    assert!(event_kinds(&mut core).is_empty());
+    assert_eq!(event_kinds(&mut core), [EVENT_KIND_GROUP_DISPLAY_NAMES]);
 
     core.start_session(START).unwrap();
     confirm_records(&mut core);
@@ -379,7 +379,8 @@ fn the_session_ends_at_its_lifetime_and_a_new_one_is_announced() {
     assert!(poll_message(&mut core).is_none(), "the new session waits for its record");
     confirm_records(&mut core);
     assert_eq!(core.state().boot_count, first_boot_count.map(|number| number.plus(1)));
-    assert_eq!(event_kinds(&mut core), [EVENT_KIND_SESSION_STARTED, EVENT_KIND_SESSION_STARTED]);
+    let kinds = [EVENT_KIND_SESSION_STARTED, EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_SESSION_STARTED];
+    assert_eq!(event_kinds(&mut core), kinds);
     let second = poll_message(&mut core).unwrap();
     let old = announcement_with_line(&first.bytes, &group, MEMBER_INDEX);
     let new = announcement_with_line(&second.bytes, &group, MEMBER_INDEX);

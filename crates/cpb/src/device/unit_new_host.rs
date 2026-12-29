@@ -138,6 +138,7 @@ fn certificate_written(node: &mut Node<'_>, store_id: u32) {
 /// owner key update alone.
 fn joins_the_next_epoch(node: &mut Node<'_>, earlier: &TestGroup, later: &TestGroup) {
     join(&mut node.core, earlier, FIRST_LINE);
+    node.take_events();
     give(&mut node.core, &anyone(), &earlier.owner_key_update(later)).unwrap();
     confirm_with(&mut node.core, Status::Ok);
     assert_eq!(node.core.state().epoch, later.epoch);

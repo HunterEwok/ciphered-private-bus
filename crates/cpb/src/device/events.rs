@@ -167,9 +167,10 @@ pub enum Event {
         /// The application data hash of that group state; empty if the core holds none.
         application_data_hash: PayloadPlace,
     },
-    /// `CPB_EVENT_GROUP_DISPLAY_NAMES`: the host gave the display names of the group state the core holds,
-    /// whose `CPB_EVENT_GROUP_STATE_ACCEPTED` had none (format 7.4, 9.7), with its application data hash
-    /// ([`super::Core::event_bytes`]).
+    /// `CPB_EVENT_GROUP_DISPLAY_NAMES`: the display names of the group state the core holds, with its
+    /// application data hash ([`super::Core::event_bytes`]): the host gave them for a group state whose
+    /// `CPB_EVENT_GROUP_STATE_ACCEPTED` had none (format 7.4, 9.7), or the core took them from the records
+    /// given back after a restart.
     GroupDisplayNames {
         /// The epoch of the group state held.
         epoch: u16,

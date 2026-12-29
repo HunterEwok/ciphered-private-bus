@@ -445,6 +445,7 @@ fn a_member_that_passed_several_epochs_by_updates_alone_goes_on_after_a_restart(
     let after = next.in_next_epoch(LATER);
     start_with_group(&mut nodes[FIRST], &earlier, &earlier.group_record()).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    nodes[FIRST].take_events();
     for update in [earlier.owner_key_update(&next), next.owner_key_update(&after)] {
         give(&mut nodes[FIRST].core, &anyone(), &update).unwrap();
         confirm_with(&mut nodes[FIRST].core, Status::Ok);

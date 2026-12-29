@@ -1336,10 +1336,11 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_GROUP_STATE_ACCEPTED = 2,
     /**
-     * Group member: the display names of the group and of the device in the group state the core
-     * holds, checked against the hashes in it (goal 2, format 6.3). The core reports them once,
-     * when the host has given them, for a group state whose CPB_EVENT_GROUP_STATE_ACCEPTED gave
-     * none.
+     * The display names of the group and of the device in the group state the core holds, checked
+     * against the hashes in it (goal 2, format 6.3). The core reports them once after every start,
+     * when its first session has taken a group state with its names from the records, and to a
+     * group member once when the host has given them for a group state whose
+     * CPB_EVENT_GROUP_STATE_ACCEPTED gave none.
      */
     CPB_EVENT_GROUP_DISPLAY_NAMES = 25,
     /**

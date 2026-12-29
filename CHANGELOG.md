@@ -10,7 +10,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 - `CPB_EVENT_GROUP_DISPLAY_NAMES`: the display names of the group and of the device, when the host gives them for a
   group state that the device took from a `HostLine`, which carries no names. Before, the application was told of such
-  a group state without its names and heard nothing more.
+  a group state without its names and heard nothing more. The event also comes once after every start of a device that
+  holds a group state with its names, so that an application needs no copy of them.
 - Ready libraries for five more platforms in a release: Linux with glibc on 32-bit Arm (ARMv7) and on 32-bit x86,
   Android, iOS with its simulators as XCFrameworks, and HarmonyOS. Linux with glibc on 32-bit x86 is a new platform
   of [Platforms](docs/platforms.md).

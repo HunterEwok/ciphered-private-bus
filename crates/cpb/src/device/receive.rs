@@ -31,9 +31,9 @@ use super::peers::{
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, MESSAGE_HEADER_LENGTH,
-    MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet, named_cipher_suite,
-    read_message_header,
+    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, LineIndex,
+    MESSAGE_HEADER_LENGTH, MessageKind, Number, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet,
+    named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -91,8 +91,8 @@ pub(super) struct Discard {
     section: &'static core::ffi::CStr,
     source_location: &'static core::ffi::CStr,
     device: KeyReference,
-    transfer_number: u32,
-    packet_number: u32,
+    transfer_number: Option<Number>,
+    packet_number: Option<Number>,
 }
 
 impl Discard {
@@ -102,7 +102,7 @@ impl Discard {
         section: &'static core::ffi::CStr,
         source_location: &'static core::ffi::CStr,
     ) -> Self {
-        Self { rule, section, source_location, device: KeyReference::NONE, transfer_number: 0, packet_number: 0 }
+        Self { rule, section, source_location, device: KeyReference::NONE, transfer_number: None, packet_number: None }
     }
 
     /// The same, naming the device.
@@ -115,9 +115,9 @@ impl Discard {
         self.rule
     }
 
-    /// The same, naming the transfer and packet numbers, 0 for none.
-    pub(super) const fn numbers(self, transfer_number: u32, packet_number: u32) -> Self {
-        Self { transfer_number, packet_number, ..self }
+    /// The same, naming the transfer and, if there is one, the packet number.
+    pub(super) const fn numbers(self, transfer_number: Number, packet_number: Option<Number>) -> Self {
+        Self { transfer_number: Some(transfer_number), packet_number, ..self }
     }
 }
 
@@ -186,7 +186,7 @@ fn length_written(announcement: &Announcement<'_>, suite: CipherSuite) -> Result
 /// The facts of a line that checked: whose line, and what the group state says of the two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LineFacts {
-    pub(super) line_index: u16,
+    pub(super) line_index: Option<LineIndex>,
     pub(super) link: PeerLink,
 }
 
@@ -506,7 +506,7 @@ impl Core<'_> {
             (self.own_line_facts()?.0.line.line.permissions.contains(held.host), true)
         };
         let facts =
-            LineFacts { line_index: held.host, link: PeerLink { is_host: true, may_send_to, may_receive_from } };
+            LineFacts { line_index: Some(held.host), link: PeerLink { is_host: true, may_send_to, may_receive_from } };
         self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)?;
         self.owe_evidence_to_host();
         Ok(())
@@ -541,11 +541,11 @@ impl Core<'_> {
         let line = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
         // The host sends to every group member; it receives where the member's line permits it.
         let facts = LineFacts {
-            line_index,
+            line_index: Some(line_index),
             link: PeerLink {
                 is_host: false,
                 may_send_to: true,
-                may_receive_from: line.permissions.contains(held.own_index),
+                may_receive_from: held.is_receiver_in(&line.permissions),
             },
         };
         self.take_checked_announcement(from, announcement, MemberKey::Hosted(line_index), facts, device)
@@ -627,24 +627,24 @@ impl Core<'_> {
         // 3. A permission links the two; the host exchanges packets with every group member.
         let (own, _) = self.own_line_facts()?;
         let own_permits = own.line.line.permissions.contains(their_index);
-        let their_permits = line.line.permissions.contains(held.own_index);
+        let their_permits = held.is_receiver_in(&line.line.permissions);
         if !held.is_host() && !own_permits && !their_permits {
             // The line of a device whose place in a later group state was not known yet: no
             // permission links the two any longer, so their pipe ends and its session is not held
             // any more (format 7.2, 7.5).
             if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
-                self.take_place(slot, their_index, PeerLink::default())?;
+                self.take_place(slot, Some(their_index), PeerLink::default())?;
                 self.step(SECTION_ANNOUNCEMENT, here!());
             }
             return Err(discard(Rule::Permission, here!()));
         }
         // 4. Keys the group state certificate held revokes (format 6.7); copied keys were refused
         // before (format 7.3).
-        if self.certificate_marks(their_index).1 {
+        if self.certificate_marks(Some(their_index)).1 {
             return Err(discard(Rule::KeyRevoked, here!()));
         }
         let facts = LineFacts {
-            line_index: their_index,
+            line_index: Some(their_index),
             link: PeerLink {
                 is_host: false,
                 may_send_to: held.is_host() || own_permits,
@@ -913,7 +913,7 @@ impl Core<'_> {
     }
 
     /// The boot count of the session held in slot `slot`.
-    fn held_boot_count(&self, slot: usize) -> Option<u32> {
+    fn held_boot_count(&self, slot: usize) -> Option<Number> {
         self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).map(|peer| peer.boot_count)
     }
 
@@ -1063,5 +1063,5 @@ pub(super) enum MemberKey<'k> {
     /// The key of the line that came with the announcement.
     Given(&'k [u8]),
     /// The key of the line of this index of the group state the host holds.
-    Hosted(u16),
+    Hosted(LineIndex),
 }

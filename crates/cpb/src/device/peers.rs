@@ -22,7 +22,7 @@ use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::messages::{addressed_announcement_length, session_announcement_length};
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
-use crate::codec::{CipherSuite, MAX_DISPLAY_NAME_LENGTH, PacketKind};
+use crate::codec::{CipherSuite, LineIndex, MAX_DISPLAY_NAME_LENGTH, Number, PacketKind};
 use crate::crypto::schedule::PacketKeys;
 use crate::limits::{FailedOpenCounter, SealCounter};
 use crate::status::Status;
@@ -333,11 +333,11 @@ pub(super) struct Peer {
     /// derived: the one held or, for a host, an earlier one it serves (format 7.1).
     pub(super) epoch: u16,
     /// Its line index in the group state held.
-    pub(super) line_index: u16,
+    pub(super) line_index: Option<LineIndex>,
     /// What the group state says of it and this device.
     pub(super) link: PeerLink,
     /// The boot count of its session held.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
     /// The session reference of that session.
     pub(super) session: KeyReference,
     /// When the core last accepted a message from it.
@@ -362,11 +362,11 @@ pub(super) struct Peer {
     pub(super) certificate_owed: bool,
     /// Host: a group state update packet is owed to it, from the group state number it named in
     /// its state request (format 9.7, 9.11).
-    pub(super) update_owed: Option<u32>,
+    pub(super) update_owed: Option<Number>,
     /// Host: the device was bootstrapped, and no packet of it shows yet that it holds a group state that
     /// names it. It is given one in a group state update packet (format 9.9), as from the group state of
     /// this number (see [`Self::owe_certificate`]).
-    pub(super) unnamed_from: Option<u32>,
+    pub(super) unnamed_from: Option<Number>,
     /// Host: evidence packets are owed to it after the certificate it was sent, about the copied
     /// keys from this slot of the table of copied keys on (format 9.14).
     pub(super) evidence_from: Option<usize>,
@@ -411,8 +411,8 @@ pub struct PeerState<'a> {
     pub marks: PeerMarks,
     /// Its display name, once checked; empty before.
     pub display_name: &'a [u8],
-    /// The boot count of its session the core holds.
-    pub boot_count: u32,
+    /// The boot count of its session the core holds; `None` without one.
+    pub boot_count: Option<Number>,
     /// When the core last accepted a message from it.
     pub last_received: u64,
     /// The transport addresses the core remembers for it.
@@ -615,7 +615,7 @@ impl Core<'_> {
             marks: peer.marks,
             display_name,
             // The announcement of a copied key is held, but no session goes with it (format 7.3).
-            boot_count: if peer.marks.key_copied { 0 } else { peer.boot_count },
+            boot_count: (!peer.marks.key_copied).then_some(peer.boot_count),
             last_received: peer.last_received,
             address_count: u32::try_from(peer.address_count).map_err(|_| Status::Internal)?,
         })

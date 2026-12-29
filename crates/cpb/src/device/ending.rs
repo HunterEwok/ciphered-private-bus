@@ -16,7 +16,9 @@ use super::receive::{Discard, Refusal};
 use super::records::RecordRefusal;
 use super::session::held_group;
 use super::store::{OwedRecord, StoreContent, StoreQueue};
-use crate::codec::{CipherSuite, Element, Group, GroupClosure, MESSAGE_HEADER_LENGTH, Reader, Sink, split_signature};
+use crate::codec::{
+    CipherSuite, Element, Group, GroupClosure, MESSAGE_HEADER_LENGTH, Number, Reader, Sink, split_signature,
+};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::signed::verify_signed;
 use crate::status::Status;
@@ -41,7 +43,7 @@ pub(crate) enum Ending {
     /// The group owner removed the device by the group state of this number: `CPB_RECORD_REMOVED`.
     Removed {
         /// The number of that group state.
-        group_state_number: u32,
+        group_state_number: Number,
     },
     /// The group owner closed the group: `CPB_RECORD_GROUP_CLOSURE`.
     GroupClosed,

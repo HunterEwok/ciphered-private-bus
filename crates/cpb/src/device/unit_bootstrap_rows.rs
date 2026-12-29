@@ -28,7 +28,7 @@ use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, si
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{
-    Element, LinePacketContent, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, NamedLine, PacketContent,
+    Element, LinePacketContent, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, NamedLine, Number, PacketContent,
     PacketKind, Reader,
 };
 use crate::limits::FailedOpenCounter;
@@ -37,14 +37,14 @@ use crate::status::Status;
 /// A host and one new device.
 const PAIR: usize = 2;
 /// The group state of the host when it bootstraps the device, and the one that names it.
-const SHOWN: u32 = 2;
-const NAMING: u32 = 3;
+const SHOWN: Number = Number::of(2);
+const NAMING: Number = Number::of(3);
 /// The application protocol and the length of a transfer.
 const PROTOCOL: u16 = 9;
 const TRANSFER_LENGTH: u32 = 1;
 /// A transfer that a device did not open, and its first packet.
 const NO_TRANSFER: u32 = 1;
-const FIRST_PACKET: u32 = 1;
+const FIRST_PACKET: Number = Number::FIRST;
 /// A byte of the key reference of a device the core does not know.
 const UNKNOWN_BYTE: u8 = 0xEE;
 /// A bit changed in the tag of a packet.
@@ -53,7 +53,7 @@ const FLIPPED_BIT: u8 = 1;
 const LIFETIME: u32 = 60;
 const LIFETIME_MILLISECONDS: u64 = 60_000;
 /// The directory of the vectors of messages, a file for each cipher suite.
-const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-c4ce412/format");
+const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/format");
 /// Hexadecimal digits of a byte, and the base.
 const DIGITS: usize = 2;
 const RADIX: u32 = 16;
@@ -247,7 +247,7 @@ fn a_group_state_shown_that_is_longer_than_the_device_holds_is_discarded_and_not
         // Without a restart its bootstrapping goes on: it takes the group state that its host holds.
         assert_eq!(deliver(&mut nodes, NEW, HOST, &shown.bytes), Ok(()));
         settle_on(&mut nodes, &mut disks);
-        assert_eq!(nodes[NEW].core.state().group_state_number, SHOWN);
+        assert_eq!(nodes[NEW].core.state().group_state_number, Some(SHOWN));
     }
 }
 
@@ -329,7 +329,7 @@ fn a_bootstrapped_device_announces_a_new_session_alone_when_its_session_ends() {
     nodes[NEW].core.handle_timeout(START + LIFETIME_MILLISECONDS).unwrap();
     let (kinds, discarded) = settle_on(&mut nodes, &mut disks);
     assert_eq!((kinds[0], discarded), ((NEW, MessageKind::SessionAnnouncement), Vec::new()));
-    assert_eq!(nodes[NEW].core.state().boot_count, boot_count + 1);
+    assert_eq!(nodes[NEW].core.state().boot_count, boot_count.map(|number| number.plus(1)));
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
 }
 
@@ -338,7 +338,7 @@ fn a_new_device_past_its_last_boot_count_stops() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
     let (code, _) = issue(&mut nodes[HOST], None);
-    nodes[NEW].core.boot_count = u32::MAX;
+    nodes[NEW].core.boot_count = Some(Number::LAST);
     assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, PROPOSED_NAME), Err(Status::Stopped));
     assert_eq!(nodes[NEW].core.state().stop_reason, StopReason::BootCountExhausted);
     assert_eq!(settle_on(&mut nodes, &mut disks), (Vec::new(), Vec::new()));
@@ -358,18 +358,18 @@ fn a_bootstrapped_device_holds_the_session_of_its_host_as_a_group_member_does() 
     assert_eq!(deliver(&mut nodes, NEW, HOST, &announced.bytes), Ok(()));
     let slot = nodes[NEW].core.peer_slot(device.as_bytes()).unwrap();
     let held = nodes[NEW].core.peer_table[slot].peer.as_ref().unwrap();
-    assert_eq!((held.boot_count, held.pipe.keys.is_some()), (earlier + 1, false));
+    assert_eq!((held.boot_count, held.pipe.keys.is_some()), (earlier.unwrap().plus(1), false));
     poll_message(&mut nodes[NEW].core).unwrap();
     // An earlier session of the host gets back the announcement held.
     let private = device_private(&nodes[HOST].core);
     let mut session = session_in(&announced.bytes);
-    session.boot_count = earlier;
+    session.boot_count = earlier.unwrap();
     let behind = signed_with(&private, &group, &session);
     assert_eq!(deliver(&mut nodes, NEW, HOST, &behind), Err(Rule::Session));
-    assert_sent_back(&mut nodes, NEW, HOST, earlier + 1);
+    assert_sent_back(&mut nodes, NEW, HOST, earlier.unwrap().plus(1));
     // Another session of the same boot count is evidence that the key of the host is copied.
     let other_key = nodes[NEW].core.areas.session_public.to_vec();
-    session.boot_count = earlier + 1;
+    session.boot_count = earlier.unwrap().plus(1);
     session.session_key = &other_key[..first_suite().lengths().session_key];
     let copied = signed_with(&private, &group, &session);
     assert_eq!(deliver(&mut nodes, NEW, HOST, &copied), Ok(()));
@@ -468,7 +468,7 @@ fn a_host_that_comes_to_name_the_device_makes_it_a_group_member() {
     start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
     settle_on(&mut nodes, &mut disks);
     let state = nodes[NEW].core.state();
-    assert_eq!((state.role, state.group_state_number, state.ready), (Role::Member, NAMING, true));
+    assert_eq!((state.role, state.group_state_number, state.ready), (Role::Member, Some(NAMING), true));
     assert!(!disks[HOST].holds(RecordKind::AdmissionRequest));
     assert!(!disks[NEW].holds(RecordKind::ShownGroupState));
     assert!(nodes[NEW].events.iter().any(|event| event.kind() == EVENT_KIND_GROUP_STATE_ACCEPTED));

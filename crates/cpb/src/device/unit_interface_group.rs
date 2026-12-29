@@ -16,7 +16,7 @@
 use super::names::{KeyLocation, RecordKind};
 use super::records::{DeviceKeyRecord, device_key_length, encode_device_key};
 use super::unit_group_support::TestGroup;
-use crate::codec::CipherSuite;
+use crate::codec::{CipherSuite, LineIndex};
 use crate::crypto::{Signer, suite_crypto};
 
 /// The file the checks of the C interface read.
@@ -62,7 +62,7 @@ fn entry(out: &mut Vec<u8>, device: u8, what: u8, kind: u16, index: u32, bytes: 
 fn group_of_four() -> Vec<u8> {
     let keys: Vec<(Vec<u8>, Vec<u8>)> = CANDIDATE_BYTES.iter().map(|first| candidate_and_key(*first)).collect();
     let members: Vec<Vec<u8>> = keys.iter().map(|(_, public)| public.clone()).collect();
-    let group = TestGroup::new(SUITE, &members, u16::from(HOST));
+    let group = TestGroup::new(SUITE, &members, LineIndex::of(u16::from(HOST)));
     let mut out = Vec::new();
     let kind_of = |kind: RecordKind| u16::try_from(kind.value()).unwrap();
     for device in [HOST, FIRST_MEMBER, SECOND_MEMBER, EXTERNAL_MEMBER] {
@@ -76,7 +76,8 @@ fn group_of_four() -> Vec<u8> {
             let length = encode_device_key(&record, &mut bytes).unwrap();
             entry(&mut out, device, ENTRY_RECORD, kind_of(RecordKind::DeviceKey), 0, &bytes[..length]);
         }
-        let records = if device == HOST { group.host_records() } else { group.member_records(u16::from(device)) };
+        let records =
+            if device == HOST { group.host_records() } else { group.member_records(LineIndex::of(u16::from(device))) };
         for (kind, bytes) in records {
             let index = if kind == RecordKind::HostedGroup { u32::from(group.epoch) } else { 0 };
             entry(&mut out, device, ENTRY_RECORD, kind_of(kind), index, &bytes);

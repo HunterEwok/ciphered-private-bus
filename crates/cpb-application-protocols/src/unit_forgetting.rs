@@ -16,7 +16,7 @@ use crate::*;
 fn new_group_state(bench: &Bench) -> Event {
     Event::GroupStateAccepted {
         epoch: bench.device.state.epoch,
-        group_state_number: bench.device.state.group_state_number,
+        group_state_number: number_of(bench.device.state.group_state_number),
         role: Role::Member,
         own_name: PayloadPlace::default(),
         group_name: PayloadPlace::default(),

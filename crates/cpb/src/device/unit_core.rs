@@ -23,7 +23,7 @@ use super::records::{BOOT_COUNT_AND_SEED_LENGTH, RECORD_HEADER_LENGTH};
 use super::store::{StoreContent, StoreQueue, StoreSlot};
 use super::unit_support::*;
 use super::{Core, GivenRecords, Tables, TakenGroup};
-use crate::codec::CipherSuite;
+use crate::codec::{CipherSuite, Number};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -151,7 +151,10 @@ fn a_new_device_needs_48_random_bytes_and_a_stored_seed_before_its_key() {
     assert_eq!(session.bytes[state_offset..], seed.bytes[state_offset..]);
     assert_eq!(core.load_record(RecordKind::DeviceKey.value(), 0, 1, 0, &[0]), Err(Status::WrongState));
     let state = core.state();
-    assert_eq!((state.role, state.boot_count, state.stop_reason), (Role::Outside, 1, StopReason::None));
+    assert_eq!(
+        (state.role, state.boot_count, state.stop_reason),
+        (Role::Outside, Some(Number::FIRST), StopReason::None)
+    );
     assert_eq!(usize::from(state.device.length()), first_suite().lengths().hash);
 }
 
@@ -422,7 +425,7 @@ const TEST_PROTOCOL: u16 = 7;
 /// A limit of received packets of the tests.
 const TEST_RECEIVE_LIMIT: u32 = 3;
 /// A transfer number of the tests.
-const TEST_TRANSFER: u32 = 1;
+const TEST_TRANSFER: Number = Number::FIRST;
 /// The bytes of entropy an application gives in the tests.
 const ENTROPY: [u8; MIN_ENTROPY_LENGTH] = [ENTROPY_BYTE; MIN_ENTROPY_LENGTH];
 
@@ -438,8 +441,8 @@ fn commands_of_the_bus(core: &mut Core<'_>) -> [Result<(), Status>; BUS_COMMANDS
         core.add_entropy(&ENTROPY),
         core.cancel_transfer(NOW, &reference, TEST_TRANSFER),
         core.set_receive_limit(TEST_PROTOCOL, TEST_RECEIVE_LIMIT),
-        core.forget_transfers(&reference, TEST_TRANSFER),
-        core.forget_packets(&reference, TEST_TRANSFER, TEST_TRANSFER),
+        core.forget_transfers(&reference, TEST_TRANSFER.get()),
+        core.forget_packets(&reference, TEST_TRANSFER, TEST_TRANSFER.get()),
     ]
 }
 
@@ -518,7 +521,7 @@ fn first_seed_record() -> Polled {
 }
 
 /// The number of the group state in the record of a removal of the tests.
-const REMOVING_STATE: u32 = 2;
+const REMOVING_STATE: Number = Number::of(2);
 
 #[test]
 fn a_device_given_the_record_of_its_seed_alone_makes_its_key_with_that_seed() {

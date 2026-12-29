@@ -45,7 +45,7 @@ fn longer_data_are_refused_and_use_no_identifier() {
     assert_eq!(send_echo(&mut network, &[0; MAX_ECHO_DATA_LENGTH + 1]), Err(Refusal::TooLong));
     let second = send_echo(&mut network, b"").unwrap();
     assert_eq!(second.exchange_number, first.exchange_number + 1);
-    assert_eq!(second.boot_count, network.devices[PHONE].core.state().boot_count);
+    assert_eq!(Some(number_of(second.boot_count)), network.devices[PHONE].core.state().boot_count);
 }
 
 #[test]

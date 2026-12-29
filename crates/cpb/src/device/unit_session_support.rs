@@ -19,7 +19,7 @@ use super::names::{KeyLocation, RecordKind};
 use super::transmit::Destination;
 use super::unit_group_support::TestGroup;
 use super::unit_support::*;
-use crate::codec::CipherSuite;
+use crate::codec::{CipherSuite, LineIndex};
 
 /// A byte of the application's random source in the tests of sessions.
 pub(super) const SESSION_ENTROPY_BYTE: u8 = 0x5E;
@@ -66,7 +66,7 @@ pub(super) fn external_core_of<'m>(
 /// Gives `core` the records of line `index` of `group`, starts its session at [`START`] and
 /// confirms the record of its boot count. The records of the seed come with it when the startup
 /// has made no seed yet.
-pub(super) fn join(core: &mut Core<'_>, group: &TestGroup, index: u16) {
+pub(super) fn join(core: &mut Core<'_>, group: &TestGroup, index: LineIndex) {
     for (kind, bytes) in group.member_records(index) {
         load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }

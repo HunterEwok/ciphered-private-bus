@@ -27,7 +27,7 @@ use super::unit_support::{
     Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_record, store_next,
     test_limits,
 };
-use crate::codec::{CipherSuite, DisplayName, MessageKind, read_message_header};
+use crate::codec::{CipherSuite, DisplayName, LineIndex, MessageKind, Number, read_message_header};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -38,9 +38,9 @@ pub(super) const NEW: usize = 1;
 /// A second new device, or a group member.
 pub(super) const OTHER: usize = 2;
 /// The line of the host.
-pub(super) const HOST_LINE: u16 = 0;
+pub(super) const HOST_LINE: LineIndex = LineIndex::FIRST;
 /// The line of a group member beside the host.
-pub(super) const MEMBER_LINE: u16 = 1;
+pub(super) const MEMBER_LINE: LineIndex = LineIndex::of(1);
 /// How long the codes of the tests are open, in seconds.
 pub(super) const VALID_SECONDS: u32 = 600;
 /// The name the new device proposes.
@@ -413,7 +413,7 @@ pub(super) fn settle_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) -> (SentKind
 }
 
 /// A host whose group of the group state `number` holds it alone, and a new device, each with its disk.
-pub(super) fn pair_on_disks(memories: &mut [Memory], number: u32) -> (Vec<Node<'_>>, Vec<Disk>, TestGroup) {
+pub(super) fn pair_on_disks(memories: &mut [Memory], number: Number) -> (Vec<Node<'_>>, Vec<Disk>, TestGroup) {
     let mut disks = vec![Disk::default(); memories.len()];
     let mut nodes: Vec<Node<'_>> = memories
         .iter_mut()
@@ -458,7 +458,7 @@ pub(super) fn bootstrap_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) {
 }
 
 /// The group of the host of `nodes` and the new device in the group state `number`, which names both.
-pub(super) fn naming_new_device(nodes: &[Node<'_>], number: u32) -> TestGroup {
+pub(super) fn naming_new_device(nodes: &[Node<'_>], number: Number) -> TestGroup {
     let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
     numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_recovery_key(), number)
 }

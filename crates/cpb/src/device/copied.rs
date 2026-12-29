@@ -65,7 +65,7 @@ use super::transfers::EndReason;
 use super::transmit::Destination;
 use crate::codec::{
     AnnouncedSession, Announcement, AnyMessage, CipherSuite, CopiedKeyEvidence, Element, EvidencePacketContent,
-    MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PacketContent, Place,
+    LineIndex, MESSAGE_HEADER_LENGTH, MessageKind, Number, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PacketContent, Place,
     SessionAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -161,7 +161,7 @@ enum CopiedState {
     /// session begun meanwhile has that boot count, until one is announced.
     AwaitingOwn {
         /// The boot count of the two announcements.
-        boot_count: u32,
+        boot_count: Number,
         /// The bytes of the record written.
         written: usize,
     },
@@ -427,8 +427,8 @@ impl Core<'_> {
         let boot_count = announcement.boot_count();
         let received = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
         // A session whose boot count could not be written is none; a higher boot count is raised to then too.
-        let own_boot_count = self.session.map_or(self.boot_count, |session| session.boot_count);
-        match boot_count.cmp(&own_boot_count) {
+        let own_boot_count = self.session.map_or(self.boot_count, |session| Some(session.boot_count));
+        match Some(boot_count).cmp(&own_boot_count) {
             core::cmp::Ordering::Less => return Err(discard(Rule::Session, here!())),
             // The own announcement come back, or one of a session that has ended.
             core::cmp::Ordering::Equal if self.session.is_none_or(|session| received == session.reference) => {
@@ -450,7 +450,7 @@ impl Core<'_> {
         *entry = CopiedSlot { device: own, state: CopiedState::AwaitingOwn { boot_count, written } };
         // The boot count is raised to that of the announcement, and a session announced with it (format
         // 7.3): the next session takes the boot count the evidence waits for.
-        if boot_count > own_boot_count {
+        if Some(boot_count) > own_boot_count {
             match self.begin_session_if_possible() {
                 Ok(true) => {}
                 begun => {
@@ -466,7 +466,7 @@ impl Core<'_> {
     /// The boot count of the own session that evidence about the own key waits for, if no session was
     /// announced with it yet: the next session takes it too, so that the evidence is made whichever
     /// session is the first to be announced.
-    pub(super) fn awaited_boot_count(&self) -> Option<u32> {
+    pub(super) fn awaited_boot_count(&self) -> Option<Number> {
         let CopiedState::AwaitingOwn { boot_count, .. } = self.copied_table.get(self.own_copied_slot())?.state else {
             return None;
         };
@@ -967,8 +967,8 @@ impl Core<'_> {
     fn next_evidence_for(
         &self,
         start: usize,
-        receiver_line: u16,
-        host_line: u16,
+        receiver_line: LineIndex,
+        host_line: LineIndex,
         certificate_length: usize,
         suite: CipherSuite,
     ) -> Result<Option<(usize, usize)>, Failure> {

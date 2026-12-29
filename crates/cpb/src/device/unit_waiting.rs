@@ -130,7 +130,7 @@ fn a_member_waits_until_an_owner_key_update_or_a_later_group_state_comes() {
         tell(&mut nodes).unwrap();
         give(&mut nodes[FIRST].core, &anyone(), &message(&groups)).unwrap();
         write_records(&mut nodes[FIRST].core);
-        assert_eq!(nodes[FIRST].core.state().group_state_number, LATER);
+        assert_eq!(nodes[FIRST].core.state().group_state_number, Some(LATER));
         assert!(!waits(&nodes));
         assert!(!nodes[FIRST].core.missing_updates.withholds_state_request());
     }

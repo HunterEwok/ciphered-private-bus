@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The cryptographic vectors of each built cipher suite
-//! (`crates/cpb/testdata/vectors-c4ce412/crypto/`): key derivation, references, binders,
+//! (`vectors/crypto/`): key derivation, references, binders,
 //! signatures, key encapsulation and packets, through the provider and [`super::schedule`], and the
 //! owner key pairs that seeds determine, through [`crate::owner_key`]. The tests of
 //! [`super::short_code`] read the short code.
@@ -23,8 +23,8 @@ use super::short_code::MAX_SHORT_CODE_TAG;
 use super::unit_support::{HEX_RADIX, hex_value as hex, source};
 use super::{Signer, SuiteCrypto, suite_crypto};
 use crate::codec::{
-    BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, PACKET_HEADER_LENGTH, REGISTERED_SUITES,
-    RefHashInput, RefHashValue, SliceWriter, label,
+    BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, Number, PACKET_HEADER_LENGTH,
+    REGISTERED_SUITES, RefHashInput, RefHashValue, SliceWriter, label,
 };
 use crate::owner_key::{make_owner_key_pair_from_seed, owner_key_pair_lengths};
 use crate::status::Status;
@@ -193,11 +193,11 @@ fn packet_keys(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
             group,
             sender: &sender_key,
             sender_session: &sender_session,
-            sender_boot_count: boot_count(&expected_context, sender_boot_offset),
+            sender_boot_count: Number::of(boot_count(&expected_context, sender_boot_offset)),
             sender_encapsulation: &sender_encapsulation,
             receiver: &receiver_key,
             receiver_session: &receiver_session,
-            receiver_boot_count: boot_count(&expected_context, receiver_boot_offset),
+            receiver_boot_count: Number::of(boot_count(&expected_context, receiver_boot_offset)),
             receiver_encapsulation: &receiver_encapsulation,
         };
         let mut buffer = [0; ENCODE_BUFFER];
@@ -236,7 +236,7 @@ fn binders(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
         let input = BinderInput {
             device_key: &device_key,
             session_key: &session_key,
-            boot_count: u32::try_from(number(&case["boot_count"])).unwrap(),
+            boot_count: Number::of(u32::try_from(number(&case["boot_count"])).unwrap()),
         };
         let mut buffer = [0; ENCODE_BUFFER];
         let mut writer = SliceWriter::new(&mut buffer);
@@ -369,10 +369,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
 #[cfg(feature = "suite-0x0001")]
 #[test]
 fn crypto_vectors_of_suite_0x0001() {
-    check_suite(
-        CipherSuite::P256ChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-c4ce412/crypto/0x0001.json"),
-    );
+    check_suite(CipherSuite::P256ChaCha20Poly1305Sha256, include_str!("../../../../vectors/crypto/0x0001.json"));
 }
 
 #[cfg(feature = "suite-0x0002")]
@@ -380,7 +377,7 @@ fn crypto_vectors_of_suite_0x0001() {
 fn crypto_vectors_of_suite_0x0002() {
     check_suite(
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-c4ce412/crypto/0x0002.json"),
+        include_str!("../../../../vectors/crypto/0x0002.json"),
     );
 }
 
@@ -389,17 +386,14 @@ fn crypto_vectors_of_suite_0x0002() {
 fn crypto_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-c4ce412/crypto/0x0003.json"),
+        include_str!("../../../../vectors/crypto/0x0003.json"),
     );
 }
 
 #[cfg(feature = "suite-0x0004")]
 #[test]
 fn crypto_vectors_of_suite_0x0004() {
-    check_suite(
-        CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
-        include_str!("../../testdata/vectors-c4ce412/crypto/0x0004.json"),
-    );
+    check_suite(CipherSuite::MlDsa87MlKem1024Aes256GcmSha384, include_str!("../../../../vectors/crypto/0x0004.json"));
 }
 
 #[cfg(feature = "suite-0x0005")]
@@ -407,14 +401,14 @@ fn crypto_vectors_of_suite_0x0004() {
 fn crypto_vectors_of_suite_0x0005() {
     check_suite(
         CipherSuite::Gost256Gost512KuznyechikMgmStreebog256,
-        include_str!("../../testdata/vectors-c4ce412/crypto/0x0005.json"),
+        include_str!("../../../../vectors/crypto/0x0005.json"),
     );
 }
 
 #[cfg(feature = "suite-0x0006")]
 #[test]
 fn crypto_vectors_of_suite_0x0006() {
-    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-c4ce412/crypto/0x0006.json"));
+    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../../../vectors/crypto/0x0006.json"));
 }
 
 /// A refused input leaves no error unnamed: the third secret of a pair exchange is refused.
@@ -435,11 +429,11 @@ fn a_third_secret_in_a_pair_exchange_is_refused() {
         group: Group { confirming_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
         sender: &hash,
         sender_session: &hash,
-        sender_boot_count: 0,
+        sender_boot_count: Number::FIRST,
         sender_encapsulation: &hash,
         receiver: &hash,
         receiver_session: &hash,
-        receiver_boot_count: 0,
+        receiver_boot_count: Number::FIRST,
         receiver_encapsulation: &hash,
     };
     let with_third =
@@ -474,11 +468,11 @@ fn a_third_secret_has_the_length_of_its_exchange() {
             group: Group { confirming_key: &owner_key, epoch: 0, recovery_key_hash: &hash },
             sender: &hash,
             sender_session: &hash,
-            sender_boot_count: 0,
+            sender_boot_count: Number::FIRST,
             sender_encapsulation: &hash,
             receiver: &hash,
             receiver_session: &hash,
-            receiver_boot_count: 0,
+            receiver_boot_count: Number::FIRST,
             receiver_encapsulation: &hash,
         };
         let derived = |exchange, third: &[u8]| {
@@ -516,7 +510,7 @@ fn a_third_secret_has_the_length_of_its_exchange() {
 #[test]
 fn suite_0x0006_has_no_short_code() {
     assert!(suite_crypto(CipherSuite::Sm2Sm4GcmSm3).unwrap().short_code().is_none());
-    let vectors = source(include_str!("../../testdata/vectors-c4ce412/crypto/0x0006.json"));
+    let vectors = source(include_str!("../../../../vectors/crypto/0x0006.json"));
     assert!(vectors["short_code"].is_null());
 }
 

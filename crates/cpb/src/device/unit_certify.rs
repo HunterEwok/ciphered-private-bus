@@ -18,7 +18,7 @@
 use super::Core;
 use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
-use super::host::{self, FIRST_HOST_NUMBER};
+use super::host;
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::store::StoreQueue;
@@ -30,26 +30,24 @@ use super::unit_session_support::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    CipherSuite, DataPacketContent, GroupStateCertificate, LineSet, MAX_MEMBERS, MIN_PACKET_NUMBER, MessageKind,
-    OWN_MINOR_VERSION, PacketContent, Reader, SetupPacketContent, StateRequestPacketContent, bitmap_length,
-    encode_line_set, label, split_signature,
+    CipherSuite, DataPacketContent, FIRST_HOST_NUMBER, GroupStateCertificate, LineIndex, LineSet, MAX_MEMBERS,
+    MIN_PACKET_NUMBER, MessageKind, Number, OWN_MINOR_VERSION, PacketContent, Reader, SetupPacketContent,
+    StateRequestPacketContent, bitmap_length, encode_line_set, label, split_signature,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::verify_signed;
 use crate::status::Status;
 
 /// The host number after the first certificate and one more.
-const SECOND_HOST_NUMBER: u32 = FIRST_HOST_NUMBER + 1;
+const SECOND_HOST_NUMBER: Number = FIRST_HOST_NUMBER.plus(1);
 /// The host number after two more certificates.
-const THIRD_HOST_NUMBER: u32 = SECOND_HOST_NUMBER + 1;
-/// The host number the state shows while no certificate is issued.
-const NONE_ISSUED: u32 = 0;
+const THIRD_HOST_NUMBER: Number = SECOND_HOST_NUMBER.plus(1);
 /// A time after the start of the sessions.
 const LATER: u64 = MESSAGE_TIME + 1;
 /// The line of the first group member in the groups of these tests.
-const FIRST_LINE: u16 = 0;
+const FIRST_LINE: LineIndex = LineIndex::FIRST;
 /// The line of the second group member.
-const SECOND_LINE: u16 = 1;
+const SECOND_LINE: LineIndex = LineIndex::of(1);
 /// The length of a transfer a test opens.
 const TRANSFER_LENGTH: u32 = 4;
 /// Its application protocol.
@@ -63,7 +61,7 @@ const PAYLOAD: &[u8] = b"whole";
 
 /// The certificate of a record of a certificate issued: its host number, its sets, and whether
 /// it verifies with `public` over the group of `group`.
-fn read_issued(group: &TestGroup, record: &[u8], public: &[u8]) -> (u32, Vec<u16>, Vec<u16>, bool) {
+fn read_issued(group: &TestGroup, record: &[u8], public: &[u8]) -> (Number, Vec<LineIndex>, Vec<LineIndex>, bool) {
     let config = host_config();
     let (suite, message, certificate) = host::decode_issued_certificate(record, &config).unwrap();
     assert_eq!(suite, group.suite);
@@ -116,17 +114,17 @@ fn host_with_record_waiting_of(memories: &mut [Memory], config: Config) -> (Vec<
         if index == HOST {
             host_starts(&mut node.core, &group);
         } else {
-            join(&mut node.core, &group, u16::try_from(index).unwrap());
+            join(&mut node.core, &group, LineIndex::at(index).unwrap());
         }
     }
     (nodes, group)
 }
 
 /// Whether each member is ready, with the certificate of `host_number`.
-fn members_ready(nodes: &[Node<'_>], host_number: u32) -> bool {
+fn members_ready(nodes: &[Node<'_>], host_number: Number) -> bool {
     [FIRST, SECOND].iter().all(|member| {
         let state = nodes[*member].core.state();
-        state.ready && state.host_number == host_number
+        state.ready && state.host_number == Some(host_number)
     })
 }
 
@@ -156,7 +154,7 @@ fn the_host_issues_its_first_certificate_at_once_and_sends_it_once_written() {
     // The host is ready once the record of the certificate it issued is confirmed, and sends no
     // certificate before.
     let state = nodes[HOST].core.state();
-    assert_eq!((state.role, state.ready, state.host_number), (Role::Host, false, NONE_ISSUED));
+    assert_eq!((state.role, state.ready, state.host_number), (Role::Host, false, None));
     let issued = poll_record(&mut nodes[HOST].core).unwrap();
     assert_eq!(issued.kind, RecordKind::GroupStateCertificate);
     assert_eq!(issued.version, host::ISSUED_CERTIFICATE_FORM);
@@ -168,7 +166,7 @@ fn the_host_issues_its_first_certificate_at_once_and_sends_it_once_written() {
     assert!(!nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
     nodes[HOST].core.confirm_store(issued.store_id, Status::Ok.value(), 0).unwrap();
     let state = nodes[HOST].core.state();
-    assert_eq!((state.ready, state.host_number), (true, FIRST_HOST_NUMBER));
+    assert_eq!((state.ready, state.host_number), (true, Some(FIRST_HOST_NUMBER)));
     assert_eq!(settle(&mut nodes), []);
     assert!(nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
     assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
@@ -353,7 +351,7 @@ fn a_suspension_whose_certificate_is_not_written_is_not_in_force_nor_certified_a
     nodes[HOST].take_events();
     assert_eq!(nodes[HOST].events, []);
     assert!(!host_holds_suspended(&nodes, &first));
-    assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
+    assert_eq!(nodes[HOST].core.state().host_number, Some(FIRST_HOST_NUMBER));
     // The next certificate has the sets in force, under a number not used before.
     nodes[HOST].core.certify_group_state(LATER).unwrap();
     let written = records_with(&mut nodes[HOST].core, Status::Ok);
@@ -409,12 +407,12 @@ fn while_the_record_of_a_new_certificate_is_written_the_host_sends_the_one_issue
     assert_eq!(give(&mut nodes[FIRST].core, &host, &passed[0].bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::GroupStateNumber);
     let state = nodes[FIRST].core.state();
-    assert_eq!((state.ready, state.host_number, state.suspended), (true, FIRST_HOST_NUMBER, false));
+    assert_eq!((state.ready, state.host_number, state.suspended), (true, Some(FIRST_HOST_NUMBER), false));
     // Once its record is written, the new one goes to every session.
     nodes[HOST].core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
     assert_eq!(settle(&mut nodes), []);
     let state = nodes[FIRST].core.state();
-    assert_eq!((state.ready, state.host_number, state.suspended), (true, SECOND_HOST_NUMBER, true));
+    assert_eq!((state.ready, state.host_number, state.suspended), (true, Some(SECOND_HOST_NUMBER), true));
 }
 
 #[test]
@@ -478,7 +476,7 @@ fn a_cancelled_signature_leaves_a_key_revoked_since_the_last_certificate_signed_
     core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
     let written = records_with(&mut core, Status::Ok);
     let certified = read_issued(&group, &written[0].bytes, &public);
-    assert_eq!(certified, (THIRD_HOST_NUMBER + 1, vec![], vec![FIRST_LINE], true));
+    assert_eq!(certified, (THIRD_HOST_NUMBER.plus(1), vec![], vec![FIRST_LINE], true));
 }
 
 /// How far the first certificate of a group state is when a host function is called.
@@ -783,7 +781,7 @@ fn one_record_waiting_holds_the_latest_certificate_and_its_confirmation_sends_th
     nodes[HOST].core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
     assert_eq!(settle(&mut nodes), []);
     assert!(members_ready(&nodes, THIRD_HOST_NUMBER));
-    let fourth = THIRD_HOST_NUMBER.checked_add(1).unwrap();
+    let fourth = THIRD_HOST_NUMBER.plus(1);
     let written = records_with(&mut nodes[HOST].core, Status::Ok);
     assert_eq!(read_issued(&group, &written[0].bytes, &host_public).0, fourth);
     assert_eq!(settle(&mut nodes), []);
@@ -846,21 +844,21 @@ fn the_largest_host_number_certifies_nothing_more() {
     let private = device_private(&core);
     records.push((
         RecordKind::GroupStateCertificate,
-        issued_record(&group, &CertificateFields::of(&group, u32::MAX), &private),
+        issued_record(&group, &CertificateFields::of(&group, Number::LAST), &private),
     ));
     for (kind, bytes) in records {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
     core.start_session(START).unwrap();
     confirm_records(&mut core);
-    assert_eq!(core.state().host_number, u32::MAX);
+    assert_eq!(core.state().host_number, Some(Number::LAST));
     event_kinds_of(&mut core);
     assert_eq!(core.certify_group_state(LATER), Err(Status::NumberExhausted));
     let member = group.key_reference(&group.lines[usize::from(FIRST_LINE)].member_key);
     assert_eq!(core.suspend_member(LATER, &member), Err(Status::NumberExhausted));
     assert!(event_kinds_of(&mut core).is_empty());
     assert!(poll_record(&mut core).is_none());
-    assert_eq!(core.state().host_number, u32::MAX);
+    assert_eq!(core.state().host_number, Some(Number::LAST));
 }
 
 #[test]
@@ -900,7 +898,7 @@ fn after_a_restart_the_host_certifies_above_the_number_it_wrote() {
     }
     load(&mut core, RecordKind::GroupStateCertificate, &issued, SESSION_LOAD_PART).unwrap();
     core.start_session(START).unwrap();
-    assert_eq!(core.state().host_number, FIRST_HOST_NUMBER);
+    assert_eq!(core.state().host_number, Some(FIRST_HOST_NUMBER));
     confirm_records(&mut core);
     core.certify_group_state(LATER).unwrap();
     let after = records_with(&mut core, Status::Ok);
@@ -931,7 +929,7 @@ fn the_first_certificate_is_issued_without_room_for_the_event_of_the_readiness()
     fill_events(&mut nodes[HOST].core);
     records_with(&mut nodes[HOST].core, Status::Ok);
     let state = nodes[HOST].core.state();
-    assert_eq!((state.ready, state.host_number), (true, FIRST_HOST_NUMBER));
+    assert_eq!((state.ready, state.host_number), (true, Some(FIRST_HOST_NUMBER)));
     let filled = nodes[HOST].core.event_table.len();
     nodes[HOST].events.clear();
     nodes[HOST].take_events();
@@ -973,7 +971,7 @@ fn a_certificate_is_issued_at_once_and_reported_when_the_table_of_events_has_roo
     fill_events(&mut nodes[HOST].core);
     records_with(&mut nodes[HOST].core, Status::Ok);
     assert!(host_holds_suspended(&nodes, &first));
-    assert_eq!(nodes[HOST].core.state().host_number, SECOND_HOST_NUMBER);
+    assert_eq!(nodes[HOST].core.state().host_number, Some(SECOND_HOST_NUMBER));
     // As the application takes the events, the table has room for its own.
     nodes[HOST].take_events();
     assert!(nodes[HOST].events.contains(&Event::SuspensionChanged { device: first, suspended: true }));
@@ -1043,7 +1041,7 @@ fn certificates_not_written_are_written_at(occasion: fn(&mut Core<'_>)) {
     let public = nodes[HOST].public.clone();
     let revoking = (SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE], true);
     assert_eq!(written.iter().map(|record| read_issued(&group, record, &public)).collect::<Vec<_>>(), [revoking]);
-    assert_eq!(nodes[HOST].core.state().host_number, SECOND_HOST_NUMBER);
+    assert_eq!(nodes[HOST].core.state().host_number, Some(SECOND_HOST_NUMBER));
 }
 
 #[test]
@@ -1070,10 +1068,10 @@ fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_in_force_wh
     host_starts(&mut nodes[HOST].core, &group);
     records_with(&mut nodes[HOST].core, Status::Ok);
     nodes[HOST].take_events();
-    assert_eq!(nodes[HOST].core.state().host_number, FIRST_HOST_NUMBER);
+    assert_eq!(nodes[HOST].core.state().host_number, Some(FIRST_HOST_NUMBER));
     nodes[HOST].events.clear();
     // One certificate suspends every group member; each asked for takes the next host number.
-    let lines: Vec<u16> = (0..group.line_count()).filter(|line| *line != HOST_LINE).collect();
+    let lines: Vec<LineIndex> = LineIndex::all_of(group.line_count()).filter(|line| *line != HOST_LINE).collect();
     let members: Vec<KeyReference> = lines.iter().map(|line| member_of(&group, *line)).collect();
     assert!(members.len() > usize::try_from(MIN_QUEUED_OUTPUTS).unwrap());
     fill_events(&mut nodes[HOST].core);
@@ -1082,8 +1080,8 @@ fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_in_force_wh
         nodes[HOST].core.suspend_member(LATER, member.as_bytes()).unwrap();
     }
     records_with(&mut nodes[HOST].core, Status::Ok);
-    let last_asked = FIRST_HOST_NUMBER.checked_add(u32::try_from(members.len()).unwrap()).unwrap();
-    assert_eq!(nodes[HOST].core.state().host_number, last_asked);
+    let last_asked = FIRST_HOST_NUMBER.plus(u32::try_from(members.len()).unwrap());
+    assert_eq!(nodes[HOST].core.state().host_number, Some(last_asked));
     for line in &lines {
         assert_eq!(nodes[HOST].core.hosted_marks_of(*line), (true, false));
     }
@@ -1094,7 +1092,7 @@ fn a_certificate_that_changes_more_than_the_table_of_events_holds_is_in_force_wh
     let suspended: Vec<Event> =
         members.iter().map(|device| Event::SuspensionChanged { device: *device, suspended: true }).collect();
     assert_eq!(nodes[HOST].events.split_off(waiting), suspended);
-    assert_eq!(nodes[HOST].core.state().host_number, last_asked);
+    assert_eq!(nodes[HOST].core.state().host_number, Some(last_asked));
     // Written after all, it takes the place of the one before, and only the difference is reported.
     nodes[HOST].core.handle_timeout(LATER).unwrap();
     records_with(&mut nodes[HOST].core, Status::Ok);
@@ -1145,7 +1143,7 @@ fn an_external_device_key_is_asked_to_sign_the_certificate() {
     assert_eq!(core.supply_signature(first_request, &signature), Err(Status::InvalidArgument));
     assert_eq!(core.cancel_signature_request(second_id), Ok(()));
     assert!(poll_record(&mut core).is_none());
-    assert_eq!(core.state().host_number, FIRST_HOST_NUMBER, "the certificate issued before stays");
+    assert_eq!(core.state().host_number, Some(FIRST_HOST_NUMBER), "the certificate issued before stays");
     assert_eq!(core.supply_signature(second_id, &signature), Err(Status::InvalidArgument));
 }
 
@@ -1212,17 +1210,17 @@ fn a_host_that_stops_signs_no_certificate_it_asked_to_be_signed() {
 fn a_certificate_written_from_bitmaps_is_the_one_written_from_its_sets() {
     let line_count = MAX_MEMBERS;
     let bitmap_bytes = bitmap_length(line_count);
-    let host = line_count.checked_sub(1).unwrap();
+    let host = LineIndex::LAST;
     // Sets that take each form: a few lines apart, one run, every other line.
-    let few: Vec<u16> = vec![FIRST_LINE, LINES_APART, LINES_APART.checked_mul(LINES_APART).unwrap()];
+    let few: Vec<u16> = vec![FIRST_LINE.get(), LINES_APART, LINES_APART.checked_mul(LINES_APART).unwrap()];
     let run: Vec<u16> = (LINES_APART..LINES_APART.checked_mul(LINES_APART).unwrap()).collect();
-    let every_other: Vec<u16> = (0..host).step_by(usize::from(LINES_APART)).collect();
-    let group = TestGroup::new(first_suite(), &[vec![0; first_suite().lengths().device_key]], 0);
+    let every_other: Vec<u16> = (0..host.get()).step_by(usize::from(LINES_APART)).collect();
+    let group = TestGroup::new(first_suite(), &[vec![0; first_suite().lengths().device_key]], LineIndex::FIRST);
     for (suspended, revoked) in [(&few, &run), (&run, &every_other), (&every_other, &few)] {
         let bitmap = |indexes: &[u16]| {
             let mut bitmap = vec![0; bitmap_bytes];
             for index in indexes {
-                host::set_bit(&mut bitmap, *index, true).unwrap();
+                host::set_bit(&mut bitmap, LineIndex::of(*index), true).unwrap();
             }
             bitmap
         };
@@ -1265,7 +1263,7 @@ fn a_certificate_written_from_bitmaps_is_the_one_written_from_its_sets() {
 /// The bytes of the line set of `indexes` in a group state of `line_count` lines.
 fn line_set_bytes(indexes: &[u16], line_count: u16) -> Vec<u8> {
     let mut bytes = Bytes::default();
-    encode_line_set(&mut bytes, indexes, line_count).unwrap();
+    encode_line_set(&mut bytes, &LineIndex::each_of(indexes), line_count).unwrap();
     bytes.0
 }
 
@@ -1331,7 +1329,12 @@ fn sign_next(core: &mut Core<'_>, private: &[u8], group: &TestGroup) {
 
 /// The certificates `core` signs and writes until it asks for no signature more: number, suspended
 /// and revoked lines of each.
-fn issued_now(core: &mut Core<'_>, private: &[u8], public: &[u8], group: &TestGroup) -> Vec<(u32, Vec<u16>, Vec<u16>)> {
+fn issued_now(
+    core: &mut Core<'_>,
+    private: &[u8],
+    public: &[u8],
+    group: &TestGroup,
+) -> Vec<(Number, Vec<LineIndex>, Vec<LineIndex>)> {
     let (mut issued, mut rounds) = (Vec::new(), Rounds::default());
     loop {
         rounds.begin();
@@ -1347,7 +1350,7 @@ fn issued_now(core: &mut Core<'_>, private: &[u8], public: &[u8], group: &TestGr
 }
 
 /// The key reference of line `line` of `group`.
-fn member_of(group: &TestGroup, line: u16) -> KeyReference {
+fn member_of(group: &TestGroup, line: LineIndex) -> KeyReference {
     reference(label::KEY_REFERENCE, &group.lines[usize::from(line)].member_key)
 }
 

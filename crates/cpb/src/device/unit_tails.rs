@@ -42,9 +42,9 @@ use super::unit_state::{
 use super::unit_support::*;
 use super::unit_take_copy::give_copy;
 use crate::codec::{
-    AnyMessage, CipherSuite, DisplayNames, Element, FullGroupState, MAX_DISPLAY_NAME_LENGTH, MAX_TAIL_LENGTH,
-    MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, PacketKind, Place, SessionAnnouncement, read_message_header,
-    with_tail,
+    AnyMessage, CipherSuite, DisplayNames, Element, FullGroupState, LineIndex, MAX_DISPLAY_NAME_LENGTH,
+    MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, Number, OWN_MAJOR_VERSION, PacketKind, Place,
+    SessionAnnouncement, read_message_header, with_tail,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -57,7 +57,7 @@ const TOO_LONG: &[u8] = &[TAIL_BYTE; MAX_TAIL_LENGTH + 1];
 /// The bytes of the length in the header of a message (format 3.1).
 const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
 /// A boot count above that of the first session of a device.
-const HIGHER_BOOT_COUNT: u32 = 3;
+const HIGHER_BOOT_COUNT: Number = Number::of(3);
 /// Owner key updates that a member missed.
 const LINKS: usize = 2;
 /// Bytes of the parts of a group copy.
@@ -67,7 +67,7 @@ const PAIR: usize = 2;
 /// The record index of the first slot of copied keys.
 const FIRST_SLOT: u32 = 0;
 /// The line of the first member.
-const FIRST_LINE: u16 = 0;
+const FIRST_LINE: LineIndex = LineIndex::FIRST;
 
 /// `config` with one suite, so that no area is longer than the messages of that suite need.
 fn of_one_suite(config: Config) -> Config {
@@ -163,7 +163,7 @@ fn tailed_links(groups: &[TestGroup], tail: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// `group` with the longest tails in its group state and its owner key confirmation, and its number `number`.
-fn with_tails_of_the_state(mut group: TestGroup, number: u32) -> TestGroup {
+fn with_tails_of_the_state(mut group: TestGroup, number: Number) -> TestGroup {
     group.group_state_number = number;
     group.confirmation_tail = LONGEST.to_vec();
     group.sign_with_tail(LATER_MINOR_VERSION, LONGEST);
@@ -175,7 +175,7 @@ fn tailed_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
     let mut nodes = nodes_in(memories, of_one_suite(copied_host_config()));
     let group = with_tails_of_the_state(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &group, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &group, LineIndex::at(member).unwrap());
     }
     join_as_host(&mut nodes[HOST].core, &group);
     (nodes, group)
@@ -190,7 +190,7 @@ fn a_group_lives_on_a_group_state_with_the_longest_tails() {
     assert_eq!(settle(&mut nodes), []);
     for node in [FIRST, SECOND, HOST] {
         confirm_with(&mut nodes[node].core, Status::Ok);
-        assert_eq!(number_and_ready(&nodes, node), (EARLIER, true));
+        assert_eq!(number_and_ready(&nodes, node), (Some(EARLIER), true));
     }
 }
 
@@ -200,7 +200,7 @@ fn members_take_a_later_group_state_with_the_longest_tails_from_their_host() {
     let mut nodes = nodes_in(&mut memories, of_one_suite(copied_host_config()));
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
     let later = with_tails_of_the_state(earlier, LATER);
     host_joins_pipes(&mut nodes, &later);
@@ -215,7 +215,7 @@ fn members_take_a_later_group_state_with_the_longest_tails_from_their_host() {
         settle(&mut nodes);
     }
     for member in [FIRST, SECOND] {
-        assert_eq!(number_and_ready(&nodes, member), (LATER, true));
+        assert_eq!(number_and_ready(&nodes, member), (Some(LATER), true));
     }
     // What the member holds is what its records give back.
     let records = [
@@ -347,7 +347,7 @@ fn a_removed_member_and_its_host_understand_each_other_with_the_longest_tails() 
     let mut nodes = nodes_in(&mut memories, of_one_suite(copied_host_config()));
     let earlier = with_tails_of_the_state(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
     let removing = with_tails_of_the_state(without_first(&nodes, REMOVING), REMOVING);
     host_joins(&mut nodes[HOST].core, &removing);
@@ -472,7 +472,7 @@ fn a_new_device_takes_a_group_state_with_the_longest_tails_from_a_code_with_the_
         nodes[pair::NEW].core.start_bootstrapping(START, &longest, &name).unwrap();
         let (_, discarded) = pair::settle_all(&mut nodes);
         assert_eq!(discarded, []);
-        assert_eq!(nodes[pair::NEW].core.state().group_state_number, EARLIER);
+        assert_eq!(nodes[pair::NEW].core.state().group_state_number, Some(EARLIER));
         assert_eq!(nodes[pair::HOST].core.admission_request(0).unwrap().proposed_display_name, name);
     }
 }

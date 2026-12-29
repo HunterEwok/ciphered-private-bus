@@ -13,10 +13,12 @@ use super::frame::{
 use super::kinds::MessageKind;
 use super::line_set::{LineSet, bitmap_indexes, bitmap_within, encode_line_set_of};
 use super::list::{Element, LengthWidth, List};
-use super::numbers::{MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME, OWN_MINOR_VERSION, is_group_state_number};
+use super::numbers::{
+    LineIndex, MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME, Number, OWN_MINOR_VERSION, is_group_state_number,
+};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_fixed, put_state_number, put_u16, put_u32, write_counted};
+use super::writer::{Sink, put_fixed, put_number, put_state_number, put_u16, put_u32, write_counted};
 
 const CONFIRMATION: Place = Place::new("OwnerKeyConfirmation", "header", "6.10");
 const CONFIRMATION_OWNER_KEY: Place = Place::new("OwnerKeyConfirmation", "owner_key", "6.10");
@@ -107,9 +109,9 @@ pub struct GroupState<'a> {
     /// group, the Group of the epoch and the owner key of the epoch.
     pub(crate) owner_key_confirmation: OwnerKeyConfirmation<'a>,
     /// `group_state_number`, from `first_group_state_number`, below `closure_state_number`.
-    pub group_state_number: u32,
+    pub group_state_number: Number,
     /// `host`: the line index of the host, below `line_count`.
-    pub(crate) host: u16,
+    pub(crate) host: LineIndex,
     /// `max_session_lifetime`, in seconds, at least `min_session_lifetime`.
     pub(crate) max_session_lifetime: u32,
     /// `group_name_hash`, Nh bytes.
@@ -171,7 +173,7 @@ impl GroupState<'_> {
         if self.line_count == 0 {
             return Err(GROUP_STATE_LINE_COUNT);
         }
-        if self.host >= self.line_count {
+        if !self.host.is_below(self.line_count) {
             return Err(GROUP_STATE_HOST);
         }
         if self.max_session_lifetime < MIN_SESSION_LIFETIME {
@@ -191,8 +193,8 @@ impl GroupState<'_> {
         };
         write_message(sink, MessageKind::GroupState, self.minor_version, self.tail, Some(signature), extent, &|sink| {
             self.owner_key_confirmation.write(suite, sink)?;
-            put_u32(sink, self.group_state_number, GROUP_STATE_NUMBER)?;
-            put_u16(sink, self.host, GROUP_STATE_HOST)?;
+            put_number(sink, self.group_state_number, GROUP_STATE_NUMBER)?;
+            put_u16(sink, self.host.get(), GROUP_STATE_HOST)?;
             put_u32(sink, self.max_session_lifetime, GROUP_STATE_LIFETIME)?;
             put_fixed(sink, self.group_name_hash, lengths.hash, GROUP_STATE_NAME_HASH)?;
             put_fixed(sink, self.application_data_hash, lengths.hash, GROUP_STATE_DATA_HASH)?;
@@ -212,8 +214,8 @@ impl<'a> Element<'a> for GroupState<'a> {
         let message = Self {
             minor_version: frame.minor_version,
             owner_key_confirmation: OwnerKeyConfirmation::read(&mut fields, suite)?,
-            group_state_number: fields.u32(GROUP_STATE_NUMBER)?,
-            host: fields.u16(GROUP_STATE_HOST)?,
+            group_state_number: fields.state_number(GROUP_STATE_NUMBER)?,
+            host: fields.line_index(GROUP_STATE_HOST)?,
             max_session_lifetime: fields.u32(GROUP_STATE_LIFETIME)?,
             group_name_hash: fields.bytes(lengths.hash, GROUP_STATE_NAME_HASH)?,
             application_data_hash: fields.bytes(lengths.hash, GROUP_STATE_DATA_HASH)?,
@@ -318,7 +320,7 @@ impl FullGroupState<'_> {
         if self.display_names.member_names.len() != usize::from(line_count) {
             return Err(DecodeError::malformed(FULL_GROUP_STATE_NAMES));
         }
-        for (index, line) in (0..line_count).zip(&self.lines) {
+        for (index, line) in LineIndex::all_of(line_count).zip(&self.lines) {
             let line = line?;
             line.check_permissions(index, Some(line_count))?;
             if index == self.group_state.host {
@@ -424,19 +426,21 @@ pub(crate) fn write_new_full_group_state<'a>(
     sink: &mut dyn Sink,
     group_state: &GroupState<'_>,
     group_name: &SaltedName<'_>,
-    line: &dyn Fn(u16) -> Option<NewLine<'a>>,
+    line: &dyn Fn(LineIndex) -> Option<NewLine<'a>>,
     name_hash: &dyn Fn(&SaltedName<'_>, &mut dyn Sink) -> Result<(), EncodeError>,
 ) -> Result<(), EncodeError> {
     let suite = group_state.cipher_suite();
     let line_count = group_state.line_count;
     let line = |index| line(index).ok_or(EncodeError::new(EncodeProblem::ValueOutOfRange, FULL_GROUP_STATE_LINES));
     let write_lines = |sink: &mut dyn Sink| -> Result<(), EncodeError> {
-        for index in 0..line_count {
+        for index in LineIndex::all_of(line_count) {
             let new = line(index)?;
             // What a reader refuses is not written: a line that may send to itself, a host that may send.
             let to_itself = bitmap_indexes(new.permissions).any(|receiver| receiver == index);
             let from_the_host = index == group_state.host && bitmap_indexes(new.permissions).next().is_some();
-            if to_itself || from_the_host {
+            // A bit after the last line would be left out of the set.
+            let beyond = !bitmap_within(new.permissions, line_count);
+            if to_itself || from_the_host || beyond {
                 return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_LINE_PERMISSIONS));
             }
             put_fixed(sink, new.member_key, suite.lengths().device_key, FULL_GROUP_STATE_LINES)?;
@@ -445,7 +449,8 @@ pub(crate) fn write_new_full_group_state<'a>(
         }
         Ok(())
     };
-    let write_names = |sink: &mut dyn Sink| (0..line_count).try_for_each(|index| line(index)?.name.write(suite, sink));
+    let write_names =
+        |sink: &mut dyn Sink| LineIndex::all_of(line_count).try_for_each(|index| line(index)?.name.write(suite, sink));
     write_message(sink, MessageKind::FullGroupState, OWN_MINOR_VERSION, &[], None, Extent::Whole, &|sink| {
         group_state.write(suite, sink)?;
         write_counted(sink, FULL_GROUP_STATE_LINES, &write_lines)?;
@@ -613,11 +618,11 @@ pub struct GroupStateCertificate<'a> {
     /// `group`.
     pub(crate) group: Group<'a>,
     /// `group_state_number` of the group state certified.
-    pub(crate) group_state_number: u32,
+    pub(crate) group_state_number: Number,
     /// `host`: the host's line index in that group state.
-    pub(crate) host: u16,
+    pub(crate) host: LineIndex,
     /// `host_number`.
-    pub(crate) host_number: u32,
+    pub(crate) host_number: Number,
     /// `suspended`: never holds `host`.
     pub(crate) suspended: LineSet<'a>,
     /// `revoked`: never holds `host`.
@@ -647,7 +652,7 @@ impl GroupStateCertificate<'_> {
     ///
     /// `host` is not a line of the group state, or a set is malformed there.
     pub(crate) fn check_against(&self, line_count: u16) -> Result<(), DecodeError> {
-        if self.host >= line_count {
+        if !self.host.is_below(line_count) {
             return Err(DecodeError::malformed(CERTIFICATE_HOST));
         }
         self.suspended.shape(line_count)?;
@@ -671,7 +676,7 @@ impl GroupStateCertificate<'_> {
         revoked: &[u8],
         line_count: u16,
     ) -> Result<(), EncodeError> {
-        if self.host >= line_count {
+        if !self.host.is_below(line_count) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, CERTIFICATE_HOST));
         }
         if !bitmap_within(suspended, line_count) {
@@ -703,8 +708,8 @@ impl GroupStateCertificate<'_> {
                 write_suite(sink, suite)?;
                 self.group.write(suite, sink)?;
                 put_state_number(sink, self.group_state_number, CERTIFICATE_NUMBER)?;
-                put_u16(sink, self.host, CERTIFICATE_HOST)?;
-                put_u32(sink, self.host_number, CERTIFICATE_HOST_NUMBER)?;
+                put_u16(sink, self.host.get(), CERTIFICATE_HOST)?;
+                put_number(sink, self.host_number, CERTIFICATE_HOST_NUMBER)?;
                 encode_line_set_of(sink, || bitmap_indexes(suspended), line_count)?;
                 encode_line_set_of(sink, || bitmap_indexes(revoked), line_count)
             },
@@ -730,8 +735,8 @@ impl GroupStateCertificate<'_> {
                 write_suite(sink, suite)?;
                 self.group.write(suite, sink)?;
                 put_state_number(sink, self.group_state_number, CERTIFICATE_NUMBER)?;
-                put_u16(sink, self.host, CERTIFICATE_HOST)?;
-                put_u32(sink, self.host_number, CERTIFICATE_HOST_NUMBER)?;
+                put_u16(sink, self.host.get(), CERTIFICATE_HOST)?;
+                put_number(sink, self.host_number, CERTIFICATE_HOST_NUMBER)?;
                 self.suspended.write(sink)?;
                 self.revoked.write(sink)
             },
@@ -749,8 +754,8 @@ impl<'a> Element<'a> for GroupStateCertificate<'a> {
             cipher_suite: read_suite(&mut fields, suite)?,
             group: Group::read(&mut fields, suite)?,
             group_state_number: fields.state_number(CERTIFICATE_NUMBER)?,
-            host: fields.u16(CERTIFICATE_HOST)?,
-            host_number: fields.u32(CERTIFICATE_HOST_NUMBER)?,
+            host: fields.line_index(CERTIFICATE_HOST)?,
+            host_number: fields.number(CERTIFICATE_HOST_NUMBER)?,
             suspended: LineSet::read(&mut fields)?,
             revoked: LineSet::read(&mut fields)?,
             tail: read_tail(&mut fields, frame.minor_version)?,

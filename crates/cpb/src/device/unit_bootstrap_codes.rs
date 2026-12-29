@@ -19,7 +19,7 @@ use super::names::Rule;
 use super::session::MILLISECONDS_PER_SECOND;
 use super::unit_group_support::{Bytes, TestGroup, key_pair};
 use super::unit_support::built_suites;
-use crate::codec::{CODE_SECRET_LENGTH, CipherSuite};
+use crate::codec::{CODE_SECRET_LENGTH, CipherSuite, LineIndex};
 use crate::crypto::{Signer, suite_crypto};
 
 /// The bytes of the secret of a test's code.
@@ -59,7 +59,7 @@ fn closes_at(opened: u64) -> u64 {
 
 fn group_of(suite: CipherSuite) -> TestGroup {
     let (_, public) = key_pair(suite_crypto(suite).unwrap(), Signer::Device);
-    TestGroup::new(suite, &[public], 0)
+    TestGroup::new(suite, &[public], LineIndex::FIRST)
 }
 
 #[test]

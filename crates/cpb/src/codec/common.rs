@@ -8,7 +8,7 @@ use super::frame::{check_suite_for, read_suite, write_suite};
 use super::line_set::LineSet;
 use super::list::{Element, LengthWidth, List, read_opaque_list, write_elements, write_opaque_list};
 use super::numbers::{
-    MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, MAX_PATH_HASHES, MIN_DISPLAY_NAME_LENGTH, SALT_LENGTH,
+    LineIndex, MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, MAX_PATH_HASHES, MIN_DISPLAY_NAME_LENGTH, SALT_LENGTH,
 };
 use super::reader::Reader;
 use super::suite::CipherSuite;
@@ -155,7 +155,7 @@ impl GroupStateLine<'_> {
     /// # Errors
     ///
     /// `permissions` is not a line set of `line_count`, or holds `own_index`.
-    pub(crate) fn check_permissions(&self, own_index: u16, line_count: Option<u16>) -> Result<(), DecodeError> {
+    pub(crate) fn check_permissions(&self, own_index: LineIndex, line_count: Option<u16>) -> Result<(), DecodeError> {
         if let Some(line_count) = line_count {
             self.permissions.shape(line_count)?;
         }
@@ -186,7 +186,7 @@ impl<'a> Element<'a> for GroupStateLine<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InclusionProof<'a> {
     /// `line_index`: the leaf index.
-    pub(crate) line_index: u16,
+    pub(crate) line_index: LineIndex,
     /// `path`: the encoded hashes, without the length.
     pub(crate) path: &'a [u8],
 }
@@ -205,7 +205,7 @@ impl InclusionProof<'_> {
 impl<'a> Element<'a> for InclusionProof<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let hash = suite.lengths().hash;
-        let line_index = reader.u16(PROOF_INDEX)?;
+        let line_index = reader.line_index(PROOF_INDEX)?;
         let path = read_opaque_list(reader, LengthWidth::Two, 0, MAX_PATH_HASHES.saturating_mul(hash), PROOF_PATH)?;
         if path.len().checked_rem(hash) != Some(0) {
             return Err(DecodeError::malformed(PROOF_PATH));
@@ -218,7 +218,7 @@ impl<'a> Element<'a> for InclusionProof<'a> {
         if self.path.len().checked_rem(hash) != Some(0) {
             return Err(EncodeError::new(EncodeProblem::FieldLength, PROOF_PATH));
         }
-        put_u16(sink, self.line_index, PROOF_INDEX)?;
+        put_u16(sink, self.line_index.get(), PROOF_INDEX)?;
         write_opaque_list(sink, self.path, LengthWidth::Two, 0, MAX_PATH_HASHES.saturating_mul(hash), PROOF_PATH)
     }
 }
@@ -317,7 +317,7 @@ impl KeyAbsenceProof<'_> {
     ///
     /// The proof has another shape.
     pub(crate) fn check_absence_shape(&self, line_count: u16) -> Result<(), DecodeError> {
-        let mut positions = [0_u16; MAX_ABSENCE_NEIGHBORS];
+        let mut positions = [LineIndex::FIRST; MAX_ABSENCE_NEIGHBORS];
         let mut count: usize = 0;
         for neighbor in &self.neighbors {
             let neighbor = neighbor?;
@@ -350,7 +350,7 @@ impl KeyAbsenceProof<'_> {
         suite: CipherSuite,
         sink: &mut dyn Sink,
     ) -> Result<(), EncodeError> {
-        let mut positions = [0_u16; MAX_ABSENCE_NEIGHBORS];
+        let mut positions = [LineIndex::FIRST; MAX_ABSENCE_NEIGHBORS];
         for (slot, neighbor) in positions.iter_mut().zip(neighbors) {
             *slot = neighbor.proof.line_index;
         }
@@ -364,14 +364,14 @@ impl KeyAbsenceProof<'_> {
 /// `line_count` leaves: two at i and i + 1, one at 0, or one at `line_count` - 1 (format 6.8).
 fn check_neighbor_positions(
     count: usize,
-    positions: [u16; MAX_ABSENCE_NEIGHBORS],
+    positions: [LineIndex; MAX_ABSENCE_NEIGHBORS],
     line_count: u16,
 ) -> Result<(), DecodeError> {
     let malformed = DecodeError::malformed(NEIGHBORS);
-    let last = line_count.checked_sub(1).ok_or(malformed)?;
+    let last = line_count.checked_sub(1).and_then(LineIndex::new).ok_or(malformed)?;
     let shaped = match (count, positions) {
-        (SINGLE_NEIGHBOR, [only, _]) => only == 0 || only == last,
-        (MAX_ABSENCE_NEIGHBORS, [first, second]) => first.checked_add(1) == Some(second) && second <= last,
+        (SINGLE_NEIGHBOR, [only, _]) => only == LineIndex::FIRST || only == last,
+        (MAX_ABSENCE_NEIGHBORS, [first, second]) => first.next() == Some(second) && second <= last,
         _ => false,
     };
     if shaped { Ok(()) } else { Err(malformed) }

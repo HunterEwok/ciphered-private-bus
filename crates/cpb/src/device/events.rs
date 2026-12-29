@@ -9,7 +9,7 @@ use super::names::StopReason;
 use super::short_code_device::WindowCloseReason;
 use super::short_code_records::ShortCodeFailures;
 use super::transfers::{EndReason, TransferId};
-use crate::codec::MAX_PAYLOAD_LENGTH;
+use crate::codec::{MAX_PAYLOAD_LENGTH, Number};
 
 /// `CPB_EVENT_SESSION_STARTED`, the value of `cpb_event_kind` of [`Event::SessionStarted`].
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
@@ -140,7 +140,7 @@ pub enum Event {
         /// The epoch.
         epoch: u16,
         /// The group state number.
-        group_state_number: u32,
+        group_state_number: Number,
         /// What the core is in it.
         role: super::names::Role,
         /// Its own display name in that group state; empty if the core holds none.
@@ -156,8 +156,8 @@ pub enum Event {
     EpochChanged {
         /// The epoch it holds now.
         epoch: u16,
-        /// The number of the group state it keeps.
-        group_state_number: u32,
+        /// The number of the group state it keeps; `None` for a host that holds none.
+        group_state_number: Option<Number>,
         /// What the core is in it.
         role: super::names::Role,
         /// Its own display name in that group state; empty if the core holds none.
@@ -174,7 +174,7 @@ pub enum Event {
         /// The epoch of the group state held.
         epoch: u16,
         /// Its number.
-        group_state_number: u32,
+        group_state_number: Number,
         /// What the core is in it.
         role: super::names::Role,
         /// Its own display name in that group state.
@@ -192,7 +192,7 @@ pub enum Event {
         /// The epoch of the group state held.
         epoch: u16,
         /// Its number.
-        group_state_number: u32,
+        group_state_number: Number,
         /// What the core is in it.
         role: super::names::Role,
         /// Its own display name in that group state; empty if the core holds none.
@@ -254,7 +254,7 @@ pub enum Event {
         /// The transfer.
         transfer: TransferId,
         /// The packet number.
-        packet_number: u32,
+        packet_number: Number,
         /// The sender marked it the last one.
         end_of_transfer: bool,
         /// Where its payload lies ([`super::Core::event_bytes`]).
@@ -268,7 +268,7 @@ pub enum Event {
         /// Data packets the core takes now.
         writable_packets: u32,
         /// The lowest packet number not yet given.
-        next_packet_number: u32,
+        next_packet_number: Number,
     },
     /// `CPB_EVENT_TRANSFER_ENDED`: a transfer ended before its last packet (goal 3).
     TransferEnded {

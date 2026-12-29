@@ -25,7 +25,7 @@ use zeroize::Zeroize;
 use super::certify::marks_of;
 use super::events::Event;
 use super::failure::{Failure, here};
-use super::group::{AcceptedCertificate, NO_HOST_NUMBER, OWN_TAIL, decode_host_line, with_tails};
+use super::group::{AcceptedCertificate, OWN_TAIL, decode_host_line, with_tails};
 use super::host::{set_bit, split_marks};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::messages::longest_certificate;
@@ -36,7 +36,7 @@ use super::session::held_group;
 use super::store::{StoreContent, StoreQueue, StoreSlot};
 use super::transfers::EndReason;
 use super::{Core, ONLY_INDEX};
-use crate::codec::{AnyMessage, CipherSuite, label, split_signature};
+use crate::codec::{AnyMessage, CipherSuite, LineIndex, Number, label, split_signature};
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
 use crate::status::Status;
@@ -219,10 +219,8 @@ impl Core<'_> {
             }
             (None, None) => (held.certificate, self.certificate.in_session),
         };
-        let takes = match last {
-            None => accepted.host_number != NO_HOST_NUMBER,
-            Some(last) => accepted.host_number > last.host_number || (accepted == last && !in_session),
-        };
+        let takes =
+            last.is_none_or(|last| accepted.host_number > last.host_number || (accepted == last && !in_session));
         if !takes {
             return Err(discard(Rule::GroupStateNumber, SECTION_CERTIFICATE, here!()));
         }
@@ -291,15 +289,14 @@ impl Core<'_> {
 
     /// Whether a group state certificate with the number `host_number` of the host is of the group state
     /// `named` whose records are being written, and later than the one that came with it.
-    fn is_later_for_next_state(&self, named: (u16, u32), host_number: u32) -> Result<bool, Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+    fn is_later_for_next_state(&self, named: (u16, Number), host_number: Number) -> Result<bool, Failure> {
         let Some(pending) = self.pending_state.filter(|pending| (pending.epoch, pending.group_state_number) == named)
         else {
             return Ok(false);
         };
         // Without one the host is asked for its certificate anyway (format 7.4).
         let Some(length) = pending.certificate else { return Ok(false) };
-        let with_it = self.next_certificate_accepted(length)?.ok_or_else(|| internal(here!()))?;
+        let with_it = self.next_certificate_accepted(length)?;
         Ok(host_number > with_it.host_number)
     }
 
@@ -496,8 +493,9 @@ impl Core<'_> {
     }
 
     /// What the group state certificate in force says of line `line_index`: whether it is suspended
-    /// and whether its key is revoked; nothing before one is in force.
-    pub(super) fn certificate_marks(&self, line_index: u16) -> (bool, bool) {
+    /// and whether its key is revoked; nothing of a device without a line, or before one is in force.
+    pub(super) fn certificate_marks(&self, line_index: Option<LineIndex>) -> (bool, bool) {
+        let Some(line_index) = line_index else { return (false, false) };
         if self.hosted.is_some() {
             return self.hosted_marks_of(line_index);
         }

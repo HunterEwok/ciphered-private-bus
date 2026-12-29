@@ -22,7 +22,7 @@ use super::unit_manage_support::*;
 use super::unit_pipes_support::Node;
 use super::unit_session_support::START;
 use super::unit_support::*;
-use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, FullGroupState, GroupCopy, MessageKind, Reader};
+use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, FullGroupState, GroupCopy, LineIndex, MessageKind, Reader};
 use crate::status::Status;
 
 /// A time after [`START`].
@@ -68,7 +68,7 @@ fn a_device_creates_a_group_and_is_the_host_without_a_group_state_once_its_recor
     assert_eq!(core.state().role, Role::Outside);
     assert_eq!(storage.store_all(&mut node), [(RecordKind::Group, 0, false)]);
     let state = node.core.state();
-    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::HostWithoutGroupState, FIRST_EPOCH, 0));
+    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::HostWithoutGroupState, FIRST_EPOCH, None));
     assert_eq!(state.cipher_suite, Some(first_suite()));
     assert!(node.event_kinds().is_empty());
     // It holds no session and takes nothing.
@@ -151,8 +151,8 @@ fn a_loss_of_power_leaves_a_group_created_or_none() {
     let config = managing_config();
     let mut memory = Memory::new(&config, 0);
     let (_, storage) = new_device(&mut memory, config, 0);
-    let outside = (Role::Outside, 0, 0, OUTSIDE.to_vec());
-    let created = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
+    let outside = (Role::Outside, 0, None, OUTSIDE.to_vec());
+    let created = (Role::HostWithoutGroupState, FIRST_EPOCH, None, CREATED.to_vec());
     let create = |node: &mut Node<'_>| {
         node.core.create_group(suite_value(), keys.public(0), keys.public(1)).unwrap();
     };
@@ -186,7 +186,7 @@ fn the_first_group_state_is_hosted_once_its_copy_is_saved() {
     let written = |kind| (kind, 0, false);
     assert_eq!(order, [RecordKind::ApprovedChange, RecordKind::GroupCopy, RecordKind::FullGroupState].map(written));
     let state = node.core.state();
-    assert_eq!((state.role, state.group_state_number), (Role::Host, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!((state.role, state.group_state_number), (Role::Host, Some(FIRST_GROUP_STATE_NUMBER)));
     storage.store_all(&mut node);
     assert_eq!(node.event_kinds(), [EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_READY]);
     assert_eq!(storage.kept(), HOSTING);
@@ -203,7 +203,7 @@ fn the_first_group_state_is_hosted_once_its_copy_is_saved() {
 fn check_first_state(full: &FullGroupState<'_>) {
     assert_eq!(full.group_state.group_state_number, FIRST_GROUP_STATE_NUMBER);
     assert_eq!(full.group_state.max_session_lifetime, NEW_LIFETIME);
-    assert_eq!((full.group_state.host, full.group_state.line_count), (0, 1));
+    assert_eq!((full.group_state.host, full.group_state.line_count), (LineIndex::FIRST, 1));
     assert_eq!(full.display_names.group_name.name.0, NEW_GROUP_NAME);
     let names: Vec<_> = full.display_names.member_names.iter().map(|name| name.unwrap().name.0).collect();
     assert_eq!(names, [OWN_NAME]);
@@ -217,8 +217,8 @@ fn a_loss_of_power_at_any_record_of_the_first_group_state_leaves_it_approved_or_
     let (mut node, mut storage) = new_device(&mut memory, config, 0);
     create(&mut node, &keys);
     storage.store_all(&mut node);
-    let created = (Role::HostWithoutGroupState, FIRST_EPOCH, 0, CREATED.to_vec());
-    let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
+    let created = (Role::HostWithoutGroupState, FIRST_EPOCH, None, CREATED.to_vec());
+    let hosting = (Role::Host, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER), HOSTING.to_vec());
     let approve = |node: &mut Node<'_>| approve_first(node, &keys);
     let reached = lose_power_at_every_record(&config, &keys, &storage, &approve);
     write_every_part_of_every_set(&config, &keys, &storage, &approve, &reached);
@@ -237,7 +237,7 @@ fn a_record_that_fails_is_written_again_at_a_later_time() {
     create(&mut node, &keys);
     storage.store_all(&mut node);
     let reached = fail_every_record(&config, &keys, &storage, &|node| approve_first(node, &keys));
-    let hosting = (Role::Host, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, HOSTING.to_vec());
+    let hosting = (Role::Host, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER), HOSTING.to_vec());
     let expected = [
         (RecordKind::ApprovedChange, &hosting),
         (RecordKind::GroupCopy, &hosting),
@@ -323,7 +323,7 @@ fn an_approval_without_its_signature_is_undone_and_one_not_written_is_written_la
     node.core.cancel_signature_request(id).unwrap();
     // The draft is approved again, and what was approved could not be written: it is kept and written as
     // time passes, with no other signature.
-    assert_eq!(node.core.draft_find_member(node.device().as_bytes()), Ok(0));
+    assert_eq!(node.core.draft_find_member(node.device().as_bytes()), Ok(LineIndex::FIRST));
     node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     keys.answer(&mut node.core);
     assert_eq!(Storage::fail_next(&mut node.core), Some(RecordKind::ApprovedChange));

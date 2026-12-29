@@ -18,7 +18,7 @@ use super::names::Rule;
 use crate::codec::{
     BinderInput, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapPacketContent, CipherSuite,
     EncodeError, Exchange, Group, KeyContext, MessageKind, NewDeviceAnnouncement, NewDeviceContentNamed,
-    NewDeviceContentUnnamed, ProvenLine, RefHashInput, RefHashValue, Sink, label, split_signature,
+    NewDeviceContentUnnamed, Number, ProvenLine, RefHashInput, RefHashValue, Sink, label, split_signature,
 };
 use crate::crypto::schedule::{PacketKeyInput, PacketKeys, ScheduleError, binder, ref_hash};
 use crate::crypto::{Signer, SuiteCrypto, equal_in_constant_time};
@@ -193,7 +193,7 @@ pub(crate) struct ExchangeSide<'a> {
     /// The session reference, Nh bytes.
     pub(crate) session: &'a [u8],
     /// The boot count.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
 }
 
 /// Checks the bootstrap host announcement, whose whole message is `message`, at the new device `own`
@@ -250,7 +250,7 @@ pub(crate) struct AnsweredDevice<'a> {
     /// Its session public key.
     pub(crate) session_key: &'a [u8],
     /// Its boot count.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
 }
 
 /// Checks the bootstrap device announcement, whose whole message is `message`, at the host `own`

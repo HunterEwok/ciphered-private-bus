@@ -39,7 +39,7 @@ use super::short_code_records::counts_in_a_row;
 use super::transmit::TransportAddress;
 use crate::codec::{
     AnyMessage, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, CODE_SECRET_LENGTH, CipherSuite, EncodeError,
-    Exchange, Group, MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION,
+    Exchange, Group, MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, Number, OWN_MINOR_VERSION,
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::{Signer, SuiteCrypto};
@@ -250,7 +250,7 @@ pub(super) struct BootstrapExchange {
     /// The reference of its session.
     pub(super) session: KeyReference,
     /// The boot count of that session.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
     /// The code number.
     pub(super) code_number: KeyReference,
     /// Host: the hash of the whole announcement it answers, the signature included.
@@ -302,7 +302,7 @@ pub(super) struct OtherSide<'a> {
     /// Its session public key.
     pub(super) session_key: &'a [u8],
     /// Its boot count.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
     /// The code number it named.
     pub(super) code_number: KeyReference,
     /// Where the message came from.
@@ -410,7 +410,7 @@ struct OwnFields<'a> {
     device: &'a [u8],
     device_key: &'a [u8],
     session_key: &'a [u8],
-    boot_count: u32,
+    boot_count: Number,
     encapsulation: &'a [u8],
     device_signature: &'a [u8],
 }

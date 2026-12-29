@@ -9,6 +9,7 @@
 //! written from what the core holds when its first part is polled, and stay in the core until its
 //! last part.
 
+use crate::codec::Number;
 use crate::status::Status;
 
 /// What a queued record holds.
@@ -21,7 +22,7 @@ pub(crate) enum StoreContent {
     /// made when the record was written.
     BootCountAndSeed {
         /// The boot count.
-        boot_count: u32,
+        boot_count: Option<Number>,
         /// The seed of this startup whose state the record holds; 0 until its first part is
         /// polled.
         seed_number: u32,
@@ -45,7 +46,7 @@ pub(crate) enum StoreContent {
     /// when it is written, whose `host_number` this is; 0 until its first part is polled.
     IssuedCertificate {
         /// The host number of the certificate written.
-        host_number: u32,
+        host_number: Number,
     },
     /// `CPB_RECORD_COPIED_KEY_EVIDENCE` of this slot of the copied keys, from its place (format
     /// 7.3).
@@ -102,7 +103,7 @@ pub(crate) enum StoreContent {
     /// `CPB_RECORD_SHOWN_GROUP_STATE`: the number of the group state a new device was shown (goal 2).
     ShownGroupState {
         /// The number.
-        group_state_number: u32,
+        group_state_number: Number,
     },
     /// The deletion of `CPB_RECORD_SHOWN_GROUP_STATE` of a device that a group state names now.
     DeleteShownGroupState,

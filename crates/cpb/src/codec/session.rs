@@ -13,10 +13,10 @@ use super::frame::{
 use super::group_state::{GroupState, OwnerKeyUpdate};
 use super::kinds::MessageKind;
 use super::list::{Element, LengthWidth, List, write_elements};
-use super::numbers::{MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS};
+use super::numbers::{MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS, Number};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_fixed, put_state_number, put_u16, put_u32};
+use super::writer::{Sink, put_fixed, put_number, put_state_number, put_u16};
 
 const ANNOUNCEMENT: Place = Place::new("SessionAnnouncement", "header", "7.1");
 const ANNOUNCEMENT_EPOCH: Place = Place::new("SessionAnnouncement", "epoch", "7.1");
@@ -37,7 +37,7 @@ pub struct SessionAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// Fields of a later minor version.
     pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
@@ -72,7 +72,7 @@ impl SessionAnnouncement<'_> {
                 put_u16(sink, self.epoch, ANNOUNCEMENT_EPOCH)?;
                 put_fixed(sink, self.device, lengths.hash, ANNOUNCEMENT_DEVICE)?;
                 put_fixed(sink, self.session_key, lengths.session_key, ANNOUNCEMENT_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, ANNOUNCEMENT_BOOT_COUNT)
+                put_number(sink, self.boot_count, ANNOUNCEMENT_BOOT_COUNT)
             },
         )
     }
@@ -89,7 +89,7 @@ impl<'a> Element<'a> for SessionAnnouncement<'a> {
             epoch: fields.u16(ANNOUNCEMENT_EPOCH)?,
             device: fields.bytes(lengths.hash, ANNOUNCEMENT_DEVICE)?,
             session_key: fields.bytes(lengths.session_key, ANNOUNCEMENT_SESSION_KEY)?,
-            boot_count: fields.u32(ANNOUNCEMENT_BOOT_COUNT)?,
+            boot_count: fields.number(ANNOUNCEMENT_BOOT_COUNT)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
             device_signature: frame.signature,
         })
@@ -123,7 +123,7 @@ pub struct AddressedSessionAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// `addressee`: the key reference of the device addressed, Nh bytes.
     pub(crate) addressee: &'a [u8],
     /// `addressee_session`: the session reference addressed, Nh bytes.
@@ -164,7 +164,7 @@ impl AddressedSessionAnnouncement<'_> {
                 put_u16(sink, self.epoch, ADDRESSED_EPOCH)?;
                 put_fixed(sink, self.device, lengths.hash, ADDRESSED_DEVICE)?;
                 put_fixed(sink, self.session_key, lengths.session_key, ADDRESSED_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, ADDRESSED_BOOT_COUNT)?;
+                put_number(sink, self.boot_count, ADDRESSED_BOOT_COUNT)?;
                 put_fixed(sink, self.addressee, lengths.hash, ADDRESSED_ADDRESSEE)?;
                 put_fixed(sink, self.addressee_session, lengths.hash, ADDRESSED_ADDRESSEE_SESSION)?;
                 put_fixed(sink, self.encapsulation, lengths.encapsulation, ADDRESSED_ENCAPSULATION)
@@ -184,7 +184,7 @@ impl<'a> Element<'a> for AddressedSessionAnnouncement<'a> {
             epoch: fields.u16(ADDRESSED_EPOCH)?,
             device: fields.bytes(lengths.hash, ADDRESSED_DEVICE)?,
             session_key: fields.bytes(lengths.session_key, ADDRESSED_SESSION_KEY)?,
-            boot_count: fields.u32(ADDRESSED_BOOT_COUNT)?,
+            boot_count: fields.number(ADDRESSED_BOOT_COUNT)?,
             addressee: fields.bytes(lengths.hash, ADDRESSED_ADDRESSEE)?,
             addressee_session: fields.bytes(lengths.hash, ADDRESSED_ADDRESSEE_SESSION)?,
             encapsulation: fields.bytes(lengths.encapsulation, ADDRESSED_ENCAPSULATION)?,
@@ -229,7 +229,7 @@ impl Announcement<'_> {
 
     /// `boot_count` of the announcement.
     #[must_use]
-    pub(crate) const fn boot_count(&self) -> u32 {
+    pub(crate) const fn boot_count(&self) -> Number {
         match self {
             Self::Session(announcement) => announcement.boot_count,
             Self::Addressed(announcement) => announcement.boot_count,
@@ -540,7 +540,7 @@ pub struct AnnouncementWithLine<'a> {
     /// `group_state_epoch`: the epoch of the group state of `line`, no later than that of `announcement`.
     pub(crate) group_state_epoch: u16,
     /// `group_state_number` of the group state of `line`.
-    pub(crate) group_state_number: u32,
+    pub(crate) group_state_number: Number,
     /// `line`: the sender's.
     pub(crate) line: ProvenLine<'a>,
     /// `announcement`.

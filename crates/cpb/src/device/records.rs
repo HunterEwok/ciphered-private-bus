@@ -40,7 +40,7 @@
 
 use zeroize::Zeroizing;
 
-use crate::codec::{CipherSuite, Place, Reader, Sink, SliceWriter};
+use crate::codec::{CipherSuite, Number, Place, Reader, Sink, SliceWriter};
 use crate::crypto::drbg::{HmacDrbg, OUTPUT_LENGTH, RESEED_INTERVAL};
 use crate::status::Status;
 
@@ -271,7 +271,7 @@ const fn seed_place(field: &'static str) -> Place {
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
 #[doc(hidden)]
-pub fn decode_removed(bytes: &[u8]) -> Result<u32, RecordRefusal> {
+pub fn decode_removed(bytes: &[u8]) -> Result<Number, RecordRefusal> {
     read_group_state_number(bytes, REMOVED_RECORD)
 }
 
@@ -281,17 +281,17 @@ pub fn decode_removed(bytes: &[u8]) -> Result<u32, RecordRefusal> {
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
 #[doc(hidden)]
-pub fn decode_shown_group_state(bytes: &[u8]) -> Result<u32, RecordRefusal> {
+pub fn decode_shown_group_state(bytes: &[u8]) -> Result<Number, RecordRefusal> {
     read_group_state_number(bytes, SHOWN_GROUP_STATE_RECORD)
 }
 
 /// Reads the record `record`, whose header is checked and which holds a group state number alone.
-fn read_group_state_number(bytes: &[u8], record: &'static str) -> Result<u32, RecordRefusal> {
+fn read_group_state_number(bytes: &[u8], record: &'static str) -> Result<Number, RecordRefusal> {
     let place = |field| Place::new(record, field, RECORDS_SECTION);
     let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
     let mut reader = Reader::new(bytes);
     reader.bytes(RECORD_HEADER_LENGTH, place("header")).map_err(refused)?;
-    let number = reader.u32(place("group_state_number")).map_err(refused)?;
+    let number = reader.number(place("group_state_number")).map_err(refused)?;
     if !reader.is_empty() {
         return Err(RecordRefusal::invalid("end"));
     }
@@ -304,7 +304,7 @@ fn read_group_state_number(bytes: &[u8], record: &'static str) -> Result<u32, Re
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub(crate) fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_removed(group_state_number: Number, out: &mut [u8]) -> Result<usize, Status> {
     write_group_state_number(RecordKind::Removed, REMOVED_FORM, REMOVED_RECORD, group_state_number, out)
 }
 
@@ -314,7 +314,7 @@ pub(crate) fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub(crate) fn encode_shown_group_state(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_shown_group_state(group_state_number: Number, out: &mut [u8]) -> Result<usize, Status> {
     let (kind, form) = (RecordKind::ShownGroupState, SHOWN_GROUP_STATE_FORM);
     write_group_state_number(kind, form, SHOWN_GROUP_STATE_RECORD, group_state_number, out)
 }
@@ -324,7 +324,7 @@ fn write_group_state_number(
     kind: RecordKind,
     form: u16,
     record: &'static str,
-    group_state_number: u32,
+    group_state_number: Number,
     out: &mut [u8],
 ) -> Result<usize, Status> {
     let kind = u16::try_from(kind.value()).map_err(|_| Status::Internal)?;
@@ -332,7 +332,7 @@ fn write_group_state_number(
     let parts: [(&[u8], &'static str); 3] = [
         (&kind.to_be_bytes(), "kind"),
         (&form.to_be_bytes(), "form"),
-        (&group_state_number.to_be_bytes(), "group_state_number"),
+        (&group_state_number.get().to_be_bytes(), "group_state_number"),
     ];
     for (bytes, field) in parts {
         writer.put(bytes, Place::new(record, field, RECORDS_SECTION)).map_err(|_| Status::Internal)?;
@@ -413,18 +413,19 @@ pub(crate) fn encode_device_key(record: &DeviceKeyRecord<'_>, out: &mut [u8]) ->
 }
 
 /// Reads a record of the boot count and the random seed whose header is checked: the boot count
-/// and the generator whose working state it keeps.
+/// (0 before the first session, whose record comes later: `None`) and the generator whose working state it
+/// keeps.
 ///
 /// # Errors
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form, or a reseed counter that
 /// no working state has.
 #[doc(hidden)]
-pub fn decode_boot_count_and_seed(bytes: &[u8]) -> Result<(u32, HmacDrbg), RecordRefusal> {
+pub fn decode_boot_count_and_seed(bytes: &[u8]) -> Result<(Option<Number>, HmacDrbg), RecordRefusal> {
     let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
     let mut reader = Reader::new(bytes);
     reader.bytes(RECORD_HEADER_LENGTH, seed_place("header")).map_err(refused)?;
-    let boot_count = reader.u32(seed_place("boot_count")).map_err(refused)?;
+    let boot_count = Number::new(reader.u32(seed_place("boot_count")).map_err(refused)?);
     // The working state of the generator is a secret: its copies here are erased when dropped.
     let value = Zeroizing::new(reader.array::<OUTPUT_LENGTH>(seed_place("value")).map_err(refused)?);
     let key = Zeroizing::new(reader.array::<OUTPUT_LENGTH>(seed_place("key")).map_err(refused)?);
@@ -439,20 +440,24 @@ pub fn decode_boot_count_and_seed(bytes: &[u8]) -> Result<(u32, HmacDrbg), Recor
     Ok((boot_count, drbg))
 }
 
-/// Writes a record of the boot count and the random seed in its current form into the start of
-/// `out`, and returns its length.
+/// Writes a record of the boot count, `None` before the first session, and the random seed in its current
+/// form into the start of `out`, and returns its length.
 ///
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub(crate) fn encode_boot_count_and_seed(boot_count: u32, drbg: &HmacDrbg, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_boot_count_and_seed(
+    boot_count: Option<Number>,
+    drbg: &HmacDrbg,
+    out: &mut [u8],
+) -> Result<usize, Status> {
     let kind = u16::try_from(RecordKind::BootCountAndSeed.value()).map_err(|_| Status::Internal)?;
     let (value, key, reseed_counter) = drbg.state();
     let mut writer = SliceWriter::new(out);
     let parts: [(&[u8], &'static str); 6] = [
         (&kind.to_be_bytes(), "kind"),
         (&BOOT_COUNT_AND_SEED_FORM.to_be_bytes(), "form"),
-        (&boot_count.to_be_bytes(), "boot_count"),
+        (&boot_count.map_or(0, Number::get).to_be_bytes(), "boot_count"),
         (value, "value"),
         (key, "key"),
         (&reseed_counter.to_be_bytes(), "reseed_counter"),

@@ -192,7 +192,7 @@ impl Bench {
         self.device.lent.set(true);
         self.event(Event::PacketAccepted {
             transfer: incoming(sender, number),
-            packet_number: packet,
+            packet_number: number_of(packet),
             end_of_transfer: last,
             payload: PayloadPlace::default(),
         })
@@ -240,7 +240,7 @@ impl Bench {
 }
 
 pub(crate) fn incoming(sender: u8, transfer_number: u32) -> TransferId {
-    TransferId { device: device(sender), direction: Direction::Incoming, transfer_number }
+    TransferId { device: device(sender), direction: Direction::Incoming, transfer_number: number_of(transfer_number) }
 }
 
 pub(crate) fn outgoing(receiver: u8, transfer_number: u32) -> TransferId {

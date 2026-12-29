@@ -20,9 +20,9 @@ use super::group::{self, CertificateNumber};
 use super::kept::HOSTED_GROUP_FORM;
 use super::names::RecordKind;
 use crate::codec::{
-    CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupClosure, GroupState, List,
-    MAX_MEMBER_LIST_ELEMENTS, OWN_MINOR_VERSION, OwnerKeyConfirmation, OwnerKeyUpdate, Place, Reader, RecoveryKey,
-    RecoveryKeyProof, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label,
+    CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupClosure, GroupState, LineIndex, List,
+    MAX_MEMBER_LIST_ELEMENTS, Number, OWN_MINOR_VERSION, OwnerKeyConfirmation, OwnerKeyUpdate, Place, Reader,
+    RecoveryKey, RecoveryKeyProof, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label,
     split_signature,
 };
 use crate::crypto::schedule::ref_hash;
@@ -37,7 +37,7 @@ pub(super) const EPOCH_STEP: u16 = 1;
 /// The bit flipped in a signature that then verifies no more.
 const UNSIGNING_BIT: u8 = 1;
 /// The number of its group state.
-pub(super) const TEST_GROUP_STATE_NUMBER: u32 = 6;
+pub(super) const TEST_GROUP_STATE_NUMBER: Number = Number::of(6);
 /// Its longest session lifetime, in seconds.
 pub(super) const TEST_SESSION_LIFETIME: u32 = 3600;
 /// The byte of the hashes the test group names but never checks: the recovery key.
@@ -53,8 +53,6 @@ const EPOCH_IN_CANDIDATE: core::ops::Range<usize> = 1..3;
 const RECORD_BUFFER: usize = 1 << 16;
 /// The factor between the sizes of two levels of the tree.
 const BRANCHES: usize = 2;
-/// The position of the first leaf of a tree.
-const FIRST_LEAF: u16 = 0;
 
 /// A sink into a vector.
 #[derive(Default)]
@@ -143,7 +141,7 @@ pub(super) struct TestLine {
     /// `member_key`.
     pub(super) member_key: Vec<u8>,
     /// The indexes of its permissions.
-    pub(super) permissions: Vec<u16>,
+    pub(super) permissions: Vec<LineIndex>,
     /// The salt of its display name.
     pub(super) salt: Vec<u8>,
     /// Its display name.
@@ -164,10 +162,10 @@ pub(super) struct TestGroup {
     pub(super) confirming_signature_override: Option<Vec<u8>>,
     pub(super) recovery_key_hash: Vec<u8>,
     pub(super) epoch: u16,
-    pub(super) host: u16,
+    pub(super) host: LineIndex,
     pub(super) lines: Vec<TestLine>,
     /// `group_state_number` of the group state it signs.
-    pub(super) group_state_number: u32,
+    pub(super) group_state_number: Number,
     /// `application_data_hash` of the group state it signs.
     pub(super) application_data_hash: Vec<u8>,
     /// A `key_root` signed in place of the root of the key tree, to test its check.
@@ -191,7 +189,7 @@ pub(super) fn test_data_hash(suite: CipherSuite, first: u8) -> Vec<u8> {
 impl TestGroup {
     /// A group with one line per key of `members`, in order, and the host at `host`. Each line but
     /// the host's may send to every other line; the host's has no permission (format 6.2).
-    pub(super) fn new(suite: CipherSuite, members: &[Vec<u8>], host: u16) -> Self {
+    pub(super) fn new(suite: CipherSuite, members: &[Vec<u8>], host: LineIndex) -> Self {
         let crypto = suite_crypto(suite).unwrap();
         let (confirming_private, confirming_public) = confirming_key_pair(crypto, TEST_EPOCH);
         let (owner_private, owner_public) = owner_key_pair(crypto, TEST_EPOCH);
@@ -200,14 +198,17 @@ impl TestGroup {
             .iter()
             .enumerate()
             .map(|(index, key)| {
-                let index = u16::try_from(index).unwrap();
-                let permissions =
-                    if index == host { Vec::new() } else { (0..count).filter(|other| *other != index).collect() };
+                let index = LineIndex::at(index).unwrap();
+                let permissions = if index == host {
+                    Vec::new()
+                } else {
+                    LineIndex::all_of(count).filter(|other| *other != index).collect()
+                };
                 TestLine {
                     member_key: key.clone(),
                     permissions,
-                    salt: vec![u8::try_from(index % 256).unwrap(); SALT_LENGTH],
-                    name: format!("device {index}").into_bytes(),
+                    salt: vec![u8::try_from(usize::from(index) % 256).unwrap(); SALT_LENGTH],
+                    name: format!("device {index:?}").into_bytes(),
                 }
             })
             .collect();
@@ -267,7 +268,7 @@ impl TestGroup {
 
     /// The group in the next epoch, which names the recovery key of the epoch after it, with the group
     /// state of the same lines under `group_state_number`, signed with the owner key of that epoch.
-    pub(super) fn in_next_epoch(&self, group_state_number: u32) -> Self {
+    pub(super) fn in_next_epoch(&self, group_state_number: Number) -> Self {
         let epoch = self.epoch.checked_add(EPOCH_STEP).unwrap();
         let (confirming_private, confirming_public) = confirming_key_pair(self.crypto(), epoch);
         let (owner_private, owner_public) = owner_key_pair(self.crypto(), epoch);
@@ -474,7 +475,7 @@ impl TestGroup {
     }
 
     /// The encoded `SaltedName` of line `index`.
-    pub(super) fn salted_name(&self, index: u16) -> Vec<u8> {
+    pub(super) fn salted_name(&self, index: LineIndex) -> Vec<u8> {
         let line = &self.lines[usize::from(index)];
         let mut bytes = line.salt.clone();
         bytes.push(u8::try_from(line.name.len()).unwrap());
@@ -483,7 +484,7 @@ impl TestGroup {
     }
 
     /// The encoded `GroupStateLine` of line `index`.
-    pub(super) fn line(&self, index: u16) -> Vec<u8> {
+    pub(super) fn line(&self, index: LineIndex) -> Vec<u8> {
         let line = &self.lines[usize::from(index)];
         let mut bytes = Bytes(line.member_key.clone());
         encode_line_set(&mut bytes, &line.permissions, self.line_count()).unwrap();
@@ -498,7 +499,10 @@ impl TestGroup {
     /// The levels of the tree of lines, leaves first.
     fn levels(&self) -> Vec<Vec<TreeHash>> {
         let crypto = self.crypto();
-        tree_levels(crypto, (0..self.line_count()).map(|index| leaf_hash(crypto, &self.line(index)).unwrap()).collect())
+        tree_levels(
+            crypto,
+            LineIndex::all_of(self.line_count()).map(|index| leaf_hash(crypto, &self.line(index)).unwrap()).collect(),
+        )
     }
 
     /// The key references of the lines, sorted: the leaves of the key tree (format 6.8).
@@ -537,7 +541,7 @@ impl TestGroup {
     }
 
     /// The path of the inclusion proof of line `index`, the hashes one after another.
-    pub(super) fn path(&self, index: u16) -> Vec<u8> {
+    pub(super) fn path(&self, index: LineIndex) -> Vec<u8> {
         path_in(&self.levels(), index)
     }
 
@@ -549,14 +553,14 @@ impl TestGroup {
 
     /// The encoded `KeyAbsenceProof` whose neighbors are the leaves of the key tree at `positions`,
     /// each with its inclusion proof.
-    pub(super) fn absence_proof_at(&self, positions: &[u16]) -> Vec<u8> {
+    pub(super) fn absence_proof_at(&self, positions: &[LineIndex]) -> Vec<u8> {
         let keys = self.sorted_key_references();
         let levels = self.key_levels();
         let mut neighbors = Vec::new();
         for position in positions {
             let path = path_in(&levels, *position);
             neighbors.extend_from_slice(&keys[usize::from(*position)]);
-            neighbors.extend_from_slice(&position.to_be_bytes());
+            neighbors.extend_from_slice(&position.get().to_be_bytes());
             neighbors.extend_from_slice(&u16::try_from(path.len()).unwrap().to_be_bytes());
             neighbors.extend_from_slice(&path);
         }
@@ -567,22 +571,20 @@ impl TestGroup {
 
     /// The positions in the key tree of the neighbors that show the key `key` absent: the leaves
     /// below and above it, or the one leaf at the end it lies beyond (format 6.8).
-    pub(super) fn absence_positions(&self, key: &[u8]) -> Vec<u16> {
+    pub(super) fn absence_positions(&self, key: &[u8]) -> Vec<LineIndex> {
         let reference = self.key_reference(key);
         let keys = self.sorted_key_references();
-        let above = u16::try_from(keys.iter().filter(|leaf| **leaf < reference).count()).unwrap();
-        match above {
-            FIRST_LEAF => vec![FIRST_LEAF],
-            above if above == self.line_count() => vec![above.checked_sub(1).unwrap()],
-            above => vec![above.checked_sub(1).unwrap(), above],
-        }
+        let above = keys.iter().filter(|leaf| **leaf < reference).count();
+        let below = above.checked_sub(1).and_then(LineIndex::at);
+        let above = LineIndex::at(above).filter(|above| above.is_below(self.line_count()));
+        below.into_iter().chain(above).collect()
     }
 
     /// The encoded `ProvenLine` of line `index`.
-    pub(super) fn proven_line(&self, index: u16) -> Vec<u8> {
+    pub(super) fn proven_line(&self, index: LineIndex) -> Vec<u8> {
         let mut bytes = self.line(index);
         let path = self.path(index);
-        bytes.extend_from_slice(&index.to_be_bytes());
+        bytes.extend_from_slice(&index.get().to_be_bytes());
         bytes.extend_from_slice(&u16::try_from(path.len()).unwrap().to_be_bytes());
         bytes.extend_from_slice(&path);
         bytes
@@ -680,12 +682,12 @@ impl TestGroup {
     }
 
     /// `CPB_RECORD_OWN_LINE` of line `index`, of the first generation, with its name.
-    pub(super) fn own_line_record(&self, index: u16) -> Vec<u8> {
+    pub(super) fn own_line_record(&self, index: LineIndex) -> Vec<u8> {
         self.own_line_record_of(index, FIRST_GENERATION, true)
     }
 
     /// `CPB_RECORD_OWN_LINE` of line `index` and `generation`, with its name if `named`.
-    pub(super) fn own_line_record_of(&self, index: u16, generation: u32, named: bool) -> Vec<u8> {
+    pub(super) fn own_line_record_of(&self, index: LineIndex, generation: u32, named: bool) -> Vec<u8> {
         let mut body = generation.to_be_bytes().to_vec();
         body.extend_from_slice(&self.proven_line(index));
         if named {
@@ -703,7 +705,7 @@ impl TestGroup {
     }
 
     /// `CPB_RECORD_HOST_LINE` holding line `index`, of `generation`.
-    pub(super) fn host_line_record_of(&self, index: u16, generation: u32) -> Vec<u8> {
+    pub(super) fn host_line_record_of(&self, index: LineIndex, generation: u32) -> Vec<u8> {
         let mut body = generation.to_be_bytes().to_vec();
         body.extend_from_slice(&self.proven_line(index));
         self.record(RecordKind::HostLine, &body)
@@ -714,7 +716,7 @@ impl TestGroup {
     pub(super) fn certificate_number_record(
         &self,
         state_to_be_signed: &[u8],
-        host_number: u32,
+        host_number: Number,
         certificate_hash: &[u8],
     ) -> Vec<u8> {
         let mut state_hash = vec![0; self.suite.lengths().hash];
@@ -731,8 +733,8 @@ impl TestGroup {
     pub(super) fn full_group_state(&self) -> Vec<u8> {
         let suite = self.suite;
         let state = crate::codec::Element::read(&mut Reader::new(&self.state), suite).unwrap();
-        let lines: Vec<u8> = (0..self.line_count()).flat_map(|index| self.line(index)).collect();
-        let names: Vec<u8> = (0..self.line_count()).flat_map(|index| self.salted_name(index)).collect();
+        let lines: Vec<u8> = LineIndex::all_of(self.line_count()).flat_map(|index| self.line(index)).collect();
+        let names: Vec<u8> = LineIndex::all_of(self.line_count()).flat_map(|index| self.salted_name(index)).collect();
         let group_name = Self::group_name();
         let place = Place::new("test", "list", "test");
         let full = FullGroupState {
@@ -782,7 +784,7 @@ impl TestGroup {
 
     /// The records a group member at `index` keeps: its Group, the group state, its own line and,
     /// unless it is the host, the host's line.
-    pub(super) fn member_records(&self, index: u16) -> Vec<(RecordKind, Vec<u8>)> {
+    pub(super) fn member_records(&self, index: LineIndex) -> Vec<(RecordKind, Vec<u8>)> {
         let mut records = vec![
             (RecordKind::Group, self.group_record()),
             (RecordKind::GroupState, self.group_state_record()),
@@ -797,7 +799,7 @@ impl TestGroup {
 
 /// The path of the inclusion proof of leaf `index` in the tree of `levels`, the hashes one after
 /// another (RFC 9162, Section 2.1.3.1).
-fn path_in(levels: &[Vec<TreeHash>], index: u16) -> Vec<u8> {
+fn path_in(levels: &[Vec<TreeHash>], index: LineIndex) -> Vec<u8> {
     let mut path = Vec::new();
     let mut position = usize::from(index);
     for level in levels.iter().take_while(|level| level.len() > 1) {

@@ -18,7 +18,7 @@ use super::config::{Config, device_candidate_length};
 use super::names::{KeyLocation, RecordKind};
 use super::records::*;
 use super::unit_support::{KIND_LENGTH, built_suites, config_with, first_suite, test_config, test_limits};
-use crate::codec::CipherSuite;
+use crate::codec::{CipherSuite, Number};
 use crate::crypto::drbg::{HmacDrbg, OUTPUT_LENGTH, RESEED_INTERVAL};
 use crate::status::Status;
 
@@ -31,7 +31,7 @@ const VALUE_BYTE: u8 = 0x33;
 /// A byte of `Key` of the samples.
 const KEY_BYTE: u8 = 0x44;
 /// A boot count of the samples.
-const SAMPLE_BOOT_COUNT: u32 = 0x0102_0304;
+const SAMPLE_BOOT_COUNT: Number = Number::of(0x0102_0304);
 /// A reseed counter of the samples.
 const SAMPLE_RESEED_COUNTER: u64 = 7;
 /// A location byte that names no location.
@@ -75,7 +75,7 @@ fn device_key_bytes(suite: CipherSuite, location: KeyLocation) -> Vec<u8> {
 fn seed_bytes() -> Vec<u8> {
     let drbg = HmacDrbg::from_state([VALUE_BYTE; OUTPUT_LENGTH], [KEY_BYTE; OUTPUT_LENGTH], SAMPLE_RESEED_COUNTER);
     let mut out = vec![0; BOOT_COUNT_AND_SEED_LENGTH];
-    assert_eq!(encode_boot_count_and_seed(SAMPLE_BOOT_COUNT, &drbg, &mut out), Ok(BOOT_COUNT_AND_SEED_LENGTH));
+    assert_eq!(encode_boot_count_and_seed(Some(SAMPLE_BOOT_COUNT), &drbg, &mut out), Ok(BOOT_COUNT_AND_SEED_LENGTH));
     out
 }
 
@@ -161,13 +161,13 @@ fn the_seed_record_is_written_field_by_field_and_read_back() {
     let bytes = seed_bytes();
     let mut expected = u16::try_from(RecordKind::BootCountAndSeed.value()).unwrap().to_be_bytes().to_vec();
     expected.extend_from_slice(&BOOT_COUNT_AND_SEED_FORM.to_be_bytes());
-    expected.extend_from_slice(&SAMPLE_BOOT_COUNT.to_be_bytes());
+    expected.extend_from_slice(&SAMPLE_BOOT_COUNT.get().to_be_bytes());
     expected.extend_from_slice(&[VALUE_BYTE; OUTPUT_LENGTH]);
     expected.extend_from_slice(&[KEY_BYTE; OUTPUT_LENGTH]);
     expected.extend_from_slice(&SAMPLE_RESEED_COUNTER.to_be_bytes());
     assert_eq!(bytes, expected);
     let (boot_count, drbg) = decode_boot_count_and_seed(&bytes).unwrap();
-    assert_eq!(boot_count, SAMPLE_BOOT_COUNT);
+    assert_eq!(boot_count, Some(SAMPLE_BOOT_COUNT));
     assert_eq!(drbg.state(), (&[VALUE_BYTE; OUTPUT_LENGTH], &[KEY_BYTE; OUTPUT_LENGTH], SAMPLE_RESEED_COUNTER));
 }
 
@@ -247,5 +247,8 @@ fn a_record_too_short_for_its_fields_is_never_written() {
         Err(Status::Internal)
     );
     let drbg = HmacDrbg::from_state([0; OUTPUT_LENGTH], [0; OUTPUT_LENGTH], u64::from(FIRST));
-    assert_eq!(encode_boot_count_and_seed(0, &drbg, &mut [0; BOOT_COUNT_AND_SEED_LENGTH - ONE]), Err(Status::Internal));
+    assert_eq!(
+        encode_boot_count_and_seed(None, &drbg, &mut [0; BOOT_COUNT_AND_SEED_LENGTH - ONE]),
+        Err(Status::Internal)
+    );
 }

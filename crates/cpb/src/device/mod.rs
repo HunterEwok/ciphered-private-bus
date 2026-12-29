@@ -272,7 +272,7 @@ use self::store::{StoreContent, StoreQueue, StoreSlot};
 use self::taken_sessions::TakenSessionSlot;
 use self::transfers::{QueueSlot, TransferSlot, TransferState};
 use self::transmit::Lending;
-use crate::codec::{CipherSuite, Label, MessageKind, RefHashInput, RefHashValue, label};
+use crate::codec::{CipherSuite, Label, MessageKind, Number, RefHashInput, RefHashValue, label};
 use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, SuiteCrypto, library_signer, suite_crypto};
 use crate::status::Status;
 
@@ -920,13 +920,13 @@ pub struct CoreState {
     pub cipher_suite: Option<CipherSuite>,
     /// The epoch it holds; 0 without a group.
     pub epoch: u16,
-    /// The number of the group state it holds; 0 without a group.
-    pub group_state_number: u32,
-    /// The host number of the group state certificate it holds, for the host the last one it issued; 0
-    /// without one, and for a group member until it has taken one in the epoch it is in.
-    pub host_number: u32,
-    /// The boot count of its session, or the last one stored before it.
-    pub boot_count: u32,
+    /// The number of the group state it holds; `None` without one.
+    pub group_state_number: Option<Number>,
+    /// The host number of the group state certificate it holds, for the host the last one it issued;
+    /// `None` without one, and for a group member until it has taken one in the epoch it is in.
+    pub host_number: Option<Number>,
+    /// The boot count of its session, or the last one stored before it, if there was one.
+    pub boot_count: Option<Number>,
     /// Whether it took a group state certificate in this session, and so may send transfers.
     pub ready: bool,
     /// Whether the group state certificate it holds suspends its outgoing transfers.
@@ -982,19 +982,19 @@ pub struct Core<'m> {
     time: u64,
     random: RandomSource,
     device_key: Option<DeviceKey>,
-    /// The boot count of the current session, or of the last one.
-    boot_count: u32,
-    /// The highest boot count known to be in nonvolatile memory.
-    stored_boot_count: u32,
+    /// The boot count of the current session, or of the last one; `None` before the first.
+    boot_count: Option<Number>,
+    /// The highest boot count known to be in nonvolatile memory, if any is.
+    stored_boot_count: Option<Number>,
     boot_record_loaded: bool,
     /// The number of the group state that removed the device, from its record given back
     /// (format 7.6).
-    removed_by: Option<u32>,
+    removed_by: Option<Number>,
     /// The code number the event polled last names, which it lends ([`Self::event_code_number`]).
     polled_code_number: KeyReference,
     /// The number of the group state it was shown in bootstrapping, from its record given back, until
     /// the first session takes the records (goal 2).
-    shown_group_state: Option<u32>,
+    shown_group_state: Option<Number>,
     /// Where that record stands in nonvolatile memory.
     shown_record: store::RecordPlace,
     /// Where the record of the Group of a group shown stands, until the device holds that group.
@@ -1027,7 +1027,7 @@ pub struct Core<'m> {
     group: Option<HeldGroup>,
     /// The epoch and the number of the group state held about which it reported another one under that
     /// number (goal 2), which it does once. No record has them.
-    reported_conflict: Option<(u16, u32)>,
+    reported_conflict: Option<(u16, Number)>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
     transmit: Option<Lending>,
@@ -1048,7 +1048,7 @@ pub struct Core<'m> {
     /// timeout or with the next session.
     next_records_wait: bool,
     /// The number of the group state held, if its display names came after it and are not reported yet.
-    names_to_report: Option<u32>,
+    names_to_report: Option<Number>,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
     /// An end of the part the device has in the group, whose record is being written (see
@@ -1125,8 +1125,8 @@ impl<'m> Core<'m> {
             time: 0,
             random: RandomSource::new(),
             device_key: None,
-            boot_count: 0,
-            stored_boot_count: 0,
+            boot_count: None,
+            stored_boot_count: None,
             boot_record_loaded: false,
             removed_by: None,
             polled_code_number: KeyReference::default(),
@@ -1343,7 +1343,7 @@ impl<'m> Core<'m> {
 
     /// Makes the seed of this startup and queues the record of `boot_count` with it. Nothing
     /// changes when it fails.
-    fn make_startup_seed(&mut self, boot_count: u32) -> Result<u32, Failure> {
+    fn make_startup_seed(&mut self, boot_count: Option<Number>) -> Result<u32, Failure> {
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
@@ -2206,15 +2206,15 @@ impl<'m> Core<'m> {
             return Err(Failure::new(Status::Stopped, SECTION_NUMBERS, here!()));
         };
         let store_id = if self.random.startup_seed_made() {
-            self.queue_record(StoreContent::BootCountAndSeed { boot_count, seed_number: 0 })?
+            self.queue_record(StoreContent::BootCountAndSeed { boot_count: Some(boot_count), seed_number: 0 })?
         } else {
-            self.make_startup_seed(boot_count)?
+            self.make_startup_seed(Some(boot_count))?
         };
         // The session that was on ends here, once nothing can fail (format 7.1).
         self.end_own_session();
         self.retry_failed_records();
         self.transmit = None;
-        self.boot_count = boot_count;
+        self.boot_count = Some(boot_count);
         self.group = group;
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
@@ -2703,7 +2703,7 @@ impl<'m> Core<'m> {
     }
 
     /// Takes the confirmation of the record `store_id` of a boot count and a random seed.
-    fn boot_count_stored(&mut self, store_id: u32, boot_count: u32, seed_number: u32, written: bool) {
+    fn boot_count_stored(&mut self, store_id: u32, boot_count: Option<Number>, seed_number: u32, written: bool) {
         let session = self.session.as_mut().filter(|session| session.store_id == store_id);
         if written {
             self.random.seed_stored(seed_number);
@@ -2805,14 +2805,14 @@ impl<'m> Core<'m> {
                 .map(|group| self.epoch_reported().unwrap_or(group.epoch))
                 .or(without_state.map(|without| without.epoch))
                 .unwrap_or(0),
-            group_state_number: group.map_or(0, |group| group.group_state_number),
+            group_state_number: group.map(|group| group.group_state_number),
             host_number: match self.hosted.and_then(|hosted| hosted.issued) {
-                Some(issued) => issued.host_number,
+                Some(issued) => Some(issued.host_number),
                 // Of a certificate of the epoch before it keeps only what its record needs (format 6.7).
                 None => group
                     .filter(|group| !group.waits_for_state())
                     .and_then(|group| group.certificate)
-                    .map_or(0, |certificate| certificate.host_number),
+                    .map(|certificate| certificate.host_number),
             },
             boot_count: self.boot_count,
             ready: self.is_ready(),
@@ -2871,8 +2871,8 @@ impl<'m> Core<'m> {
         self.areas.erase();
         self.clear_tables();
         self.device_key = None;
-        self.boot_count = 0;
-        self.stored_boot_count = 0;
+        self.boot_count = None;
+        self.stored_boot_count = None;
         self.boot_record_loaded = false;
         self.removed_by = None;
         self.polled_code_number = KeyReference::default();

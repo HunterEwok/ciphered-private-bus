@@ -26,7 +26,7 @@ use super::unit_packets_support::device_private;
 use super::unit_pipes_support::{Node, collect, memories};
 use super::unit_session_support::START;
 use super::unit_support::{Memory, first_suite};
-use crate::codec::{AnyMessage, MAX_TAIL_LENGTH, MessageKind, OWN_MINOR_VERSION};
+use crate::codec::{AnyMessage, MAX_TAIL_LENGTH, MessageKind, Number, OWN_MINOR_VERSION};
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::tests::sign_signed;
 use crate::status::Status;
@@ -36,11 +36,11 @@ const PAIR: usize = 2;
 /// A host, a new device and a group member.
 const THREE: usize = 3;
 /// The group state of the host when it bootstraps the device.
-const SHOWN: u32 = 2;
+const SHOWN: Number = Number::of(2);
 /// The byte in the middle of a packet header that is part of the key pointer.
 const POINTER_AT: usize = 8;
 /// A group state number that a device was shown.
-const STATE_NUMBER: u32 = 7;
+const STATE_NUMBER: Number = Number::of(7);
 /// The exchange of the first code of a host.
 const FIRST_EXCHANGE: usize = 0;
 /// The first position of the admission requests.
@@ -340,7 +340,7 @@ fn a_device_key_of_another_length_begins_no_exchange() {
     let (device, public, address) = (nodes[NEW].device(), nodes[NEW].public.clone(), nodes[NEW].address);
     let mut begins_with = |device_key: &[u8]| {
         let session = KeyReference::NONE;
-        let (boot_count, code_number) = (1, KeyReference::NONE);
+        let (boot_count, code_number) = (Number::FIRST, KeyReference::NONE);
         let other =
             OtherSide { device, device_key, session, session_key: &session_key, boot_count, code_number, address };
         nodes[HOST].core.begin_exchange(FIRST_EXCHANGE, &other).map_err(|failure| failure.status)

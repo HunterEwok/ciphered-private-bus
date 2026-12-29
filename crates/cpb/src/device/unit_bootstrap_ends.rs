@@ -28,17 +28,17 @@ use super::unit_session_support::{START, poll_message};
 use super::unit_state::{AskedAgain, host_line_message};
 use super::unit_support::{Memory, Polled, Rounds, WriteLost, built_suites, every_part_of, first_suite, poll_record};
 use super::{Core, KeyReference};
-use crate::codec::{MessageKind, PacketKind};
+use crate::codec::{LineIndex, MessageKind, Number, PacketKind};
 use crate::limits::SealCounter;
 use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
 /// The group state of the host when it bootstraps the device, and one that names it.
-const SHOWN: u32 = 2;
-const NAMING: u32 = 3;
+const SHOWN: Number = Number::of(2);
+const NAMING: Number = Number::of(3);
 /// The line of the device in it.
-const NEW_LINE: u16 = 1;
+const NEW_LINE: LineIndex = LineIndex::of(1);
 
 /// Whether `core` holds no exchange and no byte of one.
 fn holds_no_exchange(core: &Core<'_>) -> bool {
@@ -518,7 +518,7 @@ fn a_session_begun_before_the_host_answers_keeps_the_group_state_being_written()
     assert!(nodes[NEW].core.bootstrapping.is_none());
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     let state = nodes[NEW].core.state();
-    assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING));
+    assert_eq!((state.role, state.group_state_number), (Role::Member, Some(NAMING)));
 }
 
 /// The sets of records that wait together, at most, for the first group state of a new device.
@@ -528,7 +528,7 @@ const MOST_SETS: usize = 16;
 /// records that wait together for it, the part that `kept` names is written and the rest lost as `lost`
 /// says, or all of it without `kept`; then the device starts again, which must pass. How many records the
 /// set has, and what the device is.
-fn new_device_after_part(set: usize, kept: Option<(&[bool], WriteLost)>) -> (usize, (Role, u32)) {
+fn new_device_after_part(set: usize, kept: Option<(&[bool], WriteLost)>) -> (usize, (Role, Option<Number>)) {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut again = Memory::new(&bootstrap_config(), 0);
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
@@ -576,8 +576,8 @@ fn a_new_device_starts_with_any_part_of_the_records_of_its_first_group_state() {
         let parts = every_part_of(*size).into_iter().flat_map(|part| WriteLost::ALL.map(|lost| (part.clone(), lost)));
         for (part, lost) in parts {
             let (_, (role, number)) = new_device_after_part(set, Some((&part, lost)));
-            let admitted = (role, number) == (Role::Member, NAMING);
-            assert!(admitted || role == Role::NewDevice, "set {set} {part:?} {lost:?}: {role:?} {number}");
+            let admitted = (role, number) == (Role::Member, Some(NAMING));
+            assert!(admitted || role == Role::NewDevice, "set {set} {part:?} {lost:?}: {role:?} {number:?}");
         }
     }
 }

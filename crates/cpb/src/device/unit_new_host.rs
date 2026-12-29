@@ -19,7 +19,6 @@
 
 use super::Core;
 use super::events::EVENT_KIND_TRANSFER_OPENED;
-use super::host::FIRST_HOST_NUMBER;
 use super::log::KeyReference;
 use super::names::{RecordKind, Rule};
 use super::peers::{GroupStateShown, answer_signature};
@@ -36,7 +35,9 @@ use super::unit_state::{
     state_config,
 };
 use super::unit_support::*;
-use crate::codec::{AnnouncementWithLine, AnyMessage, Element, HostLine, ProvenLine, Reader};
+use crate::codec::{
+    AnnouncementWithLine, AnyMessage, Element, FIRST_HOST_NUMBER, HostLine, LineIndex, Number, ProvenLine, Reader,
+};
 use crate::crypto::{Signer, suite_crypto};
 use crate::limits::next_epoch;
 use crate::status::Status;
@@ -44,9 +45,9 @@ use crate::status::Status;
 /// The new host: the second group member of the earlier group state.
 const NEW_HOST: usize = SECOND;
 /// Its line.
-const NEW_HOST_LINE: u16 = 1;
+const NEW_HOST_LINE: LineIndex = LineIndex::of(1);
 /// The line of the group member that stays one.
-const FIRST_LINE: u16 = 0;
+const FIRST_LINE: LineIndex = LineIndex::FIRST;
 /// The nodes that exchange messages while the former host, the last node, is silent.
 const WITHOUT_FORMER_HOST: usize = HOST;
 /// The length of a transfer the tests open.
@@ -54,7 +55,7 @@ const TRANSFER_LENGTH: u32 = 16;
 /// The application protocol of the transfers of the tests.
 const PROTOCOL: u16 = 0x0D11;
 /// A group state number between those of the tests and after them.
-const LAST: u32 = LATER + 1;
+const LAST: Number = LATER.plus(1);
 /// Rounds of messages and records within which a member comes to the group state of its host: the
 /// records of the group state, those of its names, and a round to spare.
 const ROUNDS: usize = 4;
@@ -70,7 +71,7 @@ fn with_former_host(nodes: &[Node<'_>]) -> TestGroup {
 
 /// The same group in the next epoch, in which the second member is the host, on the group state
 /// `number`.
-fn with_new_host(nodes: &[Node<'_>], number: u32) -> TestGroup {
+fn with_new_host(nodes: &[Node<'_>], number: Number) -> TestGroup {
     group_of(nodes, NEW_HOST_LINE).in_next_epoch(number)
 }
 
@@ -97,7 +98,7 @@ fn host_from(earlier: &TestGroup, group: &TestGroup) -> Vec<(RecordKind, Vec<u8>
 }
 
 /// The records of the host of `later` with those of a group member at line `line` of `earlier`.
-pub(super) fn records_of_both(earlier: &TestGroup, line: u16, later: &TestGroup) -> Vec<(RecordKind, Vec<u8>)> {
+pub(super) fn records_of_both(earlier: &TestGroup, line: LineIndex, later: &TestGroup) -> Vec<(RecordKind, Vec<u8>)> {
     let mut records = host_from(earlier, later);
     records.extend(earlier.member_records(line));
     records
@@ -185,13 +186,13 @@ fn first_comes_to_the_new_host(nodes: &mut [Node<'_>]) {
 }
 
 /// The same for the host of the group state `number`.
-fn first_comes_to_the_host_of(nodes: &mut [Node<'_>], number: u32) {
+fn first_comes_to_the_host_of(nodes: &mut [Node<'_>], number: Number) {
     for _ in 0..ROUNDS {
         settle(&mut nodes[..WITHOUT_FORMER_HOST]);
         confirm_with(&mut nodes[FIRST].core, Status::Ok);
     }
     assert_eq!(settle(&mut nodes[..WITHOUT_FORMER_HOST]), []);
-    assert_eq!(number_and_ready(nodes, FIRST), (number, true));
+    assert_eq!(number_and_ready(nodes, FIRST), (Some(number), true));
     let (own, group_name) = nodes[FIRST].core.held_names();
     assert!(!own.is_empty() && !group_name.is_empty(), "it asked the new host for the names");
 }
@@ -235,7 +236,7 @@ fn a_member_with_a_pipe_to_the_device_that_becomes_the_host_comes_to_it_too() {
     let mut nodes = nodes_in(&mut memories, state_config());
     let earlier = with_former_host(&nodes);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
     host_joins(&mut nodes[HOST].core, &earlier);
     settle(&mut nodes);
@@ -307,7 +308,7 @@ fn a_device_whose_key_the_new_host_keeps_as_copied_is_told_nothing() {
     // Nor when it announces itself beside its line in the earlier group state.
     join(&mut nodes[FIRST].core, &earlier, FIRST_LINE);
     settle(&mut nodes[..WITHOUT_FORMER_HOST]);
-    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(EARLIER), false));
 }
 
 /// The members a core started from `records` tells of itself once its certificate, if it makes
@@ -525,7 +526,7 @@ fn a_member_whose_key_the_certificate_issued_revokes_gets_no_host_line() {
         load_all(&mut host.core, &records);
         host.core.start_session(START).unwrap();
         confirm_with(&mut host.core, Status::Ok);
-        if nodes[FIRST].core.state().boot_count == 0 {
+        if nodes[FIRST].core.state().boot_count.is_none() {
             join(&mut nodes[FIRST].core, &earlier, FIRST_LINE);
         } else {
             nodes[FIRST].core.start_session(START).unwrap();
@@ -542,7 +543,7 @@ fn a_member_whose_key_the_certificate_issued_revokes_gets_no_host_line() {
 /// before too, for which it issued a certificate; the first member is on an earlier one, of the
 /// former host if `behind_an_epoch`. The record of the certificate waits: its number, and the group
 /// state hosted.
-fn stays_host(nodes: &mut [Node<'_>], behind_an_epoch: bool) -> (u32, TestGroup) {
+fn stays_host(nodes: &mut [Node<'_>], behind_an_epoch: bool) -> (Number, TestGroup) {
     let private = device_private(&nodes[NEW_HOST].core);
     let former = with_former_host(nodes);
     let earlier = if behind_an_epoch { former.clone() } else { with_new_host(nodes, EARLIER) };
@@ -555,7 +556,7 @@ fn stays_host(nodes: &mut [Node<'_>], behind_an_epoch: bool) -> (u32, TestGroup)
     nodes[NEW_HOST].core.start_session(START).unwrap();
     let certificate = confirm_all_but_certificate(&mut nodes[NEW_HOST].core).unwrap();
     join(&mut nodes[FIRST].core, &earlier, FIRST_LINE);
-    (certificate, last)
+    (Number::of(certificate), last)
 }
 
 /// The session announcement in `message` beside the line of the first member in `group`.
@@ -564,7 +565,7 @@ fn beside_line_in(group: &TestGroup, message: &[u8]) -> Vec<u8> {
 }
 
 /// The session announcement in `message` beside the line at `line` of `group`.
-fn beside_line_at(group: &TestGroup, line: u16, message: &[u8]) -> Vec<u8> {
+fn beside_line_at(group: &TestGroup, line: LineIndex, message: &[u8]) -> Vec<u8> {
     let AnyMessage::AnnouncementWithLine(with_line) = AnyMessage::decode(message, group.suite).unwrap() else {
         panic!("not an announcement with a line")
     };
@@ -592,7 +593,7 @@ fn a_host_that_stays_the_host_tells_a_member_behind_of_itself_once_its_certifica
     let (addressed, host_lines) = to_device(&sent_by(&mut nodes[NEW_HOST]), first);
     assert_eq!((addressed.len(), host_lines.len()), (1, 0));
     assert_eq!(give_to(&mut nodes, FIRST, NEW_HOST, &addressed[0]), Err(Status::Discarded));
-    certificate_written(&mut nodes[NEW_HOST], certificate);
+    certificate_written(&mut nodes[NEW_HOST], certificate.get());
     let (again, host_lines) = to_device(&sent_by(&mut nodes[NEW_HOST]), first);
     assert_eq!((again.len(), host_lines.len()), (0, 1));
     give_to(&mut nodes, FIRST, NEW_HOST, &host_lines[0]).unwrap();
@@ -619,7 +620,7 @@ fn a_member_that_shows_its_line_in_the_group_state_of_the_host_is_owed_no_host_l
         if behind_again {
             give_to(&mut nodes, NEW_HOST, FIRST, &behind).unwrap();
         }
-        certificate_written(&mut nodes[NEW_HOST], certificate);
+        certificate_written(&mut nodes[NEW_HOST], certificate.get());
         let told_first = |nodes: &mut [Node<'_>]| to_device(&sent_by(&mut nodes[NEW_HOST]), first).1.len();
         assert_eq!(told_first(&mut nodes), 0);
         // Whatever it shows after that: it holds the group state of the host (format 7.4).
@@ -643,7 +644,7 @@ fn a_line_of_another_member_beside_the_announcement_shows_nothing_to_the_host() 
     // Anyone can put the line of another member beside the announcement: no signature covers the two.
     let changed = beside_line_at(&last, NEW_HOST_LINE, &announcement);
     give_to(&mut nodes, NEW_HOST, FIRST, &changed).unwrap();
-    certificate_written(&mut nodes[NEW_HOST], certificate);
+    certificate_written(&mut nodes[NEW_HOST], certificate.get());
     let (_, host_lines) = to_device(&sent_by(&mut nodes[NEW_HOST]), first);
     assert_eq!(host_lines.len(), 1, "the member is behind and is told of the host");
 }
@@ -694,7 +695,7 @@ fn a_host_line_owed_ends_with_the_session_of_the_member_and_not_with_that_of_the
             let next = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
             give_to(&mut nodes, NEW_HOST, FIRST, &beside_line_in(&last, &next)).unwrap();
         }
-        certificate_written(&mut nodes[NEW_HOST], certificate);
+        certificate_written(&mut nodes[NEW_HOST], certificate.get());
         let told_now = told(&sent_by(&mut nodes[NEW_HOST]), &last);
         assert_eq!(told_now.len(), usize::from(host_begins));
     }
@@ -724,7 +725,7 @@ fn a_member_told_of_its_new_host_a_group_state_late_comes_to_the_keys_of_the_pip
     let mut nodes = nodes_in(&mut memories, state_config());
     let earlier = with_former_host(&nodes);
     let told_of = with_new_host(&nodes, LATER);
-    let hosted = with_new_host(&nodes, LATER + 1);
+    let hosted = with_new_host(&nodes, LATER.plus(1));
     let certificate = becomes_host(&mut nodes[NEW_HOST], &earlier, &hosted);
     certificate_written(&mut nodes[NEW_HOST], certificate);
     sent_by(&mut nodes[NEW_HOST]);

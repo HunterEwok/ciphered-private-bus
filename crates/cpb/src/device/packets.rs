@@ -28,8 +28,8 @@ use super::peers::{KeptAnswer, ONCE_KINDS, Peer, PeerLink, PeerMarks, PeerSlot, 
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{
-    Element, KEY_POINTER_LENGTH, LinePacketContent, NamedLine, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Packet,
-    PacketContent, PacketHeader, PacketKind, SliceWriter, StateRequestPacketContent, label,
+    Element, KEY_POINTER_LENGTH, LineIndex, LinePacketContent, NamedLine, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
+    Packet, PacketContent, PacketHeader, PacketKind, SliceWriter, StateRequestPacketContent, label,
 };
 use crate::crypto::CryptoError;
 use crate::crypto::aead_stream::AeadStream;
@@ -372,7 +372,7 @@ impl Core<'_> {
         // group state is taken, the same device may stand at another index (format 7.4, 9.13).
         let their_index = line.proof.line_index;
         if self.reference(label::KEY_REFERENCE, line.line.member_key)? != device
-            || (line_was_held && their_index != line_index)
+            || (line_was_held && Some(their_index) != line_index)
         {
             return Err(discard(Rule::LineNotHeld, SECTION_LINE, here!()));
         }
@@ -388,7 +388,7 @@ impl Core<'_> {
             PeerLink {
                 is_host,
                 may_send_to: held.is_host() || own.line.line.permissions.contains(their_index),
-                may_receive_from: is_host || line.line.permissions.contains(held.own_index),
+                may_receive_from: is_host || held.is_receiver_in(&line.line.permissions),
             }
         };
         let mut written = [0; LONGEST_SALTED_NAME];
@@ -403,8 +403,8 @@ impl Core<'_> {
         if !line_was_held {
             // While the group state certificate revokes the key of the sender, its place is all that its
             // line gives: the name is not taken, as no later packet of it is (format 6.7).
-            let (_, key_revoked) = self.certificate_marks(their_index);
-            if !self.take_place(slot, their_index, place_link)? {
+            let (_, key_revoked) = self.certificate_marks(Some(their_index));
+            if !self.take_place(slot, Some(their_index), place_link)? {
                 self.step(SECTION_LINE, here!());
                 return Ok(());
             }
@@ -472,7 +472,12 @@ impl Core<'_> {
     /// changes, now or once the table of events has room (format 7.2, 9.13).
     /// A line that lets the two exchange no packets ends their pipe, and the device is forgotten
     /// with its session (format 7.2, 7.5). Gives whether the pipe goes on.
-    pub(super) fn take_place(&mut self, slot: usize, index: u16, link: PeerLink) -> Result<bool, Failure> {
+    pub(super) fn take_place(
+        &mut self,
+        slot: usize,
+        index: Option<LineIndex>,
+        link: PeerLink,
+    ) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         if !link.lets_packets_pass() {
             self.forget_unlinked_peer(slot);

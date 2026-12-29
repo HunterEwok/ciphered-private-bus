@@ -35,7 +35,8 @@ use super::transmit::Destination;
 use super::window::{Mark, Window, bits_length};
 use super::{Core, Phase};
 use crate::codec::{
-    DataPacketContent, MAX_PAYLOAD_LENGTH, MIN_PACKET_NUMBER, MIN_TRANSFER_LENGTH, PacketContent, SetupPacketContent,
+    DataPacketContent, MAX_PAYLOAD_LENGTH, MIN_PACKET_NUMBER, MIN_TRANSFER_LENGTH, Number, PacketContent,
+    SetupPacketContent,
 };
 use crate::limits::next_transfer_number;
 use crate::status::Status;
@@ -139,7 +140,7 @@ pub struct TransferId {
     /// Which side the core is.
     pub direction: Direction,
     /// The transfer number of the setup packet.
-    pub transfer_number: u32,
+    pub transfer_number: Number,
 }
 
 /// What one side keeps of a transfer.
@@ -153,9 +154,9 @@ pub(super) enum Side {
         /// `CPB_EVENT_TRANSFER_WRITABLE`.
         blocked: bool,
         /// The number of the packet the application marked last.
-        end_given: Option<u32>,
+        end_given: Option<Number>,
         /// The highest packet number the application gave.
-        highest_given: u32,
+        highest_given: Option<Number>,
         /// The packet marked last is sent: the transfer has ended for the sender (`api.md` 6.1).
         whole: bool,
     },
@@ -164,9 +165,9 @@ pub(super) enum Side {
         /// The most data packets the core accepts in it, fixed at its setup packet (goal 4).
         receive_limit: u32,
         /// The number of the packet the sender marked last, once taken.
-        end: Option<u32>,
+        end: Option<Number>,
         /// The highest packet number taken.
-        highest_taken: u32,
+        highest_taken: Option<Number>,
         /// Every packet it can take is taken or forgotten.
         whole: bool,
     },
@@ -210,7 +211,7 @@ pub(super) struct Queued {
     /// The place of its transfer.
     transfer_slot: usize,
     /// Its packet number.
-    packet_number: u32,
+    packet_number: Number,
     /// It is marked last.
     end_of_transfer: bool,
     /// Bytes of its payload.
@@ -236,7 +237,7 @@ pub(super) struct ReceiveLimit {
 #[derive(Debug, Default)]
 pub(super) struct TransferState {
     /// The last transfer number used in the own session and group state (format 9.5, 13.2).
-    pub(super) last_number: Option<u32>,
+    pub(super) last_number: Option<Number>,
     /// The order of the next data packet given.
     next_order: u64,
     /// The receive limits set.
@@ -281,7 +282,7 @@ impl Core<'_> {
         receiver: &[u8],
         max_transfer_length: u32,
         application_protocol: u16,
-    ) -> Result<u32, Status> {
+    ) -> Result<Number, Status> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
@@ -314,7 +315,7 @@ impl Core<'_> {
         receiver: &[u8],
         max_transfer_length: u32,
         application_protocol: u16,
-    ) -> Result<u32, Failure> {
+    ) -> Result<Number, Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
         self.check_sending_phase()?;
         if max_transfer_length < MIN_TRANSFER_LENGTH {
@@ -382,7 +383,7 @@ impl Core<'_> {
                     setup_sent: false,
                     blocked: false,
                     end_given: None,
-                    highest_given: 0,
+                    highest_given: None,
                     whole: false,
                 },
                 window: Window::default(),
@@ -410,15 +411,16 @@ impl Core<'_> {
         &mut self,
         now: u64,
         receiver: &[u8],
-        transfer_number: u32,
-        packet_number: u32,
+        transfer_number: impl TryInto<Number>,
+        packet_number: impl TryInto<Number>,
         end_of_transfer: bool,
         payload: &[u8],
     ) -> Result<(), Status> {
+        let numbers = (transfer_number.try_into().ok(), packet_number.try_into().ok());
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.send_data_checked(receiver, transfer_number, packet_number, end_of_transfer, payload);
+        let result = self.send_data_checked(receiver, numbers, end_of_transfer, payload);
         let result = match result {
             Ok(true) => Ok(()),
             // A full queue is no error of the transfer (`api.md` 6.1).
@@ -433,16 +435,15 @@ impl Core<'_> {
     fn send_data_checked(
         &mut self,
         receiver: &[u8],
-        transfer_number: u32,
-        packet_number: u32,
+        (transfer_number, packet_number): (Option<Number>, Option<Number>),
         end_of_transfer: bool,
         payload: &[u8],
     ) -> Result<bool, Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
         self.check_sending_phase()?;
-        if payload.len() > MAX_PAYLOAD_LENGTH || packet_number < MIN_PACKET_NUMBER {
-            return Err(refuse(Status::InvalidArgument, here!()));
-        }
+        let packet_number = packet_number
+            .filter(|_| payload.len() <= MAX_PAYLOAD_LENGTH)
+            .ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
         let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
         self.check_own_state()?;
         let slot = self
@@ -456,10 +457,10 @@ impl Core<'_> {
         let Side::Outgoing { end_given, highest_given, .. } = transfer.side else {
             return Err(refuse(Status::Internal, here!()));
         };
-        if end_given.is_some() || packet_number > transfer.max_transfer_length {
+        if end_given.is_some() || packet_number.get() > transfer.max_transfer_length {
             return Err(refuse(Status::TransferLimit, here!()));
         }
-        if end_of_transfer && packet_number <= highest_given {
+        if end_of_transfer && Some(packet_number) <= highest_given {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         let Some(index) = self.queue_table.iter().position(|entry| entry.entry.is_none()) else {
@@ -491,7 +492,7 @@ impl Core<'_> {
         let bits = window_bits(self.areas.windows, width, slot).ok_or_else(|| refuse(Status::Internal, here!()))?;
         transfer.window.mark(bits, width, packet_number);
         if let Side::Outgoing { end_given, highest_given, blocked, .. } = &mut transfer.side {
-            *highest_given = (*highest_given).max(packet_number);
+            *highest_given = (*highest_given).max(Some(packet_number));
             if end_of_transfer {
                 // The last packet is given: room in the queue makes nothing more writable.
                 *end_given = Some(packet_number);
@@ -511,7 +512,13 @@ impl Core<'_> {
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
-    pub fn cancel_transfer(&mut self, now: u64, receiver: &[u8], transfer_number: u32) -> Result<(), Status> {
+    pub fn cancel_transfer(
+        &mut self,
+        now: u64,
+        receiver: &[u8],
+        transfer_number: impl TryInto<Number>,
+    ) -> Result<(), Status> {
+        let transfer_number = transfer_number.try_into().ok();
         if self.phase != Phase::Wiped {
             self.time = now;
         }
@@ -596,7 +603,7 @@ impl Core<'_> {
                 };
                 if transfer.id.device != device
                     || transfer.id.direction != Direction::Incoming
-                    || transfer.id.transfer_number > threshold
+                    || transfer.id.transfer_number.get() > threshold
                     || transfer.ending.is_some()
                 {
                     continue;
@@ -625,7 +632,13 @@ impl Core<'_> {
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record.
-    pub fn forget_packets(&mut self, sender: &[u8], transfer_number: u32, threshold: u32) -> Result<(), Status> {
+    pub fn forget_packets(
+        &mut self,
+        sender: &[u8],
+        transfer_number: impl TryInto<Number>,
+        threshold: u32,
+    ) -> Result<(), Status> {
+        let transfer_number = transfer_number.try_into().ok();
         let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
@@ -669,7 +682,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSFERS, location);
         let number = setup.transfer_number;
         let discard = |rule, section, location| {
-            Refusal::Discard(Discard::new(rule, section, location).of(device).numbers(number, 0))
+            Refusal::Discard(Discard::new(rule, section, location).of(device).numbers(number, None))
         };
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let peer =
@@ -700,7 +713,7 @@ impl Core<'_> {
         if peer.marks.suspended {
             return Err(discard(Rule::Suspension, SECTION_TRANSFERS, here!()));
         }
-        if number <= peer.pipe.transfer_threshold {
+        if number.get() <= peer.pipe.transfer_threshold {
             return Err(discard(Rule::Threshold, SECTION_TRANSFERS, here!()));
         }
         if self.holds_transfer(&device, Direction::Incoming, number) {
@@ -718,7 +731,7 @@ impl Core<'_> {
                 id,
                 max_transfer_length: setup.max_transfer_length,
                 application_protocol: setup.application_protocol,
-                side: Side::Incoming { receive_limit, end: None, highest_taken: 0, whole: false },
+                side: Side::Incoming { receive_limit, end: None, highest_taken: None, whole: false },
                 window: Window::default(),
                 ending: None,
             },
@@ -744,7 +757,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSFERS, location);
         let (number, packet_number) = (data.transfer_number, data.packet_number);
         let discard = |rule, section, location| {
-            Refusal::Discard(Discard::new(rule, section, location).of(device).numbers(number, packet_number))
+            Refusal::Discard(Discard::new(rule, section, location).of(device).numbers(number, Some(packet_number)))
         };
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let peer =
@@ -759,7 +772,7 @@ impl Core<'_> {
         }
         let Some(slot) = self.find_transfer(&device, Direction::Incoming, number) else {
             // A data packet comes only after the setup packet of its transfer.
-            let rule = if number <= peer.pipe.transfer_threshold { Rule::Threshold } else { Rule::None };
+            let rule = if number.get() <= peer.pipe.transfer_threshold { Rule::Threshold } else { Rule::None };
             return Err(discard(rule, SECTION_TRANSFERS, here!()));
         };
         let transfer =
@@ -770,10 +783,10 @@ impl Core<'_> {
         // Beyond the declared length, the receiver's limit or the packet marked last; or marked
         // last below a packet taken. The packet marked last is itself taken, so marked last again
         // it is either below a packet taken or taken before.
-        if packet_number > transfer.max_transfer_length
-            || packet_number > receive_limit
+        if packet_number.get() > transfer.max_transfer_length
+            || packet_number.get() > receive_limit
             || end.is_some_and(|end| packet_number > end)
-            || (data.end_of_transfer && highest_taken > packet_number)
+            || (data.end_of_transfer && highest_taken > Some(packet_number))
         {
             return Err(discard(Rule::TransferLength, SECTION_TRANSFERS, here!()));
         }
@@ -793,7 +806,7 @@ impl Core<'_> {
             Mark::Forgotten => return Err(discard(Rule::Threshold, SECTION_TRANSFERS, here!())),
         }
         if let Side::Incoming { end, highest_taken, .. } = &mut transfer.side {
-            *highest_taken = (*highest_taken).max(packet_number);
+            *highest_taken = (*highest_taken).max(Some(packet_number));
             if data.end_of_transfer {
                 *end = Some(packet_number);
             }
@@ -823,7 +836,7 @@ impl Core<'_> {
         let prefix = transfer.window.prefix();
         let max_transfer_length = transfer.max_transfer_length;
         if let Side::Incoming { receive_limit, end, whole, .. } = &mut transfer.side
-            && prefix >= end.unwrap_or(max_transfer_length).min(*receive_limit)
+            && prefix >= end.map_or(max_transfer_length, Number::get).min(*receive_limit)
         {
             *whole = true;
         }
@@ -1008,7 +1021,7 @@ impl Core<'_> {
             .and_then(|peer| self.peer_table.get_mut(peer))
             .and_then(|entry| entry.peer.as_mut())
         {
-            peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(id.transfer_number);
+            peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(id.transfer_number.get());
         }
     }
 
@@ -1141,7 +1154,13 @@ impl Core<'_> {
 
     /// The place of the transfer `transfer_number` with `device` in `direction` that has not
     /// ended.
-    fn find_transfer(&self, device: &KeyReference, direction: Direction, transfer_number: u32) -> Option<usize> {
+    fn find_transfer(
+        &self,
+        device: &KeyReference,
+        direction: Direction,
+        transfer_number: impl Into<Option<Number>>,
+    ) -> Option<usize> {
+        let transfer_number = transfer_number.into()?;
         self.transfer_table.iter().position(|entry| {
             entry.transfer.as_ref().is_some_and(|transfer| {
                 transfer.ending.is_none() && transfer.id == TransferId { device: *device, direction, transfer_number }
@@ -1151,7 +1170,7 @@ impl Core<'_> {
 
     /// Whether the core holds the transfer, ended or not; one that ended because its number can
     /// come again (a new session or group state) no longer holds its number.
-    fn holds_transfer(&self, device: &KeyReference, direction: Direction, transfer_number: u32) -> bool {
+    fn holds_transfer(&self, device: &KeyReference, direction: Direction, transfer_number: Number) -> bool {
         let id = TransferId { device: *device, direction, transfer_number };
         self.transfer_table.iter().any(|entry| {
             entry

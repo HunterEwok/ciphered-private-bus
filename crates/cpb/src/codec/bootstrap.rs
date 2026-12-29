@@ -11,10 +11,12 @@ use super::frame::{
 };
 use super::kinds::MessageKind;
 use super::list::Element;
-use super::numbers::{CODE_SECRET_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PBKDF_ITERATIONS, SESPAKE_PBKDF_ITERATIONS};
+use super::numbers::{
+    CODE_SECRET_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PBKDF_ITERATIONS, Number, SESPAKE_PBKDF_ITERATIONS,
+};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_fixed, put_u32};
+use super::writer::{Sink, put_fixed, put_number, put_u32};
 
 const CODE: Place = Place::new("BootstrappingCode", "header", "8.1");
 const CODE_SECRET: Place = Place::new("BootstrappingCode", "code_secret", "8.1");
@@ -188,7 +190,7 @@ pub struct NewDeviceAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// `code_number`, Nh bytes.
     pub(crate) code_number: &'a [u8],
     /// `binder`, Nh bytes.
@@ -226,7 +228,7 @@ impl NewDeviceAnnouncement<'_> {
             &|sink| {
                 put_fixed(sink, self.device_key, lengths.device_key, NEW_DEVICE_KEY)?;
                 put_fixed(sink, self.session_key, lengths.session_key, NEW_DEVICE_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, NEW_DEVICE_BOOT_COUNT)?;
+                put_number(sink, self.boot_count, NEW_DEVICE_BOOT_COUNT)?;
                 put_fixed(sink, self.code_number, lengths.hash, NEW_DEVICE_CODE_NUMBER)?;
                 put_fixed(sink, self.binder, lengths.hash, NEW_DEVICE_BINDER)
             },
@@ -244,7 +246,7 @@ impl<'a> Element<'a> for NewDeviceAnnouncement<'a> {
             minor_version: frame.minor_version,
             device_key: fields.bytes(lengths.device_key, NEW_DEVICE_KEY)?,
             session_key: fields.bytes(lengths.session_key, NEW_DEVICE_SESSION_KEY)?,
-            boot_count: fields.u32(NEW_DEVICE_BOOT_COUNT)?,
+            boot_count: fields.number(NEW_DEVICE_BOOT_COUNT)?,
             code_number: fields.bytes(lengths.hash, NEW_DEVICE_CODE_NUMBER)?,
             binder: fields.bytes(lengths.hash, NEW_DEVICE_BINDER)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
@@ -281,7 +283,7 @@ pub struct BootstrapHostAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// `code_number`, Nh bytes.
     pub(crate) code_number: &'a [u8],
     /// `addressee`: the new device, Nh bytes.
@@ -326,7 +328,7 @@ impl BootstrapHostAnnouncement<'_> {
                 self.group.write(suite, sink)?;
                 put_fixed(sink, self.device_key, lengths.device_key, BOOTSTRAP_HOST_KEY)?;
                 put_fixed(sink, self.session_key, lengths.session_key, BOOTSTRAP_HOST_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, BOOTSTRAP_HOST_BOOT_COUNT)?;
+                put_number(sink, self.boot_count, BOOTSTRAP_HOST_BOOT_COUNT)?;
                 put_fixed(sink, self.code_number, lengths.hash, BOOTSTRAP_HOST_CODE_NUMBER)?;
                 put_fixed(sink, self.addressee, lengths.hash, BOOTSTRAP_HOST_ADDRESSEE)?;
                 put_fixed(sink, self.addressee_session, lengths.hash, BOOTSTRAP_HOST_ADDRESSEE_SESSION)?;
@@ -348,7 +350,7 @@ impl<'a> Element<'a> for BootstrapHostAnnouncement<'a> {
             group: Group::read(&mut fields, suite)?,
             device_key: fields.bytes(lengths.device_key, BOOTSTRAP_HOST_KEY)?,
             session_key: fields.bytes(lengths.session_key, BOOTSTRAP_HOST_SESSION_KEY)?,
-            boot_count: fields.u32(BOOTSTRAP_HOST_BOOT_COUNT)?,
+            boot_count: fields.number(BOOTSTRAP_HOST_BOOT_COUNT)?,
             code_number: fields.bytes(lengths.hash, BOOTSTRAP_HOST_CODE_NUMBER)?,
             addressee: fields.bytes(lengths.hash, BOOTSTRAP_HOST_ADDRESSEE)?,
             addressee_session: fields.bytes(lengths.hash, BOOTSTRAP_HOST_ADDRESSEE_SESSION)?,
@@ -384,7 +386,7 @@ pub struct BootstrapDeviceAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// `code_number`, Nh bytes.
     pub(crate) code_number: &'a [u8],
     /// `addressee`: the host, Nh bytes.
@@ -426,7 +428,7 @@ impl BootstrapDeviceAnnouncement<'_> {
             &|sink| {
                 put_fixed(sink, self.device, lengths.hash, BOOTSTRAP_DEVICE_DEVICE)?;
                 put_fixed(sink, self.session_key, lengths.session_key, BOOTSTRAP_DEVICE_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, BOOTSTRAP_DEVICE_BOOT_COUNT)?;
+                put_number(sink, self.boot_count, BOOTSTRAP_DEVICE_BOOT_COUNT)?;
                 put_fixed(sink, self.code_number, lengths.hash, BOOTSTRAP_DEVICE_CODE_NUMBER)?;
                 put_fixed(sink, self.addressee, lengths.hash, BOOTSTRAP_DEVICE_ADDRESSEE)?;
                 put_fixed(sink, self.addressee_session, lengths.hash, BOOTSTRAP_DEVICE_ADDRESSEE_SESSION)?;
@@ -446,7 +448,7 @@ impl<'a> Element<'a> for BootstrapDeviceAnnouncement<'a> {
             minor_version: frame.minor_version,
             device: fields.bytes(lengths.hash, BOOTSTRAP_DEVICE_DEVICE)?,
             session_key: fields.bytes(lengths.session_key, BOOTSTRAP_DEVICE_SESSION_KEY)?,
-            boot_count: fields.u32(BOOTSTRAP_DEVICE_BOOT_COUNT)?,
+            boot_count: fields.number(BOOTSTRAP_DEVICE_BOOT_COUNT)?,
             code_number: fields.bytes(lengths.hash, BOOTSTRAP_DEVICE_CODE_NUMBER)?,
             addressee: fields.bytes(lengths.hash, BOOTSTRAP_DEVICE_ADDRESSEE)?,
             addressee_session: fields.bytes(lengths.hash, BOOTSTRAP_DEVICE_ADDRESSEE_SESSION)?,
@@ -493,7 +495,7 @@ pub struct ShortCodeAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// `pbkdf_salt`, Ncs bytes.
     pub(crate) pbkdf_salt: &'a [u8],
     /// `pbkdf_iterations`.
@@ -550,7 +552,7 @@ impl ShortCodeAnnouncement<'_> {
             &|sink| {
                 put_fixed(sink, self.device_key, lengths.device_key, SHORT_ANNOUNCEMENT_KEY)?;
                 put_fixed(sink, self.session_key, lengths.session_key, SHORT_ANNOUNCEMENT_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, SHORT_ANNOUNCEMENT_BOOT_COUNT)?;
+                put_number(sink, self.boot_count, SHORT_ANNOUNCEMENT_BOOT_COUNT)?;
                 put_fixed(sink, self.pbkdf_salt, salt, SHORT_ANNOUNCEMENT_SALT)?;
                 put_u32(sink, self.pbkdf_iterations, SHORT_ANNOUNCEMENT_ITERATIONS)
             },
@@ -569,7 +571,7 @@ impl<'a> Element<'a> for ShortCodeAnnouncement<'a> {
             minor_version: frame.minor_version,
             device_key: fields.bytes(lengths.device_key, SHORT_ANNOUNCEMENT_KEY)?,
             session_key: fields.bytes(lengths.session_key, SHORT_ANNOUNCEMENT_SESSION_KEY)?,
-            boot_count: fields.u32(SHORT_ANNOUNCEMENT_BOOT_COUNT)?,
+            boot_count: fields.number(SHORT_ANNOUNCEMENT_BOOT_COUNT)?,
             pbkdf_salt: fields.bytes(salt, SHORT_ANNOUNCEMENT_SALT)?,
             pbkdf_iterations: fields.u32(SHORT_ANNOUNCEMENT_ITERATIONS)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
@@ -609,7 +611,7 @@ pub struct ShortCodeHostAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// `addressee`: the new device, Nh bytes.
     pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
@@ -655,7 +657,7 @@ impl ShortCodeHostAnnouncement<'_> {
                 self.group.write(suite, sink)?;
                 put_fixed(sink, self.device_key, lengths.device_key, SHORT_HOST_KEY)?;
                 put_fixed(sink, self.session_key, lengths.session_key, SHORT_HOST_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, SHORT_HOST_BOOT_COUNT)?;
+                put_number(sink, self.boot_count, SHORT_HOST_BOOT_COUNT)?;
                 put_fixed(sink, self.addressee, lengths.hash, SHORT_HOST_ADDRESSEE)?;
                 put_fixed(sink, self.addressee_session, lengths.hash, SHORT_HOST_ADDRESSEE_SESSION)?;
                 put_fixed(sink, self.encapsulation, lengths.encapsulation, SHORT_HOST_ENCAPSULATION)?;
@@ -678,7 +680,7 @@ impl<'a> Element<'a> for ShortCodeHostAnnouncement<'a> {
             group: Group::read(&mut fields, suite)?,
             device_key: fields.bytes(lengths.device_key, SHORT_HOST_KEY)?,
             session_key: fields.bytes(lengths.session_key, SHORT_HOST_SESSION_KEY)?,
-            boot_count: fields.u32(SHORT_HOST_BOOT_COUNT)?,
+            boot_count: fields.number(SHORT_HOST_BOOT_COUNT)?,
             addressee: fields.bytes(lengths.hash, SHORT_HOST_ADDRESSEE)?,
             addressee_session: fields.bytes(lengths.hash, SHORT_HOST_ADDRESSEE_SESSION)?,
             encapsulation: fields.bytes(lengths.encapsulation, SHORT_HOST_ENCAPSULATION)?,
@@ -716,7 +718,7 @@ pub struct ShortCodeDeviceAnnouncement<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
     /// `addressee`: the host, Nh bytes.
     pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
@@ -762,7 +764,7 @@ impl ShortCodeDeviceAnnouncement<'_> {
             &|sink| {
                 put_fixed(sink, self.device, lengths.hash, SHORT_DEVICE_DEVICE)?;
                 put_fixed(sink, self.session_key, lengths.session_key, SHORT_DEVICE_SESSION_KEY)?;
-                put_u32(sink, self.boot_count, SHORT_DEVICE_BOOT_COUNT)?;
+                put_number(sink, self.boot_count, SHORT_DEVICE_BOOT_COUNT)?;
                 put_fixed(sink, self.addressee, lengths.hash, SHORT_DEVICE_ADDRESSEE)?;
                 put_fixed(sink, self.addressee_session, lengths.hash, SHORT_DEVICE_ADDRESSEE_SESSION)?;
                 put_fixed(sink, self.encapsulation, lengths.encapsulation, SHORT_DEVICE_ENCAPSULATION)?;
@@ -785,7 +787,7 @@ impl<'a> Element<'a> for ShortCodeDeviceAnnouncement<'a> {
             minor_version: frame.minor_version,
             device: fields.bytes(lengths.hash, SHORT_DEVICE_DEVICE)?,
             session_key: fields.bytes(lengths.session_key, SHORT_DEVICE_SESSION_KEY)?,
-            boot_count: fields.u32(SHORT_DEVICE_BOOT_COUNT)?,
+            boot_count: fields.number(SHORT_DEVICE_BOOT_COUNT)?,
             addressee: fields.bytes(lengths.hash, SHORT_DEVICE_ADDRESSEE)?,
             addressee_session: fields.bytes(lengths.hash, SHORT_DEVICE_ADDRESSEE_SESSION)?,
             encapsulation: fields.bytes(lengths.encapsulation, SHORT_DEVICE_ENCAPSULATION)?,

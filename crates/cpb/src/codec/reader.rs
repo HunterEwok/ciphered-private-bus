@@ -4,7 +4,7 @@
 //! Reading fields from bytes in network byte order (format 2.1), without reading past the end.
 
 use super::error::{DecodeError, Place};
-use super::numbers::is_group_state_number;
+use super::numbers::{LineIndex, Number, is_group_state_number};
 
 const U16_BYTES: usize = 2;
 #[cfg(test)]
@@ -111,6 +111,24 @@ impl<'a> Reader<'a> {
         self.array::<U32_BYTES>(place).map(u32::from_be_bytes)
     }
 
+    /// Reads a number that is counted from 1 (format 2.4).
+    ///
+    /// # Errors
+    ///
+    /// A malformed value at `place` if fewer than 4 bytes remain or the number is 0.
+    pub(crate) fn number(&mut self, place: Place) -> Result<Number, DecodeError> {
+        Number::new(self.u32(place)?).ok_or(DecodeError::malformed(place))
+    }
+
+    /// Reads a line index (format 2.4).
+    ///
+    /// # Errors
+    ///
+    /// A malformed value at `place` if fewer than 2 bytes remain or no group state has such a line.
+    pub(crate) fn line_index(&mut self, place: Place) -> Result<LineIndex, DecodeError> {
+        LineIndex::new(self.u16(place)?).ok_or(DecodeError::malformed(place))
+    }
+
     /// Reads the `group_state_number` of a group state: a `uint32` from
     /// `first_group_state_number`, below `closure_state_number`, which names the closure of a
     /// group and never a group state (format 6.1, 6.6).
@@ -119,8 +137,8 @@ impl<'a> Reader<'a> {
     ///
     /// A malformed value at `place` if fewer than 4 bytes remain or the number is
     /// one no group state has.
-    pub(crate) fn state_number(&mut self, place: Place) -> Result<u32, DecodeError> {
-        let number = self.u32(place)?;
+    pub(crate) fn state_number(&mut self, place: Place) -> Result<Number, DecodeError> {
+        let number = self.number(place)?;
         if !is_group_state_number(number) {
             return Err(DecodeError::malformed(place));
         }

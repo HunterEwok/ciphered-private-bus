@@ -20,7 +20,7 @@ use super::unit_pipes_support::{Node, collect, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START};
 use super::unit_state::numbered;
 use super::unit_support::{Memory, Polled, first_suite, load, poll_record};
-use crate::codec::MessageKind;
+use crate::codec::{MessageKind, Number};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -29,7 +29,7 @@ const PAIR: usize = 2;
 /// The same and a host of another group.
 const WITH_ANOTHER_HOST: usize = 3;
 /// The group state of the hosts.
-const SHOWN: u32 = 2;
+const SHOWN: Number = Number::of(2);
 /// The epoch whose confirming key of the tests the other group has in its first epoch.
 const EPOCH_OF_OTHER_KEY: u16 = 9;
 /// The records of a group shown, in the order in which they are written.

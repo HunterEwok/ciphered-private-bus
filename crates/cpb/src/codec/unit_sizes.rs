@@ -53,7 +53,7 @@ fn group_state_messages_have_the_sizes_of_13_4() {
     check("GroupStateLine", all([103, 1350, 1990, 2646, 102, 103]), |s| Some(size(s.suite, &s.line())));
     for hashes in 0..=MAX_PATH_HASHES {
         check("InclusionProof", all([4, 4, 4, 4, 4, 4]), |s| {
-            Some(size(s.suite, &s.proof(0, hashes)) - s.lengths.hash * hashes)
+            Some(size(s.suite, &s.proof(LineIndex::FIRST, hashes)) - s.lengths.hash * hashes)
         });
     }
 }
@@ -181,7 +181,7 @@ fn packets_have_the_sizes_of_13_4() {
         for hashes in 0..=TRIED_PATH_HASHES {
             check("Line packet", all([180, 1427, 2067, 2723, 179, 180]), |s| {
                 let content = PacketContent::Line(LinePacketContent {
-                    group_state_number: 1,
+                    group_state_number: Number::FIRST,
                     named_line: s.named_line(hashes, name_length),
                 });
                 Some(s.packet_size(&content) - name_length - s.lengths.hash * hashes)

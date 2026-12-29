@@ -26,7 +26,7 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, event_kinds, join};
 use super::unit_state::{anyone, host_joins, host_line_message, state_limits};
 use super::unit_support::*;
-use crate::codec::{MAX_TAIL_LENGTH, OWN_MINOR_VERSION};
+use crate::codec::{LineIndex, MAX_TAIL_LENGTH, OWN_MINOR_VERSION};
 use crate::status::Status;
 
 /// The owner key updates a host of these tests keeps.
@@ -202,10 +202,10 @@ fn a_group_member_that_may_host_keeps_no_update() {
     let groups = epochs(&nodes, 3);
     let updates = links_of(&groups);
     let core = &mut nodes[FIRST].core;
-    join(core, &groups[0], 0);
+    join(core, &groups[0], LineIndex::FIRST);
     // One with the longest tail is taken as any other.
     let long = long_update(&groups);
-    let chain = host_line_with(&host_line_message(&groups[3], 0), &updates[1..]);
+    let chain = host_line_with(&host_line_message(&groups[3], LineIndex::FIRST), &updates[1..]);
     for message in [&long, &chain] {
         give(core, &anyone(), message).unwrap();
         let written = confirm_all(core);
@@ -228,7 +228,7 @@ fn a_device_that_never_hosts_keeps_nothing_and_takes_none_of_these_records() {
     let core = &mut nodes[FIRST].core;
     assert!(core.areas.kept_updates.is_empty() && core.areas.hosted_groups.is_empty());
     assert!(core.areas.message_part.is_empty());
-    join(core, &groups[0], 0);
+    join(core, &groups[0], LineIndex::FIRST);
     give(core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
     let kinds: Vec<_> = write_records(core).into_iter().map(|(kind, _)| kind).collect();
     assert_eq!(kinds, [RecordKind::Group, RecordKind::BootCountAndSeed]);

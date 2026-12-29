@@ -9,7 +9,7 @@ use super::*;
 fn round_trip(indexes: &[u16], line_count: u16) -> (LineSetForm, Vec<u16>) {
     let mut buffer = [0_u8; 16_384];
     let mut writer = SliceWriter::new(&mut buffer);
-    encode_line_set(&mut writer, indexes, line_count).unwrap();
+    encode_line_set(&mut writer, &LineIndex::each_of(indexes), line_count).unwrap();
     let written = writer.as_written().to_vec();
     let mut reader = Reader::new(&written);
     let set = LineSet::read(&mut reader).unwrap();
@@ -17,9 +17,9 @@ fn round_trip(indexes: &[u16], line_count: u16) -> (LineSetForm, Vec<u16>) {
     let shape = set.shape(line_count).unwrap();
     assert_eq!(shape.indexes, indexes.len());
     for index in indexes {
-        assert!(set.contains(*index));
+        assert!(set.contains(LineIndex::of(*index)));
     }
-    (shape.form(line_count), set.indexes().collect())
+    (shape.form(line_count), set.indexes().map(LineIndex::get).collect())
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn a_set_given_otherwise_the_second_time_is_refused() {
         let calls = core::cell::Cell::new(first_pass);
         let indexes = || {
             let pass = calls.replace(calls.get() + 1);
-            if pass == first_pass { first.iter().copied() } else { second.iter().copied() }
+            if pass == first_pass { first.iter() } else { second.iter() }.copied().map(LineIndex::of)
         };
         let mut buffer = [0_u8; 64];
         encode_line_set_of(&mut SliceWriter::new(&mut buffer), indexes, LINES).map_err(|error| error.problem)

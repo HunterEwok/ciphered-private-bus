@@ -156,7 +156,7 @@ fn add(device: &mut Device, code_number: &[u8]) -> Result<KeyReference, Failure>
         }
         let (added, name) = (request.device, request.proposed_display_name.to_vec());
         core.draft_begin()?;
-        let line = core.draft_add_member(Some(code_number), &name)?;
+        let line = core.draft_add_member(Some(code_number), &name)?.get();
         // This program removes no device, so the lines before the new one are those of the others.
         for other in 0..line {
             core.draft_set_permissions(other, line, 1, true)?;

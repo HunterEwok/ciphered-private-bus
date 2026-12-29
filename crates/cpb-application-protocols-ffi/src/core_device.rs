@@ -5,7 +5,7 @@
 
 use core::mem::MaybeUninit;
 
-use cpb::codec::MAX_PAYLOAD_LENGTH;
+use cpb::codec::{MAX_PAYLOAD_LENGTH, Number};
 use cpb::device::events as kinds;
 use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::log::KeyReference;
@@ -118,7 +118,7 @@ pub(crate) unsafe fn read_event(event: *const EventFields, copy: &mut EventPaylo
             }
             kind @ (kinds::EVENT_KIND_GROUP_STATE_ACCEPTED | kinds::EVENT_KIND_EPOCH_CHANGED) => {
                 let place = &raw const (*detail).group_state;
-                let (epoch, group_state_number) = ((*place).epoch, (*place).group_state_number);
+                let (epoch, group_state_number) = ((*place).epoch, Number::new((*place).group_state_number));
                 let role = Role::from_value((*place).role).ok_or(Failure::ARGUMENT)?;
                 // The protocols read neither the display names nor the application data hash.
                 let nothing = PayloadPlace::default();
@@ -128,7 +128,7 @@ pub(crate) unsafe fn read_event(event: *const EventFields, copy: &mut EventPaylo
                 } else {
                     Event::GroupStateAccepted {
                         epoch,
-                        group_state_number,
+                        group_state_number: group_state_number.ok_or(Failure::ARGUMENT)?,
                         role,
                         own_name,
                         group_name,
@@ -165,7 +165,7 @@ pub(crate) unsafe fn read_event(event: *const EventFields, copy: &mut EventPaylo
                 copy.copy(values(payload.bytes, payload.length)?)?;
                 Event::PacketAccepted {
                     transfer: transfer(&raw const (*place).transfer)?,
-                    packet_number: (*place).packet_number,
+                    packet_number: number_of((*place).packet_number)?,
                     end_of_transfer: (*place).end_of_transfer,
                     payload: PayloadPlace::new(0, payload.length),
                 }
@@ -175,7 +175,7 @@ pub(crate) unsafe fn read_event(event: *const EventFields, copy: &mut EventPaylo
                 Event::TransferWritable {
                     transfer: transfer(&raw const (*place).transfer)?,
                     writable_packets: (*place).writable_packets,
-                    next_packet_number: (*place).next_packet_number,
+                    next_packet_number: number_of((*place).next_packet_number)?,
                 }
             }
             kinds::EVENT_KIND_TRANSFER_ENDED => {
@@ -221,6 +221,11 @@ impl<'c> CoreDevice<'c> {
     }
 }
 
+/// A number that an event always has, as the core counts it: from 1 on.
+fn number_of(value: u32) -> Result<Number, Failure> {
+    Number::new(value).ok_or(Failure::ARGUMENT)
+}
+
 /// The transfer that an event names.
 ///
 /// # Safety
@@ -233,7 +238,7 @@ unsafe fn transfer(place: *const TransferFields) -> Result<TransferId, Failure> 
         Ok(TransferId {
             device: reference(&raw const (*place).peer)?,
             direction: direction_of((*place).direction).ok_or(Failure::ARGUMENT)?,
-            transfer_number: (*place).transfer_number,
+            transfer_number: number_of((*place).transfer_number)?,
         })
     }
 }

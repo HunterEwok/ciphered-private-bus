@@ -25,9 +25,9 @@
 //! and the leaves of the key tree are the references in that order (format 6.8).
 
 use crate::codec::{
-    CipherSuite, Element, FullGroupState, GroupState, GroupStateCertificate, GroupStateLine, InclusionProof,
-    MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, NamedLine, ProvenLine, Reader, RefHashValue, bitmap_length,
-    label, split_signature,
+    CipherSuite, Element, FullGroupState, GroupState, GroupStateCertificate, GroupStateLine, InclusionProof, LineIndex,
+    MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, NamedLine, Number, ProvenLine, Reader, RefHashValue,
+    bitmap_length, label, split_signature,
 };
 use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::signed::{verify_group_state, verify_signed};
@@ -51,9 +51,6 @@ use super::take_certificate::CertificateRecord;
 pub(crate) const FULL_GROUP_STATE_FORM: u16 = 1;
 /// The form of `CPB_RECORD_GROUP_STATE_CERTIFICATE` that this library writes.
 pub(crate) const ISSUED_CERTIFICATE_FORM: u16 = 1;
-/// The host number of the first group state certificate of a group state (format 6.7: it grows
-/// with each one after).
-pub(crate) const FIRST_HOST_NUMBER: u32 = 1;
 
 /// Bytes of the length of `lines` and of `member_names` (format 6.3, 6.4: `<0..2^32-1>`).
 const FOUR_BYTE_LENGTH: usize = 4;
@@ -168,20 +165,20 @@ pub(crate) fn split_marks(marks: &mut [u8]) -> Option<(&mut [u8], &mut [u8])> {
 
 /// The byte of `index` in a bitmap and the bit of it in that byte (format 5: bit 0 is the
 /// highest bit of the first byte).
-fn bit_place(index: u16) -> Option<(usize, u8)> {
+fn bit_place(index: LineIndex) -> Option<(usize, u8)> {
     let shift = u32::try_from(usize::from(index).checked_rem(BITS_PER_BYTE)?).ok()?;
     Some((usize::from(index).checked_div(BITS_PER_BYTE)?, FIRST_BIT_OF_BYTE.checked_shr(shift)?))
 }
 
 /// Whether the bit of `index` is set in `bitmap`; a bitmap too short has none set there.
 #[must_use]
-pub(crate) fn bit_of(bitmap: &[u8], index: u16) -> bool {
+pub(crate) fn bit_of(bitmap: &[u8], index: LineIndex) -> bool {
     bit_place(index).and_then(|(byte, bit)| Some(bitmap.get(byte)? & bit != 0)).unwrap_or(false)
 }
 
 /// Sets the bit of `index` in `bitmap` to `value`; gives whether it changed, or `None` if the
 /// bitmap has no such bit.
-pub(crate) fn set_bit(bitmap: &mut [u8], index: u16, value: bool) -> Option<bool> {
+pub(crate) fn set_bit(bitmap: &mut [u8], index: LineIndex, value: bool) -> Option<bool> {
     let (byte, bit) = bit_place(index)?;
     let byte = bitmap.get_mut(byte)?;
     let was = *byte & bit != 0;
@@ -249,7 +246,7 @@ pub fn decode_issued_certificate<'a>(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IssuedCertificate {
     /// `host_number`.
-    pub(crate) host_number: u32,
+    pub(crate) host_number: Number,
     /// Bytes of its record in the area of the record.
     pub(crate) record_length: usize,
 }
@@ -278,7 +275,7 @@ pub(crate) enum Signing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Draft {
     /// `host_number`.
-    pub(crate) host_number: u32,
+    pub(crate) host_number: Number,
     /// Where its signature stands.
     pub(crate) signing: Signing,
 }
@@ -299,7 +296,7 @@ pub(crate) struct Hosted {
     /// signed.
     pub(crate) draft: Option<Draft>,
     /// The highest host number drafted for this group state: a number is not used twice.
-    pub(crate) last_drafted: Option<u32>,
+    pub(crate) last_drafted: Option<Number>,
     /// Another certificate was asked for while the first of this group state is still to be issued:
     /// it is drafted once that one is (format 6.7).
     pub(crate) next_owed: bool,
@@ -308,7 +305,7 @@ pub(crate) struct Hosted {
     pub(crate) became_host: bool,
     /// The line from which on the group members are still to be told so, each with a `HostLine`
     /// (format 7.4, 11.6); none before and after.
-    pub(crate) untold_from: Option<u16>,
+    pub(crate) untold_from: Option<LineIndex>,
     /// The part of the build that hosts.
     pub(crate) part: HostPart,
 }
@@ -409,7 +406,7 @@ impl<'a> LineLeaves<'a> {
 
 /// The line of index `index` of `full`, if it has one.
 #[must_use]
-pub(crate) fn line_at<'a>(full: &FullGroupState<'a>, index: u16) -> Option<GroupStateLine<'a>> {
+pub(crate) fn line_at<'a>(full: &FullGroupState<'a>, index: LineIndex) -> Option<GroupStateLine<'a>> {
     full.lines.iter().nth(usize::from(index))?.ok()
 }
 
@@ -434,14 +431,14 @@ impl<'a> KeyIndex<'a> {
 
     /// The key reference of line `line`.
     #[must_use]
-    pub(crate) fn key_of_line(&self, line: u16) -> Option<&'a [u8]> {
+    pub(crate) fn key_of_line(&self, line: LineIndex) -> Option<&'a [u8]> {
         let start = usize::from(line).checked_mul(self.hash)?;
         self.keys.get(start..start.checked_add(self.hash)?)
     }
 
     /// The line at `position` in the order of key references.
     #[must_use]
-    pub(crate) fn line_at_position(&self, position: usize) -> Option<u16> {
+    pub(crate) fn line_at_position(&self, position: usize) -> Option<LineIndex> {
         order_entry(self.order, position)
     }
 
@@ -464,7 +461,7 @@ impl<'a> KeyIndex<'a> {
     /// # Errors
     ///
     /// The position where `reference` would stand, if no line has it.
-    pub(crate) fn find(&self, reference: &[u8]) -> Result<u16, usize> {
+    pub(crate) fn find(&self, reference: &[u8]) -> Result<LineIndex, usize> {
         let (mut low, mut high) = (0_usize, self.count);
         while low < high {
             let middle = low.saturating_add(high.saturating_sub(low) / HEAP_CHILDREN);
@@ -508,16 +505,16 @@ impl<'a> KeyIndex<'a> {
 }
 
 /// The line index at `position` of the sorted order.
-fn order_entry(order: &[u8], position: usize) -> Option<u16> {
+fn order_entry(order: &[u8], position: usize) -> Option<LineIndex> {
     let start = position.checked_mul(ORDER_ENTRY)?;
     let bytes = order.get(start..start.checked_add(ORDER_ENTRY)?)?;
-    Some(u16::from_be_bytes(<[u8; ORDER_ENTRY]>::try_from(bytes).ok()?))
+    LineIndex::new(u16::from_be_bytes(<[u8; ORDER_ENTRY]>::try_from(bytes).ok()?))
 }
 
 /// Sets the line index at `position` of the sorted order.
-fn set_order_entry(order: &mut [u8], position: usize, line: u16) -> Option<()> {
+fn set_order_entry(order: &mut [u8], position: usize, line: LineIndex) -> Option<()> {
     let start = position.checked_mul(ORDER_ENTRY)?;
-    order.get_mut(start..start.checked_add(ORDER_ENTRY)?)?.copy_from_slice(&line.to_be_bytes());
+    order.get_mut(start..start.checked_add(ORDER_ENTRY)?)?.copy_from_slice(&line.get().to_be_bytes());
     Some(())
 }
 
@@ -585,7 +582,7 @@ fn build_key_index(
         keys.get_mut(start..start.saturating_add(hash))
             .ok_or_else(|| internal(here!()))?
             .copy_from_slice(key_reference.get(..hash).ok_or_else(|| internal(here!()))?);
-        let line_index = u16::try_from(index).map_err(|_| internal(here!()))?;
+        let line_index = LineIndex::at(index).ok_or_else(|| internal(here!()))?;
         set_order_entry(order, index, line_index).ok_or_else(|| internal(here!()))?;
     }
     sort_order(order, keys, hash, count).ok_or_else(|| internal(here!()))?;
@@ -684,7 +681,7 @@ pub(crate) fn take_hosted_group(
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,
-        own_index,
+        own_index: Some(own_index),
         max_session_lifetime: state.max_session_lifetime,
         application_data_hash: super::group::held_data_hash(state)?,
         group_state_hash,
@@ -801,7 +798,7 @@ fn make_member_records(
     crypto: &'static dyn SuiteCrypto,
     full: &FullGroupState<'_>,
     state_bytes: &[u8],
-    own_index: u16,
+    own_index: LineIndex,
     areas: &mut HostAreas<'_>,
 ) -> Result<(usize, usize), Failure> {
     let suite = crypto.suite();
@@ -824,7 +821,7 @@ pub(super) type LinePath = [u8; LONGEST_PATH];
 pub(super) fn proven_line_at<'p, 'a: 'p>(
     crypto: &'static dyn SuiteCrypto,
     full: &FullGroupState<'a>,
-    index: u16,
+    index: LineIndex,
     path: &'p mut LinePath,
 ) -> Result<ProvenLine<'p>, Failure> {
     let line = line_at(full, index).ok_or_else(|| internal(here!()))?;
@@ -840,7 +837,7 @@ pub(super) fn proven_line_at<'p, 'a: 'p>(
 pub(super) fn named_line_at<'p, 'a: 'p>(
     crypto: &'static dyn SuiteCrypto,
     full: &FullGroupState<'a>,
-    index: u16,
+    index: LineIndex,
     path: &'p mut LinePath,
 ) -> Result<NamedLine<'p>, Failure> {
     let name = full
@@ -876,7 +873,7 @@ impl super::Core<'_> {
     }
 
     /// The line of the group state the core hosts whose key reference is `device`, if one is.
-    pub(super) fn hosted_line_of(&self, device: &[u8]) -> Option<u16> {
+    pub(super) fn hosted_line_of(&self, device: &[u8]) -> Option<LineIndex> {
         self.hosted_key_index()?.find(device).ok()
     }
 }

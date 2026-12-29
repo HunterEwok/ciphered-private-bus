@@ -21,7 +21,7 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::START;
 use super::unit_state::{EARLIER, LATER};
 use super::unit_support::*;
-use crate::codec::{Element, FullGroupState, GroupCopy, MAX_DISPLAY_NAME_LENGTH, Reader};
+use crate::codec::{Element, FullGroupState, GroupCopy, LineIndex, MAX_DISPLAY_NAME_LENGTH, Reader};
 use crate::status::Status;
 
 /// A line no draft of these tests has.
@@ -32,7 +32,7 @@ const LINES: u16 = 3;
 const UNKNOWN_CODE: &[u8] = &[7; 32];
 
 /// One line of a group state: its key, the lines it may send to, the salt of its name and the name.
-type Line = (Vec<u8>, Vec<u16>, Vec<u8>, Vec<u8>);
+type Line = (Vec<u8>, Vec<LineIndex>, Vec<u8>, Vec<u8>);
 
 /// The lines of `full`.
 fn lines_of(full: &FullGroupState<'_>) -> Vec<Line> {
@@ -85,11 +85,11 @@ fn a_draft_begins_as_the_group_state_hosted() {
         );
     });
     let state = host.core.state();
-    assert_eq!((state.role, state.group_state_number), (Role::Host, LATER));
+    assert_eq!((state.role, state.group_state_number), (Role::Host, Some(LATER)));
     // Every group member comes to it, and the change is over.
     bring_up(&mut nodes, &mut storages);
     for node in &nodes {
-        assert_eq!((node.core.state().group_state_number, node.core.state().ready), (LATER, true));
+        assert_eq!((node.core.state().group_state_number, node.core.state().ready), (Some(LATER), true));
     }
     assert!(!storages[HOST].has(RecordKind::ApprovedChange));
     nodes[HOST].core.draft_begin().unwrap();
@@ -110,15 +110,15 @@ fn a_line_removed_takes_its_permissions_with_it_and_its_device_stops() {
     host.core.draft_remove_member(first.as_bytes()).unwrap();
     assert_eq!(host.core.draft_remove_member(first.as_bytes()), Err(Status::InvalidArgument));
     assert_eq!(host.core.draft_find_member(first.as_bytes()), Err(Status::InvalidArgument));
-    assert_eq!(host.core.draft_find_member(second.as_bytes()), Ok(0));
-    assert_eq!(host.core.draft_find_member(own.as_bytes()), Ok(1));
+    assert_eq!(host.core.draft_find_member(second.as_bytes()), Ok(LineIndex::FIRST));
+    assert_eq!(host.core.draft_find_member(own.as_bytes()), Ok(LineIndex::of(1)));
     let before = test_lines(&group);
     approve(host, &mut storages[HOST], &keys, &|full| {
         let lines = lines_of(full);
-        assert_eq!((full.group_state.host, lines.len()), (1, 2));
+        assert_eq!((full.group_state.host, lines.len()), (LineIndex::of(1), 2));
         let (second, own) = (&before[SECOND], &before[HOST]);
         // The second group member may still send to the host, whose line is the second one now.
-        assert_eq!(lines[0], (second.0.clone(), vec![1], second.2.clone(), second.3.clone()));
+        assert_eq!(lines[0], (second.0.clone(), vec![LineIndex::of(1)], second.2.clone(), second.3.clone()));
         assert_eq!(lines[1], *own);
     });
     settle_stored(&mut nodes, &mut storages);
@@ -127,7 +127,7 @@ fn a_line_removed_takes_its_permissions_with_it_and_its_device_stops() {
     nodes[FIRST] = storages[FIRST].start(&mut restarted, config);
     settle_stored(&mut nodes, &mut storages);
     assert_eq!(nodes[FIRST].core.state().role, Role::Stopped);
-    assert_eq!(nodes[SECOND].core.state().group_state_number, LATER);
+    assert_eq!(nodes[SECOND].core.state().group_state_number, Some(LATER));
     assert!(nodes[SECOND].core.state().ready);
 }
 
@@ -145,14 +145,14 @@ fn permissions_are_set_for_a_range_of_lines_without_the_sender() {
     assert_eq!(set(0, 0, 2, false), Ok(()));
     assert_eq!(set(1, 0, LINES, false), Ok(()));
     assert_eq!(set(1, 0, LINES, true), Ok(()));
-    assert_eq!(set(HOST_LINE, 0, 1, true), Ok(()));
+    assert_eq!(set(HOST_LINE.get(), 0, 1, true), Ok(()));
     assert_eq!(set(0, 1, 0, true), Ok(()));
     for (sender, first, count) in [(NO_LINE, 0, 1), (0, 0, NO_LINE + 1), (0, NO_LINE, 1), (0, 1, u16::MAX)] {
         assert_eq!(set(sender, first, count, true), Err(Status::InvalidArgument));
     }
     approve(host, &mut storages[HOST], &keys, &|full| {
         let permissions: Vec<_> = lines_of(full).into_iter().map(|line| line.1).collect();
-        assert_eq!(permissions, [vec![HOST_LINE], vec![0, HOST_LINE], vec![]]);
+        assert_eq!(permissions, [vec![HOST_LINE], vec![LineIndex::FIRST, HOST_LINE], vec![]]);
     });
     bring_up(&mut nodes, &mut storages);
     assert!(nodes.iter().all(|node| node.core.state().ready));
@@ -264,7 +264,7 @@ fn a_draft_is_approved_only_with_a_line_of_the_device_a_lifetime_and_a_name() {
     let (mut node, mut storage) = new_device(&mut memory, config, 0);
     create(&mut node, &keys);
     storage.store_all(&mut node);
-    let line = |core: &mut Core<'_>| assert_eq!(core.draft_add_member(None, OWN_NAME), Ok(0));
+    let line = |core: &mut Core<'_>| assert_eq!(core.draft_add_member(None, OWN_NAME), Ok(LineIndex::FIRST));
     let lifetime = |core: &mut Core<'_>| core.draft_set_session_lifetime(NEW_LIFETIME).unwrap();
     let name = |core: &mut Core<'_>| core.draft_set_group_name(NEW_GROUP_NAME).unwrap();
     let parts: [&dyn Fn(&mut Core<'_>); 3] = [&line, &lifetime, &name];
@@ -301,9 +301,9 @@ fn a_lost_or_failed_record_leaves_no_half_of_an_approval() {
     let mut memories = memories(&config, DEVICES);
     let (nodes, storages, _) = started_devices(&mut memories, config);
     let before = held(&nodes[HOST].core, &storages[HOST]);
-    assert_eq!(before.2, EARLIER);
+    assert_eq!(before.2, Some(EARLIER));
     let mut after = before.clone();
-    after.2 = LATER;
+    after.2 = Some(LATER);
     let act = |node: &mut Node<'_>| {
         node.core.draft_begin().unwrap();
         node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
@@ -343,7 +343,7 @@ fn a_line_added_in_the_place_of_one_removed_has_none_of_its_permissions() {
     // The last line, which may send to every other, gives its place to that of the new host.
     let core = &mut new_host.core;
     core.draft_begin().unwrap();
-    core.draft_set_permissions(HOST_LINE, 0, HOST_LINE, true).unwrap();
+    core.draft_set_permissions(HOST_LINE.get(), 0, HOST_LINE.get(), true).unwrap();
     core.draft_remove_member(nodes[HOST].device().as_bytes()).unwrap();
     assert_eq!(core.draft_add_member(None, OWN_NAME), Ok(HOST_LINE));
     approve(&mut new_host, &mut storage, &keys, &|full| {

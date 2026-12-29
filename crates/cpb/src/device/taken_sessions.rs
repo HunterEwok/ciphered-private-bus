@@ -17,6 +17,7 @@
 
 use super::Core;
 use super::log::KeyReference;
+use crate::codec::Number;
 
 /// Entries for each device whose session a core can hold: one while its session is held, and as many
 /// again for devices whose sessions are held no longer.
@@ -27,24 +28,24 @@ pub(super) const DEVICES_PER_PEER: usize = 2;
 pub struct TakenSessionSlot {
     /// The key reference; none in a free entry.
     pub(super) device: KeyReference,
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Option<Number>,
 }
 
 impl Core<'_> {
     /// Whether an announcement of `device` with `boot_count` is of a session before one the core took
     /// in its own session.
-    pub(super) fn is_before_session_taken(&self, device: KeyReference, boot_count: u32) -> bool {
-        self.taken_sessions.iter().any(|slot| slot.device == device && slot.boot_count > boot_count)
+    pub(super) fn is_before_session_taken(&self, device: KeyReference, boot_count: Number) -> bool {
+        self.taken_sessions.iter().any(|slot| slot.device == device && slot.boot_count > Some(boot_count))
     }
 
     /// Remembers that the core takes an announcement of `device` with `boot_count`; `false` if the table
     /// holds nothing of that device and has no free entry.
     #[must_use]
-    pub(super) fn remember_taken(&mut self, device: KeyReference, boot_count: u32) -> bool {
+    pub(super) fn remember_taken(&mut self, device: KeyReference, boot_count: Number) -> bool {
         let known = self.taken_sessions.iter().position(|slot| slot.device == device);
         let place = known.or_else(|| self.taken_sessions.iter().position(|slot| slot.device == KeyReference::NONE));
         let Some(slot) = place.and_then(|place| self.taken_sessions.get_mut(place)) else { return false };
-        *slot = TakenSessionSlot { device, boot_count: slot.boot_count.max(boot_count) };
+        *slot = TakenSessionSlot { device, boot_count: slot.boot_count.max(Some(boot_count)) };
         true
     }
 

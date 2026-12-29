@@ -49,8 +49,8 @@ use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, BootstrapAckPacketContent, BootstrapHostAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH,
-    CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, OWN_MINOR_VERSION,
-    PacketContent, ProvenLine, Sink, SliceWriter, label,
+    CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, Number,
+    OWN_MINOR_VERSION, PacketContent, ProvenLine, Sink, SliceWriter, label,
 };
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -122,12 +122,12 @@ struct ShownWriting {
     /// Whether one of the records could not be written: all are asked for again later.
     failed: bool,
     /// The number of the group state.
-    group_state_number: u32,
+    group_state_number: Number,
 }
 
 impl ShownWriting {
     /// The records of the group state numbered `group_state_number`, none of them queued yet.
-    const fn new(group_state_number: u32) -> Self {
+    const fn new(group_state_number: Number) -> Self {
         Self { marked: false, queued: 0, written: 0, mark_queued: false, failed: false, group_state_number }
     }
 }
@@ -738,7 +738,7 @@ impl Core<'_> {
             return Ok(());
         }
         let link = PeerLink { is_host: true, may_send_to: false, may_receive_from: false };
-        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: held.host, link })
+        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: Some(held.host), link })
     }
 
     /// Ends the exchange and the bootstrapping of a bootstrapped device once the host sent its

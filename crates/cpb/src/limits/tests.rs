@@ -171,29 +171,29 @@ fn mgm_counts_failed_packets_one_by_one() {
 
 #[test]
 fn transfer_numbers_run_from_one_to_the_largest() {
-    assert_eq!(next_transfer_number(None), Ok(1));
-    assert_eq!(next_transfer_number(Some(u32::MAX - 1)), Ok(u32::MAX));
-    assert_eq!(next_transfer_number(Some(u32::MAX)), Err(NumberLimit::NewSession));
+    assert_eq!(next_transfer_number(None), Ok(Number::FIRST));
+    assert_eq!(next_transfer_number(Some(Number::of(u32::MAX - 1))), Ok(Number::LAST));
+    assert_eq!(next_transfer_number(Some(Number::LAST)), Err(NumberLimit::NewSession));
 }
 
 #[test]
 fn group_state_number_leaves_the_closure_number_free() {
-    assert_eq!(next_group_state_number(CLOSURE_STATE_NUMBER - 2), Ok(CLOSURE_STATE_NUMBER - 1));
-    assert_eq!(next_group_state_number(CLOSURE_STATE_NUMBER - 1), Err(NumberLimit::NoGroupStateInEpoch));
-    assert_eq!(next_group_state_number(CLOSURE_STATE_NUMBER), Err(NumberLimit::NoGroupStateInEpoch));
+    assert_eq!(next_group_state_number(Number::of(CLOSURE_STATE_NUMBER - 2)), Ok(Number::of(CLOSURE_STATE_NUMBER - 1)));
+    assert_eq!(next_group_state_number(Number::of(CLOSURE_STATE_NUMBER - 1)), Err(NumberLimit::NoGroupStateInEpoch));
+    assert_eq!(next_group_state_number(Number::of(CLOSURE_STATE_NUMBER)), Err(NumberLimit::NoGroupStateInEpoch));
 }
 
 #[test]
 fn host_number_and_epoch_stop_at_their_largest_values() {
-    assert_eq!(next_host_number(u32::MAX - 1), Ok(u32::MAX));
-    assert_eq!(next_host_number(u32::MAX), Err(NumberLimit::NoCertificateInGroupState));
+    assert_eq!(next_host_number(Number::of(u32::MAX - 1)), Ok(Number::LAST));
+    assert_eq!(next_host_number(Number::LAST), Err(NumberLimit::NoCertificateInGroupState));
     assert_eq!(next_epoch(MAX_EPOCH - 1), Ok(MAX_EPOCH));
     assert_eq!(next_epoch(MAX_EPOCH), Err(NumberLimit::NoOwnerKeyUpdate));
 }
 
 #[test]
 fn boot_count_ends_with_a_last_session() {
-    assert_eq!(next_boot_count(u32::MAX - 2), Ok(NextBootCount::Session(u32::MAX - 1)));
-    assert_eq!(next_boot_count(u32::MAX - 1), Ok(NextBootCount::LastSession(u32::MAX)));
-    assert_eq!(next_boot_count(u32::MAX), Err(NumberLimit::NoFurtherSession));
+    assert_eq!(next_boot_count(Some(Number::of(u32::MAX - 2))), Ok(NextBootCount::Session(Number::of(u32::MAX - 1))));
+    assert_eq!(next_boot_count(Some(Number::of(u32::MAX - 1))), Ok(NextBootCount::LastSession(Number::LAST)));
+    assert_eq!(next_boot_count(Some(Number::LAST)), Err(NumberLimit::NoFurtherSession));
 }

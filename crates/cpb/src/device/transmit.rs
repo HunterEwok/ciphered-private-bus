@@ -13,7 +13,9 @@ use super::pipes::{AnswerFrom, AnswerStage, SECTION_PIPES, answer};
 use super::sending_chain::SendingChain;
 use super::session::{Announcing, held_group};
 use super::{Core, Phase, group};
-use crate::codec::{Announcement, AnnouncementWithLine, Element, OWN_MINOR_VERSION, SessionAnnouncement, SliceWriter};
+use crate::codec::{
+    Announcement, AnnouncementWithLine, Element, Number, OWN_MINOR_VERSION, SessionAnnouncement, SliceWriter,
+};
 use crate::status::Status;
 
 /// `CPB_MAX_TRANSPORT_ADDRESS_LENGTH`: the longest transport address the core keeps.
@@ -375,7 +377,7 @@ impl Core<'_> {
 
     /// Writes the own session announcement: a group member's inside an `AnnouncementWithLine`
     /// with its own line, the host's and a bootstrapped device's alone (format 7.5; C.3).
-    fn write_own_announcement(&mut self, boot_count: u32) -> Result<usize, Failure> {
+    fn write_own_announcement(&mut self, boot_count: Number) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_SESSION, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let suite = held.suite;

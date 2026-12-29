@@ -26,7 +26,7 @@ use super::unit_support::*;
 use super::{Core, Phase};
 use crate::codec::{
     AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Element, MESSAGE_HEADER_LENGTH,
-    MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, SliceWriter, read_message_header,
+    MessageKind, Number, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, SliceWriter, read_message_header,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -236,7 +236,7 @@ fn a_later_session_replaces_the_one_held_and_an_earlier_is_answered_with_it() {
     assert!(settle(&mut nodes).is_empty());
     let slot = slot_of(&nodes[FIRST].core, &second);
     let held = nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().boot_count;
-    assert_eq!(held, old_boot + 1);
+    assert_eq!(held, old_boot.unwrap().plus(1));
     let new_keys = pipe_key(&nodes[FIRST].core, &second, true).unwrap();
     assert_ne!(new_keys, old_keys);
     assert_pipes_match(&nodes);
@@ -255,18 +255,18 @@ fn a_later_session_replaces_the_one_held_and_an_earlier_is_answered_with_it() {
     // One answer waits at a time; another earlier announcement meanwhile gets none.
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
-    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot + 1);
+    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot.unwrap().plus(1));
     assert_eq!(pipe_key(&nodes[FIRST].core, &second, true).unwrap(), new_keys);
     // Its line may be of another group state: the session held outlives the line (format 7.3).
     let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(&earlier, first_suite()) else {
         panic!("not an announcement with a line")
     };
-    let other_state = AnnouncementWithLine { group_state_number: message.group_state_number + 1, ..message };
+    let other_state = AnnouncementWithLine { group_state_number: message.group_state_number.plus(1), ..message };
     let mut other_bytes = super::unit_group_support::Bytes::default();
     other_state.write(first_suite(), &mut other_bytes).unwrap();
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &other_bytes.0), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Session);
-    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot + 1);
+    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot.unwrap().plus(1));
     assert_eq!(nodes[FIRST].core.state().peer_count, 2);
 }
 
@@ -314,15 +314,21 @@ fn discard_of_changed(change: impl Fn(&mut AnnouncementWithLine<'_>, &[u8])) -> 
 
 #[test]
 fn an_announcement_of_a_later_group_state_is_discarded_and_the_state_asked_for() {
-    assert_eq!(discard_of_changed(|message, _| message.group_state_number += 1), (Rule::GroupStateNumber, true));
+    assert_eq!(
+        discard_of_changed(|message, _| message.group_state_number = message.group_state_number.plus(1)),
+        (Rule::GroupStateNumber, true)
+    );
 }
 
 #[test]
 fn an_announcement_of_an_earlier_group_state_is_discarded() {
-    assert_eq!(discard_of_changed(|message, _| message.group_state_number -= 1), (Rule::GroupStateNumber, false));
+    assert_eq!(
+        discard_of_changed(|message, _| message.group_state_number = message.group_state_number.minus(1)),
+        (Rule::GroupStateNumber, false)
+    );
     let rule = discard_of_changed(|message, _| {
         message.group_state_epoch = message.group_state_epoch.checked_sub(EPOCH_STEP).unwrap();
-        message.group_state_number += 1;
+        message.group_state_number = message.group_state_number.plus(1);
     });
     assert_eq!(rule, (Rule::GroupStateNumber, false), "one of an earlier epoch is earlier whatever its number");
 }
@@ -363,18 +369,18 @@ fn an_announcement_of_a_later_epoch_is_discarded_and_only_a_later_state_asked_fo
     assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, true)), (Rule::Epoch, false));
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
-        message.group_state_number -= 1;
+        message.group_state_number = message.group_state_number.minus(1);
     });
     assert_eq!(rule, (Rule::Epoch, false), "an earlier group state is not asked for");
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
-        message.group_state_number += 1;
+        message.group_state_number = message.group_state_number.plus(1);
     });
     assert_eq!(rule, (Rule::GroupStateNumber, true), "a later number of the same epoch");
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
         message.group_state_epoch += EPOCH_STEP;
-        message.group_state_number -= 1;
+        message.group_state_number = message.group_state_number.minus(1);
     });
     assert_eq!(rule, (Rule::GroupStateNumber, true), "a group state of a later epoch, whatever its number");
 }
@@ -384,7 +390,7 @@ fn an_announcement_of_an_earlier_epoch_is_discarded() {
     assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, false)), (Rule::Epoch, false));
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, false);
-        message.group_state_number += 1;
+        message.group_state_number = message.group_state_number.plus(1);
     });
     assert_eq!(rule, (Rule::Epoch, false), "an earlier epoch is not asked for whatever its number");
 }
@@ -393,7 +399,7 @@ fn an_announcement_of_an_earlier_epoch_is_discarded() {
 fn an_announcement_whose_signature_does_not_verify_is_discarded() {
     let rule = discard_of_changed(|message, _| {
         if let Announcement::Session(session) = &mut message.announcement {
-            session.boot_count += 1;
+            session.boot_count = session.boot_count.plus(1);
         }
     });
     assert_eq!(rule, (Rule::Signature, false));
@@ -513,7 +519,7 @@ fn an_answer_to_another_session_is_discarded() {
     let _ = collect(&mut nodes);
     let second = nodes[SECOND].device();
     let held = nodes[FIRST].core.peer(u32::try_from(slot_of(&nodes[FIRST].core, &second)).unwrap()).unwrap();
-    assert!(held.boot_count > addressed.boot_count, "a later session of it is held");
+    assert!(held.boot_count > Some(addressed.boot_count), "a later session of it is held");
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &to_first.bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
     assert!(poll_message(&mut nodes[FIRST].core).is_none(), "nothing is sent back");
@@ -959,7 +965,8 @@ fn a_session_key_encap_refuses_is_discarded_and_the_session_held_stays() {
     };
     let refused_key = vec![REFUSED_KEY_BYTE; first_suite().lengths().session_key];
     let session = session_in(&earlier);
-    let later = crate::codec::SessionAnnouncement { boot_count: held_boot + 1, session_key: &refused_key, ..session };
+    let later =
+        crate::codec::SessionAnnouncement { boot_count: held_boot.plus(1), session_key: &refused_key, ..session };
     let signed = signed_again(&nodes[SECOND], &group, &later);
     let message = AnnouncementWithLine { announcement: Announcement::Session(session_in(&signed)), ..with_line };
     let mut bytes = super::unit_group_support::Bytes::default();
@@ -1023,7 +1030,7 @@ fn a_pipe_that_ends_leaves_nothing_the_host_owed_in_it() {
     let slot = slot_of(core, &member);
     let owing = |core: &mut Core<'_>| {
         let peer = core.peer_table[slot].peer.as_mut().unwrap();
-        peer.update_owed = Some(REQUESTED);
+        peer.update_owed = Some(Number::of(REQUESTED));
         peer.evidence_from = Some(0);
     };
     owing(core);

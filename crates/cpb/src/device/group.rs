@@ -51,9 +51,9 @@
 
 use crate::codec::{
     CipherSuite, DecodeError, Element, EncodeError, Group, GroupState, GroupStateLine, InclusionProof, Label,
-    MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, Place, ProvenLine,
-    Reader, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter, bitmap_length, label,
-    split_signature,
+    LineIndex, LineSet, MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH,
+    Number, Place, ProvenLine, Reader, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter,
+    bitmap_length, label, split_signature,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{SuiteCrypto, suite_crypto};
@@ -281,7 +281,7 @@ pub struct CertificateNumber<'a> {
     /// `RefHash("CPB group state", to_be_signed)` of the group state certified.
     pub(crate) group_state_hash: &'a [u8],
     /// `host_number`.
-    pub(crate) host_number: u32,
+    pub(crate) host_number: Number,
     /// `RefHash("CPB group state certificate", to_be_signed)` of the group state certificate.
     pub(crate) certificate_hash: &'a [u8],
 }
@@ -635,7 +635,7 @@ pub fn decode_certificate_number<'a>(
     let hash = suite.lengths().hash;
     let number = CertificateNumber {
         group_state_hash: reader.bytes(hash, place(record, "group_state_hash")).map_err(refused)?,
-        host_number: reader.u32(place(record, "host_number")).map_err(refused)?,
+        host_number: reader.number(place(record, "host_number")).map_err(refused)?,
         certificate_hash: reader.bytes(hash, place(record, "certificate_hash")).map_err(refused)?,
     };
     close(&reader)?;
@@ -702,7 +702,7 @@ pub(crate) fn encode_certificate_number(
         suite,
         &|sink| {
             sink.put(number.group_state_hash, place(record, "group_state_hash"))?;
-            sink.put(&number.host_number.to_be_bytes(), place(record, "host_number"))?;
+            sink.put(&number.host_number.get().to_be_bytes(), place(record, "host_number"))?;
             sink.put(number.certificate_hash, place(record, "certificate_hash"))
         },
         out,
@@ -736,16 +736,12 @@ impl GroupRecords<'_> {
     }
 }
 
-/// The `host_number` a group member holds while it has accepted no group state certificate of its
-/// group state: a certificate under it is never taken, since it is not above (format 6.7).
-pub(super) const NO_HOST_NUMBER: u32 = 0;
-
 /// The host number and the hash of the last group state certificate a group member accepted for
 /// the group state it holds (format 6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AcceptedCertificate {
     /// `host_number`.
-    pub(crate) host_number: u32,
+    pub(crate) host_number: Number,
     /// The hash, its first Nh bytes.
     pub(crate) hash: [u8; MAX_HASH_LENGTH],
 }
@@ -807,13 +803,13 @@ pub(crate) struct HeldGroup {
     /// key update taken on its own, until the group state of the new epoch comes (format 6.5).
     pub(crate) state_epoch: u16,
     /// `group_state_number`.
-    pub(crate) group_state_number: u32,
+    pub(crate) group_state_number: Number,
     /// `host`: the line index of the host.
-    pub(crate) host: u16,
+    pub(crate) host: LineIndex,
     /// `line_count`.
     pub(crate) line_count: u16,
     /// The device's own line index.
-    pub(crate) own_index: u16,
+    pub(crate) own_index: Option<LineIndex>,
     /// `max_session_lifetime`, in seconds.
     pub(crate) max_session_lifetime: u32,
     /// `application_data_hash` of the group state.
@@ -842,8 +838,14 @@ impl HeldGroup {
 
     /// Whether the group state held names the device itself as host.
     #[must_use]
-    pub(crate) const fn names_itself_host(&self) -> bool {
-        self.own_index == self.host
+    pub(crate) fn names_itself_host(&self) -> bool {
+        self.own_index == Some(self.host)
+    }
+
+    /// Whether `permissions` of the line of another device let it send to this one (format 6.2).
+    #[must_use]
+    pub(crate) fn is_receiver_in(&self, permissions: &LineSet<'_>) -> bool {
+        self.own_index.is_some_and(|own_index| permissions.contains(own_index))
     }
 
     /// Whether the device moved into the next epoch by an owner key update alone and holds no group
@@ -1012,7 +1014,7 @@ pub(crate) fn take_group(
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,
-        own_index,
+        own_index: Some(own_index),
         max_session_lifetime: state.max_session_lifetime,
         application_data_hash: held_data_hash(&state)?,
         group_state_hash,

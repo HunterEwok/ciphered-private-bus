@@ -60,7 +60,7 @@ fn assert_ends(node: &mut Node<'_>, kind: RecordKind, reason: StopReason) -> Vec
 /// Checks that the first node goes on as a group member, and nothing of an end stays.
 fn assert_goes_on(node: &mut Node<'_>) {
     let state = node.core.state();
-    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, TEST_EPOCH, EARLIER));
+    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, TEST_EPOCH, Some(EARLIER)));
     assert!(state.ready);
     assert!(node.event_kinds().is_empty());
     assert_eq!(poll_record(&mut node.core), None);

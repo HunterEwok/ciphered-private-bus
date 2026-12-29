@@ -25,12 +25,13 @@ use super::unit_state::{
     sealed_between, settle_apart, update_with,
 };
 use super::unit_support::*;
+use crate::codec::{LineIndex, Number};
 use crate::status::Status;
 
 /// A bit flipped in the last byte of an encoded line: a byte of the path of its proof.
 const FLIPPED_BIT: u8 = 1;
 /// The group state number after [`LATER`].
-const AHEAD: u32 = LATER + 1;
+const AHEAD: Number = LATER.plus(1);
 /// The lines a group state is counted longer by.
 const ONE_LINE: u16 = 1;
 /// A display name no line of the group of the tests has.
@@ -55,7 +56,7 @@ fn assert_host_line_refused(nodes: &mut [Node<'_>], message: &[u8], rule: Rule) 
 fn a_host_line_of_another_epoch_or_another_group_state_under_the_number_held_is_refused() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = members_behind(&mut memories);
-    let own = u16::try_from(FIRST).unwrap();
+    let own = LineIndex::at(FIRST).unwrap();
 
     // A group state of the next epoch, signed with the owner key over its own Group.
     let mut next_epoch = group_of(&nodes, HOST_LINE);
@@ -82,8 +83,8 @@ fn a_host_line_of_another_epoch_or_another_group_state_under_the_number_held_is_
 fn a_host_line_whose_lines_do_not_lead_to_its_group_state_is_refused() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
-    let own = u16::try_from(FIRST).unwrap();
-    let second = u16::try_from(SECOND).unwrap();
+    let own = LineIndex::at(FIRST).unwrap();
+    let second = LineIndex::at(SECOND).unwrap();
     let (host_bytes, own_bytes) = (later.proven_line(later.host), later.proven_line(own));
 
     // A line that may be a host's, proven at another index than the host's.
@@ -110,14 +111,14 @@ fn a_host_line_whose_lines_do_not_lead_to_its_group_state_is_refused() {
     let message = host_line_of_lines(&later, &host_bytes, &own_bytes);
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST).0, LATER);
+    assert_eq!(number_and_ready(&nodes, FIRST).0, Some(LATER));
 }
 
 #[test]
 fn a_host_line_proven_for_another_line_count_is_refused() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
-    let own = u16::try_from(FIRST).unwrap();
+    let own = LineIndex::at(FIRST).unwrap();
     let own_bytes = later.proven_line(own);
 
     // The same lines under the same root, whose number the group owner signed as one more.
@@ -138,11 +139,11 @@ fn a_host_line_proven_for_another_line_count_is_refused() {
 fn a_host_line_that_makes_the_member_itself_the_host_of_the_next_epoch_is_refused() {
     let mut memories = memories(&host_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, host_config());
-    let own = u16::try_from(FIRST).unwrap();
+    let own = LineIndex::at(FIRST).unwrap();
     let held = numbered(group_of(&nodes, HOST_LINE), EARLIER).naming_recovery_key();
     join(&mut nodes[FIRST].core, &held, own);
     // It is a group state of its own epoch that a third device may be the host of then.
-    for (host, refused) in [(own, true), (u16::try_from(SECOND).unwrap(), false)] {
+    for (host, refused) in [(own, true), (LineIndex::at(SECOND).unwrap(), false)] {
         let next = group_of(&nodes, host).in_next_epoch(LATER);
         let message = host_line_of_lines(&next, &next.proven_line(host), &next.proven_line(own));
         let message = host_line_with(&message, &[held.owner_key_update(&next)]);
@@ -161,13 +162,13 @@ fn an_update_whose_certificate_is_not_of_its_group_state_or_host_is_refused_whol
     settle_apart(&mut nodes);
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     settle_apart(&mut nodes);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     let ahead = numbered(later, AHEAD);
     let host_private = device_private(&nodes[HOST].core);
     let second_private = device_private(&nodes[SECOND].core);
     let offer = |change: &dyn Fn(&mut super::unit_state::UpdateParts)| {
         update_with(&host_private, &ahead, FIRST, |parts| {
-            parts.number = LATER;
+            parts.number = LATER.get();
             change(parts);
         })
     };
@@ -179,7 +180,7 @@ fn an_update_whose_certificate_is_not_of_its_group_state_or_host_is_refused_whol
             }),
             Rule::GroupStateNumber,
         ),
-        (offer(&|parts| parts.certificate.host = u16::try_from(SECOND).unwrap()), Rule::Host),
+        (offer(&|parts| parts.certificate.host = LineIndex::at(SECOND).unwrap()), Rule::Host),
         (offer(&|parts| parts.certificate_private.clone_from(&second_private)), Rule::Signature),
         // Another group state under the number the member holds (goal 2).
         (
@@ -187,7 +188,7 @@ fn an_update_whose_certificate_is_not_of_its_group_state_or_host_is_refused_whol
                 let mut conflicting = group_of(&nodes, HOST_LINE);
                 conflicting.lines[SECOND].name = OTHER_NAME.to_vec();
                 let conflicting = numbered(conflicting, LATER);
-                update_with(&host_private, &conflicting, FIRST, |parts| parts.number = LATER)
+                update_with(&host_private, &conflicting, FIRST, |parts| parts.number = LATER.get())
             },
             Rule::ConflictingGroupState,
         ),
@@ -197,6 +198,6 @@ fn an_update_whose_certificate_is_not_of_its_group_state_or_host_is_refused_whol
         assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
         assert_eq!(discarded_by(&nodes[FIRST].core), rule);
         assert!(poll_record(&mut nodes[FIRST].core).is_none(), "a refused update writes nothing");
-        assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+        assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     }
 }

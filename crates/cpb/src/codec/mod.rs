@@ -61,7 +61,8 @@ pub(crate) use line_set::{LineSet, bitmap_length};
 pub(crate) use list::{Element, List};
 pub(crate) use numbers::*;
 pub use numbers::{
-    MAX_DISPLAY_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PACKET_NUMBER, MIN_PBKDF_ITERATIONS,
+    LineIndex, MAX_DISPLAY_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PACKET_NUMBER,
+    MIN_PBKDF_ITERATIONS, NotANumber, Number,
 };
 #[doc(hidden)]
 pub use numbers::{OWN_MAJOR_VERSION, OWN_MINOR_VERSION};

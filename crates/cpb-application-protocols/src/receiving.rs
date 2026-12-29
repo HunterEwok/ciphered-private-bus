@@ -73,13 +73,13 @@ impl ApplicationProtocols<'_> {
             }
             Event::PacketAccepted { transfer, packet_number, end_of_transfer, .. } => {
                 let payload = packet.get(..length).unwrap_or(&[]);
-                self.packet_accepted(device, now, transfer, packet_number, end_of_transfer, payload)
+                self.packet_accepted(device, now, transfer, packet_number.get(), end_of_transfer, payload)
             }
             Event::TransferEnded { transfer, reason } if transfer.direction == Direction::Incoming => {
                 self.incoming_ended(transfer, reason)
             }
             Event::TransferEnded { transfer, reason } => self.outgoing_ended(now, transfer, reason),
-            Event::TransferWritable { transfer, .. } if self.own_transfers.contains(transfer.transfer_number) => {
+            Event::TransferWritable { transfer, .. } if self.own_transfers.contains(transfer.transfer_number.get()) => {
                 Handled::Taken
             }
             _ => {
@@ -100,7 +100,7 @@ impl ApplicationProtocols<'_> {
         packet: &mut [u8; MAX_PAYLOAD_LENGTH],
     ) -> usize {
         let Event::PacketAccepted { transfer: id, payload, .. } = event else { return 0 };
-        let place = find_open(self.tables.transfers, &id.device, id.transfer_number);
+        let place = find_open(self.tables.transfers, &id.device, id.transfer_number.get());
         let Some(transfer) = place.and_then(|place| self.tables.transfers.get(place)?.as_ref()) else { return 0 };
         if transfer.discarded || self.form(transfer.protocol).is_none() {
             return 0;
@@ -120,7 +120,7 @@ impl ApplicationProtocols<'_> {
         self.tables.outgoing.iter().position(|entry| {
             entry.as_ref().is_some_and(|message| {
                 message.device == transfer.device
-                    && matches!(message.stage, OutgoingStage::Sending(open) if open.number == transfer.transfer_number)
+                    && matches!(message.stage, OutgoingStage::Sending(open) if open.number == transfer.transfer_number.get())
             })
         })
     }
@@ -139,7 +139,7 @@ impl ApplicationProtocols<'_> {
     ) {
         // After a new session or group state a transfer number comes again, and the end of the
         // transfer that had it may be reported later than this one.
-        let replaced = find_open(self.tables.transfers, &id.device, id.transfer_number);
+        let replaced = find_open(self.tables.transfers, &id.device, id.transfer_number.get());
         if let Some(place) = replaced {
             self.remove_transfer(place);
         }
@@ -147,7 +147,7 @@ impl ApplicationProtocols<'_> {
         let name = device.peer(&id.device).map(|peer| TransferName {
             boot_count: peer.boot_count,
             group_state_number: state.group_state_number,
-            transfer_number: id.transfer_number,
+            transfer_number: id.transfer_number.get(),
         });
         let order = self.next_order();
         let place = insert(
@@ -155,7 +155,7 @@ impl ApplicationProtocols<'_> {
             IncomingTransfer {
                 order,
                 sender: id.device,
-                number: id.transfer_number,
+                number: id.transfer_number.get(),
                 name,
                 opened_at,
                 named_at: state.state_version,
@@ -201,7 +201,7 @@ impl ApplicationProtocols<'_> {
     }
 
     fn incoming_ended(&mut self, id: TransferId, reason: EndReason) -> Handled {
-        let Some(place) = find_open(self.tables.transfers, &id.device, id.transfer_number) else {
+        let Some(place) = find_open(self.tables.transfers, &id.device, id.transfer_number.get()) else {
             return Handled::ForApplication;
         };
         let Some(Some(transfer)) = self.tables.transfers.get_mut(place) else { return Handled::ForApplication };
@@ -226,7 +226,7 @@ impl ApplicationProtocols<'_> {
     }
 
     fn outgoing_ended(&mut self, now: u64, id: TransferId, reason: EndReason) -> Handled {
-        if !self.own_transfers.contains(id.transfer_number) {
+        if !self.own_transfers.contains(id.transfer_number.get()) {
             return Handled::ForApplication;
         }
         // An end by a new session or group state of this device was followed already with its state:
@@ -235,7 +235,7 @@ impl ApplicationProtocols<'_> {
             return Handled::Taken;
         }
         for exchange in self.tables.exchanges.iter_mut().flatten() {
-            if exchange.device == id.device && exchange.transfer == Some(id.transfer_number) {
+            if exchange.device == id.device && exchange.transfer == Some(id.transfer_number.get()) {
                 exchange.transfer = None;
                 exchange.sending = None;
                 if exchange.outcome.is_none() {
@@ -305,7 +305,7 @@ impl ApplicationProtocols<'_> {
         last: bool,
         payload: &[u8],
     ) -> Handled {
-        let Some(place) = find_open(self.tables.transfers, &id.device, id.transfer_number) else {
+        let Some(place) = find_open(self.tables.transfers, &id.device, id.transfer_number.get()) else {
             return Handled::ForApplication;
         };
         let Some(Some(IncomingTransfer { passed, .. })) = self.tables.transfers.get(place) else {
@@ -328,7 +328,7 @@ impl ApplicationProtocols<'_> {
         if transfer.discarded {
             return Handled::Taken;
         }
-        let next = if number == MIN_PACKET_NUMBER {
+        let next = if number == MIN_PACKET_NUMBER.get() {
             self.first_packet(device, now, &transfer, payload)
         } else if self.fits(&transfer) {
             Next::Store
@@ -404,7 +404,7 @@ impl ApplicationProtocols<'_> {
         let step = self.next_order();
         let Some(Some(message)) = self.tables.incoming.get_mut(slot) else { return false };
         message.last_step = step;
-        if number == MIN_PACKET_NUMBER {
+        if number == MIN_PACKET_NUMBER.get() {
             let first = read_first_packet(payload);
             message.exchange = first.map(FirstPacket::exchange);
             message.is_answer = first.is_some_and(FirstPacket::is_answer);

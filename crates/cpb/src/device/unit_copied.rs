@@ -30,8 +30,8 @@ use super::unit_support::*;
 use super::{AddressSlot, CopiedSlot, EventSlot, KeyReference, LogRecord, QueueSlot, StoreSlot, TakenSessionSlot};
 use crate::codec::{
     AddressedSessionAnnouncement, AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence,
-    Element, EvidencePacketContent, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent,
-    REGISTERED_SUITES, SessionAnnouncement,
+    Element, EvidencePacketContent, LineIndex, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, Number, OWN_MINOR_VERSION,
+    PacketContent, REGISTERED_SUITES, SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::tests::sign_signed;
@@ -100,7 +100,7 @@ fn settled_hosted_group_of(memories: &mut [Memory], config: Config) -> (Vec<Node
         if index == HOST {
             super::unit_session_support::join_as_host(&mut node.core, &group);
         } else {
-            super::unit_session_support::join(&mut node.core, &group, u16::try_from(index).unwrap());
+            super::unit_session_support::join(&mut node.core, &group, LineIndex::at(index).unwrap());
         }
     }
     settle_first_round(nodes, group)
@@ -313,7 +313,7 @@ fn copied_while_it_is_answered(nodes: &mut [Node<'_>], group: &TestGroup, first_
 }
 
 /// A boot count above that of the first session of a device.
-const HIGHER_BOOT_COUNT: u32 = 3;
+const HIGHER_BOOT_COUNT: Number = Number::of(3);
 
 #[test]
 fn an_answer_that_waits_for_a_device_is_not_sent_once_its_key_is_kept_as_copied() {
@@ -338,7 +338,7 @@ fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_a
         (peer.device, peer.marks, shown)
     };
     let (_, marks, (boot_count, last_received, address_count, name)) = seen(&nodes);
-    assert!(!marks.key_copied && boot_count > 0 && last_received > 0 && address_count > 0 && !name.is_empty());
+    assert!(!marks.key_copied && boot_count > None && last_received > 0 && address_count > 0 && !name.is_empty());
     let count = nodes[FIRST].core.state().peer_count;
     let earlier = from_node(&first_round, SECOND);
     let later = second_session(&nodes[SECOND], &group, &earlier);
@@ -351,7 +351,7 @@ fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_a
     let (device, marks, session) = seen(&nodes);
     assert_eq!(device, second);
     assert!(marks.key_copied && !marks.key_revoked);
-    assert_eq!(session, (0, 0, 0, vec![]));
+    assert_eq!(session, (None, 0, 0, vec![]));
     assert_eq!(nodes[FIRST].core.peer_address(second.as_bytes(), 0), Err(Status::InvalidArgument));
     let slot = slot_of(&nodes[FIRST].core, &second);
     assert_eq!(nodes[FIRST].core.latest_address(slot), TransportAddress::EMPTY);
@@ -372,7 +372,7 @@ fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_a
         written(&mut nodes[FIRST], &polled);
     }
     assert!(events_of(&mut nodes[FIRST]).contains(&Event::KeyRevocationChanged { device: second, revoked: true }));
-    assert_eq!(seen(&nodes).2, (0, 0, 0, vec![]));
+    assert_eq!(seen(&nodes).2, (None, 0, 0, vec![]));
 }
 
 #[test]
@@ -433,7 +433,7 @@ fn evidence_from_any_device_is_checked_before_it_is_kept() {
     // One session twice, two boot counts, an announcement of another device, or one of another
     // epoch than its Group: not evidence.
     let mut other_boot_count = session_in(&later);
-    other_boot_count.boot_count = other_boot_count.boot_count.checked_add(1).unwrap();
+    other_boot_count.boot_count = other_boot_count.boot_count.plus(1);
     let other_boot_count = signed_again(&nodes[SECOND], &group, &other_boot_count);
     let host_announcement = from_node(&first_round, HOST);
     let mut other_epoch = session_in(&later);
@@ -538,7 +538,7 @@ fn evidence_about_its_own_key_stops_the_device_also_after_a_restart() {
     // After a restart the record alone stops it before its session starts.
     let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
     let mut restarted = device_core(&mut memory, copied_config(), SECOND);
-    let line = u16::try_from(SECOND).unwrap();
+    let line = LineIndex::at(SECOND).unwrap();
     for (kind, bytes) in group.member_records(line) {
         load(&mut restarted.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
@@ -636,7 +636,7 @@ fn restarted_with<'m>(
     copied: &[(RecordKind, u32, Vec<u8>)],
 ) -> (Node<'m>, Result<Vec<Polled>, Status>) {
     let mut node = device_core(memory, copied_config(), FIRST);
-    let line = u16::try_from(FIRST).unwrap();
+    let line = LineIndex::at(FIRST).unwrap();
     for (kind, bytes) in group.member_records(line) {
         load(&mut node.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
@@ -757,7 +757,7 @@ fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() 
 }
 
 /// The announcement of `earlier` with `boot_count`, signed again by the device of `node`.
-fn with_boot_count(node: &Node<'_>, group: &TestGroup, earlier: &[u8], boot_count: u32) -> Vec<u8> {
+fn with_boot_count(node: &Node<'_>, group: &TestGroup, earlier: &[u8], boot_count: Number) -> Vec<u8> {
     let later = signed_again(node, group, &SessionAnnouncement { boot_count, ..session_in(earlier) });
     with_line_of(earlier, &later)
 }
@@ -859,13 +859,13 @@ fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_th
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let own = from_node(&first_round, SECOND);
     let own_boot_count = session_in(&own).boot_count;
-    let higher = own_boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+    let higher = own_boot_count.plus(TEST_COPIED_KEYS);
     let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
     taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
     // The boot count is raised to that of the copy, and a session announced with it.
     let boot = poll_record(&mut nodes[SECOND].core).unwrap();
     assert_eq!(boot.kind, RecordKind::BootCountAndSeed);
-    assert_eq!(nodes[SECOND].core.state().boot_count, higher);
+    assert_eq!(nodes[SECOND].core.state().boot_count, Some(higher));
     written(&mut nodes[SECOND], &boot);
     let record = poll_record(&mut nodes[SECOND].core).unwrap();
     written(&mut nodes[SECOND], &record);
@@ -889,7 +889,7 @@ fn a_raised_boot_count_that_cannot_be_written_is_as_before_and_raised_again_by_t
     for (copied, from) in [(SECOND, FIRST), (HOST, FIRST)] {
         let own = from_node(&first_round, copied);
         let own_boot_count = session_in(&own).boot_count;
-        let higher = own_boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+        let higher = own_boot_count.plus(TEST_COPIED_KEYS);
         let copy = if copied == HOST {
             // The host announces its session without a line.
             let copy = SessionAnnouncement { boot_count: higher, ..session_in(&own) };
@@ -903,7 +903,7 @@ fn a_raised_boot_count_that_cannot_be_written_is_as_before_and_raised_again_by_t
             let raised = poll_record(&mut nodes[copied].core).unwrap();
             assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
             nodes[copied].core.confirm_store(raised.store_id, Status::StorageFailed.value(), 0).unwrap();
-            assert_eq!(nodes[copied].core.state().boot_count, own_boot_count);
+            assert_eq!(nodes[copied].core.state().boot_count, Some(own_boot_count));
             assert_eq!(nodes[copied].core.state().stop_reason, StopReason::None);
             assert!(poll_message(&mut nodes[copied].core).is_none());
             assert!(poll_record(&mut nodes[copied].core).is_none());
@@ -916,7 +916,7 @@ fn a_raised_boot_count_that_cannot_be_written_is_as_before_and_raised_again_by_t
         assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
         assert!(poll_message(&mut nodes[copied].core).is_none(), "nothing before its record is confirmed");
         written(&mut nodes[copied], &raised);
-        assert_eq!(nodes[copied].core.state().boot_count, higher);
+        assert_eq!(nodes[copied].core.state().boot_count, Some(higher));
         let (mut announced, mut evidence) = (None, None);
         for _ in 0..MOST_OUTPUTS {
             if let Some(record) = poll_record(&mut nodes[copied].core) {
@@ -942,7 +942,7 @@ fn second_restarted<'m>(memory: &'m mut Memory, group: &TestGroup, boot: &Polled
     let mut core = memory.core(config);
     load(&mut core, RecordKind::BootCountAndSeed, &boot.bytes, SESSION_LOAD_PART).unwrap();
     load(&mut core, RecordKind::DeviceKey, &device_key_record(config, SECOND), SESSION_LOAD_PART).unwrap();
-    for (kind, bytes) in group.member_records(u16::try_from(SECOND).unwrap()) {
+    for (kind, bytes) in group.member_records(LineIndex::at(SECOND).unwrap()) {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
     core.start_session(START).unwrap();
@@ -954,7 +954,7 @@ fn a_restart_before_a_raised_boot_count_is_announced_raises_it_again() {
     let mut memories = memories(&copied_config(), DEVICES);
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let own = from_node(&first_round, SECOND);
-    let higher = session_in(&own).boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+    let higher = session_in(&own).boot_count.plus(TEST_COPIED_KEYS);
     let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
     taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
     let raised = poll_record(&mut nodes[SECOND].core).unwrap();
@@ -964,8 +964,8 @@ fn a_restart_before_a_raised_boot_count_is_announced_raises_it_again() {
     // count once more, and again announces nothing before that is written.
     let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
     let mut core = second_restarted(&mut memory, &group, &raised);
-    let again = higher.checked_add(1).unwrap();
-    assert_eq!(core.state().boot_count, again);
+    let again = higher.plus(1);
+    assert_eq!(core.state().boot_count, Some(again));
     assert!(poll_message(&mut core).is_none());
     let next = store_next(&mut core);
     assert_eq!(next.kind, RecordKind::BootCountAndSeed);
@@ -1010,7 +1010,7 @@ fn evidence_about_the_own_key_waits_for_the_first_session_announced() {
         let mut memories = memories(&copied_config(), DEVICES);
         let (mut nodes, group, first_round) = settled_group(&mut memories);
         let own = from_node(&first_round, SECOND);
-        let higher = session_in(&own).boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+        let higher = session_in(&own).boot_count.plus(TEST_COPIED_KEYS);
         let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
         taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
         // The session of the raised boot count ends before it is announced, or its record is not written.
@@ -1020,7 +1020,7 @@ fn evidence_about_the_own_key_waits_for_the_first_session_announced() {
         }
         nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
         // The next one takes the same boot count, with which nothing was announced: the evidence is whole.
-        assert_eq!(nodes[SECOND].core.state().boot_count, higher, "{record_written}");
+        assert_eq!(nodes[SECOND].core.state().boot_count, Some(higher), "{record_written}");
         let (mut announced, mut evidence) = (None, None);
         for _ in 0..MOST_OUTPUTS {
             if let Some(record) = poll_record(&mut nodes[SECOND].core) {
@@ -1069,7 +1069,7 @@ pub(super) fn reference_record(node: &Node<'_>) -> Vec<u8> {
 }
 
 /// The lines a group state certificate in `record` revokes.
-pub(super) fn revoked_in(record: &[u8]) -> Vec<u16> {
+pub(super) fn revoked_in(record: &[u8]) -> Vec<LineIndex> {
     let message = &record[super::group::with_header(0)..];
     let AnyMessage::GroupStateCertificate(certificate) = AnyMessage::decode(message, first_suite()).unwrap() else {
         panic!("not a certificate")
@@ -1078,9 +1078,9 @@ pub(super) fn revoked_in(record: &[u8]) -> Vec<u16> {
 }
 
 /// The line of the first group member.
-pub(super) const FIRST_LINE: u16 = 0;
+pub(super) const FIRST_LINE: LineIndex = LineIndex::FIRST;
 /// The line of the second group member.
-const SECOND_LINE: u16 = 1;
+const SECOND_LINE: LineIndex = LineIndex::of(1);
 
 #[test]
 fn the_host_keeps_evidence_revokes_the_line_and_passes_the_evidence_to_the_members_it_concerns() {
@@ -1249,9 +1249,9 @@ const EVIDENCE_HOST: usize = 3;
 fn the_host_sends_evidence_only_to_members_that_exchange_packets_with_the_copied_device() {
     let mut memories = memories(&copied_host_config(), EVIDENCE_DEVICES);
     let mut nodes = nodes_in(&mut memories, copied_host_config());
-    let host_line = u16::try_from(EVIDENCE_HOST).unwrap();
+    let host_line = LineIndex::at(EVIDENCE_HOST).unwrap();
     let mut group = group_of(&nodes, host_line);
-    let line = |position: usize| u16::try_from(position).unwrap();
+    let line = |position: usize| LineIndex::at(position).unwrap();
     group.lines[FIRST].permissions = vec![line(BESIDE), host_line];
     group.lines[APART].permissions = vec![host_line];
     // The member beside exchanges packets with the copied one by the permission of the copied one.
@@ -1279,7 +1279,7 @@ fn the_host_sends_evidence_only_to_members_that_exchange_packets_with_the_copied
     for (member, other) in [(APART, BESIDE), (BESIDE, APART)] {
         let device = nodes[member].device();
         let slot = slot_of(&nodes[EVIDENCE_HOST].core, &device);
-        nodes[EVIDENCE_HOST].core.peer_table[slot].peer.as_mut().unwrap().line_index = line(other);
+        nodes[EVIDENCE_HOST].core.peer_table[slot].peer.as_mut().unwrap().line_index = Some(line(other));
     }
     let earlier = from_node(&first_round, FIRST);
     let later = second_session(&nodes[FIRST], &group, &earlier);
@@ -1440,7 +1440,7 @@ fn whole_evidence_about_the_own_key_is_taken_while_its_slot_waits_for_the_own_an
     // announcement of that boot count, which waits for the record of the boot count.
     let own_boot_count = nodes[SECOND].core.state().boot_count;
     let copy = second_session(&nodes[SECOND], &group, &own);
-    let higher = SessionAnnouncement { boot_count: own_boot_count + 1, ..session_in(&copy) };
+    let higher = SessionAnnouncement { boot_count: own_boot_count.unwrap().plus(1), ..session_in(&copy) };
     let higher = signed_again(&nodes[SECOND], &group, &higher);
     taken_as_evidence(&mut nodes, SECOND, FIRST, &higher);
     // Whole evidence about the own key comes meanwhile: it is taken, and stops the device.
@@ -1493,7 +1493,7 @@ fn an_announcement_under_the_own_key_with_the_longest_tail_stops_the_device_and_
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let own = from_node(&first_round, SECOND);
     let session = session_in(&own);
-    let higher = session.boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+    let higher = session.boot_count.plus(TEST_COPIED_KEYS);
     let tailed = |nodes: &[Node<'_>], tail: &[u8]| {
         let later = SessionAnnouncement { minor_version: OWN_MINOR_VERSION + 1, boot_count: higher, tail, ..session };
         signed_again(&nodes[SECOND], &group, &later)

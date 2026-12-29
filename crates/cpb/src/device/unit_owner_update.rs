@@ -36,16 +36,16 @@ use super::unit_session_support::{START, Sent, poll_message};
 use super::unit_state::{EARLIER, LATER, anyone, host_line_message};
 use super::unit_support::*;
 use crate::codec::{
-    Announcement, AnyMessage, Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, MessageKind,
-    OWN_MINOR_VERSION, OwnerKeyUpdate, Reader,
+    Announcement, AnyMessage, Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, LineIndex,
+    MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate, Reader,
 };
 use crate::status::Status;
 
 /// The first epoch of the tests as the index of a record.
 const FIRST_INDEX: u32 = 2;
 /// The lines of the first member and of the host.
-const FIRST_LINE: u16 = 0;
-const FORMER_HOST_LINE: u16 = 2;
+const FIRST_LINE: LineIndex = LineIndex::FIRST;
+const FORMER_HOST_LINE: LineIndex = LineIndex::of(2);
 /// The epoch after it.
 const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 /// The records of an owner key update before the core takes it.
@@ -73,7 +73,7 @@ fn the_host_moves_the_group_to_the_next_epoch_and_stays_its_host() {
         assert_eq!(storages[HOST].store_next(&mut nodes[HOST].core), Some(expected));
     }
     let state = nodes[HOST].core.state();
-    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Host, NEXT_EPOCH, EARLIER));
+    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Host, NEXT_EPOCH, Some(EARLIER)));
     storages[HOST].store_all(&mut nodes[HOST]);
     assert_eq!(nodes[HOST].event_kinds(), [EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED]);
     assert!(!storages[HOST].has(RecordKind::ApprovedChange));
@@ -98,7 +98,7 @@ fn the_host_moves_the_group_to_the_next_epoch_and_stays_its_host() {
     settle_stored(&mut nodes, &mut storages);
     for member in [FIRST, SECOND] {
         let state = nodes[member].core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, NEXT_EPOCH, EARLIER));
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, NEXT_EPOCH, Some(EARLIER)));
     }
 
     // The first group state of the epoch is numbered from the start.
@@ -106,7 +106,10 @@ fn the_host_moves_the_group_to_the_next_epoch_and_stays_its_host() {
     bring_up(&mut nodes, &mut storages);
     for node in &nodes {
         let state = node.core.state();
-        assert_eq!((state.epoch, state.group_state_number, state.ready), (NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER, true));
+        assert_eq!(
+            (state.epoch, state.group_state_number, state.ready),
+            (NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER), true)
+        );
     }
 }
 
@@ -126,7 +129,10 @@ fn a_member_is_told_of_no_group_state_of_an_epoch_before_that_of_its_session() {
     give(&mut nodes[FIRST].core, &anyone_at(), &made.bytes).unwrap();
     storages[FIRST].store_all(&mut nodes[FIRST]);
     let stands = |node: &Node<'_>| (node.core.state().epoch, node.core.state().group_state_number);
-    assert_eq!([HOST, FIRST].map(|node| stands(&nodes[node])), [(NEXT_EPOCH, LATER), (NEXT_EPOCH, EARLIER)]);
+    assert_eq!(
+        [HOST, FIRST].map(|node| stands(&nodes[node])),
+        [(NEXT_EPOCH, Some(LATER)), (NEXT_EPOCH, Some(EARLIER))]
+    );
     // The member shows an earlier group state than that of the host, which is of the epoch before too.
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     assert_eq!(kind_of(&announcement), MessageKind::AnnouncementWithLine);
@@ -146,7 +152,7 @@ fn a_member_is_told_of_no_group_state_of_an_epoch_before_that_of_its_session() {
     assert_eq!(host_lines.len(), 1);
     give_to(&mut nodes, FIRST, HOST, &host_lines[0]).unwrap();
     storages[FIRST].store_all(&mut nodes[FIRST]);
-    assert_eq!(stands(&nodes[FIRST]), (NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[FIRST]), (NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
 }
 
 /// The address of a device that only carries messages.
@@ -230,9 +236,9 @@ fn a_lost_or_failed_record_leaves_no_half_of_an_owner_key_update() {
     write_every_part_of_every_set(&config, &keys, &storages[HOST], &begin, &reached);
     let number = |held: &Held| (held.0, held.1, held.2);
     // Before the record of what was approved, and from it on.
-    assert_eq!(number(&reached[0]), (Role::Host, TEST_EPOCH, EARLIER));
+    assert_eq!(number(&reached[0]), (Role::Host, TEST_EPOCH, Some(EARLIER)));
     let after = reached.last().unwrap();
-    assert_eq!(number(after), (Role::Host, NEXT_EPOCH, EARLIER));
+    assert_eq!(number(after), (Role::Host, NEXT_EPOCH, Some(EARLIER)));
     assert!(reached.len() > UPDATE_RECORDS.len());
     assert!(reached.iter().skip(1).all(|held| held == after), "{reached:?}");
 
@@ -275,7 +281,10 @@ fn updates_that_follow_one_another_all_go_to_all_devices_from_a_host_that_keeps_
         approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
         bring_up(&mut nodes, &mut storages);
         for state in nodes.iter().map(|node| node.core.state()) {
-            assert_eq!((state.epoch, state.group_state_number, state.ready), (last, FIRST_GROUP_STATE_NUMBER, true));
+            assert_eq!(
+                (state.epoch, state.group_state_number, state.ready),
+                (last, Some(FIRST_GROUP_STATE_NUMBER), true)
+            );
         }
         let updates = storages[HOST].kept().iter().filter(|(kind, _)| *kind == RecordKind::OwnerKeyUpdate).count();
         assert_eq!(u32::try_from(updates).unwrap(), kept.min(u32::from(last.checked_sub(TEST_EPOCH).unwrap())));
@@ -464,7 +473,7 @@ fn a_group_state_and_a_group_closure_do_not_wait_for_each_other_to_be_signed() {
         (request.request_id, keys.sign(request.public_key, request.signed_content))
     };
     approve_state(host, &mut storages[HOST], &keys);
-    assert_eq!(host.core.state().group_state_number, number + 1);
+    assert_eq!(host.core.state().group_state_number, number.map(|number| number.plus(1)));
     // The closure of the epoch still stands.
     host.core.supply_signature(closure, &signature).unwrap();
     let mut sent = core::iter::from_fn(|| poll_message(&mut host.core));
@@ -864,7 +873,7 @@ fn a_host_lost_after_its_own_update_starts_wherever_the_power_goes_before_its_gr
         });
         storage.store_all(&mut node);
         let state = node.core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, LATER));
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, Some(LATER)));
         assert_eq!(storage.bytes_of(RecordKind::Group, 0), later.group_record());
         assert!(!storage.has(RecordKind::FullGroupState) && !storage.has(RecordKind::HostedGroup));
     }
@@ -909,7 +918,11 @@ fn a_former_host_starts_as_a_member_with_what_a_core_that_deleted_too_early_left
         let mut node = storage.try_start(&mut memory, config).unwrap_or_else(|status| panic!("{status:?}, {kept:?}"));
         storage.store_all(&mut node);
         let state = node.core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, LATER), "{kept:?}");
+        assert_eq!(
+            (state.role, state.epoch, state.group_state_number),
+            (Role::Member, later.epoch, Some(LATER)),
+            "{kept:?}"
+        );
         assert_eq!(storage.bytes_of(RecordKind::Group, 0), later.group_record());
         assert!(!storage.kept().iter().any(|(kind, _)| is_of_a_host(kind)), "{kept:?}");
     }

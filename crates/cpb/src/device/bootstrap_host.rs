@@ -40,8 +40,8 @@ use super::session::held_group;
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    BootstrapDeviceAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH, NewDeviceAnnouncement, PacketContent,
-    SliceWriter, label,
+    BootstrapDeviceAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH, NewDeviceAnnouncement, Number,
+    PacketContent, SliceWriter, label,
 };
 use crate::status::Status;
 
@@ -439,7 +439,7 @@ impl Core<'_> {
         slot: usize,
         device: KeyReference,
         session: KeyReference,
-        boot_count: u32,
+        boot_count: Number,
     ) -> Result<Option<Repeated>, Rule> {
         let Some(exchange) = self.exchange(slot) else { return Ok(None) };
         if exchange.device != device {

@@ -25,7 +25,8 @@ use super::unit_pipes_support::{Node, collect, fill_events, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START, join_as_host};
 use super::unit_support::{Memory, built_suites, first_suite, load_at, poll_record};
 use crate::codec::{
-    AnyMessage, BootstrappingCodeNamedDevice, MAX_DISPLAY_NAME_LENGTH, MAX_TAIL_LENGTH, MessageKind, OWN_MINOR_VERSION,
+    AnyMessage, BootstrappingCodeNamedDevice, MAX_DISPLAY_NAME_LENGTH, MAX_TAIL_LENGTH, MessageKind, Number,
+    OWN_MINOR_VERSION,
 };
 use crate::status::Status;
 
@@ -34,7 +35,7 @@ const PAIR: usize = 2;
 /// A host and two new devices.
 const THREE: usize = 3;
 /// The group state of the host.
-const SHOWN: u32 = 2;
+const SHOWN: Number = Number::of(2);
 /// Milliseconds of a second.
 const MILLISECONDS: u64 = 1000;
 /// The bit flipped to make another value of a field.
@@ -312,7 +313,7 @@ fn a_new_device_begins_with_a_code_and_a_name_that_are_whole() {
     let new = &mut nodes[NEW].core;
     for (code, name) in [(&code[..], &[][..]), (&code, &too_long), (&code[1..], PROPOSED_NAME), (&[], PROPOSED_NAME)] {
         assert_eq!(new.start_bootstrapping(START, code, name), Err(Status::InvalidArgument));
-        assert_eq!(new.state().boot_count, 0, "no session began");
+        assert_eq!(new.state().boot_count, None, "no session began");
     }
     new.start_bootstrapping(START, &code, &longest).unwrap();
     assert_eq!(settle_all(&mut nodes).1, []);
@@ -358,7 +359,7 @@ fn a_code_of_a_later_minor_version_with_too_long_a_tail_begins_nothing() {
         let new = &mut nodes[NEW].core;
         assert_eq!(new.start_bootstrapping(START, &refused, &name), Err(Status::Capacity), "{suite:?}");
         assert_eq!(new.last_error().unwrap().rule, Rule::Capacity, "{suite:?}");
-        assert!(new.bootstrapping.is_none() && new.state().boot_count == 0, "{suite:?}");
+        assert!(new.bootstrapping.is_none() && new.state().boot_count.is_none(), "{suite:?}");
         assert_eq!(new.start_bootstrapping(START, &taken, &name), Ok(()), "{suite:?}");
     }
 }
@@ -395,7 +396,7 @@ fn a_new_device_takes_no_group_that_names_its_own_confirming_key_as_its_recovery
             let new = &mut nodes[NEW].core;
             assert_eq!(new.start_bootstrapping(START, &code, PROPOSED_NAME), Err(Status::InvalidArgument));
             assert_eq!(new.last_error().unwrap().rule, Rule::RecoveryKey);
-            assert_eq!(new.state().boot_count, 0, "no session began");
+            assert_eq!(new.state().boot_count, None, "no session began");
         }
         // With a code of the new device, the announcement of the host is the first to name the Group.
         let own = issue_own(&mut nodes[NEW]);
@@ -728,7 +729,7 @@ fn a_code_that_names_the_group_of_another_epoch_is_not_answered() {
     let suite = first_suite();
     // The code as a host of the epoch after wrote it, with the same secret.
     let read = read_code(&code, suite).unwrap();
-    let next = group.naming_recovery_key().in_next_epoch(1);
+    let next = group.naming_recovery_key().in_next_epoch(Number::FIRST);
     let host = nodes[HOST].device();
     let names = CodeNames::ByHost { group: next.group(), host: host.as_bytes(), new_device: None };
     let mut other = Bytes::default();

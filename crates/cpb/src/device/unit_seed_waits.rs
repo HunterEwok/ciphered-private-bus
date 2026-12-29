@@ -18,13 +18,13 @@ use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, collect, discarded_by, from_node, give_to, memories};
 use super::unit_session_support::START;
 use super::unit_support::{Memory, poll_record};
-use crate::codec::MessageKind;
+use crate::codec::{MessageKind, Number};
 use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
 /// The group state of the host when it bootstraps the device.
-const SHOWN: u32 = 2;
+const SHOWN: Number = Number::of(2);
 /// The code of the platform for a write that failed.
 const PLATFORM_CODE: i32 = 28;
 

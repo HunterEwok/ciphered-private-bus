@@ -22,7 +22,8 @@ use super::unit_kept::kept_records;
 use super::unit_session_support::{SESSION_ENTROPY_BYTE, START, external_core};
 use super::unit_support::*;
 use crate::codec::{
-    AnnouncedSession, Announcement, CopiedKeyEvidence, Element, OWN_MINOR_VERSION, Reader, SessionAnnouncement,
+    AnnouncedSession, Announcement, CopiedKeyEvidence, Element, LineIndex, Number, OWN_MINOR_VERSION, Reader,
+    SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::tests::sign_signed;
@@ -35,9 +36,9 @@ const INPUT_KEPT_UPDATES: u32 = 2;
 /// The lines of the group of the test.
 const INPUT_MEMBERS: usize = 3;
 /// The line of the device of the test, and the host's.
-const OWN_LINE: u16 = 0;
+const OWN_LINE: LineIndex = LineIndex::FIRST;
 /// The host's line.
-const INPUT_HOST_LINE: u16 = 2;
+const INPUT_HOST_LINE: LineIndex = LineIndex::of(2);
 /// The changes of each kind made to each record: positions changed, lengths cut to.
 const CHANGES_PER_RECORD: usize = 12;
 /// The part length in which records are given back.
@@ -234,7 +235,8 @@ fn no_record_given_back_makes_the_core_panic() {
     // The record of the removal of the member stops it before its session.
     let mut removed_records = member_group.member_records(OWN_LINE);
     let removed_kind = u16::try_from(RecordKind::Removed.value()).unwrap();
-    let removed = [&removed_kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.to_be_bytes()].concat();
+    let removed =
+        [&removed_kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.get().to_be_bytes()].concat();
     removed_records.push((RecordKind::Removed, removed));
     // A host that kept the updates of two epochs before, and was the host in one before those.
     let mut epochs = vec![host_group.naming_recovery_key()];
@@ -281,12 +283,12 @@ fn no_record_given_back_makes_the_core_panic() {
 /// of the evidence about the own key, past every place, and the largest.
 const OTHER_INDEXES: [u32; 4] = [1, INPUT_COPIED_KEYS, INPUT_COPIED_KEYS + 1, u32::MAX];
 /// The number of the group state whose removal the removed record names.
-const REMOVING: u32 = 7;
+const REMOVING: Number = Number::of(7);
 
 /// The number of the group state of each later epoch.
-const NEXT_NUMBER: u32 = 8;
+const NEXT_NUMBER: Number = Number::of(8);
 /// The boot count of the announcements of the evidence the test makes.
-const RECORD_BOOT_COUNT: u32 = 3;
+const RECORD_BOOT_COUNT: Number = Number::of(3);
 /// A byte of the first `session_key` value of that evidence.
 const FIRST_SESSION_BYTE: u8 = 0x11;
 /// A byte of the second.

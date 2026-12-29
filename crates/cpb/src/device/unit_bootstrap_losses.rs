@@ -99,7 +99,7 @@ impl Pair<'_, '_> {
         host.core.draft_begin().unwrap();
         if let Some(number) = number {
             let line = host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-            host.core.draft_set_permissions(line, HOST_LINE, 1, true).unwrap();
+            host.core.draft_set_permissions(line.get(), HOST_LINE.get(), 1, true).unwrap();
         }
         host.core.approve_draft(self.now, &self.keys.owner_of(&host.core)).unwrap();
         assert_eq!(self.keys.answer(&mut host.core), [(MessageKind::GroupState, SIGNING_KEY_OWNER)]);
@@ -137,9 +137,9 @@ fn run(memories: &mut [Memory], short: bool, lost: usize) -> usize {
             // The host has begun its next session once this one has lasted as long as it may.
             pair.go_on(u64::from(NEW_LIFETIME).checked_mul(MILLISECONDS_PER_SECOND).unwrap());
         }
-        number = number.checked_add(1).unwrap();
-        let what = format!("message {lost} lost, short code: {short}, group state {number}");
-        assert_eq!(stands(&pair.nodes[NEW]), (Role::Member, FIRST_EPOCH, number), "{what}");
+        number = number.plus(1);
+        let what = format!("message {lost} lost, short code: {short}, group state {number:?}");
+        assert_eq!(stands(&pair.nodes[NEW]), (Role::Member, FIRST_EPOCH, Some(number)), "{what}");
         assert!(pair.nodes.iter().all(|node| node.core.state().ready), "{what}");
     }
     let passed = pair.passed;

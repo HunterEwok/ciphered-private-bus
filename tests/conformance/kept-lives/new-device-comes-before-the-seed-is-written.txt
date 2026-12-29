@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# A new device comes to a host whose write of the random seed failed at its startup: the core asks for the write again,
-# and the new device is admitted once the session began.
+# A new device comes to a host whose write of the random seed failed at its startup: the host discards its announcement
+# until the session is started again, takes it then, and the new device is admitted.
 suite 0x0001
 beginning new-group
 end working

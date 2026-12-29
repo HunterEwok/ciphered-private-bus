@@ -3,8 +3,9 @@
 
 //! A host that has no random seed of its startup stored yet (api.md 2.5, 5.2). Without a random seed and without
 //! random bytes it begins no session, and what waits in its records waits on: once it has the bytes, it begins the
-//! session and goes on with what the group owner approved. And a host whose write of the random seed failed asks
-//! again when a new device comes, whose announcement it takes once the seed is written.
+//! session and goes on with what the group owner approved. While the write that its session waits for has failed, it
+//! discards the announcements of new devices, until the application starts the session again; while that write
+//! waits for its confirmation, it asks for the announcement again.
 
 #![deny(
     clippy::unwrap_used,
@@ -19,15 +20,15 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::update_owner_key_in_flight;
 use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
-use cpb_conformance::states::snapshot;
+use cpb_conformance::states::{done_in_place_of_a_discard, snapshot};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::struct_size;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{AfterPowerLoss, RecordStore};
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
-    CPB_MIN_ENTROPY_LENGTH, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role,
-    cpb_status, cpb_store,
+    CPB_MIN_ENTROPY_LENGTH, CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_record_kind,
+    cpb_role, cpb_status, cpb_store,
 };
 
 /// The seed of every run in this file.
@@ -218,13 +219,20 @@ fn seed_not_written(world: &mut World, test: &str, host: usize, failed_at: Faile
     )
 }
 
-/// The first announcement of a new device that comes with a code of `kind`; nobody was given it yet. A code that
-/// the host has to hold before is made `before` the host's write fails, one that it may take later after it.
-fn announcement_after_a_failed_write(
+/// Whether new devices of `suite` come by such a code.
+fn goes_with(suite: cpb_cipher_suite, kind: Code) -> bool {
+    kind != Code::Short || short_code_digits(suite) > 0
+}
+
+/// The first announcement of a new device that comes with a code of `kind`; nobody was given it yet. `keeps_the_seed`
+/// makes the write of the host's random seed fail or wait: a code of the host is issued before it, any other one is
+/// accepted after it.
+fn announcement_after(
     world: &mut World,
     test: &str,
     (host, device): (usize, usize),
-    (kind, failed_at): (Code, FailedAt),
+    kind: Code,
+    keeps_the_seed: impl FnOnce(&mut World) -> Result<(), Failure>,
 ) -> Result<Envelope, Failure> {
     let mut code = Vec::new();
     let mut digits = String::new();
@@ -245,7 +253,7 @@ fn announcement_after_a_failed_write(
             digits = issued;
         }
     }
-    seed_not_written(world, test, host, failed_at)?;
+    keeps_the_seed(world)?;
     let _ = world.take_in_flight();
     let mark = world.mark();
     let (accepted, begun) = match kind {
@@ -268,104 +276,155 @@ fn announcement_after_a_failed_write(
     sent.ok_or_else(|| Failure::from("the new device sent no announcement"))
 }
 
-/// One new device that comes to a host whose random seed was not written; what was seen, and whether it went as
-/// the text says.
-fn comes_after_a_failed_write(
-    test: &str,
-    suite: cpb_cipher_suite,
-    kind: Code,
-    failed_at: FailedAt,
-) -> Result<(World, String, bool), Failure> {
-    let mut world = World::new(SEED);
-    let mut group = hosted_group(&mut world, test, suite)?;
-    let host = group.host.device;
-    let device = new_device(&mut world, test, "new device", suite)?;
-    let announcement = announcement_after_a_failed_write(&mut world, test, (host, device), (kind, failed_at))?;
-    let participant = Participant::Device(host);
-    let mark = world.mark();
-    let first = world.inject(participant, &announcement.from_address, announcement.bytes.clone())?.status;
-    settle_network(&mut world, test)?;
-    // In a later session the host has random values, and api.md 5.2 names the call that brings the write again.
-    let started = if failed_at == FailedAt::ALaterSession { Some(world.start_session(host)?.status) } else { None };
-    settle_network(&mut world, test)?;
-    let asked = world.stores_asked_since(participant, mark).iter().any(|(name, _)| name.kind == SEED_RECORD.0);
-    let writes = world.writes_since(participant, mark);
-    // The host keeps no message that it had no random values for: the application gives it again.
-    let again = if reported_kind(&world, device, mark, BOOTSTRAPPED) {
-        None
-    } else {
-        Some(world.inject(participant, &announcement.from_address, announcement.bytes)?.status)
-    };
-    settle_network(&mut world, test)?;
-    let is_bootstrapped = reported_kind(&world, device, mark, BOOTSTRAPPED);
-    let admitted = if is_bootstrapped { admit_held_devices(&mut world, test, &mut group)?.len() } else { 0 };
-    let observed = format!(
-        "{suite:?}, {kind:?}, the write failed at {failed_at:?}: the announcement {first:?}, a new session \
-         {started:?}, asked for the write again: {asked}, written {writes:?}; the announcement given again {again:?}; \
-         bootstrapped {is_bootstrapped}, {admitted} admitted"
-    );
-    let is_told = failed_at == FailedAt::ALaterSession || first == cpb_status::CPB_STATUS_SEED_NOT_STORED;
-    Ok((world, observed, is_told && asked && writes == [true] && is_bootstrapped && admitted == 1))
+/// A new device in the network of a host, and its announcement.
+struct Came {
+    host: usize,
+    device: usize,
+    announcement: Envelope,
+    mark: usize,
 }
 
-/// Runs `comes_after_a_failed_write` for every cipher suite and every kind of code in `kinds`.
-fn new_devices_come(
+/// The announcement is given to the host again, and the network settles: what the host returned, whether the new
+/// device is bootstrapped, and how many devices the group owner admits.
+fn comes_again(
+    world: &mut World,
     test: &str,
-    claim: cpb_conformance::Claim<'_>,
-    failed_at: FailedAt,
-    kinds: &[Code],
-) -> Result<(), Failure> {
+    group: &mut Group,
+    came: Came,
+) -> Result<(cpb_status, bool, usize), Failure> {
+    let Came { host, device, announcement, mark } = came;
+    let again = world.inject(Participant::Device(host), &announcement.from_address, announcement.bytes)?.status;
+    settle_network(world, test)?;
+    let is_bootstrapped = reported_kind(world, device, mark, BOOTSTRAPPED);
+    let admitted = if is_bootstrapped { admit_held_devices(world, test, group)?.len() } else { 0 };
+    Ok((again, is_bootstrapped, admitted))
+}
+
+/// The write that the session of a host waits for failed, at a startup or later, and a new device comes. The
+/// session stays unannounced until `cpb_core_start_session` (api.md 5.2), and a host without a session has nothing to
+/// answer with: it discards the announcement, asks for nothing and keeps the code open. Once the session is
+/// started again and the record is written, the announcement given again brings the device into the group. A code
+/// that the host itself issued is gone with its power, so it is tried in a later session alone.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_without_a_session_discards_new_devices_until_it_starts_one() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/waiting_for_a_seed.rs::\
+         a_host_without_a_session_discards_new_devices_until_it_starts_one";
+    const RUNS: [(Code, FailedAt); 5] = [
+        (Code::OfTheHost, FailedAt::ALaterSession),
+        (Code::OfTheNewDevice, FailedAt::ALaterSession),
+        (Code::OfTheNewDevice, FailedAt::AStartup),
+        (Code::Short, FailedAt::ALaterSession),
+        (Code::Short, FailedAt::AStartup),
+    ];
     let suites = supported_suites();
-    require_suites(test, &suites)?;
+    require_suites(TEST, &suites)?;
+    let while_it_waits = required(
+        TEST,
+        &[],
+        "api.md 4.1, 5.2, 7.2, 7.3, A.5; format C.3",
+        "a host whose write of CPB_RECORD_BOOT_COUNT_AND_SEED for a session failed discards the first announcement of \
+         a new device: CPB_STATUS_DISCARDED, the log names CPB_CHECK_NONE, no message, no store request, no event and \
+         the same state snapshot",
+    );
+    let after_the_start = required(
+        TEST,
+        &[],
+        "api.md 5.2, 7.2, 7.3; format 8.2, 8.6, C.3",
+        "once cpb_core_start_session has brought the write again and it is confirmed, the same announcement is taken, \
+         and the new device is bootstrapped with the code, which stayed open, and admitted",
+    );
     let mut failed = Vec::new();
     for suite in suites {
-        let has_short_code = short_code_digits(suite) > 0;
-        for kind in kinds.iter().copied().filter(|kind| has_short_code || *kind != Code::Short) {
-            let (world, observed, held) = comes_after_a_failed_write(test, suite, kind, failed_at)?;
+        for (kind, failed_at) in RUNS.into_iter().filter(|(kind, _)| goes_with(suite, *kind)) {
+            let mut world = World::new(SEED);
+            let mut group = hosted_group(&mut world, TEST, suite)?;
+            let host = group.host.device;
+            let device = new_device(&mut world, TEST, "new device", suite)?;
+            let announcement = announcement_after(&mut world, TEST, (host, device), kind, |world| {
+                seed_not_written(world, TEST, host, failed_at)
+            })?;
+            let run = format!("{suite:?}, {kind:?}, the write failed at {failed_at:?}");
+            let mark = world.mark();
+            let message = (announcement.from_address.as_slice(), announcement.bytes.clone());
+            let check = cpb_check::CPB_CHECK_NONE;
+            if let Some(done) = done_in_place_of_a_discard(&mut world, while_it_waits, host, message, check)? {
+                failed.push(format!("{run}: in place of the discard {done}"));
+            }
+            settle_network(&mut world, TEST)?;
+            let started_at = world.mark();
+            let started = world.start_session(host)?.status;
+            settle_network(&mut world, TEST)?;
+            let writes = world.writes_since(Participant::Device(host), started_at);
+            let came = Came { host, device, announcement, mark };
+            let (again, is_bootstrapped, admitted) = comes_again(&mut world, TEST, &mut group, came)?;
+            let observed = format!(
+                "{run}: the session {started:?}, written {writes:?}; the announcement given again {again:?}; \
+                 bootstrapped {is_bootstrapped}, {admitted} admitted"
+            );
+            let held = [started, again] == [cpb_status::CPB_STATUS_OK; 2]
+                && writes == [true]
+                && is_bootstrapped
+                && admitted == 1;
+            if record(&world, after_the_start, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The same write of a startup only waits for its confirmation: the core has no random values yet, and
+/// `cpb_core_receive` of the announcement returns `CPB_STATUS_SEED_NOT_STORED`. Once the write is confirmed, the
+/// announcement given again brings the device into the group.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_device_comes_again_once_the_seed_is_confirmed() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/waiting_for_a_seed.rs::a_new_device_comes_again_once_the_seed_is_confirmed";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let claim = required(
+        TEST,
+        &[],
+        "api.md 2.5, 7.2, 7.3; format C.3",
+        "cpb_core_receive of the first announcement of a new device on a host whose write of \
+         CPB_RECORD_BOOT_COUNT_AND_SEED at its startup is not confirmed returns CPB_STATUS_SEED_NOT_STORED; given \
+         again after the confirmation it is taken, and the new device is bootstrapped and admitted",
+    );
+    let mut failed = Vec::new();
+    for suite in suites {
+        for kind in [Code::OfTheNewDevice, Code::Short].into_iter().filter(|kind| goes_with(suite, *kind)) {
+            let mut world = World::new(SEED);
+            let mut group = hosted_group(&mut world, TEST, suite)?;
+            let host = group.host.device;
+            let device = new_device(&mut world, TEST, "new device", suite)?;
+            let announcement = announcement_after(&mut world, TEST, (host, device), kind, |world| {
+                world.left_unconfirmed.push((host, SEED_RECORD));
+                world.lose_power(host)?;
+                let call = world.start_device(host, Start::default())?;
+                step_ok(world, TEST, "api.md 3.1", call)
+            })?;
+            let mark = world.mark();
+            let participant = Participant::Device(host);
+            let first = world.inject(participant, &announcement.from_address, announcement.bytes.clone())?.status;
+            world.left_unconfirmed.clear();
+            world.answer_held_stores(host)?;
+            settle_network(&mut world, TEST)?;
+            let came = Came { host, device, announcement, mark };
+            let (again, is_bootstrapped, admitted) = comes_again(&mut world, TEST, &mut group, came)?;
+            let observed = format!(
+                "{suite:?}, {kind:?}: the announcement {first:?}, given again after the confirmation {again:?}; \
+                 bootstrapped {is_bootstrapped}, {admitted} admitted"
+            );
+            let held = first == cpb_status::CPB_STATUS_SEED_NOT_STORED
+                && again == cpb_status::CPB_STATUS_OK
+                && is_bootstrapped
+                && admitted == 1;
             if record(&world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }
         }
     }
-    fail_if_any(test, SEED, &failed)
-}
-
-/// The write of the random seed of a host failed at its startup, and the announcement of a new device comes: the
-/// host needs random values for the answer, returns `CPB_STATUS_SEED_NOT_STORED` and asks to write the record again;
-/// once it is written, it takes the announcement, and the new device gets into the group. A code that the host
-/// itself issued is gone with its power, so none is tried here.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_new_device_brings_the_failed_write_of_the_seed_again() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/waiting_for_a_seed.rs::a_new_device_brings_the_failed_write_of_the_seed_again";
-    let claim = required(
-        TEST,
-        &[],
-        "api.md 2.5, 5.2, 7.2, 7.3; format C.3",
-        "cpb_core_receive of the announcement of a new device on a host whose write of \
-         CPB_RECORD_BOOT_COUNT_AND_SEED failed at its startup returns CPB_STATUS_SEED_NOT_STORED, and \
-         cpb_core_poll_store gives the write of that record again; once it is confirmed the same announcement is \
-         taken, and the new device is bootstrapped and admitted",
-    );
-    new_devices_come(TEST, claim, FailedAt::AStartup, &[Code::OfTheNewDevice, Code::Short])
-}
-
-/// The write of the record failed at a later session, which stays unannounced, and the announcement of a new device
-/// comes. Whatever the host makes of it, it loses neither the device nor the code: once the application starts the
-/// session again and the record is written, the announcement given again gets its answer.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_new_device_is_not_lost_in_a_session_that_waits_for_its_record() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/waiting_for_a_seed.rs::\
-         a_new_device_is_not_lost_in_a_session_that_waits_for_its_record";
-    let claim = required(
-        TEST,
-        &[],
-        "api.md 5.2, 7.2, 7.3; format 8.2, C.3",
-        "a new device whose announcement comes to a host while the record of a later session is not written is \
-         bootstrapped and admitted once cpb_core_start_session has brought the write again, it is confirmed, and the \
-         announcement is given again",
-    );
-    new_devices_come(TEST, claim, FailedAt::ALaterSession, &[Code::OfTheHost, Code::OfTheNewDevice, Code::Short])
+    fail_if_any(TEST, SEED, &failed)
 }

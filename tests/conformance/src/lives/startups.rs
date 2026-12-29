@@ -137,8 +137,8 @@ impl Life {
     }
 
     /// The power of the host fails, and so does the write of its random seed at its next start; a new device begins
-    /// with a code of its own, which the host accepted: its announcement brings the write again. Then the
-    /// application starts the session again, and the announcement is given again.
+    /// with a code of its own, which the host accepted. The host has no session and discards its announcement; once the
+    /// application has started the session again, it takes the announcement given again.
     pub(super) fn new_device_without_a_seed(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         let host = self.group.host.device;
         // A host answers no new device before it holds a group state of its epoch.
@@ -173,18 +173,22 @@ impl Life {
             let told = world.inject(participant, &announcement.from_address, announcement.bytes.clone())?.status;
             let asked = world.stores_asked_since(participant, mark);
             self.meet(CAME_WITHOUT_A_SEED);
+            let started = world.start_session(host)?.status;
+            let again = world.inject(participant, &announcement.from_address, announcement.bytes)?.status;
             step(
                 world,
                 test,
-                "api.md 2.5, 5.2, 7.2; format C.3",
-                "the announcement of a new device to a host whose write of the random seed failed gives \
-                 CPB_STATUS_SEED_NOT_STORED, and the core asks for that write again",
-                &format!("the announcement {told:?}, then asked for {asked:?}"),
-                told == cpb_status::CPB_STATUS_SEED_NOT_STORED
-                    && asked.iter().any(|(name, is_write)| name.kind == SEED_RECORD.0 && *is_write),
+                "api.md 5.2, 7.2; format 8.2, C.3",
+                "a host whose write for its session failed discards the announcement of a new device and asks for no \
+                 record; once cpb_core_start_session has brought the write again, it takes the same announcement",
+                &format!(
+                    "the announcement {told:?}, then asked for {asked:?}; the session {started:?}, the announcement \
+                     given again {again:?}"
+                ),
+                told == cpb_status::CPB_STATUS_DISCARDED
+                    && asked.is_empty()
+                    && [started, again] == [cpb_status::CPB_STATUS_OK; 2],
             )?;
-            world.start_session(host)?;
-            world.inject(participant, &announcement.from_address, announcement.bytes)?;
         } else {
             world.start_session(host)?;
         }

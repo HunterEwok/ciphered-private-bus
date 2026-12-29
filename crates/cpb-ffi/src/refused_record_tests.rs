@@ -20,7 +20,8 @@ use cpb::device::names::{DiagnosticsMode, RecordKind};
 use cpb::status::Status;
 
 use crate::core_api::*;
-use crate::core_overlap_tests::{ROOM, call, own_config};
+use crate::core_input_tests::Reads;
+use crate::core_overlap_tests::{InRoom, ROOM, call, own_config};
 use crate::core_tests::{
     Memory, NO_SUCH_STORE, PolledRecord, START_TIME, load, make_core, set_external_key, store_all, suite_values,
 };
@@ -99,7 +100,7 @@ fn records_of_a_key() -> Vec<PolledRecord> {
     store_all(core)
 }
 
-/// A core that took its device key and refused another record, with its memory.
+/// A core that took the records of its device key and refused another record, with its memory.
 fn refusing_core() -> (Memory, *mut CoreHandle) {
     let suites = suite_values();
     let (memory, core) = make_core(&own_config(&suites));
@@ -111,33 +112,54 @@ fn refusing_core() -> (Memory, *mut CoreHandle) {
     (memory, core)
 }
 
-/// What each function answers on a core that refused a record, given what it takes in memory of the
-/// application.
-fn answers() -> Vec<(&'static str, Status)> {
-    #[allow(unused_mut, reason = "a build of the host has more calls")]
-    let (mut plain, mut reading, mut writing) =
-        (plain_calls(), core_input_tests::calls_that_read(), core_overlap_tests::calls_with_an_output());
-    #[cfg(feature = "host")]
-    {
-        plain.extend(of_a_host::plain_calls());
-        reading.extend(core_input_tests::of_a_host::calls_that_read());
-        writing.extend(core_overlap_tests::of_a_host::calls_with_an_output());
+/// Every call of the interface on a core.
+struct Calls {
+    plain: Vec<Plain>,
+    reading: Vec<Reads>,
+    writing: Vec<InRoom>,
+}
+
+impl Calls {
+    fn of_this_build() -> Self {
+        #[allow(unused_mut, reason = "a build of the host has more calls")]
+        let mut calls = Self {
+            plain: plain_calls(),
+            reading: core_input_tests::calls_that_read(),
+            writing: core_overlap_tests::calls_with_an_output(),
+        };
+        #[cfg(feature = "host")]
+        {
+            calls.plain.extend(of_a_host::plain_calls());
+            calls.reading.extend(core_input_tests::of_a_host::calls_that_read());
+            calls.writing.extend(core_overlap_tests::of_a_host::calls_with_an_output());
+        }
+        calls
     }
+
+    /// The names of the functions called.
+    #[cfg(all(feature = "host", feature = "key-in-library"))]
+    fn functions(&self) -> impl Iterator<Item = &'static str> {
+        let plain = self.plain.iter().map(|(name, _)| *name);
+        let reading = self.reading.iter().map(|(name, _)| *name);
+        plain.chain(reading).chain(self.writing.iter().map(|case| case.name)).map(function_of)
+    }
+}
+
+/// What each function answers on `core`, given what it takes in memory of the application. One core answers
+/// all of them: a core for each call takes Miri most of an hour.
+fn answers(calls: Calls, core: *mut CoreHandle) -> Vec<(&'static str, Status)> {
     let mut answers = Vec::new();
-    for (name, call) in plain {
-        let (_memory, core) = refusing_core();
+    for (name, call) in calls.plain {
         answers.push((name, status_of(call(core))));
     }
-    for (name, call) in reading {
-        let (_memory, core) = refusing_core();
+    for (name, call) in calls.reading {
         let mut place = Memory::new(ROOM);
         let start = core_input_tests::start();
         // SAFETY: the place is longer than what is written.
         unsafe { place.start().cast::<u8>().copy_from_nonoverlapping(start.as_ptr(), start.len()) };
         answers.push((name, status_of(call(core, place.start().cast_const()))));
     }
-    for case in writing {
-        let (_memory, core) = refusing_core();
+    for case in calls.writing {
         let mut place = Memory::new(ROOM);
         if case.stated_size != 0 {
             // SAFETY: the place is aligned and holds a `uint32_t`.
@@ -150,13 +172,14 @@ fn answers() -> Vec<(&'static str, Status)> {
 }
 
 /// The name of the function in the name of a case.
-fn function_of(name: &str) -> &str {
+fn function_of(name: &'static str) -> &'static str {
     name.split(',').next().unwrap()
 }
 
 #[test]
 fn after_a_refused_record_every_call_but_the_four_named_answers_wrong_state() {
-    let answers = answers();
+    let (_memory, core) = refusing_core();
+    let answers = answers(Calls::of_this_build(), core);
     let otherwise: Vec<_> = answers
         .iter()
         .filter(|(name, status)| !SERVED.contains(&function_of(name)) && *status != Status::WrongState)
@@ -166,7 +189,6 @@ fn after_a_refused_record_every_call_but_the_four_named_answers_wrong_state() {
     for name in ["cpb_core_get_state", "cpb_core_poll_log", "cpb_core_last_error"] {
         assert!(answers.iter().any(|(case, status)| (*case, *status) == (name, Status::Ok)), "{name}");
     }
-    let (_memory, core) = refusing_core();
     assert_eq!(status_of(call!(cpb_core_wipe(core))), Status::Ok);
 }
 
@@ -185,7 +207,7 @@ fn the_calls_of_the_test_are_those_of_the_header() {
             matches!(first, "cpb_core *core" | "const cpb_core *core" | "cpb_core **core").then_some(name)
         })
         .collect();
-    let mut called: BTreeSet<&str> = answers().iter().map(|(name, _)| function_of(name)).collect();
+    let mut called: BTreeSet<&str> = Calls::of_this_build().functions().collect();
     called.extend(SERVED);
     assert_eq!(called, of_the_header);
 }

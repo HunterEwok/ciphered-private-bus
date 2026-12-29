@@ -27,6 +27,7 @@ use cpb_simulator::{AdmissionRequest, DeviceConfig, Participant, Start};
 use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_event_kind, cpb_key_location, cpb_message_kind};
 
 use crate::Failure;
+use crate::format_numbers::MAX_TAIL_LENGTH;
 use crate::group::{
     CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, admit_held_devices,
     approve_first_state, approve_held_devices, begin_member_sessions, bootstrap_with_host_code, created_group_of,
@@ -99,8 +100,6 @@ pub struct Answer {
 
 /// The byte the tails of a later minor version are filled with.
 const TAIL_BYTE: u8 = 0x5a;
-/// The most bytes that a later minor version adds to one message (`max_tail_length`, format 3.3).
-pub const MAX_TAIL_LENGTH: usize = 256;
 /// The fewest bytes of a tail, and more than a device has to take.
 const SHORT_TAIL: usize = 1;
 const LONG_TAIL: usize = 289;

@@ -14,10 +14,10 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::MAX_TAIL_LENGTH;
 use cpb_conformance::catalog::{
     SHORT_CODE_WINDOW_SECONDS, short_code_digits, short_code_suites, skip_without_short_code,
 };
+use cpb_conformance::format_numbers::MAX_TAIL_LENGTH;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group,
     hosted_group_with, new_device, reported, settle_network, state_of, step_ok,

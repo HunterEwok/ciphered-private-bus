@@ -31,6 +31,7 @@ pub mod course;
 pub mod deliveries;
 pub mod event_orders;
 pub mod failed_requests;
+pub mod format_numbers;
 pub mod found;
 pub mod full_load;
 pub mod fuzz;

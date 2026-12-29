@@ -15,11 +15,12 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, MAX_TAIL_LENGTH, bytes_of, captured_host_group, join, owner_held_group_with_a_member,
-    start_and_pair, steps_since, supported_suites, took_step,
+    Captured, CapturedDevice, bytes_of, captured_host_group, join, owner_held_group_with_a_member, start_and_pair,
+    steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, remove_member, short_code_digits, short_code_suites};
 use cpb_conformance::core_commands::short_code_of;
+use cpb_conformance::format_numbers::MAX_TAIL_LENGTH;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, Member, begin_member_sessions, event_kinds, held_admission_requests, new_device_with,
     next_group_state, settle_network, state_of, step, step_ok,

@@ -75,7 +75,6 @@ NEW_DEVICE_EXCHANGES = frozenset({BOOTSTRAPPING, SHORT_CODE})
 ALL_DEVICES = {"kind": "all"}
 EMPTY_LINE_SET = {"list": [], "runs": [], "bitmap": b""}
 NO_NEIGHBORS = {"neighbors": []}
-FIRST_HOST_NUMBER = 1
 FIRST_TRANSFER_NUMBER = 1
 FIRST_PACKET_NUMBER = 1
 LAST_PACKET = 1
@@ -229,7 +228,7 @@ class Device:
         scheme = self.wire.suite.device_signature
         self.private_key, self.public_key = key_pair_of(scheme, self.random.take("device key", scheme.seed_length))
         self.reference = self.wire.key_reference(self.public_key)
-        self.boot_count = 0
+        self.boot_count = rules.FIRST_BOOT_COUNT - 1
         self.session: OwnSession | None = None
         # The group this device holds: its Group, group state, lines, names and certificate.
         self.group: dict[str, Any] | None = None
@@ -1453,7 +1452,7 @@ class Device:
         """Issues the first group state certificate of the group state it hosts (Section 6.7)."""
         if self.host is None:
             return
-        self.host.host_number = FIRST_HOST_NUMBER
+        self.host.host_number = rules.FIRST_HOST_NUMBER
         self.host.certificate = self.make_certificate({})
         self.certificate = self.host.certificate
         self.certificate_in_session = True
@@ -1986,7 +1985,7 @@ class Device:
         the owner key updates `updates` in place of its own if there are any."""
         full = self.wire.read("FullGroupState", full_group_state)
         links = [self.wire.read("OwnerKeyUpdate", update) for update in updates]
-        hosted = HostState(full, full["lines"], host_number=FIRST_HOST_NUMBER)
+        hosted = HostState(full, full["lines"], host_number=rules.FIRST_HOST_NUMBER)
         return self.update_as_host_of(hosted, device, held_number, links)
 
     def update_as_host_of(

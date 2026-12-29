@@ -72,9 +72,9 @@ FIRST_SUITE = 0x0001
 # Messages whose header, tail and cipher suite cases every file has: one signed by the group owner, one by a
 # device, one by the host and one unsigned, since the tail stands before a signature (Section 3.3)
 # whose length the suite sets. The first suite has these cases for every message.
-# The numbers that start at 1 and have no case of their own elsewhere.
-COUNTED_FROM_ONE = ("host_number", "boot_count")
 CASES_IN_EVERY_SUITE = ("GroupState", "SessionAnnouncement", "GroupStateCertificate", "KeyNotInGroup")
+# The value below the first of the numbers that have no case of their own elsewhere (Section 13.1).
+BELOW_THE_FIRST = {"host_number": rules.FIRST_HOST_NUMBER - 1, "boot_count": rules.FIRST_BOOT_COUNT - 1}
 # Values beyond the ranges of Section 13.1 and of the structures.
 END_OF_TRANSFER_OUT_OF_RANGE = 2
 BELOW_MIN_PBKDF_ITERATIONS = -1
@@ -951,9 +951,9 @@ class Cases:
         self.nested_beyond_cases()
 
     def number_cases(self) -> None:
-        """0 in every field of a number that starts at 1, and the line index that no group has in every
-        field of a line index, of each message and packet content that has the field."""
-        no_line = self.schema.numbers["max_members"]
+        """The value below the first in every field of a number that starts at 1, and the line index that no
+        group has in every field of a line index, of each message and packet content that has the field."""
+        no_line = rules.LAST_LINE_INDEX + 1
         for type_name in (*rules.MESSAGE_KINDS, *rules.PACKET_CONTENTS):
             if type_name == rules.PACKET_TYPE or not self.defined(type_name):
                 continue
@@ -961,7 +961,7 @@ class Cases:
                 (path, name): number
                 for path, field_type, item in structures_within(self.schema, type_name, self.sample(type_name))
                 for name, number in [
-                    *((name, 0) for name in COUNTED_FROM_ONE),
+                    *BELOW_THE_FIRST.items(),
                     *((name, no_line) for name in rules.line_index_fields(self.schema, field_type)),
                 ]
                 if name in item

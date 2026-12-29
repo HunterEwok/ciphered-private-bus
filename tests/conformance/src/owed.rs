@@ -298,7 +298,11 @@ impl Owed {
             (sender.is_some(), "the receiver holds another session of the sender, or none"),
             (sender.is_none_or(|peer| !peer.is_held_back), "the sender is held back"),
             (before.is_ready, "the receiver has no certificate"),
-            (!before.is_held_up, "the receiver is suspended or waits for its application"),
+            (
+                // An application can grow slow between the step before and the delivery.
+                !before.is_held_up && !now.is_held_up,
+                "the receiver is suspended or waits for its application",
+            ),
             (before.group_state == sent.group_state, "the two hold different group states"),
             (self.pipes.contains(&pipe(sent.sender.clone(), sent.receiver.clone())), "no packet opened in the pipe"),
         ];

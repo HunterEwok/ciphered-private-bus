@@ -16,6 +16,7 @@ use super::{Life, Move, Storage, lives, one_of};
 use crate::Failure;
 use crate::group::Member;
 use crate::judge::{a_group_with_failing_storage_admits, a_running_group_admits};
+use crate::manage::owner_hears;
 use crate::reached::Role;
 use crate::schedules::pick;
 use crate::waiting::FEWEST_QUEUED_OUTPUTS;
@@ -66,6 +67,7 @@ impl Life {
     ///
     /// A device broke a rule of the interface.
     pub fn begin_step(&mut self, world: &mut World, storage: Storage) -> Result<(), Failure> {
+        owner_hears(world, &self.group)?;
         world.stores_answered = 0;
         match storage {
             Storage::MayFail => self.set_out(world)?,

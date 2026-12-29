@@ -20,7 +20,7 @@ use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
 use crate::flow::MOST_BYTES_BEFORE_QUIET;
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
 use crate::network::{Envelope, Network, Participant};
-use crate::owner::{GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
+use crate::owner::{GivenUpdate, GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
 use crate::random::Random;
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName};
 
@@ -542,6 +542,8 @@ pub struct World {
     pub libraries: Vec<Library>,
     /// The group owners, each with the keys of its group.
     pub owners: Vec<GroupOwner>,
+    /// The owner key update each group owner, by its position, gave last and has not heard of since.
+    pub updates_given: BTreeMap<usize, GivenUpdate>,
     /// The messages in flight.
     pub network: Network,
     /// Everything that happened.
@@ -667,6 +669,7 @@ impl World {
             devices: Vec::new(),
             libraries: Vec::new(),
             owners: Vec::new(),
+            updates_given: BTreeMap::new(),
             network: Network::new(),
             history: Vec::new(),
             store_policy: StorePolicy::default(),
@@ -732,6 +735,7 @@ impl World {
         begun.now = self.now;
         begun.devices = devices;
         begun.owners.clone_from(&self.owners);
+        begun.updates_given.clone_from(&self.updates_given);
         begun.network.clone_from(&self.network);
         begun.history.clone_from(&self.history);
         begun.store_policy = self.store_policy;

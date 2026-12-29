@@ -18,7 +18,8 @@ use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{AdmissionRequest, CapturedOutputs, Choices, Faults, Participant, Start, World};
 use cpb_sys::{
-    cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_role, cpb_status, cpb_stop_reason,
+    cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_record_kind, cpb_role, cpb_status,
+    cpb_stop_reason,
 };
 
 use crate::Failure;
@@ -1234,9 +1235,15 @@ impl Life {
         for member in self.living(world) {
             // Hearing the session of another device may have stopped this one.
             if lives(world, member.device) && !has_no_session_after(world, member.device)? {
+                let was_removed = holds_its_removal(world, member.device);
                 let call = world.start_session(member.device)?;
-                step_ok(world, test, "api.md 3.1, 4.3", call)?;
-                settle_network(world, test)?;
+                if was_removed && call.status == cpb_status::CPB_STATUS_STOPPED {
+                    settle_network(world, test)?;
+                    has_stopped_after_a_restart(world, test, member.device)?;
+                } else {
+                    step_ok(world, test, "api.md 3.1, 4.3", call)?;
+                    settle_network(world, test)?;
+                }
             }
         }
         Ok(())
@@ -1381,6 +1388,29 @@ fn one_of<Thing: Clone>(random: &mut dyn Choices, things: &[Thing]) -> Option<Th
 fn lives(world: &mut World, device: usize) -> bool {
     let is_powered = world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered);
     is_powered && state_of(world, device).is_ok_and(|state| state.role != cpb_role::CPB_ROLE_STOPPED)
+}
+
+/// Whether the records of a device say that the group owner removed it: it stores that before it tells its application,
+/// and after a loss of power in between it has stopped before it tells (api.md 3.3).
+fn holds_its_removal(world: &World, device: usize) -> bool {
+    let holds = |holder: &cpb_simulator::Device| {
+        holder.store.records().any(|(name, _)| name.kind == cpb_record_kind::CPB_RECORD_REMOVED.0)
+    };
+    world.devices.get(device).is_some_and(holds)
+}
+
+/// A removed device that returned `CPB_STATUS_STOPPED` before it told that it stopped tells it next.
+fn has_stopped_after_a_restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    let state = state_of(world, device)?;
+    step(
+        world,
+        test,
+        "api.md 3.3, 7.4",
+        "a removed device that lost its power before it reported CPB_EVENT_STOPPED returns CPB_STATUS_STOPPED from \
+         cpb_core_start_session, and then stops with CPB_STOP_REMOVED",
+        &format!("device {device}: {}", shown(&state)),
+        state.role == cpb_role::CPB_ROLE_STOPPED && state.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED,
+    )
 }
 
 /// Whether a device is in the session under the largest boot count: it can begin no other (format 13.2).

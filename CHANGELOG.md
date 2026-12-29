@@ -47,6 +47,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - The part of a host is a Cargo feature of the crate `ciphered-private-bus`, `host`, on by default. A program that
   takes the crate with `default-features = false` and hosts a group, or manages one as its owner, names it.
 - `source_location` of a log record names the file without its folders, as in `receive.rs:230`.
+- A later minor version of the message format adds at most 256 bytes to a message, and a device takes a tail of up to
+  that length in every message. Before, whether there was room for a tail depended on the message. The memory of a core
+  grows by 5 to 6 KB on a group member and by 12 to 13 KB on a host of a group of eight.
+- Host numbers and boot counts start at 1, as the other numbers do, and 0 means that there is none: a message with a
+  host number or a boot count of 0 is malformed, and so is one that names the line index 65535. In the Rust interface
+  a number is a `Number` and a line index a `LineIndex`, neither of which can hold the value that means none.
+- After a record that the core refused, every function returns `CPB_STATUS_WRONG_STATE` but the four that the
+  description of `cpb_core_load_record` names. Before, twelve functions answered otherwise.
+- `cpb_core_load_record` returns `CPB_STATUS_WRONG_STATE` once the device key was made or named.
+- A registration of a short bootstrapping code of another cipher suite, or with a value that no code gives, is refused
+  when the records are loaded, and so is a group closure without its group.
+- A configuration with `max_hosted_members` above 0 returns `CPB_STATUS_NOT_BUILT` in a build without the host.
+- `CPB_EVENT_TRANSFER_ENDED` of the transfers of a session comes before `CPB_EVENT_SESSION_STARTED` of the next one.
+- A host whose session has no record of its boot count and random seed discards the announcements of new devices, and
+  its bootstrapping codes stay open. Before, it answered some of them with silence.
 
 ### Fixed
 
@@ -70,6 +85,25 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   epoch names the group state number.
 - A host whose group owner removes a device with a copied key writes the key reference and deletes the evidence at
   once, not after the next start. A removed host that starts again deletes every group it kept.
+- A device that was the host and took a group state of a new host could not start again after a loss of power at
+  certain moments. It now deletes its records of a host only once the record of its new group is written, and a
+  library of this version also starts from the records that an earlier one left behind.
+- A host whose record of a hosted group could not be written, and then one of its records of the next group state,
+  starts again.
+- A device that was removed while it was the host stops after a restart whatever is left of its records. Before, it
+  could stay a host without a group state for ever.
+- A host no longer asks to delete the evidence of a copied key when it is polled or told the time while the
+  application still gives back its records.
+- A session whose lifetime ends while a table of the core is full goes on until the next one can begin. Before, the
+  device was left without a session.
+- A start that is refused for want of random bytes or room takes nothing of the records given back.
+- With the cipher suite 0x0005 the counts of a spent short bootstrapping code no longer spend the next one after a
+  failed write or a loss of power.
+- Every write and deletion that failed is asked for again as time passes, also those of admission requests, of a group
+  shown in bootstrapping, of the removal and the group closure, and of short bootstrapping codes.
+- Nothing that waits to be sent goes to a device whose key was meanwhile found copied.
+- The keys that a short bootstrapping code gives are erased once the keys of the exchange are derived, and the `Debug`
+  form of a core shows no byte of its memory.
 
 ## [1.0.0-rc.2] - 2026-12-28
 

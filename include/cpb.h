@@ -1315,7 +1315,8 @@ typedef enum cpb_store_operation {
  */
 typedef enum cpb_event_kind {
     /**
-     * A new session began and was announced; transfers of the previous session ended.
+     * A new session began and was announced. It comes after CPB_EVENT_TRANSFER_ENDED of every
+     * transfer of the session before.
      */
     CPB_EVENT_SESSION_STARTED = 0,
     /**
@@ -2612,9 +2613,10 @@ cpb_status cpb_core_add_entropy(cpb_core *core, const uint8_t *bytes, size_t len
  * not know, gives CPB_STATUS_RECORD_TOO_NEW (api.md 5.2), and parts out of order give
  * CPB_STATUS_INVALID_ARGUMENT. After a record that it refused with CPB_STATUS_RECORD_TOO_NEW or
  * CPB_STATUS_INVALID_RECORD, the core goes no further: later calls give CPB_STATUS_WRONG_STATE,
- * except cpb_core_get_state, cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe. A record
- * that only a host keeps gives CPB_STATUS_NOT_BUILT in a build without the host. Not thread-safe:
- * call it for one object from one thread at a time.
+ * except cpb_core_get_state, cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe. Once the
+ * core has made its device key or was named it, no record is given back: the call gives
+ * CPB_STATUS_WRONG_STATE. A record that only a host keeps gives CPB_STATUS_NOT_BUILT in a build
+ * without the host. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param record_kind The kind of the record.
@@ -3067,7 +3069,8 @@ cpb_status cpb_core_issue_bootstrapping_code(
  * Host: takes a bootstrapping code that a new device issued and that reached the host outside the
  * bus, and keeps it open for a limited time (format 8.1). A code with the number of an admission
  * request the host holds gives CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_ONCE in the log record.
- * Not thread-safe: call it for one object from one thread at a time.
+ * A code of a later minor version whose tail is longer than the format allows (format 3.3) gives
+ * CPB_STATUS_CAPACITY. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3106,10 +3109,10 @@ cpb_status cpb_core_issue_device_bootstrapping_code(
  * this device issued, and sends the new device announcement (format 8.2). A code that names the key
  * of another device gives CPB_STATUS_INVALID_ARGUMENT; so does a code whose Group names its own
  * confirming key as its recovery key (format 6.5), with CPB_CHECK_RECOVERY_KEY in the log record. A
- * code of a later minor version (format 3.3) that together with the proposed display name exceeds
- * the space the core has for them gives CPB_STATUS_CAPACITY. In each of these cases nothing is sent
- * and nothing changes. The proposed display name goes to the host in the bootstrap acknowledgement.
- * Not thread-safe: call it for one object from one thread at a time.
+ * code of a later minor version whose tail is longer than the format allows (format 3.3) gives
+ * CPB_STATUS_CAPACITY. In each of these cases nothing is sent and nothing changes. The proposed
+ * display name goes to the host in the bootstrap acknowledgement. Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

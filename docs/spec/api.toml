@@ -614,7 +614,7 @@ group = "core"
 traced = true
 description = "What the core reports to the application."
 values = [
-  { name = "CPB_EVENT_SESSION_STARTED", value = 0, description = "A new session began and was announced; transfers of the previous session ended." },
+  { name = "CPB_EVENT_SESSION_STARTED", value = 0, description = "A new session began and was announced. It comes after CPB_EVENT_TRANSFER_ENDED of every transfer of the session before." },
   { name = "CPB_EVENT_READY", value = 1, description = "The core now holds a group state certificate of the group state it holds, taken in this session, and may open transfers (goal 9), a group member also to other devices than the host. A new session or a later group state ends this, and the event comes again with the next such certificate; when one packet brings both, it comes after CPB_EVENT_GROUP_STATE_ACCEPTED. The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1); until it holds a group state of the new epoch, it opens none to a group member of that epoch (CPB_STATUS_NOT_READY, format 9.5)." },
   { name = "CPB_EVENT_GROUP_STATE_ACCEPTED", value = 2, description = "The core accepted a newer group state: number, epoch, role, own display name, the group's display name and the application data hash. A HostLine carries no names (format 7.4): after one, both are empty, and CPB_EVENT_GROUP_DISPLAY_NAMES gives them later." },
   { name = "CPB_EVENT_GROUP_DISPLAY_NAMES", value = 25, description = "Group member: the display names of the group and of the device in the group state the core holds, checked against the hashes in it (goal 2, format 6.3). The core reports them once, when the host has given them, for a group state whose CPB_EVENT_GROUP_STATE_ACCEPTED gave none." },
@@ -1193,7 +1193,7 @@ parameters = [
 name = "cpb_core_load_record"
 group = "core"
 returns = "cpb_status"
-description = "Gives back one part of a record the core asked to store before. Called after init and before any other call that acts in the group, once for every record the application holds, parts in order. CPB_RECORD_GROUP_COPY is not given back: it gives CPB_STATUS_INVALID_ARGUMENT. A record of an earlier form is read as it is; one of a later form than the library reads, or of a kind it does not know, gives CPB_STATUS_RECORD_TOO_NEW (api.md 5.2), and parts out of order give CPB_STATUS_INVALID_ARGUMENT. After a record that it refused with CPB_STATUS_RECORD_TOO_NEW or CPB_STATUS_INVALID_RECORD, the core goes no further: later calls give CPB_STATUS_WRONG_STATE, except cpb_core_get_state, cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe. A record that only a host keeps gives CPB_STATUS_NOT_BUILT in a build without the host."
+description = "Gives back one part of a record the core asked to store before. Called after init and before any other call that acts in the group, once for every record the application holds, parts in order. CPB_RECORD_GROUP_COPY is not given back: it gives CPB_STATUS_INVALID_ARGUMENT. A record of an earlier form is read as it is; one of a later form than the library reads, or of a kind it does not know, gives CPB_STATUS_RECORD_TOO_NEW (api.md 5.2), and parts out of order give CPB_STATUS_INVALID_ARGUMENT. After a record that it refused with CPB_STATUS_RECORD_TOO_NEW or CPB_STATUS_INVALID_RECORD, the core goes no further: later calls give CPB_STATUS_WRONG_STATE, except cpb_core_get_state, cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe. Once the core has made its device key or was named it, no record is given back: the call gives CPB_STATUS_WRONG_STATE. A record that only a host keeps gives CPB_STATUS_NOT_BUILT in a build without the host."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "record_kind", type = "cpb_record_kind", description = "The kind of the record." },
@@ -1549,7 +1549,7 @@ parameters = [
 name = "cpb_core_accept_bootstrapping_code"
 group = "core"
 returns = "cpb_status"
-description = "Host: takes a bootstrapping code that a new device issued and that reached the host outside the bus, and keeps it open for a limited time (format 8.1). A code with the number of an admission request the host holds gives CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_ONCE in the log record."
+description = "Host: takes a bootstrapping code that a new device issued and that reached the host outside the bus, and keeps it open for a limited time (format 8.1). A code with the number of an admission request the host holds gives CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_ONCE in the log record. A code of a later minor version whose tail is longer than the format allows (format 3.3) gives CPB_STATUS_CAPACITY."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
@@ -1575,7 +1575,7 @@ parameters = [
 name = "cpb_core_start_bootstrapping"
 group = "core"
 returns = "cpb_status"
-description = "New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). A code that names the key of another device gives CPB_STATUS_INVALID_ARGUMENT; so does a code whose Group names its own confirming key as its recovery key (format 6.5), with CPB_CHECK_RECOVERY_KEY in the log record. A code of a later minor version (format 3.3) that together with the proposed display name exceeds the space the core has for them gives CPB_STATUS_CAPACITY. In each of these cases nothing is sent and nothing changes. The proposed display name goes to the host in the bootstrap acknowledgement."
+description = "New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). A code that names the key of another device gives CPB_STATUS_INVALID_ARGUMENT; so does a code whose Group names its own confirming key as its recovery key (format 6.5), with CPB_CHECK_RECOVERY_KEY in the log record. A code of a later minor version whose tail is longer than the format allows (format 3.3) gives CPB_STATUS_CAPACITY. In each of these cases nothing is sent and nothing changes. The proposed display name goes to the host in the bootstrap acknowledgement."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },

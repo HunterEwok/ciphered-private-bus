@@ -73,8 +73,8 @@ python3 .github/scripts/measure_library.py stack cortex-m4f without-host-suite-0
 
 ## Tests
 
-`cargo test` runs the unit tests, the vectors of the bus in `testdata/` included, without any
-network access. The tests against the vectors that the standards of the algorithms and Project
+`cargo test` runs the unit tests, the vectors of the bus in the folder `vectors/` of the repository
+included, without any network access. The tests against the vectors that the standards of the algorithms and Project
 Wycheproof publish read files that are not kept in the repository. `testdata/sources.txt` names
 each file, its source at a pinned commit and its SHA-256. Fetch them, then build the tests with
 the cfg `cpb_published_vectors`:

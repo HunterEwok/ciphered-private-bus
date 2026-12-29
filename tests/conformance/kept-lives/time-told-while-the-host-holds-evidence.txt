@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A group member passes evidence of a copied key on to the host and keeps the key reference; it becomes the host and
+# gets the evidence from the former one. Its power fails, and the time is told in its next startup before the record of
+# the Group is given back: the core does not ask to delete the evidence, which the host keeps (api.md 3.1, A.3).
+suite 0x0001
+beginning new-group
+end closed
+seed 2896328348
+reaches member store carried-out write CPB_RECORD_COPIED_KEY_REFERENCE
+reaches host store carried-out write CPB_RECORD_COPIED_KEY_EVIDENCE
+reaches story startups in which the time was told between two records
+copy 190 228 155 69 9 14 51
+rest 92 196 212 154 0 86 181
+new-host 93 48 154 35 138 69 20
+heard-of-a-copy 115 252 105 42 105 42 142
+interrupted-startup 183 50 40 98 181 76 200

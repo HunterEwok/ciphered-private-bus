@@ -10,7 +10,10 @@
 
 use super::Core;
 use super::failure::{Failure, here};
-use super::group::{OWN_TAIL, close, encode_group_record, group_length, open, place, refused, with_header, with_tails};
+use super::group::{
+    OWN_TAIL, close, decode_group, encode_group_record, group_length, open, place, refused, refused_set, with_header,
+    with_tails,
+};
 use super::names::{RecordKind, Rule, StopReason};
 use super::receive::{Discard, Refusal};
 use super::records::RecordRefusal;
@@ -287,16 +290,33 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_INVALID_RECORD` for the closure of another Group, or one not of the group owner.
+    /// `CPB_STATUS_INVALID_RECORD` for the closure of another Group or cipher suite, or one not of the group
+    /// owner.
     pub(super) fn check_closure_record(&self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CLOSURE, location);
         let Some(length) = self.group_records.group_closure else { return Ok(()) };
-        // Without a Group there is nothing to check it against, and nothing to act on after it.
-        let Some(group_length) = self.group_records.group else { return Ok(()) };
+        let Some(group_length) = self.group_records.group else { return Err(internal(here!())) };
         let record = self.areas.group_closure.get(..length).ok_or_else(|| internal(here!()))?;
         let (suite, message, closure) = decode_group_closure(record, &self.config).map_err(|_| internal(here!()))?;
-        let group = held_group(self.areas.group, Some(group_length), &self.config)?;
+        let record = self.areas.group.get(..group_length).ok_or_else(|| internal(here!()))?;
+        let (group_suite, group) = decode_group(record, &self.config).map_err(|_| internal(here!()))?;
+        if suite != group_suite {
+            return Err(refused_set(Rule::CipherSuite, here!()));
+        }
         let crypto = crate::crypto::suite_crypto(suite).ok_or_else(|| internal(here!()))?;
-        check_group_closure(crypto, &group, &closure, message).map_err(|rule| super::group::refused_set(rule, here!()))
+        check_group_closure(crypto, &group, &closure, message).map_err(|rule| refused_set(rule, here!()))
+    }
+
+    /// Refuses a group closure given back without a Group. The core takes a group closure only for the Group
+    /// it holds, whose record is written by then, and deletes that record only on a device outside any group.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_RECORD` for such a group closure.
+    pub(super) const fn check_closure_has_group(&self) -> Result<(), Failure> {
+        if self.group_records.group_closure.is_some() && self.group_records.group.is_none() {
+            return Err(refused_set(Rule::None, here!()));
+        }
+        Ok(())
     }
 }

@@ -29,6 +29,8 @@ use crate::status::Status;
 
 /// A byte after the last field of a message or of a record.
 const EXTRA_BYTE: u8 = 0;
+/// The byte of a device key that no check reads.
+const FIRST_KEY_BYTE: u8 = 1;
 /// More fields of a later minor version at the end of a message than any version has.
 const TOO_LONG_TAIL: &[u8] = &[EXTRA_BYTE; MAX_TAIL_LENGTH + 1];
 /// No epochs after the one held.
@@ -181,12 +183,20 @@ fn a_device_whose_part_ended_stays_stopped_after_a_restart() {
     let state = nodes[FIRST].core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::GroupClosed));
     assert_eq!(nodes[FIRST].event_kinds(), [EVENT_KIND_STOPPED]);
-    // Without the records of its group it says the same.
+}
+
+#[test]
+fn a_record_of_a_group_closure_without_the_group_is_refused() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, state_config());
+    let group = group_of(&nodes, HOST_LINE).naming_recovery_key();
+    let record = group.group_closure_record(&group.group_closure());
     let mut memory = Memory::new(&state_config(), EXTRA_BYTE);
     let (mut core, _) = keyed_core(&mut memory, state_config());
     load(&mut core, RecordKind::GroupClosure, &record, SESSION_LOAD_PART).unwrap();
-    assert_eq!(core.start_session(START), Err(Status::Stopped));
-    assert_eq!(core.state().stop_reason, StopReason::GroupClosed);
+    // The core writes a group closure only of a group whose Group is stored, and never deletes that one.
+    assert_eq!(core.start_session(START), Err(Status::InvalidRecord));
+    assert_eq!(core.start_session(START), Err(Status::WrongState));
 }
 
 #[test]
@@ -199,6 +209,22 @@ fn a_wipe_leaves_nothing_of_the_group_closure() {
         nodes[FIRST].core.wipe().unwrap();
     }
     assert!(memories[FIRST].bytes.iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn a_record_of_a_group_closure_of_another_cipher_suite_is_refused() {
+    let suites = built_suites();
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, state_config());
+    let group = group_of(&nodes, HOST_LINE).naming_recovery_key();
+    let Some(other) = suites.into_iter().find(|suite| *suite != group.suite) else {
+        return;
+    };
+    let closed =
+        TestGroup::new(other, &[vec![FIRST_KEY_BYTE; other.lengths().device_key]], FIRST_LINE).naming_recovery_key();
+    let record = (RecordKind::GroupClosure, closed.group_closure_record(&closed.group_closure()));
+    assert_eq!(restarted(&mut nodes[FIRST], &group, &[record]), Err(Status::InvalidRecord));
+    assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, Rule::CipherSuite);
 }
 
 #[test]

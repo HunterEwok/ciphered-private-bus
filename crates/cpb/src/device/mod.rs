@@ -1662,21 +1662,22 @@ impl<'m> Core<'m> {
     /// (`api.md` 5.2; format 6.1, 6.2, 6.7). A set that is refused makes the core unusable, as a
     /// refused record does.
     fn take_group_records(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
-        let taken = self.take_owner_records(key).and_then(|without_state| {
-            if without_state {
-                return Ok(None);
-            }
-            let taken = self.take_group_set(key)?;
-            self.check_closure_record()?;
-            if let Some(held) = taken {
-                self.take_kept_epochs(held.suite, held.epoch, Some(held.state_epoch))?;
-                if self.former_host.deletes() {
-                    self.kept.drop_before(u32::from(held.epoch));
+        let taken =
+            self.check_closure_has_group().and_then(|()| self.take_owner_records(key)).and_then(|without_state| {
+                if without_state {
+                    return Ok(None);
                 }
-                self.take_given_management(held)?;
-            }
-            Ok(taken)
-        });
+                let taken = self.take_group_set(key)?;
+                self.check_closure_record()?;
+                if let Some(held) = taken {
+                    self.take_kept_epochs(held.suite, held.epoch, Some(held.state_epoch))?;
+                    if self.former_host.deletes() {
+                        self.kept.drop_before(u32::from(held.epoch));
+                    }
+                    self.take_given_management(held)?;
+                }
+                Ok(taken)
+            });
         if let Err(failure) = &taken
             && failure.status != Status::Internal
         {

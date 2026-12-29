@@ -17,7 +17,8 @@
 
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, TAILS, bytes_of, captured_host_group, flip,
-    owner_held_group_of_a_captured_host, sealed, sealed_bytes_under, steps_since, supported_suites, took_step,
+    has_to_be_taken, owner_held_group_of_a_captured_host, sealed, sealed_bytes_under, steps_since, supported_suites,
+    took_step,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits, skip_without_short_code};
 use cpb_conformance::group::{
@@ -554,8 +555,9 @@ struct Answered {
 }
 
 impl Answered {
-    /// The device takes the packet or has no room for it, and starts again as what it then is.
-    fn is_allowed(&self) -> bool {
+    /// The device takes the packet or, where it does not have to, has no room for it, and starts again as what it
+    /// then is.
+    fn is_allowed(&self, has_to_be_taken: bool) -> bool {
         let taken = self.status == cpb_status::CPB_STATUS_OK
             && self.is_bootstrapped
             && self.role == cpb_role::CPB_ROLE_NEW_DEVICE;
@@ -563,7 +565,7 @@ impl Answered {
             && self.names_capacity
             && !self.is_bootstrapped
             && self.role == cpb_role::CPB_ROLE_OUTSIDE;
-        (taken || no_room) && self.start == cpb_status::CPB_STATUS_OK && !self.fails_internally
+        (taken || (no_room && !has_to_be_taken)) && self.start == cpb_status::CPB_STATUS_OK && !self.fails_internally
     }
 }
 
@@ -616,7 +618,8 @@ fn takes_and_starts_again(
 
 /// A host of a later minor version bootstraps a new device: the group state in its bootstrap packet, the owner
 /// key confirmation in that, or both have a tail, short or long, and the group owner signed each over its
-/// tail. The new device skips the tails, or has no room for them and discards the packet; the records it asked
+/// tail. The new device skips tails of up to `max_tail_length` bytes, and longer ones too or has no room for them
+/// and discards the packet; the records it asked
 /// for start it again as a bootstrapped device or as a device outside a group (format 3.3, 6.1, 9.9).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -636,10 +639,11 @@ fn a_bootstrap_packet_of_a_later_minor_version_is_taken_or_has_no_room() -> Resu
             let reference = world.key_reference_of(device)?;
             let packet = sealed_bytes_under(&mut world, &captured, (&host, BOOTSTRAPPING), &reference, &content)?;
             let answered = takes_and_starts_again(&mut world, device, (&host, packet));
-            let held = answered.as_ref().is_ok_and(Answered::is_allowed);
+            let held = answered.as_ref().is_ok_and(|answered| answered.is_allowed(has_to_be_taken((tail, inner_tail))));
             let expected = "a new device given a bootstrap packet whose GroupState or its OwnerKeyConfirmation is of a \
                             later minor version, with a tail that its signature covers, takes it and reports \
-                            CPB_EVENT_BOOTSTRAPPED, or discards it with CPB_CHECK_CAPACITY in the log; no call and no \
+                            CPB_EVENT_BOOTSTRAPPED; with a tail of more than 256 bytes it may discard it instead, \
+                            with CPB_CHECK_CAPACITY in the log; no call and no \
                             log record gives CPB_STATUS_INTERNAL, the exchange ends, and after a power loss it starts \
                             from the records it asked to write with CPB_STATUS_OK, bootstrapped or outside a group";
             let observed = format!(

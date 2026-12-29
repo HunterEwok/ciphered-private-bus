@@ -37,7 +37,7 @@ use cpb_conformance::manage::{Change, approve, approve_in_flight};
 use cpb_conformance::observe::{holds_record, required, sent_kinds};
 use cpb_conformance::states::{discard_claim, discards, message_kind, sends_back};
 use cpb_conformance::{Failure, fail_if_any, record};
-use cpb_simulator::interface::EventDetail;
+use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_status};
@@ -731,4 +731,66 @@ fn a_remembered_boot_count_does_not_stop_a_bootstrapping() -> Result<(), Failure
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member holds the session of a captured one, which announces one with a lower boot count: the group member
+/// gives back the announcement it holds, and its application is slow to take that. A second announcement of the
+/// session it holds, with another session public key, is evidence that the key is copied. Once the evidence is stored,
+/// the core gives nothing more for that device, nor what waited (format 7.3, 7.5, 9.14).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_answer_that_waits_is_not_given_for_a_copied_key() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/remembered_boot_counts.rs::an_answer_that_waits_is_not_given_for_a_copied_key";
+    let mut failed = Vec::new();
+    let receivers =
+        supported_suites(TEST, &mut failed).into_iter().flat_map(|suite| [false, true].map(|is_host| (suite, is_host)));
+    for (suite, is_host) in receivers {
+        let mut two = pair(TEST, suite, is_host)?;
+        let lower = two.announcement_after(NewSession::LowerBootCount)?;
+        let other = two.announcement_after(NewSession::AnotherSessionKey)?;
+        let device = two.receiver.device;
+        let participant = Participant::Device(device);
+        two.world.unpolled.push(participant);
+        let mark = two.world.mark();
+        let older = two.world.inject(participant, &two.sender.address, lower)?.status;
+        let evident = two.world.inject(participant, &two.sender.address, other)?.status;
+        two.world.answer_stores_alone(device)?;
+        two.world.unpolled.clear();
+        let polled = two.world.answer_held_stores(device);
+        let is_known = reported(&two.world, participant, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
+        let to_the_copied: Vec<Option<cpb_message_kind>> = two
+            .world
+            .sent_since(participant, mark)
+            .iter()
+            .filter(|envelope| is_for(envelope, &two.sender))
+            .map(|envelope| message_kind(&envelope.bytes))
+            .collect();
+        let claim = required(
+            TEST,
+            &[],
+            "format 7.3, 7.5, 9.14",
+            "a group member or a host that took evidence that the key of another is copied, and stored it, reports \
+             CPB_EVENT_COPIED_KEY_EVIDENCE and gives no message for that device, nor the answer to an earlier \
+             announcement that its application had not taken yet",
+        );
+        let observed = format!(
+            "the lower boot count {older:?}, the other session key pair {evident:?}; polled {polled:?}; reported \
+             {is_known}; messages for that device {to_the_copied:?}"
+        );
+        let held = polled.is_ok() && is_known && to_the_copied.is_empty();
+        if record(&two.world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}, a host {is_host}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Whether a message is for the captured device alone.
+fn is_for(envelope: &Envelope, device: &CapturedDevice) -> bool {
+    match &envelope.destination {
+        Destination::Device { key_reference, .. } => *key_reference == device.reference,
+        Destination::Reply { address } => *address == device.address,
+        _ => false,
+    }
 }

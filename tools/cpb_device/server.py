@@ -239,6 +239,9 @@ class Server:
             device = Device(request["suite"], raw(request, "seed"), raw(request, "name"))
             self.devices[request["device"]] = device
             return {"ok": True, "result": {"key": device.public_key.hex(), "reference": device.reference.hex()}}
+        if command == "write_tails":
+            Wire.tail = raw(request, "tail")
+            return {"ok": True, "result": {}}
         if command == "new_owner":
             owner = Owner(request["suite"], raw(request, "seed"), request.get("epoch", 0))
             self.owners[request["device"]] = owner

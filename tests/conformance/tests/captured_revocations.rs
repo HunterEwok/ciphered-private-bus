@@ -27,7 +27,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, move_host};
-use cpb_conformance::observe::{held_announcements, holds_record, sent_kinds, suite_lengths};
+use cpb_conformance::observe::{first_of_kind, held_announcements, holds_record, required, sent_kinds, suite_lengths};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::states::{discard_claim, discards, discards_naming};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
@@ -182,6 +182,63 @@ fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -
             && after.role == cpb_role::CPB_ROLE_STOPPED
             && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED;
         if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// As above, but the answer to the lower boot count waits in the core of the group member while it takes the
+/// certificate that revokes the key: the certificate says that the host has evidence, the group member has none of its
+/// own, so its answer still goes to the copy (format 7.3; api.md 5.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_answer_that_waits_is_given_for_a_revoked_key() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_revocations.rs::an_answer_that_waits_is_given_for_a_revoked_key";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, TWO_MEMBERS)?;
+        let (revoked, holder) = revoked_and_holder(&group)?;
+        let copied = world.devices.get(revoked.device).ok_or("no such device")?;
+        let (config, records) = (copied.config.clone(), copied.store.clone());
+        for _ in 0..RESTARTS_AFTER_THE_COPY {
+            restart(&mut world, TEST, revoked.device)?;
+        }
+        let lengths = suite_lengths(suite).ok_or("the library gives no lengths of the suite")?;
+        let held_of_revoked = held_announcements(&mut world, revoked.device, holder.device, &lengths);
+        world.isolated.push(Participant::Device(revoked.device));
+        let copy = world.add_device("copy of the revoked member", config);
+        world.restore_records(copy, &records)?;
+        let call = world.start_device(copy, Start::default())?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        let announcement = first_of_kind(world.take_in_flight(), cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE)
+            .ok_or("the copy announced no session")?;
+        let participant = Participant::Device(holder.device);
+        world.unpolled.push(participant);
+        let mark = world.mark();
+        let lower = world.inject(participant, &announcement.from_address, announcement.bytes)?.status;
+        certify_revoking(&mut world, TEST, &captured, &host, &[&revoked.reference])?;
+        world.unpolled.clear();
+        world.answer_held_stores(holder.device)?;
+        let is_revoked = reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED);
+        let sent = world.sent_since(participant, mark);
+        let given = sent.iter().filter(|envelope| held_of_revoked.contains(&envelope.bytes)).count();
+        let claim = required(
+            TEST,
+            &[],
+            "format 7.3, 6.7; api.md 5.3",
+            "a group member that answered a lower boot count with the announcement it holds, and takes a revocation of \
+             the key of that device before its application has taken the answer, gives the answer: it has no evidence \
+             of its own",
+        );
+        let observed = format!(
+            "the lower boot count {lower:?}; the revocation reported {is_revoked}; the announcement held was given \
+             {given} times"
+        );
+        if record(&world, claim, &observed, is_revoked && given == 1)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
     }

@@ -42,7 +42,7 @@ pub(super) const COPIED_BEFORE_ADMITTED: &str = "keys of removed devices copied 
 
 impl Life {
     /// The network brings what it holds, or at times only some of it.
-    fn pass_time(&self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
+    pub(super) fn pass_time(&self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
         if random.chance(1, HURRIED_ONE_IN) { self.deliver_some(world, random) } else { self.rest(world) }
     }
 

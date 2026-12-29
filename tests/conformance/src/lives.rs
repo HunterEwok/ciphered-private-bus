@@ -18,7 +18,8 @@ use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{AdmissionRequest, CapturedOutputs, Choices, Faults, Participant, Start, World};
 use cpb_sys::{
-    cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_role, cpb_status, cpb_stop_reason,
+    cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_record_kind, cpb_role, cpb_status,
+    cpb_stop_reason,
 };
 
 use crate::Failure;
@@ -51,6 +52,8 @@ use store_faults::StoreFaults;
 
 mod applications;
 mod changes;
+mod session_ends;
+mod startups;
 pub mod store_faults;
 mod stories;
 
@@ -152,6 +155,17 @@ pub enum Move {
     /// The host orders suspensions in a row, and the group owner approves a group state, while a device answers its
     /// store requests late, leaves its events or loses a write (format 6.7, 9.6, 9.7).
     ChangesInARow,
+    /// The session lifetime of a group member ends while its core has no place for the record of the next session
+    /// (format 7.1, C.3; api.md 5.2).
+    SessionEndWithoutRoom,
+    /// The power of a device fails, and the time is told in the middle of its next startup, before the record of the
+    /// Group is given back (api.md 3.1).
+    InterruptedStartup,
+    /// A request for a record fails while the devices take a change of the group or a new device comes, and the time
+    /// is told after it (api.md 5.2).
+    FailedRequestAgain,
+    /// A new device comes to the host while its random seed is not written (api.md 2.5, 5.2).
+    NewDeviceWithoutASeed,
 }
 
 /// What a move asks of the storage of the core devices.
@@ -167,7 +181,7 @@ pub enum Storage {
 
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 31] = [
+    pub const OPTIONAL: [Self; 35] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -199,11 +213,15 @@ impl Move {
         Self::ClosureLeftBehind,
         Self::KeyAdmittedAgain,
         Self::ChangesInARow,
+        Self::SessionEndWithoutRoom,
+        Self::InterruptedStartup,
+        Self::FailedRequestAgain,
+        Self::NewDeviceWithoutASeed,
     ];
 
     /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
     /// least one.
-    pub const STORIES: [Self; 8] = [
+    pub const STORIES: [Self; 12] = [
         Self::HeardOfACopy,
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
@@ -212,6 +230,10 @@ impl Move {
         Self::ClosureLeftBehind,
         Self::KeyAdmittedAgain,
         Self::ChangesInARow,
+        Self::SessionEndWithoutRoom,
+        Self::InterruptedStartup,
+        Self::FailedRequestAgain,
+        Self::NewDeviceWithoutASeed,
     ];
 
     /// The situations (`Life::met`) with which a story comes to its last step; empty for a move that is none.
@@ -226,6 +248,10 @@ impl Move {
             Self::ClosureLeftBehind => &[stories::UPDATED_AFTER_A_CLOSURE],
             Self::KeyAdmittedAgain => &[stories::ADMITTED_AGAIN, stories::COPIED_BEFORE_ADMITTED],
             Self::ChangesInARow => &[changes::FOLLOWED],
+            Self::SessionEndWithoutRoom => &[session_ends::ENDED_WITHOUT_ROOM],
+            Self::InterruptedStartup => &[startups::TOLD_BETWEEN_RECORDS],
+            Self::FailedRequestAgain => &[startups::CAME_AGAIN],
+            Self::NewDeviceWithoutASeed => &[startups::CAME_WITHOUT_A_SEED],
             _ => &[],
         }
     }
@@ -244,9 +270,12 @@ impl Move {
     pub fn needs_a_captured_host(self) -> Option<bool> {
         match self {
             Self::Revocation | Self::RevocationTakenBack | Self::NewHostNotHeard => Some(true),
-            Self::OvertakenPackets | Self::ClosureLeftBehind | Self::KeyAdmittedAgain | Self::ChangesInARow => {
-                Some(false)
-            }
+            Self::OvertakenPackets
+            | Self::ClosureLeftBehind
+            | Self::KeyAdmittedAgain
+            | Self::ChangesInARow
+            | Self::FailedRequestAgain
+            | Self::NewDeviceWithoutASeed => Some(false),
             _ => None,
         }
     }
@@ -262,9 +291,7 @@ impl Move {
             | Self::LastSessions
             | Self::Admission
             | Self::OwnerKeyUpdate => Storage::HostReady,
-            // The end of a session lifetime begins a session, for whose record the core needs a place.
-            Self::NextDeadline
-            | Self::NewHost
+            Self::NewHost
             | Self::Copy
             | Self::HeardOfACopy
             | Self::NewHostNotHeard
@@ -272,7 +299,11 @@ impl Move {
             | Self::LostPackets
             | Self::ClosureLeftBehind
             | Self::KeyAdmittedAgain
-            | Self::ChangesInARow => Storage::Works,
+            | Self::ChangesInARow
+            | Self::SessionEndWithoutRoom
+            | Self::InterruptedStartup
+            | Self::FailedRequestAgain
+            | Self::NewDeviceWithoutASeed => Storage::Works,
             _ => Storage::MayFail,
         }
     }
@@ -587,6 +618,10 @@ impl Life {
             Move::ClosureLeftBehind => self.closure_left_behind(world, test, random)?,
             Move::KeyAdmittedAgain => self.key_admitted_again(world, test, random)?,
             Move::ChangesInARow => self.changes_in_a_row(world, test, random)?,
+            Move::SessionEndWithoutRoom => self.session_end_without_room(world, test, random)?,
+            Move::InterruptedStartup => self.interrupted_startup(world, test, random)?,
+            Move::FailedRequestAgain => self.failed_request_again(world, test, random)?,
+            Move::NewDeviceWithoutASeed => self.new_device_without_a_seed(world, test)?,
         }
         Ok(())
     }
@@ -1200,9 +1235,15 @@ impl Life {
         for member in self.living(world) {
             // Hearing the session of another device may have stopped this one.
             if lives(world, member.device) && !has_no_session_after(world, member.device)? {
+                let was_removed = holds_its_removal(world, member.device);
                 let call = world.start_session(member.device)?;
-                step_ok(world, test, "api.md 3.1, 4.3", call)?;
-                settle_network(world, test)?;
+                if was_removed && call.status == cpb_status::CPB_STATUS_STOPPED {
+                    settle_network(world, test)?;
+                    has_stopped_after_a_restart(world, test, member.device)?;
+                } else {
+                    step_ok(world, test, "api.md 3.1, 4.3", call)?;
+                    settle_network(world, test)?;
+                }
             }
         }
         Ok(())
@@ -1347,6 +1388,29 @@ fn one_of<Thing: Clone>(random: &mut dyn Choices, things: &[Thing]) -> Option<Th
 fn lives(world: &mut World, device: usize) -> bool {
     let is_powered = world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered);
     is_powered && state_of(world, device).is_ok_and(|state| state.role != cpb_role::CPB_ROLE_STOPPED)
+}
+
+/// Whether the records of a device say that the group owner removed it: it stores that before it tells its application,
+/// and after a loss of power in between it has stopped before it tells (api.md 3.3).
+fn holds_its_removal(world: &World, device: usize) -> bool {
+    let holds = |holder: &cpb_simulator::Device| {
+        holder.store.records().any(|(name, _)| name.kind == cpb_record_kind::CPB_RECORD_REMOVED.0)
+    };
+    world.devices.get(device).is_some_and(holds)
+}
+
+/// A removed device that returned `CPB_STATUS_STOPPED` before it told that it stopped tells it next.
+fn has_stopped_after_a_restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    let state = state_of(world, device)?;
+    step(
+        world,
+        test,
+        "api.md 3.3, 7.4",
+        "a removed device that lost its power before it reported CPB_EVENT_STOPPED returns CPB_STATUS_STOPPED from \
+         cpb_core_start_session, and then stops with CPB_STOP_REMOVED",
+        &format!("device {device}: {}", shown(&state)),
+        state.role == cpb_role::CPB_ROLE_STOPPED && state.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED,
+    )
 }
 
 /// Whether a device is in the session under the largest boot count: it can begin no other (format 13.2).

@@ -6,8 +6,13 @@
 //! group copy. A core host does it through the functions of `include/cpb.h`; a captured host is
 //! given what the group owner of `tools/cpb_device/owner.py` approves.
 
+use std::collections::BTreeSet;
+
+use cpb_simulator::owner::GivenUpdate;
+use cpb_simulator::storage::AfterPowerLoss;
+use cpb_simulator::world::Happening;
 use cpb_simulator::{Call, Participant, World};
-use cpb_sys::{cpb_role, cpb_status};
+use cpb_sys::{cpb_record_kind, cpb_role, cpb_status};
 
 use crate::Failure;
 use crate::captured::{Captured, CapturedDevice, OwnerKeys};
@@ -162,16 +167,84 @@ pub fn approve_on_captured_host(
     Ok(())
 }
 
-/// The epoch the group owner last moved the group to.
+/// The call that takes an owner key update.
+const UPDATES_THE_OWNER_KEY: &str = "cpb_core_update_owner_key";
+
+/// What became of an owner key update that a core took.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fate {
+    /// The core has not stored it yet.
+    Waits,
+    /// It is stored as the approved change, and the core goes on with it, also after a restart.
+    IsStored,
+    /// The device lost its power before that, and knows nothing of it.
+    IsLost,
+}
+
+/// What became of `given`, by the history of its device.
+fn fate_of(world: &World, given: &GivenUpdate) -> Fate {
+    let mut asked = BTreeSet::new();
+    let mut fate = Fate::Waits;
+    let entries = world.history.get(given.place..).unwrap_or_default();
+    for entry in entries.iter().filter(|entry| entry.participant == Participant::Device(given.device)) {
+        match &entry.happening {
+            Happening::StoreAfterPowerLoss { store_id, left } => {
+                if *left == AfterPowerLoss::New && asked.contains(store_id) {
+                    return Fate::IsStored;
+                }
+            }
+            _ if fate == Fate::IsLost => return fate,
+            Happening::PowerLost => fate = Fate::IsLost,
+            Happening::StoreAsked { store_id, name, record: Some(_) }
+                if name.kind == cpb_record_kind::CPB_RECORD_APPROVED_CHANGE.0 =>
+            {
+                asked.insert(*store_id);
+            }
+            Happening::Stored { store_id, written } if asked.remove(store_id) && *written => return Fate::IsStored,
+            _ => {}
+        }
+    }
+    fate
+}
+
+/// The owner key update of the group owner that a core has stored, of which the group owner has not heard yet.
+fn stored_update<'world>(world: &'world World, group: &Group) -> Option<&'world GivenUpdate> {
+    world.updates_given.get(&group.owner).filter(|given| fate_of(world, given) == Fate::IsStored)
+}
+
+/// The group owner hears of the owner key update it gave last: once the core has stored it, the group owner is in the
+/// next epoch.
+///
+/// # Errors
+///
+/// The group owner does not exist, or the process of its key store failed.
+pub fn owner_hears(world: &mut World, group: &Group) -> Result<(), Failure> {
+    let Some(stored) = stored_update(world, group).cloned() else { return Ok(()) };
+    world.updates_given.remove(&group.owner);
+    owner_follows(world, group, &stored.after)
+}
+
+/// The group owner is in the next epoch, whose owner key update named the public key `after`.
+fn owner_follows(world: &mut World, group: &Group, after: &[u8]) -> Result<(), Failure> {
+    if let Some(store) = &group.store {
+        return store.captured.owner_follows(&store.keys, after);
+    }
+    let owner = world.owners.get_mut(group.owner).ok_or("the group has no owner")?;
+    owner.epoch = owner.epoch.saturating_add(1);
+    Ok(())
+}
+
+/// The epoch the group owner last moved the group to: that of an owner key update once the core has stored it.
 ///
 /// # Errors
 ///
 /// The group owner does not exist, or the process of its key store failed.
 pub fn epoch_of_owner(world: &World, group: &Group) -> Result<u16, Failure> {
-    match &group.store {
-        Some(store) => store.captured.owner_epoch(&store.keys),
-        None => Ok(world.owners.get(group.owner).ok_or("the group has no owner")?.epoch),
-    }
+    let epoch = match &group.store {
+        Some(store) => store.captured.owner_epoch(&store.keys)?,
+        None => world.owners.get(group.owner).ok_or("the group has no owner")?.epoch,
+    };
+    Ok(epoch.saturating_add(u16::from(stored_update(world, group).is_some())))
 }
 
 /// The public owner key of the current epoch, which signs its group states (api.md 8.3, format 6.10).
@@ -180,6 +253,7 @@ pub fn epoch_of_owner(world: &World, group: &Group) -> Result<u16, Failure> {
 ///
 /// The key cannot be made.
 pub fn owner_key(world: &mut World, group: &Group) -> Result<Vec<u8>, Failure> {
+    owner_hears(world, group)?;
     if let Some(store) = &group.store {
         return store.captured.owner_key(&store.keys);
     }
@@ -229,7 +303,8 @@ pub fn approve_draft_once(world: &mut World, group: &Group, device: usize) -> Re
 }
 
 /// The public recovery key of the current epoch and a public key for after it, which an owner key
-/// update takes (api.md 8.4).
+/// update takes (api.md 8.4). While the core has not stored the update made with them, they are the same again, and
+/// so is the update.
 ///
 /// # Errors
 ///
@@ -238,8 +313,11 @@ pub fn recovery_keys(world: &mut World, group: &Group) -> Result<(Vec<u8>, Vec<u
     /// How far after the confirming key of an epoch the recovery key stands, and the key after it.
     const NEXT: u16 = 1;
     const AFTER_NEXT: u16 = 2;
+    owner_hears(world, group)?;
     if let Some(store) = &group.store {
-        return Ok((store.captured.recovery_key(&store.keys)?, store.captured.new_recovery_key(&store.keys)?));
+        let given = world.updates_given.get(&group.owner).map(|given| given.after.clone());
+        let after = given.map_or_else(|| store.captured.new_recovery_key(&store.keys), Ok)?;
+        return Ok((store.captured.recovery_key(&store.keys)?, after));
     }
     let epoch = epoch_of_owner(world, group)?;
     Ok((
@@ -248,19 +326,26 @@ pub fn recovery_keys(world: &mut World, group: &Group) -> Result<(Vec<u8>, Vec<u
     ))
 }
 
-/// Notes that a core took the owner key update that named the public key `after` as the key after the
-/// one it revealed: the group owner is in the next epoch.
+/// Notes that a core took, with the last such call, the owner key update that named the public key `after` as the key
+/// after the one it revealed: the group owner is in the next epoch once the core has stored the update. If no core took
+/// one, the update was made elsewhere, and the group owner is in the next epoch at once.
 ///
 /// # Errors
 ///
 /// The group owner does not exist, or the process of its key store failed.
 pub fn owner_moved(world: &mut World, group: &Group, after: &[u8]) -> Result<(), Failure> {
-    if let Some(store) = &group.store {
-        return store.captured.owner_follows(&store.keys, after);
-    }
-    let owner = world.owners.get_mut(group.owner).ok_or("the group has no owner")?;
-    owner.epoch = owner.epoch.saturating_add(1);
-    Ok(())
+    let took =
+        world.history.iter().enumerate().rev().find_map(|(place, entry)| match (&entry.happening, entry.participant) {
+            (Happening::Call(call), Participant::Device(device))
+                if call.function == UPDATES_THE_OWNER_KEY && call.is_ok() =>
+            {
+                Some((device, place))
+            }
+            _ => None,
+        });
+    let Some((device, place)) = took else { return owner_follows(world, group, after) };
+    world.updates_given.insert(group.owner, GivenUpdate { device, place, after: after.to_vec() });
+    owner_hears(world, group)
 }
 
 /// The group owner goes on from the epoch `epoch` again, that of an older group copy: `recovery_keys` then
@@ -274,6 +359,7 @@ pub fn owner_goes_back_to(world: &mut World, group: &Group, epoch: u16) -> Resul
     if group.store.is_some() {
         return Err(Failure::from("a key store does not go back to an earlier epoch"));
     }
+    world.updates_given.remove(&group.owner);
     world.owners.get_mut(group.owner).ok_or("the group has no owner")?.epoch = epoch;
     Ok(())
 }
@@ -286,6 +372,7 @@ pub fn owner_goes_back_to(world: &mut World, group: &Group, epoch: u16) -> Resul
 /// A step did not give what the text says.
 pub fn update_owner_key_in_flight(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
     if let (Some(host), Some(store)) = (&group.captured_host, &group.store) {
+        world.updates_given.remove(&group.owner);
         let update = store.captured.owner_message(&store.keys, "owner_key_update", [("advance", Value::Bool(true))])?;
         let messages = Value::Array(vec![json::hex(&update)]);
         store.captured.command(world, host, "take_from_owner", [("messages", messages)])?;
@@ -516,6 +603,8 @@ pub fn move_host_to_captured_in_flight(
     new_host: &CapturedDevice,
     former: FormerHost,
 ) -> Result<(), Failure> {
+    owner_hears(world, group)?;
+    world.updates_given.remove(&group.owner);
     let copy = last_group_copy(world, group)?;
     let store = group.store.clone().ok_or("the group has no key store")?;
     let member = group.captured.iter().find(|member| member.reference == new_host.reference).cloned();
@@ -591,5 +680,48 @@ pub fn host_of(group: &Group) -> Participant {
         Participant::Captured(group.host.device)
     } else {
         Participant::Device(group.host.device)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::{Entry, RecordMark};
+
+    use super::{AfterPowerLoss, Fate, GivenUpdate, Happening, Participant, World, cpb_record_kind, fate_of};
+
+    #[test]
+    fn an_update_is_the_owners_once_it_is_stored() {
+        const DEVICE: usize = 0;
+        const STORE: u32 = 1;
+        let ask = |kind: cpb_record_kind| Happening::StoreAsked {
+            store_id: STORE,
+            name: RecordName { kind: kind.0, index: 0 },
+            record: Some(RecordMark { length: 0, hash: 0 }),
+        };
+        let change = || ask(cpb_record_kind::CPB_RECORD_APPROVED_CHANGE);
+        let answered = |written| Happening::Stored { store_id: STORE, written };
+        let left = |left| Happening::StoreAfterPowerLoss { store_id: STORE, left };
+        for (happenings, fate) in [
+            (vec![], Fate::Waits),
+            (vec![change()], Fate::Waits),
+            (vec![change(), answered(true)], Fate::IsStored),
+            (vec![change(), answered(false)], Fate::Waits),
+            (vec![change(), answered(false), change(), answered(true)], Fate::IsStored),
+            (vec![ask(cpb_record_kind::CPB_RECORD_OWN_LINE), answered(true)], Fate::Waits),
+            (vec![change(), Happening::PowerLost, left(AfterPowerLoss::New)], Fate::IsStored),
+            (vec![change(), Happening::PowerLost, left(AfterPowerLoss::Old)], Fate::IsLost),
+            (vec![Happening::PowerLost, change(), answered(true)], Fate::IsLost),
+            (vec![change(), answered(true), Happening::PowerLost], Fate::IsStored),
+        ] {
+            let mut world = World::new(0);
+            world.history = happenings
+                .iter()
+                .cloned()
+                .map(|happening| Entry { time: 0, participant: Participant::Device(DEVICE), happening })
+                .collect();
+            let given = GivenUpdate { device: DEVICE, place: 0, after: Vec::new() };
+            assert_eq!(fate_of(&world, &given), fate, "{happenings:?}");
+        }
     }
 }

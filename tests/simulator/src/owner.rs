@@ -211,6 +211,19 @@ pub struct GroupOwner {
     pub epoch: u16,
 }
 
+/// An owner key update that the group owner gave a device, whose core took it. The group owner is in the next epoch
+/// once the core stored the update as the approved change (api.md 8.4): before that a loss of power takes the update
+/// with it, and the group owner gives the same one again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenUpdate {
+    /// The device.
+    pub device: usize,
+    /// Where in the history the device was given it.
+    pub place: usize,
+    /// The public key it names as the recovery key after the one it reveals.
+    pub after: Vec<u8>,
+}
+
 impl GroupOwner {
     /// A group owner without keys.
     #[must_use]

@@ -64,3 +64,9 @@ def load(path: Path = SCHEMA) -> Schema:
 def load_format_data(path: Path = FORMAT_DATA) -> dict[str, Any]:
     """The bytes of the message format as docs/spec/format.toml gives them, by section and name."""
     return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def number_of_the_format(name: str) -> int:
+    """A number of docs/spec/format.toml, also one that the schema leaves out."""
+    value: int = load_format_data()["numbers"][name]["value"]
+    return value

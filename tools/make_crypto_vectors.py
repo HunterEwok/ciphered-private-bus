@@ -34,7 +34,7 @@ from cpb_crypto import curves, gost, kem, pake, signatures, suites
 from cpb_crypto.curves import P256_ORDER, Point, PrimeCurve
 from cpb_crypto.suites import CipherSuite
 from cpb_device.short_code import CONTEXT_LABEL, SESPAKE_INDEX, SPAKE2PLUS_OF_SUITE
-from cpb_format import codec
+from cpb_format import codec, rules
 from cpb_format.schema import ROOT, Schema, load, suite_name
 
 OUTPUT_DIRECTORY = ROOT / "vectors" / "crypto"
@@ -46,8 +46,6 @@ INVALID = "invalid"
 MATERIAL_PREFIX = b"CPB crypto vectors: "
 # Fixed values of the vectors: the epoch of the group, boot counts and the lengths of inputs.
 GROUP_EPOCH = 3
-# The boot counts start at 1.
-FIRST_BOOT_COUNT = 1
 SENDER_BOOT_COUNT = 7
 RECEIVER_BOOT_COUNT = 0x01020304
 # The boot count of each device of the vectors, as KeyContext names it (format.md, Section 10.2).
@@ -718,7 +716,7 @@ class SuiteVectors:
         code_secret = material(self.label("code secret"), CODE_SECRET_LENGTH)
         device = self.devices["B"]
         cases = []
-        for boot_count in (FIRST_BOOT_COUNT, RECEIVER_BOOT_COUNT):
+        for boot_count in (rules.FIRST_BOOT_COUNT, RECEIVER_BOOT_COUNT):
             binder_input = self.write(
                 "BinderInput",
                 {

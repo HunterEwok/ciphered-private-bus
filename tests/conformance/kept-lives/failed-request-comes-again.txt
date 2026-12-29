@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Requests for records fail while the devices take a group state; each comes again once the time is told.
+suite 0x0001
+beginning new-group
+end working
+seed 1
+reaches story failed requests for a record that were due when the time was told
+failed-request-again 1
+rest
+failed-request-again 5
+rest
+failed-request-again 9
+rest
+transfer
+rest

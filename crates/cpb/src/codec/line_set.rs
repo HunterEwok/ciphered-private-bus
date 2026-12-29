@@ -8,7 +8,7 @@ use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
 #[cfg(test)]
 use super::list::Element;
 use super::list::{LengthWidth, read_opaque_list, write_opaque_list};
-use super::numbers::{MAX_LINE_LIST_ENTRIES, MAX_LINE_RUNS, MAX_MEMBERS};
+use super::numbers::{LineIndex, MAX_LINE_LIST_ENTRIES, MAX_LINE_RUNS, MAX_MEMBERS};
 use super::reader::Reader;
 #[cfg(test)]
 use super::suite::CipherSuite;
@@ -102,16 +102,16 @@ impl LineSetShape {
     }
 }
 
-/// The index no group state has: `line_count` is at most `max_members`, 65 535 (format 2.4, 5).
-const NO_LINE_INDEX: u16 = u16::MAX;
+/// The bit of a bitmap after that of the last line index: no group state has a line there (format 2.4, 5).
+const BIT_AFTER_LAST_LINE: u16 = MAX_MEMBERS;
 
 /// The number of indexes and of runs of consecutive indexes among `indexes`, given in increasing
 /// order.
-fn runs_of(indexes: impl Iterator<Item = u16>) -> LineSetShape {
+fn runs_of(indexes: impl Iterator<Item = LineIndex>) -> LineSetShape {
     let mut shape = LineSetShape { indexes: 0, runs: 0 };
-    let mut previous: Option<u16> = None;
+    let mut previous: Option<LineIndex> = None;
     for index in indexes {
-        if previous.and_then(|before| before.checked_add(1)) != Some(index) {
+        if previous.and_then(LineIndex::next) != Some(index) {
             shape.runs = shape.runs.saturating_add(1);
         }
         shape.indexes = shape.indexes.saturating_add(1);
@@ -198,7 +198,7 @@ impl<'a> LineSet<'a> {
         if !self.list().len().is_multiple_of(LINE_INDEX_BYTES) {
             return Err(DecodeError::malformed(LIST_PLACE));
         }
-        let mut previous: Option<u16> = None;
+        let mut previous: Option<LineIndex> = None;
         for index in self.list_indexes() {
             if previous.is_some_and(|before| index <= before) {
                 return Err(DecodeError::malformed(LIST_PLACE));
@@ -231,7 +231,7 @@ impl<'a> LineSet<'a> {
     /// and a form that some `line_count` chooses for the `k` indexes and `r` runs of the set.
     fn check_form_of_some_group_state(&self) -> Result<(), DecodeError> {
         let (place, shape) = if !self.list().is_empty() {
-            if self.list_indexes().any(|index| index == NO_LINE_INDEX) {
+            if self.list_indexes().count() != self.list().len() / LINE_INDEX_BYTES {
                 return Err(DecodeError::malformed(LIST_PLACE));
             }
             (LIST_PLACE, runs_of(self.list_indexes()))
@@ -239,7 +239,7 @@ impl<'a> LineSet<'a> {
             let indexes = self.run_pairs().map(|(_, count)| usize::from(count)).sum();
             (RUNS_PLACE, LineSetShape { indexes, runs: self.run_pairs().count() })
         } else if !self.bitmap().is_empty() {
-            if bitmap_bit(self.bitmap(), usize::from(NO_LINE_INDEX)) {
+            if bitmap_bit(self.bitmap(), usize::from(BIT_AFTER_LAST_LINE)) {
                 return Err(DecodeError::malformed(BITMAP_PLACE));
             }
             (BITMAP_PLACE, runs_of(bitmap_indexes(self.bitmap())))
@@ -260,10 +260,11 @@ impl<'a> LineSet<'a> {
         if chosen_by_some { Ok(()) } else { Err(DecodeError::malformed(place)) }
     }
 
-    fn list_indexes(&self) -> impl Iterator<Item = u16> + 'a {
+    /// The line indexes of `list`: a number that is none is left out, and makes the set malformed.
+    fn list_indexes(&self) -> impl Iterator<Item = LineIndex> + 'a {
         self.list()
             .chunks_exact(LINE_INDEX_BYTES)
-            .filter_map(|pair| <[u8; LINE_INDEX_BYTES]>::try_from(pair).ok().map(u16::from_be_bytes))
+            .filter_map(|pair| LineIndex::new(u16::from_be_bytes(<[u8; LINE_INDEX_BYTES]>::try_from(pair).ok()?)))
     }
 
     fn run_pairs(&self) -> impl Iterator<Item = (u16, u16)> + 'a {
@@ -275,7 +276,7 @@ impl<'a> LineSet<'a> {
 
     /// The indexes of `list`, as written.
     #[cfg(test)]
-    pub(crate) fn written_list(&self) -> impl Iterator<Item = u16> + 'a {
+    pub(crate) fn written_list(&self) -> impl Iterator<Item = LineIndex> + 'a {
         self.list_indexes()
     }
 
@@ -300,13 +301,13 @@ impl<'a> LineSet<'a> {
 
     /// Whether the set holds `index`.
     #[must_use]
-    pub(crate) fn contains(&self, index: u16) -> bool {
+    pub(crate) fn contains(&self, index: LineIndex) -> bool {
         if !self.list().is_empty() {
             return self.list_indexes().any(|held| held == index);
         }
         if !self.runs().is_empty() {
             return self.run_pairs().any(|(first, count)| {
-                index >= first && u32::from(index) < u32::from(first).saturating_add(u32::from(count))
+                index.get() >= first && u32::from(index.get()) < u32::from(first).saturating_add(u32::from(count))
             });
         }
         bitmap_bit(self.bitmap(), usize::from(index))
@@ -356,12 +357,12 @@ impl<'a> LineSet<'a> {
         } else {
             let mut indexes: usize = 0;
             let mut runs: usize = 0;
-            let mut previous: Option<u16> = None;
+            let mut previous: Option<LineIndex> = None;
             for index in self.list_indexes() {
                 if usize::from(index) >= lines {
                     return Err(DecodeError::malformed(LIST_PLACE));
                 }
-                let continues = previous.and_then(|before| before.checked_add(1)) == Some(index);
+                let continues = previous.and_then(LineIndex::next) == Some(index);
                 if !continues {
                     runs = runs.saturating_add(1);
                 }
@@ -377,10 +378,11 @@ impl<'a> LineSet<'a> {
     }
 
     /// The indexes of the set, in increasing order.
-    pub(crate) fn indexes(&self) -> impl Iterator<Item = u16> + 'a {
+    pub(crate) fn indexes(&self) -> impl Iterator<Item = LineIndex> + 'a {
         let list = self.list_indexes();
-        let runs =
-            self.run_pairs().flat_map(|(first, count)| (0..count).filter_map(move |offset| first.checked_add(offset)));
+        let runs = self
+            .run_pairs()
+            .flat_map(|(first, count)| (0..count).filter_map(move |offset| LineIndex::new(first.checked_add(offset)?)));
         list.chain(runs).chain(bitmap_indexes(self.bitmap()))
     }
 
@@ -409,7 +411,7 @@ fn bitmap_bit(bitmap: &[u8], bit: usize) -> bool {
 ///
 /// The indexes are not increasing, one is not below `line_count`, or the sink is full.
 #[cfg(test)]
-pub(crate) fn encode_line_set(sink: &mut dyn Sink, indexes: &[u16], line_count: u16) -> Result<(), EncodeError> {
+pub(crate) fn encode_line_set(sink: &mut dyn Sink, indexes: &[LineIndex], line_count: u16) -> Result<(), EncodeError> {
     encode_line_set_of(sink, || indexes.iter().copied(), line_count)
 }
 
@@ -421,12 +423,12 @@ pub(super) fn bitmap_within(bitmap: &[u8], line_count: u16) -> bool {
 }
 
 /// The indexes whose bits are set in `bitmap`, in increasing order (format 5: bit 0 is the
-/// highest bit of the first byte). Only the bits below 65536 name line indexes: a caller that may
+/// highest bit of the first byte). Only the bits of line indexes give one: a caller that may
 /// hold more checks the rest with `bitmap_within` first.
-pub(crate) fn bitmap_indexes(bitmap: &[u8]) -> impl Iterator<Item = u16> + '_ {
+pub(crate) fn bitmap_indexes(bitmap: &[u8]) -> impl Iterator<Item = LineIndex> + '_ {
     (0..bitmap.len().saturating_mul(BITS_PER_BYTE))
         .filter(move |bit| bitmap_bit(bitmap, *bit))
-        .filter_map(|bit| u16::try_from(bit).ok())
+        .filter_map(LineIndex::at)
 }
 
 /// Writes the set of the indexes `indexes` gives, in increasing order without repetition, in the
@@ -442,17 +444,17 @@ pub(crate) fn encode_line_set_of<I>(
     line_count: u16,
 ) -> Result<(), EncodeError>
 where
-    I: Iterator<Item = u16>,
+    I: Iterator<Item = LineIndex>,
 {
     let out_of_range = EncodeError::new(EncodeProblem::ValueOutOfRange, FORM_PLACE);
     let mut runs: usize = 0;
     let mut count: usize = 0;
-    let mut previous: Option<u16> = None;
+    let mut previous: Option<LineIndex> = None;
     for index in indexes() {
-        if index >= line_count || previous.is_some_and(|before| index <= before) {
+        if !index.is_below(line_count) || previous.is_some_and(|before| index <= before) {
             return Err(out_of_range);
         }
-        if previous.and_then(|before| before.checked_add(1)) != Some(index) {
+        if previous.and_then(LineIndex::next) != Some(index) {
             runs = runs.saturating_add(1);
         }
         previous = Some(index);
@@ -488,20 +490,20 @@ fn form_length(form: LineSetForm, count: usize, runs: usize, line_count: u16) ->
 struct SecondPass<I> {
     indexes: I,
     line_count: u16,
-    previous: Option<u16>,
+    previous: Option<LineIndex>,
     given: usize,
     broken: bool,
 }
 
-impl<I: Iterator<Item = u16>> Iterator for SecondPass<I> {
-    type Item = u16;
+impl<I: Iterator<Item = LineIndex>> Iterator for SecondPass<I> {
+    type Item = LineIndex;
 
-    fn next(&mut self) -> Option<u16> {
+    fn next(&mut self) -> Option<LineIndex> {
         if self.broken {
             return None;
         }
         let index = self.indexes.next()?;
-        if index >= self.line_count || self.previous.is_some_and(|before| index <= before) {
+        if !index.is_below(self.line_count) || self.previous.is_some_and(|before| index <= before) {
             self.broken = true;
             return None;
         }
@@ -514,7 +516,7 @@ impl<I: Iterator<Item = u16>> Iterator for SecondPass<I> {
 /// Writes the set `indexes` gives in `form` (format 5).
 fn write_line_set_form(
     sink: &mut dyn Sink,
-    indexes: &mut impl Iterator<Item = u16>,
+    indexes: &mut impl Iterator<Item = LineIndex>,
     form: LineSetForm,
     count: usize,
     runs: usize,
@@ -526,7 +528,7 @@ fn write_line_set_form(
             let length = count.saturating_mul(LINE_INDEX_BYTES);
             LengthWidth::Two.write(sink, length, LIST_PLACE)?;
             for index in indexes.by_ref() {
-                put_u16(sink, index, LIST_PLACE)?;
+                put_u16(sink, index.get(), LIST_PLACE)?;
             }
             empty_field(sink, RUNS_PLACE)?;
             empty_field(sink, BITMAP_PLACE)
@@ -537,15 +539,15 @@ fn write_line_set_form(
             let mut run_start: Option<(u16, u16)> = None;
             for index in indexes.by_ref() {
                 run_start = match run_start {
-                    Some((first, count)) if first.checked_add(count) == Some(index) => {
+                    Some((first, count)) if first.checked_add(count) == Some(index.get()) => {
                         Some((first, count.saturating_add(1)))
                     }
                     Some((first, count)) => {
                         put_u16(sink, first, RUNS_PLACE)?;
                         put_u16(sink, count, RUNS_PLACE)?;
-                        Some((index, 1))
+                        Some((index.get(), 1))
                     }
-                    None => Some((index, 1)),
+                    None => Some((index.get(), 1)),
                 };
             }
             if let Some((first, count)) = run_start {

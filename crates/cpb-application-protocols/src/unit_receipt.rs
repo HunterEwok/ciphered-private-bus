@@ -258,7 +258,7 @@ fn a_transfer_opened_before_a_change_of_state_has_no_name_after_it() {
     let of_second = Event::PeerSessionStarted { device: device(SECOND) };
     let of_group = Event::GroupStateAccepted {
         epoch: 1,
-        group_state_number: GROUP_STATE + 1,
+        group_state_number: number_of(GROUP_STATE + 1),
         role: Role::Member,
         own_name: PayloadPlace::default(),
         group_name: PayloadPlace::default(),

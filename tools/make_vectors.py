@@ -73,6 +73,8 @@ FIRST_SUITE = 0x0001
 # device, one by the host and one unsigned, since the tail stands before a signature (Section 3.3)
 # whose length the suite sets. The first suite has these cases for every message.
 CASES_IN_EVERY_SUITE = ("GroupState", "SessionAnnouncement", "GroupStateCertificate", "KeyNotInGroup")
+# The value below the first of the numbers that have no case of their own elsewhere (Section 13.1).
+BELOW_THE_FIRST = {"host_number": rules.FIRST_HOST_NUMBER - 1, "boot_count": rules.FIRST_BOOT_COUNT - 1}
 # Values beyond the ranges of Section 13.1 and of the structures.
 END_OF_TRANSFER_OUT_OF_RANGE = 2
 BELOW_MIN_PBKDF_ITERATIONS = -1
@@ -260,6 +262,17 @@ def nested_structures(schema: Schema, type_name: str, value: dict[str, Any]) -> 
                     yield field_description["type"], element
 
 
+def structures_within(
+    schema: Schema, type_name: str, value: dict[str, Any], path: str = ""
+) -> Iterator[tuple[str, str, dict[str, Any]]]:
+    """The structure `value` and each structure inside it, with its type and its place."""
+    yield path, type_name, value
+    for field_description in schema.types[type_name].get("fields", []):
+        name = field_description["name"]
+        for field_type, item in nested_structures(schema, type_name, {name: value.get(name)}):
+            yield from structures_within(schema, field_type, item, f"{path}{name}.")
+
+
 def split_messages(data: bytes) -> list[bytes]:
     """Whole messages one after another, each as long as the `length` of its header says."""
     messages = []
@@ -418,8 +431,9 @@ def hex_values(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def identifier_part(name: str) -> str:
-    """A name of a field or a type as a part of a vector identifier: lowercase words joined by hyphens."""
-    return re.sub("(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
+    """A name of a field or a type as a part of a vector identifier: lowercase words joined by hyphens,
+    those of a field inside other structures too."""
+    return re.sub("(?<=[a-z0-9])(?=[A-Z])|[_.]", "-", name).lower()
 
 
 def length_prefixes(type_name: str, data: bytes, context: codec.Context, schema: Schema) -> list[tuple[int, int, str]]:
@@ -609,6 +623,7 @@ class Cases:
         if self.suite == FIRST_SUITE:
             self.length_field_cases()
             self.value_cases()
+            self.number_cases()
             self.line_set_cases()
             self.reading_cases()
         else:
@@ -935,6 +950,41 @@ class Cases:
         self.announcement_cases()
         self.packet_content_cases()
         self.nested_beyond_cases()
+
+    def number_cases(self) -> None:
+        """The value below the first in every field of a number that starts at 1, and the line index that no
+        group has in every field of a line index, of each message and packet content that has the field."""
+        no_line = rules.LAST_LINE_INDEX + 1
+        for type_name in (*rules.MESSAGE_KINDS, *rules.PACKET_CONTENTS):
+            if type_name == rules.PACKET_TYPE or not self.defined(type_name):
+                continue
+            places = {
+                (path, name): number
+                for path, field_type, item in structures_within(self.schema, type_name, self.sample(type_name))
+                for name, number in [
+                    *BELOW_THE_FIRST.items(),
+                    *((name, no_line) for name in rules.line_index_fields(self.schema, field_type)),
+                ]
+                if name in item
+            }
+            for (path, name), number in places.items():
+                self.number_case(type_name, path, name, number)
+
+    def number_case(self, type_name: str, path: str, name: str, number: int) -> None:
+        self.malformed(
+            type_name,
+            f"{identifier_part(path + name)}-{number}",
+            lambda value: self.set_at(type_name, value, path, {name: number}),
+            section="13.1" if number == 0 else "5",
+            requirements=("R-006",),
+            description=f"{path}{name} {number}, "
+            + ("which means none" if number == 0 else "a line that no group state has"),
+        )
+
+    def set_at(self, type_name: str, value: dict[str, Any], place: str, change: dict[str, Any]) -> None:
+        """Changes the first structure of `value` that stands at `place`."""
+        found = structures_within(self.schema, type_name, value)
+        next(item for path, _, item in found if path == place).update(change)
 
     def application_data_hash_cases(self) -> None:
         """Any value of application_data_hash is read, also Nh zero bytes, which mean that there is no

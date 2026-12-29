@@ -24,15 +24,16 @@ use super::unit_state::{
     sealed_between, settle_apart, update_with,
 };
 use super::unit_support::*;
+use crate::codec::{LineIndex, Number};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// The group state number after [`LATER`].
-const AHEAD: u32 = LATER + 1;
+const AHEAD: Number = LATER.plus(1);
 /// Two display names that no line of the group of the tests has.
 const OTHER_NAMES: [&[u8]; 2] = [b"another device", b"a third device"];
 /// The line of the first group member, which the tests give the messages.
-const OWN_LINE: u16 = 0;
+const OWN_LINE: LineIndex = LineIndex::FIRST;
 
 /// `group` with `name` as the display name of the second group member: another group state under the same
 /// number, signed with the same owner key.
@@ -54,7 +55,7 @@ fn refuse(node: &mut Node<'_>, group: &TestGroup, rule: Rule) {
 
 /// What an event about conflicting group states says: the epoch, the number and the role, and the bytes
 /// it lends.
-type Reported = ((u16, u32, Role), [Vec<u8>; 3]);
+type Reported = ((u16, Number, Role), [Vec<u8>; 3]);
 
 /// The events about conflicting group states that `node` has now, polled with every other event.
 fn reported(node: &mut Node<'_>) -> Vec<Reported> {
@@ -82,7 +83,7 @@ fn ready_members(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
     settle_apart(&mut nodes);
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     settle_apart(&mut nodes);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     nodes[FIRST].take_events();
     (nodes, later)
 }
@@ -94,7 +95,8 @@ fn a_member_reports_another_group_state_under_the_number_it_holds_once_and_goes_
     let before = nodes[FIRST].core.state();
     // The first comes from the host itself, in an update.
     let host_private = device_private(&nodes[HOST].core);
-    let update = update_with(&host_private, &conflicting(&later, OTHER_NAMES[0]), FIRST, |parts| parts.number = LATER);
+    let update =
+        update_with(&host_private, &conflicting(&later, OTHER_NAMES[0]), FIRST, |parts| parts.number = LATER.get());
     let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::ConflictingGroupState);

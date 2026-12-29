@@ -6,7 +6,7 @@
 //! 6, 8, 9, 11, 13.1).
 
 use super::frame::{Extent, write_message};
-use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul};
+use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul, with_tail};
 use super::writer::{put_u16, put_u32};
 use super::*;
 
@@ -78,7 +78,7 @@ const TRANSFER_NUMBER_AT: usize = 1 + U32_BYTES;
 const THIRD_NUMBER_AT: usize = TRANSFER_NUMBER_AT + U32_BYTES;
 const END_OF_TRANSFER_AT: usize = THIRD_NUMBER_AT + U32_BYTES;
 /// The boot count of the receiver, other than that of the sender.
-const RECEIVER_BOOT_COUNT: u32 = 2;
+const RECEIVER_BOOT_COUNT: Number = Number::of(2);
 /// A value written through a function: any bytes serve.
 const WRITTEN_VALUE: [u8; 3] = [1, 2, 3];
 /// The start of the header of a table of one label in the data of the format.
@@ -318,14 +318,33 @@ fn a_tail_is_read_only_in_a_later_minor_version() {
     assert!(encode_any(CHACHA, &AnyMessage::SessionAnnouncement(own_with_tail)).is_err());
 }
 
+#[test]
+fn every_message_takes_a_tail_of_the_longest_length_and_none_longer() {
+    let too_long = [0; MAX_TAIL_LENGTH + 1];
+    let (_, longest) = too_long.split_last().unwrap();
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        let confirmation = AnyMessage::OwnerKeyConfirmation(samples.owner_key_confirmation());
+        for message in samples.messages().into_iter().chain([confirmation]) {
+            let (Some(tailed), Some(beyond)) = (with_tail(&message, longest), with_tail(&message, &too_long)) else {
+                continue;
+            };
+            assert_eq!(AnyMessage::decode(&message_bytes(suite, &tailed), suite), Ok(tailed));
+            assert_refused(&message_bytes(suite, &beyond), suite, Check::TailLength, "tail");
+        }
+    }
+}
+
 fn encode_any(suite: CipherSuite, message: &AnyMessage<'_>) -> Result<(), EncodeError> {
     message.encode(suite, &mut Counter::new())
 }
 
 #[test]
 fn packets_have_no_tail_in_any_minor_version() {
-    let mut bytes =
-        content_bytes(CHACHA, &PacketContent::StateRequest(StateRequestPacketContent { group_state_number: 1 }));
+    let mut bytes = content_bytes(
+        CHACHA,
+        &PacketContent::StateRequest(StateRequestPacketContent { group_state_number: Number::FIRST }),
+    );
     bytes.push(0);
     assert_content_refused(&bytes, CHACHA, Check::Malformed, "end of the plaintext");
 }
@@ -361,7 +380,8 @@ fn group_state_values_at_their_bounds() {
     let samples = Samples::new(CHACHA);
     let lifetime = 0x0BAD_F00D_u32;
     let number = 0x1357_2468_u32;
-    let state = GroupState { max_session_lifetime: lifetime, group_state_number: number, ..samples.group_state(1) };
+    let state =
+        GroupState { max_session_lifetime: lifetime, group_state_number: Number::of(number), ..samples.group_state(1) };
     let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(state));
     assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
 
@@ -374,7 +394,7 @@ fn group_state_values_at_their_bounds() {
     assert!(AnyMessage::decode(&last, CHACHA).is_ok());
     let closure = patch(&bytes, &number.to_be_bytes(), &CLOSURE_STATE_NUMBER.to_be_bytes());
     assert_refused(&closure, CHACHA, Check::Malformed, "group_state_number");
-    let closing = GroupState { group_state_number: CLOSURE_STATE_NUMBER, ..samples.group_state(1) };
+    let closing = GroupState { group_state_number: Number::of(CLOSURE_STATE_NUMBER), ..samples.group_state(1) };
     assert!(encode_any(CHACHA, &AnyMessage::GroupState(closing)).is_err());
 }
 
@@ -383,11 +403,16 @@ fn line_count_and_host_at_their_bounds() {
     let samples = Samples::new(CHACHA);
     let lines = 0x7A7B_u16;
     let host = 0x7A7A_u16;
-    let state = GroupState { line_count: lines, host, ..samples.group_state(1) };
+    let state = GroupState { line_count: lines, host: LineIndex::of(host), ..samples.group_state(1) };
     let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(state));
     let mut host_and_lines = host.to_be_bytes().to_vec();
     host_and_lines.extend_from_slice(&LIFETIME_MARKER.to_be_bytes());
-    let state = GroupState { line_count: lines, host, max_session_lifetime: LIFETIME_MARKER, ..samples.group_state(1) };
+    let state = GroupState {
+        line_count: lines,
+        host: LineIndex::of(host),
+        max_session_lifetime: LIFETIME_MARKER,
+        ..samples.group_state(1)
+    };
     let bytes_with_marker = message_bytes(CHACHA, &AnyMessage::GroupState(state));
     assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
 
@@ -402,9 +427,9 @@ fn line_count_and_host_at_their_bounds() {
     // At least one line, at most max_members.
     let most = patch(&bytes, &lines.to_be_bytes(), &MAX_MEMBERS.to_be_bytes());
     assert!(AnyMessage::decode(&most, CHACHA).is_ok());
-    let none = GroupState { line_count: 0, host: 0, ..samples.group_state(1) };
+    let none = GroupState { line_count: 0, host: LineIndex::FIRST, ..samples.group_state(1) };
     assert!(encode_any(CHACHA, &AnyMessage::GroupState(none)).is_err());
-    let one = GroupState { line_count: 1, host: 0, ..samples.group_state(1) };
+    let one = GroupState { line_count: 1, host: LineIndex::FIRST, ..samples.group_state(1) };
     let one_bytes = message_bytes(CHACHA, &AnyMessage::GroupState(one));
     let line_count_at = one_bytes.len()
         - CHACHA.lengths().owner_signature
@@ -447,7 +472,7 @@ fn application_data_hash_is_any_nh_bytes_after_the_hash_of_the_group_name() {
 fn certificate_may_not_suspend_or_revoke_its_host() {
     let samples = Samples::new(CHACHA);
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &[0], 1).unwrap();
+    encode_line_set(&mut sink, &[LineIndex::FIRST], 1).unwrap();
     let host_set = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
     let other_host = 0x6B6C_u16;
     for (suspended, revoked) in [(host_set, LineSet::EMPTY), (LineSet::EMPTY, host_set)] {
@@ -455,7 +480,7 @@ fn certificate_may_not_suspend_or_revoke_its_host() {
         let certificate = GroupStateCertificate { suspended, revoked, ..samples.certificate() };
         assert!(encode_any(CHACHA, &AnyMessage::GroupStateCertificate(certificate)).is_err());
         // The same sets beside another host are allowed; naming line 0 as host is not.
-        let allowed = GroupStateCertificate { host: other_host, ..certificate };
+        let allowed = GroupStateCertificate { host: LineIndex::of(other_host), ..certificate };
         let bytes = message_bytes(CHACHA, &AnyMessage::GroupStateCertificate(allowed));
         assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
         let patched = patch(&bytes, &other_host.to_be_bytes(), &0_u16.to_be_bytes());
@@ -487,7 +512,7 @@ fn display_name_is_one_to_255_bytes() {
 #[test]
 fn inclusion_proof_has_at_most_16_whole_hashes() {
     let hash = CHACHA.lengths().hash;
-    let proof = |hashes| InclusionProof { line_index: 0, path: Samples::bytes(hash * hashes) };
+    let proof = |hashes| InclusionProof { line_index: LineIndex::FIRST, path: Samples::bytes(hash * hashes) };
     let bytes = encode(CHACHA, &proof(MAX_PATH_HASHES));
     assert_eq!(InclusionProof::read(&mut Reader::new(&bytes), CHACHA).unwrap(), proof(MAX_PATH_HASHES));
     assert!(proof(MAX_PATH_HASHES + 1).write(CHACHA, &mut Counter::new()).is_err());
@@ -513,9 +538,9 @@ fn own_line_holds_at_most_one_line_and_absence_two_neighbors() {
             .check,
         Check::Malformed
     );
-    let key = ProvenKey { key: samples.hash(), proof: samples.proof(0, 0) };
+    let key = ProvenKey { key: samples.hash(), proof: samples.proof(LineIndex::FIRST, 0) };
     let three: [ProvenKey<'_>; MAX_ABSENCE_NEIGHBORS + 1] =
-        core::array::from_fn(|leaf| ProvenKey { proof: samples.proof(line_count(leaf), 0), ..key });
+        core::array::from_fn(|leaf| ProvenKey { proof: samples.proof(LineIndex::of(line_count(leaf)), 0), ..key });
     let mut sink = VecSink::default();
     assert!(
         write_elements(&mut sink, CHACHA, &three, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, Place::new("t", "t", "t"))
@@ -539,12 +564,16 @@ fn own_line_and_absence_combine_only_one_way() {
     let neither = HostLine { own_absence: samples.no_absence(), ..samples.host_line(0, 0, false) };
     assert!(encode_any(CHACHA, &AnyMessage::HostLine(neither)).is_err());
     // A single neighbor stands only at the first or the last leaf (format 6.8).
-    let key = ProvenKey { key: samples.hash(), proof: samples.proof(1, 0) };
+    let key = ProvenKey { key: samples.hash(), proof: samples.proof(LineIndex::of(1), 0) };
     let middle = KeyAbsenceProof { neighbors: list_of(CHACHA, &[key], MAX_ABSENCE_NEIGHBORS) };
     assert_eq!(middle.check_absence_shape(LINE_ONE_IN_THE_MIDDLE).unwrap_err().check, Check::Malformed);
     assert!(middle.check_absence_shape(LINE_ONE_LAST).is_ok());
     let first = KeyAbsenceProof {
-        neighbors: list_of(CHACHA, &[ProvenKey { proof: samples.proof(0, 0), ..key }], MAX_ABSENCE_NEIGHBORS),
+        neighbors: list_of(
+            CHACHA,
+            &[ProvenKey { proof: samples.proof(LineIndex::FIRST, 0), ..key }],
+            MAX_ABSENCE_NEIGHBORS,
+        ),
     };
     assert!(first.check_absence_shape(LINE_ONE_IN_THE_MIDDLE).is_ok());
 }
@@ -589,7 +618,7 @@ fn line_set_forms_at_their_maxima() {
     let indexes: Vec<u16> =
         (0..u16::try_from(MAX_LINE_LIST_ENTRIES).unwrap()).map(|i| i * APART_WITHOUT_RUNS).collect();
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &indexes, line_count).unwrap();
+    encode_line_set(&mut sink, &LineIndex::each_of(&indexes), line_count).unwrap();
     let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
     assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::List);
     assert_eq!(set.indexes().count(), MAX_LINE_LIST_ENTRIES);
@@ -606,7 +635,7 @@ fn line_set_forms_at_their_maxima() {
         .flat_map(|run| (0..RUN_LINES).map(move |line| run * RUN_START_STEP + line))
         .collect();
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &runs, line_count).unwrap();
+    encode_line_set(&mut sink, &LineIndex::each_of(&runs), line_count).unwrap();
     let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
     assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::Runs);
     // 2048 runs do not fit.
@@ -622,7 +651,7 @@ fn line_set_forms_at_their_maxima() {
     // `bitmap`: 8192 bytes for 65 535 lines, one byte more is refused.
     let every_other: Vec<u16> = (0..line_count).filter(|index| index % APART_WITHOUT_RUNS == 0).collect();
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &every_other, line_count).unwrap();
+    encode_line_set(&mut sink, &LineIndex::each_of(&every_other), line_count).unwrap();
     let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
     assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::Bitmap);
     assert_eq!(bitmap_length(line_count), LARGEST_BITMAP_BYTES);
@@ -707,18 +736,18 @@ fn transfer_and_packet_numbers_at_their_bounds() {
     let suite = CHACHA;
     let setup = |transfer_number, max_transfer_length| {
         PacketContent::Setup(SetupPacketContent {
-            group_state_number: 1,
+            group_state_number: Number::FIRST,
             transfer_number,
             max_transfer_length,
             application_protocol: u16::MAX,
         })
     };
-    for content in [setup(1, 1), setup(u32::MAX, u32::MAX)] {
+    for content in [setup(Number::FIRST, 1), setup(Number::LAST, u32::MAX)] {
         assert_eq!(PacketContent::decode(&content_bytes(suite, &content), suite).unwrap(), content);
     }
-    for (content, field) in [(setup(0, 1), "transfer_number"), (setup(1, 0), "max_transfer_length")] {
-        assert!(content.encode(suite, &mut Counter::new()).is_err());
-        let valid = content_bytes(suite, &setup(1, 1));
+    assert!(setup(Number::FIRST, 0).encode(suite, &mut Counter::new()).is_err());
+    for field in ["transfer_number", "max_transfer_length"] {
+        let valid = content_bytes(suite, &setup(Number::FIRST, 1));
         let mut bytes = valid.clone();
         let at = if field == "transfer_number" { TRANSFER_NUMBER_AT } else { THIRD_NUMBER_AT };
         bytes[at..at + U32_BYTES].copy_from_slice(&0_u32.to_be_bytes());
@@ -727,19 +756,18 @@ fn transfer_and_packet_numbers_at_their_bounds() {
 
     let data = |packet_number, end_of_transfer, payload: usize| {
         PacketContent::Data(DataPacketContent {
-            group_state_number: 1,
-            transfer_number: 1,
+            group_state_number: Number::FIRST,
+            transfer_number: Number::FIRST,
             packet_number,
             end_of_transfer,
             payload: Samples::bytes(payload),
         })
     };
-    for content in [data(1, false, 0), data(u32::MAX, true, MAX_PAYLOAD_LENGTH)] {
+    for content in [data(Number::FIRST, false, 0), data(Number::LAST, true, MAX_PAYLOAD_LENGTH)] {
         assert_eq!(PacketContent::decode(&content_bytes(suite, &content), suite).unwrap(), content);
     }
-    assert!(data(0, false, 0).encode(suite, &mut Counter::new()).is_err());
-    assert!(data(1, false, MAX_PAYLOAD_LENGTH + 1).encode(suite, &mut Counter::new()).is_err());
-    let valid = content_bytes(suite, &data(1, false, MAX_PAYLOAD_LENGTH));
+    assert!(data(Number::FIRST, false, MAX_PAYLOAD_LENGTH + 1).encode(suite, &mut Counter::new()).is_err());
+    let valid = content_bytes(suite, &data(Number::FIRST, false, MAX_PAYLOAD_LENGTH));
     let mut longer = valid.clone();
     longer.push(0);
     assert_content_refused(&longer, suite, Check::Malformed, "payload");
@@ -783,7 +811,7 @@ fn labels_and_contexts_at_their_bounds() {
         group: samples.group(),
         sender: samples.hash(),
         sender_session: samples.hash(),
-        sender_boot_count: 1,
+        sender_boot_count: Number::FIRST,
         sender_encapsulation: samples.hash(),
         receiver: samples.hash(),
         receiver_session: samples.hash(),
@@ -857,7 +885,7 @@ fn key_context_of_a_short_code_only_in_a_suite_with_the_short_code() {
                 group: samples.group(),
                 sender: samples.hash(),
                 sender_session: samples.hash(),
-                sender_boot_count: 1,
+                sender_boot_count: Number::FIRST,
                 sender_encapsulation: samples.hash(),
                 receiver: samples.hash(),
                 receiver_session: samples.hash(),
@@ -920,7 +948,7 @@ fn host_line_has_no_permission() {
     let suite = CHACHA;
     let samples = Samples::new(suite);
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &[1], line_count(TWO_LINES)).unwrap();
+    encode_line_set(&mut sink, &[LineIndex::of(1)], line_count(TWO_LINES)).unwrap();
     let permitted = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
     let with_permission = GroupStateLine { permissions: permitted, ..samples.line() };
     let refused_place = |result: Result<(), EncodeError>| result.unwrap_err().place;
@@ -940,7 +968,7 @@ fn host_line_has_no_permission() {
     let refused = full([with_permission, other]);
     assert_eq!(refused_place(refused.write(suite, &mut VecSink::default())), host_rule);
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &[0], line_count(TWO_LINES)).unwrap();
+    encode_line_set(&mut sink, &[LineIndex::FIRST], line_count(TWO_LINES)).unwrap();
     let permitted_to_host = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
     let member_with_permission =
         GroupStateLine { member_key: key_of(samples, 1), permissions: permitted_to_host, ..samples.line() };
@@ -957,7 +985,7 @@ fn host_line_has_no_permission() {
     let bootstrap = BootstrapPacketContent {
         group_state: samples.group_state(line_count(TWO_LINES)),
         host_line: with_permission,
-        host_line_proof: samples.proof(0, 0),
+        host_line_proof: samples.proof(LineIndex::FIRST, 0),
     };
     let encoded = PacketContent::Bootstrap(bootstrap).encode(suite, &mut VecSink::default());
     assert_eq!(refused_place(encoded), host_rule);
@@ -982,7 +1010,7 @@ fn update_packet_lines_have_two_keys() {
     let host_key = update.host_line.line.member_key;
     for index in [1, 0] {
         let mut own = samples.receivers_line();
-        own.line.proof = samples.proof(index, 0);
+        own.line.proof = samples.proof(LineIndex::of(index), 0);
         own.line.line.member_key = host_key;
         update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
         assert!(content(update).is_err());
@@ -996,7 +1024,7 @@ fn update_packet_lines_have_two_keys() {
 /// A line set of `indexes`, written for `line_count` lines.
 fn line_set(indexes: &[u16], line_count: u16) -> LineSet<'static> {
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, indexes, line_count).unwrap();
+    encode_line_set(&mut sink, &LineIndex::each_of(indexes), line_count).unwrap();
     LineSet::read(&mut Reader::new(keep(sink.0))).unwrap()
 }
 
@@ -1030,7 +1058,7 @@ fn a_full_group_state_with_a_line_that_may_send_to_itself_or_a_host_that_may_sen
     let hash = samples.hash();
     let name_hash = |_: &SaltedName<'_>, sink: &mut dyn Sink| sink.put(hash, Place::new("t", "t", "t"));
     let written = |permissions: [&'static [u8]; TWO_LINES]| {
-        let line = |index: u16| {
+        let line = |index: LineIndex| {
             let index = usize::from(index);
             Some(NewLine { member_key: keys.get(index)?, permissions: permissions.get(index)?, name })
         };
@@ -1086,7 +1114,7 @@ fn announcement_with_line_bytes(suite: CipherSuite, message: &AnnouncementWithLi
         Extent::Whole,
         &|sink| {
             put_u16(sink, message.group_state_epoch, Place::new("t", "t", "t"))?;
-            put_u32(sink, message.group_state_number, Place::new("t", "t", "t"))?;
+            put_u32(sink, message.group_state_number.get(), Place::new("t", "t", "t"))?;
             message.line.write(suite, sink)?;
             message.announcement.write(suite, sink)
         },
@@ -1099,7 +1127,7 @@ fn announcement_with_line_bytes(suite: CipherSuite, message: &AnnouncementWithLi
 fn permissions_beside_a_group_state_are_a_line_set_of_it() {
     const LINES: u16 = 2;
     const MORE_LINES: u16 = 4;
-    const OWN_INDEX: u16 = 1;
+    const OWN_INDEX: LineIndex = LineIndex::of(1);
     const OUTSIDE_INDEX: u16 = 3;
     let suite = CHACHA;
     let samples = Samples::new(suite);
@@ -1155,17 +1183,17 @@ fn set_bytes(set: LineSet<'_>) -> Vec<u8> {
 #[test]
 fn a_line_may_not_send_to_itself() {
     const LINES: u16 = 3;
-    const OWN_INDEX: u16 = 1;
-    const OTHER_INDEX: u16 = 2;
+    const OWN_INDEX: LineIndex = LineIndex::of(1);
+    const OTHER_INDEX: LineIndex = LineIndex::of(2);
     let suite = CHACHA;
     let samples = Samples::new(suite);
     let rule = Place::new("GroupStateLine", "permissions", "6.2");
     let to_itself = ProvenLine {
-        line: GroupStateLine { permissions: line_set(&[OWN_INDEX], LINES), ..samples.line() },
+        line: GroupStateLine { permissions: line_set(&[OWN_INDEX.get()], LINES), ..samples.line() },
         proof: samples.proof(OWN_INDEX, 0),
     };
     let to_another = ProvenLine {
-        line: GroupStateLine { permissions: line_set(&[OTHER_INDEX], LINES), ..samples.line() },
+        line: GroupStateLine { permissions: line_set(&[OTHER_INDEX.get()], LINES), ..samples.line() },
         ..to_itself
     };
     // AnnouncementWithLine carries no group state: only the own index is checked.
@@ -1179,7 +1207,7 @@ fn a_line_may_not_send_to_itself() {
     assert!(AnyMessage::decode(&bytes, suite).is_ok());
     // The line packet checks the same.
     let line = LinePacketContent {
-        group_state_number: 1,
+        group_state_number: Number::FIRST,
         named_line: NamedLine { line: to_itself, name: Samples::salted_name(1) },
     };
     assert_eq!(PacketContent::Line(line).encode(suite, &mut VecSink::default()).unwrap_err().place, rule);
@@ -1404,15 +1432,15 @@ fn a_kind_the_suite_does_not_define_is_named_before_its_cipher_suite_and_length(
 
 #[test]
 fn no_message_that_names_a_group_state_carries_the_number_of_closure() {
-    const LAST_STATE_NUMBER: u32 = CLOSURE_STATE_NUMBER - 1;
-    let last = LAST_STATE_NUMBER.to_be_bytes();
+    const LAST_STATE_NUMBER: Number = Number::of(CLOSURE_STATE_NUMBER - 1);
+    let last = LAST_STATE_NUMBER.get().to_be_bytes();
     let closure = CLOSURE_STATE_NUMBER.to_be_bytes();
     for suite in REGISTERED_SUITES {
         let samples = Samples::new(suite);
         let setup = |group_state_number| {
             PacketContent::Setup(SetupPacketContent {
                 group_state_number,
-                transfer_number: 1,
+                transfer_number: Number::FIRST,
                 max_transfer_length: 1,
                 application_protocol: 1,
             })
@@ -1420,8 +1448,8 @@ fn no_message_that_names_a_group_state_carries_the_number_of_closure() {
         let data = |group_state_number| {
             PacketContent::Data(DataPacketContent {
                 group_state_number,
-                transfer_number: 1,
-                packet_number: 1,
+                transfer_number: Number::FIRST,
+                packet_number: Number::FIRST,
                 end_of_transfer: true,
                 payload: Samples::bytes(1),
             })
@@ -1431,11 +1459,11 @@ fn no_message_that_names_a_group_state_carries_the_number_of_closure() {
         let line = |group_state_number| {
             PacketContent::Line(LinePacketContent { group_state_number, named_line: samples.receivers_line() })
         };
-        let contents: [&dyn Fn(u32) -> PacketContent<'static>; 4] = [&setup, &data, &state_request, &line];
+        let contents: [&dyn Fn(Number) -> PacketContent<'static>; 4] = [&setup, &data, &state_request, &line];
         for content in contents {
             let bytes = content_bytes(suite, &content(LAST_STATE_NUMBER));
             assert_content_refused(&patch(&bytes, &last, &closure), suite, Check::Malformed, "group_state_number");
-            assert!(content(CLOSURE_STATE_NUMBER).encode(suite, &mut Counter::new()).is_err());
+            assert!(content(Number::of(CLOSURE_STATE_NUMBER)).encode(suite, &mut Counter::new()).is_err());
         }
         let certificate = |group_state_number| {
             AnyMessage::GroupStateCertificate(GroupStateCertificate { group_state_number, ..samples.certificate() })
@@ -1446,11 +1474,11 @@ fn no_message_that_names_a_group_state_carries_the_number_of_closure() {
                 ..samples.announcement_with_line(0)
             })
         };
-        let messages: [&dyn Fn(u32) -> AnyMessage<'static>; 2] = [&certificate, &announcement];
+        let messages: [&dyn Fn(Number) -> AnyMessage<'static>; 2] = [&certificate, &announcement];
         for message in messages {
             let bytes = message_bytes(suite, &message(LAST_STATE_NUMBER));
             assert_refused(&patch(&bytes, &last, &closure), suite, Check::Malformed, "group_state_number");
-            assert!(encode_any(suite, &message(CLOSURE_STATE_NUMBER)).is_err());
+            assert!(encode_any(suite, &message(Number::of(CLOSURE_STATE_NUMBER))).is_err());
         }
     }
 }
@@ -1464,14 +1492,14 @@ fn a_certificate_written_from_bitmaps_names_only_lines_of_its_group_state() {
     /// The bit of index `LINES`, the first index that is no line, in the first byte.
     const BIT_OF_NO_LINE: u8 = FIRST_BIT >> LINES;
     let suite = CHACHA;
-    let certificate = GroupStateCertificate { host: LINES - 1, ..Samples::new(suite).certificate() };
+    let certificate = GroupStateCertificate { host: LineIndex::of(LINES - 1), ..Samples::new(suite).certificate() };
     let write = |certificate: &GroupStateCertificate<'_>, suspended: &[u8], revoked: &[u8], line_count| {
         certificate
             .write_to_be_signed_with_bitmaps(&mut VecSink::default(), suspended, revoked, line_count)
             .map_err(|error| error.place.field)
     };
     assert_eq!(write(&certificate, &[0], &[0], LINES), Ok(()));
-    let outside = GroupStateCertificate { host: LINES, ..certificate };
+    let outside = GroupStateCertificate { host: LineIndex::of(LINES), ..certificate };
     assert_eq!(write(&outside, &[0], &[0], LINES), Err("host"));
     let mut far = vec![0; PAST_THE_LAST_INDEX + 1];
     far[PAST_THE_LAST_INDEX] = FIRST_BIT;

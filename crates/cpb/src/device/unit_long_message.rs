@@ -18,19 +18,17 @@ use super::Core;
 use super::config::Config;
 use super::events::EVENT_KIND_STOPPED;
 use super::names::{KeyLocation, Rule, StopReason};
-use super::packets::seal_written;
 use super::unit_chain::{
     FIRST_LINE, HOST_LINE_LIST, LIST_LENGTH, UPDATE_LIST, assert_moved, assert_unmoved, epochs, host_line_with,
     links_of, ready_nodes_with, with_links, write_records,
 };
 use super::unit_group_support::TestGroup;
-use super::unit_packets_support::device_private;
+use super::unit_packets_support::{device_private, sealed_bytes_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{confirm_records, poll_message};
 use super::unit_state::{anyone, host_line_message, state_limits, update_with};
 use super::unit_support::*;
-use crate::codec::{MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Place, Sink};
-use crate::crypto::suite_crypto;
+use crate::codec::{MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH};
 use crate::limits::FailedOpenCounter;
 use crate::status::Status;
 
@@ -84,17 +82,8 @@ fn give_in_parts(core: &mut Core<'_>, message: &[u8], part: usize) -> Result<(),
 
 /// `content` sealed by the host for the first group member, however long it is.
 fn sealed_long(nodes: &mut [Node<'_>], content: &[u8]) -> Vec<u8> {
-    let suite = first_suite();
-    let crypto = suite_crypto(suite).unwrap();
     let receiver = nodes[FIRST].device();
-    let host = &mut nodes[HOST].core;
-    let slot = host.peer_slot(receiver.as_bytes()).unwrap();
-    let keys = host.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
-    let mut out = [&[0; PACKET_HEADER_LENGTH][..], content, &vec![0; suite.lengths().aead_tag]].concat();
-    let place = Place::new("Packet", "sealed", "9.1");
-    let length = seal_written(crypto, suite, keys, |writer| writer.put(content, place), &mut out).unwrap().unwrap();
-    assert_eq!(length, out.len());
-    out
+    sealed_bytes_by(&mut nodes[HOST].core, &receiver, content)
 }
 
 /// The `HostLine` that brings the first group member through `groups`.
@@ -205,6 +194,43 @@ fn a_long_list_that_breaks_a_rule_of_reading_is_refused_by_it() {
     longer[0][LENGTH_PLACE..MESSAGE_HEADER_LENGTH].copy_from_slice(&length.to_be_bytes());
     let message = host_line_with(&host_line_message(groups.last().unwrap(), FIRST_LINE), &longer);
     assert_refused(&mut nodes, &message, Rule::Malformed);
+}
+
+#[test]
+fn a_link_of_another_kind_longer_than_the_area_is_malformed() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let area = nodes[FIRST].core.areas.message_in.len();
+    let mut link = links_of(&groups)[0].clone();
+    link[KIND_PLACE] = MessageKind::GroupClosure.value();
+    link.extend(vec![0; area]);
+    let length = u32::try_from(link.len() - MESSAGE_HEADER_LENGTH).unwrap();
+    link[LENGTH_PLACE..MESSAGE_HEADER_LENGTH].copy_from_slice(&length.to_be_bytes());
+    let last = host_line_message(groups.last().unwrap(), FIRST_LINE);
+    assert_refused(&mut nodes, &host_line_with(&last, &[link]), Rule::Malformed);
+}
+
+#[test]
+fn a_long_packet_of_an_unknown_kind_is_refused_as_one_whatever_the_core_writes() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let mut content = long_update(&nodes, &groups);
+    content[0] = UNKNOWN_KIND;
+    let packet = sealed_long(&mut nodes, &content);
+    assert_refused(&mut nodes, &packet, Rule::UnknownKind);
+    // One that fails is told of nothing but its tag.
+    let mut failing = sealed_long(&mut nodes, &content);
+    *failing.last_mut().unwrap() ^= 1;
+    let core = &mut nodes[FIRST].core;
+    assert_eq!(give_in_parts(core, &failing, PART), Err(Status::Discarded));
+    assert_eq!(discarded_by(core), Rule::PacketKey);
+    // A change of the group being written keeps the core from reading its list, not its kind.
+    let packet = sealed_long(&mut nodes, &content);
+    let core = &mut nodes[FIRST].core;
+    give(core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
+    assert!(core.group_records.next_group.is_some());
+    assert_eq!(give_in_parts(core, &packet, PART), Err(Status::Discarded));
+    assert_eq!(discarded_by(core), Rule::UnknownKind);
 }
 
 #[test]

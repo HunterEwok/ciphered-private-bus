@@ -20,29 +20,31 @@ use super::Core;
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, Event};
 use super::group::NEXT_INDEX;
-use super::host::FIRST_HOST_NUMBER;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
 use super::store::StoreQueue;
 use super::transfers::EndReason;
 use super::transmit::TransportAddress;
 use super::unit_group_support::*;
-use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
+use super::unit_packets_support::{
+    CertificateFields, certificate, certificate_packet, device_private, sealed_by, sealed_bytes_by,
+};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join, poll_message};
 use super::unit_support::*;
 use crate::codec::{
-    AnyMessage, Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, MessageKind,
-    OWN_MINOR_VERSION, PacketContent, PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
+    AnyMessage, Element, FIRST_HOST_NUMBER, GroupState, HostLine, KeyAbsenceProof, LineIndex, List,
+    MAX_OWN_LINE_ELEMENTS, MessageKind, Number, OWN_MINOR_VERSION, PacketContent, PacketKind, Place, ProvenLine,
+    Reader, StateRequestPacketContent,
 };
 use crate::status::Status;
 
 /// The line of the first group member.
-const FIRST_LINE: u16 = 0;
+const FIRST_LINE: LineIndex = LineIndex::FIRST;
 /// The group state number the group members start from.
-pub(super) const EARLIER: u32 = 2;
+pub(super) const EARLIER: Number = Number::of(2);
 /// The group state number the host holds.
-pub(super) const LATER: u32 = EARLIER + 1;
+pub(super) const LATER: Number = EARLIER.plus(1);
 /// The length of a transfer the tests open.
 const TRANSFER_LENGTH: u32 = 64;
 /// The application protocol of the transfers of the tests.
@@ -74,7 +76,7 @@ pub(super) fn state_limits() -> Limits {
 }
 
 /// `group` with the group state number `number`, signed again.
-pub(super) fn numbered(mut group: TestGroup, number: u32) -> TestGroup {
+pub(super) fn numbered(mut group: TestGroup, number: Number) -> TestGroup {
     group.group_state_number = number;
     group.sign();
     group
@@ -132,7 +134,7 @@ fn members_behind_with(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>
     let mut nodes = nodes_in(memories, config);
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
     let later = numbered(earlier, LATER);
     host_joins_pipes(&mut nodes, &later);
@@ -168,7 +170,7 @@ fn next_generation() -> Vec<(RecordKind, u32)> {
 }
 
 /// The group state number and readiness of node `node`.
-pub(super) fn number_and_ready(nodes: &[Node<'_>], node: usize) -> (u32, bool) {
+pub(super) fn number_and_ready(nodes: &[Node<'_>], node: usize) -> (Option<Number>, bool) {
     let state = nodes[node].core.state();
     (state.group_state_number, state.ready)
 }
@@ -180,7 +182,7 @@ fn a_member_takes_the_later_group_state_of_the_host_once_its_records_are_written
     // The certificate names a later group state: each member asks for it, and the host answers.
     settle_apart(&mut nodes);
     for member in [FIRST, SECOND] {
-        assert_eq!(number_and_ready(&nodes, member), (EARLIER, false), "nothing is taken before it is written");
+        assert_eq!(number_and_ready(&nodes, member), (Some(EARLIER), false), "nothing is taken before it is written");
         // Once the three are written, the group state is taken with the certificate that came
         // with it, whose number is written next.
         let written = confirm_with(&mut nodes[member].core, Status::Ok);
@@ -189,7 +191,7 @@ fn a_member_takes_the_later_group_state_of_the_host_once_its_records_are_written
     }
     assert_eq!(settle(&mut nodes), []);
     for member in [FIRST, SECOND] {
-        assert_eq!(number_and_ready(&nodes, member), (LATER, true));
+        assert_eq!(number_and_ready(&nodes, member), (Some(LATER), true));
         assert_eq!(nodes[member].core.state().role, Role::Member);
         let kinds = nodes[member].event_kinds();
         let accepted = kinds.iter().position(|kind| *kind == EVENT_KIND_GROUP_STATE_ACCEPTED).unwrap();
@@ -244,7 +246,7 @@ fn a_member_that_stops_takes_no_group_state_whose_records_were_being_written() {
     core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
     assert!(poll_record(core).is_none(), "the other records of the generation are not written");
     let state = core.state();
-    assert_eq!((state.role, state.group_state_number, state.ready), (Role::Stopped, EARLIER, false));
+    assert_eq!((state.role, state.group_state_number, state.ready), (Role::Stopped, Some(EARLIER), false));
     assert_eq!(nodes[FIRST].event_kinds(), [super::events::EVENT_KIND_STOPPED]);
 }
 
@@ -303,7 +305,7 @@ fn the_records_of_a_later_group_state_that_failed_are_asked_for_again_with_the_s
             let first = of_generation(&fail_record(&mut nodes[FIRST].core, failing));
             // Those that would follow the one that failed are not written.
             assert_eq!(first.last().unwrap().0, failing);
-            assert_eq!(number_and_ready(&nodes, FIRST).0, EARLIER);
+            assert_eq!(number_and_ready(&nodes, FIRST).0, Some(EARLIER));
             again.call(&mut nodes[FIRST].core);
             let second = of_generation(&written_by(&mut nodes[FIRST].core));
             let kinds: Vec<_> =
@@ -313,7 +315,7 @@ fn the_records_of_a_later_group_state_that_failed_are_asked_for_again_with_the_s
             settle(&mut nodes);
             confirm_with(&mut nodes[FIRST].core, Status::Ok);
             settle(&mut nodes);
-            assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true), "{failing:?} {again:?}");
+            assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true), "{failing:?} {again:?}");
         }
     }
 }
@@ -325,13 +327,13 @@ fn a_group_state_that_comes_while_a_record_of_another_failed_is_asked_for_afterw
     let core = &mut nodes[FIRST].core;
     give(core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
     fail_record(core, RecordKind::OwnLine);
-    let ahead = host_line_message(&numbered(later, LATER + 1), FIRST_LINE);
+    let ahead = host_line_message(&numbered(later, LATER.plus(1)), FIRST_LINE);
     assert_eq!(give(core, &anyone(), &ahead), Err(Status::Discarded));
     assert_eq!(discarded_by(core), Rule::Capacity);
     assert!(core.pending_state.unwrap().ask_host_after);
     core.handle_timeout(MESSAGE_TIME).unwrap();
     confirm_with(core, Status::Ok);
-    assert_eq!(core.state().group_state_number, LATER);
+    assert_eq!(core.state().group_state_number, Some(LATER));
     assert!(core.state_request_owed);
 }
 
@@ -362,7 +364,7 @@ fn a_revocation_outlives_a_later_group_state_not_written(when: EarlierCertificat
     let host_private = device_private(&nodes[HOST].core);
     let before = fields_of(&earlier);
     let revoking =
-        CertificateFields { host_number: FIRST_HOST_NUMBER + 1, revoked: vec![SECOND_LINE], ..fields_of(&earlier) };
+        CertificateFields { host_number: FIRST_HOST_NUMBER.plus(1), revoked: vec![SECOND_LINE], ..fields_of(&earlier) };
     let give_certificate = |nodes: &mut [Node<'_>], fields: &CertificateFields| {
         let receiver = nodes[FIRST].device();
         let issued = certificate(&earlier, fields, &host_private);
@@ -385,14 +387,14 @@ fn a_revocation_outlives_a_later_group_state_not_written(when: EarlierCertificat
     confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
     nodes[FIRST].core.confirm_store(number.store_id, Status::Ok.value(), 0).unwrap();
     settle(&mut nodes);
-    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(EARLIER), true));
 
     // As time passes, the core asks for the records again, in the same session.
     nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
     settle(&mut nodes);
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
-    assert_eq!(nodes[FIRST].core.certificate_marks(SECOND_LINE), (false, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
+    assert_eq!(nodes[FIRST].core.certificate_marks(Some(SECOND_LINE)), (false, true));
 }
 
 #[test]
@@ -418,8 +420,8 @@ fn a_later_certificate_of_the_group_state_being_written_is_asked_for_once_that_o
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     settle(&mut nodes);
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
-    assert_eq!(nodes[FIRST].core.certificate_marks(SECOND_LINE), (false, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
+    assert_eq!(nodes[FIRST].core.certificate_marks(Some(SECOND_LINE)), (false, true));
 }
 
 #[test]
@@ -427,7 +429,7 @@ fn a_group_state_after_the_one_being_written_is_asked_for_once_that_one_is_held(
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
     settle_apart(&mut nodes);
-    let after = numbered(later, LATER + 1);
+    let after = numbered(later, LATER.plus(1));
     let host_private = device_private(&nodes[HOST].core);
     let issued = certificate(&after, &fields_of(&after), &host_private);
     let receiver = nodes[FIRST].device();
@@ -435,7 +437,7 @@ fn a_group_state_after_the_one_being_written_is_asked_for_once_that_one_is_held(
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     assert!(!nodes[FIRST].core.state_request_owed, "the answer would be discarded now");
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     assert!(nodes[FIRST].core.state_request_owed);
 }
 
@@ -446,12 +448,16 @@ fn a_certificate_not_later_than_that_of_the_group_state_being_written_asks_the_h
     settle_apart(&mut nodes);
     let host_number = nodes[HOST].core.state().host_number;
     let host_private = device_private(&nodes[HOST].core);
-    let issued = certificate(&later, &CertificateFields { host_number, ..fields_of(&later) }, &host_private);
+    let issued = certificate(
+        &later,
+        &CertificateFields { host_number: host_number.unwrap(), ..fields_of(&later) },
+        &host_private,
+    );
     let receiver = nodes[FIRST].device();
     let packet = certificate_packet(&mut nodes[HOST].core, &receiver, &issued);
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     assert!(!nodes[FIRST].core.state_request_owed);
 }
 
@@ -461,7 +467,7 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
     let mut nodes = nodes_in(&mut memories, state_config());
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
     let later = numbered(group_of(&nodes, HOST_LINE), LATER);
     host_joins_pipes(&mut nodes, &later);
@@ -482,7 +488,7 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
                 being_written.push((member, polled.store_id));
             }
         }
-        assert_eq!(number_and_ready(&nodes, member), (EARLIER, true));
+        assert_eq!(number_and_ready(&nodes, member), (Some(EARLIER), true));
     }
     let receiver = nodes[SECOND].device();
     let transfer =
@@ -495,7 +501,7 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
         nodes[FIRST].core.confirm_store(*store_id, Status::Ok.value(), 0).unwrap();
     }
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     nodes[FIRST].take_events();
     let ended = nodes[FIRST].events.iter().find_map(|event| match event {
         Event::TransferEnded { transfer: ended, reason } => Some((ended.transfer_number, *reason)),
@@ -522,20 +528,20 @@ fn an_update_is_taken_only_as_format_7_4_and_9_7_allow() {
     settle_apart(&mut nodes);
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     settle_apart(&mut nodes);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     // Offers of a group state after the one the member now holds, each breaking one check.
-    let ahead = numbered(later, LATER + 1);
+    let ahead = numbered(later, LATER.plus(1));
     let host_private = device_private(&nodes[HOST].core);
     let offer = |change: fn(&mut UpdateParts)| {
         update_with(&host_private, &ahead, FIRST, |parts| {
-            parts.number = LATER;
+            parts.number = LATER.get();
             change(parts);
         })
     };
     let refused = [
-        (offer(|parts| parts.own = SECOND_LINE), Rule::LineNotHeld),
-        (offer(|parts| parts.own_name = SECOND_LINE), Rule::Malformed),
-        (offer(|parts| parts.number = EARLIER), Rule::GroupStateNumber),
+        (offer(|parts| parts.own = SECOND_LINE.get()), Rule::LineNotHeld),
+        (offer(|parts| parts.own_name = SECOND_LINE.get()), Rule::Malformed),
+        (offer(|parts| parts.number = EARLIER.get()), Rule::GroupStateNumber),
         (offer(|parts| parts.broken_signature = true), Rule::Signature),
     ];
     for (update, rule) in refused {
@@ -561,7 +567,7 @@ fn an_update_is_taken_only_as_format_7_4_and_9_7_allow() {
     let written = confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let generation: Vec<(RecordKind, u32)> = GENERATION_KINDS.iter().map(|kind| (*kind, ONLY_INDEX)).collect();
     assert_eq!(written[..GENERATION_KINDS.len()], generation);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER + 1, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER.plus(1)), true));
 }
 
 #[test]
@@ -571,7 +577,7 @@ fn the_host_answers_a_state_request_whatever_number_it_names() {
     let (mut nodes, _) = members_behind(&mut memories);
     settle_apart(&mut nodes);
     let host = nodes[HOST].device();
-    for number in [LATER + 1, LATER, EARLIER] {
+    for number in [LATER.plus(1), LATER, EARLIER] {
         let request = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: number });
         let packet = sealed_by(&mut nodes[FIRST].core, &host, &request);
         give_to(&mut nodes, HOST, FIRST, &packet).unwrap();
@@ -590,7 +596,7 @@ pub(super) fn fields_of(group: &TestGroup) -> CertificateFields {
 }
 
 /// The second line.
-const SECOND_LINE: u16 = 1;
+const SECOND_LINE: LineIndex = LineIndex::of(1);
 
 /// What an update of the tests is made of, by line index.
 pub(super) struct UpdateParts {
@@ -611,8 +617,8 @@ pub(super) struct UpdateParts {
 
 /// The content of an update of `group` to node `to`, which names `number` as its group state:
 /// encoded, its kind first.
-fn update_content(nodes: &[Node<'_>], group: &TestGroup, to: usize, number: u32) -> Vec<u8> {
-    update_with(&device_private(&nodes[HOST].core), group, to, |parts| parts.number = number)
+fn update_content(nodes: &[Node<'_>], group: &TestGroup, to: usize, number: Number) -> Vec<u8> {
+    update_with(&device_private(&nodes[HOST].core), group, to, |parts| parts.number = number.get())
 }
 
 /// As [`update_content`] with the parts that `change` sets; the certificate is signed with the
@@ -623,11 +629,11 @@ pub(super) fn update_with(
     to: usize,
     change: impl FnOnce(&mut UpdateParts),
 ) -> Vec<u8> {
-    let own = u16::try_from(to).unwrap();
+    let own = LineIndex::at(to).unwrap();
     let mut parts = UpdateParts {
-        number: EARLIER,
-        own,
-        own_name: own,
+        number: EARLIER.get(),
+        own: own.get(),
+        own_name: own.get(),
         broken_signature: false,
         certificate: fields_of(group),
         certificate_private: host_private.to_vec(),
@@ -645,8 +651,8 @@ pub(super) fn update_with(
     bytes.extend_from_slice(&state);
     bytes.extend_from_slice(&TestGroup::group_name());
     bytes.extend_from_slice(&group.proven_line(group.host));
-    let mut named = group.proven_line(parts.own);
-    named.extend_from_slice(&group.salted_name(parts.own_name));
+    let mut named = group.proven_line(LineIndex::of(parts.own));
+    named.extend_from_slice(&group.salted_name(LineIndex::of(parts.own_name)));
     bytes.extend_from_slice(&u16::try_from(named.len()).unwrap().to_be_bytes());
     bytes.extend_from_slice(&named);
     // No neighbors beside the receiver's line: a list of two length bytes.
@@ -658,7 +664,7 @@ pub(super) fn update_with(
 /// `content` sealed by node `from` for node `to`.
 pub(super) fn sealed_between(nodes: &mut [Node<'_>], from: usize, to: usize, content: &[u8]) -> Vec<u8> {
     let receiver = nodes[to].device();
-    sealed_by(&mut nodes[from].core, &receiver, &decoded(content))
+    sealed_bytes_by(&mut nodes[from].core, &receiver, content)
 }
 
 /// `content` read as a packet content of the suite of the tests.
@@ -672,7 +678,7 @@ fn a_peer_takes_its_place_in_the_later_group_state_from_its_line() {
     let mut nodes = nodes_in(&mut memories, host_config());
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
     // In the later group state the two group members change places.
     let mut later = numbered(group_of(&nodes, HOST_LINE), EARLIER);
@@ -690,12 +696,12 @@ fn a_peer_takes_its_place_in_the_later_group_state_from_its_line() {
     }
     settle(&mut nodes);
     for (member, other, place) in [(FIRST, SECOND, FIRST_INDEX), (SECOND, FIRST, SECOND_INDEX)] {
-        assert_eq!(number_and_ready(&nodes, member), (LATER, true));
+        assert_eq!(number_and_ready(&nodes, member), (Some(LATER), true));
         let other_device = nodes[other].device();
         let slot = slot_of(&nodes[member].core, &other_device);
         let peer = nodes[member].core.peer_table[slot].peer.as_ref().unwrap();
         assert!(peer.line_held);
-        assert_eq!(peer.line_index, place, "the other member now stands where this one stood");
+        assert_eq!(peer.line_index, Some(LineIndex::of(place)), "the other member now stands where this one stood");
     }
 }
 
@@ -715,7 +721,7 @@ fn a_line_is_taken_without_room_for_the_event_of_its_display_name() {
     let second = nodes[SECOND].device();
     let core = &mut nodes[FIRST].core;
     let peer = core.peer_table[slot_of(core, &second)].peer.as_ref().unwrap();
-    assert_eq!((peer.line_held, peer.place_unknown, peer.line_index), (true, false, SECOND_INDEX));
+    assert_eq!((peer.line_held, peer.place_unknown, peer.line_index), (true, false, Some(LineIndex::of(SECOND_INDEX))));
     // Its name is reported once, when the table of events has room.
     let mut names = Vec::new();
     while let Some((event, _)) = core.poll_event().unwrap() {
@@ -735,7 +741,7 @@ const FIRST_INDEX: u16 = 0;
 const SECOND_INDEX: u16 = 1;
 
 /// A `HostLine` of `group` for line `own` of it, in the clear.
-pub(super) fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
+pub(super) fn host_line_message(group: &TestGroup, own: LineIndex) -> Vec<u8> {
     host_line_of_lines(group, &group.proven_line(group.host), &group.proven_line(own))
 }
 
@@ -767,10 +773,10 @@ pub(super) fn anyone() -> TransportAddress {
 fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its_names() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
-    let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    let message = host_line_message(&later, LineIndex::at(FIRST).unwrap());
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::Ok), next_generation());
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), false));
     assert_eq!(nodes[FIRST].core.held_names(), (&[][..], &[][..]), "a HostLine carries no names");
     let kinds = nodes[FIRST].event_kinds();
     assert_eq!(kinds.iter().filter(|kind| **kind == EVENT_KIND_GROUP_STATE_ACCEPTED).count(), 1);
@@ -779,14 +785,14 @@ fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its
     // as another generation of the same group state. The other member, still behind, is not
     // looked at here.
     settle(&mut nodes);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     let written = confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let generation: Vec<(RecordKind, u32)> = GENERATION_KINDS.iter().map(|kind| (*kind, ONLY_INDEX)).collect();
     assert!(written.ends_with(&generation), "{written:?}");
     let (own, group_name) = nodes[FIRST].core.held_names();
     assert!(!own.is_empty() && !group_name.is_empty());
     let held = [own.to_vec(), group_name.to_vec(), later.application_data_hash.clone()];
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     let (kinds, named) = names_reported(&mut nodes[FIRST]);
     assert_eq!(named, [held], "the names are reported once");
     assert!(!kinds.contains(&EVENT_KIND_GROUP_STATE_ACCEPTED), "the names change the group state held in nothing else");
@@ -808,7 +814,7 @@ fn names_reported(node: &mut Node<'_>) -> (Vec<u32>, Vec<[Vec<u8>; 3]>) {
         } = event
         {
             let state = node.core.state();
-            assert_eq!((epoch, group_state_number, role), (state.epoch, state.group_state_number, Role::Member));
+            assert_eq!((epoch, Some(group_state_number), role), (state.epoch, state.group_state_number, Role::Member));
             lent.push([own_name, group_name, application_data_hash].map(|place| node.core.event_bytes(place).to_vec()));
         }
     }
@@ -819,6 +825,8 @@ fn names_reported(node: &mut Node<'_>) -> (Vec<u32>, Vec<[Vec<u8>; 3]>) {
 fn the_names_of_a_group_state_taken_without_them_are_reported_in_a_later_session_too() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
+    // Among them are the names of the group state it started with.
+    nodes[FIRST].events.clear();
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
@@ -865,7 +873,7 @@ fn names_that_a_later_group_state_overtakes_are_not_reported() {
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert!(nodes[FIRST].core.names_to_report.is_some(), "the names wait for room");
     // The later group state is written meanwhile; it is taken with the first room, before the names.
-    let after = host_line_message(&numbered(later, LATER + 1), FIRST_LINE);
+    let after = host_line_message(&numbered(later, LATER.plus(1)), FIRST_LINE);
     give(&mut nodes[FIRST].core, &anyone(), &after).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let (kinds, named) = names_reported(&mut nodes[FIRST]);
@@ -897,7 +905,7 @@ fn accepted(node: &mut Node<'_>) -> Vec<[Vec<u8>; 3]> {
 fn the_event_of_a_group_state_lends_what_was_held_however_late_it_is_polled() {
     let mut line_memories = memories(&roomy_host_config(), DEVICES);
     let (mut nodes, later) = members_behind_with(&mut line_memories, roomy_host_config());
-    let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    let message = host_line_message(&later, LineIndex::at(FIRST).unwrap());
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     // The names come and are written before the application polls the acceptance.
@@ -926,12 +934,12 @@ fn the_event_of_a_group_state_lends_what_was_held_however_late_it_is_polled() {
 fn the_names_of_the_group_state_held_wait_for_no_room_in_the_table_of_events() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
-    let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    let message = host_line_message(&later, LineIndex::at(FIRST).unwrap());
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     settle(&mut nodes);
     // The names are being written; the certificate that came with them is taken already.
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     nodes[FIRST].take_events();
     fill_events(&mut nodes[FIRST].core);
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
@@ -939,22 +947,22 @@ fn the_names_of_the_group_state_held_wait_for_no_room_in_the_table_of_events() {
     assert!(!own.is_empty() && !group_name.is_empty());
     // They are reported once there is room.
     assert_eq!(names_reported(&mut nodes[FIRST]).1.len(), 1);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
 }
 
 #[test]
 fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_changes_nothing() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
-    let ahead = numbered(later.clone(), LATER + 1);
+    let ahead = numbered(later.clone(), LATER.plus(1));
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
-    let same = host_line_message(&earlier, u16::try_from(FIRST).unwrap());
+    let same = host_line_message(&earlier, LineIndex::at(FIRST).unwrap());
     assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &same), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::GroupStateNumber);
     assert!(poll_record(&mut nodes[FIRST].core).is_none());
     // Nor does the group state the host itself serves, and a later one that names it is not taken so.
     for (offered, rule) in [(later, Rule::GroupStateNumber), (ahead, Rule::Host)] {
-        let to_host = host_line_message(&offered, u16::try_from(FIRST).unwrap());
+        let to_host = host_line_message(&offered, LineIndex::at(FIRST).unwrap());
         assert_eq!(give(&mut nodes[HOST].core, &anyone(), &to_host), Err(Status::Discarded));
         assert_eq!(discarded_by(&nodes[HOST].core), rule);
         assert!(poll_record(&mut nodes[HOST].core).is_none());
@@ -962,7 +970,7 @@ fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_cha
     // Whether it names the host is told by the key of its host's line, not by its index: the host
     // at another line is the host still.
     let members = [nodes[HOST].public.clone(), nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];
-    let moved = numbered(TestGroup::new(first_suite(), &members, MOVED_HOST_LINE), LATER + 1);
+    let moved = numbered(TestGroup::new(first_suite(), &members, MOVED_HOST_LINE), LATER.plus(1));
     let message = host_line_of_lines(&moved, &moved.proven_line(MOVED_HOST_LINE), &moved.proven_line(MOVED_FIRST_LINE));
     assert_eq!(give(&mut nodes[HOST].core, &anyone(), &message), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Host);
@@ -970,6 +978,6 @@ fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_cha
 }
 
 /// The line of the host in a later group state whose lines are in another order.
-const MOVED_HOST_LINE: u16 = 0;
+const MOVED_HOST_LINE: LineIndex = LineIndex::FIRST;
 /// The line of the first member in that group state.
-const MOVED_FIRST_LINE: u16 = 1;
+const MOVED_FIRST_LINE: LineIndex = LineIndex::of(1);

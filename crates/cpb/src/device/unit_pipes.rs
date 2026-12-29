@@ -14,6 +14,8 @@
 ))]
 
 use super::config::Limits;
+use core::fmt::Write as _;
+
 use super::events::EVENT_KIND_PEER_SESSION_STARTED;
 use super::log::KeyReference;
 use super::names::{KeyLocation, Rule};
@@ -26,7 +28,7 @@ use super::unit_support::*;
 use super::{Core, Phase};
 use crate::codec::{
     AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Element, MESSAGE_HEADER_LENGTH,
-    MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, SliceWriter, read_message_header,
+    MessageKind, Number, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, SliceWriter, read_message_header,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -236,7 +238,7 @@ fn a_later_session_replaces_the_one_held_and_an_earlier_is_answered_with_it() {
     assert!(settle(&mut nodes).is_empty());
     let slot = slot_of(&nodes[FIRST].core, &second);
     let held = nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().boot_count;
-    assert_eq!(held, old_boot + 1);
+    assert_eq!(held, old_boot.unwrap().plus(1));
     let new_keys = pipe_key(&nodes[FIRST].core, &second, true).unwrap();
     assert_ne!(new_keys, old_keys);
     assert_pipes_match(&nodes);
@@ -255,18 +257,18 @@ fn a_later_session_replaces_the_one_held_and_an_earlier_is_answered_with_it() {
     // One answer waits at a time; another earlier announcement meanwhile gets none.
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
-    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot + 1);
+    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot.unwrap().plus(1));
     assert_eq!(pipe_key(&nodes[FIRST].core, &second, true).unwrap(), new_keys);
     // Its line may be of another group state: the session held outlives the line (format 7.3).
     let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(&earlier, first_suite()) else {
         panic!("not an announcement with a line")
     };
-    let other_state = AnnouncementWithLine { group_state_number: message.group_state_number + 1, ..message };
+    let other_state = AnnouncementWithLine { group_state_number: message.group_state_number.plus(1), ..message };
     let mut other_bytes = super::unit_group_support::Bytes::default();
     other_state.write(first_suite(), &mut other_bytes).unwrap();
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &other_bytes.0), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Session);
-    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot + 1);
+    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot.unwrap().plus(1));
     assert_eq!(nodes[FIRST].core.state().peer_count, 2);
 }
 
@@ -314,15 +316,21 @@ fn discard_of_changed(change: impl Fn(&mut AnnouncementWithLine<'_>, &[u8])) -> 
 
 #[test]
 fn an_announcement_of_a_later_group_state_is_discarded_and_the_state_asked_for() {
-    assert_eq!(discard_of_changed(|message, _| message.group_state_number += 1), (Rule::GroupStateNumber, true));
+    assert_eq!(
+        discard_of_changed(|message, _| message.group_state_number = message.group_state_number.plus(1)),
+        (Rule::GroupStateNumber, true)
+    );
 }
 
 #[test]
 fn an_announcement_of_an_earlier_group_state_is_discarded() {
-    assert_eq!(discard_of_changed(|message, _| message.group_state_number -= 1), (Rule::GroupStateNumber, false));
+    assert_eq!(
+        discard_of_changed(|message, _| message.group_state_number = message.group_state_number.minus(1)),
+        (Rule::GroupStateNumber, false)
+    );
     let rule = discard_of_changed(|message, _| {
         message.group_state_epoch = message.group_state_epoch.checked_sub(EPOCH_STEP).unwrap();
-        message.group_state_number += 1;
+        message.group_state_number = message.group_state_number.plus(1);
     });
     assert_eq!(rule, (Rule::GroupStateNumber, false), "one of an earlier epoch is earlier whatever its number");
 }
@@ -363,18 +371,18 @@ fn an_announcement_of_a_later_epoch_is_discarded_and_only_a_later_state_asked_fo
     assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, true)), (Rule::Epoch, false));
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
-        message.group_state_number -= 1;
+        message.group_state_number = message.group_state_number.minus(1);
     });
     assert_eq!(rule, (Rule::Epoch, false), "an earlier group state is not asked for");
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
-        message.group_state_number += 1;
+        message.group_state_number = message.group_state_number.plus(1);
     });
     assert_eq!(rule, (Rule::GroupStateNumber, true), "a later number of the same epoch");
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
         message.group_state_epoch += EPOCH_STEP;
-        message.group_state_number -= 1;
+        message.group_state_number = message.group_state_number.minus(1);
     });
     assert_eq!(rule, (Rule::GroupStateNumber, true), "a group state of a later epoch, whatever its number");
 }
@@ -384,7 +392,7 @@ fn an_announcement_of_an_earlier_epoch_is_discarded() {
     assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, false)), (Rule::Epoch, false));
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, false);
-        message.group_state_number += 1;
+        message.group_state_number = message.group_state_number.plus(1);
     });
     assert_eq!(rule, (Rule::Epoch, false), "an earlier epoch is not asked for whatever its number");
 }
@@ -393,7 +401,7 @@ fn an_announcement_of_an_earlier_epoch_is_discarded() {
 fn an_announcement_whose_signature_does_not_verify_is_discarded() {
     let rule = discard_of_changed(|message, _| {
         if let Announcement::Session(session) = &mut message.announcement {
-            session.boot_count += 1;
+            session.boot_count = session.boot_count.plus(1);
         }
     });
     assert_eq!(rule, (Rule::Signature, false));
@@ -513,7 +521,7 @@ fn an_answer_to_another_session_is_discarded() {
     let _ = collect(&mut nodes);
     let second = nodes[SECOND].device();
     let held = nodes[FIRST].core.peer(u32::try_from(slot_of(&nodes[FIRST].core, &second)).unwrap()).unwrap();
-    assert!(held.boot_count > addressed.boot_count, "a later session of it is held");
+    assert!(held.boot_count > Some(addressed.boot_count), "a later session of it is held");
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &to_first.bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
     assert!(poll_message(&mut nodes[FIRST].core).is_none(), "nothing is sent back");
@@ -718,6 +726,35 @@ fn a_cipher_suite_the_library_does_not_hold_is_named_before_the_state_at_member_
     }
 }
 
+/// Bytes in a row of a secret that the form of a core for a log must not show.
+const SHOWN_IN_A_ROW: usize = 4;
+
+#[test]
+fn the_debug_form_of_a_core_shows_no_byte_of_its_memory() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    settle(&mut nodes);
+    let to = nodes[FIRST].device();
+    let core = &nodes[HOST].core;
+    let shown = format!("{core:?}");
+    let mut secrets = vec![pipe_key(core, &to, true).unwrap(), pipe_key(core, &to, false).unwrap()];
+    secrets.extend([&*core.areas.device_private, &*core.areas.session_private].map(<[u8]>::to_vec));
+    for secret in &secrets {
+        let row = &secret[..SHOWN_IN_A_ROW];
+        assert!(row.iter().any(|byte| *byte != 0));
+        let listed = format!("{row:?}");
+        assert!(!shown.contains(listed.trim_matches(['[', ']'])));
+        let mut in_hexadecimal = String::new();
+        for byte in row {
+            write!(in_hexadecimal, "{byte:02x}").unwrap();
+        }
+        assert!(!shown.contains(&in_hexadecimal));
+    }
+    // Neither the areas are listed nor the memory given to a new core.
+    assert!(shown.contains("Areas { .. }"));
+    assert_eq!(format!("{:?}", Memory::new(&host_config(), 0).tables()), "Tables { .. }");
+}
+
 #[test]
 fn a_stopped_core_is_wiped_and_refuses_every_later_call() {
     let config = test_config();
@@ -727,7 +764,7 @@ fn a_stopped_core_is_wiped_and_refuses_every_later_call() {
     core.stop(super::StopReason::BootCountExhausted).unwrap();
     assert_eq!(core.start_session(MESSAGE_TIME), Err(Status::Stopped));
     assert_eq!(core.wipe(), Ok(()));
-    assert!(core.is_wiped());
+    assert!(matches!(core.phase, Phase::Wiped));
     assert_eq!(core.start_session(MESSAGE_TIME), Err(Status::WrongState));
     assert_eq!(core.wipe(), Err(Status::WrongState));
 }
@@ -959,7 +996,8 @@ fn a_session_key_encap_refuses_is_discarded_and_the_session_held_stays() {
     };
     let refused_key = vec![REFUSED_KEY_BYTE; first_suite().lengths().session_key];
     let session = session_in(&earlier);
-    let later = crate::codec::SessionAnnouncement { boot_count: held_boot + 1, session_key: &refused_key, ..session };
+    let later =
+        crate::codec::SessionAnnouncement { boot_count: held_boot.plus(1), session_key: &refused_key, ..session };
     let signed = signed_again(&nodes[SECOND], &group, &later);
     let message = AnnouncementWithLine { announcement: Announcement::Session(session_in(&signed)), ..with_line };
     let mut bytes = super::unit_group_support::Bytes::default();
@@ -972,10 +1010,21 @@ fn a_session_key_encap_refuses_is_discarded_and_the_session_held_stays() {
     assert_eq!(pipe_key(&nodes[FIRST].core, &second, true).unwrap(), keys);
 }
 
+/// The most sealed bytes that a packet of `suite` holds, one with a limit, found by halving.
+#[cfg(feature = "suite-0x0005")]
+pub(super) fn most_sealed_bytes(suite: crate::codec::CipherSuite) -> usize {
+    let (mut held, mut past) = (suite.lengths().aead_tag, usize::MAX / 2);
+    while past.saturating_sub(held) > 1 {
+        let middle = held.midpoint(past);
+        if crate::codec::longer_than_any_packet(middle, suite) { past = middle } else { held = middle }
+    }
+    held
+}
+
 #[cfg(feature = "suite-0x0005")]
 #[test]
 fn a_packet_heavier_than_any_of_its_suite_is_malformed_however_long_the_area_for_messages() {
-    use crate::codec::{CipherSuite, PACKET_HEADER_LENGTH, longer_than_any_packet};
+    use crate::codec::{CipherSuite, PACKET_HEADER_LENGTH};
     let config = test_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, _) = started_group(&mut memories, config);
@@ -984,12 +1033,8 @@ fn a_packet_heavier_than_any_of_its_suite_is_malformed_however_long_the_area_for
     // is read before the packet is discarded.
     let suite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
     core.group = core.group.map(|held| super::group::HeldGroup { suite, ..held });
-    // The most sealed bytes a packet of the suite holds, found by halving.
-    let (mut held, mut past) = (suite.lengths().aead_tag, usize::MAX / 2);
-    while past - held > 1 {
-        let middle = held + (past - held) / 2;
-        if longer_than_any_packet(middle, suite) { past = middle } else { held = middle }
-    }
+    let held = most_sealed_bytes(suite);
+    let past = held + 1;
     let area = core.areas.message_in.len();
     assert!(PACKET_HEADER_LENGTH + held > area, "both packets are longer than the area");
     let from = TransportAddress::new(b"far").unwrap();
@@ -1023,7 +1068,7 @@ fn a_pipe_that_ends_leaves_nothing_the_host_owed_in_it() {
     let slot = slot_of(core, &member);
     let owing = |core: &mut Core<'_>| {
         let peer = core.peer_table[slot].peer.as_mut().unwrap();
-        peer.update_owed = Some(REQUESTED);
+        peer.update_owed = Some(Number::of(REQUESTED));
         peer.evidence_from = Some(0);
     };
     owing(core);

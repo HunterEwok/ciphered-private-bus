@@ -22,7 +22,6 @@
 use zeroize::Zeroize;
 
 use super::Core;
-use super::bootstrap::NO_LINE;
 use super::bootstrap_codes::{CodeCloseReason, OpenCodes};
 use super::bootstrap_exchange::{exchange_view, internal};
 use super::bootstrap_host::SECTION_COPIED;
@@ -93,7 +92,7 @@ enum Deletion {
     Owed,
     /// It is queued.
     Writing,
-    /// It failed: it is written again in the next session.
+    /// It failed: it is asked for again later.
     Failed,
 }
 
@@ -293,7 +292,10 @@ impl Core<'_> {
             if !StoreQueue::has_room(self.store_table, 1) {
                 break;
             }
-            if entry.deletion == Deletion::Owed && !self.store_has_request(slot) {
+            if entry.deletion == Deletion::Owed {
+                if self.store_has_request(slot) || !self.may_delete_records_of_a_host() {
+                    continue;
+                }
                 self.queue_record(StoreContent::DeleteAdmissionRequest { slot })?;
                 self.set_deletion(slot, Deletion::Writing);
             } else if entry.request.is_some_and(|request| request.stage == RequestStage::WriteOwed) {
@@ -383,7 +385,7 @@ impl Core<'_> {
         self.request_table.iter().any(|entry| matches!(entry.deletion, Deletion::Owed | Deletion::Writing))
     }
 
-    /// Has what could not be written written again, when a session begins.
+    /// Has the writes and the deletions that failed asked for again.
     pub(super) fn retry_admission_requests(&mut self) {
         for entry in self.request_table.iter_mut() {
             if let Some(request) = entry.request.as_mut().filter(|request| request.stage == RequestStage::WriteFailed) {
@@ -404,7 +406,7 @@ impl Core<'_> {
     fn greet_bootstrapped(&mut self, slot: usize) -> Result<(), Failure> {
         let Some(exchange) = self.exchange(slot) else { return Ok(()) };
         if self.peer_slot(exchange.device.as_bytes()).is_none() {
-            let facts = LineFacts { line_index: NO_LINE, link: PeerLink::default() };
+            let facts = LineFacts { line_index: None, link: PeerLink::default() };
             self.hold_session_of_exchange(slot, facts)?;
         }
         Ok(())
@@ -452,7 +454,7 @@ impl Core<'_> {
         announcement: &Announcement<'_>,
         device: KeyReference,
     ) -> Option<Result<(), Refusal>> {
-        let facts = LineFacts { line_index: NO_LINE, link: PeerLink::default() };
+        let facts = LineFacts { line_index: None, link: PeerLink::default() };
         if let Some(slot) = self.request_of_device(device, false) {
             let area = core::mem::take(&mut self.areas.admission_requests);
             let record = place(self.areas.request_stride, slot).and_then(|place| area.get(place));
@@ -608,11 +610,17 @@ impl Core<'_> {
     }
 
     /// Host: deletes the admission requests of the devices whose key it keeps as copied: it bootstraps none of
-    /// them (format 7.3).
+    /// them. Every exchange with such a device ends, also that of a bootstrapped device with its host: nothing
+    /// more is sent to it (format 7.3).
     pub(super) fn delete_requests_of_copied_keys(&mut self) {
         for slot in self.request_slots() {
             if self.held_request(slot).is_some_and(|request| self.is_copied(request.device)) {
                 self.delete_request(slot, false);
+            }
+        }
+        for slot in self.exchange_slots() {
+            if self.exchange(slot).is_some_and(|exchange| self.is_copied(exchange.device)) {
+                self.end_exchange(slot);
             }
         }
     }

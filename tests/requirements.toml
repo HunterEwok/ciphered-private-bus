@@ -407,7 +407,7 @@ tests = ["tests/conformance/tests/short_code_records.rs::a_device_that_is_new_no
 id = "F-044"
 document = "format"
 section = "8.6"
-phrase = "The new device MUST delete the registration of a spent code, which serves no further attempt, again after its next startup if that fails, and keeps the count until it issues a new code."
+phrase = "The new device MUST delete the registration of a spent code, which serves no further attempt, again as soon as it can write if that fails, at the latest after its next startup, and keeps the count until it issues a new code."
 party = "core"
 tests = ["tests/conformance/tests/short_code_records.rs::a_spent_code_stays_spent_when_its_deletion_is_undone", "tests/conformance/tests/short_codes.rs::a_short_code_is_spent_after_its_failed_attempts_in_all"]
 
@@ -674,7 +674,7 @@ tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announceme
 [[receiver_check]]
 id = "R-098"
 section = "5"
-phrase = "A message or packet with either value in a field `group_state_number` is malformed."
+phrase = "A message or packet with 0 or `closure_state_number` in a field `group_state_number` is malformed."
 tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
@@ -1517,7 +1517,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 id = "T-062"
 state = "Group member without a group state certificate, Group member"
 input = "`group_state_update`"
-tests = ["tests/conformance/tests/group_display_names.rs::a_group_state_with_names_is_told_in_one_event", "tests/conformance/tests/group_display_names.rs::names_are_asked_for_again_after_a_power_loss", "tests/conformance/tests/group_display_names.rs::names_follow_a_host_line_once", "tests/conformance/tests/group_display_names.rs::names_lost_on_the_way_come_in_the_next_session", "tests/conformance/tests/group_display_names.rs::names_of_an_earlier_group_state_are_not_told", "tests/conformance/tests/group_display_names.rs::names_wait_for_room_among_the_events", "tests/conformance/tests/group_display_names.rs::stored_names_are_not_asked_for_again", "tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/permissions_given_back.rs::a_group_state_in_a_packet_begins_the_session_too"]
+tests = ["tests/conformance/tests/group_display_names.rs::a_group_state_with_names_is_told_in_one_event", "tests/conformance/tests/group_display_names.rs::a_later_group_state_overtakes_no_names_of_a_start", "tests/conformance/tests/group_display_names.rs::a_start_tells_no_names_that_the_records_lack", "tests/conformance/tests/group_display_names.rs::a_start_without_a_group_state_in_use_tells_no_names", "tests/conformance/tests/group_display_names.rs::each_start_tells_the_names_once", "tests/conformance/tests/group_display_names.rs::names_after_a_start_wait_for_room_among_the_events", "tests/conformance/tests/group_display_names.rs::names_are_asked_for_again_after_a_power_loss", "tests/conformance/tests/group_display_names.rs::names_follow_a_host_line_once", "tests/conformance/tests/group_display_names.rs::names_lost_on_the_way_come_in_the_next_session", "tests/conformance/tests/group_display_names.rs::names_of_an_earlier_group_state_are_not_told", "tests/conformance/tests/group_display_names.rs::names_wait_for_room_among_the_events", "tests/conformance/tests/group_display_names.rs::names_whose_event_a_power_loss_took_come_after_the_start", "tests/conformance/tests/group_display_names.rs::stored_names_are_not_asked_for_again", "tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/permissions_given_back.rs::a_group_state_in_a_packet_begins_the_session_too"]
 
 [[transition]]
 id = "T-063"
@@ -1649,7 +1649,7 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 id = "T-084"
 state = "Group member without a group state certificate, Group member"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/session_end_without_room.rs::a_session_that_ends_without_room_is_followed_by_another", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
 
 [[transition]]
 id = "T-085"

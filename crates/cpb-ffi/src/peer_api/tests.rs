@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::fields::tests::written_whole;
+use cpb::codec::Number;
 use cpb::device::log::KeyReference;
 use cpb::device::peers::{PeerLink, PeerMarks};
 
@@ -34,7 +35,7 @@ fn a_peer_is_given_field_for_field() {
         link: PeerLink { is_host: true, may_send_to: false, may_receive_from: true },
         marks: PeerMarks { suspended: false, key_revoked: true, key_copied: false },
         display_name: NAME,
-        boot_count: BOOT_COUNT,
+        boot_count: Number::new(BOOT_COUNT),
         last_received: WHEN,
         address_count: ADDRESSES,
     };

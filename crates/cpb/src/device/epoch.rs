@@ -21,9 +21,9 @@ use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::state::RecordsLeft;
-use super::store::{StoreContent, StoreQueue};
+use super::store::{OwedRecord, StoreContent, StoreQueue};
 use super::waiting::MissingUpdates;
-use crate::codec::{Element, Group, List, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
+use crate::codec::{Element, Group, List, Number, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::next_epoch;
 use crate::signed::verify_signed;
@@ -160,6 +160,7 @@ impl Core<'_> {
         // An update made on the device does not come this way: a host that takes one from others is
         // the host no longer (format 6.5, 11.6).
         let member_records = if held.is_host() { self.write_member_records()? } else { RecordsLeft::default() };
+        self.drop_failed_ending();
         let reported = epoch.saturating_sub(1);
         self.pending_epoch =
             Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false, reported });
@@ -200,8 +201,45 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// Has the record of the Group held written, which a group state of a later epoch brought.
+    pub(super) fn owe_group_record(&mut self) -> Result<(), Failure> {
+        self.drop_group_record();
+        self.group_record = OwedRecord::Owed;
+        self.advance_group_record()
+    }
+
+    /// The record of the Group held is written no more.
+    pub(super) fn drop_group_record(&mut self) {
+        StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::Group);
+        self.group_record = OwedRecord::None;
+    }
+
+    /// Queues the record of the Group held if it is owed. While the record of a later Group is being written,
+    /// which takes its place, it waits: that one makes it needless.
+    pub(super) fn advance_group_record(&mut self) -> Result<(), Failure> {
+        if self.group_record != OwedRecord::Owed
+            || self.pending_epoch.is_some()
+            || self.management.is_taking()
+            || StoreQueue::holds(self.store_table, |content| *content == StoreContent::Group)
+            || !StoreQueue::has_room(self.store_table, GROUP_RECORDS)
+        {
+            return Ok(());
+        }
+        self.queue_record(StoreContent::Group)?;
+        self.group_record = OwedRecord::Writing;
+        Ok(())
+    }
+
+    /// Whether a former host has the records of a host deleted now: not before the Group it goes on with is
+    /// written. A start of the device finds the Group of an epoch it hosted until then, and needs them beside
+    /// it.
+    pub(super) fn may_delete_records_of_a_host(&self) -> bool {
+        !(self.former_host.deletes() && self.group_record.is_missing())
+    }
+
     /// Queues the record of the Group of the next epoch once those a host writes before it are written.
     pub(super) fn advance_epoch_records(&mut self) -> Result<(), Failure> {
+        self.advance_group_record()?;
         self.advance_kept()?;
         self.ask_for_next_records()?;
         if !self.next_records_wait
@@ -229,6 +267,8 @@ impl Core<'_> {
     pub(super) fn take_next_group(&mut self) {
         self.areas.group.swap_with_slice(self.areas.next_group);
         self.group_records.group = self.group_records.next_group;
+        // Its record is written, unless a group state brought it.
+        self.group_record = OwedRecord::None;
         self.drop_next_group();
     }
 
@@ -252,7 +292,7 @@ impl Core<'_> {
     /// still wait for its confirmation, which must not count for the next.
     pub(super) fn writes_group_change(&self) -> bool {
         self.pending_state.is_some()
-            || self.pending_ending.is_some()
+            || self.writes_ending()
             || self.pending_epoch.is_some()
             || StoreQueue::holds(self.store_table, |content| {
                 matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)
@@ -289,8 +329,8 @@ impl Core<'_> {
         zeroize::Zeroize::zeroize(&mut *self.areas.next_group);
     }
 
-    /// Reports the move into `epoch`, with the group state of `group_state_number` still held.
-    fn report_epoch(&mut self, epoch: u16, group_state_number: u32) -> Result<(), Failure> {
+    /// Reports the move into `epoch`, with the group state still held.
+    fn report_epoch(&mut self, epoch: u16, group_state_number: Option<Number>) -> Result<(), Failure> {
         let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
         // A group state may have to name the device yet (goal 2).
         let role = if self.is_bootstrapped() { Role::NewDevice } else { Role::Member };
@@ -318,7 +358,7 @@ impl Core<'_> {
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy) else {
             return Ok(true);
         };
-        let number = self.group.map_or(0, |held| held.group_state_number);
+        let number = self.group.map(|held| held.group_state_number);
         for epoch in pending.reported.saturating_add(1)..pending.epoch {
             if !self.events.has_room(self.event_table) {
                 return Ok(false);
@@ -358,7 +398,7 @@ impl Core<'_> {
             self.drop_management();
         }
         self.missing_updates = MissingUpdates::None;
-        self.report_epoch(held.epoch, held.group_state_number)?;
+        self.report_epoch(held.epoch, Some(held.group_state_number))?;
         self.forget_peers();
         self.go_on_as_member(held);
         self.state_request_owed = false;

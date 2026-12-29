@@ -16,13 +16,14 @@
 use super::Core;
 use super::names::{RecordKind, Role, StopReason};
 use super::records::encode_removed;
+use super::store::StoreQueue;
 use super::unit_copied::reference_record;
 use super::unit_group_support::TEST_EPOCH;
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::*;
-use crate::codec::{FIRST_EPOCH, MIN_PBKDF_ITERATIONS, MessageKind, read_message_header};
+use crate::codec::{FIRST_EPOCH, MIN_PBKDF_ITERATIONS, MessageKind, Number, read_message_header};
 use crate::status::Status;
 
 /// The position of a new device in a test.
@@ -32,7 +33,7 @@ const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 /// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
 const REMOVED_LENGTH: usize = 8;
 /// The number of a group state that removed a device.
-const REMOVED_BY: u32 = 4;
+const REMOVED_BY: Number = Number::of(4);
 
 /// A device of a group that is a host after an owner key update, with a group state approved after it that is
 /// not taken yet: its storage has each record of the group owner's work. After it that of a group member.
@@ -102,7 +103,7 @@ fn records_of_a_member_or_a_host_without_a_group_are_refused_and_stay() {
             storage.load_into(&mut core);
             core.add_entropy(&entropy(1)).unwrap();
             assert_eq!(core.start_session(START), Err(Status::InvalidRecord), "{kind:?} {with_proof}");
-            assert!(poll_record(&mut core).is_none());
+            assert_eq!(core.poll_store().map(|part| part.is_some()), Err(Status::WrongState));
         }
     }
 }
@@ -347,6 +348,32 @@ fn records_are_given_back_in_any_order_whatever_is_polled_between_them() {
 }
 
 #[test]
+fn a_device_told_the_time_beside_a_part_of_its_records_takes_the_rest() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    for (storage, role) in stored_devices(&keys) {
+        let key = (RecordKind::DeviceKey, 0);
+        let others = storage.kept().into_iter().filter(|record| *record != key).collect::<Vec<_>>();
+        for first in 0..others.len() {
+            let mut memory = Memory::new(&config, 0);
+            let mut core = memory.core(config);
+            core.add_entropy(&entropy(1)).unwrap();
+            give_back(&mut core, &storage, key).unwrap();
+            give_back(&mut core, &storage, others[first]).unwrap();
+            core.handle_timeout(START).unwrap();
+            assert!(has_nothing_queued(&mut core), "{role:?} {:?}", others[first]);
+            for record in others.iter().cycle().skip(first).skip(1).take(others.len().saturating_sub(1)) {
+                assert_eq!(give_back(&mut core, &storage, *record), Ok(()), "{role:?} {first} {record:?}");
+            }
+            core.handle_timeout(START).unwrap();
+            let without_state = core.state().role == Role::HostWithoutGroupState;
+            assert!(without_state || core.start_session(START).is_ok(), "{role:?} {first}");
+            assert_eq!(core.state().role, role, "{first}");
+        }
+    }
+}
+
+#[test]
 fn a_call_that_changes_the_device_between_its_records_is_refused_and_changes_nothing() {
     let keys = OwnerKeys::new();
     let config = managing_config();
@@ -420,7 +447,7 @@ fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
         storage.load_into(&mut core);
         assert_eq!(core.start_session(START), Err(Status::NeedsEntropy), "{position}");
         let state = core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, 0), "{position}");
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, None), "{position}");
         core.add_entropy(&entropy(1)).unwrap();
         core.start_session(START).unwrap();
         assert_eq!(core.state().role, *role, "{position}");
@@ -433,9 +460,44 @@ fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
         storage.load_into(&mut core);
         assert_eq!(core.start_session(START), Err(Status::InvalidRecord), "{position}");
         let state = core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, 0), "{position}");
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, None), "{position}");
     }
 }
+
+#[test]
+fn a_refused_start_begins_nothing_and_the_next_one_takes_the_records() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let of_a_group = stored_group_devices(&keys);
+    let without_group = stored_devices(&keys).into_iter().filter(|(_, role)| *role == Role::Outside);
+    for (mut storage, role) in of_a_group.into_iter().chain(without_group) {
+        storage.remove(RecordKind::BootCountAndSeed, 0);
+        for refused in [Status::NeedsEntropy, Status::Capacity] {
+            let mut memory = Memory::new(&config, 0);
+            let mut core = memory.core(config);
+            storage.load_into(&mut core);
+            if refused == Status::Capacity {
+                core.add_entropy(&entropy(1)).unwrap();
+                fill_records(&mut core);
+            }
+            let before = core.state();
+            for _ in 0..REFUSED_STARTS {
+                assert_eq!(core.start_session(START), Err(refused), "{role:?}");
+                assert_eq!(core.state(), before, "{role:?} {refused:?}");
+            }
+            StoreQueue::unqueue(core.store_table, |_| true);
+            assert!(has_nothing_queued(&mut core), "{role:?} {refused:?}");
+            assert_eq!(core.state(), before, "{role:?} {refused:?}");
+            core.add_entropy(&entropy(1)).unwrap();
+            core.start_session(START).unwrap();
+            assert_eq!(core.state().role, role, "{refused:?}");
+            Storage::default().store_next(&mut core).unwrap();
+        }
+    }
+}
+
+/// How often a test asks for a session that is refused.
+const REFUSED_STARTS: usize = 2;
 
 /// Where the cipher suite stands in the record of a key reference, after its kind and its form.
 const SUITE_OF_REFERENCE: core::ops::Range<usize> = 4..6;

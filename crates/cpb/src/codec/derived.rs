@@ -13,9 +13,9 @@ use super::error::{EncodeError, EncodeProblem, Place};
 use super::frame::write_suite;
 use super::kinds::{Exchange, MessageKind};
 use super::list::{Element, LengthWidth, write_opaque_list};
-use super::numbers::{MIN_LABEL_LENGTH, NO_SUITE, ONE_BYTE_LIST_CEILING, TWO_BYTE_LIST_CEILING};
+use super::numbers::{MIN_LABEL_LENGTH, NO_SUITE, Number, ONE_BYTE_LIST_CEILING, TWO_BYTE_LIST_CEILING};
 use super::suite::CipherSuite;
-use super::writer::{Counter, Sink, put_fixed, put_u8, put_u16, put_u32, write_counted};
+use super::writer::{Counter, Sink, put_fixed, put_number, put_u8, put_u16, write_counted};
 
 /// A label of the bus (format A.5): one of the constants of [`label`], each with its prefix
 /// "CPB ". No other value of the type can be made, so no input is written with a label the
@@ -223,7 +223,7 @@ pub struct KeyContext<'a> {
     /// `sender_session`: session reference, Nh bytes.
     pub(crate) sender_session: &'a [u8],
     /// `sender_boot_count`.
-    pub(crate) sender_boot_count: u32,
+    pub(crate) sender_boot_count: Number,
     /// `sender_encapsulation`: reference to the encapsulation by which the sender passed its
     /// secret to the receiver's session, Nh bytes.
     pub(crate) sender_encapsulation: &'a [u8],
@@ -232,7 +232,7 @@ pub struct KeyContext<'a> {
     /// `receiver_session`: session reference, Nh bytes.
     pub(crate) receiver_session: &'a [u8],
     /// `receiver_boot_count`.
-    pub(crate) receiver_boot_count: u32,
+    pub(crate) receiver_boot_count: Number,
     /// `receiver_encapsulation`: reference to the encapsulation by which the receiver passed its
     /// secret to the sender's session, Nh bytes.
     pub(crate) receiver_encapsulation: &'a [u8],
@@ -257,11 +257,11 @@ impl KeyContext<'_> {
         self.group.write(self.cipher_suite, sink)?;
         put_fixed(sink, self.sender, hash, KEY_CONTEXT_SENDER)?;
         put_fixed(sink, self.sender_session, hash, KEY_CONTEXT_SENDER_SESSION)?;
-        put_u32(sink, self.sender_boot_count, KEY_CONTEXT_SENDER_BOOT)?;
+        put_number(sink, self.sender_boot_count, KEY_CONTEXT_SENDER_BOOT)?;
         put_fixed(sink, self.sender_encapsulation, hash, KEY_CONTEXT_SENDER_ENCAPSULATION)?;
         put_fixed(sink, self.receiver, hash, KEY_CONTEXT_RECEIVER)?;
         put_fixed(sink, self.receiver_session, hash, KEY_CONTEXT_RECEIVER_SESSION)?;
-        put_u32(sink, self.receiver_boot_count, KEY_CONTEXT_RECEIVER_BOOT)?;
+        put_number(sink, self.receiver_boot_count, KEY_CONTEXT_RECEIVER_BOOT)?;
         put_fixed(sink, self.receiver_encapsulation, hash, KEY_CONTEXT_RECEIVER_ENCAPSULATION)
     }
 }
@@ -329,7 +329,7 @@ pub struct BinderInput<'a> {
     /// `session_key`, Nks bytes.
     pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub(crate) boot_count: u32,
+    pub(crate) boot_count: Number,
 }
 
 impl BinderInput<'_> {
@@ -343,7 +343,7 @@ impl BinderInput<'_> {
         write_label(sink, label::BINDER)?;
         put_fixed(sink, self.device_key, lengths.device_key, BINDER_DEVICE_KEY)?;
         put_fixed(sink, self.session_key, lengths.session_key, BINDER_SESSION_KEY)?;
-        put_u32(sink, self.boot_count, BINDER_BOOT_COUNT)
+        put_number(sink, self.boot_count, BINDER_BOOT_COUNT)
     }
 }
 

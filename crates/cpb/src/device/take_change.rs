@@ -24,7 +24,7 @@ use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::waiting::MissingUpdates;
 use super::{GroupRecordLengths, Phase};
-use crate::codec::Element;
+use crate::codec::{Element, Number};
 use crate::status::Status;
 use zeroize::Zeroize;
 
@@ -41,8 +41,6 @@ const SECTION_COPY: &core::ffi::CStr = c"format 11.5";
 const CHANGE_EVENTS: usize = 1;
 /// The records of the session a change begins: the boot count.
 const SESSION_RECORDS: usize = 1;
-/// The group state number of a host that held no group state before: that of none.
-const NO_GROUP_STATE: u32 = 0;
 
 /// A defect of the core.
 const fn internal(location: &'static core::ffi::CStr) -> Failure {
@@ -138,7 +136,7 @@ impl Core<'_> {
         if !self.has_room_for_change(first) || StoreQueue::holds(self.store_table, issued) {
             return Ok(());
         }
-        let before = self.group.map_or(NO_GROUP_STATE, |group| group.group_state_number);
+        let before = self.group.map(|group| group.group_state_number);
         let held = self.host_approved_state(change)?;
         self.management.without_state = None;
         self.management.draft = None;
@@ -209,7 +207,7 @@ impl Core<'_> {
     /// every other gets the line of the host again and, once it is issued, the certificate. A device it
     /// bootstrapped, which it names for the first time, gets the group state itself (format 9.9), as from
     /// the group state of number `before`.
-    fn place_hosted_peers(&mut self, held: HeldGroup, before: u32) -> Result<(), Failure> {
+    fn place_hosted_peers(&mut self, held: HeldGroup, before: Option<Number>) -> Result<(), Failure> {
         for slot in 0..self.peer_table.len() {
             let Some(device) = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).map(|peer| peer.device)
             else {
@@ -232,17 +230,17 @@ impl Core<'_> {
             let rights = PeerLink {
                 is_host: false,
                 may_send_to: true,
-                may_receive_from: line.permissions.contains(held.own_index),
+                may_receive_from: held.is_receiver_in(&line.permissions),
             };
             let (_, key_revoked) = self.hosted_marks_of(line_index);
             let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { continue };
             // What was owed is of the group state before: the certificate of this one asks again.
             peer.update_owed = None;
             if peer.is_bootstrapped() {
-                peer.unnamed_from = Some(before);
+                peer.unnamed_from = before;
                 peer.update_owed = peer.unnamed_from;
             }
-            peer.line_index = line_index;
+            peer.line_index = Some(line_index);
             peer.link = rights;
             peer.marks.suspended = false;
             peer.reported = MarksReported::default();
@@ -307,7 +305,7 @@ impl Core<'_> {
         let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
         self.report(Event::EpochChanged {
             epoch,
-            group_state_number: held.group_state_number,
+            group_state_number: Some(held.group_state_number),
             role: Role::Host,
             own_name,
             group_name,
@@ -326,7 +324,7 @@ impl Core<'_> {
     fn become_host_without_state(&mut self, epoch: u16) -> Result<(), Failure> {
         self.report(Event::EpochChanged {
             epoch,
-            group_state_number: 0,
+            group_state_number: None,
             role: Role::HostWithoutGroupState,
             own_name: PayloadPlace::default(),
             group_name: PayloadPlace::default(),
@@ -355,7 +353,7 @@ impl Core<'_> {
         self.transmit = None;
         self.clear_reply = None;
         self.abandon_long_message();
-        StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::Group);
+        self.drop_group_record();
         self.areas.erase_member();
         self.group_records = GroupRecordLengths {
             group: self.group_records.group,

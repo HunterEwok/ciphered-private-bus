@@ -10,7 +10,7 @@
 //! - a group member takes a group state certificate only from a session of the host that the certificate names
 //!   (format 9.6);
 //! - a device given an announcement under its own key of a session that is not its own, with a boot count not
-//!   below its own, stops (format 7.2, 7.3; goals, goal 8).
+//!   below its own, stops (format 7.2, 7.3; goals, goal 8), once the evidence is stored (api.md 5.2).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -28,6 +28,12 @@ use crate::states::message_kind;
 const TAKEN: [cpb_event_kind; 2] =
     [cpb_event_kind::CPB_EVENT_TRANSFER_OPENED, cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED];
 
+/// The call at which a core asks again for a write that failed (api.md 5.2).
+const TELLS_THE_TIME: &str = "cpb_core_handle_timeout";
+/// The records without which a device goes on beside its copy: the next boot count, and the evidence.
+const BEFORE_A_STOP: [cpb_record_kind; 2] =
+    [cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED, cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE];
+
 /// The bytes of a message, told by their hash.
 type Content = u64;
 
@@ -35,6 +41,32 @@ fn content_of(bytes: &[u8]) -> Content {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
+}
+
+/// What a device asked to store of the evidence that a key is copied. It acts on evidence once that is stored, and
+/// after a failed write asks again when it is told the time (api.md 5.2). Until then it goes on, whatever it hears.
+#[derive(Clone, Debug, Default)]
+struct Evidence {
+    /// The writes asked for and not answered.
+    asked: BTreeSet<u32>,
+    /// A write failed, and the device was not told the time since.
+    is_not_stored: bool,
+}
+
+impl Evidence {
+    fn read(&mut self, happening: &Happening) {
+        match happening {
+            Happening::StoreAsked { store_id, name, record: Some(_) }
+                if name.kind == cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE.0 =>
+            {
+                self.asked.insert(*store_id);
+            }
+            Happening::Stored { store_id, written } if self.asked.remove(store_id) => self.is_not_stored = !written,
+            Happening::Call(call) if call.function == TELLS_THE_TIME => self.is_not_stored = false,
+            Happening::PowerLost => *self = Self::default(),
+            _ => {}
+        }
+    }
 }
 
 /// The oracle's memory of the messages of a run.
@@ -47,8 +79,10 @@ pub struct Deliveries {
     makers: BTreeMap<Content, Participant>,
     /// The packets of transfers that each device took.
     taken: BTreeSet<(usize, Content)>,
-    /// The session public key each such device announced last, by its boot count.
+    /// The session each such device announced last since its power was last lost: a device keeps no announcement of
+    /// its own in a record, and compares an announcement under its key with what it announced itself (format 7.3).
     announced: BTreeMap<usize, AnnouncedSession>,
+    evidence: BTreeMap<usize, Evidence>,
     /// `World::quiet_deliveries` after the step before.
     quiet: u64,
 }
@@ -63,7 +97,8 @@ impl Deliveries {
         shown: (&BTreeMap<usize, Shown>, &BTreeMap<usize, Shown>),
         is_sound: impl Fn(usize) -> bool,
     ) -> Option<Finding> {
-        self.read_seen(world, &is_sound);
+        let forgotten = self.forget_after_power_losses(entries);
+        self.read_seen(world, &forgotten, &is_sound);
         let is_quiet = self.quiet != world.quiet_deliveries;
         self.quiet = world.quiet_deliveries;
         let mut first = None;
@@ -76,6 +111,7 @@ impl Deliveries {
                 }
             }
             let Participant::Device(device) = entry.participant else { continue };
+            self.evidence.entry(device).or_default().read(happening);
             if let Happening::Delivered { id, call } = happening {
                 let is_read = is_sound(device) && !is_quiet && !world.changed.contains(id);
                 let content = self.contents.get(id).copied().filter(|_| is_read);
@@ -101,14 +137,33 @@ impl Deliveries {
         first
     }
 
-    /// Reads the messages put in flight since the step before.
-    fn read_seen(&mut self, world: &World, is_sound: impl Fn(usize) -> bool) {
+    /// Forgets what the devices that lost power in this step announced before; gives the messages of this step that
+    /// they sent before that.
+    fn forget_after_power_losses(&mut self, entries: &[Entry]) -> BTreeSet<u64> {
+        let mut sent: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
+        let mut forgotten = BTreeSet::new();
+        for entry in entries {
+            let Participant::Device(device) = entry.participant else { continue };
+            match &entry.happening {
+                Happening::Sent { id, .. } => sent.entry(device).or_default().push(*id),
+                Happening::PowerLost => {
+                    self.announced.remove(&device);
+                    forgotten.extend(sent.remove(&device).unwrap_or_default());
+                }
+                _ => {}
+            }
+        }
+        forgotten
+    }
+
+    /// Reads the messages put in flight since the step before; those `forgotten` were sent before a loss of power.
+    fn read_seen(&mut self, world: &World, forgotten: &BTreeSet<u64>, is_sound: impl Fn(usize) -> bool) {
         for envelope in world.seen.get(self.seen..).unwrap_or_default() {
             let content = content_of(&envelope.bytes);
             self.contents.insert(envelope.id, content);
             self.makers.entry(content).or_insert(envelope.from);
             let Participant::Device(device) = envelope.from else { continue };
-            if !is_sound(device) {
+            if !is_sound(device) || forgotten.contains(&envelope.id) {
                 continue;
             }
             let session = lengths_of(world, device).and_then(|lengths| announced_session(&envelope.bytes, &lengths));
@@ -191,12 +246,14 @@ impl Deliveries {
         // Another device sends back only what it was given: the copy itself is a device whose records were restored.
         let is_of_a_copy =
             world.devices.get(maker).is_some_and(|maker| maker.key_references.contains(&before.reference));
+        let lacks_the_evidence = self.evidence.get(&device).is_some_and(|evidence| evidence.is_not_stored);
         // The device may wait for the write of the raised boot count or of the evidence.
         let has_stopped = shown.1.is_none_or(|now| now.is_held_up)
             || followed.iter().any(|entry| {
                 matches!(&entry.happening, Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_STOPPED)
             });
-        (is_of_a_copy && !has_stopped && !lacks_its_next_boot_count(followed)).then(|| Finding {
+        let goes_on_for_a_reason = has_stopped || lacks_the_evidence || lacks_a_record_before_a_stop(followed);
+        (is_of_a_copy && !goes_on_for_a_reason).then(|| Finding {
             section: "format 7.2, 7.3; goals, goal 8",
             expected: "a device given an announcement, to all or to another device, of another session under its \
                            own key with a boot count not below its own stops",
@@ -221,14 +278,15 @@ pub(crate) fn is_taken(followed: &[&Entry]) -> bool {
     })
 }
 
-/// Whether the write of the next boot count failed that a device asked for upon a message. Its own announcement under
-/// the boot count of its copy would be the evidence, and it announces none before that write: it goes on without a
-/// session until its application starts one, and stops when it hears the copy again (format 7.3; api.md 5.2).
-fn lacks_its_next_boot_count(followed: &[&Entry]) -> bool {
+/// Whether the write of the next boot count or of the evidence failed that a device asked for upon a message. Its own
+/// announcement under the boot count of its copy would be the evidence, and it announces none before the first write:
+/// it goes on without a session until its application starts one, and stops when it hears the copy again. It acts on
+/// the evidence once that is stored, and asks for it again when it is told the time (format 7.3; api.md 5.2).
+fn lacks_a_record_before_a_stop(followed: &[&Entry]) -> bool {
     let mut asked = BTreeSet::new();
     followed.iter().any(|entry| match &entry.happening {
         Happening::StoreAsked { store_id, name, record: Some(_) }
-            if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
+            if BEFORE_A_STOP.iter().any(|kind| name.kind == kind.0) =>
         {
             asked.insert(*store_id);
             false
@@ -275,9 +333,9 @@ mod tests {
     use cpb_sys::cpb_status;
 
     use super::{
-        AnnouncedSession, BTreeMap, Content, Deliveries, Entry, EventDetail, Happening, Participant, Shown, content_of,
-        cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_suite_lengths, cpb_transfer_direction,
-        lacks_its_next_boot_count, session_of_a_copy, tells_of_a_copy,
+        AnnouncedSession, BTreeMap, Content, Deliveries, Entry, EventDetail, Evidence, Happening, Participant, Shown,
+        TELLS_THE_TIME, content_of, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_suite_lengths,
+        cpb_transfer_direction, lacks_a_record_before_a_stop, session_of_a_copy, tells_of_a_copy,
     };
     use crate::life_cycle_suite;
     use crate::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, announcement_like};
@@ -424,19 +482,22 @@ mod tests {
         }
     }
 
-    /// Only the failed write of the boot count itself lets a device go on beside its copy.
+    /// Only the failed write of the boot count or of the evidence lets a device go on beside its copy.
     #[test]
-    fn a_device_without_its_next_boot_count_may_go_on() {
+    fn a_device_without_its_next_boot_count_or_the_evidence_may_go_on() {
         const STORE: u32 = 1;
         const OTHER_STORE: u32 = 2;
         const RECORD: RecordMark = RecordMark { length: 1, hash: 1 };
         let boot_count = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
+        let evidence = cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE;
         let group = cpb_record_kind::CPB_RECORD_GROUP;
         for (kind, record, answered, written, may_go_on) in [
             (boot_count, Some(RECORD), STORE, false, true),
             (boot_count, Some(RECORD), STORE, true, false),
             (boot_count, Some(RECORD), OTHER_STORE, false, false),
             (boot_count, None, STORE, false, false),
+            (evidence, Some(RECORD), STORE, false, true),
+            (evidence, Some(RECORD), STORE, true, false),
             (group, Some(RECORD), STORE, false, false),
         ] {
             let name = RecordName { kind: kind.0, index: 0 };
@@ -446,9 +507,48 @@ mod tests {
             ]
             .map(|happening| Entry { time: 0, participant: Participant::Device(MEMBER), happening });
             let followed: Vec<&Entry> = entries.iter().collect();
-            assert_eq!(lacks_its_next_boot_count(&followed), may_go_on, "{entries:?}");
+            assert_eq!(lacks_a_record_before_a_stop(&followed), may_go_on, "{entries:?}");
         }
-        assert!(!lacks_its_next_boot_count(&[]));
+        assert!(!lacks_a_record_before_a_stop(&[]));
+    }
+
+    /// A device whose write of the evidence failed goes on until it is told the time, and forgets it with its power.
+    #[test]
+    fn evidence_is_not_stored_until_the_device_is_told_the_time() {
+        const STORE: u32 = 1;
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE.0, index: 0 };
+        let asked = Happening::StoreAsked { store_id: STORE, name, record: Some(RecordMark { length: 1, hash: 1 }) };
+        let answered = |written| Happening::Stored { store_id: STORE, written };
+        let told = Happening::Call(Call { function: TELLS_THE_TIME, status: cpb_status::CPB_STATUS_OK });
+        for (happenings, is_not_stored) in [
+            (vec![asked.clone()], false),
+            (vec![asked.clone(), answered(false)], true),
+            (vec![asked.clone(), answered(true)], false),
+            (vec![answered(false)], false),
+            (vec![asked.clone(), answered(false), told], false),
+            (vec![asked, answered(false), Happening::PowerLost], false),
+        ] {
+            let mut evidence = Evidence::default();
+            for happening in &happenings {
+                evidence.read(happening);
+            }
+            assert_eq!(evidence.is_not_stored, is_not_stored, "{happenings:?}");
+        }
+    }
+
+    /// What a device announced before it lost its power it compares nothing with.
+    #[test]
+    fn a_device_forgets_its_announcements_with_its_power() {
+        let of = |happening| Entry { time: 0, participant: Participant::Device(MEMBER), happening };
+        let sent = |id| of(Happening::Sent { id, length: 0 });
+        let own = AnnouncedSession { device: REFERENCES[MEMBER].to_vec(), session_key: Vec::new(), boot_count: 1 };
+        let mut deliveries = Deliveries::default();
+        deliveries.announced.insert(MEMBER, own);
+        assert!(deliveries.forget_after_power_losses(&[sent(1)]).is_empty());
+        assert!(deliveries.announced.contains_key(&MEMBER));
+        let forgotten = deliveries.forget_after_power_losses(&[sent(1), of(Happening::PowerLost), sent(2)]);
+        assert_eq!(forgotten, [1].into());
+        assert!(deliveries.announced.is_empty());
     }
 
     /// `message` with the length of what follows its header in the header.

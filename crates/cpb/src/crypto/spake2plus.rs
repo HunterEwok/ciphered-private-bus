@@ -32,12 +32,12 @@ use elliptic_curve::ops::Reduce;
 use elliptic_curve::point::AffineCoordinates;
 use elliptic_curve::{CurveArithmetic, FieldBytes, Group};
 
-use super::CryptoError;
 use super::hmac_kdf::{hkdf_expand, hkdf_extract, hmac_into};
 use super::pbkdf2::pbkdf2;
 use super::short_code::{
     MAX_SHORT_CODE_TAG, ShortCodeCrypto, ShortCodeKeys, ShortCodeLengths, ShortCodeTranscript, secret,
 };
+use super::{CryptoError, equal_in_constant_time};
 
 /// The first byte of an uncompressed point (SEC 1, Section 2.3.3).
 const UNCOMPRESSED_POINT: u8 = 0x04;
@@ -352,6 +352,15 @@ impl<S: Spake2PlusSuite> ShortCodeCrypto for Spake2Plus<S> {
         let [w0, w1] = Self::stretch(code, salt, iterations)?;
         Self::write_scalar(&w0, w0_out)?;
         Self::write_point(&Self::times(&Point::<S>::generator(), &w1), CryptoError::NotAKey, l_out)
+    }
+
+    fn check_registration(&self, registration: &[u8]) -> Result<(), CryptoError> {
+        let (w0_bytes, l_bytes) = registration.split_at_checked(S::SCALAR).ok_or(CryptoError::Length)?;
+        let _l_point = Zeroizing::new(Self::read_point(l_bytes)?);
+        // A scalar that is not below the order is written otherwise than it was read.
+        let mut reduced = Zeroizing::new(Bytes::<S>::default());
+        Self::write_scalar(&*Zeroizing::new(Self::scalar_of(w0_bytes)?), &mut reduced)?;
+        if equal_in_constant_time(&reduced, w0_bytes) { Ok(()) } else { Err(CryptoError::Encoding) }
     }
 
     fn code_keys(

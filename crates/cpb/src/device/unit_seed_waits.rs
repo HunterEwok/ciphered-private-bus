@@ -18,13 +18,13 @@ use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, collect, discarded_by, from_node, give_to, memories};
 use super::unit_session_support::START;
 use super::unit_support::{Memory, poll_record};
-use crate::codec::MessageKind;
+use crate::codec::{MessageKind, Number};
 use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
 /// The group state of the host when it bootstraps the device.
-const SHOWN: u32 = 2;
+const SHOWN: Number = Number::of(2);
 /// The code of the platform for a write that failed.
 const PLATFORM_CODE: i32 = 28;
 
@@ -149,6 +149,39 @@ fn a_host_without_a_session_discards_the_answer_to_an_exchange_of_the_session_th
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::BootstrappingCode);
 }
 
+/// Gives the host of `nodes`, the write of whose session's record failed, the announcement `announcement` of a
+/// new device: it discards it, changes nothing and asks for no record, also as time passes.
+fn refused_without_a_session(nodes: &mut [Node<'_>], announcement: &[u8]) {
+    let codes = |host: &Node<'_>| host.core.code_table.iter().filter(|slot| !slot.is_free()).count();
+    let before = codes(&nodes[HOST]);
+    for _ in [NEW; 2] {
+        assert_eq!(give_to(nodes, HOST, NEW, announcement), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[HOST].core), Rule::None);
+        assert!(poll_record(&mut nodes[HOST].core).is_none());
+        nodes[HOST].core.handle_timeout(START).unwrap();
+    }
+    assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
+    assert_eq!((before, codes(&nodes[HOST])), (1, 1), "the code stays open");
+}
+
+#[test]
+fn a_host_without_a_session_takes_no_new_device_until_the_next_one_begins() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    nodes[HOST].core.start_session(START).unwrap();
+    fail_seed_record(&mut nodes[HOST]);
+    refused_without_a_session(&mut nodes, &announcement.bytes);
+    // Its next session answers the same announcement.
+    nodes[HOST].core.start_session(START).unwrap();
+    assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed]);
+    collect(&mut nodes);
+    assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
+    message_of_bootstrapping(&mut nodes, HOST, MessageKind::BootstrapHostAnnouncement);
+}
+
 /// The same on a host that takes short bootstrapping codes, in the cipher suites that have them.
 #[cfg(any(
     feature = "suite-0x0001",
@@ -174,28 +207,52 @@ mod with_short_codes {
         assert_eq!(pass(&mut nodes, &confirmation), Err(Rule::Addressee));
     }
 
+    /// A host started again whose record of the boot count and the random seed of its session is `record`, with
+    /// the short code of the new device typed; and the announcement of that device.
+    fn typed_without_stored_seed<'m>(
+        memories: &'m mut [Memory],
+        again: &'m mut Memory,
+        record: SeedRecord,
+    ) -> (Vec<Node<'m>>, Vec<Disk>, Vec<u8>) {
+        let (mut nodes, mut disks, _) = pair_on_disks(memories, SHOWN);
+        let digits = issue_short(&mut nodes[NEW], &mut disks[NEW]);
+        nodes[HOST] = disks[HOST].restart(again, &nodes[HOST]);
+        nodes[HOST].core.start_session(START).unwrap();
+        if matches!(record, SeedRecord::Failed) {
+            fail_seed_record(&mut nodes[HOST]);
+        }
+        type_code(&mut nodes[HOST], &digits);
+        open_window(&mut nodes[NEW]);
+        store_on(&mut nodes[NEW], &mut disks[NEW]);
+        let announcement = from_node(&collect(&mut nodes), NEW);
+        assert_eq!(kind_of(&announcement), MessageKind::ShortCodeAnnouncement, "{record:?}");
+        (nodes, disks, announcement)
+    }
+
     #[test]
     fn a_short_code_announcement_taken_before_the_seed_of_this_startup_is_stored_waits_for_it() {
-        for record in [SeedRecord::Waits, SeedRecord::Failed] {
-            let mut memories = memories(&bootstrap_config(), PAIR);
-            let mut again = Memory::new(&bootstrap_config(), 0);
-            let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
-            let digits = issue_short(&mut nodes[NEW], &mut disks[NEW]);
-            nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
-            nodes[HOST].core.start_session(START).unwrap();
-            if matches!(record, SeedRecord::Failed) {
-                fail_seed_record(&mut nodes[HOST]);
-            }
-            type_code(&mut nodes[HOST], &digits);
-            open_window(&mut nodes[NEW]);
-            store_on(&mut nodes[NEW], &mut disks[NEW]);
-            let announcement = from_node(&collect(&mut nodes), NEW);
-            assert_eq!(kind_of(&announcement), MessageKind::ShortCodeAnnouncement, "{record:?}");
-            // The share of the host needs a random value.
-            assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Err(Status::SeedNotStored), "{record:?}");
-            assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
-            assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed], "{record:?}");
-            assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Ok(()), "{record:?}");
-        }
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, announcement) =
+            typed_without_stored_seed(&mut memories, &mut again, SeedRecord::Waits);
+        // The share of the host needs a random value.
+        assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Err(Status::SeedNotStored));
+        assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
+        assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed]);
+        assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Ok(()));
+    }
+
+    #[test]
+    fn a_host_without_a_session_takes_no_new_device_with_a_short_code_until_the_next_one_begins() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, announcement) =
+            typed_without_stored_seed(&mut memories, &mut again, SeedRecord::Failed);
+        refused_without_a_session(&mut nodes, &announcement);
+        nodes[HOST].core.start_session(START).unwrap();
+        assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed]);
+        collect(&mut nodes);
+        assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Ok(()));
+        until(&mut nodes, &mut disks[NEW], MessageKind::ShortCodeHostAnnouncement);
     }
 }

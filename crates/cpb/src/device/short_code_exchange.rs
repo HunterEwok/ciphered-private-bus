@@ -23,7 +23,7 @@ use super::group::group_length;
 use super::log::KeyReference;
 use super::names::Rule;
 use crate::codec::{
-    CipherSuite, Group, MESSAGE_HEADER_LENGTH, MessageKind, ShortCodeAnnouncement, ShortCodeDeviceAnnouncement,
+    CipherSuite, Group, MESSAGE_HEADER_LENGTH, MessageKind, Number, ShortCodeAnnouncement, ShortCodeDeviceAnnouncement,
     ShortCodeHostAnnouncement, split_signature,
 };
 use crate::crypto::short_code::ShortCodeKeys;
@@ -316,7 +316,7 @@ pub(super) struct AnnouncedDevice<'a> {
     /// Its session public key.
     pub(super) session_key: &'a [u8],
     /// Its boot count.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
 }
 
 /// Checks the short code device announcement, whose whole message is `message`, at the host `own` that

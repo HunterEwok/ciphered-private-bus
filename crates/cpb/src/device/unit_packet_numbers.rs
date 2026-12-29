@@ -26,8 +26,8 @@ use super::unit_session_support::poll_message;
 use super::unit_state::state_config;
 use super::unit_support::*;
 use crate::codec::{
-    KEY_POINTER_LENGTH, MAX_PAYLOAD_LENGTH, MIN_PACKET_NUMBER, MessageKind, PACKET_HEADER_LENGTH, PacketContent,
-    PacketHeader, StateRequestPacketContent,
+    KEY_POINTER_LENGTH, MAX_PAYLOAD_LENGTH, MIN_PACKET_NUMBER, MessageKind, Number, PACKET_HEADER_LENGTH,
+    PacketContent, PacketHeader, StateRequestPacketContent,
 };
 use crate::status::Status;
 
@@ -109,7 +109,7 @@ fn packets_of_a_group_that_come_twice_are_answered_under_new_numbers() {
     let second = nodes[SECOND].device();
     let sender = &mut nodes[FIRST].core;
     let transfer = sender.open_transfer(MESSAGE_TIME, second.as_bytes(), DATA_PACKETS, PROTOCOL).unwrap();
-    for packet in (MIN_PACKET_NUMBER..).take(usize::try_from(DATA_PACKETS).unwrap()) {
+    for packet in MIN_PACKET_NUMBER.up_to(Number::of(DATA_PACKETS)) {
         sender.send_data(MESSAGE_TIME, second.as_bytes(), transfer, packet, false, &[PAYLOAD_BYTE]).unwrap();
     }
     settle_noting(&mut nodes, &mut numbers);
@@ -130,7 +130,7 @@ fn a_number_is_spent_before_the_first_part_of_its_packet_is_lent() {
     let sender = &mut nodes[FIRST].core;
     let transfer = sender.open_transfer(MESSAGE_TIME, second.as_bytes(), DATA_PACKETS, PROTOCOL).unwrap();
     let payload = [PAYLOAD_BYTE; MAX_PAYLOAD_LENGTH];
-    for packet in (MIN_PACKET_NUMBER..).take(usize::try_from(DATA_PACKETS).unwrap()) {
+    for packet in MIN_PACKET_NUMBER.up_to(Number::of(DATA_PACKETS)) {
         sender.send_data(MESSAGE_TIME, second.as_bytes(), transfer, packet, false, &payload).unwrap();
     }
     // The setup packet, then the first data packet, longer than one part.
@@ -177,7 +177,7 @@ fn a_pipe_made_again_between_the_same_two_sessions_has_new_keys() {
         })
     };
     let before = keys(&nodes);
-    let content = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: 1 });
+    let content = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: Number::FIRST });
     let earlier = {
         let second = nodes[SECOND].device();
         sealed_by(&mut nodes[FIRST].core, &second, &content)

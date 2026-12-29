@@ -28,7 +28,7 @@ use super::unit_pipes_support::{Node, fill_events, memories};
 use super::unit_session_support::START;
 use super::unit_support::{Memory, config_with, first_suite, poll_record};
 use super::unit_take_copy::{copy_of, epochs_reported, give_copy};
-use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, MIN_PBKDF_ITERATIONS, MessageKind};
+use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, LineIndex, MIN_PBKDF_ITERATIONS, MessageKind, Number};
 use crate::status::Status;
 
 /// The devices of a test: a host and two new devices.
@@ -40,11 +40,11 @@ const NEXT_EPOCH: u16 = FIRST_EPOCH + 1;
 /// The epoch after that one.
 const THIRD_EPOCH: u16 = NEXT_EPOCH + 1;
 /// The group state number after the first.
-const NEXT_STATE_NUMBER: u32 = FIRST_GROUP_STATE_NUMBER + 1;
+const NEXT_STATE_NUMBER: Number = FIRST_GROUP_STATE_NUMBER.plus(1);
 /// The line of the first device admitted.
-const NEW_LINE: u16 = HOST_LINE + 1;
+const NEW_LINE: LineIndex = LineIndex::of(HOST_LINE.get() + 1);
 /// The line of the second one.
-const OTHER_LINE: u16 = NEW_LINE + 1;
+const OTHER_LINE: LineIndex = LineIndex::of(NEW_LINE.get() + 1);
 /// The display name the group owner gives a device.
 const GIVEN_NAME: &[u8] = b"lamp";
 /// How long the codes of new devices stay open, in seconds.
@@ -66,7 +66,7 @@ const DATA_LENGTH: u32 = 2;
 /// The application protocol of the transfer.
 const PROTOCOL: u16 = 1;
 /// The number of its first packet.
-const FIRST_PACKET: u32 = 1;
+const FIRST_PACKET: Number = Number::FIRST;
 
 /// The configuration of a device on which the group owner manages the group and which bootstraps.
 pub(super) fn config() -> Config {
@@ -122,18 +122,18 @@ pub(super) fn request_number(nodes: &[Node<'_>], new: usize) -> Vec<u8> {
 }
 
 /// Admits node `new` at the host with a draft of the group state held.
-fn admit(nodes: &mut [Node<'_>], storages: &mut [Storage], keys: &OwnerKeys, new: usize) -> u16 {
+fn admit(nodes: &mut [Node<'_>], storages: &mut [Storage], keys: &OwnerKeys, new: usize) -> LineIndex {
     let number = request_number(nodes, new);
     let host = &mut nodes[HOST];
     host.core.draft_begin().unwrap();
     let line = host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
-    host.core.draft_set_permissions(line, HOST_LINE, 1, true).unwrap();
+    host.core.draft_set_permissions(line.get(), HOST_LINE.get(), 1, true).unwrap();
     approve_drafted(host, &mut storages[HOST], keys);
     line
 }
 
 /// The role, the epoch and the group state number of `node`.
-pub(super) fn stands(node: &Node<'_>) -> (Role, u16, u32) {
+pub(super) fn stands(node: &Node<'_>) -> (Role, u16, Option<Number>) {
     let state = node.core.state();
     (state.role, state.epoch, state.group_state_number)
 }
@@ -144,14 +144,14 @@ fn the_group_owner_admits_a_bootstrapped_device_with_a_draft() {
     let mut memories = memories(&config(), PAIR);
     let (mut nodes, mut storages) = created_group(&mut memories, &keys);
     bootstrap(&mut nodes, &mut storages, NEW);
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     let line = admit(&mut nodes, &mut storages, &keys, NEW);
     assert_eq!(line, NEW_LINE);
     // The request ends with the group state that names the device (format 8.5).
     assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
     assert!(!storages[HOST].has(RecordKind::AdmissionRequest));
     settle(&mut nodes, &mut storages);
-    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, Some(NEXT_STATE_NUMBER)));
     assert!(nodes[NEW].core.state().ready);
     assert!(!storages[NEW].has(RecordKind::ShownGroupState));
     // Both send to each other now.
@@ -214,8 +214,8 @@ fn a_device_refused_is_in_no_group_state_made_of_the_draft_that_added_it() {
     for (number, line) in numbers.iter().zip([NEW_LINE, OTHER_LINE]) {
         assert_eq!(core.draft_add_member(Some(number), GIVEN_NAME), Ok(line));
     }
-    core.draft_set_permissions(NEW_LINE, HOST_LINE, OTHER_LINE + 1, true).unwrap();
-    core.draft_set_permissions(OTHER_LINE, HOST_LINE, OTHER_LINE + 1, true).unwrap();
+    core.draft_set_permissions(NEW_LINE.get(), HOST_LINE.get(), OTHER_LINE.get() + 1, true).unwrap();
+    core.draft_set_permissions(OTHER_LINE.get(), HOST_LINE.get(), OTHER_LINE.get() + 1, true).unwrap();
     core.drop_admission_request(&numbers[0]).unwrap();
     assert_eq!(core.draft_find_member(refused.as_bytes()), Err(Status::InvalidArgument));
     assert_eq!(core.draft_find_member(admitted.as_bytes()), Ok(NEW_LINE));
@@ -225,7 +225,7 @@ fn a_device_refused_is_in_no_group_state_made_of_the_draft_that_added_it() {
     let keys_named: Vec<&[u8]> = lines.iter().map(|line| line.member_key).collect();
     assert_eq!(keys_named, [&nodes[HOST].public[..], &nodes[OTHER].public]);
     // The permission to the device refused went with its line.
-    let receivers: Vec<u16> = lines[usize::from(NEW_LINE)].permissions.indexes().collect();
+    let receivers: Vec<LineIndex> = lines[usize::from(NEW_LINE)].permissions.indexes().collect();
     assert_eq!(receivers, [HOST_LINE]);
     settle(&mut nodes, &mut storages);
     assert_eq!([NEW, OTHER].map(|node| nodes[node].core.state().role), [Role::NewDevice, Role::Member]);
@@ -294,7 +294,7 @@ fn an_approval_refused_before_the_random_seed_is_stored_leaves_the_draft_and_the
     assert_not_refused(&mut host, &number);
     assert_eq!(keys.answer(&mut host.core).len(), 1);
     storages[HOST].store_all(&mut host);
-    assert_eq!(host.core.group.unwrap().line_count, NEW_LINE + 1);
+    assert_eq!(host.core.group.unwrap().line_count, NEW_LINE.get() + 1);
 }
 
 #[test]
@@ -310,7 +310,7 @@ fn a_device_is_refused_after_the_signature_of_the_approval_that_adds_it_is_cance
     assert_eq!(core.draft_find_member(device.as_bytes()), Err(Status::InvalidArgument));
     assert_eq!(core.draft_find_member(own.as_bytes()), Ok(HOST_LINE));
     approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
-    assert_eq!(nodes[HOST].core.group.unwrap().line_count, NEW_LINE);
+    assert_eq!(nodes[HOST].core.group.unwrap().line_count, NEW_LINE.get());
 }
 
 #[test]
@@ -345,13 +345,13 @@ fn a_new_device_in_the_place_of_a_member_removed_has_none_of_its_permissions() {
     let core = &mut nodes[HOST].core;
     core.draft_begin().unwrap();
     // The last line may send to every other, and every other to it.
-    core.draft_set_permissions(OTHER_LINE, HOST_LINE, OTHER_LINE, true).unwrap();
-    core.draft_set_permissions(NEW_LINE, OTHER_LINE, 1, true).unwrap();
+    core.draft_set_permissions(OTHER_LINE.get(), HOST_LINE.get(), OTHER_LINE.get(), true).unwrap();
+    core.draft_set_permissions(NEW_LINE.get(), OTHER_LINE.get(), 1, true).unwrap();
     core.draft_remove_member(removed.as_bytes()).unwrap();
     assert_eq!(core.draft_add_member(Some(&number), GIVEN_NAME), Ok(OTHER_LINE));
     approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
     let full = nodes[HOST].core.hosted_full_group_state().unwrap().unwrap();
-    let receivers: Vec<Vec<u16>> =
+    let receivers: Vec<Vec<LineIndex>> =
         full.lines.iter().map(|line| line.unwrap().permissions.indexes().collect()).collect();
     assert_eq!(receivers, [vec![], vec![HOST_LINE], vec![]]);
 }
@@ -436,12 +436,12 @@ fn a_bootstrapped_device_waits_as_a_new_device_through_an_owner_key_update() {
     update(&mut nodes[HOST], &keys, 0);
     settle(&mut nodes, &mut storages);
     // Both go on in the next epoch, and the host still holds the request.
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     let changed = |event: &Event| matches!(event, Event::EpochChanged { role: Role::NewDevice, epoch: NEXT_EPOCH, .. });
     assert_eq!(nodes[NEW].events.iter().filter(|event| changed(event)).count(), 1);
     assert_eq!(admit(&mut nodes, &mut storages, &keys, NEW), NEW_LINE);
     settle(&mut nodes, &mut storages);
-    assert_eq!(stands(&nodes[NEW]), (Role::Member, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     assert!(nodes[NEW].core.state().ready);
 }
 
@@ -473,7 +473,7 @@ fn an_owner_key_update_in_a_bootstrapping_ends_it_until_the_epoch_has_a_group_st
         }
         update(&mut nodes[HOST], &keys, 0);
         settle(&mut nodes, &mut storages);
-        assert_eq!(stands(&nodes[HOST]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER), "{step}");
+        assert_eq!(stands(&nodes[HOST]), (Role::Host, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)), "{step}");
         // The host has no group state of its epoch to show, and answers nothing (format 9.9, 11.6).
         assert!(!nodes[NEW].core.is_bootstrapped(), "{step}");
         assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
@@ -481,7 +481,7 @@ fn an_owner_key_update_in_a_bootstrapping_ends_it_until_the_epoch_has_a_group_st
         start(&mut nodes[NEW], &code);
         settle(&mut nodes, &mut storages);
         assert!(nodes[NEW].core.is_bootstrapped(), "{step}");
-        assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+        assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
         assert_eq!(admit(&mut nodes, &mut storages, &keys, NEW), NEW_LINE);
         settle(&mut nodes, &mut storages);
         assert_eq!(nodes[NEW].core.state().role, Role::Member);
@@ -517,7 +517,7 @@ fn an_owner_key_update_closes_the_codes_the_host_issued_and_frees_their_places()
     assert!(!has_room_for_a_code(&mut nodes[HOST]));
     storages[HOST].store_all(&mut nodes[HOST]);
     nodes[HOST].take_events();
-    assert_eq!(stands(&nodes[HOST]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[HOST]), (Role::Host, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     // The application learns of the epoch first.
     let place = |sought: &dyn Fn(&Event) -> bool| nodes[HOST].events.iter().position(sought).unwrap();
     let changed = place(&|event| matches!(event, Event::EpochChanged { epoch: NEXT_EPOCH, .. }));
@@ -669,11 +669,11 @@ fn a_bootstrapped_device_becomes_the_host_by_a_group_copy() {
     give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
     storages[NEW].store_all(&mut nodes[NEW]);
     // The copy alone changes nothing of what it is.
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     nodes[NEW].events.clear();
     update(&mut nodes[NEW], &keys, 0);
     storages[NEW].store_all(&mut nodes[NEW]);
-    assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
+    assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, NEXT_EPOCH, None));
     for kind in [RecordKind::ShownGroupState, RecordKind::GroupState, RecordKind::HostLine] {
         assert!(!storages[NEW].has(kind), "{kind:?}");
     }
@@ -688,11 +688,11 @@ fn a_bootstrapped_device_becomes_the_host_by_a_group_copy() {
         let (node, storage) = (&mut nodes[NEW], &mut storages[NEW]);
         approve_drafted(node, storage, &keys);
     }
-    assert_eq!(stands(&nodes[NEW]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::Host, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     settle(&mut nodes, &mut storages);
     // The host before is a group member, and no admission request passes to the new one (format 8.5).
     assert_eq!(nodes[HOST].events.iter().filter(|event| event.kind() == EVENT_KIND_HOST_LOST).count(), 1);
-    assert_eq!(stands(&nodes[HOST]), (Role::Member, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[HOST]), (Role::Member, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     assert!(!storages[HOST].has(RecordKind::AdmissionRequest));
     assert_eq!(nodes[NEW].core.admission_request(0), Err(Status::Empty));
     assert!(nodes[..PAIR].iter().all(|node| node.core.state().ready));
@@ -712,25 +712,25 @@ fn a_bootstrapped_device_takes_a_copy_with_a_later_group_state_that_does_not_nam
     give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
     storages[NEW].store_all(&mut nodes[NEW]);
     // It goes on as before, with the group state it was shown, and holds the copy beside it.
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     assert!(storages[NEW].has(RecordKind::RecoveryKeyProof));
     let copied = |core: &Core<'_>| {
         let shown = core.whole_group_state(GroupStateSource::Copy).unwrap();
         (shown.group_state_number, shown.line_count)
     };
-    assert_eq!(copied(&nodes[NEW].core), (NEXT_STATE_NUMBER, HOST_LINE + 1));
+    assert_eq!(copied(&nodes[NEW].core), (Some(NEXT_STATE_NUMBER), HOST_LINE.get() + 1));
     // Its request waits at the host, whose certificate of the later group state it does not take.
     let discarded = settle(&mut nodes, &mut storages);
     assert!(discarded.iter().all(|by| *by == (NEW, Rule::GroupStateNumber)), "{discarded:?}");
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
-    assert_eq!(copied(&nodes[NEW].core), (NEXT_STATE_NUMBER, HOST_LINE + 1));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
+    assert_eq!(copied(&nodes[NEW].core), (Some(NEXT_STATE_NUMBER), HOST_LINE.get() + 1));
     assert!(!request_number(&nodes, NEW).is_empty());
     // It becomes the host as any device with a copy: it adds its own line, and no admission request passes
     // to it (format 8.5).
     update(&mut nodes[NEW], &keys, 0);
     storages[NEW].store_all(&mut nodes[NEW]);
-    assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
-    assert_eq!(copied(&nodes[NEW].core), (NEXT_STATE_NUMBER, HOST_LINE + 1));
+    assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, NEXT_EPOCH, None));
+    assert_eq!(copied(&nodes[NEW].core), (Some(NEXT_STATE_NUMBER), HOST_LINE.get() + 1));
     nodes[NEW].core.draft_begin().unwrap();
     assert_eq!(nodes[NEW].core.draft_add_member(None, GIVEN_NAME), Ok(NEW_LINE));
     {
@@ -738,8 +738,8 @@ fn a_bootstrapped_device_takes_a_copy_with_a_later_group_state_that_does_not_nam
         approve_drafted(node, storage, &keys);
     }
     settle(&mut nodes, &mut storages);
-    assert_eq!(stands(&nodes[NEW]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
-    assert_eq!(stands(&nodes[HOST]), (Role::Member, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::Host, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
+    assert_eq!(stands(&nodes[HOST]), (Role::Member, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     assert!(!storages[HOST].has(RecordKind::AdmissionRequest));
     assert_eq!(nodes[NEW].core.admission_request(0), Err(Status::Empty));
     assert!(nodes.iter().all(|node| node.core.state().ready));
@@ -756,12 +756,12 @@ fn a_bootstrapped_device_takes_a_copy_with_a_later_group_state_that_names_it() {
     let copy = copy_of(&storages[HOST]);
     give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
     storages[NEW].store_all(&mut nodes[NEW]);
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     let shown = nodes[NEW].core.whole_group_state(GroupStateSource::Copy).unwrap();
-    assert_eq!((shown.group_state_number, shown.line_count), (NEXT_STATE_NUMBER, line + 1));
+    assert_eq!((shown.group_state_number, shown.line_count), (Some(NEXT_STATE_NUMBER), line.get() + 1));
     // The group state from the network makes it a group member, which holds the copy still.
     settle(&mut nodes, &mut storages);
-    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, Some(NEXT_STATE_NUMBER)));
     assert!(nodes[NEW].core.whole_group_state(GroupStateSource::Copy).is_ok());
 }
 
@@ -784,10 +784,10 @@ fn a_bootstrapped_device_reports_each_owner_key_update_of_a_group_copy() {
     new.event_kinds();
     fill_events(&mut new.core);
     give_copy(&mut new.core, &copy, keys.next(2), COPY_PART).unwrap();
-    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, FIRST_GROUP_STATE_NUMBER, Role::NewDevice));
+    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, Some(FIRST_GROUP_STATE_NUMBER), Role::NewDevice));
     assert_eq!(epochs_reported(new, storage), taken);
     // It is a bootstrapped device still, in the last epoch.
-    assert_eq!(stands(new), (Role::NewDevice, THIRD_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(new), (Role::NewDevice, THIRD_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
 }
 
 #[test]
@@ -805,7 +805,7 @@ fn an_update_made_on_the_host_ends_what_was_approved_on_a_bootstrapped_device_wh
     assert_eq!(Storage::fail_next(&mut nodes[NEW].core), Some(RecordKind::GroupCopy));
     update(&mut nodes[HOST], &keys, 0);
     settle(&mut nodes, &mut storages);
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     assert!(nodes[NEW].core.is_bootstrapped());
     assert_eq!(storages[NEW].kept(), before);
 }
@@ -883,7 +883,7 @@ fn a_draft_approved_on_the_host_leaves_the_exchange_with_a_new_device() {
     }
     assert!(begun(&nodes[HOST]));
     approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
-    assert_eq!(stands(&nodes[HOST]), (Role::Host, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert_eq!(stands(&nodes[HOST]), (Role::Host, FIRST_EPOCH, Some(NEXT_STATE_NUMBER)));
     assert!(begun(&nodes[HOST]));
 }
 
@@ -914,7 +914,7 @@ fn a_group_created_on_a_device_ends_its_bootstrapping() {
         assert_eq!(storages[NEW].has(RecordKind::ShownGroupState), records == 1);
         assert_eq!(keys.answer(&mut nodes[NEW].core).len(), 1);
         storages[NEW].store_all(&mut nodes[NEW]);
-        assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, FIRST_EPOCH, 0), "{records}");
+        assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, FIRST_EPOCH, None), "{records}");
         assert!(!storages[NEW].has(RecordKind::ShownGroupState), "{records}");
         assert!(!nodes[NEW].events.iter().any(|event| event.kind() == EVENT_KIND_BOOTSTRAPPED));
         // Such a host is no new device.
@@ -1198,11 +1198,11 @@ fn a_group_state_update_packet_lost_goes_again_with_the_next_certificate() {
     storages[HOST].store_all(&mut nodes[HOST]);
     // Every packet that would tell the device of it is lost.
     assert!(!sent(&mut nodes).is_empty());
-    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
     // A bootstrapped device takes no certificate and asks for nothing: the host gives the group state again.
     nodes[HOST].core.certify_group_state(START).unwrap();
     settle(&mut nodes, &mut storages);
-    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, Some(NEXT_STATE_NUMBER)));
     // From the line of the new group member on, it gets the certificate alone.
     settle(&mut nodes, &mut storages);
     let peer = nodes[HOST].core.peer_table.iter().find_map(|entry| entry.peer.as_ref()).unwrap();
@@ -1222,7 +1222,7 @@ fn a_device_admitted_whose_first_line_packet_is_lost_goes_on_with_the_group() {
     let messages = sent(&mut nodes);
     deliver_all(&mut nodes, &messages);
     storages[NEW].store_all(&mut nodes[NEW]);
-    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, Some(NEXT_STATE_NUMBER)));
     // What it sends from then on is lost: nothing shows the host that it holds the group state.
     assert!(sent(&mut nodes).iter().any(|message| message.from == NEW));
     let accepted = |node: &Node<'_>| node.core.group.unwrap().certificate;
@@ -1234,7 +1234,7 @@ fn a_device_admitted_whose_first_line_packet_is_lost_goes_on_with_the_group() {
     admit(&mut nodes, &mut storages, &keys, OTHER);
     settle(&mut nodes, &mut storages);
     for new in [NEW, OTHER] {
-        assert_eq!(stands(&nodes[new]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER + 1));
+        assert_eq!(stands(&nodes[new]), (Role::Member, FIRST_EPOCH, Some(NEXT_STATE_NUMBER.plus(1))));
     }
     assert!(
         nodes[HOST]

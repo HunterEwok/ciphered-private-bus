@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The power of a device fails, and the time is told in its next startup before the record of the Group is given back:
+# the core asks to delete nothing and takes the other records.
+suite 0x0001
+beginning new-group
+end working
+seed 1
+reaches story startups in which the time was told between two records
+interrupted-startup 1 0 0 3
+rest
+transfer
+rest
+interrupted-startup 1 0 1 9
+rest
+interrupted-startup 0 1
+transfer
+rest

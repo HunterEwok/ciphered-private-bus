@@ -15,11 +15,11 @@
 ))]
 
 use super::Core;
-use super::group::{self, TAIL_ALLOWANCE};
+use super::group;
 use super::names::{RecordKind, Role, Rule};
 use super::unit_group_support::*;
 use super::unit_support::*;
-use crate::codec::{CipherSuite, Counter, REGISTERED_SUITES, encode_line_set};
+use crate::codec::{CipherSuite, Counter, LineIndex, MAX_TAIL_LENGTH, Number, REGISTERED_SUITES, encode_line_set};
 use crate::status::Status;
 
 /// A byte of the application's random source in the tests.
@@ -35,19 +35,19 @@ const FLIPPED_BIT: u8 = 1;
 /// Devices of the test group: the member under test, another member and the host.
 const TEST_MEMBERS: usize = 3;
 /// The line of the member under test.
-const OWN_INDEX: u16 = 0;
+const OWN_INDEX: LineIndex = LineIndex::FIRST;
 /// The line of the other member.
-const OTHER_INDEX: u16 = 1;
+const OTHER_INDEX: LineIndex = LineIndex::of(1);
 /// The line of the host.
-const HOST_INDEX: u16 = 2;
+const HOST_INDEX: LineIndex = LineIndex::of(2);
 /// A host number of a group state certificate.
-const HOST_NUMBER: u32 = 9;
+const HOST_NUMBER: Number = Number::of(9);
 /// The byte of the hash of a group state certificate in the tests.
 const CERTIFICATE_HASH_BYTE: u8 = 0xC4;
 /// The minor version of a group state with a tail.
 const LATER_MINOR_VERSION: u8 = 1;
-/// One byte of a tail.
-const ONE_BYTE_TAIL: &[u8] = &[0];
+/// One byte more than the longest tail.
+const TOO_LONG_TAIL: &[u8] = &[0; MAX_TAIL_LENGTH + 1];
 
 /// `GroupState` in each registered suite (format 13.4).
 const GROUP_STATE_SIZES: [usize; 6] = [448, 32_734, 14_628, 14_708, 702, 448];
@@ -65,7 +65,7 @@ fn the_lengths_of_the_records_are_those_of_13_4() {
     }
     // Every other line of the most lines is the longest line set: as a bitmap, the three lengths
     // and ceil(max_members / 8) bytes.
-    let every_other: Vec<u16> = (0..crate::codec::MAX_MEMBERS).step_by(2).collect();
+    let every_other: Vec<LineIndex> = LineIndex::all_of(crate::codec::MAX_MEMBERS).step_by(2).collect();
     let mut counter = Counter::new();
     encode_line_set(&mut counter, &every_other, crate::codec::MAX_MEMBERS).unwrap();
     assert_eq!(counter.total(), group::longest_line_set());
@@ -80,6 +80,7 @@ fn device_with_key(memory: &mut Memory) -> (Core<'_>, Vec<u8>) {
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     (core, public)
@@ -128,10 +129,10 @@ fn a_member_starts_from_its_records_given_in_any_order() {
     let state = core.state();
     assert_eq!(state.role, Role::Member);
     assert_eq!(state.cipher_suite, Some(group.suite));
-    assert_eq!((state.epoch, state.group_state_number), (TEST_EPOCH, TEST_GROUP_STATE_NUMBER));
+    assert_eq!((state.epoch, state.group_state_number), (TEST_EPOCH, Some(TEST_GROUP_STATE_NUMBER)));
     assert!(!state.ready, "no group state certificate in this session yet");
     let held = core.group.unwrap();
-    assert_eq!((held.own_index, held.host, held.line_count), (OWN_INDEX, HOST_INDEX, 3));
+    assert_eq!((held.own_index, held.host, held.line_count), (Some(OWN_INDEX), HOST_INDEX, 3));
     assert_eq!(held.max_session_lifetime, TEST_SESSION_LIFETIME);
     assert_eq!(held.certificate, None);
 }
@@ -172,11 +173,11 @@ fn of_two_whole_generations_the_later_one_is_taken_under_either_index() {
         let mut group = group_of(&public);
         load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
         load_all_at(&mut core, first_index, &generation_records(&group, FIRST_GENERATION));
-        group.group_state_number += 1;
+        group.group_state_number = group.group_state_number.plus(1);
         group.sign();
         load_all_at(&mut core, later_index, &generation_records(&group, LATER_GENERATION));
         core.start_session(NOW).unwrap();
-        assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER + 1, "later under {later_index}");
+        assert_eq!(core.state().group_state_number, Some(TEST_GROUP_STATE_NUMBER.plus(1)), "later under {later_index}");
         assert_eq!(core.held_index, later_index);
         assert_eq!(core.group.unwrap().generation, LATER_GENERATION);
     }
@@ -189,13 +190,13 @@ fn a_generation_cut_short_by_a_restart_leaves_the_one_before() {
     let mut group = group_of(&public);
     load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
     load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
-    group.group_state_number += 1;
+    group.group_state_number = group.group_state_number.plus(1);
     group.sign();
     // The lines of the next generation were written, its group state not yet.
     let cut = generation_records(&group, LATER_GENERATION);
     load_all_at(&mut core, SECOND_INDEX, &cut[1..]);
     core.start_session(NOW).unwrap();
-    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(core.state().group_state_number, Some(TEST_GROUP_STATE_NUMBER));
     assert_eq!(core.held_index, 0);
 }
 
@@ -206,7 +207,7 @@ const FIRST_LATER_SALT_BYTE: u8 = 0xB0;
 
 /// `group` with the group state number `number`, in which the display name of another group member
 /// has the salt of `salt_byte`: the root of its lines is that of no other group state.
-fn with_other_lines(group: &TestGroup, number: u32, salt_byte: u8) -> TestGroup {
+fn with_other_lines(group: &TestGroup, number: Number, salt_byte: u8) -> TestGroup {
     let mut later = group.clone();
     later.group_state_number = number;
     later.lines[usize::from(OTHER_INDEX)].salt.fill(salt_byte);
@@ -224,7 +225,7 @@ fn assert_holds_first_generation(group: &TestGroup, left: &[(RecordKind, Vec<u8>
     load_all_at(&mut core, 0, &generation_records(group, FIRST_GENERATION));
     load_all_at(&mut core, SECOND_INDEX, left);
     assert_eq!(core.start_session(NOW), Ok(()), "{case}");
-    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER, "{case}");
+    assert_eq!(core.state().group_state_number, Some(TEST_GROUP_STATE_NUMBER), "{case}");
     assert_eq!((core.held_index, core.group.unwrap().generation), (0, FIRST_GENERATION), "{case}");
 }
 
@@ -239,8 +240,8 @@ fn records_of_one_generation_left_of_two_group_states_are_no_whole_set() {
     let group = own_group();
     // Two later group states were written one after the other under the second index, as the same
     // generation, and neither wholly: one record is left of the first.
-    let first = with_other_lines(&group, TEST_GROUP_STATE_NUMBER + 1, FIRST_LATER_SALT_BYTE);
-    let second = with_other_lines(&group, TEST_GROUP_STATE_NUMBER + 2, FIRST_LATER_SALT_BYTE + 1);
+    let first = with_other_lines(&group, TEST_GROUP_STATE_NUMBER.plus(1), FIRST_LATER_SALT_BYTE);
+    let second = with_other_lines(&group, TEST_GROUP_STATE_NUMBER.plus(2), FIRST_LATER_SALT_BYTE + 1);
     for odd in 0..GENERATION_RECORDS {
         let mut left = generation_records(&second, LATER_GENERATION);
         left[odd] = generation_records(&first, LATER_GENERATION).swap_remove(odd);
@@ -254,7 +255,7 @@ fn a_line_of_the_host_left_of_a_group_state_with_another_host_makes_no_whole_set
     // The later group state has the same lines and names another of them as the host: the line left of
     // the host before leads to its root.
     let mut moved = group.clone();
-    moved.group_state_number += 1;
+    moved.group_state_number = moved.group_state_number.plus(1);
     moved.host = OTHER_INDEX;
     moved.sign();
     assert_holds_first_generation(&group, &generation_records(&moved, LATER_GENERATION), "another host");
@@ -268,7 +269,7 @@ fn a_line_of_another_suite_makes_no_whole_set() {
     let group = own_group();
     let members: Vec<Vec<u8>> = (1..=TEST_MEMBERS).map(|byte| other_key(other, u8::try_from(byte).unwrap())).collect();
     let of_other_suite = generation_records(&TestGroup::new(other, &members, HOST_INDEX), LATER_GENERATION);
-    let later = with_other_lines(&group, TEST_GROUP_STATE_NUMBER + 1, FIRST_LATER_SALT_BYTE);
+    let later = with_other_lines(&group, TEST_GROUP_STATE_NUMBER.plus(1), FIRST_LATER_SALT_BYTE);
     for odd in 1..GENERATION_RECORDS {
         let mut left = generation_records(&later, LATER_GENERATION);
         left[odd] = of_other_suite[odd].clone();
@@ -285,13 +286,14 @@ fn device_key_record() -> (Vec<u8>, Vec<u8>) {
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     let record = store_next(&mut core);
     assert_eq!(record.kind, RecordKind::DeviceKey);
     (record.bytes, core.device_public_key().unwrap().to_vec())
 }
 
 #[test]
-fn a_start_tried_again_after_a_failure_takes_the_generation_the_first_try_took() {
+fn a_start_tried_again_after_a_refusal_takes_the_later_generation() {
     let (key_record, public) = device_key_record();
     let mut memory = Memory::new(&test_config(), FILL_BYTE);
     let mut core = memory.core(test_config());
@@ -299,16 +301,16 @@ fn a_start_tried_again_after_a_failure_takes_the_generation_the_first_try_took()
     let mut group = group_of(&public);
     load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
     load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
-    group.group_state_number += 1;
+    group.group_state_number = group.group_state_number.plus(1);
     group.sign();
     load_all_at(&mut core, SECOND_INDEX, &generation_records(&group, LATER_GENERATION));
     // No random seed of this startup and no bytes of the application yet.
     assert_eq!(core.start_session(NOW), Err(Status::NeedsEntropy));
-    // The records were taken: none is given back after it.
-    assert_eq!(load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART), Err(Status::WrongState));
+    // The refusal took none of the records.
+    assert!(!core.group_taken.taken && core.group.is_none());
     core.add_entropy(&entropy(ENTROPY_BYTE)).unwrap();
     core.start_session(NOW).unwrap();
-    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER + 1);
+    assert_eq!(core.state().group_state_number, Some(TEST_GROUP_STATE_NUMBER.plus(1)));
     assert_eq!(core.held_index, SECOND_INDEX, "the next generation goes under the other index");
     assert_eq!(core.group.unwrap().generation, LATER_GENERATION);
 }
@@ -320,13 +322,13 @@ fn a_generation_whose_line_of_the_host_was_not_written_leaves_the_one_before() {
     let mut group = group_of(&public);
     load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
     load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
-    group.group_state_number += 1;
+    group.group_state_number = group.group_state_number.plus(1);
     group.sign();
     // The group state and the own line of the next generation were written, the host's line not.
     let cut = generation_records(&group, LATER_GENERATION);
     load_all_at(&mut core, SECOND_INDEX, &cut[..2]);
     core.start_session(NOW).unwrap();
-    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(core.state().group_state_number, Some(TEST_GROUP_STATE_NUMBER));
     assert_eq!(core.held_index, 0);
 }
 
@@ -337,14 +339,14 @@ fn a_generation_whose_line_of_the_host_is_of_another_generation_leaves_the_one_b
     let mut group = group_of(&public);
     load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
     load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
-    group.group_state_number += 1;
+    group.group_state_number = group.group_state_number.plus(1);
     group.sign();
     // The record of the host's line under the next index still holds the line of the generation before.
     let mut later = generation_records(&group, LATER_GENERATION);
     *record_of(&mut later, RecordKind::HostLine) = group.host_line_record_of(HOST_INDEX, FIRST_GENERATION);
     load_all_at(&mut core, SECOND_INDEX, &later);
     core.start_session(NOW).unwrap();
-    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(core.state().group_state_number, Some(TEST_GROUP_STATE_NUMBER));
     assert_eq!(core.held_index, 0);
 }
 
@@ -602,8 +604,7 @@ fn a_record_of_the_group_read_alone_is_refused_when_it_is_given_back() {
     let mut shorter = group.own_line_record(OWN_INDEX);
     shorter.pop();
     let mut tailed = group_of(&public);
-    tailed.sign_with_tail(LATER_MINOR_VERSION, ONE_BYTE_TAIL);
-    assert_eq!(TAIL_ALLOWANCE, 0, "a tail of one byte is more than the core holds");
+    tailed.sign_with_tail(LATER_MINOR_VERSION, TOO_LONG_TAIL);
     // The core writes no record of such a group state: the fields before the message are those of the
     // record it writes of the group state without the tail.
     let written = group.group_state_record();

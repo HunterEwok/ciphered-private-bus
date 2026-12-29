@@ -52,11 +52,14 @@ class RandomSource:
 class Wire:
     """Writing and reading the messages of one cipher suite."""
 
+    # The fields that a later minor version adds to every message, for devices that write as one (Section 3.3).
+    tail = b""
+
     def __init__(self, suite_number: int, schema: Schema | None = None) -> None:
         self.suite_number = suite_number
         self.suite: CipherSuite = suites.SUITES[suite_number]
         self.schema = schema or load()
-        self.context = codec.Context(suite_number)
+        self.context = codec.Context(suite_number, tail=self.tail)
         self.lengths = self.suite.lengths
 
     @property

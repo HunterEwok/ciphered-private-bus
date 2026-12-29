@@ -25,7 +25,7 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::{LATER, anyone};
 use super::unit_support::*;
-use crate::codec::MessageKind;
+use crate::codec::{MessageKind, Number};
 use crate::status::Status;
 
 /// The epoch after the first of the tests.
@@ -41,13 +41,13 @@ const RETRY: u64 = CALL_TIME + 1;
 /// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
 const REMOVED_LENGTH: usize = 8;
 /// A boot count with others after it.
-const FIRST_COUNT: u32 = 1;
+const FIRST_COUNT: Number = Number::FIRST;
 /// The longest transfer a test opens.
 const TRANSFER_LENGTH: u32 = 1 << 10;
 /// The application protocol of a transfer.
 const PROTOCOL: u16 = 3;
 /// The number of a group state that removed a device.
-const REMOVED_BY: u32 = 4;
+const REMOVED_BY: Number = Number::of(4);
 
 /// The devices of a group whose host approved a group state, with the group copy of it.
 fn devices_with_copy<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<Node<'m>>, Vec<Storage>, Vec<u8>) {
@@ -122,6 +122,7 @@ fn nothing_is_written_of_a_group_before_the_device_key_is() {
     assert!(core.generate_device_key(suite).is_err());
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     core.create_group(suite, keys.public(0), keys.public(1)).unwrap();
     keys.answer(&mut core);
     let polled = poll_record(&mut core).unwrap();
@@ -143,10 +144,10 @@ fn no_copy_is_taken_while_a_change_or_records_of_one_go_on() {
     approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
     let later = storages[HOST].copy.clone().unwrap();
     settle(&mut nodes);
-    assert_eq!(nodes[FIRST].core.state().group_state_number, LATER);
+    assert_eq!(nodes[FIRST].core.state().group_state_number, Some(LATER));
     assert_eq!(begin_copy(&mut nodes[FIRST].core, &copy, next), refused);
     settle_stored(&mut nodes, &mut storages);
-    assert_eq!(nodes[FIRST].core.state().group_state_number, LATER + 1);
+    assert_eq!(nodes[FIRST].core.state().group_state_number, Some(LATER.plus(1)));
     // While the copy before is taken, and while the group owner is asked for signatures.
     let member = &mut nodes[FIRST];
     begin_copy(&mut member.core, &later, next).unwrap();
@@ -254,7 +255,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
             break;
         }
     }
-    assert_eq!(host.core.state().group_state_number, LATER);
+    assert_eq!(host.core.state().group_state_number, Some(LATER));
     // It fails once more with the next change approved, which stays.
     host.core.draft_begin().unwrap();
     host.core.approve_draft(RETRY, &keys.owner_of(&host.core)).unwrap();
@@ -270,7 +271,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
         host.take_events();
     }
     assert_eq!(written[..2], [(RecordKind::ApprovedChange, true), (RecordKind::ApprovedChange, false)]);
-    assert_eq!(host.core.state().group_state_number, LATER + 1);
+    assert_eq!(host.core.state().group_state_number, Some(LATER.plus(1)));
 }
 
 #[test]
@@ -384,7 +385,7 @@ fn the_group_state_approved_ends_the_transfers_and_the_draft_and_waits_for_the_c
     host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     // Up to the first group state certificate of it, whose record fails.
-    while host.core.state().group_state_number != LATER {
+    while host.core.state().group_state_number != Some(LATER) {
         host.take_events();
         storage.store_next(&mut host.core).unwrap();
     }
@@ -409,7 +410,7 @@ fn the_group_state_approved_ends_the_transfers_and_the_draft_and_waits_for_the_c
     storage.store_all(host);
     host.core.handle_timeout(RETRY).unwrap();
     storage.store_all(host);
-    assert_eq!(host.core.state().group_state_number, LATER + 1);
+    assert_eq!(host.core.state().group_state_number, Some(LATER.plus(1)));
     assert!(host.core.state().ready);
 }
 
@@ -430,7 +431,7 @@ fn a_device_with_its_last_boot_count_stops_as_it_takes_what_the_group_owner_appr
     nodes[HOST].core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
     keys.answer(&mut nodes[HOST].core);
     for (node, storage) in [(&mut new, &mut storage), (&mut nodes[HOST], &mut storages[HOST])] {
-        node.core.boot_count = u32::MAX;
+        node.core.boot_count = Some(Number::LAST);
         node.take_events();
         node.events.clear();
         storage.store_all(node);
@@ -444,7 +445,7 @@ fn a_device_with_its_last_boot_count_stops_as_it_takes_what_the_group_owner_appr
     let whole = u64::try_from(copy.len()).unwrap();
     member.core.take_group_copy(START, whole, 0, &copy, keys.next(0)).unwrap();
     storages[FIRST].store_all(member);
-    member.core.boot_count = u32::MAX;
+    member.core.boot_count = Some(Number::LAST);
     member.core.open_transfer(START, other.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
     update(member, &keys, 0);
     storages[FIRST].store_all(member);
@@ -462,8 +463,8 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
         // An event more than one stands for the end of the last session.
         (false, FIRST_COUNT, 1),
         (true, FIRST_COUNT, 1),
-        (false, u32::MAX, 1),
-        (true, u32::MAX, 2),
+        (false, Number::LAST, 1),
+        (true, Number::LAST, 2),
     ];
     for (new, boot_count, events) in cases {
         let mut memory = Memory::new(&config, 0);
@@ -481,17 +482,17 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
         node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
         keys.answer(&mut node.core);
         node.take_events();
-        node.core.boot_count = boot_count;
+        node.core.boot_count = Some(boot_count);
         fill_events(&mut node.core);
         let before = node.core.state().group_state_number;
         while storage.store_next(&mut node.core).is_some() {}
         for _ in 0..events {
-            assert!(poll_record(&mut node.core).is_none(), "{new} {boot_count}");
-            assert_eq!(node.core.state().group_state_number, before, "{new} {boot_count}");
+            assert!(poll_record(&mut node.core).is_none(), "{new} {boot_count:?}");
+            assert_eq!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
             node.core.poll_event().unwrap().unwrap();
         }
         node.core.handle_timeout(START).unwrap();
-        assert_ne!(node.core.state().group_state_number, before, "{new} {boot_count}");
+        assert_ne!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
     }
     // The session of a new host needs room for its record as well.
     let mut memory = Memory::new(&config, 0);

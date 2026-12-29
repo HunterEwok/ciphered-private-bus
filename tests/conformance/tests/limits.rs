@@ -27,11 +27,13 @@ use cpb_conformance::runs::{
     transfers_taken,
 };
 use cpb_conformance::states::GivenCopy;
-use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_conformance::{Failure, build_features, check, fail_if_any, record};
 use cpb_simulator::interface::LogRecord;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{CPB_MAX_EPOCH, cpb_check, cpb_cipher_suite, cpb_diagnostics_mode, cpb_message_kind, cpb_status};
+use cpb_sys::{
+    CPB_MAX_EPOCH, cpb_build_feature, cpb_check, cpb_cipher_suite, cpb_diagnostics_mode, cpb_message_kind, cpb_status,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4c49_4d49_5453;
@@ -663,10 +665,15 @@ fn a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message() -> Result<(
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// Whether the build of the library has the part of the host (api.md 2.7).
+fn can_host() -> bool {
+    build_features() & cpb_build_feature::CPB_BUILD_FEATURE_HOST.0 != 0
+}
+
 /// A core is made with room for no fewer than `FEWEST_QUEUED_OUTPUTS` outputs and for no more than
 /// `MOST_HOSTED_MEMBERS` group members: past either, the application gets no core and
 /// `CPB_STATUS_INVALID_ARGUMENT`. For the most group members the core gives the size of its memory, which the
-/// test does not allocate.
+/// test does not allocate. A build without the host takes no number of them but 0: `CPB_STATUS_NOT_BUILT` (api.md 2.7).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_core_is_not_made_with_limits_it_cannot_keep() -> Result<(), Failure> {
@@ -695,10 +702,12 @@ fn a_core_is_not_made_with_limits_it_cannot_keep() -> Result<(), Failure> {
             &[],
             "api.md 2.2, 10, A.4; cpb_core_limits",
             "with max_queued_outputs below 3, or max_hosted_members above 65535, no core is made: \
-             cpb_core_memory_size or cpb_core_init returns CPB_STATUS_INVALID_ARGUMENT",
+             cpb_core_memory_size or cpb_core_init returns CPB_STATUS_INVALID_ARGUMENT, or for such a \
+             max_hosted_members CPB_STATUS_NOT_BUILT in a build without the host",
         );
-        if record(&world, claim, &observed, call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT)? == Outcome::Failed
-        {
+        let is_not_built = call.status == cpb_status::CPB_STATUS_NOT_BUILT && members > MOST_HOSTED_MEMBERS;
+        let held = call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT || (is_not_built && !can_host());
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }
     }
@@ -711,9 +720,11 @@ fn a_core_is_not_made_with_limits_it_cannot_keep() -> Result<(), Failure> {
         TEST,
         &[],
         "api.md 2.2, 10; cpb_core_limits.max_hosted_members",
-        "with max_hosted_members of 65535, cpb_core_memory_size returns CPB_STATUS_OK and the size of the memory",
+        "with max_hosted_members of 65535, cpb_core_memory_size returns CPB_STATUS_OK and the size of the memory, or \
+         CPB_STATUS_NOT_BUILT in a build without the host",
     );
-    if record(&world, claim, &observed, asked.is_ok() && size > 0)? == Outcome::Failed {
+    let held = if can_host() { asked.is_ok() && size > 0 } else { asked.status == cpb_status::CPB_STATUS_NOT_BUILT };
+    if record(&world, claim, &observed, held)? == Outcome::Failed {
         failed.push(observed);
     }
     fail_if_any(TEST, SEED, &failed)
@@ -753,7 +764,8 @@ fn a_group_works_with_the_fewest_queued_outputs() -> Result<(), Failure> {
 
 /// A core that can be a host keeps at least `FEWEST_KEPT_UPDATES` owner key updates, one of them that of a new host
 /// (format 11.6, 13.3): with fewer the application gets no core and `CPB_STATUS_INVALID_ARGUMENT`. For a device that
-/// never hosts the number says nothing, and the core is made with any.
+/// never hosts the number says nothing, and the core is made with any. A build without the host makes no core with room
+/// for a hosted member.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_core_that_can_host_keeps_two_owner_key_updates() -> Result<(), Failure> {
@@ -762,7 +774,8 @@ fn a_core_that_can_host_keeps_two_owner_key_updates() -> Result<(), Failure> {
     let mut world = World::new(SEED);
     let mut failed = Vec::new();
     let suite = run_suite(TEST)?;
-    let hosted = [NEVER_HOSTS, ONE_HOSTED_MEMBER, DeviceConfig::new(suite).limits.max_hosted_members];
+    let more = DeviceConfig::new(suite).limits.max_hosted_members.saturating_add(ONE_HOSTED_MEMBER);
+    let hosted = [NEVER_HOSTS, ONE_HOSTED_MEMBER, more];
     for (members, kept) in
         hosted.into_iter().flat_map(|members| (0..=FEWEST_KEPT_UPDATES).map(move |kept| (members, kept)))
     {
@@ -781,10 +794,15 @@ fn a_core_that_can_host_keeps_two_owner_key_updates() -> Result<(), Failure> {
             "format 13.3; api.md 2.2, 10, A.4; cpb_core_limits.kept_owner_key_updates",
             "with max_hosted_members above 0 and kept_owner_key_updates below 2 no core is made: cpb_core_memory_size \
              or cpb_core_init returns CPB_STATUS_INVALID_ARGUMENT; with 2, or with max_hosted_members of 0 and any \
-             kept_owner_key_updates, cpb_core_init returns CPB_STATUS_OK",
+             kept_owner_key_updates, cpb_core_init returns CPB_STATUS_OK; a build without the host returns \
+             CPB_STATUS_NOT_BUILT with max_hosted_members above 0",
         );
         let is_made = members == NEVER_HOSTS || kept >= FEWEST_KEPT_UPDATES;
-        let due = if is_made { cpb_status::CPB_STATUS_OK } else { cpb_status::CPB_STATUS_INVALID_ARGUMENT };
+        let due = match (is_made, can_host() || members == NEVER_HOSTS) {
+            (_, false) => cpb_status::CPB_STATUS_NOT_BUILT,
+            (true, true) => cpb_status::CPB_STATUS_OK,
+            (false, true) => cpb_status::CPB_STATUS_INVALID_ARGUMENT,
+        };
         if record(&world, claim, &observed, call.status == due)? == Outcome::Failed {
             failed.push(observed);
         }

@@ -18,14 +18,14 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::events::Event;
 use super::failure::{Failure, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
-use super::group;
+use super::group::{self, OWN_TAIL, with_tails};
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel};
 use super::peers::Answer;
 use super::pipes::AnswerStage;
 use super::{Core, Phase};
 use crate::codec::{
-    CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
+    CipherSuite, EncodeError, Group, MessageKind, Number, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
 };
 use crate::crypto::{Signer, SuiteCrypto, library_signer, sign_with_new_draws, suite_crypto};
 use crate::status::Status;
@@ -95,7 +95,7 @@ pub(super) enum AnnouncementSignature {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OwnSession {
     /// The boot count of the session.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
     /// The record that holds the boot count.
     pub(super) store_id: u32,
     /// Whether that record is confirmed.
@@ -117,7 +117,7 @@ pub(super) struct OwnSession {
 
 impl OwnSession {
     /// A session begun at `began` whose boot count is queued as `store_id`.
-    pub(super) const fn new(boot_count: u32, store_id: u32, began: u64) -> Self {
+    pub(super) const fn new(boot_count: Number, store_id: u32, began: u64) -> Self {
         Self {
             boot_count,
             store_id,
@@ -153,11 +153,11 @@ pub struct SignatureRequest<'a> {
     pub signed_content: &'a [u8],
 }
 
-/// Bytes of the longest `SignatureContent` the core signs with the device key in `suite`: that of
-/// an addressed session announcement (format 3.4, 7.2).
+/// Bytes of the longest `SignatureContent` the core signs with the device key in `suite`, or checks of
+/// another device: that of an addressed session announcement with its tail (format 3.3, 3.4, 7.2).
 #[must_use]
 pub(crate) fn longest_signature_content(suite: CipherSuite) -> usize {
-    signature_content_length(suite, super::messages::addressed_announcement_length(suite))
+    signature_content_length(suite, with_tails(super::messages::addressed_announcement_length(suite), OWN_TAIL))
 }
 
 /// Bytes of the `SignatureContent` in `suite` whose `to_be_signed` is `to_be_signed` bytes long
@@ -279,7 +279,8 @@ impl Core<'_> {
             self.set_announcing(Announcing::Unannounced);
             return Ok(());
         }
-        if !self.events.has_room(self.event_table) {
+        // The application is told of the end of the transfers of the session before it is told of this one.
+        if !self.report_ended_transfers()? || !self.events.has_room(self.event_table) {
             return Ok(());
         }
         let key = self.device_key.ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
@@ -393,7 +394,7 @@ impl Core<'_> {
     /// Writes the `SignatureContent` of the own `SessionAnnouncement` (format 3.4, 7.1), or what a new
     /// device signs in place of it (format 8.2), into the area of content to sign; returns its
     /// length.
-    fn write_own_announcement_content(&mut self, boot_count: u32) -> Result<usize, Failure> {
+    fn write_own_announcement_content(&mut self, boot_count: Number) -> Result<usize, Failure> {
         if self.group.is_none() {
             return self.write_new_device_announcement_content();
         }
@@ -481,8 +482,9 @@ impl Core<'_> {
     /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
-        // A stopped core takes no further step (format 9.8).
-        if matches!(self.phase, Phase::Stopped(_)) {
+        // A stopped core takes no further step (format 9.8), and one that has not taken the records given back
+        // takes none on them: they may not be whole, and say nothing of the device yet (`api.md` 3.1).
+        if matches!(self.phase, Phase::Stopped(_)) || self.holds_records_not_taken() {
             return;
         }
         let advanced = self
@@ -521,10 +523,10 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`]; `CPB_STATUS_INTERNAL` for a defect.
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record; `CPB_STATUS_INTERNAL` for a
+    /// defect.
     pub fn poll_signature_request(&mut self) -> Result<Option<SignatureRequest<'_>>, Status> {
-        let result =
-            self.check_not_wiped().map(|()| self.advance_and_log()).and_then(|()| self.next_signature_request());
+        let result = self.check_serves().map(|()| self.advance_and_log()).and_then(|()| self.next_signature_request());
         let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
@@ -619,14 +621,14 @@ impl Core<'_> {
     /// bytes or does not verify with the device key over the content asked (`CPB_CHECK_SIGNATURE`);
     /// the request stays open. `CPB_STATUS_CAPACITY` when the table of events has no room for
     /// `CPB_EVENT_SESSION_STARTED` of a signed announcement; the request stays open.
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record.
     pub fn supply_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Status> {
         let result = self.take_signature(request_id, signature);
         self.finish(result)
     }
 
     fn take_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, location);
         let Some(session) =
             self.session.filter(|session| session.announcing == Announcing::SignatureRequested(request_id))
@@ -663,7 +665,7 @@ impl Core<'_> {
     }
 
     /// Checks `signature` over the content of the own announcement of `boot_count`.
-    fn check_announcement_signature(&mut self, boot_count: u32, signature: &[u8]) -> Result<(), Failure> {
+    fn check_announcement_signature(&mut self, boot_count: Number, signature: &[u8]) -> Result<(), Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, location);
         let (suite, crypto) = self.group_crypto()?;
         if signature.len() != suite.lengths().device_signature {
@@ -704,14 +706,14 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a request that is not open; `CPB_STATUS_WRONG_STATE` after
-    /// [`Core::wipe`].
+    /// [`Core::wipe`] or a refused record.
     pub fn cancel_signature_request(&mut self, request_id: u32) -> Result<(), Status> {
         let result = self.drop_signature_request(request_id);
         self.finish(result)
     }
 
     fn drop_signature_request(&mut self, request_id: u32) -> Result<(), Failure> {
-        self.check_not_wiped()?;
+        self.check_serves()?;
         if !self.session.is_some_and(|session| session.announcing == Announcing::SignatureRequested(request_id)) {
             return self
                 .drop_group_announcement_request(request_id)
@@ -784,9 +786,9 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record.
     pub fn poll_deadline(&self) -> Result<Option<u64>, Status> {
-        if self.is_wiped() {
+        if !self.serves() {
             return Err(Status::WrongState);
         }
         Ok([self.session_deadline(), self.bootstrapping_deadline()].into_iter().flatten().min())
@@ -800,23 +802,19 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Core::wipe`] or a refused record, and the errors of [`Core::start_session`]
-    /// when the new session cannot begin; the old one has ended then.
+    /// when the new session cannot begin: the old one goes on then, its deadline stays, and the next call
+    /// tries again.
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
             self.time = now;
-            // Records that failed are tried again now.
-            self.retry_managed_records();
-            self.retry_kept_records();
-            self.retry_certificate_records();
-            self.next_records_wait = false;
-            self.retry_evidence_records();
+            self.retry_failed_records();
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();
             match self.session_deadline() {
                 Some(deadline) if deadline <= now => {
                     self.step(SECTION_TIME, here!());
-                    self.end_own_session();
+                    // It ends the session that is on once nothing keeps the new one from beginning.
                     self.begin_session()
                 }
                 _ => Ok(()),

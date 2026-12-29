@@ -161,7 +161,6 @@ fn a_new_device_is_not_bootstrapped_before_its_records_are_written() {
         let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
         assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
         while let Some(polled) = poll_record(&mut nodes[NEW].core) {
-            // Once one failed, the device deletes the others.
             let fails = polled.kind == failed && polled.operation == StoreOperation::Write;
             let status = if fails { Status::StorageFailed } else { Status::Ok };
             nodes[NEW].core.confirm_store(polled.store_id, status.value(), 0).unwrap();
@@ -170,16 +169,17 @@ fn a_new_device_is_not_bootstrapped_before_its_records_are_written() {
         assert_eq!(nodes[NEW].core.state().role, Role::Outside);
         nodes[NEW].take_events();
         assert!(!nodes[NEW].events.iter().any(|event| matches!(event, Event::Bootstrapped { .. })));
-        // The device asks for the packet again.
-        let again = repeated(&mut nodes);
-        assert_eq!(settle_all_after(&mut nodes, &again), [(HOST, Rule::Once)]);
+        // It asks for its records again as time passes, and acknowledges once they are written.
+        let acknowledged = repeated(&mut nodes);
+        assert_eq!(acknowledged.first().map(|sent| kind_of(&sent.bytes)), Some(MessageKind::Packet));
+        assert_eq!(settle_all_after(&mut nodes, &acknowledged), []);
         assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "{failed:?}");
         assert!(nodes[HOST].core.admission_request(0).is_ok());
     }
 }
 
 #[test]
-fn a_request_that_could_not_be_written_is_written_when_the_acknowledgement_comes_again() {
+fn a_request_that_could_not_be_written_is_asked_for_as_time_passes_or_the_acknowledgement_comes_again() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);
     let (code, _) = issue(&mut nodes[HOST], None);
@@ -191,9 +191,14 @@ fn a_request_that_could_not_be_written_is_written_when_the_acknowledgement_comes
     assert_eq!(deliver_all(&mut nodes, &packet), []);
     let acknowledgement = sent(&mut nodes);
     assert_eq!(deliver_all(&mut nodes, &acknowledgement), []);
-    let polled = poll_record(&mut nodes[HOST].core).unwrap();
-    assert_eq!(polled.kind, RecordKind::AdmissionRequest);
-    nodes[HOST].core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+    for _ in [Status::StorageFailed; 2] {
+        let now = nodes[HOST].core.time;
+        nodes[HOST].core.handle_timeout(now).unwrap();
+        let polled = poll_record(&mut nodes[HOST].core).unwrap();
+        assert_eq!(polled.kind, RecordKind::AdmissionRequest);
+        nodes[HOST].core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+        assert!(poll_record(&mut nodes[HOST].core).is_none());
+    }
     nodes[HOST].event_kinds();
     assert!(sent(&mut nodes[..=HOST]).is_empty());
     assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));

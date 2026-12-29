@@ -20,6 +20,7 @@ use super::unit_group_support::{TEST_EPOCH, TestGroup};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::{DEVICES, FIRST, HOST, Node, give, memories};
 use super::unit_state::{EARLIER, LATER, anyone, host_line_message, numbered};
+use crate::codec::{LineIndex, Number};
 
 /// The epoch after the first.
 const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
@@ -31,7 +32,7 @@ const GENERATION_RECORDS: usize = 3;
 /// what a loss of power at some record leaves. What it is after the whole message, and the sizes of the
 /// sets. A message that has its records written one after the other, as an owner key update alone or a
 /// group closure, has no such set.
-fn after_any_part(device: usize, message: &dyn Fn(&TestGroup) -> Vec<u8>) -> ((Role, u16, u32), Vec<usize>) {
+fn after_any_part(device: usize, message: &dyn Fn(&TestGroup) -> Vec<u8>) -> ((Role, u16, Option<Number>), Vec<usize>) {
     let keys = OwnerKeys::new();
     let config = managing_config();
     let mut memories = memories(&config, DEVICES);
@@ -39,7 +40,7 @@ fn after_any_part(device: usize, message: &dyn Fn(&TestGroup) -> Vec<u8>) -> ((R
     if device == HOST {
         host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
     } else {
-        member_starts(&mut nodes[device], &mut storages[device], &group, u16::try_from(device).unwrap());
+        member_starts(&mut nodes[device], &mut storages[device], &group, LineIndex::at(device).unwrap());
     }
     let message = message(&group);
     let take = |node: &mut Node<'_>| give(&mut node.core, &anyone(), &message).unwrap();
@@ -51,15 +52,15 @@ fn after_any_part(device: usize, message: &dyn Fn(&TestGroup) -> Vec<u8>) -> ((R
 
 /// The `HostLine` of `later` for the line `line`, with the owner key update that leads to it from `group`.
 fn in_next_epoch(group: &TestGroup, later: &TestGroup, line: usize) -> Vec<u8> {
-    let message = host_line_message(later, u16::try_from(line).unwrap());
+    let message = host_line_message(later, LineIndex::at(line).unwrap());
     host_line_with(&message, &[group.owner_key_update(later)])
 }
 
 #[test]
 fn a_member_starts_with_any_part_of_the_records_of_a_later_group_state() {
-    let later = |group: &TestGroup| host_line_message(&numbered(group.clone(), LATER), u16::try_from(FIRST).unwrap());
+    let later = |group: &TestGroup| host_line_message(&numbered(group.clone(), LATER), LineIndex::at(FIRST).unwrap());
     let (after, sets) = after_any_part(FIRST, &later);
-    assert_eq!(after, (Role::Member, TEST_EPOCH, LATER));
+    assert_eq!(after, (Role::Member, TEST_EPOCH, Some(LATER)));
     assert!(sets.contains(&GENERATION_RECORDS), "{sets:?}");
 }
 
@@ -67,7 +68,7 @@ fn a_member_starts_with_any_part_of_the_records_of_a_later_group_state() {
 fn a_member_starts_with_any_part_of_the_records_of_a_group_state_of_the_next_epoch() {
     let later = |group: &TestGroup| in_next_epoch(group, &group.in_next_epoch(LATER), FIRST);
     let (after, sets) = after_any_part(FIRST, &later);
-    assert_eq!(after, (Role::Member, NEXT_EPOCH, LATER));
+    assert_eq!(after, (Role::Member, NEXT_EPOCH, Some(LATER)));
     assert!(sets.contains(&GENERATION_RECORDS), "{sets:?}");
 }
 
@@ -75,7 +76,7 @@ fn a_member_starts_with_any_part_of_the_records_of_a_group_state_of_the_next_epo
 fn a_member_starts_with_any_part_of_the_records_of_a_new_host() {
     let later = |group: &TestGroup| in_next_epoch(group, &with_new_host(group.in_next_epoch(LATER)), FIRST);
     let (after, sets) = after_any_part(FIRST, &later);
-    assert_eq!(after, (Role::Member, NEXT_EPOCH, LATER));
+    assert_eq!(after, (Role::Member, NEXT_EPOCH, Some(LATER)));
     assert!(sets.contains(&GENERATION_RECORDS), "{sets:?}");
 }
 
@@ -84,7 +85,7 @@ fn a_host_starts_with_any_part_of_the_records_of_an_owner_key_update_made_elsewh
     let update = |group: &TestGroup| group.owner_key_update(&group.in_next_epoch(LATER));
     let (after, sets) = after_any_part(HOST, &update);
     // It is a group member of the next epoch, which waits for the group state of its host.
-    assert_eq!(after, (Role::Member, NEXT_EPOCH, EARLIER));
+    assert_eq!(after, (Role::Member, NEXT_EPOCH, Some(EARLIER)));
     assert!(sets.contains(&GENERATION_RECORDS), "{sets:?}");
 }
 
@@ -92,6 +93,10 @@ fn a_host_starts_with_any_part_of_the_records_of_an_owner_key_update_made_elsewh
 fn a_host_starts_with_any_part_of_the_records_of_a_new_host() {
     let later = |group: &TestGroup| in_next_epoch(group, &with_new_host(group.in_next_epoch(LATER)), HOST);
     let (after, sets) = after_any_part(HOST, &later);
-    assert_eq!(after, (Role::Member, NEXT_EPOCH, LATER));
-    assert!(sets.contains(&GENERATION_RECORDS) && sets.iter().any(|records| *records > GENERATION_RECORDS), "{sets:?}");
+    assert_eq!(after, (Role::Member, NEXT_EPOCH, Some(LATER)));
+    // The records of the group state wait together, and its Group with the boot count of the new session.
+    assert_eq!(sets[..2], [GENERATION_RECORDS, GROUP_AND_BOOT_COUNT], "{sets:?}");
 }
+
+/// The records of the Group a group state brought and of the boot count of the session that begins with it.
+const GROUP_AND_BOOT_COUNT: usize = 2;

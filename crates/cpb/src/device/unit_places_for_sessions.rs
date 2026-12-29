@@ -26,6 +26,7 @@ use super::unit_state::{
     state_limits,
 };
 use super::unit_support::*;
+use crate::codec::{LineIndex, Number};
 use crate::status::Status;
 
 /// A third group member, which only the later group state names.
@@ -33,8 +34,8 @@ const THIRD: usize = 3;
 /// The devices of the tests: those of most tests and the third member.
 const WITH_THIRD: usize = 4;
 /// The lines of the first and second member, in the earlier group state and in one that names all.
-const FIRST_LINE: u16 = 0;
-const SECOND_LINE: u16 = 1;
+const FIRST_LINE: LineIndex = LineIndex::FIRST;
+const SECOND_LINE: LineIndex = LineIndex::of(1);
 /// The places for sessions of the first member: for the host and one more device.
 const PLACES: u32 = 2;
 
@@ -76,7 +77,7 @@ fn every_place_taken<'m>(memories: &'m mut [Memory], members: &[usize]) -> (Vec<
     let later = later_of(&nodes, members);
     first_takes(&mut nodes, &later, FIRST_LINE, fields_of(&later));
     let line = members.iter().position(|member| *member == THIRD).unwrap();
-    join(&mut nodes[THIRD].core, &later, u16::try_from(line).unwrap());
+    join(&mut nodes[THIRD].core, &later, LineIndex::at(line).unwrap());
     assert!(peer(&nodes, FIRST, SECOND).unwrap().place_unknown);
     assert!(!peer(&nodes, FIRST, HOST).unwrap().place_unknown);
     // The events so far are not looked at.
@@ -139,7 +140,7 @@ fn assert_new_session_for_third(nodes: &mut [Node<'_>]) {
     let message = announcement_of_third(nodes);
     assert_eq!(give_to(nodes, FIRST, THIRD, &message), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
-    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count.checked_add(1).unwrap());
+    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count.map(|number| number.plus(1)));
     assert!(peer(nodes, FIRST, SECOND).is_none());
     assert!(peer(nodes, FIRST, THIRD).is_none(), "the announcement is not taken");
     assert!(peer(nodes, FIRST, HOST).unwrap().pipe.keys.is_none(), "its pipe ended with the session");
@@ -166,14 +167,14 @@ fn a_member_whose_session_was_forgotten_makes_a_new_pipe_from_both_sides() {
     let of_first = nodes[FIRST].core.state().boot_count;
     let of_second = nodes[SECOND].core.state().boot_count;
     let held = peer(&nodes, SECOND, FIRST).unwrap();
-    assert_eq!(held.boot_count, of_first);
+    assert_eq!(held.boot_count, of_first.unwrap());
     assert!(held.pipe.keys.is_some(), "the second still holds the pipe with the session that ends");
     assert_new_session_for_third(&mut nodes);
     give(&mut nodes[SECOND].core, &anyone(), &host_line_message(&later, SECOND_LINE)).unwrap();
     confirm_with(&mut nodes[SECOND].core, Status::Ok);
     settle_among(&mut nodes, &[FIRST, SECOND]);
     assert_pipe_between(&nodes, FIRST, SECOND);
-    assert_eq!(peer(&nodes, SECOND, FIRST).unwrap().boot_count, of_first.checked_add(1).unwrap());
+    assert_eq!(peer(&nodes, SECOND, FIRST).unwrap().boot_count, of_first.unwrap().plus(1));
     assert_eq!(nodes[SECOND].core.state().boot_count, of_second, "in its own session as before");
 }
 
@@ -231,7 +232,7 @@ fn the_host_finds_room_in_the_same_way() {
     let of_host = poll_message(&mut nodes[HOST].core).unwrap().bytes;
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &of_host), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
-    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count.checked_add(1).unwrap());
+    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count.map(|number| number.plus(1)));
     assert!(peer(&nodes, FIRST, SECOND).is_none());
     assert!(peer(&nodes, FIRST, THIRD).is_some(), "the session of a device whose line is held stays");
     confirm_records(&mut nodes[FIRST].core);
@@ -271,7 +272,7 @@ fn a_session_that_cannot_begin_forgets_no_device() {
 fn a_device_at_the_largest_boot_count_stops_instead() {
     let mut memories = four_memories();
     let (mut nodes, _) = every_place_taken(&mut memories, &[FIRST, SECOND, HOST, THIRD]);
-    nodes[FIRST].core.boot_count = u32::MAX;
+    nodes[FIRST].core.boot_count = Some(Number::LAST);
     let message = announcement_of_third(&mut nodes);
     assert_eq!(give_to(&mut nodes, FIRST, THIRD, &message), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);

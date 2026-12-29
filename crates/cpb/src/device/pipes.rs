@@ -38,7 +38,8 @@ use super::receive::Discard;
 use super::session::{Announcing, MAX_DRAWN_BYTES, sign_in_library, write_signature_content};
 use super::{Core, Phase};
 use crate::codec::{
-    AddressedSessionAnnouncement, Announcement, Exchange, KeyContext, OWN_MINOR_VERSION, REGISTERED_SUITES, label,
+    AddressedSessionAnnouncement, Announcement, Exchange, KeyContext, Number, OWN_MINOR_VERSION, REGISTERED_SUITES,
+    label,
 };
 use crate::crypto::schedule::{PacketKeyInput, PacketKeys};
 use crate::limits::{FailedOpenCounter, SealCounter};
@@ -495,7 +496,7 @@ pub(super) struct AnswerFrom<'a> {
     /// The own device.
     pub(super) device: &'a KeyReference,
     /// The own boot count.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
     /// The area of the own session public key.
     pub(super) session_key: &'a [u8],
 }

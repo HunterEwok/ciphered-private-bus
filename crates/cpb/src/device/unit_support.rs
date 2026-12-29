@@ -140,11 +140,9 @@ impl Memory {
         }
     }
 
-    /// A core in this memory.
-    pub(super) fn core(&mut self, config: Config) -> Core<'_> {
-        OUTPUTS_IN_A_ROW.set(0);
-        RECORDS_IN_A_ROW.set(0);
-        let tables = Tables {
+    /// The tables in this memory.
+    pub(super) fn tables(&mut self) -> Tables<'_> {
+        Tables {
             store: &mut self.store,
             events: &mut self.events,
             log: &mut self.log,
@@ -158,8 +156,14 @@ impl Memory {
             exchanges: &mut self.exchanges,
             requests: &mut self.requests,
             bytes: &mut self.bytes,
-        };
-        Core::new(config, tables).unwrap()
+        }
+    }
+
+    /// A core in this memory.
+    pub(super) fn core(&mut self, config: Config) -> Core<'_> {
+        OUTPUTS_IN_A_ROW.set(0);
+        RECORDS_IN_A_ROW.set(0);
+        Core::new(config, self.tables()).unwrap()
     }
 }
 
@@ -276,6 +280,12 @@ pub(super) fn load(core: &mut Core<'_>, kind: RecordKind, bytes: &[u8], part: us
     load_at(core, kind, index, bytes, part)
 }
 
+/// Has `core`, which made its device key, take the records of a group as at a start with the record of that
+/// key: a test then needs no second core.
+pub(super) fn take_records_again(core: &mut Core<'_>) {
+    core.group_taken = super::TakenGroup::NOT_YET;
+}
+
 /// Gives back the record `bytes` of `kind` under `index` in parts of `part` bytes.
 pub(super) fn load_at(
     core: &mut Core<'_>,
@@ -291,6 +301,26 @@ pub(super) fn load_at(
         offset = offset.checked_add(chunk.len()).unwrap();
     }
     Ok(())
+}
+
+/// Checks that `core` asks for nothing between the records given back to it, neither when it is polled nor once
+/// it is told the time: it has not taken them. Records that make the device a host without a group state are
+/// taken by that call, so the time is not told beside them.
+pub(super) fn poll_between_records(core: &mut Core<'_>) {
+    assert_nothing_queued(core);
+    if !core.is_given_without_state() {
+        core.handle_timeout(super::unit_session_support::START).unwrap();
+        assert_nothing_queued(core);
+    }
+}
+
+/// Checks that `core` has no record to write, no event, no message to send and no signature request.
+fn assert_nothing_queued(core: &mut Core<'_>) {
+    let record = poll_record(core).map(|polled| (polled.kind, polled.index, polled.operation));
+    assert_eq!(record, None, "a record is asked for");
+    assert_eq!(core.poll_event().unwrap(), None);
+    assert!(super::unit_session_support::poll_message(core).is_none(), "a message is sent");
+    assert!(core.poll_signature_request().unwrap().is_none(), "a signature is asked for");
 }
 
 /// Bytes of the application's random source, all equal to `byte`.

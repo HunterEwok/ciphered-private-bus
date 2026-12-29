@@ -375,8 +375,11 @@ fn counts_that_cannot_be_written_after_the_tag_of_the_host_verified_end_no_attem
         assert_ne!(store_failing(&mut nodes[NEW], &mut disk, RecordKind::ShortCodeFailures), 0);
         assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_some());
         assert_eq!(short_code_events(&mut nodes[NEW]), []);
-        // The counts are those of nonvolatile memory, which still holds the attempt as a failed one.
+        // Nonvolatile memory holds the attempt as a failed one until the record is asked for again.
         assert_eq!(counts_on(&mut disk), all_in_a_row(suite, 1));
+        nodes[NEW].core.handle_timeout(START).unwrap();
+        assert_eq!(store_to(&mut nodes[NEW], &mut disk), [RecordKind::ShortCodeFailures]);
+        assert_eq!(counts_on(&mut disk), all_in_a_row(suite, 0));
         assert_eq!(nodes[NEW].core.short_code.failures, counts_on(&mut disk));
     }
 }
@@ -561,10 +564,15 @@ fn a_registration_that_is_not_written_opens_no_window() {
         nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
         assert_eq!(open(&mut nodes[NEW]), Err(Status::WrongState));
         assert_eq!(store_failing(&mut nodes[NEW], &mut disk, RecordKind::ShortCodeRegistration), 1);
-        assert_eq!(open(&mut nodes[NEW]), Err(Status::ShortCodeWindowClosed));
-        assert!(nodes[NEW].core.areas.own_short_code.iter().all(|byte| *byte == 0));
         assert!(disk.records.is_empty());
+        // The code is shown already: its registration stays, and is asked for again as time passes.
+        assert_eq!(open(&mut nodes[NEW]), Err(Status::WrongState));
+        nodes[NEW].core.handle_timeout(START).unwrap();
+        let kinds = store_to(&mut nodes[NEW], &mut disk);
+        assert_eq!(kinds, [RecordKind::ShortCodeRegistration, RecordKind::ShortCodeFailures]);
+        assert_eq!(open(&mut nodes[NEW]), Ok(()));
 
+        store_to(&mut nodes[NEW], &mut disk);
         // The confirmation of a registration that another took the place of says nothing of that one.
         nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
         let first = record_of(&mut nodes[NEW], RecordKind::ShortCodeRegistration);

@@ -12,14 +12,14 @@ fn device(number: u8) -> KeyReference {
 }
 
 fn transfer(number: u32) -> TransferId {
-    TransferId { device: device(2), direction: Direction::Incoming, transfer_number: number }
+    TransferId { device: device(2), direction: Direction::Incoming, transfer_number: Number::new(number).unwrap() }
 }
 
 fn opened(number: u32, application_protocol: u16) -> Event {
     Event::TransferOpened { transfer: transfer(number), max_transfer_length: 1, receive_limit: 1, application_protocol }
 }
 
-fn packet(number: u32, packet_number: u32, end_of_transfer: bool) -> Event {
+fn packet(number: u32, packet_number: Number, end_of_transfer: bool) -> Event {
     let payload = cpb::device::events::PayloadPlace::new(0, 0);
     Event::PacketAccepted { transfer: transfer(number), packet_number, end_of_transfer, payload }
 }
@@ -37,7 +37,7 @@ fn only_a_whole_transfer_of_the_text_protocol_is_shown_as_a_text() {
     assert_eq!(news(packet(1, FIRST_PACKET, true)), None);
     assert_eq!(news(opened(2, TEXT)), None);
     assert_eq!(news(packet(2, FIRST_PACKET, false)), None);
-    assert_eq!(news(packet(2, FIRST_PACKET + 1, true)), None);
+    assert_eq!(news(packet(2, FIRST_PACKET.next().unwrap(), true)), None);
     assert_eq!(news(packet(3, FIRST_PACKET, true)), None);
     assert_eq!(news(opened(4, TEXT)), None);
     assert_eq!(news(packet(4, FIRST_PACKET, true)), text);

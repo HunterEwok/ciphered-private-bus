@@ -30,6 +30,8 @@ pub mod core_commands;
 pub mod course;
 pub mod deliveries;
 pub mod event_orders;
+pub mod failed_requests;
+pub mod format_numbers;
 pub mod found;
 pub mod full_load;
 pub mod fuzz;
@@ -58,6 +60,7 @@ pub mod told_names;
 pub mod unheard;
 pub mod vectors;
 pub mod waiting;
+pub mod without_room;
 
 use cpb_simulator::World;
 use cpb_simulator::results::{CheckResult, Outcome};

@@ -297,8 +297,8 @@ typedef enum cpb_status {
     CPB_STATUS_NUMBER_EXHAUSTED = 16,
     /**
      * A table of the core is full: the limits given to memory_size are reached. Also when a
-     * bootstrapping code or a message in a group copy has a tail of a later minor version that the
-     * core cannot hold (format 3.3).
+     * bootstrapping code or a message in a group copy has a tail longer than the format allows
+     * (format 3.3).
      */
     CPB_STATUS_CAPACITY = 17,
     /**
@@ -1267,7 +1267,7 @@ typedef enum cpb_record_kind {
      * Host: an admission request it holds until the group owner decides on it; the index is the
      * slot (format 8.5). Until it is confirmed, the core does not show the request, reports no
      * event of it and does not announce its session to the new device; after a failed write it asks
-     * again when the device repeats its acknowledgement.
+     * again as for any record (api.md 5.2).
      */
     CPB_RECORD_ADMISSION_REQUEST = 19,
     /**
@@ -1315,7 +1315,8 @@ typedef enum cpb_store_operation {
  */
 typedef enum cpb_event_kind {
     /**
-     * A new session began and was announced; transfers of the previous session ended.
+     * A new session began and was announced. It comes after CPB_EVENT_TRANSFER_ENDED of every
+     * transfer of the session before.
      */
     CPB_EVENT_SESSION_STARTED = 0,
     /**
@@ -1335,10 +1336,11 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_GROUP_STATE_ACCEPTED = 2,
     /**
-     * Group member: the display names of the group and of the device in the group state the core
-     * holds, checked against the hashes in it (goal 2, format 6.3). The core reports them once,
-     * when the host has given them, for a group state whose CPB_EVENT_GROUP_STATE_ACCEPTED gave
-     * none.
+     * The display names of the group and of the device in the group state the core holds, checked
+     * against the hashes in it (goal 2, format 6.3). The core reports them once after every start,
+     * when its first session has taken a group state with its names from the records, and to a
+     * group member once when the host has given them for a group state whose
+     * CPB_EVENT_GROUP_STATE_ACCEPTED gave none.
      */
     CPB_EVENT_GROUP_DISPLAY_NAMES = 25,
     /**
@@ -1765,7 +1767,8 @@ typedef struct cpb_core_limits {
     /**
      * The most group members of a group the core can host, at most 65535; 0 if the device never
      * hosts. A larger value gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and
-     * cpb_core_init.
+     * cpb_core_init, and one above 0 CPB_STATUS_NOT_BUILT in a build without the host
+     * (cpb_build_features).
      */
     uint32_t max_hosted_members;
     /**
@@ -1878,7 +1881,7 @@ typedef struct cpb_core_state {
      */
     uint32_t host_number;
     /**
-     * The boot count of the current session.
+     * The boot count of the current session; 0 before the first.
      */
     uint32_t boot_count;
     /**
@@ -2609,11 +2612,13 @@ cpb_status cpb_core_add_entropy(cpb_core *core, const uint8_t *bytes, size_t len
  * CPB_RECORD_GROUP_COPY is not given back: it gives CPB_STATUS_INVALID_ARGUMENT. A record of an
  * earlier form is read as it is; one of a later form than the library reads, or of a kind it does
  * not know, gives CPB_STATUS_RECORD_TOO_NEW (api.md 5.2), and parts out of order give
- * CPB_STATUS_INVALID_ARGUMENT. After a record that it refused with CPB_STATUS_RECORD_TOO_NEW or
- * CPB_STATUS_INVALID_RECORD, the core goes no further: later calls give CPB_STATUS_WRONG_STATE,
- * except cpb_core_get_state, cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe. A record
- * that only a host keeps gives CPB_STATUS_NOT_BUILT in a build without the host. Not thread-safe:
- * call it for one object from one thread at a time.
+ * CPB_STATUS_INVALID_ARGUMENT. After a record that it refused with CPB_STATUS_RECORD_TOO_NEW,
+ * CPB_STATUS_INVALID_RECORD or CPB_STATUS_UNSUPPORTED_CIPHER_SUITE, the core goes no further: later
+ * calls, the poll functions among them, give CPB_STATUS_WRONG_STATE, except cpb_core_get_state,
+ * cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe. Once the core has made its device key
+ * or was named it, no record is given back: the call gives CPB_STATUS_WRONG_STATE. A record that
+ * only a host keeps gives CPB_STATUS_NOT_BUILT in a build without the host. Not thread-safe: call
+ * it for one object from one thread at a time.
  *
  * @param core The core.
  * @param record_kind The kind of the record.
@@ -2679,7 +2684,9 @@ cpb_status cpb_core_get_device_key(
  * the session once the application confirms the record (format 15). Called at every start, and when
  * the application ends a session early. On a host without a group state it gives
  * CPB_STATUS_WRONG_STATE: that core begins its first session when it takes a group state as its
- * host (format 11.2). Not thread-safe: call it for one object from one thread at a time.
+ * host (format 11.2). While the table of records is full it gives CPB_STATUS_CAPACITY and changes
+ * nothing: the session before goes on, and the application calls again once records are confirmed.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3064,7 +3071,8 @@ cpb_status cpb_core_issue_bootstrapping_code(
  * Host: takes a bootstrapping code that a new device issued and that reached the host outside the
  * bus, and keeps it open for a limited time (format 8.1). A code with the number of an admission
  * request the host holds gives CPB_STATUS_INVALID_ARGUMENT, with CPB_CHECK_ONCE in the log record.
- * Not thread-safe: call it for one object from one thread at a time.
+ * A code of a later minor version whose tail is longer than the format allows (format 3.3) gives
+ * CPB_STATUS_CAPACITY. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3103,10 +3111,10 @@ cpb_status cpb_core_issue_device_bootstrapping_code(
  * this device issued, and sends the new device announcement (format 8.2). A code that names the key
  * of another device gives CPB_STATUS_INVALID_ARGUMENT; so does a code whose Group names its own
  * confirming key as its recovery key (format 6.5), with CPB_CHECK_RECOVERY_KEY in the log record. A
- * code of a later minor version (format 3.3) that together with the proposed display name exceeds
- * the space the core has for them gives CPB_STATUS_CAPACITY. In each of these cases nothing is sent
- * and nothing changes. The proposed display name goes to the host in the bootstrap acknowledgement.
- * Not thread-safe: call it for one object from one thread at a time.
+ * code of a later minor version whose tail is longer than the format allows (format 3.3) gives
+ * CPB_STATUS_CAPACITY. In each of these cases nothing is sent and nothing changes. The proposed
+ * display name goes to the host in the bootstrap acknowledgement. Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

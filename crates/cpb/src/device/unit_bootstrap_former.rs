@@ -132,11 +132,15 @@ fn a_removed_device_with_admission_requests_alone_deletes_them_before_it_stops()
 }
 
 #[test]
-fn a_removed_device_without_a_group_it_hosted_stops_at_once() {
-    let stored = removed_with(RecordKind::RecoveryKeyProof);
+fn a_removed_device_with_its_recovery_key_proof_alone_deletes_it_before_it_stops() {
+    let mut stored = removed_with(RecordKind::RecoveryKeyProof);
     let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
     let mut node = given_back(&mut memory, &stored);
     assert_eq!(node.core.start_session(START), Err(Status::Stopped));
+    assert_eq!(node.core.state().stop_reason, StopReason::None);
+    let polled = poll_record(&mut node.core).unwrap();
+    delete(&mut node, &mut stored, &polled);
+    assert!(!holds(&stored, &[RecordKind::RecoveryKeyProof]));
     assert_eq!(node.core.state().stop_reason, StopReason::Removed);
     assert!(poll_record(&mut node.core).is_none());
 }

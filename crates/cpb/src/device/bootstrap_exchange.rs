@@ -27,7 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::Core;
 use super::bootstrap_checks::{ExchangeSide, KeyShare, exchange_keys};
 use super::failure::{Failure, SECTION_SIGNATURES, here};
-use super::group::{group_length, group_state_length, longest_line, longest_proof};
+use super::group::{OWN_TAIL, group_length, group_state_length, longest_line, longest_proof, with_tails};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::messages::packet_length;
 use super::names::{KeyLocation, LogLevel, Rule};
@@ -39,7 +39,7 @@ use super::short_code_records::counts_in_a_row;
 use super::transmit::TransportAddress;
 use crate::codec::{
     AnyMessage, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, CODE_SECRET_LENGTH, CipherSuite, EncodeError,
-    Exchange, Group, MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION,
+    Exchange, Group, MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, Number, OWN_MINOR_VERSION,
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::{Signer, SuiteCrypto};
@@ -186,13 +186,13 @@ pub(crate) fn exchange_bytes_length(suite: CipherSuite) -> usize {
     ])
 }
 
-/// Bytes a new device keeps of the bootstrapping code it began with, at its longest, and of the display
+/// Bytes a new device keeps of the bootstrapping code it began with, at its longest with its tail, and of the display
 /// name it proposes, in `suite` (format 8.1).
 #[must_use]
 pub(crate) fn own_code_length(suite: CipherSuite) -> usize {
     let hash = suite.lengths().hash;
     let named_by_host = sum([MESSAGE_HEADER_LENGTH, CODE_SECRET_LENGTH, SUITE_FIELD, group_length(suite), hash, hash]);
-    named_by_host.saturating_add(MAX_DISPLAY_NAME_LENGTH)
+    with_tails(named_by_host, OWN_TAIL).saturating_add(MAX_DISPLAY_NAME_LENGTH)
 }
 
 /// Where the own answer of an exchange stands: the bootstrap host announcement of a host, the bootstrap
@@ -250,7 +250,7 @@ pub(super) struct BootstrapExchange {
     /// The reference of its session.
     pub(super) session: KeyReference,
     /// The boot count of that session.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
     /// The code number.
     pub(super) code_number: KeyReference,
     /// Host: the hash of the whole announcement it answers, the signature included.
@@ -302,7 +302,7 @@ pub(super) struct OtherSide<'a> {
     /// Its session public key.
     pub(super) session_key: &'a [u8],
     /// Its boot count.
-    pub(super) boot_count: u32,
+    pub(super) boot_count: Number,
     /// The code number it named.
     pub(super) code_number: KeyReference,
     /// Where the message came from.
@@ -410,7 +410,7 @@ struct OwnFields<'a> {
     device: &'a [u8],
     device_key: &'a [u8],
     session_key: &'a [u8],
-    boot_count: u32,
+    boot_count: Number,
     encapsulation: &'a [u8],
     device_signature: &'a [u8],
 }

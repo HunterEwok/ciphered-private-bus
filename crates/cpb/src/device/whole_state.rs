@@ -16,23 +16,20 @@ use super::host_part::HostPart;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::GroupStateSource;
 use super::{Phase, manage::Manager};
-use crate::codec::{CipherSuite, FullGroupState, RefHashValue, label};
+use crate::codec::{CipherSuite, FullGroupState, LineIndex, Number, RefHashValue, label};
 use crate::crypto::{SuiteCrypto, suite_crypto};
 use crate::status::Status;
 
 /// The section of the reading of a group state.
 const SECTION_READING: &core::ffi::CStr = c"api 8.3";
 
-/// The number the interface gives for a draft, which has none yet.
-const NO_GROUP_STATE_NUMBER: u32 = 0;
-
 /// A group state with all its lines, or the draft (`cpb_group_state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WholeGroupState<'a> {
     /// Its epoch; for the draft, the epoch the core holds.
     pub epoch: u16,
-    /// Its number; 0 for the draft, which has none yet.
-    pub group_state_number: u32,
+    /// Its number; `None` for the draft, which has none yet.
+    pub group_state_number: Option<Number>,
     /// Its application data hash.
     pub application_data_hash: ApplicationDataHash,
     /// The display name of the group; empty in a draft that has none yet.
@@ -100,7 +97,7 @@ impl Core<'_> {
             let group_name = area.get(..NAME_ROOM).and_then(name_in).map_or(&[][..], |name| name.name.0);
             return Ok(WholeGroupState {
                 epoch: self.managed_group()?.epoch,
-                group_state_number: NO_GROUP_STATE_NUMBER,
+                group_state_number: None,
                 application_data_hash: ApplicationDataHash::new(hash).ok_or_else(|| internal(here!()))?,
                 group_name,
                 line_count: draft.line_count,
@@ -110,7 +107,7 @@ impl Core<'_> {
         let state = &full.group_state;
         Ok(WholeGroupState {
             epoch: state.group().epoch,
-            group_state_number: state.group_state_number,
+            group_state_number: Some(state.group_state_number),
             application_data_hash: held_data_hash(state)?,
             group_name: full.display_names.group_name.name.0,
             line_count: state.line_count,
@@ -122,9 +119,8 @@ impl Core<'_> {
         let empty = |location| Failure::new(Status::Empty, SECTION_READING, location);
         if source == GroupStateSource::Draft {
             let (suite, draft) = self.shown_draft()?;
-            if line_index >= draft.line_count {
-                return Err(empty(here!()));
-            }
+            let line_index = LineIndex::new(line_index).filter(|line| line.is_below(draft.line_count));
+            let line_index = line_index.ok_or_else(|| empty(here!()))?;
             let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
             let members = hosted_members(self.config.limits());
             let lines = Lines::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
@@ -146,7 +142,7 @@ impl Core<'_> {
         Ok(WholeStateLine {
             device: key_reference(crypto, line.member_key)?,
             display_name: name.name.0,
-            is_host: line_index == full.group_state.host,
+            is_host: line_index == full.group_state.host.get(),
         })
     }
 

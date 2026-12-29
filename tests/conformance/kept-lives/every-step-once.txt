@@ -13,6 +13,7 @@ reaches removed-device reported CPB_EVENT_STOPPED CPB_STOP_REMOVED
 reaches story transfers to the host that overtook the packets before them
 reaches member store-fault Fails write CPB_RECORD_GROUP_STATE
 reaches copied-member reported CPB_EVENT_STOPPED CPB_STOP_OWN_KEY_COPIED
+reaches story session lifetimes that ended without room for the next session
 transfer
 deliver-message
 lose-message
@@ -59,3 +60,8 @@ rest
 rest
 copy 0 1
 heard-of-a-copy 0 0 1
+session-end-without-room 0 1
+interrupted-startup
+failed-request-again 1
+new-device-without-a-seed
+rest

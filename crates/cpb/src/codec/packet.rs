@@ -17,12 +17,12 @@ use super::kinds::{MessageKind, PacketKind};
 use super::list::{Element, LengthWidth, List, write_elements};
 use super::numbers::{
     END_OF_TRANSFER, KEY_POINTER_LENGTH, MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS, MAX_PAYLOAD_LENGTH,
-    MIN_PACKET_NUMBER, MIN_TRANSFER_LENGTH, MIN_TRANSFER_NUMBER, NOT_END_OF_TRANSFER, OWN_MAJOR_VERSION,
+    MIN_TRANSFER_LENGTH, NOT_END_OF_TRANSFER, Number, OWN_MAJOR_VERSION,
 };
 use super::reader::Reader;
 use super::session::{CopiedKeyEvidence, check_own_line_and_absence};
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_state_number, put_u8, put_u16, put_u32};
+use super::writer::{Sink, put_number, put_state_number, put_u8, put_u16, put_u32};
 
 /// Bytes of `sequence_number` (format 9.1).
 const SEQUENCE_NUMBER_LENGTH: usize = 8;
@@ -305,9 +305,9 @@ const SETUP_PROTOCOL: Place = Place::new("SetupPacketContent", "application_prot
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SetupPacketContent {
     /// `group_state_number` under which the sender made the packet.
-    pub(crate) group_state_number: u32,
-    /// `transfer_number`, at least 1.
-    pub(crate) transfer_number: u32,
+    pub(crate) group_state_number: Number,
+    /// `transfer_number`.
+    pub(crate) transfer_number: Number,
     /// `max_transfer_length`: the most data packets of the transfer, at least 1.
     pub(crate) max_transfer_length: u32,
     /// `application_protocol`: every value is allowed (format 3.5, 5).
@@ -318,7 +318,7 @@ impl SetupPacketContent {
     fn read_fields(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let content = Self {
             group_state_number: reader.state_number(SETUP_NUMBER)?,
-            transfer_number: reader.u32(SETUP_TRANSFER)?,
+            transfer_number: reader.number(SETUP_TRANSFER)?,
             max_transfer_length: reader.u32(SETUP_LENGTH)?,
             application_protocol: reader.u16(SETUP_PROTOCOL)?,
         };
@@ -327,9 +327,6 @@ impl SetupPacketContent {
     }
 
     const fn check_values(&self) -> Result<(), Place> {
-        if self.transfer_number < MIN_TRANSFER_NUMBER {
-            return Err(SETUP_TRANSFER);
-        }
         if self.max_transfer_length < MIN_TRANSFER_LENGTH {
             return Err(SETUP_LENGTH);
         }
@@ -339,7 +336,7 @@ impl SetupPacketContent {
     fn write_fields(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
         put_state_number(sink, self.group_state_number, SETUP_NUMBER)?;
-        put_u32(sink, self.transfer_number, SETUP_TRANSFER)?;
+        put_number(sink, self.transfer_number, SETUP_TRANSFER)?;
         put_u32(sink, self.max_transfer_length, SETUP_LENGTH)?;
         put_u16(sink, self.application_protocol, SETUP_PROTOCOL)
     }
@@ -355,11 +352,11 @@ const DATA_PAYLOAD: Place = Place::new("DataPacketContent", "payload", "9.5");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataPacketContent<'a> {
     /// `group_state_number` under which the sender made the packet.
-    pub(crate) group_state_number: u32,
-    /// `transfer_number`, at least 1.
-    pub(crate) transfer_number: u32,
-    /// `packet_number`, at least 1; the receiver checks it against the setup packet.
-    pub(crate) packet_number: u32,
+    pub(crate) group_state_number: Number,
+    /// `transfer_number`.
+    pub(crate) transfer_number: Number,
+    /// `packet_number`; the receiver checks it against the setup packet.
+    pub(crate) packet_number: Number,
     /// `end_of_transfer`: whether this is the last packet of the transfer.
     pub(crate) end_of_transfer: bool,
     /// `payload`: the rest of the plaintext, at most `max_payload_length` bytes.
@@ -369,8 +366,8 @@ pub struct DataPacketContent<'a> {
 impl<'a> DataPacketContent<'a> {
     fn read_fields(reader: &mut Reader<'a>) -> Result<Self, DecodeError> {
         let group_state_number = reader.state_number(DATA_NUMBER)?;
-        let transfer_number = reader.u32(DATA_TRANSFER)?;
-        let packet_number = reader.u32(DATA_PACKET_NUMBER)?;
+        let transfer_number = reader.number(DATA_TRANSFER)?;
+        let packet_number = reader.number(DATA_PACKET_NUMBER)?;
         let end_of_transfer = match reader.u8(DATA_END)? {
             NOT_END_OF_TRANSFER => false,
             END_OF_TRANSFER => true,
@@ -383,12 +380,6 @@ impl<'a> DataPacketContent<'a> {
     }
 
     const fn check_values(&self) -> Result<(), Place> {
-        if self.transfer_number < MIN_TRANSFER_NUMBER {
-            return Err(DATA_TRANSFER);
-        }
-        if self.packet_number < MIN_PACKET_NUMBER {
-            return Err(DATA_PACKET_NUMBER);
-        }
         if self.payload.len() > MAX_PAYLOAD_LENGTH {
             return Err(DATA_PAYLOAD);
         }
@@ -398,8 +389,8 @@ impl<'a> DataPacketContent<'a> {
     fn write_fields(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
         put_state_number(sink, self.group_state_number, DATA_NUMBER)?;
-        put_u32(sink, self.transfer_number, DATA_TRANSFER)?;
-        put_u32(sink, self.packet_number, DATA_PACKET_NUMBER)?;
+        put_number(sink, self.transfer_number, DATA_TRANSFER)?;
+        put_number(sink, self.packet_number, DATA_PACKET_NUMBER)?;
         put_u8(sink, if self.end_of_transfer { END_OF_TRANSFER } else { NOT_END_OF_TRANSFER }, DATA_END)?;
         sink.put(self.payload, DATA_PAYLOAD)
     }
@@ -420,7 +411,7 @@ const UPDATE_OWN_LINE: Place = Place::new("GroupStateUpdatePacketContent", "own_
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupStateUpdatePacketContent<'a> {
     /// `group_state_number` of the group state the receiver holds.
-    pub(crate) group_state_number: u32,
+    pub(crate) group_state_number: Number,
     /// `owner_key_updates` from the receiver's epoch on.
     pub(crate) owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
     /// `group_state`.
@@ -567,7 +558,7 @@ const STATE_REQUEST_NUMBER: Place = Place::new("StateRequestPacketContent", "gro
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StateRequestPacketContent {
     /// `group_state_number` of the group state the sender holds.
-    pub(crate) group_state_number: u32,
+    pub(crate) group_state_number: Number,
 }
 
 const LINE_NUMBER: Place = Place::new("LinePacketContent", "group_state_number", "9.13");
@@ -576,7 +567,7 @@ const LINE_NUMBER: Place = Place::new("LinePacketContent", "group_state_number",
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinePacketContent<'a> {
     /// `group_state_number` of the group state of the line.
-    pub(crate) group_state_number: u32,
+    pub(crate) group_state_number: Number,
     /// `named_line`: the sender's.
     pub(crate) named_line: NamedLine<'a>,
 }

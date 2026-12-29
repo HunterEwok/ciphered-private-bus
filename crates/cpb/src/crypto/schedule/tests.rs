@@ -4,7 +4,7 @@
 //! Unit tests of the module `schedule`.
 
 use super::*;
-use crate::codec::{Counter, Group};
+use crate::codec::{Counter, Group, Number};
 
 /// The length of `KeyContext` that format 4.10 gives with both encapsulation references:
 /// 13 + Nko + 7 Nh.
@@ -25,11 +25,11 @@ fn the_kdf_label_buffer_holds_the_largest_key_context_of_every_suite() {
             group: Group { confirming_key: &owner_key, epoch: u16::MAX, recovery_key_hash: &hash },
             sender: &hash,
             sender_session: &hash,
-            sender_boot_count: u32::MAX,
+            sender_boot_count: Number::LAST,
             sender_encapsulation: &hash,
             receiver: &hash,
             receiver_session: &hash,
-            receiver_boot_count: u32::MAX,
+            receiver_boot_count: Number::LAST,
             receiver_encapsulation: &hash,
         };
         let mut counter = Counter::new();

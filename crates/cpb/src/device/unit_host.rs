@@ -28,8 +28,8 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{join, poll_message};
 use super::unit_support::*;
 use crate::codec::{
-    AnnouncementWithLine, AnyMessage, CipherSuite, Element, MAX_MEMBERS, REGISTERED_SUITES, SALT_LENGTH,
-    SessionAnnouncement,
+    AnnouncementWithLine, AnyMessage, CipherSuite, Element, LineIndex, MAX_MEMBERS, MAX_TAIL_LENGTH,
+    MESSAGE_HEADER_LENGTH, Number, REGISTERED_SUITES, SALT_LENGTH, SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -49,13 +49,13 @@ const NOW: u64 = 1_000;
 /// The bit changed in a byte to make it another.
 const FLIPPED_BIT: u8 = 1;
 /// The line of the host in the tests of this module.
-const HOST_INDEX: u16 = 0;
+const HOST_INDEX: LineIndex = LineIndex::FIRST;
 /// The line of a group member.
-const MEMBER_INDEX: u16 = 1;
+const MEMBER_INDEX: LineIndex = LineIndex::of(1);
 /// The lines of the test group: the host and two group members.
 const TEST_LINES: u8 = 3;
 /// A host number of a group state certificate.
-const HOST_NUMBER: u32 = 5;
+const HOST_NUMBER: Number = Number::of(5);
 /// A host that holds fewer lines than the test group has.
 const TOO_FEW_HOSTED: u32 = 2;
 
@@ -109,7 +109,7 @@ fn the_host_starts_from_its_full_group_state_with_every_line() {
     core.start_session(NOW).unwrap();
     assert_eq!(core.state().role, Role::Host);
     let held = core.group.unwrap();
-    assert_eq!((held.own_index, held.host, held.line_count), (HOST_INDEX, HOST_INDEX, group.line_count()));
+    assert_eq!((held.own_index, held.host, held.line_count), (Some(HOST_INDEX), HOST_INDEX, group.line_count()));
     assert_eq!(held.group_state_number, TEST_GROUP_STATE_NUMBER);
     assert_eq!(core.hosted.unwrap().issued, None, "no group state certificate issued yet");
 
@@ -123,7 +123,7 @@ fn the_host_starts_from_its_full_group_state_with_every_line() {
     let suite = group.suite;
     let index = KeyIndex::new(core.areas.hosted_keys, suite.lengths().hash, group.line_count()).unwrap();
     for (line, test_line) in group.lines.iter().enumerate() {
-        assert_eq!(index.find(&group.key_reference(&test_line.member_key)), Ok(u16::try_from(line).unwrap()));
+        assert_eq!(index.find(&group.key_reference(&test_line.member_key)), Ok(LineIndex::at(line).unwrap()));
     }
     let sorted = group.sorted_key_references();
     for (position, key) in sorted.iter().enumerate() {
@@ -263,7 +263,7 @@ fn names_whose_hashes_differ_are_refused() {
     host_refused_with(
         host_config(),
         |group, _| {
-            let names: usize = (0..group.line_count()).map(|index| group.salted_name(index).len()).sum();
+            let names: usize = (0..group.line_count()).map(|index| group.salted_name(LineIndex::of(index)).len()).sum();
             let group_name = SALT_LENGTH + 1 + b"test group".len();
             let mut records = group.host_records();
             let record = &mut records.last_mut().unwrap().1;
@@ -346,9 +346,23 @@ fn a_host_holds_no_more_lines_than_it_hosts_in_a_suite_of_shorter_hashes() {
     assert_eq!(core.last_error().unwrap().rule, Rule::Capacity);
 }
 
-/// The fields of a later minor version at the end of a group state: one byte more than the core
-/// holds (`group::TAIL_ALLOWANCE`).
-const ONE_BYTE_TAIL: &[u8] = &[0];
+/// More fields of a later minor version at the end of a group state than any version has.
+const TOO_LONG_TAIL: &[u8] = &[0; MAX_TAIL_LENGTH + 1];
+
+/// The record `record` of a full group state with `state` in the place of its group state `before`.
+fn with_group_state(record: &[u8], before: &[u8], state: &[u8]) -> Vec<u8> {
+    /// The bytes of the length in the header of a message (format 3.1).
+    const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
+    let start = record.windows(before.len()).position(|bytes| bytes == before).unwrap();
+    let (header, rest) = record.split_at(start);
+    // The header of the full group state stands before its first field, the group state.
+    let (outer, header) = header.split_at(start.checked_sub(MESSAGE_HEADER_LENGTH).unwrap());
+    let rest = &rest[before.len()..];
+    let mut header = header.to_vec();
+    let length = u32::try_from(state.len().checked_add(rest.len()).unwrap()).unwrap();
+    header[LENGTH_FIELD].copy_from_slice(&length.to_be_bytes());
+    [outer, &header, state, rest].concat()
+}
 
 #[test]
 fn a_full_group_state_whose_group_state_is_longer_than_the_core_holds_is_refused_when_given_back() {
@@ -356,8 +370,9 @@ fn a_full_group_state_whose_group_state_is_longer_than_the_core_holds_is_refused
     let mut memory = Memory::new(&config, 0);
     let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, config);
     let mut group = hosted_group(&public);
-    group.sign_with_tail(super::unit_packets_support::LATER_MINOR_VERSION, ONE_BYTE_TAIL);
-    let record = group.full_group_state_record();
+    let (state, whole) = (group.state.clone(), group.full_group_state_record());
+    group.sign_with_tail(super::unit_packets_support::LATER_MINOR_VERSION, TOO_LONG_TAIL);
+    let record = with_group_state(&whole, &state, &group.state);
     assert!(record.len() <= core.areas.full_group_state.len(), "the whole record fits its area");
     assert_eq!(load(&mut core, RecordKind::FullGroupState, &record, LOAD_PART), Err(Status::InvalidRecord));
 }
@@ -411,7 +426,7 @@ fn the_certificate_issued_last_applies_to_the_group_state_it_names() {
     let group = hosted_group(&public);
     let private = device_private(&core);
     let mut fields = CertificateFields::of(&group, HOST_NUMBER);
-    fields.group_state_number = TEST_GROUP_STATE_NUMBER.checked_sub(1).unwrap();
+    fields.group_state_number = TEST_GROUP_STATE_NUMBER.minus(1);
     let mut records = group.host_records();
     records.push((RecordKind::GroupStateCertificate, issued_record(&group, &fields, &private)));
     load_all(&mut core, &records);
@@ -478,7 +493,7 @@ fn records_of_a_group_member_of_a_later_epoch_are_later_than_a_full_group_state_
     let mut memory = Memory::new(&host_config(), 0);
     let (mut core, public) = host_core(&mut memory);
     let mut hosting = hosted_group(&public);
-    hosting.group_state_number = TEST_GROUP_STATE_NUMBER.checked_add(1).unwrap();
+    hosting.group_state_number = TEST_GROUP_STATE_NUMBER.plus(1);
     hosting.sign();
     // A host that became a group member in the next epoch, whose numbers start again.
     let mut member = hosted_group(&public);
@@ -491,7 +506,7 @@ fn records_of_a_group_member_of_a_later_epoch_are_later_than_a_full_group_state_
     load_all(&mut core, &records);
     core.start_session(NOW).unwrap();
     assert_eq!(core.state().role, Role::Member);
-    assert_eq!((core.state().epoch, core.state().group_state_number), (member.epoch, TEST_GROUP_STATE_NUMBER));
+    assert_eq!((core.state().epoch, core.state().group_state_number), (member.epoch, Some(TEST_GROUP_STATE_NUMBER)));
     assert!(core.hosted.is_none());
 }
 
@@ -509,7 +524,7 @@ fn alone(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// `bytes`, an `AnnouncementWithLine`, with `group_state_number` changed to `number`.
-fn with_number(bytes: &[u8], number: u32) -> Vec<u8> {
+fn with_number(bytes: &[u8], number: Number) -> Vec<u8> {
     let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(bytes, first_suite()) else {
         panic!("not an announcement with a line")
     };
@@ -548,7 +563,7 @@ fn the_host_checks_an_announcement_with_the_line_it_holds_whatever_line_comes_be
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = hosted_nodes(&mut memories);
     let passed = announcements(&mut nodes);
-    let earlier = with_number(&from_node(&passed, FIRST), TEST_GROUP_STATE_NUMBER.checked_sub(1).unwrap());
+    let earlier = with_number(&from_node(&passed, FIRST), TEST_GROUP_STATE_NUMBER.minus(1));
     give_to(&mut nodes, HOST, FIRST, &earlier).unwrap();
     assert!(nodes[HOST].core.peer_slot(nodes[FIRST].device().as_bytes()).is_some());
     // A group member discards it.
@@ -650,7 +665,7 @@ fn the_host_answers_the_announcement_of_a_key_of_no_line_with_a_key_not_in_group
     let suite = first_suite();
     let members: Vec<Vec<u8>> = vec![stranger.public.clone(), other_key(suite, TEST_LINES), nodes[HOST].public.clone()];
     let strangers_group = TestGroup::new(suite, &members, HOST_LINE);
-    join(&mut stranger.core, &strangers_group, 0);
+    join(&mut stranger.core, &strangers_group, LineIndex::FIRST);
     let lone = alone(&poll_message(&mut stranger.core).unwrap().bytes);
     let address = stranger.address;
     announcements(&mut nodes);

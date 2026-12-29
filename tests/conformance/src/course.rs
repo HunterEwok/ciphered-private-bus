@@ -289,6 +289,17 @@ impl Course {
         Ok(begun)
     }
 
+    /// Begins `act`, prepared with `prepare`, once, and lets the network settle; where it led is not judged.
+    ///
+    /// # Errors
+    ///
+    /// A step did not give what the text says, or a device broke a rule of the interface.
+    pub fn begin_once(&mut self, world: &mut World, test: &str, act: Act) -> Result<(), Failure> {
+        let before = self.stand(world)?;
+        self.attempt(world, test, act, &before)?;
+        settle_network(world, test)
+    }
+
     /// The group owner approves a change on the host, whose application cannot save the group copy: the host stays
     /// where it is. It is not started again, after which it would go on with the change.
     fn leave_unsaved(&mut self, world: &mut World, test: &str, act: Act, before: &Before) -> Result<(), Failure> {

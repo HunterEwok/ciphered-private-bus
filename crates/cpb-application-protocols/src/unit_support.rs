@@ -7,7 +7,7 @@
 use core::num::NonZeroU16;
 use std::collections::VecDeque;
 
-use cpb::codec::CipherSuite;
+use cpb::codec::{CipherSuite, Number};
 use cpb::device::config::{Config, Limits as CoreLimits};
 use cpb::device::events::Event;
 use cpb::device::log::KeyReference;
@@ -36,6 +36,11 @@ pub(crate) const LOCK: u16 = 0xF001;
 pub(crate) const MIXED: u16 = 0xF002;
 /// A protocol for private use that does not use the form.
 pub(crate) const FILES: u16 = 0xF003;
+
+/// The number `value`, which a test knows to be one.
+pub(crate) fn number_of(value: u32) -> Number {
+    Number::new(value).unwrap()
+}
 
 pub(crate) fn core_limits() -> CoreLimits {
     let mut limits = CoreLimits::default();

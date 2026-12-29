@@ -310,7 +310,8 @@ A message carries the major and minor numbers of the specification version, not 
 ### 3.3. Length and the Tail of a Later Minor Version
 
 A later minor version may add fields at the end of a message, before its signature; an older device
-skips them. They are called the tail.
+skips them. They are called the tail, and their length is bounded, so that a device can keep memory
+for them.
 
 *Topics:* `tail`.
 
@@ -769,6 +770,10 @@ Every number has a limit, and the limit a reason.
 What each number of a field means, which values it takes and why its width is enough. The origin of
 each named number is in Section 2.4.
 
+Numbers count from 1, and 0 stands for none: a message with such a number 0 is malformed (Section
+3.5). Only the epoch, the line index and the sequence number count from 0, and for them 0 never
+stands for none.
+
 *Tables:* `[quantities]`.
 
 ### 13.2. Numbers That Do Not Wrap
@@ -1010,6 +1015,12 @@ What this section requires of a device is also in the data.
   state update packet before the tag of the packet verifies (Section 13.3), so the time it takes to
   discard a forged packet can show how far the reading came. What it reads so is no secret: owner
   key updates are sent in the clear too (Section 6.5).
+- **Attempts with a short code.** Whoever reaches the host can keep an open short code in use with
+  announcements of its own, which count as failed only once a check fails, and in suite 0x0005 can
+  end the attempt of another device with a forged ShortCodeDeviceConfirmation, since a signature that
+  fails counts as a failed check (Section 8.6). Both are a denial of service and give no guess
+  beyond the counted ones: a person types the code again, or takes a bootstrapping code of Section
+  8.1.
 - **A code issued by the new device.** Whoever sees the new device announcement can answer it with a
   bootstrap host announcement under a key of its own, since a code issued by the new device names no
   host (Section 8.3). It does not derive the keys of the exchange, which depend on the code secret

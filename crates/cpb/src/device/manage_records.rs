@@ -210,7 +210,9 @@ impl Core<'_> {
             return Ok(());
         }
         if self.deletes_leftovers() {
-            if let Some(record) = self.next_leftover() {
+            if self.may_delete_records_of_a_host()
+                && let Some(record) = self.next_leftover()
+            {
                 self.queue_record(StoreContent::Managed(record))?;
             }
             return Ok(());
@@ -232,6 +234,9 @@ impl Core<'_> {
             },
         };
         self.queue_record(StoreContent::Managed(record))?;
+        if matches!(change.step, Step::Taking(_)) {
+            self.drop_failed_ending();
+        }
         Ok(())
     }
 
@@ -242,10 +247,10 @@ impl Core<'_> {
     }
 
     /// Whether the records of a change may be written now: no other change of the group held is being
-    /// written, nor what is kept of earlier epochs, and the record of the device key is.
+    /// written, nor its Group, nor what is kept of earlier epochs, and the record of the device key is.
     fn may_begin_taking(&self) -> bool {
         let stored = self.device_key.is_some_and(|key| key.stored);
-        stored && !self.writes_group_change() && self.kept_is_settled()
+        stored && !self.writes_group_change() && !self.group_record.is_missing() && self.kept_is_settled()
     }
 
     /// The record of `subject` that is written after `written` others before the core takes the change;

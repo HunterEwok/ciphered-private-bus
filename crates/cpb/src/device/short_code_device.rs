@@ -24,6 +24,11 @@
 //! version that counts it, or of a later one, is confirmed. The record of a lowered count is not waited for:
 //! if the device restarts before it is stored, the attempt stays counted, as every attempt that a restart
 //! ends.
+//!
+//! With SESPAKE the counts belong to the code, and neither record names the other. So the registration of a
+//! new code is written only once nonvolatile memory holds no counts of the code before; and these are set back
+//! only once the registration of that code is deleted, since a loss of power would give it its attempts back.
+//! Each record waits for the confirmation of the one before it, whatever fails between them.
 
 use zeroize::{Zeroize, Zeroizing};
 
@@ -48,7 +53,7 @@ use super::short_code_records::{
     ShortCodeDigits, ShortCodeFailures, ShortCodeRegistration, counts_in_a_row, decode_short_code_failures,
     decode_short_code_registration, encode_short_code_failures, encode_short_code_registration, iterations_of,
 };
-use super::store::{RecordPlace, StoreContent, StoreQueue};
+use super::store::{OwedRecord, RecordPlace, StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
@@ -105,15 +110,6 @@ const WINDOW_END_REPORTS: usize = 1;
 /// The events an attempt that fails gives: `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`.
 const FAILED_ATTEMPT_REPORTS: usize = 1;
 
-/// The record of the registration in its area.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct HeldRegistration {
-    /// Its length.
-    length: usize,
-    /// Whether it is in nonvolatile memory.
-    stored: bool,
-}
-
 /// The records of the short code in nonvolatile memory, which go once nothing takes the code any more.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct CodeRecords {
@@ -128,7 +124,10 @@ pub(super) struct CodeRecords {
 /// What a new device holds of its short bootstrapping code beside the exchange.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct OwnShortCode {
-    registration: Option<HeldRegistration>,
+    /// The length of the record of the registration in its area, if it holds one.
+    registration: Option<usize>,
+    /// Whether that record is still to be written.
+    registration_record: OwedRecord,
     pub(super) records: CodeRecords,
     /// How many codes it issued since it started: the number of the registration in the area.
     issued: u32,
@@ -137,15 +136,17 @@ pub(super) struct OwnShortCode {
     failures_loaded: bool,
     /// The version of the counts.
     version: u32,
-    /// Whether a record of that version is still to be queued.
-    record_owed: bool,
+    /// Whether a record of that version is still to be written.
+    failures_record: OwedRecord,
     /// The version of the counts in nonvolatile memory, as far as this startup wrote it.
     stored_version: u32,
-    /// The counts before the first change that no record written holds yet, if there is one: the device
-    /// goes back to them if the record of those it holds cannot be written.
-    settled: Option<ShortCodeFailures>,
+    /// The counts before the attempt in progress: the device goes back to them if the record that counts the
+    /// attempt cannot be written.
+    before_attempt: ShortCodeFailures,
     /// The counts in the record of them that was lent last.
     lent: ShortCodeFailures,
+    /// The counts in nonvolatile memory; `None` without a record of them.
+    written: Option<ShortCodeFailures>,
     /// The time at which the open window closes, in milliseconds.
     window: Option<u64>,
     /// Whether an attempt is in progress: it is counted, and the bootstrap packet did not come yet, with
@@ -160,21 +161,48 @@ pub(super) struct OwnShortCode {
 impl OwnShortCode {
     /// Sets the counts, whose record is to be written.
     const fn set_failures(&mut self, failures: ShortCodeFailures) {
-        if self.settled.is_none() {
-            self.settled = Some(self.failures);
-        }
         self.failures = failures;
         self.version = self.version.wrapping_add(1);
-        self.record_owed = true;
+        self.failures_record = OwedRecord::Owed;
+    }
+
+    /// Whether the registration held is in nonvolatile memory.
+    fn is_stored(&self) -> bool {
+        self.registration.is_some() && !self.registration_record.is_missing()
+    }
+
+    /// Holds the registration of a new code, of `length` bytes, which is still to be written, with counts of
+    /// its own. A deletion of the registration before that failed is asked for again: the new one waits for it.
+    fn take_new_code(&mut self, length: usize) {
+        self.registration = Some(length);
+        self.registration_record = OwedRecord::Owed;
+        // The new record takes the place of one still to be deleted.
+        self.records.registration_over = false;
+        self.issued = self.issued.wrapping_add(1);
+        self.failures = ShortCodeFailures::default();
+        self.version = self.version.wrapping_add(1);
+        self.failures_record = OwedRecord::None;
+        self.records.registration.retry();
+    }
+
+    /// Whether nonvolatile memory may hold counts other than zero, with a record of them lent if `is_lent`.
+    fn may_hold_failures(&self, is_lent: bool) -> bool {
+        let none = ShortCodeFailures::default();
+        self.written.is_some_and(|written| written != none) || (is_lent && self.lent != none)
+    }
+
+    /// Has each write and each deletion that failed asked for again.
+    pub(super) fn retry_records(&mut self) {
+        self.registration_record.retry();
+        self.failures_record.retry();
+        self.records.registration.retry();
+        self.records.failures.retry();
     }
 
     /// Whether the code is spent in `suite`, and the count that says so is in nonvolatile memory. An attempt
     /// in progress is counted already and may still succeed.
     fn is_spent(&self, suite: CipherSuite) -> bool {
-        self.registration.is_some_and(|held| held.stored)
-            && self.failures.is_spent(suite)
-            && self.stored_version == self.version
-            && !self.attempts
+        self.is_stored() && self.failures.is_spent(suite) && self.stored_version == self.version && !self.attempts
     }
 
     /// How many events the end of the window reports if it closes now without the device being
@@ -253,12 +281,8 @@ impl Core<'_> {
         let record = ShortCodeRegistration { suite, salt, iterations, registration: registration.as_bytes() };
         let length =
             encode_short_code_registration(&record, self.areas.own_short_code).map_err(|_| internal(here!()))?;
-        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
-        self.short_code.registration = Some(HeldRegistration { length, stored: false });
-        // The new record takes the place of one still to be deleted.
-        self.short_code.records.registration_over = false;
-        self.short_code.issued = self.short_code.issued.wrapping_add(1);
-        self.queue_record(StoreContent::ShortCodeRegistration { issued: self.short_code.issued })?;
+        StoreQueue::unqueue(self.store_table, |content| is_registration(content) || is_failures(content));
+        self.short_code.take_new_code(length);
         place.copy_from_slice(digits.as_bytes());
         self.step(SECTION_SHORT_CODE, here!());
         Ok(count)
@@ -343,12 +367,11 @@ impl Core<'_> {
         if !allowed_time || name.is_empty() || name.len() > MAX_DISPLAY_NAME_LENGTH {
             return Err(Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, here!()));
         }
-        let held = self.short_code.registration.ok_or_else(|| refuse(Status::ShortCodeWindowClosed, here!()))?;
-        if !held.stored {
-            return Err(refuse(Status::WrongState, here!()));
+        if self.short_code.registration.is_none() {
+            return Err(refuse(Status::ShortCodeWindowClosed, here!()));
         }
-        if self.registration()?.suite != suite {
-            return Err(refuse(Status::InvalidRecord, here!()));
+        if !self.short_code.is_stored() {
+            return Err(refuse(Status::WrongState, here!()));
         }
         // Only a person who opens a new window sets the count back to zero; with SESPAKE only that of the
         // failed attempts in a row (format 8.6).
@@ -378,8 +401,8 @@ impl Core<'_> {
 
     /// The registration the device holds.
     fn registration(&self) -> Result<ShortCodeRegistration<'_>, Failure> {
-        let held = self.short_code.registration.ok_or_else(|| internal(here!()))?;
-        let bytes = self.areas.own_short_code.get(..held.length).ok_or_else(|| internal(here!()))?;
+        let length = self.short_code.registration.ok_or_else(|| internal(here!()))?;
+        let bytes = self.areas.own_short_code.get(..length).ok_or_else(|| internal(here!()))?;
         decode_short_code_registration(bytes, &self.config).map_err(|_| internal(here!()))
     }
 
@@ -460,9 +483,10 @@ impl Core<'_> {
     /// Erases the registration of a code that nothing takes any more; its record is still to be deleted.
     fn erase_registration(&mut self) {
         self.short_code.registration = None;
+        self.short_code.registration_record = OwedRecord::None;
         self.short_code.records.registration_over = true;
         self.areas.own_short_code.zeroize();
-        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
+        StoreQueue::unqueue(self.store_table, is_registration);
     }
 
     /// Has the records of a code that nothing takes any more deleted: both of a device that holds a group,
@@ -478,20 +502,47 @@ impl Core<'_> {
             self.erase_registration();
         }
         if self.short_code.records.registration_over {
-            let is_written = |content: &StoreContent| matches!(content, StoreContent::ShortCodeRegistration { .. });
-            if self.can_delete(self.short_code.records.registration, is_written) {
-                self.queue_record(StoreContent::DeleteShortCodeRegistration)?;
-                self.short_code.records.registration = RecordPlace::Deleting;
-            }
+            self.delete_registration()?;
         }
         if holds_group {
-            let is_written = |content: &StoreContent| matches!(content, StoreContent::ShortCodeFailures { .. });
-            self.short_code.record_owed = false;
-            StoreQueue::unqueue(self.store_table, is_written);
-            if self.can_delete(self.short_code.records.failures, is_written) {
+            self.short_code.failures_record = OwedRecord::None;
+            StoreQueue::unqueue(self.store_table, is_failures);
+            if self.can_delete(self.short_code.records.failures, is_failures) {
                 self.queue_record(StoreContent::DeleteShortCodeFailures)?;
                 self.short_code.records.failures = RecordPlace::Deleting;
             }
+        }
+        Ok(())
+    }
+
+    /// Queues the deletion of the registration in nonvolatile memory, if there is one and it can be.
+    fn delete_registration(&mut self) -> Result<(), Failure> {
+        if self.can_delete(self.short_code.records.registration, is_registration) {
+            self.queue_record(StoreContent::DeleteShortCodeRegistration)?;
+            self.short_code.records.registration = RecordPlace::Deleting;
+        }
+        Ok(())
+    }
+
+    /// Queues the record of the registration of a new code once it can be written: with SESPAKE after the
+    /// registration of the code before is deleted and its counts are set back, each confirmed.
+    fn advance_registration_record(&mut self) -> Result<(), Failure> {
+        if self.short_code.registration_record != OwedRecord::Owed {
+            return Ok(());
+        }
+        let counts_stay = self.device_key.is_some_and(|key| counts_in_a_row(key.suite));
+        if counts_stay && self.short_code.may_hold_failures(StoreQueue::holds(self.store_table, is_failures)) {
+            if self.short_code.records.registration != RecordPlace::None {
+                return self.delete_registration();
+            }
+            if !self.short_code.failures_record.is_missing() {
+                self.short_code.set_failures(ShortCodeFailures::default());
+            }
+            return Ok(());
+        }
+        if StoreQueue::has_room(self.store_table, 1) {
+            self.queue_record(StoreContent::ShortCodeRegistration { issued: self.short_code.issued })?;
+            self.short_code.registration_record = OwedRecord::Writing;
         }
         Ok(())
     }
@@ -512,9 +563,9 @@ impl Core<'_> {
         let (suite, _) = self.group_crypto()?;
         let lengths = suite.lengths();
         let session = self.session.ok_or_else(|| internal(here!()))?;
-        let held = self.short_code.registration.ok_or_else(|| internal(here!()))?;
+        let length = self.short_code.registration.ok_or_else(|| internal(here!()))?;
         let areas = &mut self.areas;
-        let record = areas.own_short_code.get(..held.length).ok_or_else(|| internal(here!()))?;
+        let record = areas.own_short_code.get(..length).ok_or_else(|| internal(here!()))?;
         let registration = decode_short_code_registration(record, &self.config).map_err(|_| internal(here!()))?;
         let signature = areas.session_signature.get(..lengths.device_signature).ok_or_else(|| internal(here!()))?;
         let announcement = ShortCodeAnnouncement {
@@ -616,6 +667,7 @@ impl Core<'_> {
         exchange.short = Some(short);
         exchange.answer = OwnAnswer::Counted;
         self.short_code.attempts = true;
+        self.short_code.before_attempt = self.short_code.failures;
         self.short_code.set_failures(self.short_code.failures.raised(suite));
         self.restart_repeats();
         self.step(SECTION_SHORT_CODE, here!());
@@ -638,11 +690,11 @@ impl Core<'_> {
     /// attempt is counted there, and reports what failed or closed.
     pub(super) fn advance_short_code(&mut self) -> Result<(), Failure> {
         self.delete_short_code_records()?;
-        let queued =
-            StoreQueue::queued(self.store_table, |content| matches!(content, StoreContent::ShortCodeFailures { .. }));
-        if self.short_code.record_owed && !queued && StoreQueue::has_room(self.store_table, 1) {
+        self.advance_registration_record()?;
+        let queued = StoreQueue::queued(self.store_table, is_failures);
+        if self.short_code.failures_record == OwedRecord::Owed && !queued && StoreQueue::has_room(self.store_table, 1) {
             self.queue_record(StoreContent::ShortCodeFailures { version: self.short_code.version })?;
-            self.short_code.record_owed = false;
+            self.short_code.failures_record = OwedRecord::Writing;
         }
         let counted = self.short_code.stored_version == self.short_code.version;
         if counted && self.exchange(OWN_EXCHANGE).is_some_and(|exchange| exchange.answer == OwnAnswer::Counted) {
@@ -679,8 +731,8 @@ impl Core<'_> {
             let mut share_secret = SecretValue::<MAX_SHARE_SECRET>::new();
             let drawn = share_secret.of_length(short_code.lengths().share_secret).ok_or_else(|| internal(here!()))?;
             self.random.fill(drawn).map_err(|not_ready| not_ready.failure(here!()))?;
-            let held = self.short_code.registration.ok_or_else(|| internal(here!()))?;
-            let record = self.areas.own_short_code.get(..held.length).ok_or_else(|| internal(here!()))?;
+            let length = self.short_code.registration.ok_or_else(|| internal(here!()))?;
+            let record = self.areas.own_short_code.get(..length).ok_or_else(|| internal(here!()))?;
             let registration = decode_short_code_registration(record, &self.config).map_err(|_| internal(here!()))?;
             let context = self.areas.signature_content.get(..context_length).ok_or_else(|| internal(here!()))?;
             let entry = self.exchange_table.get_mut(OWN_EXCHANGE).and_then(|entry| entry.exchange_mut());
@@ -771,12 +823,13 @@ impl Core<'_> {
             return Err(discard(Rule::Once, here!()));
         }
         let short = exchange.short.as_mut().ok_or_else(|| internal(here!()))?;
-        let keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
+        let mut keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
         let Ok(shared_key) = keys.check_host_tag(confirmation.confirm_p) else {
             self.end_own_attempt();
             return Err(discard(Rule::ShortCode, here!()));
         };
         self.derive_exchange_keys(OWN_EXCHANGE, shared_key)?;
+        keys.erase_shared_key();
         self.short_code.set_failures(self.short_code.failures.lowered());
         let exchange = self.exchange_mut(OWN_EXCHANGE).ok_or_else(|| internal(here!()))?;
         exchange.address = *from;
@@ -803,59 +856,65 @@ impl Core<'_> {
     pub(super) fn write_short_code_record(&mut self, content: StoreContent) -> Result<(StoreContent, usize), Status> {
         if matches!(content, StoreContent::ShortCodeFailures { .. }) {
             let length = encode_short_code_failures(self.short_code.failures, self.areas.record_out)?;
-            self.short_code.record_owed = false;
+            self.short_code.failures_record = OwedRecord::Writing;
             self.short_code.lent = self.short_code.failures;
             return Ok((StoreContent::ShortCodeFailures { version: self.short_code.version }, length));
         }
-        let length = self.short_code.registration.ok_or(Status::Internal)?.length;
+        let length = self.short_code.registration.ok_or(Status::Internal)?;
         let out = self.areas.record_out.get_mut(..length).ok_or(Status::Internal)?;
         out.copy_from_slice(self.areas.own_short_code.get(..length).ok_or(Status::Internal)?);
         Ok((content, length))
     }
 
-    /// Takes the confirmation of the record of the registration of the code numbered `issued`. The counts of
-    /// the code before are set back only after it: they stand as long as that code may return.
+    /// Takes the confirmation of the record of the registration of the code numbered `issued`. The record of
+    /// the counts of the code follows it. A person may have been shown the code already, so a
+    /// registration that could not be written stays and is asked for again.
     pub(super) fn registration_stored(&mut self, issued: u32, written: bool) {
         if written {
             self.short_code.records.registration = RecordPlace::Held;
         }
-        if issued != self.short_code.issued {
+        if issued != self.short_code.issued || self.short_code.registration.is_none() {
             return;
         }
-        if !written {
-            self.short_code.registration = None;
-            self.areas.own_short_code.zeroize();
-            return;
-        }
-        if let Some(held) = self.short_code.registration.as_mut() {
-            held.stored = true;
+        self.short_code.registration_record.confirmed(written);
+        if written {
             self.short_code.set_failures(ShortCodeFailures::default());
         }
     }
 
-    /// Takes the confirmation of the record of the counts of `version`. If it could not be written and the
-    /// counts did not change since, nonvolatile memory holds the counts before the change, and so does the
-    /// device from then on: an attempt that waits for the record ends without an answer, and it is not what
-    /// spends the code.
+    /// Takes the confirmation of the record of the counts of `version`. An attempt that waits for a record
+    /// that could not be written ends without an answer, and does not count. Any other counts stay as they
+    /// are and are written later.
     pub(super) fn short_code_failures_stored(&mut self, version: u32, written: bool) {
         let is_latest = version == self.short_code.version;
         if written {
             self.short_code.stored_version = version;
             self.short_code.records.failures = RecordPlace::Held;
-            self.short_code.settled = (!is_latest).then_some(self.short_code.lent);
-            return;
+            self.short_code.written = Some(self.short_code.lent);
         }
-        if !is_latest {
-            return;
+        if is_latest {
+            self.short_code.failures_record.confirmed(written);
         }
         let waits = self.exchange(OWN_EXCHANGE).is_some_and(|exchange| exchange.answer == OwnAnswer::Counted);
-        if let Some(settled) = self.short_code.settled.take() {
-            self.short_code.failures = settled;
+        if written || !is_latest || !waits {
+            return;
         }
-        self.short_code.stored_version = version;
-        if waits {
-            self.end_own_attempt();
+        self.short_code.failures = self.short_code.before_attempt;
+        if self.short_code.written.unwrap_or_default() == self.short_code.failures {
+            self.short_code.failures_record = OwedRecord::None;
         }
+        self.end_own_attempt();
+    }
+
+    /// Refuses a registration given back that was made for another cipher suite than `suite`, that of the
+    /// device key: no exchange can use it.
+    pub(super) fn check_registration_suite(&self, suite: CipherSuite) -> Result<(), RecordRefusal> {
+        let Some(length) = self.short_code.registration else {
+            return Ok(());
+        };
+        let bytes = self.areas.own_short_code.get(..length).ok_or(RecordRefusal::invalid("length"))?;
+        let registration = decode_short_code_registration(bytes, &self.config)?;
+        if registration.suite == suite { Ok(()) } else { Err(RecordRefusal::invalid("cipher_suite")) }
     }
 
     /// Whether a record of the short code of `kind` was given back already.
@@ -873,16 +932,31 @@ impl Core<'_> {
         if kind == RecordKind::ShortCodeFailures {
             self.short_code.failures = decode_short_code_failures(bytes)?;
             self.short_code.failures_loaded = true;
+            self.short_code.written = Some(self.short_code.failures);
             self.short_code.records.failures = RecordPlace::Held;
             return Ok(());
         }
-        decode_short_code_registration(bytes, &self.config)?;
+        let record = decode_short_code_registration(bytes, &self.config)?;
+        let exchange = crate::crypto::suite_crypto(record.suite).and_then(crate::crypto::SuiteCrypto::short_code);
+        exchange
+            .and_then(|exchange| exchange.check_registration(record.registration).ok())
+            .ok_or(RecordRefusal::invalid("registration"))?;
         let place = self.areas.own_short_code.get_mut(..length).ok_or(RecordRefusal::invalid("length"))?;
         place.copy_from_slice(bytes);
-        self.short_code.registration = Some(HeldRegistration { length, stored: true });
+        self.short_code.registration = Some(length);
         self.short_code.records.registration = RecordPlace::Held;
         Ok(())
     }
+}
+
+/// Whether `content` is the record of a registration.
+const fn is_registration(content: &StoreContent) -> bool {
+    matches!(content, StoreContent::ShortCodeRegistration { .. })
+}
+
+/// Whether `content` is a record of the counts of failed attempts.
+const fn is_failures(content: &StoreContent) -> bool {
+    matches!(content, StoreContent::ShortCodeFailures { .. })
 }
 
 /// The digits of a short code of `suite`.

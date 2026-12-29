@@ -6,7 +6,7 @@
 //! again without a new session, since the host tells a session of each change once (format 6.7, 9.6, 9.7; api.md 5.2).
 
 use cpb_simulator::interface::EventDetail;
-use cpb_simulator::world::{RecordFault, StoreFault};
+use cpb_simulator::world::{Happening, RecordFault, StoreFault};
 use cpb_simulator::{Choices, Participant, World};
 use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_record_kind, cpb_role};
 
@@ -50,19 +50,32 @@ const fn stand(state: &cpb_core_state) -> (u16, u32, u32) {
     (state.epoch, state.group_state_number, state.host_number)
 }
 
-/// Whether the application of `device` was last told of its group state without the display names, which its host then
-/// gives it (format 9.11; api.md A.2).
+/// The events that tell the application the display names of a group state, or that the core lacks them.
+const OF_NAMES: [cpb_event_kind; 2] =
+    [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES];
+
+/// Whether the application lacks the display names of the group state of its device after `happening`, if it lacked them
+/// before that as `are_lacking` says. A start forgets what the application was told: the core tells the names it has
+/// in its records once more, and asks the host for those it has not (api.md A.2).
+fn are_lacking_after(are_lacking: bool, happening: &Happening) -> bool {
+    match happening {
+        Happening::Event(event) if OF_NAMES.contains(&event.kind) => match &event.detail {
+            EventDetail::GroupState { group_display_name, .. } => group_display_name.is_empty(),
+            _ => are_lacking,
+        },
+        Happening::PowerLost | Happening::RecordsRestored => true,
+        _ => are_lacking,
+    }
+}
+
+/// Whether the application of `device` was not told the display names of its group state since the last start, although
+/// its records or its host give them (format 9.11; api.md A.2).
 fn lacks_names(world: &World, device: usize) -> bool {
-    let told = world.events_since(Participant::Device(device), 0);
-    let of_names = |detail: &EventDetail| match detail {
-        EventDetail::GroupState { group_display_name, .. } => Some(!group_display_name.is_empty()),
-        _ => None,
-    };
-    let last = told.iter().rev().find(|event| {
-        [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES]
-            .contains(&event.kind)
-    });
-    last.and_then(|event| of_names(&event.detail)).is_some_and(|has_names| !has_names)
+    world
+        .history
+        .iter()
+        .filter(|entry| entry.participant == Participant::Device(device))
+        .fold(false, |are_lacking, entry| are_lacking_after(are_lacking, &entry.happening))
 }
 
 impl Life {
@@ -230,4 +243,37 @@ fn is_with_the_host(
         ),
         stand(state) == stand(of_the_host) && state.ready && !lacks_names(world, member.device),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_simulator::interface::Event;
+
+    use super::{EventDetail, Happening, OF_NAMES, are_lacking_after, cpb_role};
+
+    fn told(group_display_name: &[u8]) -> Happening {
+        let detail = EventDetail::GroupState {
+            epoch: 0,
+            group_state_number: 1,
+            role: cpb_role::CPB_ROLE_MEMBER.0,
+            own_display_name: Vec::new(),
+            group_display_name: group_display_name.to_vec(),
+            application_data_hash: Vec::new(),
+        };
+        Happening::Event(Event { kind: OF_NAMES[0], state_version: 0, detail })
+    }
+
+    #[test]
+    fn names_are_owed_after_a_group_state_without_them_and_after_each_start() {
+        for (happenings, are_owed) in [
+            (vec![told(b"")], true),
+            (vec![told(b""), told(b"name")], false),
+            (vec![told(b"name"), told(b"")], true),
+            (vec![told(b"name"), Happening::PowerLost], true),
+            (vec![told(b"name"), Happening::RecordsRestored], true),
+            (vec![told(b""), Happening::PowerLost, told(b"name")], false),
+        ] {
+            assert_eq!(happenings.iter().fold(false, are_lacking_after), are_owed, "{happenings:?}");
+        }
+    }
 }

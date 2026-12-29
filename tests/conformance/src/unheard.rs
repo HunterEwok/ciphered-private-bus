@@ -44,8 +44,12 @@ struct Heard {
     sessions: [usize; 2],
     /// Where in the history each of the two began to be in the session and the group state it is in.
     begins: [usize; 2],
-    /// Where each asked for the write of a group state it does not hold yet.
+    /// Where each first asked for the write of a group state that it has not told its application of yet. It may ask for
+    /// more writes of it before its application takes that event: again after a failed one, and with the display names.
     asked: [Option<usize>; 2],
+    /// Whether each lost its power and has told nothing of its group state since: it then tells the display names of
+    /// the group state in its records, whatever it has asked to write by then.
+    has_started: [bool; 2],
     /// The announcements of one for the other: where each was sent, and whether it was taken in.
     announced: BTreeMap<u64, (usize, bool)>,
     /// As `announced`, the packets of one for the other.
@@ -75,6 +79,23 @@ impl Heard {
         if let Some(session) = self.sessions.get_mut(side) {
             *session = place;
         }
+        self.forget_what_it_asked(side);
+    }
+
+    /// The device on `side` tells display names: what it asked to write was the group state it holds, with the names,
+    /// unless they are those it tells after a start.
+    fn tell_names(&mut self, side: usize) {
+        if !self.is_first_since_a_start(side) {
+            self.forget_what_it_asked(side);
+        }
+    }
+
+    /// The device on `side` tells something of its group state; whether that is the first time since a start.
+    fn is_first_since_a_start(&mut self, side: usize) -> bool {
+        self.has_started.get_mut(side).is_some_and(std::mem::take)
+    }
+
+    fn forget_what_it_asked(&mut self, side: usize) {
         if let Some(asked) = self.asked.get_mut(side) {
             *asked = None;
         }
@@ -116,19 +137,28 @@ pub fn may_lack(world: &World, one: Named<'_>, other: Named<'_>, is_with_the_hos
         }
         let Some(side) = side_of(entry) else { continue };
         match &entry.happening {
-            Happening::PowerLost => heard.end_session(side, place),
+            Happening::PowerLost => {
+                heard.end_session(side, place);
+                if let Some(started) = heard.has_started.get_mut(side) {
+                    *started = true;
+                }
+            }
             Happening::StoreAsked { name, record: Some(_), .. } => {
                 if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 {
                     // The session before has ended, and the next one is announced once this is stored (format 7.1).
                     heard.end_session(side, place);
                 } else if OF_A_GROUP_STATE.iter().any(|kind| name.kind == kind.0) {
                     if let Some(asked) = heard.asked.get_mut(side) {
-                        *asked = Some(place);
+                        asked.get_or_insert(place);
                     }
                 }
             }
             Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
+                let _ = heard.is_first_since_a_start(side);
                 heard.take_group_state(side);
+            }
+            Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES => {
+                heard.tell_names(side);
             }
             Happening::Sent { id, .. } => {
                 let Some((sender, receiver)) = sides.get(side) else { continue };
@@ -325,6 +355,28 @@ mod tests {
         assert!(!told.may_lack_keys());
         let _lost = told.answer();
         assert!(told.may_lack_keys());
+    }
+
+    /// An application that takes its events late learns of a group state after its core asked to write the display names
+    /// of it too: an answer lost between the two writes counts.
+    #[test]
+    fn a_group_state_told_late_begins_with_its_first_write() {
+        let mut told = Told::new();
+        told.ask_to_write(SECOND, GROUP_STATE);
+        let _lost = told.answer();
+        told.take_group_state(SECOND);
+        assert!(told.may_lack_keys());
+        let kind = cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES;
+        told.ask_to_write(SECOND, GROUP_STATE);
+        told.tell(SECOND, Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None }));
+        told.take_group_state(SECOND);
+        assert!(!told.may_lack_keys());
+        told.tell(SECOND, Happening::PowerLost);
+        told.ask_to_write(SECOND, GROUP_STATE);
+        let _lost = told.answer();
+        told.tell(SECOND, Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None }));
+        told.take_group_state(SECOND);
+        assert!(told.may_lack_keys(), "the names after a start are those of the group state before");
     }
 
     #[test]

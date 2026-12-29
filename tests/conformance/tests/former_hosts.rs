@@ -321,7 +321,8 @@ fn answers_once_it_lost_the_host(
 /// left being lost or done with the core never told. Started again in the middle of the deletion, it sends
 /// nothing, deletes the records that are left and stops as removed; before it, it learns the same again,
 /// in the next session of the new host at the latest (format 7.6).
-/// Nothing of a host stays with it. Between `CPB_EVENT_HOST_LOST` and `CPB_EVENT_STOPPED` it answers no
+/// Nothing of a host stays with it, and nothing shows it as a host without a group state, whose application would
+/// start no session (api.md 5.3). Between `CPB_EVENT_HOST_LOST` and `CPB_EVENT_STOPPED` it answers no
 /// announcement either (format 11.6, C.3; api.md 5.2, 7.4).
 ///
 /// Requirement: R-084
@@ -358,7 +359,10 @@ fn a_former_host_ends_the_deletion_of_its_records_after_a_power_loss() -> Result
             in_the_middle = in_the_middle.saturating_add(usize::from(is_deleting && !remaining.is_empty()));
             let mark = world.mark();
             confirm_the_others(&mut world, former)?;
-            let _ = world.start_device(former, Start::default())?;
+            // An application starts no session where the snapshot shows a host without a group state (api.md 3.1).
+            let _ = world.prepare_device(former, Start::default())?;
+            let shown = state_of(&mut world, former)?.role;
+            let _ = world.start_session(former)?;
             settle_network(&mut world, TEST)?;
             let sent = sent_kinds(&world, former, mark);
             if !is_deleting && state_of(&mut world, former)?.role != cpb_role::CPB_ROLE_STOPPED {
@@ -367,23 +371,24 @@ fn a_former_host_ends_the_deletion_of_its_records_after_a_power_loss() -> Result
             let after = state_of(&mut world, former)?;
             let still_kept = records_of_a_host(&world, former);
             let expected = "a former host the new group state does not name, whose power failed while it deleted the \
-                            records of a host, is started again: it sends nothing if the deletion had begun, and ends \
-                            stopped with CPB_STOP_REMOVED, without a record of a host; before the power loss it sent \
+                            records of a host, is started again: before its session the snapshot is that of a device \
+                            outside a group; it sends nothing if the deletion had begun, and ends stopped with CPB_STOP_REMOVED, without a record of a host; before the power loss it sent \
                             nothing more once it reported CPB_EVENT_HOST_LOST";
             let observed = format!(
                 "{count} writes confirmed, the rest {left:?}: records of a host {kept_as_host:?}, at the power loss \
-                 {remaining:?}, in the end {still_kept:?}; sent once it lost the host {answered:?}, after the start \
+                 {remaining:?}, in the end {still_kept:?}; role before the session {shown:?}; sent once it lost the host {answered:?}, after the start \
                  {sent:?}; role {:?}, stop reason {:?}; CPB_EVENT_HOST_LOST {} times",
                 after.role,
                 after.stop_reason,
                 times_reported(&world, former, begun, HOST_LOST)
             );
             let held = answered.is_empty()
+                && shown == cpb_role::CPB_ROLE_OUTSIDE
                 && (!is_deleting || sent.is_empty())
                 && still_kept.is_empty()
                 && after.role == cpb_role::CPB_ROLE_STOPPED
                 && after.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED;
-            let claim = required(TEST, &["R-084"], "format 11.6, C.3; api.md 5.2, 7.4", expected);
+            let claim = required(TEST, &["R-084"], "format 11.6, C.3; api.md 3.1, 5.2, 5.3, 7.4", expected);
             if record(&world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }

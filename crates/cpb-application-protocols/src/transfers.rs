@@ -95,7 +95,7 @@ impl IncomingTransfer {
     /// Packet 1 is the last one, and so holds the whole message. A transfer can be whole when packet 1
     /// is taken without this: its packets come in any order.
     pub(crate) fn has_one_packet(&self) -> bool {
-        self.last == Some(MIN_PACKET_NUMBER)
+        self.last == Some(MIN_PACKET_NUMBER.get())
     }
 
     /// The logical device can take a further packet of it.

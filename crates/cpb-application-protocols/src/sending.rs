@@ -121,7 +121,7 @@ impl ApplicationProtocols<'_> {
             .map_err(Hold::of_status)?;
         self.own_transfers.add(number);
         if let Some(Some(message)) = self.tables.outgoing.get_mut(slot) {
-            message.stage = OutgoingStage::Sending(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER });
+            message.stage = OutgoingStage::Sending(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER.get() });
         }
         self.give_message(device, now, slot);
         Ok(())
@@ -133,7 +133,7 @@ impl ApplicationProtocols<'_> {
         let OutgoingStage::Sending(transfer) = &mut message.stage else { return };
         let bytes = self.tables.outgoing_messages.get(start..start.saturating_add(message.length)).unwrap_or(&[]);
         let given = give_packets(device, now, &message.device, bytes, transfer);
-        if given == Given::Whole || transfer.next_packet > MIN_PACKET_NUMBER {
+        if given == Given::Whole || transfer.next_packet > MIN_PACKET_NUMBER.get() {
             message.transfer = Some(TransferName {
                 boot_count: self.numbering.boot_count,
                 group_state_number: self.numbering.group_state_number,

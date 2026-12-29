@@ -24,17 +24,17 @@ use super::unit_pipes_support::{Node, Passed, collect, memories};
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::host_line_message;
 use super::unit_support::{Memory, entropy, first_suite, poll_record, store_next};
-use crate::codec::MessageKind;
+use crate::codec::{LineIndex, MessageKind, Number};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
 /// The group state of the host when it bootstraps the device, and one that names it.
-const SHOWN: u32 = 2;
-const NAMING: u32 = 3;
+const SHOWN: Number = Number::of(2);
+const NAMING: Number = Number::of(3);
 /// The line of the device in it.
-const NEW_LINE: u16 = 1;
+const NEW_LINE: LineIndex = LineIndex::of(1);
 /// A byte of the entropy of a device whose key is not written yet.
 const ENTROPY_BYTE: u8 = 0x33;
 /// A byte no public key or encapsulation of a curve consists of.
@@ -156,7 +156,7 @@ fn a_group_state_names_the_device_before_the_host_shows_that_it_heard_it() {
     assert_eq!(deliver(&mut nodes, NEW, HOST, &message), Ok(()));
     store_all(&mut nodes[NEW]);
     let state = nodes[NEW].core.state();
-    assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING));
+    assert_eq!((state.role, state.group_state_number), (Role::Member, Some(NAMING)));
 }
 
 #[test]
@@ -169,24 +169,27 @@ fn a_new_session_keeps_the_group_state_that_names_the_device() {
     nodes[NEW].core.start_session(START).unwrap();
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     assert_eq!(nodes[NEW].core.state().role, Role::Member);
-    assert_eq!(nodes[NEW].core.state().group_state_number, NAMING);
+    assert_eq!(nodes[NEW].core.state().group_state_number, Some(NAMING));
 }
 
 #[test]
 fn a_record_that_could_not_be_written_leaves_the_exchange_alone() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);
-    let [first, _] = two_packets(&mut nodes);
+    let [first, second] = two_packets(&mut nodes);
     assert_eq!(deliver(&mut nodes, NEW, HOST, &first.bytes), Ok(()));
     let polled = poll_record(&mut nodes[NEW].core).unwrap();
     assert_eq!(polled.kind, RecordKind::ShownGroupState);
     let now = nodes[NEW].core.time;
     nodes[NEW].core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
     let new = &nodes[NEW].core;
-    assert!(holds_no_next_state(new));
     assert!(new.group_records.next_group.is_some());
     // The intervals began again with the packet.
     assert_eq!(new.own_repeat_time(), now.checked_add(FIRST_REPEAT_INTERVAL));
+    // The packet of the host that comes again is taken in place of the one whose records failed.
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &second.bytes), Ok(()));
+    store_all(&mut nodes[NEW]);
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
 }
 
 #[test]

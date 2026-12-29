@@ -17,7 +17,6 @@
 
 use super::Core;
 use super::config::{Config, Limits};
-use super::group::TAIL_ALLOWANCE;
 use super::kept::{OLDEST_KEPT_EPOCH_FORM, OWNER_KEY_UPDATE_FORM};
 use super::names::{KeyLocation, RecordKind, Rule, StoreOperation};
 use super::records::ONLY_INDEX;
@@ -27,13 +26,15 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, event_kinds, join};
 use super::unit_state::{anyone, host_joins, host_line_message, state_limits};
 use super::unit_support::*;
-use crate::codec::OWN_MINOR_VERSION;
+use crate::codec::{LineIndex, MAX_TAIL_LENGTH, OWN_MINOR_VERSION};
 use crate::status::Status;
 
 /// The owner key updates a host of these tests keeps.
 const KEPT: u32 = 2;
 /// The Groups of earlier epochs it keeps beside them.
 const EPOCHS: u32 = 2;
+/// The updates of which a test gives some back.
+const UPDATES_GIVEN: usize = 6;
 /// A bit that the tests change.
 const FLIPPED_BIT: u8 = 1;
 /// The mark in the record of an update from a group copy, of one that the host of its group made, and of
@@ -195,6 +196,57 @@ fn a_record_of_what_is_kept_is_taken_once_under_its_own_epoch() {
     }
 }
 
+/// Checks that a core takes the record of `kind` of each epoch of `taken`, counted from [`TEST_EPOCH`], and
+/// refuses that of `again` the second time.
+fn assert_refuses_again(kind: RecordKind, taken: &[usize], again: usize) {
+    let config = keeping(KEPT, EPOCHS);
+    let mut memories = memories(&config, DEVICES);
+    let nodes = nodes_in(&mut memories, config);
+    let groups = epochs(&nodes, UPDATES_GIVEN);
+    let updates = kept_records(&groups);
+    let mut memory = Memory::new(&keeping(KEPT, EPOCHS), 0);
+    let mut node = device_core(&mut memory, keeping(KEPT, EPOCHS), HOST);
+    let mut give = |after: usize| {
+        let bytes = match kind {
+            RecordKind::HostedGroup => groups[after].hosted_group_record(),
+            _ => updates[after].2.clone(),
+        };
+        load_at(&mut node.core, kind, index(after), &bytes, SESSION_LOAD_PART)
+    };
+    for after in taken {
+        assert_eq!(give(*after), Ok(()), "{kind:?} {after} of {taken:?}");
+    }
+    assert_eq!(give(again), Err(Status::InvalidRecord), "{kind:?} {again} after {taken:?}");
+}
+
+#[test]
+fn an_update_given_back_that_another_took_the_place_of_is_taken_once() {
+    // The updates of epochs `KEPT` + 1 apart have one place, which the later one takes.
+    let kind = RecordKind::OwnerKeyUpdate;
+    for (taken, again) in [
+        (&[0, 3][..], 0),
+        (&[3, 0], 0),
+        (&[0, 1, 2, 3, 4], 0),
+        (&[0, 1, 2, 3, 4], 1),
+        (&[0, 3, 2, 5], 0),
+        (&[0, 3, 2, 5], 2),
+        // One between two of them is another one.
+        (&[0, 3, 2, 5, 4, 1], 1),
+    ] {
+        assert_refuses_again(kind, taken, again);
+    }
+}
+
+#[test]
+fn a_group_given_back_that_has_no_place_is_taken_once() {
+    // There are places for `EPOCHS` + 1 Groups. The latest one is set aside when they are taken, and the
+    // earliest makes room for another one.
+    let kind = RecordKind::HostedGroup;
+    for (taken, again) in [(&[0, 1, 2, 3][..], 3), (&[3, 0, 1, 2], 3), (&[0, 1, 2, 3, 4], 0), (&[1, 2, 3, 4, 0], 0)] {
+        assert_refuses_again(kind, taken, again);
+    }
+}
+
 #[test]
 fn a_group_member_that_may_host_keeps_no_update() {
     let config = keeping(KEPT, EPOCHS);
@@ -203,10 +255,10 @@ fn a_group_member_that_may_host_keeps_no_update() {
     let groups = epochs(&nodes, 3);
     let updates = links_of(&groups);
     let core = &mut nodes[FIRST].core;
-    join(core, &groups[0], 0);
-    // One longer than a host keeps is taken as any other.
+    join(core, &groups[0], LineIndex::FIRST);
+    // One with the longest tail is taken as any other.
     let long = long_update(&groups);
-    let chain = host_line_with(&host_line_message(&groups[3], 0), &updates[1..]);
+    let chain = host_line_with(&host_line_message(&groups[3], LineIndex::FIRST), &updates[1..]);
     for message in [&long, &chain] {
         give(core, &anyone(), message).unwrap();
         let written = confirm_all(core);
@@ -229,7 +281,7 @@ fn a_device_that_never_hosts_keeps_nothing_and_takes_none_of_these_records() {
     let core = &mut nodes[FIRST].core;
     assert!(core.areas.kept_updates.is_empty() && core.areas.hosted_groups.is_empty());
     assert!(core.areas.message_part.is_empty());
-    join(core, &groups[0], 0);
+    join(core, &groups[0], LineIndex::FIRST);
     give(core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
     let kinds: Vec<_> = write_records(core).into_iter().map(|(kind, _)| kind).collect();
     assert_eq!(kinds, [RecordKind::Group, RecordKind::BootCountAndSeed]);
@@ -241,8 +293,8 @@ fn a_device_that_never_hosts_keeps_nothing_and_takes_none_of_these_records() {
     }
 }
 
-/// The owner key update from `groups[0]` to `groups[1]` with a tail of a later minor version, longer
-/// than a host keeps one.
+/// The owner key update from `groups[0]` to `groups[1]` with the longest tail of a later minor
+/// version.
 fn long_update(groups: &[TestGroup]) -> Vec<u8> {
     let next = &groups[1];
     groups[0].owner_key_update_of_version(
@@ -250,7 +302,7 @@ fn long_update(groups: &[TestGroup]) -> Vec<u8> {
         &next.recovery_key_hash,
         &next.confirming_private,
         OWN_MINOR_VERSION + 1,
-        &[FLIPPED_BIT; TAIL_ALLOWANCE + 1],
+        &[FLIPPED_BIT; MAX_TAIL_LENGTH],
     )
 }
 

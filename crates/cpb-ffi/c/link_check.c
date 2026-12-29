@@ -829,6 +829,36 @@ static void group_store(cpb_core *core)
 }
 
 /*
+ * Gives core the record that a device writes in the startup in which it is named key, held outside: a core
+ * that was named its key itself takes no records.
+ */
+static cpb_status load_external_key(
+    cpb_core *core,
+    const cpb_core_config *config,
+    cpb_cipher_suite suite,
+    const uint8_t *key,
+    size_t length)
+{
+    kept_records kept;
+    cpb_record_kind kind = CPB_RECORD_BOOT_COUNT_AND_SEED;
+    bool secret = false;
+    cpb_status given = CPB_STATUS_INTERNAL;
+    check_core first = make_core(config);
+
+    memset(&kept, 0, sizeof kept);
+    if (first.core != NULL) {
+        expect(cpb_core_set_external_device_key(first.core, suite, key, length) == CPB_STATUS_OK,
+               "a core is named a key held outside");
+        expect(store_records(first.core, GROUP_MESSAGE_PART, &kept, &kind, &secret) == 1u &&
+                   kind == CPB_RECORD_DEVICE_KEY,
+               "a key held outside is a record");
+        given = load_kept(core, &kept.records[0]);
+    }
+    end_core(&first);
+    return given;
+}
+
+/*
  * Makes the cores of the group and gives each its entries of the file, then starts their
  * sessions. Returns 0 when a core could not be made.
  */
@@ -859,8 +889,7 @@ static int make_group(group_device devices[GROUP_DEVICES], const uint8_t *file, 
                 continue;
             }
             if (entry[ENTRY_WHAT] == ENTRY_EXTERNAL_KEY) {
-                group_store(devices[device].made.core);
-                given = cpb_core_set_external_device_key(devices[device].made.core, suite, bytes, length);
+                given = load_external_key(devices[device].made.core, &config, suite, bytes, length);
             } else {
                 expect(entry[ENTRY_WHAT] == ENTRY_RECORD, "an entry is a record or a key held outside");
                 given = cpb_core_load_record(devices[device].made.core,

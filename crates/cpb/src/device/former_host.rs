@@ -15,7 +15,9 @@
 //! the group it hosted: it issues no group state certificate and brings no group member to a later
 //! epoch. It then goes on as a group member, or stops as removed.
 //!
-//! A former host that goes on deletes the records of a host, one at a time and in this order: the
+//! A former host that goes on deletes the records of a host once the Group it goes on with is written: beside
+//! the Group of an epoch it hosted, a start of the device needs them all. A start that finds that Group beside
+//! a later group state writes the Group of that group state first. They go one at a time and in this order: the
 //! owner key updates it kept, the epoch of the oldest one, the group state certificate it issued
 //! last, the full group state, and the Groups of the epochs in which it was the host. While one of
 //! these Groups is there and none of the epoch the device holds, a start of the device finds that it
@@ -214,6 +216,7 @@ impl Core<'_> {
         if let Some(held) = self.group.as_mut() {
             held.hosts = None;
         }
+        self.drop_group_record();
         self.end_own_session();
         self.forget_peers();
         self.drop_every_update();
@@ -226,8 +229,12 @@ impl Core<'_> {
     /// are to be deleted. False for a device that has none of them.
     pub(super) fn take_records_of_a_removed_host(&mut self) -> bool {
         let given = self.group_records;
-        // Any other record of a host is deleted before the Groups of the epochs it was the host in.
-        if !self.has_hosted() && given.issued_certificate.is_none() && !self.holds_requests() {
+        // Any of them may be the last one left: a deletion that failed does not hold back the others.
+        let has_managed = given.full_group_state.is_some()
+            || given.recovery_key_proof.is_some()
+            || given.approved_change.is_some()
+            || self.has_given_kept_records();
+        if !has_managed && !self.has_hosted() && given.issued_certificate.is_none() && !self.holds_requests() {
             return false;
         }
         self.group_records = super::GroupRecordLengths::default();

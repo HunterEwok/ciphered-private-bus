@@ -19,7 +19,7 @@ use super::names::{KeyLocation, RecordKind};
 use super::transmit::Destination;
 use super::unit_group_support::TestGroup;
 use super::unit_support::*;
-use crate::codec::CipherSuite;
+use crate::codec::{CipherSuite, LineIndex};
 
 /// A byte of the application's random source in the tests of sessions.
 pub(super) const SESSION_ENTROPY_BYTE: u8 = 0x5E;
@@ -38,6 +38,7 @@ pub(super) fn keyed_core(memory: &mut Memory, config: Config) -> (Core<'_>, Vec<
     assert!(core.generate_device_key(suite).is_err(), "the seed of the startup is stored first");
     store_next(&mut core);
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     (core, public)
@@ -59,6 +60,7 @@ pub(super) fn external_core_of<'m>(
     let mut core = memory.core(config);
     core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
     core.set_external_device_key(u32::from(suite.value()), public).unwrap();
+    take_records_again(&mut core);
     store_next(&mut core);
     core
 }
@@ -66,7 +68,7 @@ pub(super) fn external_core_of<'m>(
 /// Gives `core` the records of line `index` of `group`, starts its session at [`START`] and
 /// confirms the record of its boot count. The records of the seed come with it when the startup
 /// has made no seed yet.
-pub(super) fn join(core: &mut Core<'_>, group: &TestGroup, index: u16) {
+pub(super) fn join(core: &mut Core<'_>, group: &TestGroup, index: LineIndex) {
     for (kind, bytes) in group.member_records(index) {
         load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }

@@ -29,8 +29,8 @@ use super::unit_session_support::{START, poll_message};
 use super::unit_state::{EARLIER, LATER, anyone};
 use super::unit_support::*;
 use crate::codec::{
-    Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION,
-    OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Reader,
+    Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, LineIndex, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind,
+    Number, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Reader,
 };
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -53,6 +53,8 @@ const FIRST_PART: usize = 20;
 const CHANGED: u8 = 1;
 /// A major version that no message has.
 const NO_MAJOR_VERSION: u8 = 0;
+/// A byte no kind of message has.
+const UNKNOWN_KIND: u8 = 0xEE;
 /// The bytes from one the test changes to the next.
 const STRIDE: usize = 37;
 /// The place of the minor version in the header of a message.
@@ -213,7 +215,7 @@ fn with_tail(copy: &[u8], headers: &CopyHeaders, place: usize) -> Vec<u8> {
 
 /// The group state of the copy that `core` holds, as it shows it: its number, the name of the group, and
 /// of each line the key reference, the display name and whether it is the host.
-type CopiedState = (u32, Vec<u8>, Vec<(Vec<u8>, Vec<u8>, bool)>);
+type CopiedState = (Option<Number>, Vec<u8>, Vec<(Vec<u8>, Vec<u8>, bool)>);
 
 /// What `core` shows of the copy it holds.
 fn copied_state(core: &Core<'_>) -> CopiedState {
@@ -286,7 +288,10 @@ fn a_new_device_takes_a_copy_in_any_parts_and_is_a_host_without_a_group_state() 
         assert_eq!(storage.store_all(&mut node), written.map(|kind| (kind, 0, false)));
         assert_eq!(storage.kept(), TAKEN);
         let state = node.core.state();
-        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::HostWithoutGroupState, TEST_EPOCH, 0));
+        assert_eq!(
+            (state.role, state.epoch, state.group_state_number),
+            (Role::HostWithoutGroupState, TEST_EPOCH, None)
+        );
         assert!(node.event_kinds().is_empty());
         // Until the owner key is updated on it, it begins no draft; it takes no other copy.
         assert_eq!(node.core.draft_begin(), Err(Status::WrongState));
@@ -328,17 +333,23 @@ fn a_new_device_becomes_the_host_and_the_former_one_is_removed() {
     let line = new_host.core.draft_add_member(None, NEW_NAME).unwrap();
     new_host.core.draft_remove_member(former.as_bytes()).unwrap();
     let own = new_host.device();
-    assert_eq!(new_host.core.draft_find_member(own.as_bytes()), Ok(line.checked_sub(1).unwrap()));
+    assert_eq!(new_host.core.draft_find_member(own.as_bytes()), Ok(LineIndex::of(line.get().checked_sub(1).unwrap())));
     approve_drafted(&mut new_host, &mut storage, &keys);
     let state = new_host.core.state();
-    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert_eq!(
+        (state.role, state.epoch, state.group_state_number),
+        (Role::Host, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER))
+    );
 
     nodes.push(new_host);
     storages.push(storage);
     settle_stored(&mut nodes, &mut storages);
     for node in [FIRST, SECOND, NEW_DEVICE] {
         let state = nodes[node].core.state();
-        assert_eq!((state.epoch, state.group_state_number, state.ready), (NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER, true));
+        assert_eq!(
+            (state.epoch, state.group_state_number, state.ready),
+            (NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER), true)
+        );
     }
     // The former host learns of it once it announces a session. Meanwhile its group owner approved another
     // group state on it, whose copy is not saved yet.
@@ -373,14 +384,14 @@ fn a_group_member_becomes_the_host_and_the_former_one_a_group_member() {
     let state = nodes[FIRST].core.state();
     assert_eq!(
         (state.role, state.epoch, state.group_state_number, state.ready),
-        (Role::Member, TEST_EPOCH, LATER, true)
+        (Role::Member, TEST_EPOCH, Some(LATER), true)
     );
     assert!(nodes[FIRST].event_kinds().is_empty());
     assert_eq!(nodes[FIRST].core.draft_begin(), Err(Status::WrongState));
     // A later group state of the epoch changes nothing of the copy.
     approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
     bring_up(&mut nodes, &mut storages);
-    assert_eq!(nodes[FIRST].core.state().group_state_number, LATER + 1);
+    assert_eq!(nodes[FIRST].core.state().group_state_number, Some(LATER.plus(1)));
     assert!(storages[FIRST].has(RecordKind::FullGroupState));
     let holds_a_member_group = |node: &Node<'_>| {
         let areas = &node.core.areas;
@@ -402,7 +413,7 @@ fn a_group_member_becomes_the_host_and_the_former_one_a_group_member() {
     for (node, role) in [(FIRST, Role::Host), (SECOND, Role::Member), (HOST, Role::Member)] {
         let state = nodes[node].core.state();
         assert_eq!((state.role, state.epoch), (role, NEXT_EPOCH));
-        assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true));
+        assert_eq!((state.group_state_number, state.ready), (Some(FIRST_GROUP_STATE_NUMBER), true));
     }
     // The former host keeps nothing of what it managed the group with.
     for kind in [RecordKind::FullGroupState, RecordKind::RecoveryKeyProof, RecordKind::GroupStateCertificate] {
@@ -418,7 +429,7 @@ fn a_copy_whose_updates_lead_on_moves_a_member_and_is_kept() {
     let mut memory = Memory::new(&config, 0);
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
-    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, u16::try_from(FIRST).unwrap());
+    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, LineIndex::at(FIRST).unwrap());
     host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
     let host = &mut nodes[HOST];
     update(host, &keys, 0);
@@ -449,7 +460,7 @@ fn a_copy_whose_updates_lead_on_moves_a_member_and_is_kept() {
     late_storage.store_all(late);
     let state = late.core.state();
     // The later group state of the copy names it, but it holds that only for its draft.
-    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, THIRD_EPOCH, EARLIER));
+    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, THIRD_EPOCH, Some(EARLIER)));
     // It took each of the two updates, and began one session, in the last epoch.
     late.take_events();
     let epochs = late.events.drain(..).filter_map(|event| match event {
@@ -457,7 +468,7 @@ fn a_copy_whose_updates_lead_on_moves_a_member_and_is_kept() {
         Event::SessionStarted => None,
         other => panic!("{other:?}"),
     });
-    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, EARLIER, Role::Member));
+    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, Some(EARLIER), Role::Member));
     assert_eq!(epochs.collect::<Vec<_>>(), taken);
     assert_eq!(kept(late_storage), kept(&storage));
     // It still becomes the host from it, also after a restart.
@@ -476,7 +487,7 @@ fn the_state_shows_the_epoch_of_each_event_while_a_copy_moves_a_member_through_s
     let config = managing_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
-    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, u16::try_from(FIRST).unwrap());
+    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, LineIndex::at(FIRST).unwrap());
     host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
     let host = &mut nodes[HOST];
     update(host, &keys, 0);
@@ -491,14 +502,14 @@ fn the_state_shows_the_epoch_of_each_event_while_a_copy_moves_a_member_through_s
     late.event_kinds();
     fill_events(&mut late.core);
     give_copy(&mut late.core, &copy, keys.next(2), copy.len()).unwrap();
-    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, EARLIER, Role::Member));
+    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, Some(EARLIER), Role::Member));
     assert_eq!(epochs_reported(late, late_storage), taken);
 }
 
 /// The epoch, the group state number and the role of each `CPB_EVENT_EPOCH_CHANGED` of `node`, whose table
 /// of events is full as it takes a group copy, while the application writes its records and takes its
 /// events. The state of the core shows each epoch from its event on.
-pub(super) fn epochs_reported(node: &mut Node<'_>, storage: &mut Storage) -> Vec<(u16, u32, Role)> {
+pub(super) fn epochs_reported(node: &mut Node<'_>, storage: &mut Storage) -> Vec<(u16, Option<Number>, Role)> {
     let mut shown = Vec::new();
     let mut reported = Vec::new();
     let mut rounds = Rounds::default();
@@ -531,7 +542,7 @@ fn the_group_owner_begins_no_change_from_a_group_that_a_copy_taken_is_about_to_r
     let config = managing_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
-    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, u16::try_from(FIRST).unwrap());
+    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, LineIndex::at(FIRST).unwrap());
     host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
     update(&mut nodes[HOST], &keys, 0);
     storages[HOST].store_all(&mut nodes[HOST]);
@@ -723,12 +734,12 @@ fn a_copy_beyond_the_limits_of_the_device_or_without_its_line_is_refused() {
         changed[place] ^= CHANGED;
         changed
     };
-    let limits = Limits { max_hosted_members: u32::from(HOST_LINE), ..managing_limits() };
+    let limits = Limits { max_hosted_members: u32::from(HOST_LINE.get()), ..managing_limits() };
     refusal_of(&changed(signature), keys.next(1), limits, Status::Capacity);
     assert_eq!(refusal_of(&changed(update), keys.next(1), limits, Status::Discarded), Rule::Signature);
     // So they do where the group state is too long to be held whole.
     let state = CopyHeaders::of(&copy).full_group_state;
-    let longest = super::host::longest_full_group_state(first_suite(), HOST_LINE);
+    let longest = super::host::longest_full_group_state_taken(first_suite(), HOST_LINE.get());
     let longer = with_longer_message(&changed(update), state, longest);
     assert_eq!(refusal_of(&longer, keys.next(1), limits, Status::Discarded), Rule::Signature);
     // A later group state without a line of the device: the group owner removed it.
@@ -864,8 +875,8 @@ fn a_loss_of_power_leaves_a_group_member_as_it_was_or_a_host_without_a_group_sta
     let reached = lose_power_at_every_record(&config, &keys, &storages[FIRST], &begin);
     write_every_part_of_every_set(&config, &keys, &storages[FIRST], &begin, &reached);
     let (before, after) = (&reached[0], reached.last().unwrap());
-    assert_eq!((before.0, before.1, before.2), (Role::Member, TEST_EPOCH, LATER));
-    assert_eq!((after.0, after.1, after.2), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
+    assert_eq!((before.0, before.1, before.2), (Role::Member, TEST_EPOCH, Some(LATER)));
+    assert_eq!((after.0, after.1, after.2), (Role::HostWithoutGroupState, NEXT_EPOCH, None));
     assert!(reached.iter().skip(1).all(|held| held == after), "{reached:?}");
     let failed = fail_every_record(&config, &keys, &storages[FIRST], &begin);
     assert!(failed.iter().all(|(kind, held)| held == after || *kind == RecordKind::ApprovedChange), "{failed:?}");
@@ -889,8 +900,8 @@ fn a_loss_of_power_leaves_a_host_without_a_group_state_before_an_owner_key_updat
         write_every_part_of_every_set(&config, &keys, &storage, &begin, &reached);
         let (before, last) = (&reached[0], reached.last().unwrap());
         let next_epoch = epoch.checked_add(1).unwrap();
-        assert_eq!((before.0, before.1, before.2), (Role::HostWithoutGroupState, epoch, 0));
-        assert_eq!((last.0, last.1, last.2), (Role::HostWithoutGroupState, next_epoch, 0));
+        assert_eq!((before.0, before.1, before.2), (Role::HostWithoutGroupState, epoch, None));
+        assert_eq!((last.0, last.1, last.2), (Role::HostWithoutGroupState, next_epoch, None));
         assert!(reached.iter().skip(1).all(|held| held == last), "{reached:?}");
         let failed = fail_every_record(&config, &keys, &storage, &begin);
         assert!(failed.iter().all(|(kind, held)| held == last || *kind == RecordKind::ApprovedChange), "{failed:?}");
@@ -957,14 +968,14 @@ fn a_host_that_made_the_same_update_follows_the_device_that_approved_the_first_g
     {
         let state = nodes[node].core.state();
         assert_eq!((state.role, state.epoch), (role, NEXT_EPOCH), "{node}");
-        assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true), "{node}");
+        assert_eq!((state.group_state_number, state.ready), (Some(FIRST_GROUP_STATE_NUMBER), true), "{node}");
     }
 }
 
 #[test]
 fn a_draft_from_a_copy_has_no_more_lines_than_the_device_hosts() {
     let keys = OwnerKeys::new();
-    let limits = Limits { max_hosted_members: u32::from(HOST_LINE) + 1, ..managing_limits() };
+    let limits = Limits { max_hosted_members: u32::from(HOST_LINE.get()) + 1, ..managing_limits() };
     let config = config_with(limits, KeyLocation::InLibrary);
     let mut memory = Memory::new(&config, 0);
     let mut memories = memories(&config, DEVICES);
@@ -1201,23 +1212,25 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
     let longer_update = with_more(with_longer_message(&copy, PREFIX_LENGTH, more), LIST_PLACE, more);
     assert_eq!(refusal(&longer_update), Rule::Malformed);
     assert_eq!(refusal(&with_longer_message(&copy, proof, more)), Rule::Malformed);
-    let longest = super::host::longest_full_group_state(first_suite(), HOST_LINE.checked_add(1).unwrap());
+    let longest = super::host::longest_full_group_state_taken(first_suite(), HOST_LINE.get().checked_add(1).unwrap());
     let longer_state = with_longer_message(&copy, state, longest);
     assert_eq!(refusal(&with_longer_message(&copy, state, more)), Rule::Malformed);
     let limits = |lines: u16| Limits { max_hosted_members: u32::from(lines), ..managing_limits() };
-    let hosts_all = limits(HOST_LINE.checked_add(1).unwrap());
+    let hosts_all = limits(HOST_LINE.get().checked_add(1).unwrap());
     assert_eq!(refusal_of(&longer_state, keys.next(1), hosts_all, Status::Discarded), Rule::Malformed);
     // With more lines than the device hosts it is beyond its limits, whatever follows them.
-    refusal_of(&longer_state, keys.next(1), limits(HOST_LINE), Status::Capacity);
-    // What a later minor version adds has no place.
+    refusal_of(&longer_state, keys.next(1), limits(HOST_LINE.get()), Status::Capacity);
+    // No later minor version adds as many fields as these.
+    let too_many = MAX_TAIL_LENGTH.checked_add(1).unwrap();
+    let too_long_update = with_more(with_longer_message(&copy, PREFIX_LENGTH, too_many), LIST_PLACE, too_many);
     let group_state = state.checked_add(MESSAGE_HEADER_LENGTH).unwrap();
     for (longer, place) in [
-        (&longer_update, PREFIX_LENGTH),
+        (&too_long_update, PREFIX_LENGTH),
         (&longer_state, state),
         (&longer_state, group_state),
         // The owner key confirmation, the first field of the group state.
         (&longer_state, group_state.checked_add(MESSAGE_HEADER_LENGTH).unwrap()),
-        (&with_longer_message(&copy, proof, more), proof),
+        (&with_longer_message(&copy, proof, too_many), proof),
     ] {
         let later = with_later_minor_version(longer.clone(), place);
         refusal_of(&later, keys.next(1), hosts_all, Status::Capacity);
@@ -1232,9 +1245,58 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
         assert_ne!(*byte, value);
         *byte = value;
         // What stands where its number of lines would says nothing then.
-        for limits in [hosts_all, limits(HOST_LINE)] {
+        for limits in [hosts_all, limits(HOST_LINE.get())] {
             assert_eq!(refusal_of(&changed, keys.next(1), limits, Status::Discarded), rule);
         }
+    }
+}
+
+#[test]
+fn a_full_group_state_too_long_for_the_device_is_refused_by_what_its_messages_break() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let CopyHeaders { full_group_state, group_state, owner_key_confirmation, display_names, .. } =
+        CopyHeaders::of(&copy);
+    let members = HOST_LINE.get().checked_add(1).unwrap();
+    let limits = Limits { max_hosted_members: u32::from(members), ..managing_limits() };
+    let refusal = |copy: &[u8], status: Status| refusal_of(copy, keys.next(0), limits, status);
+    // The bytes after its display names are longer than all the device has room for.
+    let past = super::host::longest_full_group_state_taken(first_suite(), members);
+    let state_length = full_group_state.checked_add(LENGTH_PLACE).unwrap();
+    let long = with_more(with_longer_message(&copy, display_names, past), state_length, past);
+    assert_eq!(refusal(&long, Status::Discarded), Rule::Malformed);
+    // They are a tail longer than any may be if the display names are of a later minor version.
+    refusal(&with_later_minor_version(long.clone(), display_names), Status::Capacity);
+    // Each header in it breaks the rule that it breaks in a state the device has room for.
+    let headers = [
+        (group_state, MessageKind::GroupState),
+        (owner_key_confirmation, MessageKind::OwnerKeyConfirmation),
+        (display_names, MessageKind::DisplayNames),
+    ];
+    let breaks = [
+        (0, NO_MAJOR_VERSION, Rule::MajorVersion),
+        (KIND_PLACE, UNKNOWN_KIND, Rule::UnknownKind),
+        (KIND_PLACE, MessageKind::HostLine.value(), Rule::Malformed),
+        (LENGTH_PLACE, u8::MAX, Rule::Length),
+    ];
+    for (header, kind) in headers {
+        for (place, value, rule) in breaks {
+            for copy in [&copy, &long] {
+                let mut changed = copy.clone();
+                changed[header.checked_add(place).unwrap()] = value;
+                assert_eq!(refusal(&changed, Status::Discarded), rule, "{kind:?} {place} {value}");
+            }
+        }
+    }
+    // Its list of lines says that it is longer than what is left.
+    let lines = after_message(&copy, group_state);
+    for copy in [&copy, &long] {
+        let mut changed = copy.clone();
+        changed[lines] = u8::MAX;
+        assert_eq!(refusal(&changed, Status::Discarded), Rule::Malformed);
     }
 }
 
@@ -1537,7 +1599,7 @@ fn every_device_follows_a_host_that_made_several_owner_key_updates_after_its_cop
                     let state = node.core.state();
                     let case = format!("{copied} copied, {made} made, {kind:?}, device {position}");
                     assert_eq!((state.epoch, state.ready), (epoch_after(copied + made), true), "{case}");
-                    assert_eq!(state.group_state_number, FIRST_GROUP_STATE_NUMBER, "{case}");
+                    assert_eq!(state.group_state_number, Some(FIRST_GROUP_STATE_NUMBER), "{case}");
                 }
             }
         }
@@ -1578,7 +1640,7 @@ fn a_host_whose_updates_were_made_again_on_another_device_follows_it_past_them()
     {
         let state = nodes[node].core.state();
         assert_eq!((state.role, state.epoch), (role, epoch_after(LOST + 1)), "{node}");
-        assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true), "{node}");
+        assert_eq!((state.group_state_number, state.ready), (Some(FIRST_GROUP_STATE_NUMBER), true), "{node}");
     }
 }
 

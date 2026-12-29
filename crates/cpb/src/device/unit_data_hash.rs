@@ -139,9 +139,9 @@ fn a_draft_keeps_the_application_data_hash_until_the_group_owner_gives_another()
         approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
         assert_eq!(copied(&storages[HOST]), expected);
         bring_up(&mut nodes, &mut storages);
-        number += 1;
+        number = number.plus(1);
         for node in &nodes {
-            assert_eq!((node.core.state().group_state_number, shown(&node.core)), (number, expected.clone()));
+            assert_eq!((node.core.state().group_state_number, shown(&node.core)), (Some(number), expected.clone()));
         }
     }
     // A group member has it after a restart too.
@@ -167,7 +167,7 @@ fn an_application_data_hash_of_another_length_is_refused_and_changes_nothing() {
     host.core.draft_set_application_data_hash(&new_hash()).unwrap();
     host.core.draft_begin().unwrap();
     approve_drafted(host, &mut storages[HOST], &keys);
-    assert_eq!((host.core.state().group_state_number, shown(&host.core)), (LATER, first_hash()));
+    assert_eq!((host.core.state().group_state_number, shown(&host.core)), (Some(LATER), first_hash()));
     assert_eq!(nodes[FIRST].core.draft_set_application_data_hash(&new_hash()), Err(Status::NotHost));
 }
 
@@ -191,7 +191,7 @@ fn a_draft_of_a_new_host_begins_with_the_application_data_hash_of_the_group_copy
     // It holds no group state: the event of the epoch lends nothing.
     assert_eq!(store_lent(&mut new, &mut storage), [(Vec::new(), 0)]);
     // That of the copy is only for its draft.
-    assert_eq!((new.core.state().role, new.core.state().group_state_number), (Role::HostWithoutGroupState, 0));
+    assert_eq!((new.core.state().role, new.core.state().group_state_number), (Role::HostWithoutGroupState, None));
     assert_eq!(new.core.state().application_data_hash, ApplicationDataHash::NONE);
     new.core.draft_begin().unwrap();
     assert!(new.core.draft_add_member(None, OWN_NAME).is_ok());

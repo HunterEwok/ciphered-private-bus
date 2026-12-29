@@ -28,7 +28,9 @@ use super::host::{LONGEST_PATH, LinePath, decode_full_group_state, proven_line_a
 use super::log::KeyReference;
 use super::peers::{GroupStateShown, HostLineAnswer, Peer};
 use super::transmit::{Destination, Lending, TransportAddress};
-use crate::codec::{AnnouncementWithLine, HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, SliceWriter, label};
+use crate::codec::{
+    AnnouncementWithLine, HostLine, KeyAbsenceProof, LineIndex, List, OWN_MINOR_VERSION, SliceWriter, label,
+};
 use crate::status::Status;
 
 /// The section of the `HostLine`.
@@ -110,7 +112,7 @@ impl Core<'_> {
     pub(super) fn write_next_host_line(&mut self) -> Result<Option<Lending>, Failure> {
         let Some(held) = self.group else { return Ok(None) };
         while let Some(line) = self.hosted.and_then(|hosted| hosted.untold_from) {
-            let next = line.checked_add(1).filter(|next| *next < held.line_count);
+            let next = line.next().filter(|next| next.is_below(held.line_count));
             if let Some(hosted) = self.hosted.as_mut() {
                 hosted.untold_from = next;
             }
@@ -142,7 +144,7 @@ impl Core<'_> {
 
     /// Whether the host sends `device` of line `line` a `HostLine`: neither does its certificate
     /// revoke its key nor does it keep that key as copied (format 6.7, 7.3).
-    fn may_tell(&self, line: u16, device: KeyReference) -> bool {
+    fn may_tell(&self, line: LineIndex, device: KeyReference) -> bool {
         !self.hosted_marks_of(line).1 && !self.is_copied(device)
     }
 
@@ -151,7 +153,7 @@ impl Core<'_> {
     /// if the host holds a session of it. The owner key updates from the epoch of its session go with
     /// it, or else those made on this device since the group copy it became the host from; a device of an
     /// epoch from which the host no longer holds them gets nothing (format 7.4).
-    fn write_host_line_to(&mut self, line: u16, device: KeyReference) -> Result<Option<Lending>, Failure> {
+    fn write_host_line_to(&mut self, line: LineIndex, device: KeyReference) -> Result<Option<Lending>, Failure> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let hosted = self.hosted.ok_or_else(|| internal(here!()))?;
         let (suite, crypto) = self.group_crypto()?;

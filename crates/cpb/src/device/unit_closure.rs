@@ -32,7 +32,9 @@ use super::unit_session_support::external_core;
 use super::unit_session_support::{SESSION_ENTROPY_BYTE, SESSION_LOAD_PART, START, Sent, join, poll_message};
 use super::unit_state::{EARLIER, LATER, anyone, confirm_with, host_joins, host_line_message, numbered, state_limits};
 use super::unit_support::*;
-use crate::codec::{AnyMessage, MessageKind, PacketContent, SessionAnnouncement, StateRequestPacketContent};
+use crate::codec::{
+    AnyMessage, LineIndex, MessageKind, Number, PacketContent, SessionAnnouncement, StateRequestPacketContent,
+};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -59,7 +61,7 @@ fn settled(memories: &mut [Memory], group: impl FnOnce(&[Node<'_>]) -> TestGroup
     let mut nodes = nodes_in(memories, closing_config());
     let group = group(&nodes);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &group, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &group, LineIndex::at(member).unwrap());
     }
     host_joins(&mut nodes[HOST].core, &group);
     let (mut nodes, group, first_round) = settle_first_round(nodes, group);
@@ -128,7 +130,7 @@ fn the_host_stores_the_group_closure_goes_on_and_gives_it_to_the_sessions_it_hol
     assert_eq!((state.role, state.ready, state.stop_reason), (Role::HostAfterClosure, false, StopReason::None));
     assert_eq!(host.event_kinds(), [EVENT_KIND_GROUP_CLOSED]);
     // It ended its session and begins another.
-    assert_eq!(state.boot_count, boot_count + 1);
+    assert_eq!(state.boot_count, boot_count.map(|number| number.plus(1)));
     assert_eq!(confirm_with(&mut host.core, Status::Ok), [(RecordKind::BootCountAndSeed, ONLY_INDEX)]);
     assert_eq!(host.event_kinds(), [EVENT_KIND_SESSION_STARTED]);
     // The group members take it and stop.
@@ -166,7 +168,7 @@ fn a_member_behind_is_sent_the_updates_from_its_epoch_and_then_the_closure_once_
         let own = sent_by(&mut nodes[HOST]);
         assert_eq!(own.len(), 1, "its session is announced, and nothing else sent");
         assert_eq!(own[0].destination, Destination::AllDevices);
-        join(&mut nodes[FIRST].core, &groups[behind], 0);
+        join(&mut nodes[FIRST].core, &groups[behind], LineIndex::FIRST);
         let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
         give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
         let mut expected = links_of(&groups[behind..]);
@@ -179,7 +181,7 @@ fn a_member_behind_is_sent_the_updates_from_its_epoch_and_then_the_closure_once_
         // The same announcement again has the answer alone sent again.
         give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
         assert_sends(&sent_by(&mut nodes[HOST]), true, &[]);
-        join(&mut nodes[SECOND].core, last, 1);
+        join(&mut nodes[SECOND].core, last, LineIndex::of(1));
         // The member passes one epoch in each of its sessions, and then takes the closure.
         for message in &sent {
             let _ = give_to(&mut nodes, FIRST, HOST, &message.bytes);
@@ -203,7 +205,7 @@ fn a_member_of_an_epoch_whose_updates_are_dropped_is_told_so_once_and_not_the_cl
     let groups = epochs(&nodes, LINKS);
     host_starts_closed(&mut nodes[HOST], &groups, 1);
     sent_by(&mut nodes[HOST]);
-    join(&mut nodes[FIRST].core, &groups[0], 0);
+    join(&mut nodes[FIRST].core, &groups[0], LineIndex::FIRST);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
     let answer = sent_by(&mut nodes[HOST]);
@@ -225,7 +227,7 @@ fn a_member_of_the_last_epoch_that_makes_its_pipe_after_the_closure_is_sent_no_p
     let groups = epochs(&nodes, LINKS);
     host_starts_closed(&mut nodes[HOST], &groups, 1);
     sent_by(&mut nodes[HOST]);
-    join(&mut nodes[FIRST].core, &groups[LINKS], 0);
+    join(&mut nodes[FIRST].core, &groups[LINKS], LineIndex::FIRST);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
     let answer = sent_by(&mut nodes[HOST]);
@@ -249,7 +251,7 @@ fn the_host_after_the_closure_raises_no_threshold_of_transfer_numbers() {
     let mut nodes = nodes_in(&mut memories, closing_config());
     let groups = epochs(&nodes, LINKS);
     host_starts_closed(&mut nodes[HOST], &groups, 1);
-    join(&mut nodes[FIRST].core, &groups[LINKS], 0);
+    join(&mut nodes[FIRST].core, &groups[LINKS], LineIndex::FIRST);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
     let answer = sent_by(&mut nodes[HOST]);
@@ -289,7 +291,7 @@ fn the_host_takes_nothing_but_announcements_of_group_members_after_the_closure()
     let second = from_node(&first_round, SECOND);
     let other = second_session(&nodes[SECOND], &group, &second);
     let next = group.in_next_epoch(LATER);
-    let host_line = host_line_message(&numbered(group.clone(), LATER), 0);
+    let host_line = host_line_message(&numbered(group.clone(), LATER), LineIndex::FIRST);
     let long: Vec<u8> = {
         let more = [group.clone(), next.clone(), next.in_next_epoch(LATER), next.in_next_epoch(LATER)];
         host_line_with(&host_line, &links_of(&more))
@@ -326,7 +328,7 @@ fn a_device_the_last_group_state_does_not_name_gets_no_answer_after_the_closure(
     removing.sign();
     host_starts_closed(&mut nodes[HOST], &[removing], 0);
     sent_by(&mut nodes[HOST]);
-    join(&mut nodes[FIRST].core, &groups[0], 0);
+    join(&mut nodes[FIRST].core, &groups[0], LineIndex::FIRST);
     let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
     assert_discards(&mut nodes, &announcement, Rule::LineNotHeld);
 }
@@ -339,12 +341,12 @@ fn evidence_that_its_own_key_is_copied_stops_the_host_after_the_closure() {
         host_closes(&mut nodes[HOST], &group);
         sent_by(&mut nodes[HOST]);
         let own = from_node(&first_round, HOST);
-        let boot_count = nodes[HOST].core.state().boot_count + 1;
+        let boot_count = nodes[HOST].core.state().boot_count.map(|number| number.plus(1));
         let second = from_node(&first_round, SECOND);
         let session = session_in(&own);
         // Its key under another session: one of a later boot count, or a second of an earlier one.
         let copy = if by_announcement {
-            SessionAnnouncement { boot_count, ..session }
+            SessionAnnouncement { boot_count: boot_count.unwrap(), ..session }
         } else {
             SessionAnnouncement { session_key: session_in(&second).session_key, ..session }
         };
@@ -363,7 +365,7 @@ fn evidence_that_its_own_key_is_copied_stops_the_host_after_the_closure() {
 }
 
 #[test]
-fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was() {
+fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was_until_it_is_written() {
     let mut memories = memories(&closing_config(), DEVICES);
     let (mut nodes, group, _) = settled(&mut memories, one_epoch);
     let host = &mut nodes[HOST];
@@ -372,7 +374,29 @@ fn a_group_closure_whose_record_fails_leaves_the_host_as_it_was() {
     assert_eq!((host.core.state().role, host.core.state().ready), (Role::Host, true));
     assert!(host.event_kinds().is_empty());
     host.core.certify_group_state(MESSAGE_TIME).unwrap();
+    write_records(&mut host.core);
+    // It is asked for again as time passes, or when the closure comes again.
+    host.core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert_eq!(confirm_with(&mut host.core, Status::StorageFailed), [(RecordKind::GroupClosure, ONLY_INDEX)]);
+    assert_eq!(host.core.state().role, Role::Host);
     host_closes(host, &group);
+}
+
+#[test]
+fn a_group_closure_whose_record_failed_ends_the_group_once_time_passes_and_it_is_written() {
+    let mut memories = memories(&closing_config(), DEVICES);
+    let (mut nodes, group, _) = settled(&mut memories, one_epoch);
+    let host = &mut nodes[HOST];
+    give(&mut host.core, &anyone(), &group.group_closure()).unwrap();
+    let failed = poll_record(&mut host.core).unwrap();
+    host.core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(poll_record(&mut host.core).is_none());
+    host.core.handle_timeout(MESSAGE_TIME).unwrap();
+    let again = poll_record(&mut host.core).unwrap();
+    assert_eq!((again.kind, &again.bytes), (RecordKind::GroupClosure, &failed.bytes));
+    host.core.confirm_store(again.store_id, Status::Ok.value(), 0).unwrap();
+    write_records(&mut host.core);
+    assert_eq!(host.core.state().role, Role::HostAfterClosure);
 }
 
 /// The events the host reports of the group closure, after those that waited, in the session with the
@@ -394,7 +418,7 @@ fn events_of_the_closure(last: bool, waiting: usize, polled: usize) -> Vec<u32> 
     }
     host.event_kinds();
     if last {
-        host.core.boot_count = u32::MAX;
+        host.core.boot_count = Some(Number::LAST);
     }
     give(&mut host.core, &anyone(), &group.group_closure()).unwrap();
     for _ in 0..waiting {
@@ -514,6 +538,7 @@ fn a_host_whose_first_session_did_not_begin_asks_for_no_certificate() {
     let mut core = memory.core(config);
     core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
     core.set_external_device_key(u32::from(first_suite().value()), &public).unwrap();
+    take_records_again(&mut core);
     let group = group_with_host(&public).naming_recovery_key();
     for (kind, bytes) in group.host_records() {
         load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();

@@ -26,7 +26,7 @@ use super::unit_pipes_support::{HOST, Node, collect, discarded_by, give, group_o
 use super::unit_session_support::{SESSION_LOAD_PART, START};
 use super::unit_state::{EARLIER, numbered, state_limits};
 use super::unit_support::*;
-use crate::codec::MessageKind;
+use crate::codec::{LineIndex, MessageKind, Number};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -225,10 +225,11 @@ impl Storage {
         self.records.insert((kind.value(), index), bytes);
     }
 
-    /// Gives every record to `core`.
+    /// Gives every record to `core`, which is polled and told the time after each.
     pub(super) fn load_into(&self, core: &mut Core<'_>) {
         for ((kind, index), bytes) in &self.records {
             load_at(core, RecordKind::from_value(*kind).unwrap(), *index, bytes, SESSION_LOAD_PART).unwrap();
+            poll_between_records(core);
         }
     }
 
@@ -267,6 +268,7 @@ pub(super) fn new_device(memory: &mut Memory, config: Config, position: usize) -
     assert!(core.generate_device_key(suite).is_err(), "the seed is stored first");
     assert!(storage.store_next(&mut core).is_some());
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     assert!(storage.store_next(&mut core).is_some());
     let public = core.device_public_key().unwrap().to_vec();
     let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
@@ -286,7 +288,7 @@ pub(super) fn create(node: &mut Node<'_>, keys: &OwnerKeys) {
 /// Drafts the first group state on `node`, a device alone in its group.
 pub(super) fn draft_first(core: &mut Core<'_>) {
     core.draft_begin().unwrap();
-    assert_eq!(core.draft_add_member(None, OWN_NAME), Ok(0));
+    assert_eq!(core.draft_add_member(None, OWN_NAME), Ok(LineIndex::FIRST));
     core.draft_set_session_lifetime(NEW_LIFETIME).unwrap();
     core.draft_set_group_name(NEW_GROUP_NAME).unwrap();
 }
@@ -335,7 +337,7 @@ pub(super) fn managed_group(memories: &mut [Memory], config: Config) -> (Vec<Nod
     let devices = memories.iter_mut().enumerate();
     let (nodes, storages): (Vec<_>, Vec<_>) =
         devices.map(|(position, memory)| new_device(memory, config, position)).unzip();
-    let group = numbered(group_of(&nodes, u16::try_from(HOST).unwrap()), EARLIER).naming_recovery_key();
+    let group = numbered(group_of(&nodes, LineIndex::at(HOST).unwrap()), EARLIER).naming_recovery_key();
     (nodes, storages, group)
 }
 
@@ -347,7 +349,7 @@ pub(super) fn host_starts(node: &mut Node<'_>, storage: &mut Storage, group: &Te
 }
 
 /// Gives the group member at `line` of `group` its records and begins its session.
-pub(super) fn member_starts(node: &mut Node<'_>, storage: &mut Storage, group: &TestGroup, line: u16) {
+pub(super) fn member_starts(node: &mut Node<'_>, storage: &mut Storage, group: &TestGroup, line: LineIndex) {
     begins_with(node, storage, group.member_records(line));
 }
 
@@ -371,7 +373,7 @@ pub(super) fn started_devices(memories: &mut [Memory], config: Config) -> (Vec<N
         if index == HOST {
             host_starts(node, storage, &group);
         } else {
-            member_starts(node, storage, &group, u16::try_from(index).unwrap());
+            member_starts(node, storage, &group, LineIndex::at(index).unwrap());
         }
     }
     bring_up(&mut nodes, &mut storages);
@@ -419,7 +421,7 @@ fn settle_counted(nodes: &mut [Node<'_>], discarded: &mut Vec<(usize, Rule)>) ->
 }
 
 /// What a device holds: its role, epoch and group state number, and the records of its application.
-pub(super) type Held = (Role, u16, u32, Vec<(RecordKind, u32)>);
+pub(super) type Held = (Role, u16, Option<Number>, Vec<(RecordKind, u32)>);
 
 /// What `core` holds with the records of `storage`.
 pub(super) fn held(core: &Core<'_>, storage: &Storage) -> Held {
@@ -612,7 +614,10 @@ pub(super) fn write_every_part_of_every_set(
         let parts = every_part_of(*size).into_iter().flat_map(|part| WriteLost::ALL.map(|lost| (part.clone(), lost)));
         for (part, lost) in parts {
             let (role, epoch, number, _) = held_after_part_of_set(&scenario, set, &part, lost);
-            assert!(allowed.contains(&(role, epoch, number)), "set {set} {part:?} {lost:?}: {role:?} {epoch} {number}");
+            assert!(
+                allowed.contains(&(role, epoch, number)),
+                "set {set} {part:?} {lost:?}: {role:?} {epoch} {number:?}"
+            );
         }
     }
     sizes

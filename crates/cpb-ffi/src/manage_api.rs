@@ -13,7 +13,7 @@ use cpb::status::Status;
 
 use crate::core_api::{
     ApplicationDataHashFields, CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, here, left_out,
-    memory_of, outputs_given_twice, struct_size_of, with_core, with_core_read,
+    memory_of, number_or_zero, outputs_given_twice, struct_size_of, with_core, with_core_read,
 };
 use crate::fields::{given_reference, lent, write_fields};
 use crate::spans::Span;
@@ -270,7 +270,7 @@ pub unsafe extern "C" fn cpb_core_draft_add_member(
             let (number, name) = given.map_err(|status| refused(core, None, status, here!()))?;
             // NULL names this device itself.
             let line = core.draft_add_member((!code_number.is_null()).then_some(number), name)?;
-            line_index.write(line);
+            line_index.write(line.get());
             Ok(())
         })
     }
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn cpb_core_get_group_state(
                 GroupStateFields {
                     struct_size: struct_size,
                     epoch: held.epoch,
-                    group_state_number: held.group_state_number,
+                    group_state_number: number_or_zero(held.group_state_number),
                     application_data_hash: ApplicationDataHashFields::from(&held.application_data_hash),
                     group_name: lent(held.group_name),
                     line_count: held.line_count,
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn cpb_core_draft_find_member(
         with_core_read(core, |core| {
             let taken = takes_index(line_index) && !given_twice;
             let device = taken.then(|| given_reference(memory, device)).flatten().ok_or(Status::InvalidArgument)?;
-            line_index.write(core.draft_find_member(device)?);
+            line_index.write(core.draft_find_member(device)?.get());
             Ok(())
         })
     }

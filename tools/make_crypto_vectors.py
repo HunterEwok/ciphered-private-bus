@@ -34,7 +34,7 @@ from cpb_crypto import curves, gost, kem, pake, signatures, suites
 from cpb_crypto.curves import P256_ORDER, Point, PrimeCurve
 from cpb_crypto.suites import CipherSuite
 from cpb_device.short_code import CONTEXT_LABEL, SESPAKE_INDEX, SPAKE2PLUS_OF_SUITE
-from cpb_format import codec
+from cpb_format import codec, rules
 from cpb_format.schema import ROOT, Schema, load, suite_name
 
 OUTPUT_DIRECTORY = ROOT / "vectors" / "crypto"
@@ -716,7 +716,7 @@ class SuiteVectors:
         code_secret = material(self.label("code secret"), CODE_SECRET_LENGTH)
         device = self.devices["B"]
         cases = []
-        for boot_count in (0, RECEIVER_BOOT_COUNT):
+        for boot_count in (rules.FIRST_BOOT_COUNT, RECEIVER_BOOT_COUNT):
             binder_input = self.write(
                 "BinderInput",
                 {

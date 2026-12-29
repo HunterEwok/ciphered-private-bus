@@ -8,7 +8,7 @@
 
 use core::ptr::{null, null_mut};
 
-use cpb::codec::MAX_PAYLOAD_LENGTH;
+use cpb::codec::{MAX_PAYLOAD_LENGTH, Number};
 use cpb::device::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
 use cpb::device::log::KeyReference;
 use cpb::device::names::DiagnosticsMode;
@@ -643,7 +643,7 @@ fn the_payload_of_an_event_is_copied_before_the_core_is_called() {
     // SAFETY: the event is one of the test and lends bytes of the test.
     let (read, _) = unsafe { read_event(&raw const event, &mut copy) }.unwrap();
     payload.fill(0);
-    assert!(matches!(read, Event::PacketAccepted { packet_number: 1, end_of_transfer: true, .. }));
+    assert!(matches!(read, Event::PacketAccepted { packet_number: Number::FIRST, end_of_transfer: true, .. }));
     assert_eq!(copy.bytes(), b"payload");
     // No packet carries more.
     let long = [0; MAX_PAYLOAD_LENGTH + 1];

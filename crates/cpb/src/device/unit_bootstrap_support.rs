@@ -24,10 +24,10 @@ use super::unit_pipes_support::{Node, Passed, collect, device_core, device_core_
 use super::unit_session_support::{SESSION_LOAD_PART, START, external_core, join, join_as_host};
 use super::unit_state::numbered;
 use super::unit_support::{
-    Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_record, store_next,
-    test_limits,
+    Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_between_records,
+    poll_record, store_next, take_records_again, test_limits,
 };
-use crate::codec::{CipherSuite, DisplayName, MessageKind, read_message_header};
+use crate::codec::{CipherSuite, DisplayName, LineIndex, MessageKind, Number, read_message_header};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -38,9 +38,9 @@ pub(super) const NEW: usize = 1;
 /// A second new device, or a group member.
 pub(super) const OTHER: usize = 2;
 /// The line of the host.
-pub(super) const HOST_LINE: u16 = 0;
+pub(super) const HOST_LINE: LineIndex = LineIndex::FIRST;
 /// The line of a group member beside the host.
-pub(super) const MEMBER_LINE: u16 = 1;
+pub(super) const MEMBER_LINE: LineIndex = LineIndex::of(1);
 /// How long the codes of the tests are open, in seconds.
 pub(super) const VALID_SECONDS: u32 = 600;
 /// The name the new device proposes.
@@ -349,6 +349,7 @@ impl Disk {
         let mut core = memory.core(bootstrap_config());
         for (kind, index, bytes) in &self.records {
             load_at(&mut core, *kind, *index, bytes, SESSION_LOAD_PART)?;
+            poll_between_records(&mut core);
         }
         core.add_entropy(&entropy(RESTART_ENTROPY_BYTE)).unwrap();
         Ok(Node {
@@ -364,7 +365,9 @@ impl Disk {
 /// Starts the session of `node` and writes the records of it.
 pub(super) fn start_on(node: &mut Node<'_>, disk: &mut Disk) -> Result<(), Status> {
     let started = node.core.start_session(START);
-    store_on(node, disk);
+    if node.core.serves() {
+        store_on(node, disk);
+    }
     started
 }
 
@@ -386,6 +389,7 @@ fn device_on<'m>(memory: &'m mut Memory, position: usize, disk: &mut Disk) -> No
     assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
     disk.apply(store_next(&mut core));
     core.generate_device_key(suite).unwrap();
+    take_records_again(&mut core);
     disk.apply(store_next(&mut core));
     let public = core.device_public_key().unwrap().to_vec();
     let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
@@ -413,7 +417,7 @@ pub(super) fn settle_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) -> (SentKind
 }
 
 /// A host whose group of the group state `number` holds it alone, and a new device, each with its disk.
-pub(super) fn pair_on_disks(memories: &mut [Memory], number: u32) -> (Vec<Node<'_>>, Vec<Disk>, TestGroup) {
+pub(super) fn pair_on_disks(memories: &mut [Memory], number: Number) -> (Vec<Node<'_>>, Vec<Disk>, TestGroup) {
     let mut disks = vec![Disk::default(); memories.len()];
     let mut nodes: Vec<Node<'_>> = memories
         .iter_mut()
@@ -458,7 +462,7 @@ pub(super) fn bootstrap_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) {
 }
 
 /// The group of the host of `nodes` and the new device in the group state `number`, which names both.
-pub(super) fn naming_new_device(nodes: &[Node<'_>], number: u32) -> TestGroup {
+pub(super) fn naming_new_device(nodes: &[Node<'_>], number: Number) -> TestGroup {
     let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
     numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_recovery_key(), number)
 }

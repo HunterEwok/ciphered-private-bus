@@ -26,7 +26,7 @@ use cpb::codec::MessageKind;
 use cpb::device::events::{
     EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_SUSPENSION_CHANGED, EVENT_KIND_TRANSFER_OPENED,
 };
-use cpb::device::names::KeyLocation;
+use cpb::device::names::{KeyLocation, RecordKind};
 use cpb::device::session::{PURPOSE_SESSION_ANNOUNCEMENT, SIGNING_KEY_DEVICE};
 use cpb::status::Status;
 
@@ -195,6 +195,19 @@ fn parts_of_host(exchange: u8) -> Vec<CarriedPart> {
     parts
 }
 
+/// The record that `device` wrote in the startup in which it was named `key`, held outside.
+fn record_of_external_key(device: usize, limits: CoreLimits, key: &[u8]) -> Vec<u8> {
+    let first = fresh_device(SUITE, device, KeyLocation::External, limits);
+    store_all(first.core);
+    let suite = u32::from(SUITE.value());
+    // SAFETY: the core is live and the bytes are the test's.
+    let named = unsafe { cpb_core_set_external_device_key(first.core, suite, key.as_ptr(), key.len()) };
+    assert_eq!(status(named), Status::Ok);
+    let [(kind, record)] = <[(u32, Vec<u8>); 1]>::try_from(written_records(first.core)).unwrap();
+    assert_eq!(kind, RecordKind::DeviceKey.value());
+    record
+}
+
 /// The device of line `device` of the group, with `limits`, with its records given back and its session
 /// started.
 pub(crate) fn device_of_group(device: usize, limits: CoreLimits) -> Device {
@@ -202,22 +215,17 @@ pub(crate) fn device_of_group(device: usize, limits: CoreLimits) -> Device {
     let made = fresh_device(SUITE, device, location, limits);
     let core = made.core;
     for entry in entries().iter().filter(|entry| entry.device == device) {
-        // SAFETY: the core is live and the bytes are the file's.
-        let given = unsafe {
-            if entry.what == ENTRY_EXTERNAL_KEY {
-                store_all(core);
-                cpb_core_set_external_device_key(
-                    core,
-                    u32::from(SUITE.value()),
-                    entry.bytes.as_ptr(),
-                    entry.bytes.len(),
-                )
-            } else {
-                assert_eq!(entry.what, ENTRY_RECORD);
-                let length = u64::try_from(entry.bytes.len()).unwrap();
-                cpb_core_load_record(core, entry.kind, entry.index, length, 0, entry.bytes.as_ptr(), entry.bytes.len())
-            }
+        let named;
+        let (kind, bytes) = if entry.what == ENTRY_EXTERNAL_KEY {
+            named = record_of_external_key(device, limits, entry.bytes);
+            (RecordKind::DeviceKey.value(), &named[..])
+        } else {
+            assert_eq!(entry.what, ENTRY_RECORD);
+            (entry.kind, entry.bytes)
         };
+        let length = u64::try_from(bytes.len()).unwrap();
+        // SAFETY: the core is live and the bytes are the test's.
+        let given = unsafe { cpb_core_load_record(core, kind, entry.index, length, 0, bytes.as_ptr(), bytes.len()) };
         assert_eq!(status(given), Status::Ok, "entry of kind {} of device {device}", entry.kind);
     }
     store_all(core);

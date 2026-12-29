@@ -19,12 +19,16 @@ use super::copied::REFERENCE_FORM;
 use super::events::{EVENT_KIND_ADMISSION_REQUEST_HELD, EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED, Event};
 use super::log::KeyReference;
 use super::names::{LogLevel, RecordKind, Role, Rule, StopReason};
+use super::receive::rule_of;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_pipes_support::{Node, collect, fill_events, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START, join_as_host};
 use super::unit_support::{Memory, built_suites, first_suite, load_at, poll_record};
-use crate::codec::{AnyMessage, BootstrappingCodeNamedDevice, MAX_DISPLAY_NAME_LENGTH, MessageKind, OWN_MINOR_VERSION};
+use crate::codec::{
+    AnyMessage, BootstrappingCodeNamedDevice, MAX_DISPLAY_NAME_LENGTH, MAX_TAIL_LENGTH, MessageKind, Number,
+    OWN_MINOR_VERSION,
+};
 use crate::status::Status;
 
 /// A host and one new device.
@@ -32,7 +36,7 @@ const PAIR: usize = 2;
 /// A host and two new devices.
 const THREE: usize = 3;
 /// The group state of the host.
-const SHOWN: u32 = 2;
+const SHOWN: Number = Number::of(2);
 /// Milliseconds of a second.
 const MILLISECONDS: u64 = 1000;
 /// The bit flipped to make another value of a field.
@@ -185,6 +189,25 @@ fn a_message_of_the_exchange_counts_once() {
 }
 
 #[test]
+fn a_second_answer_of_a_host_is_checked_for_its_code_number_first() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let answer = message_of_bootstrapping(&mut nodes, HOST, MessageKind::BootstrapHostAnnouncement).bytes;
+    let AnyMessage::BootstrapHostAnnouncement(read) = AnyMessage::decode(&answer, first_suite()).unwrap() else {
+        panic!();
+    };
+    let start = read.code_number.as_ptr().addr() - answer.as_ptr().addr();
+    let mut of_another_code = answer.clone();
+    of_another_code[start] = !of_another_code[start];
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of_another_code), Err(Rule::BootstrappingCode));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &answer), Ok(()));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &of_another_code), Err(Rule::BootstrappingCode));
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &answer), Err(Rule::Once));
+}
+
+#[test]
 fn the_host_answers_again_only_the_same_message_of_the_same_session() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);
@@ -310,7 +333,7 @@ fn a_new_device_begins_with_a_code_and_a_name_that_are_whole() {
     let new = &mut nodes[NEW].core;
     for (code, name) in [(&code[..], &[][..]), (&code, &too_long), (&code[1..], PROPOSED_NAME), (&[], PROPOSED_NAME)] {
         assert_eq!(new.start_bootstrapping(START, code, name), Err(Status::InvalidArgument));
-        assert_eq!(new.state().boot_count, 0, "no session began");
+        assert_eq!(new.state().boot_count, None, "no session began");
     }
     new.start_bootstrapping(START, &code, &longest).unwrap();
     assert_eq!(settle_all(&mut nodes).1, []);
@@ -326,7 +349,7 @@ fn the_longest_code_and_name_of_every_suite_have_a_place() {
         let (mut nodes, _) = host_and_new_of(suite, &mut memories);
         let device = nodes[NEW].device();
         let (code, _) = issue(&mut nodes[HOST], Some(&device));
-        assert_eq!(code.len() + name.len(), own_code_length(suite), "{suite:?}");
+        assert_eq!(code.len() + MAX_TAIL_LENGTH + name.len(), own_code_length(suite), "{suite:?}");
         assert_eq!(nodes[NEW].core.areas.own_code.len(), longest, "{suite:?}");
         assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, &name), Ok(()), "{suite:?}");
         assert_eq!(settle_all(&mut nodes).1, [], "{suite:?}");
@@ -335,18 +358,17 @@ fn the_longest_code_and_name_of_every_suite_have_a_place() {
 }
 
 #[test]
-fn a_code_of_a_later_minor_version_that_is_too_long_for_its_place_begins_nothing() {
-    let longest = built_suites().into_iter().map(own_code_length).max().unwrap();
+fn a_code_of_a_later_minor_version_with_too_long_a_tail_begins_nothing() {
     let name = vec![b'n'; MAX_DISPLAY_NAME_LENGTH];
     for suite in built_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
         let (mut nodes, _) = host_and_new_of(suite, &mut memories);
         let device = nodes[NEW].device();
         let (code, _) = issue(&mut nodes[HOST], Some(&device));
-        // The code as a later minor version writes it, with a field after those of this one: the smallest that
-        // has no place beside the longest name, and one byte less.
+        // The code as a later minor version writes it, with more fields after those of this one than any version
+        // has, and one byte less.
         let Ok(AnyMessage::BootstrappingCodeNamedDevice(read)) = AnyMessage::decode(&code, suite) else { panic!() };
-        let too_long = vec![0; longest - own_code_length(suite) + 1];
+        let too_long = [0; MAX_TAIL_LENGTH + 1];
         let later = |tail| {
             let read = BootstrappingCodeNamedDevice { minor_version: OWN_MINOR_VERSION + 1, tail, ..read };
             let mut bytes = Bytes::default();
@@ -357,7 +379,7 @@ fn a_code_of_a_later_minor_version_that_is_too_long_for_its_place_begins_nothing
         let new = &mut nodes[NEW].core;
         assert_eq!(new.start_bootstrapping(START, &refused, &name), Err(Status::Capacity), "{suite:?}");
         assert_eq!(new.last_error().unwrap().rule, Rule::Capacity, "{suite:?}");
-        assert!(new.bootstrapping.is_none() && new.state().boot_count == 0, "{suite:?}");
+        assert!(new.bootstrapping.is_none() && new.state().boot_count.is_none(), "{suite:?}");
         assert_eq!(new.start_bootstrapping(START, &taken, &name), Ok(()), "{suite:?}");
     }
 }
@@ -394,7 +416,7 @@ fn a_new_device_takes_no_group_that_names_its_own_confirming_key_as_its_recovery
             let new = &mut nodes[NEW].core;
             assert_eq!(new.start_bootstrapping(START, &code, PROPOSED_NAME), Err(Status::InvalidArgument));
             assert_eq!(new.last_error().unwrap().rule, Rule::RecoveryKey);
-            assert_eq!(new.state().boot_count, 0, "no session began");
+            assert_eq!(new.state().boot_count, None, "no session began");
         }
         // With a code of the new device, the announcement of the host is the first to name the Group.
         let own = issue_own(&mut nodes[NEW]);
@@ -403,6 +425,55 @@ fn a_new_device_takes_no_group_that_names_its_own_confirming_key_as_its_recovery
         let answer = message_of_bootstrapping(&mut nodes, HOST, MessageKind::BootstrapHostAnnouncement);
         assert_eq!(deliver(&mut nodes, NEW, HOST, &answer.bytes), Err(Rule::RecoveryKey));
         assert!(nodes[NEW].core.group_records.next_group.is_none());
+    }
+}
+
+#[test]
+fn a_message_longer_than_the_area_of_a_kind_its_suite_does_not_define_is_of_an_unknown_kind() {
+    use crate::codec::{MESSAGE_HEADER_LENGTH, OWN_MAJOR_VERSION};
+    let config = bootstrap_config();
+    for suite in config.suites() {
+        let mut has_undefined = false;
+        let mut memories = memories(&config, PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+        let length = u32::try_from(nodes[HOST].core.areas.message_in.len()).unwrap();
+        for kind in (0..=u8::MAX).filter_map(MessageKind::from_value).filter(|kind| *kind != MessageKind::Packet) {
+            // Its length field also says one byte less than comes: the kind is checked first.
+            let mut message = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value()];
+            message.extend_from_slice(&length.to_be_bytes());
+            message.resize(MESSAGE_HEADER_LENGTH + nodes[HOST].core.areas.message_in.len() + 1, 0);
+            let read = AnyMessage::decode(&message, suite).map(|_| ()).unwrap_err();
+            let rule = if rule_of(&read) == Rule::UnknownKind { Rule::UnknownKind } else { Rule::Length };
+            for to in [HOST, NEW] {
+                let from = PAIR - 1 - to;
+                assert_eq!(deliver(&mut nodes, to, from, &message), Err(rule), "{suite:?} {kind:?} {to}");
+            }
+            has_undefined |= rule == Rule::UnknownKind;
+        }
+        // The suites whose short bootstrapping code ends without a confirmation of the device define no such kind.
+        assert_eq!(has_undefined, suite.lengths().short_code_device_confirmation.is_none(), "{suite:?}");
+    }
+}
+
+#[cfg(feature = "suite-0x0005")]
+#[test]
+fn a_new_device_calls_a_packet_heavier_than_any_of_its_suite_malformed() {
+    use super::unit_pipes::most_sealed_bytes;
+    use crate::codec::{CipherSuite, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH};
+    let suite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    let most = most_sealed_bytes(suite);
+    for (sealed, rule) in [(most, Rule::Capacity), (most + 1, Rule::Malformed)] {
+        let mut packet = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, MessageKind::Packet.value()];
+        packet.resize(PACKET_HEADER_LENGTH + sealed, 0);
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &packet), Err(rule), "{sealed} sealed bytes");
     }
 }
 
@@ -727,7 +798,7 @@ fn a_code_that_names_the_group_of_another_epoch_is_not_answered() {
     let suite = first_suite();
     // The code as a host of the epoch after wrote it, with the same secret.
     let read = read_code(&code, suite).unwrap();
-    let next = group.naming_recovery_key().in_next_epoch(1);
+    let next = group.naming_recovery_key().in_next_epoch(Number::FIRST);
     let host = nodes[HOST].device();
     let names = CodeNames::ByHost { group: next.group(), host: host.as_bytes(), new_device: None };
     let mut other = Bytes::default();

@@ -134,6 +134,18 @@ impl RandomSource {
         !matches!(self.startup, Startup::None)
     }
 
+    /// Whether the seed of this startup is made or can be.
+    ///
+    /// # Errors
+    ///
+    /// [`NotReady::NeedsEntropy`], as [`Self::make_startup_seed`] would give.
+    pub(crate) const fn check_startup_seed(&self) -> Result<(), NotReady> {
+        if !self.startup_seed_made() && self.persistent.is_none() && matches!(self.pool, Pool::Gathering) {
+            return Err(NotReady::NeedsEntropy);
+        }
+        Ok(())
+    }
+
     /// The number of the latest seed of this startup made, 0 before the first: a record written
     /// now holds the working state after it.
     #[must_use]

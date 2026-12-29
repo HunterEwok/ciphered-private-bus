@@ -26,7 +26,7 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join, join_as_host, poll_message};
 use super::unit_state::{EARLIER, LATER, numbered};
 use super::unit_support::*;
-use crate::codec::{EvidencePacketContent, PacketContent};
+use crate::codec::{EvidencePacketContent, LineIndex, PacketContent};
 use crate::status::Status;
 
 /// Gives `node` the records of the host of `group` and `more`, each a kind and its record, and
@@ -52,7 +52,7 @@ fn all_written(node: &mut Node<'_>) -> Vec<Polled> {
 }
 
 /// The lines each group state certificate among `records` revokes.
-fn revoked_lines(records: &[Polled]) -> Vec<Vec<u16>> {
+fn revoked_lines(records: &[Polled]) -> Vec<Vec<LineIndex>> {
     records
         .iter()
         .filter(|polled| polled.kind == RecordKind::GroupStateCertificate)
@@ -69,7 +69,7 @@ fn hosted_with_reference(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, 
     starts_as_host(&mut nodes[HOST], &group, &[(RecordKind::CopiedKeyReference, &reference)]);
     assert_eq!(revoked_lines(&all_written(&mut nodes[HOST])), [[FIRST_LINE]], "the first certificate, and only it");
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &group, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &group, LineIndex::at(member).unwrap());
     }
     let first_round = announcements(&mut nodes);
     for message in &first_round {
@@ -157,7 +157,7 @@ fn a_host_restarted_with_a_certificate_that_does_not_revoke_a_key_it_keeps_as_co
     let group = group_of(&nodes, HOST_LINE);
     starts_as_host(&mut nodes[HOST], &group, &[]);
     let records = all_written(&mut nodes[HOST]);
-    assert_eq!(revoked_lines(&records), [[0_u16; 0]]);
+    assert_eq!(revoked_lines(&records), [vec![]]);
     let issued = records.into_iter().find(|polled| polled.kind == RecordKind::GroupStateCertificate).unwrap().bytes;
     let reference = reference_record(&nodes[FIRST]);
     let mut memory = Memory::new(&copied_host_config(), PIPE_FILL_BYTE);
@@ -193,7 +193,7 @@ fn a_key_reference_still_being_written_when_the_device_becomes_the_host_revokes_
     let mut nodes = nodes_in(&mut memories, copied_host_config());
     let group = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
-        join(&mut nodes[member].core, &group, u16::try_from(member).unwrap());
+        join(&mut nodes[member].core, &group, LineIndex::at(member).unwrap());
     }
     join_as_host(&mut nodes[HOST].core, &group);
     let first_round = announcements(&mut nodes);
@@ -225,7 +225,7 @@ fn a_key_reference_still_being_written_when_the_device_becomes_the_host_revokes_
     let reference = poll_record(&mut nodes[SECOND].core).unwrap();
     assert_reference_record(&reference, FIRST_SLOT, &nodes[FIRST]);
     // Before that record is confirmed, a later group state names the second member its host.
-    let second_line = u16::try_from(SECOND).unwrap();
+    let second_line = LineIndex::at(SECOND).unwrap();
     let hosting = numbered(group_of(&nodes, second_line), LATER);
     becomes_the_host_of(&mut nodes[SECOND].core, &hosting);
     nodes[SECOND].core.advance_and_log();

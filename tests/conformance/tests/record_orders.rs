@@ -2,8 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The application gives the records back in any order (api.md 3.1, step 3) and may poll the core after each
-//! of them, as after every input (api.md 3.2): in each role a device takes them all and is, once it has
-//! started, the device it is when the records come in the order of their names and nothing is polled between
+//! of them, as after every input (api.md 3.2), or tell it the time: in each role a device takes them all and is, once
+//! it has started, the device it is when the records come in the order of their names and nothing is called between
 //! them. A command that the application calls between the first of them and the start, at which the core takes
 //! them, is refused and changes nothing of that. A call that gives a device its key takes the records too, where
 //! that of a key is not among them: such a device is new, and holds nothing but what is written when it is made.
@@ -15,14 +15,20 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use cpb_conformance::captured::{Captured, bytes_of, join};
 use cpb_conformance::catalog::short_code_digits;
 use cpb_conformance::core_commands::{Arguments, Command, arguments, donor, invoke};
-use cpb_conformance::group::{application_data_hash_of, draft_first_state, state_of, step, step_ok};
-use cpb_conformance::manage::{approve_draft, give_group_copy, last_group_copy, update_owner_key_on};
-use cpb_conformance::observe::{asks_to_store, required};
-use cpb_conformance::states::{DeviceState, Subject, reach};
+use cpb_conformance::group::{
+    application_data_hash_of, draft_first_state, group_with_members, settle_network, state_of, step, step_ok,
+};
+use cpb_conformance::manage::{
+    FormerHost, approve_draft, give_group_copy, last_group_copy, move_host, update_owner_key_on,
+};
+use cpb_conformance::observe::{asks_to_store, holds_record, required};
+use cpb_conformance::runs::member_at;
+use cpb_conformance::states::{DeviceState, Subject, expect_state, reach};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::commands::{ShownGroupState, ShownLine};
 use cpb_simulator::results::Outcome;
@@ -34,6 +40,9 @@ use cpb_sys::{cpb_group_state_source, cpb_key_location, cpb_record_kind, cpb_rol
 const SEED: u64 = 0x414e_594f_5244_4552;
 
 const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
+const COPIED_KEY_EVIDENCE: cpb_record_kind = cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE;
+const COPIED_KEY_REFERENCE: cpb_record_kind = cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE;
+const GROUP: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP;
 const DEVICE_KEY: cpb_record_kind = cpb_record_kind::CPB_RECORD_DEVICE_KEY;
 const BOOT_COUNT_AND_SEED: cpb_record_kind = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
 const SHORT_CODE_REGISTRATION: cpb_record_kind = cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION;
@@ -62,10 +71,16 @@ enum With {
     ACopy,
     /// It took a group copy, and the group owner updated the owner key on it.
     ACopyAndAnOwnerKeyUpdate,
+    /// It was a group member that passed evidence of a copied key on to the host; then the group owner moved the host
+    /// to it, and the former host passed the evidence on to it: it holds the evidence, which the host keeps, and the
+    /// key reference, which it kept as a group member (format 7.3, 11.6; api.md A.3).
+    EvidenceItHadPassedOn,
+    /// It was the host until the group owner moved the host to another device.
+    ANewHostInItsPlace,
 }
 
 /// The devices whose records are given back.
-const HOLDERS: [(DeviceState, With); 14] = [
+const HOLDERS: [(DeviceState, With); 16] = [
     (DeviceState::NewDevice, With::Nothing),
     (DeviceState::HostWithoutGroupState, With::Nothing),
     (DeviceState::HostWithoutGroupState, With::AnApprovalNotTaken),
@@ -79,6 +94,8 @@ const HOLDERS: [(DeviceState, With); 14] = [
     (DeviceState::Member, With::Nothing),
     (DeviceState::Host, With::Nothing),
     (DeviceState::HostAfterClosure, With::Nothing),
+    (DeviceState::Host, With::EvidenceItHadPassedOn),
+    (DeviceState::Member, With::ANewHostInItsPlace),
     (DeviceState::Stopped, With::Nothing),
 ];
 
@@ -141,10 +158,45 @@ struct Off {
     records: RecordStore,
 }
 
+/// A group whose host moved from a device that stays a group member. Both had taken evidence that the key of another
+/// device is copied: the subject is the new host, or the former one.
+fn after_a_move(world: &mut World, test: &str, state: DeviceState) -> Result<Subject, Failure> {
+    const ONE_MEMBER: usize = 1;
+    let captured = Captured::attach(world)?;
+    let mut group = group_with_members(world, test, life_cycle_suite(), ONE_MEMBER)?;
+    let copied = join(world, test, &captured, &mut group, "copied member")?;
+    let (former, new_host) = (group.host.clone(), member_at(&group, 0)?);
+    let call = world.start_session(new_host.device)?;
+    step_ok(world, test, "api.md 4.3", call)?;
+    captured.command(world, &copied, "start_session", [])?;
+    settle_network(world, test)?;
+    let evidence = bytes_of(&captured.command(world, &copied, "evidence", [])?, "bytes")?;
+    let _ = world.inject(Participant::Device(new_host.device), &copied.address, evidence)?;
+    settle_network(world, test)?;
+    move_host(world, test, &mut group, &new_host, FormerHost::Stays)?;
+    let device = if state == DeviceState::Host { new_host.device } else { former.device };
+    let kept = [COPIED_KEY_EVIDENCE, COPIED_KEY_REFERENCE].map(|kind| holds_record(world, new_host.device, kind));
+    step(
+        world,
+        test,
+        "format 7.3, 11.6; api.md A.3",
+        "the new host, which kept the key reference as a group member, takes the evidence from the former host and \
+         keeps it",
+        &format!("(evidence, reference) held {kept:?}"),
+        kept == [true; 2],
+    )?;
+    expect_state(world, test, device, state)?;
+    Ok(Subject { group, device, state, held: Vec::new() })
+}
+
 /// Brings a device into `state`, lets it take what `with` says and takes its power away.
 fn off_after(test: &str, state: DeviceState, with: With) -> Result<Off, Failure> {
     let mut world = World::new(SEED);
-    let subject = reach(&mut world, test, state, life_cycle_suite())?;
+    let subject = if matches!(with, With::EvidenceItHadPassedOn | With::ANewHostInItsPlace) {
+        after_a_move(&mut world, test, state)?
+    } else {
+        reach(&mut world, test, state, life_cycle_suite())?
+    };
     let (group, device) = (&subject.group, subject.device);
     if with == With::AnApprovalNotTaken {
         draft_first_state(&mut world, test, device)?;
@@ -253,6 +305,9 @@ fn orders(count: usize) -> Vec<RecordOrder> {
     whole.into_iter().chain((0..count).map(RecordOrder::First)).chain((0..count).map(RecordOrder::Last)).collect()
 }
 
+/// What `asked_while_loading` says of a device that asked for nothing.
+const NOTHING_ASKED: &str = "nothing";
+
 /// What the device asked to write and to delete while its records were given back, by the kinds and the
 /// indexes, for a result line.
 fn asked_while_loading(world: &World, device: usize, mark: usize) -> String {
@@ -261,7 +316,7 @@ fn asked_while_loading(world: &World, device: usize, mark: usize) -> String {
         .into_iter()
         .map(|(name, writes)| format!("{} {:?} [{}]", if writes { "write" } else { "delete" }, name.kind, name.index))
         .collect();
-    if asked.is_empty() { "nothing".to_owned() } else { asked.join(", ") }
+    if asked.is_empty() { NOTHING_ASKED.to_owned() } else { asked.join(", ") }
 }
 
 /// Each device of `HOLDERS` gets its records back in every one of `orders`, with the core polled after each
@@ -563,6 +618,180 @@ fn a_call_for_a_device_key_refuses_records_of_no_new_device() -> Result<(), Fail
                 if record(world, claim, &observed, held)? == Outcome::Failed {
                     failed.push(observed);
                 }
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The parts of the records `names` after which the time is told: the device key with each other record, and the
+/// first ones in the order of their names and in its reverse. None holds the record of the Group, without which no
+/// device has a group.
+fn parts_without_the_group(names: &[RecordName]) -> Vec<Vec<RecordName>> {
+    let key = names.iter().copied().find(|name| name.kind == DEVICE_KEY.0);
+    let others = names.iter().copied().filter(|name| name.kind != DEVICE_KEY.0);
+    let with_the_key = others.filter_map(|other| key.map(|key| vec![key, other]));
+    let first = [RecordOrder::ByName, RecordOrder::Reversed]
+        .into_iter()
+        .flat_map(|order| (1..names.len()).map(move |count| (order, count)))
+        .map(|(order, count)| split_at(names.to_vec(), order, count).0);
+    let parts: BTreeSet<Vec<RecordName>> = with_the_key.chain(first).collect();
+    parts.into_iter().filter(|part| part.iter().all(|name| name.kind != GROUP.0)).collect()
+}
+
+/// The time is told while records are given back and that of the Group is not among them yet, as it is when a
+/// platform calls back in the middle of a startup. The core takes nothing from the records that are there and asks
+/// for nothing: above all it deletes none of them as left over. It takes the others and starts as the same device.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_time_told_between_records_deletes_none_and_ends_no_loading() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/record_orders.rs::the_time_told_between_records_deletes_none_and_ends_no_loading";
+    let mut failed = Vec::new();
+    for (state, with) in HOLDERS {
+        let mut off = off_after(TEST, state, with)?;
+        let plain = Start { record_order: RecordOrder::ByName, ..Start::default() };
+        let expected = match starts(&mut off, plain)? {
+            Ok(expected) => expected,
+            Err(refused) => {
+                failed.push(format!("{}, {with:?}: records given back without the time: {refused}", state.name()));
+                continue;
+            }
+        };
+        let names = off.records.names();
+        for part in parts_without_the_group(&names) {
+            let others: Vec<RecordName> = names.iter().copied().filter(|name| !part.contains(name)).collect();
+            let mut asked = String::new();
+            let came = starts_after(&mut off, |world, device| {
+                let begun = world.prepare_device(device, Start { first_records: 0, ..Start::default() })?;
+                let given = world.give_back(device, &part)?;
+                let mark = world.mark();
+                let told = world.tell_time(device, world.now)?;
+                asked = asked_while_loading(world, device, mark);
+                // The application did what the core asked for: the records are those of the device no more.
+                let holder = world.devices.get(device).ok_or("no such device")?;
+                if names.iter().any(|name| holder.store.get(*name).is_none()) {
+                    return Err(Failure::from("a record is deleted"));
+                }
+                Ok(vec![begun, given, told, world.give_back(device, &others)?])
+            });
+            let (told, held) = match &came {
+                Ok(Ok(started)) => {
+                    let differs = started.differs_in(&expected);
+                    (format!("role {:?}; it differs in {differs:?}", started.role), differs.is_empty())
+                }
+                Ok(Err(refused)) => (refused.clone(), false),
+                Err(failure) => (format!("{failure:?}"), false),
+            };
+            let kinds: Vec<_> = part.iter().map(|name| (cpb_record_kind(name.kind), name.index)).collect();
+            let observed = format!(
+                "{}, {with:?}, the time told after {kinds:?} of {} records: asked for {asked}; then {told}",
+                state.name(),
+                names.len()
+            );
+            let claim = required(
+                TEST,
+                &[],
+                "api.md 3.1, 5.2; format C.3 startup",
+                "cpb_core_handle_timeout before the record of the Group is given back returns CPB_STATUS_OK and gives \
+                 rise to no store request; each later cpb_core_load_record returns CPB_STATUS_OK, and the device then \
+                 starts as the one it is without that call: the same role, epoch, group state, boot count and records",
+            );
+            let is_quiet = asked == NOTHING_ASKED;
+            if record(&off.world, claim, &observed, held && is_quiet)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Gives back the records `names` one by one and tells the time after each, or only after the last if
+/// `after_the_last_alone` says so. Gives the calls until one does not return `CPB_STATUS_OK`, and notes in `asked` what
+/// the core asked to write or to delete before the last record.
+fn load_telling_the_time(
+    world: &mut World,
+    device: usize,
+    (names, after_the_last_alone): (&[RecordName], bool),
+    asked: &mut Vec<String>,
+) -> Result<Vec<Call>, Failure> {
+    let mut calls = vec![world.prepare_device(device, Start { first_records: 0, ..Start::default() })?];
+    for (place, name) in names.iter().enumerate() {
+        let is_last = place.saturating_add(1) == names.len();
+        let after = (cpb_record_kind(name.kind), name.index);
+        if world.devices.get(device).ok_or("no such device")?.store.get(*name).is_none() {
+            return Err(Failure::from(format!("the record {after:?} is deleted before it is given back; {asked:?}")));
+        }
+        let mark = world.mark();
+        calls.push(world.give_back(device, &[*name])?);
+        if is_last || !after_the_last_alone {
+            calls.push(world.tell_time(device, world.now)?);
+        }
+        let while_loading = asked_while_loading(world, device, mark);
+        if !is_last && while_loading != NOTHING_ASKED {
+            asked.push(format!("{while_loading} after {after:?}"));
+        }
+        if calls.iter().any(|call| !call.is_ok()) {
+            asked.push(format!("a call after {after:?} was refused"));
+            break;
+        }
+    }
+    Ok(calls)
+}
+
+/// The time is told after each record given back, that of the Group among them, in the order of the names of the
+/// records and in its reverse. The core cannot know that more records come, and asks to write and to delete nothing
+/// before the last of them: the evidence of a copied key, which only the host keeps beside the key reference, is not left
+/// over because the records do not show yet that the device is the host. A host without a group state takes its records
+/// when it is told the time (api.md 3.1), so it is told the time after the last of them alone.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_time_told_after_each_record_asks_for_nothing_and_changes_nothing() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/record_orders.rs::the_time_told_after_each_record_asks_for_nothing_and_changes_nothing";
+    let mut failed = Vec::new();
+    for (state, with) in HOLDERS {
+        let mut off = off_after(TEST, state, with)?;
+        let plain = Start { record_order: RecordOrder::ByName, ..Start::default() };
+        let expected = match starts(&mut off, plain)? {
+            Ok(expected) => expected,
+            Err(refused) => {
+                failed.push(format!("{}, {with:?}: records given back without the time: {refused}", state.name()));
+                continue;
+            }
+        };
+        // One of them becomes the host only once it takes the group state that the group owner approved on it.
+        let after_the_last_alone = state == DeviceState::HostWithoutGroupState || expected.role == WITHOUT_GROUP_STATE;
+        for record_order in [RecordOrder::ByName, RecordOrder::Reversed] {
+            let (names, _) = split_at(off.records.names(), record_order, off.records.len());
+            let mut asked = Vec::new();
+            let came = starts_after(&mut off, |world, device| {
+                load_telling_the_time(world, device, (&names, after_the_last_alone), &mut asked)
+            });
+            let (told, held) = match &came {
+                Ok(Ok(started)) => {
+                    let differs = started.differs_in(&expected);
+                    (format!("role {:?}; it differs in {differs:?}", started.role), differs.is_empty())
+                }
+                Ok(Err(refused)) => (refused.clone(), false),
+                Err(failure) => (format!("{failure:?}"), false),
+            };
+            let observed = format!(
+                "{}, {with:?}, {} records, {record_order:?}, the time told after {}: asked for {asked:?}; then {told}",
+                state.name(),
+                names.len(),
+                if after_the_last_alone { "the last" } else { "each" }
+            );
+            let claim = required(
+                TEST,
+                &[],
+                "api.md 3.1, 5.2, A.3; format C.3 startup",
+                "each cpb_core_load_record, and each cpb_core_handle_timeout called between two of them, returns \
+                 CPB_STATUS_OK, and before the last record the core asks to write and to delete nothing; the device \
+                 then starts as the one it is without those calls: the same role, epoch, group state, boot count and \
+                 records",
+            );
+            if record(&off.world, claim, &observed, held && asked.is_empty())? == Outcome::Failed {
+                failed.push(observed);
             }
         }
     }

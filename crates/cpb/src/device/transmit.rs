@@ -13,7 +13,9 @@ use super::pipes::{AnswerFrom, AnswerStage, SECTION_PIPES, answer};
 use super::sending_chain::SendingChain;
 use super::session::{Announcing, held_group};
 use super::{Core, Phase, group};
-use crate::codec::{Announcement, AnnouncementWithLine, Element, OWN_MINOR_VERSION, SessionAnnouncement, SliceWriter};
+use crate::codec::{
+    Announcement, AnnouncementWithLine, Element, Number, OWN_MINOR_VERSION, SessionAnnouncement, SliceWriter,
+};
 use crate::status::Status;
 
 /// `CPB_MAX_TRANSPORT_ADDRESS_LENGTH`: the longest transport address the core keeps.
@@ -143,6 +145,11 @@ impl Lending {
         Self { destination, length, offset: 0, chain }
     }
 
+    /// Whether it goes to `device`.
+    pub(super) fn goes_to(&self, device: KeyReference) -> bool {
+        matches!(self.destination, Destination::Device { device: to, .. } if to == device)
+    }
+
     /// Whether it is a packet to the session of slot `slot` that is sealed as it is lent.
     pub(super) fn is_sealed_for(&self, slot: usize) -> bool {
         self.chain.as_ref().is_some_and(|chain| chain.is_packet_of(slot))
@@ -168,9 +175,10 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`]; `CPB_STATUS_INTERNAL` for a defect.
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record; `CPB_STATUS_INTERNAL` for a
+    /// defect.
     pub fn poll_transmit(&mut self) -> Result<Option<TransmitPart<'_>>, Status> {
-        let result = self.check_not_wiped().map(|()| self.advance_and_log()).and_then(|()| self.next_transmit_part());
+        let result = self.check_serves().map(|()| self.advance_and_log()).and_then(|()| self.next_transmit_part());
         let Some(lent) = self.finish(result)? else {
             return Ok(None);
         };
@@ -370,7 +378,7 @@ impl Core<'_> {
 
     /// Writes the own session announcement: a group member's inside an `AnnouncementWithLine`
     /// with its own line, the host's and a bootstrapped device's alone (format 7.5; C.3).
-    fn write_own_announcement(&mut self, boot_count: u32) -> Result<usize, Failure> {
+    fn write_own_announcement(&mut self, boot_count: Number) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_SESSION, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let suite = held.suite;

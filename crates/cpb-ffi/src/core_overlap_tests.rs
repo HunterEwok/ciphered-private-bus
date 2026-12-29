@@ -33,7 +33,7 @@ use crate::short_code_api::cpb_core_issue_short_code;
 use crate::transfer_api::cpb_core_open_transfer;
 
 /// Bytes of the memory of a core of these tests past what the core needs: room for any output.
-const ROOM: usize = 4_096;
+pub(super) const ROOM: usize = 4_096;
 /// Bytes of an output that a test keeps apart from everything else.
 const OWN_ROOM: usize = 4_096;
 /// The bytes of a key reference of these tests, and each of them.
@@ -62,7 +62,7 @@ impl Roomy {
 }
 
 /// The configuration of the cores of these tests.
-fn own_config(suites: &[u32]) -> CoreConfig {
+pub(super) fn own_config(suites: &[u32]) -> CoreConfig {
     config(suites, KeyLocation::External)
 }
 
@@ -122,12 +122,12 @@ pub(super) use call;
 type CallAt = fn(*mut CoreHandle, *mut c_void) -> u32;
 
 /// A call with an output in the memory of its core.
-struct InRoom {
+pub(super) struct InRoom {
     /// The function and the output.
-    name: &'static str,
+    pub(super) name: &'static str,
     /// The size the output states in its first field, or 0 for an output that states none.
-    stated_size: usize,
-    call: CallAt,
+    pub(super) stated_size: usize,
+    pub(super) call: CallAt,
 }
 
 /// A call whose output is a structure of type `T`.
@@ -141,7 +141,7 @@ fn plain(name: &'static str, call: CallAt) -> InRoom {
 }
 
 /// Every call of every build with an output, once for each output.
-fn calls_with_an_output() -> Vec<InRoom> {
+pub(super) fn calls_with_an_output() -> Vec<InRoom> {
     vec![
         plain("cpb_core_get_device_key, the key", |core, place| {
             let mut length = 0;
@@ -331,7 +331,7 @@ fn no_output_of_a_call_on_a_core_lies_over_another_pointer_of_the_call() {
 }
 
 #[cfg(feature = "host")]
-mod of_a_host {
+pub(super) mod of_a_host {
     use core::ptr::null;
 
     use cpb::device::names::GroupStateSource;
@@ -355,7 +355,7 @@ mod of_a_host {
         GroupStateSource::Hosted.value()
     }
 
-    fn calls_with_an_output() -> Vec<InRoom> {
+    pub(crate) fn calls_with_an_output() -> Vec<InRoom> {
         vec![
             plain("cpb_core_issue_bootstrapping_code, the code", |core, place| {
                 let (mut length, mut number) = (0, 0);

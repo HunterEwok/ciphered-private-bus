@@ -23,19 +23,17 @@ use super::unit_session_support::START;
 use super::unit_state::{EARLIER, LATER, anyone};
 use super::unit_support::*;
 use super::unit_take_copy::{copy_of, give_copy};
-use crate::codec::label;
+use crate::codec::{LineIndex, Number, label};
 use crate::status::Status;
 
 /// The first byte of an application data hash that the group owner gives in place of the one before.
 const NEW_FIRST_BYTE: u8 = 0x30;
 /// The first epoch of a group.
 const FIRST_EPOCH: u16 = 0;
-/// The number that a draft shows, which has none yet.
-const NO_NUMBER: u32 = 0;
 /// The number of the first group state of a group.
-const FIRST_NUMBER: u32 = 1;
+const FIRST_NUMBER: Number = Number::FIRST;
 /// The number of the second group state of an epoch.
-const SECOND_NUMBER: u32 = 2;
+const SECOND_NUMBER: Number = Number::of(2);
 /// The epoch after the first.
 const SECOND_EPOCH: u16 = 1;
 /// A line index that no group state of these tests has.
@@ -50,7 +48,7 @@ type ShownLine = (Vec<u8>, Vec<u8>, bool);
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Shown {
     epoch: u16,
-    number: u32,
+    number: Option<Number>,
     data_hash: Vec<u8>,
     group_name: Vec<u8>,
     lines: Vec<ShownLine>,
@@ -110,7 +108,7 @@ fn new_hash() -> Vec<u8> {
 fn begun_with(group: &TestGroup) -> Shown {
     Shown {
         epoch: TEST_EPOCH,
-        number: EARLIER,
+        number: Some(EARLIER),
         data_hash: first_hash(),
         group_name: GROUP_NAME.to_vec(),
         lines: lines_of(group, Some(HOST)),
@@ -165,7 +163,7 @@ fn the_first_draft_of_a_group_shows_what_the_group_owner_gave_it() {
     node.core.draft_begin().unwrap();
     let no_data = vec![0; first_suite().lengths().hash];
     let empty =
-        Shown { epoch: FIRST_EPOCH, number: NO_NUMBER, data_hash: no_data, group_name: Vec::new(), lines: Vec::new() };
+        Shown { epoch: FIRST_EPOCH, number: None, data_hash: no_data, group_name: Vec::new(), lines: Vec::new() };
     assert_eq!(shown(&node.core, GroupStateSource::Draft), Ok(empty.clone()));
     draft_first(&mut node.core);
     node.core.draft_set_application_data_hash(&new_hash()).unwrap();
@@ -182,7 +180,7 @@ fn the_first_draft_of_a_group_shows_what_the_group_owner_gave_it() {
     keys.answer(&mut node.core);
     storage.store_all(&mut node);
     assert_holds_none(&node.core, GroupStateSource::Draft);
-    assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(Shown { number: FIRST_NUMBER, ..drafted }));
+    assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(Shown { number: Some(FIRST_NUMBER), ..drafted }));
 }
 
 #[test]
@@ -195,7 +193,7 @@ fn a_draft_of_the_host_shows_its_changes_and_leaves_the_group_state_it_holds() {
     let host = &mut nodes[HOST];
     host.core.draft_begin().unwrap();
     // It begins with the lines, the name and the application data hash of the group state.
-    let drafted = Shown { number: NO_NUMBER, ..hosted.clone() };
+    let drafted = Shown { number: None, ..hosted.clone() };
     assert_eq!(shown(&host.core, GroupStateSource::Draft), Ok(drafted.clone()));
     host.core.draft_remove_member(&device_of(&group.lines[FIRST].member_key)).unwrap();
     host.core.draft_set_group_name(NEW_GROUP_NAME).unwrap();
@@ -209,7 +207,7 @@ fn a_draft_of_the_host_shows_its_changes_and_leaves_the_group_state_it_holds() {
     assert_holds_none(&host.core, GroupStateSource::Copy);
     approve_drafted(host, &mut storages[HOST], &keys);
     assert_holds_none(&host.core, GroupStateSource::Draft);
-    assert_eq!(shown(&host.core, GroupStateSource::Hosted), Ok(Shown { number: LATER, ..changed }));
+    assert_eq!(shown(&host.core, GroupStateSource::Hosted), Ok(Shown { number: Some(LATER), ..changed }));
 }
 
 #[test]
@@ -223,7 +221,7 @@ fn the_host_shows_the_group_state_it_holds_until_it_has_taken_another() {
     draft_first(&mut node.core);
     approve_drafted(&mut node, &mut storage, &keys);
     let first = shown(&node.core, GroupStateSource::Hosted).unwrap();
-    assert_eq!((first.epoch, first.number), (FIRST_EPOCH, FIRST_NUMBER));
+    assert_eq!((first.epoch, first.number), (FIRST_EPOCH, Some(FIRST_NUMBER)));
     // From the approval of a draft until the approved group state is taken there is no draft, and the host
     // shows the group state it holds: while the group owner signs, and while the records are written.
     node.core.draft_begin().unwrap();
@@ -235,7 +233,7 @@ fn the_host_shows_the_group_state_it_holds_until_it_has_taken_another() {
     assert_holds_none(&node.core, GroupStateSource::Draft);
     assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(first.clone()));
     storage.store_all(&mut node);
-    let second = Shown { number: SECOND_NUMBER, data_hash: new_hash(), ..first };
+    let second = Shown { number: Some(SECOND_NUMBER), data_hash: new_hash(), ..first };
     assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(second.clone()));
     // After an owner key update the host holds that group state until the next approval: it is shown with
     // its own epoch, while the device is in the next one, which a draft shows.
@@ -244,10 +242,7 @@ fn the_host_shows_the_group_state_it_holds_until_it_has_taken_another() {
     assert_eq!(node.core.state().epoch, SECOND_EPOCH);
     assert_eq!(shown(&node.core, GroupStateSource::Hosted), Ok(second.clone()));
     node.core.draft_begin().unwrap();
-    assert_eq!(
-        shown(&node.core, GroupStateSource::Draft),
-        Ok(Shown { epoch: SECOND_EPOCH, number: NO_NUMBER, ..second })
-    );
+    assert_eq!(shown(&node.core, GroupStateSource::Draft), Ok(Shown { epoch: SECOND_EPOCH, number: None, ..second }));
     approve_drafted(&mut node, &mut storage, &keys);
     assert_eq!(shown(&node.core, GroupStateSource::Hosted).unwrap().epoch, SECOND_EPOCH);
 }
@@ -289,7 +284,7 @@ fn a_device_shows_the_group_state_of_the_copy_it_took_until_it_is_the_host() {
     let (mut nodes, mut storages, group) = started_devices(&mut memories, config);
     approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
     let copy = copy_of(&storages[HOST]);
-    let copied = Shown { number: LATER, ..begun_with(&group) };
+    let copied = Shown { number: Some(LATER), ..begun_with(&group) };
     // A group member with the copy holds its group state beside its own line.
     let member = &mut nodes[FIRST];
     give_copy(&mut member.core, &copy, keys.next(0), copy.len()).unwrap();
@@ -319,9 +314,9 @@ fn a_device_shows_the_group_state_of_the_copy_it_took_until_it_is_the_host() {
     assert_holds_none(&restarted.core, GroupStateSource::Draft);
     // Its draft begins with the lines of the copy, none of which is its own, in the epoch it holds.
     new.core.draft_begin().unwrap();
-    let begun = Shown { epoch: next_epoch, number: NO_NUMBER, lines: lines_of(&group, None), ..copied.clone() };
+    let begun = Shown { epoch: next_epoch, number: None, lines: lines_of(&group, None), ..copied.clone() };
     assert_eq!(shown(&new.core, GroupStateSource::Draft), Ok(begun.clone()));
-    assert_eq!(new.core.draft_add_member(None, OWN_NAME), Ok(u16::try_from(NEW_HOST_LINE).unwrap()));
+    assert_eq!(new.core.draft_add_member(None, OWN_NAME), Ok(LineIndex::at(NEW_HOST_LINE).unwrap()));
     let mut lines = begun.lines.clone();
     lines.push((device_of(&new.public), OWN_NAME.to_vec(), true));
     let drafted = Shown { lines, ..begun };

@@ -8,7 +8,7 @@
 //! No number wraps (format 13.2). Each counter refuses the step that would pass its limit and
 //! says what the text asks instead: a new session, dropping a key, or no further step.
 
-use crate::codec::{CipherSuite, FailureUnit, packet_blocks};
+use crate::codec::{CipherSuite, FailureUnit, Number, packet_blocks};
 
 /// The largest sequence number under a key (format 9.2, 13.1).
 pub(crate) const MAX_SEQUENCE_NUMBER: u64 = u64::MAX;
@@ -236,10 +236,10 @@ impl FailedOpenCounter {
 /// # Errors
 ///
 /// [`NumberLimit::NewSession`]: the sender has used 2^32 - 1 and begins a new session.
-pub(crate) const fn next_transfer_number(last: Option<u32>) -> Result<u32, NumberLimit> {
+pub(crate) const fn next_transfer_number(last: Option<Number>) -> Result<Number, NumberLimit> {
     match last {
         None => Ok(crate::codec::MIN_TRANSFER_NUMBER),
-        Some(last) => match last.checked_add(1) {
+        Some(last) => match last.next() {
             Some(next) => Ok(next),
             None => Err(NumberLimit::NewSession),
         },
@@ -270,9 +270,9 @@ pub(crate) enum NumberLimit {
 /// # Errors
 ///
 /// [`NumberLimit::NoGroupStateInEpoch`].
-pub(crate) const fn next_group_state_number(current: u32) -> Result<u32, NumberLimit> {
-    match current.checked_add(1) {
-        Some(next) if next < crate::codec::CLOSURE_STATE_NUMBER => Ok(next),
+pub(crate) const fn next_group_state_number(current: Number) -> Result<Number, NumberLimit> {
+    match current.next() {
+        Some(next) if next.get() < crate::codec::CLOSURE_STATE_NUMBER => Ok(next),
         _ => Err(NumberLimit::NoGroupStateInEpoch),
     }
 }
@@ -282,8 +282,8 @@ pub(crate) const fn next_group_state_number(current: u32) -> Result<u32, NumberL
 /// # Errors
 ///
 /// [`NumberLimit::NoCertificateInGroupState`].
-pub(crate) const fn next_host_number(current: u32) -> Result<u32, NumberLimit> {
-    match current.checked_add(1) {
+pub(crate) const fn next_host_number(current: Number) -> Result<Number, NumberLimit> {
+    match current.next() {
         Some(next) => Ok(next),
         None => Err(NumberLimit::NoCertificateInGroupState),
     }
@@ -311,20 +311,25 @@ const _: () = {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NextBootCount {
     /// A session with this count; another may follow.
-    Session(u32),
+    Session(Number),
     /// A session with the largest count, 2^32 - 1: the device announces it and starts no other;
     /// when it ends, the device stops (format 13.2).
-    LastSession(u32),
+    LastSession(Number),
 }
 
-/// The boot count of the next session the device begins by its own start (format 13.2).
+/// The boot count of the next session the device begins by its own start, the first one after `None`
+/// (format 13.2).
 ///
 /// # Errors
 ///
 /// [`NumberLimit::NoFurtherSession`]: the count is already 2^32 - 1.
-pub(crate) const fn next_boot_count(current: u32) -> Result<NextBootCount, NumberLimit> {
-    match current.checked_add(1) {
-        Some(u32::MAX) => Ok(NextBootCount::LastSession(u32::MAX)),
+pub(crate) const fn next_boot_count(current: Option<Number>) -> Result<NextBootCount, NumberLimit> {
+    let next = match current {
+        None => Some(crate::codec::FIRST_BOOT_COUNT),
+        Some(current) => current.next(),
+    };
+    match next {
+        Some(next) if next.get() == Number::LAST.get() => Ok(NextBootCount::LastSession(next)),
         Some(next) => Ok(NextBootCount::Session(next)),
         None => Err(NumberLimit::NoFurtherSession),
     }
@@ -332,7 +337,7 @@ pub(crate) const fn next_boot_count(current: u32) -> Result<NextBootCount, Numbe
 
 impl NextBootCount {
     /// The boot count itself.
-    pub(crate) const fn count(self) -> u32 {
+    pub(crate) const fn count(self) -> Number {
         match self {
             Self::Session(count) | Self::LastSession(count) => count,
         }
@@ -411,25 +416,27 @@ mod proofs {
     /// No number of format 13.2 wraps.
     #[kani::proof]
     fn numbers_do_not_wrap() {
-        let current: u32 = kani::any();
-        if let Ok(next) = next_transfer_number(Some(current)) {
-            assert!(next > current);
+        let current = Number::new(kani::any());
+        if let Ok(next) = next_transfer_number(current) {
+            assert!(Some(next) > current);
         }
-        if let Ok(next) = next_group_state_number(current) {
-            assert!(next > current && next < crate::codec::CLOSURE_STATE_NUMBER);
-        }
-        if let Ok(next) = next_host_number(current) {
-            assert!(next > current);
+        if let Some(current) = current {
+            if let Ok(next) = next_group_state_number(current) {
+                assert!(next > current && next.get() < crate::codec::CLOSURE_STATE_NUMBER);
+            }
+            if let Ok(next) = next_host_number(current) {
+                assert!(next > current);
+            }
         }
         match next_boot_count(current) {
             Ok(NextBootCount::Session(next)) => {
-                assert!(next > current && next < u32::MAX);
+                assert!(Some(next) > current && next < Number::LAST);
             }
             Ok(NextBootCount::LastSession(next)) => {
-                assert!(next == u32::MAX && current == u32::MAX - 1);
+                assert!(next == Number::LAST && current < Some(Number::LAST));
             }
             Err(_) => {
-                assert!(current == u32::MAX);
+                assert!(current == Some(Number::LAST));
             }
         }
         let epoch: u16 = kani::any();

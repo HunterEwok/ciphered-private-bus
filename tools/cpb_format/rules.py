@@ -12,7 +12,7 @@ import itertools
 from typing import Any
 
 from cpb_format.errors import FormatError
-from cpb_format.schema import Schema
+from cpb_format.schema import Schema, number_of_the_format
 
 # The checks of the interface (docs/spec/api.md, Appendix A.5) that a reader of bytes applies.
 CHECK_MAJOR_VERSION = "CPB_CHECK_MAJOR_VERSION"
@@ -105,6 +105,20 @@ SUITE_CARRIER_TYPE = "OwnerKeyConfirmation"
 FIRST_GROUP_STATE_NUMBER_NAME = "first_group_state_number"
 LAST_GROUP_STATE_NUMBER_NAME = "closure_state_number"
 FIRST_NUMBER = 1
+FIRST_HOST_NUMBER = number_of_the_format("first_host_number")
+FIRST_BOOT_COUNT = number_of_the_format("first_boot_count")
+LAST_LINE_INDEX = number_of_the_format("last_line_index")
+# The first value of the numbers for which 0 stands for none, beside `group_state_number`.
+FIRST_VALUES = {
+    "transfer_number": FIRST_NUMBER,
+    "packet_number": FIRST_NUMBER,
+    "max_transfer_length": FIRST_NUMBER,
+    "host_number": FIRST_HOST_NUMBER,
+    "boot_count": FIRST_BOOT_COUNT,
+    "sender_boot_count": FIRST_BOOT_COUNT,
+    "receiver_boot_count": FIRST_BOOT_COUNT,
+}
+LINE_INDEX_TYPE = "LineIndex"
 END_OF_TRANSFER_VALUES = (0, 1)
 # SESPAKE fixes the iterations of F (format 8.6 and 13.1; RFC 8133, Section 4.1).
 SESPAKE_SUITE = 0x0005
@@ -244,6 +258,15 @@ def line_set_of(members: list[int], line_count: int) -> dict[str, Any]:
     return empty | {"bitmap": bytes(bitmap)}
 
 
+def line_index_fields(schema: Schema, type_name: str) -> list[str]:
+    """The fields of a structure that hold one line index."""
+    return [
+        field["name"]
+        for field in schema.types[type_name].get("fields", [])
+        if field.get("type") == LINE_INDEX_TYPE and field["kind"] != "list"
+    ]
+
+
 def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: int) -> None:
     """The values each field of a structure allows (Section 13.1 and the comments of the structures)."""
     last_group_state_number = schema.numbers[LAST_GROUP_STATE_NUMBER_NAME] - 1
@@ -252,9 +275,12 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
     first_group_state_number = schema.numbers[FIRST_GROUP_STATE_NUMBER_NAME]
     if "group_state_number" in value and value["group_state_number"] < first_group_state_number:
         raise _malformed("13.1", f"{type_name}.group_state_number is before the first of an epoch")
-    for name in ("transfer_number", "packet_number", "max_transfer_length"):
-        if name in value and value[name] < FIRST_NUMBER:
-            raise _malformed("13.1", f"{type_name}.{name} is 0")
+    for name, first in FIRST_VALUES.items():
+        if name in value and value[name] < first:
+            raise _malformed("13.1", f"{type_name}.{name} is below {first}")
+    for name in line_index_fields(schema, type_name):
+        if name in value and value[name] > LAST_LINE_INDEX:
+            raise _malformed("5", f"{type_name}.{name} is above the last line of the largest group")
     checks = {
         "GroupState": _check_group_state,
         PACKET_TYPE: _check_packet,

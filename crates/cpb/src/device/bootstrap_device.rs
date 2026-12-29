@@ -28,14 +28,14 @@ use zeroize::Zeroize;
 use super::bootstrap_checks::{
     AnsweringHost, ExchangeSide, check_bootstrap_packet, check_host_answer, write_new_device_content,
 };
-use super::bootstrap_codes::{CodeNames, CodeSecret, ReadCode, code_number, read_code, write_code};
+use super::bootstrap_codes::{CodeNames, CodeSecret, ReadCode, code_number, code_refused, read_code, write_code};
 use super::bootstrap_exchange::{
     OWN_EXCHANGE, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
 };
 use super::bootstrap_host::refusal;
 use super::epoch::names_its_confirming_key;
 use super::events::Event;
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS, SECTION_START, here};
+use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_START, here};
 use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::manage_records::Leftover;
@@ -49,8 +49,8 @@ use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, BootstrapAckPacketContent, BootstrapHostAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH,
-    CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, OWN_MINOR_VERSION,
-    PacketContent, ProvenLine, Sink, SliceWriter, label,
+    CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, Number,
+    OWN_MINOR_VERSION, PacketContent, ProvenLine, Sink, SliceWriter, label,
 };
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -119,8 +119,17 @@ struct ShownWriting {
     written: usize,
     /// Whether the first record is queued.
     mark_queued: bool,
+    /// Whether one of the records could not be written: all are asked for again later.
+    failed: bool,
     /// The number of the group state.
-    group_state_number: u32,
+    group_state_number: Number,
+}
+
+impl ShownWriting {
+    /// The records of the group state numbered `group_state_number`, none of them queued yet.
+    const fn new(group_state_number: Number) -> Self {
+        Self { marked: false, queued: 0, written: 0, mark_queued: false, failed: false, group_state_number }
+    }
 }
 
 /// The bootstrapping a new device began.
@@ -144,9 +153,10 @@ impl Bootstrapping {
         Self { suite, code_length: 0, name_length, short: true, repeat: Repeat::NEW, shown: None }
     }
 
-    /// Whether the device took the bootstrap packet and writes what it shows.
-    pub(super) const fn is_shown(&self) -> bool {
-        self.shown.is_some()
+    /// Whether the device took the bootstrap packet and writes what it shows. While that waits after a write
+    /// that failed, the device asks the host for the packet as before.
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown.is_some_and(|shown| !shown.failed)
     }
 }
 
@@ -233,8 +243,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_INVALID_ARGUMENT` for bytes that are no bootstrapping code in the cipher suite of
     ///   the device key, a code that names another device, a name of no or too many bytes, and with
     ///   `CPB_CHECK_RECOVERY_KEY` for a code whose Group names its own confirming key as its recovery key.
-    /// - `CPB_STATUS_CAPACITY` for a code of a later minor version that is longer than those of this one, if
-    ///   the core has no room for it beside a name of this length.
+    /// - `CPB_STATUS_CAPACITY` for a code of a later minor version whose tail is longer than any may be.
     /// - The errors of [`Self::start_session`].
     pub fn start_bootstrapping(&mut self, now: u64, code: &[u8], name: &[u8]) -> Result<(), Status> {
         if self.phase != Phase::Wiped {
@@ -257,7 +266,7 @@ impl Core<'_> {
         if name.is_empty() || name.len() > MAX_DISPLAY_NAME_LENGTH {
             return Err(invalid(here!()));
         }
-        let read = read_code(code, suite).map_err(|rule| invalid(here!()).with_rule(rule))?;
+        let read = read_code(code, suite).map_err(|rule| code_refused(rule, here!()))?;
         if read.names.new_device().is_some_and(|named| named != device.as_bytes()) {
             return Err(invalid(here!()).with_rule(Rule::BootstrappingCode));
         }
@@ -267,11 +276,6 @@ impl Core<'_> {
             if names_its_confirming_key(crypto, &group)? {
                 return Err(invalid(here!()).with_rule(Rule::RecoveryKey));
             }
-        }
-        // The place is that of the longest code of this minor version: one of a later version may be longer.
-        if self.areas.own_code.len() < code.len().saturating_add(name.len()) {
-            let longer = Failure::new(Status::Capacity, SECTION_LIMITS, here!());
-            return Err(longer.with_rule(Rule::Capacity));
         }
         self.begin_session()?;
         let (place, rest) = self.areas.own_code.split_at_mut_checked(code.len()).ok_or_else(|| internal(here!()))?;
@@ -446,8 +450,11 @@ impl Core<'_> {
         // Before its announcement is made the device has none a host could answer.
         let session = self.announced_session().ok_or_else(|| none(here!()))?;
         // It answers one host: the first that checks (format 8.4).
-        if self.exchange(OWN_EXCHANGE).is_some() {
-            return Err(discard(Rule::Once, SECTION_HOST_ANSWER, here!()));
+        if let Some(exchange) = self.exchange(OWN_EXCHANGE) {
+            // The answer it took has the number of its code.
+            let of_code = announcement.code_number == exchange.code_number.as_bytes();
+            let rule = if of_code { Rule::Once } else { Rule::BootstrappingCode };
+            return Err(discard(rule, SECTION_HOST_ANSWER, here!()));
         }
         let (suite, crypto) = self.group_crypto()?;
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
@@ -514,7 +521,7 @@ impl Core<'_> {
         let device = exchange.device;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_PACKETS, location).of(device));
         let bootstrapping = self.bootstrapping.ok_or_else(|| internal(here!()))?;
-        if bootstrapping.shown.is_some() {
+        if bootstrapping.is_shown() {
             return Err(discard(Rule::Once, here!()));
         }
         // Records of one dropped before may still wait for their confirmation, which must not count for
@@ -541,19 +548,15 @@ impl Core<'_> {
                     Ok((state, line))
                 });
         let Ok((state_length, line_length)) = written else {
-            self.areas.erase_next_generation();
+            self.drop_shown_records();
             return Err(discard(Rule::Capacity, here!()));
         };
+        // What was written of a packet before, whose records failed, may not be of the same group state.
+        self.delete_shown_records();
         self.group_records.next_group_state = Some(state_length);
         self.group_records.next_host_line = Some(line_length);
         self.bootstrapping = Some(Bootstrapping {
-            shown: Some(ShownWriting {
-                marked: false,
-                queued: 0,
-                written: 0,
-                mark_queued: false,
-                group_state_number: content.group_state.group_state_number,
-            }),
+            shown: Some(ShownWriting::new(content.group_state.group_state_number)),
             ..bootstrapping
         });
         self.restart_repeats();
@@ -573,7 +576,7 @@ impl Core<'_> {
             self.end_acknowledged();
             return Ok(());
         }
-        let Some(mut shown) = bootstrapping.shown else { return Ok(()) };
+        let Some(mut shown) = bootstrapping.shown.filter(|shown| !shown.failed) else { return Ok(()) };
         // The records of this group state take the place of those of one shown before: the deletion
         // of what is left of that one would delete them, and a loss of power would leave records of both.
         if self.deletes_shown_records() {
@@ -604,10 +607,10 @@ impl Core<'_> {
         if !self.shown_record_stored(content, written) {
             return false;
         }
-        if let StoreContent::Generation { kind, .. } = content {
-            self.note_member_record(*kind, self.next_index(), written);
+        if written && let StoreContent::Generation { kind, .. } = content {
+            self.note_member_record(*kind, self.next_index(), true);
         }
-        // Its bootstrapping ended while the record was being written, or one of the records failed.
+        // Its bootstrapping ended while the record was being written.
         if !self.takes_group_shown() {
             self.delete_shown_records();
         }
@@ -627,12 +630,15 @@ impl Core<'_> {
         let Some(shown) = self.bootstrapping.as_mut().and_then(|bootstrapping| bootstrapping.shown.as_mut()) else {
             return self.group.is_none() || marks;
         };
+        if shown.failed {
+            return true;
+        }
         if !written {
-            // The host sends the bootstrap packet again when the device repeats its answer.
-            if let Some(bootstrapping) = self.bootstrapping.as_mut() {
-                bootstrapping.shown = None;
-            }
-            self.drop_shown_records();
+            // They are asked for again later, or taken anew from the bootstrap packet, which the host sends
+            // again when the device repeats its answer.
+            shown.failed = true;
+            StoreQueue::unqueue(self.store_table, is_of_group_shown);
+            self.arm_repeat();
             return true;
         }
         if marks {
@@ -643,16 +649,32 @@ impl Core<'_> {
         true
     }
 
-    /// Drops the records of a group state shown, one of which could not be written; the Group of the
-    /// exchange stays, and the last message is sent again.
+    /// Drops what the bootstrap packet showed: the Group of the exchange stays.
     fn drop_shown_records(&mut self) {
-        StoreQueue::unqueue(self.store_table, |content| {
-            matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)
-        });
+        if let Some(bootstrapping) = self.bootstrapping.as_mut() {
+            bootstrapping.shown = None;
+        }
         self.areas.erase_next_generation();
         self.group_records.next_group_state = None;
         self.group_records.next_host_line = None;
-        self.arm_repeat();
+        self.delete_shown_records();
+    }
+
+    /// Has the records of a group state shown asked for again, all of them if the write of one failed, and
+    /// the deletion of `CPB_RECORD_SHOWN_GROUP_STATE` if that failed.
+    pub(super) fn retry_shown_records(&mut self) {
+        self.shown_record.retry();
+        // A record still being written would count for the next round; and a window whose time has passed
+        // closes.
+        if self.writes_shown_records() || self.window_end().is_some_and(|end| end <= self.time) {
+            return;
+        }
+        if let Some(bootstrapping) = self.bootstrapping.as_mut()
+            && let Some(shown) = bootstrapping.shown.as_mut().filter(|shown| shown.failed)
+        {
+            *shown = ShownWriting::new(shown.group_state_number);
+            bootstrapping.repeat.at = None;
+        }
     }
 
     /// Holds the group whose records are all written: the device is bootstrapped, reports it, and
@@ -719,7 +741,7 @@ impl Core<'_> {
             return Ok(());
         }
         let link = PeerLink { is_host: true, may_send_to: false, may_receive_from: false };
-        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: held.host, link })
+        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: Some(held.host), link })
     }
 
     /// Ends the exchange and the bootstrapping of a bootstrapped device once the host sent its

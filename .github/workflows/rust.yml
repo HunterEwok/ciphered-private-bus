@@ -179,11 +179,18 @@ jobs:
         run: cargo test -p ciphered-private-bus --locked --no-default-features
 
   suites:
-    name: one cipher suite alone (${{ matrix.suite }})
+    name: one cipher suite alone (${{ matrix.suite }}, part ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        suite: ["0x0001", "0x0002", "0x0003", "0x0004", "0x0005", "0x0006"]
+        suite: ["0x0001", "0x0003", "0x0004", "0x0005", "0x0006"]
+        part: ["1/1"]
+        # The tests of suite 0x0002 take longer than those of all the others together.
+        include:
+          - suite: "0x0002"
+            part: "1/2"
+          - suite: "0x0002"
+            part: "2/2"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -195,13 +202,15 @@ jobs:
       # No cipher suite may build or pass only because another suite is switched on. The owner
       # signature of suite 0x0002 is generic code, compiled with the core and not with its
       # dependencies, and takes seconds unoptimized; so the core is optimized here. Debug assertions
-      # and overflow checks stay on. Each suite has its own job: the tests of suite 0x0002 take
-      # longer than those of all the others together.
+      # and overflow checks stay on.
       - name: Test the core with this suite alone
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 2
           SUITE: ${{ matrix.suite }}
-        run: cargo test -p ciphered-private-bus --locked --no-default-features --features "suite-$SUITE"
+          PART: ${{ matrix.part }}
+        run: >-
+          sh .github/scripts/run_core_test_part.sh "$PART" --locked --no-default-features
+          --features "suite-$SUITE"
 
   c-link:
     name: link from C
@@ -247,8 +256,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The tests that give the calls of a core buffers in its memory make a core for each call, and those of
-        # bootstrapping make the keys of a code, which takes Miri long, so they run beside the others.
+        # Miri takes long to make a core and the keys of a code, so the tests that make many of them run beside
+        # the others.
         include:
           - package: cpb-ffi
             tests: buffers a call reads
@@ -260,8 +269,11 @@ jobs:
             tests: bootstrapping
             filter: bootstrap_tests
           - package: cpb-ffi
+            tests: the life of a core
+            filter: core_tests
+          - package: cpb-ffi
             tests: the others
-            filter: --skip core_input_tests --skip core_overlap_tests --skip bootstrap_tests
+            filter: --skip core_input_tests --skip core_overlap_tests --skip bootstrap_tests --skip core_tests
           - package: cpb-application-protocols-ffi
             tests: all
             filter: ""
@@ -339,11 +351,12 @@ jobs:
       - name: Test the workspace
         run: cargo test --workspace --locked
       # As in the jobs "one cipher suite alone": the core is optimized, its assertions stay on.
-      - name: Test each cipher suite with ML-DSA alone
+      # Suite 0x0002, whose tests take longest, has the next job.
+      - name: Test the other cipher suites with ML-DSA alone
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 2
         run: |
-          for feature in suite-0x0002 suite-0x0003 suite-0x0004; do
+          for feature in suite-0x0003 suite-0x0004; do
             cargo test -p ciphered-private-bus --locked --no-default-features --features "$feature"
           done
       - name: Test ML-DSA against the published vectors
@@ -370,6 +383,38 @@ jobs:
                 --no-default-features --features "key-in-library,$feature"
             done
           done
+
+  mldsa-native-0x0002:
+    name: ML-DSA for little memory (0x0002, part ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/2", "2/2"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: --cfg cpb_mldsa_backend="mldsa_native"
+      RUSTDOCFLAGS: --cfg cpb_mldsa_backend="mldsa_native"
+      CC: clang
+      AR: llvm-ar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install Clang and the archiver of LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang llvm
+      # As in the jobs "one cipher suite alone": the core is optimized, its assertions stay on.
+      - name: Test the core with cipher suite 0x0002 alone
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
+          PART: ${{ matrix.part }}
+        run: >-
+          sh .github/scripts/run_core_test_part.sh "$PART" --locked --no-default-features
+          --features suite-0x0002
 
   kani:
     name: Kani proofs

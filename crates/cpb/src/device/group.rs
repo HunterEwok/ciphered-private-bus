@@ -21,7 +21,7 @@
 //!   state they name: for any other the device has accepted none yet (format 6.7).
 //!
 //! A group state the core holds whole is at most the size of a `GroupState` of this minor version
-//! and `TAIL_ALLOWANCE` more (format 3.3).
+//! with the longest tails (format 3.3).
 //!
 //! The records of the group state, the own line and the host's line belong together: each of them
 //! carries a `generation`, one number for the three, and is written under the record index of its
@@ -50,9 +50,10 @@
 //! group state update packet of the same group state (format 9.7).
 
 use crate::codec::{
-    CipherSuite, DecodeError, Element, EncodeError, EncodeProblem, Group, GroupState, GroupStateLine, InclusionProof,
-    Label, MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, Place, ProvenLine, Reader,
-    RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter, bitmap_length, label, split_signature,
+    CipherSuite, DecodeError, Element, EncodeError, Group, GroupState, GroupStateLine, InclusionProof, Label,
+    LineIndex, LineSet, MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH,
+    Number, Place, ProvenLine, Reader, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter,
+    bitmap_length, label, split_signature,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{SuiteCrypto, suite_crypto};
@@ -79,11 +80,18 @@ pub(crate) const HOST_LINE_FORM: u16 = 1;
 /// The form of `CPB_RECORD_CERTIFICATE_NUMBER` that this library writes.
 pub(crate) const CERTIFICATE_NUMBER_FORM: u16 = 1;
 
-/// Bytes of the tail of a later minor version (format 3.3) that the core holds beyond the largest
-/// message of a kind in this minor version, wherever it holds a message whole: the group state it
-/// keeps, the buffer of a message being received, an owner key update. The text sets no limit to a
-/// tail; a message that does not fit is not taken, and its log record names `CPB_CHECK_CAPACITY`.
-pub(crate) const TAIL_ALLOWANCE: usize = 0;
+/// The one tail of a message that has no other message inside.
+pub(crate) const OWN_TAIL: usize = 1;
+/// The tails of a `GroupState`: its own and that of its owner key confirmation (format 6.1, 6.10).
+pub(crate) const GROUP_STATE_TAILS: usize = OWN_TAIL + OWN_TAIL;
+
+/// Bytes of a message of `length` bytes in this minor version with the longest tail of a later one in
+/// `tails` of it and of the messages inside (format 3.3): the core holds a message whole wherever it
+/// takes one, whatever tails it has.
+#[must_use]
+pub(crate) const fn with_tails(length: usize, tails: usize) -> usize {
+    length.saturating_add(MAX_TAIL_LENGTH.saturating_mul(tails))
+}
 
 /// Bytes of a `CipherSuite` field (format 4.1).
 const SUITE_FIELD: usize = 2;
@@ -216,9 +224,14 @@ pub(crate) fn group_record_length(suite: CipherSuite) -> usize {
 #[must_use]
 pub(crate) fn longest_group_state_record(suite: CipherSuite) -> usize {
     with_header(
-        [GENERATION_FIELD, NAME_MARK_FIELD, LONGEST_SALTED_NAME, group_state_length(suite), TAIL_ALLOWANCE]
-            .into_iter()
-            .fold(0, usize::saturating_add),
+        [
+            GENERATION_FIELD,
+            NAME_MARK_FIELD,
+            LONGEST_SALTED_NAME,
+            with_tails(group_state_length(suite), GROUP_STATE_TAILS),
+        ]
+        .into_iter()
+        .fold(0, usize::saturating_add),
     )
 }
 
@@ -268,7 +281,7 @@ pub struct CertificateNumber<'a> {
     /// `RefHash("CPB group state", to_be_signed)` of the group state certified.
     pub(crate) group_state_hash: &'a [u8],
     /// `host_number`.
-    pub(crate) host_number: u32,
+    pub(crate) host_number: Number,
     /// `RefHash("CPB group state certificate", to_be_signed)` of the group state certificate.
     pub(crate) certificate_hash: &'a [u8],
 }
@@ -445,7 +458,7 @@ fn write_optional_name(
 /// # Errors
 ///
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
-/// `CPB_STATUS_INVALID_RECORD` for a group state that is malformed, longer than the core holds, or
+/// `CPB_STATUS_INVALID_RECORD` for a group state that is malformed, or
 /// followed by other bytes.
 #[doc(hidden)]
 pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupStateRecord<'a>, RecordRefusal> {
@@ -453,9 +466,6 @@ pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupS
     let generation = read_generation(&mut reader, GROUP_STATE_RECORD)?;
     let group_name = read_optional_name(&mut reader, suite, GROUP_STATE_RECORD)?;
     let message = reader.take_rest();
-    if message.len() > group_state_length(suite).saturating_add(TAIL_ALLOWANCE) {
-        return Err(RecordRefusal::invalid("group_state"));
-    }
     let mut fields = Reader::new(message);
     let state = GroupState::read(&mut fields, suite).map_err(refused)?;
     close(&fields)?;
@@ -537,30 +547,12 @@ pub(crate) fn encode_group_state_record(
     )
 }
 
-/// Passes on to a sink no more bytes than the core holds of one message.
-struct AtMost<'s> {
-    /// Where the bytes go.
-    sink: &'s mut dyn Sink,
-    /// The bytes it still passes on.
-    left: usize,
-}
-
-impl Sink for AtMost<'_> {
-    fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
-        let longer = EncodeError::new(EncodeProblem::BufferTooSmall, place);
-        self.left = self.left.checked_sub(bytes.len()).ok_or(longer)?;
-        self.sink.put(bytes, place)
-    }
-}
-
 /// Writes the record of a group state of `generation` whose `GroupState` message `write` writes,
 /// with the group's display name if the core holds it.
 ///
 /// # Errors
 ///
-/// As [`encode_group_record`], and for a group state longer than the core holds, the longest of this
-/// minor version and [`TAIL_ALLOWANCE`] more (format 3.3): the core would not read the record of it,
-/// whatever room the area has.
+/// As [`encode_group_record`].
 pub(crate) fn encode_group_state_record_with(
     suite: CipherSuite,
     generation: u32,
@@ -574,7 +566,7 @@ pub(crate) fn encode_group_state_record_with(
         &|sink| {
             sink.put(&generation.to_be_bytes(), place(GROUP_STATE_RECORD, "generation"))?;
             write_optional_name(sink, suite, group_name, GROUP_STATE_RECORD)?;
-            write(&mut AtMost { sink, left: group_state_length(suite).saturating_add(TAIL_ALLOWANCE) })
+            write(sink)
         },
         out,
     )
@@ -643,7 +635,7 @@ pub fn decode_certificate_number<'a>(
     let hash = suite.lengths().hash;
     let number = CertificateNumber {
         group_state_hash: reader.bytes(hash, place(record, "group_state_hash")).map_err(refused)?,
-        host_number: reader.u32(place(record, "host_number")).map_err(refused)?,
+        host_number: reader.number(place(record, "host_number")).map_err(refused)?,
         certificate_hash: reader.bytes(hash, place(record, "certificate_hash")).map_err(refused)?,
     };
     close(&reader)?;
@@ -710,7 +702,7 @@ pub(crate) fn encode_certificate_number(
         suite,
         &|sink| {
             sink.put(number.group_state_hash, place(record, "group_state_hash"))?;
-            sink.put(&number.host_number.to_be_bytes(), place(record, "host_number"))?;
+            sink.put(&number.host_number.get().to_be_bytes(), place(record, "host_number"))?;
             sink.put(number.certificate_hash, place(record, "certificate_hash"))
         },
         out,
@@ -744,16 +736,12 @@ impl GroupRecords<'_> {
     }
 }
 
-/// The `host_number` a group member holds while it has accepted no group state certificate of its
-/// group state: a certificate under it is never taken, since it is not above (format 6.7).
-pub(super) const NO_HOST_NUMBER: u32 = 0;
-
 /// The host number and the hash of the last group state certificate a group member accepted for
 /// the group state it holds (format 6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AcceptedCertificate {
     /// `host_number`.
-    pub(crate) host_number: u32,
+    pub(crate) host_number: Number,
     /// The hash, its first Nh bytes.
     pub(crate) hash: [u8; MAX_HASH_LENGTH],
 }
@@ -815,13 +803,13 @@ pub(crate) struct HeldGroup {
     /// key update taken on its own, until the group state of the new epoch comes (format 6.5).
     pub(crate) state_epoch: u16,
     /// `group_state_number`.
-    pub(crate) group_state_number: u32,
+    pub(crate) group_state_number: Number,
     /// `host`: the line index of the host.
-    pub(crate) host: u16,
+    pub(crate) host: LineIndex,
     /// `line_count`.
     pub(crate) line_count: u16,
     /// The device's own line index.
-    pub(crate) own_index: u16,
+    pub(crate) own_index: Option<LineIndex>,
     /// `max_session_lifetime`, in seconds.
     pub(crate) max_session_lifetime: u32,
     /// `application_data_hash` of the group state.
@@ -850,8 +838,14 @@ impl HeldGroup {
 
     /// Whether the group state held names the device itself as host.
     #[must_use]
-    pub(crate) const fn names_itself_host(&self) -> bool {
-        self.own_index == self.host
+    pub(crate) fn names_itself_host(&self) -> bool {
+        self.own_index == Some(self.host)
+    }
+
+    /// Whether `permissions` of the line of another device let it send to this one (format 6.2).
+    #[must_use]
+    pub(crate) fn is_receiver_in(&self, permissions: &LineSet<'_>) -> bool {
+        self.own_index.is_some_and(|own_index| permissions.contains(own_index))
     }
 
     /// Whether the device moved into the next epoch by an owner key update alone and holds no group
@@ -1020,7 +1014,7 @@ pub(crate) fn take_group(
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,
-        own_index,
+        own_index: Some(own_index),
         max_session_lifetime: state.max_session_lifetime,
         application_data_hash: held_data_hash(&state)?,
         group_state_hash,

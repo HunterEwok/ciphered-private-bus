@@ -25,6 +25,7 @@ use cpb_conformance::short_codes::{
 use cpb_conformance::{Failure, fail_if_any, record, skip};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{AfterPowerLoss, Record};
+use cpb_simulator::world::Happening;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_event_kind,
@@ -85,6 +86,31 @@ struct Subject {
     device: usize,
 }
 
+/// A new code, and what became of its records until the device started again, if its power failed.
+struct Issued {
+    digits: String,
+    /// Whether the new registration was stored, though the device may have deleted it since.
+    was_stored: bool,
+    /// The records of short codes that the device held then.
+    records: Vec<cpb_record_kind>,
+}
+
+/// Whether the write of a registration was carried out since `mark`.
+fn wrote_a_registration(world: &World, device: usize, mark: usize) -> bool {
+    let of_the_device = || {
+        let entries = world.history.iter().skip(mark);
+        entries.filter(|entry| entry.participant == Participant::Device(device)).map(|entry| &entry.happening)
+    };
+    let asked: Vec<u32> = of_the_device()
+        .filter_map(|happening| match happening {
+            Happening::StoreAsked { store_id, name, record: Some(_) } if name.kind == REGISTRATION.0 => Some(*store_id),
+            _ => None,
+        })
+        .collect();
+    of_the_device()
+        .any(|happening| matches!(happening, Happening::Stored { store_id, written: true } if asked.contains(store_id)))
+}
+
 /// The registration that a device holds.
 fn registration_of(world: &World, device: usize) -> Option<Record> {
     let holder = world.devices.get(device)?;
@@ -113,11 +139,12 @@ impl Subject {
         Ok(Self { world, group, device })
     }
 
-    /// The device issues a new code, and its requests go as `requests` says; the digits, and whether the device
-    /// went on without a power loss.
-    fn issue(&mut self, test: &str, requests: Requests) -> Result<(String, bool), Failure> {
+    /// The device issues a new code, and its requests go as `requests` says.
+    fn issue(&mut self, test: &str, requests: Requests) -> Result<Issued, Failure> {
         let Self { world, device, .. } = self;
         let device = *device;
+        let of_the_spent = registration_of(world, device);
+        let mark = world.mark();
         match requests {
             Requests::CarriedOut => {}
             Requests::Fail(kind) | Requests::FailUntilTheTimeIsTold(kind) | Requests::FailThenPower(kind) => {
@@ -139,18 +166,23 @@ impl Subject {
         world.kept_at_deletion.clear();
         world.stores_held.clear();
         match requests {
-            Requests::CarriedOut | Requests::Fail(_) => return Ok((digits, true)),
+            Requests::CarriedOut | Requests::Fail(_) => {}
             Requests::FailUntilTheTimeIsTold(_) => {
                 let call = world.tell_time(device, world.now)?;
                 step_ok(world, test, "api.md 5.2", call)?;
-                return Ok((digits, true));
             }
             Requests::FailThenPower(_) => world.lose_power(device)?,
             Requests::Power(_, left) => world.lose_power_choosing(device, |_| left)?,
         }
-        let call = world.start_device(device, Start::default())?;
-        step_ok(world, test, "api.md 3.1", call)?;
-        Ok((digits, false))
+        // What the storage holds now is what the power loss left: a start may change it.
+        let left = registration_of(world, device);
+        let was_stored = wrote_a_registration(world, device, mark) || (left.is_some() && left != of_the_spent);
+        let records = short_code_records(world, device);
+        if matches!(requests, Requests::FailThenPower(_) | Requests::Power(..)) {
+            let call = world.start_device(device, Start::default())?;
+            step_ok(world, test, "api.md 3.1", call)?;
+        }
+        Ok(Issued { digits, was_stored, records })
     }
 
     /// A person types `digits` on the host and opens a window on the device: what the call for the window returned,
@@ -175,13 +207,9 @@ fn replaces_its_code(
 ) -> Result<(World, String, bool), Failure> {
     let mut subject = Subject::with_a_spent_code(test, spent)?;
     let device = subject.device;
-    let of_the_spent = registration_of(&subject.world, device);
-    let (mut digits, went_on) = subject.issue(test, requests)?;
-    let registration = registration_of(&subject.world, device);
-    let holds_the_new_code = registration.is_some() && registration != of_the_spent;
-    let records = short_code_records(&subject.world, device);
+    let Issued { mut digits, was_stored, records } = subject.issue(test, requests)?;
     // Once the time was told, the failed request came again; a power loss before the registration ends the code.
-    let has_to_work = holds_the_new_code || matches!(requests, Requests::FailUntilTheTimeIsTold(_));
+    let has_to_work = was_stored || matches!(requests, Requests::FailUntilTheTimeIsTold(_));
     let mut is_spent_for_good = true;
     if !has_to_work {
         let mark = subject.world.mark();
@@ -193,17 +221,17 @@ fn replaces_its_code(
     }
     let (opened, got_in) = subject.gets_in(test, &digits)?;
     let observed = format!(
-        "the registration of the spent code {spent:?}; {requests:?}, went on without a power loss: {went_on}; then \
-         records {records:?}, the new registration: {holds_the_new_code}; without it no window for the spent code: \
-         {is_spent_for_good}; window for the {} code {opened:?}, bootstrapped and admitted: {got_in}",
+        "the registration of the spent code {spent:?}; {requests:?}: then records {records:?}, the new registration \
+         was stored: {was_stored}; without it no window for the spent code: {is_spent_for_good}; window for the {} \
+         code {opened:?}, bootstrapped and admitted: {got_in}",
         if has_to_work { "new" } else { "next" }
     );
     Ok((subject.world, observed, is_spent_for_good && opened == cpb_status::CPB_STATUS_OK && got_in))
 }
 
 /// A new device whose short code is spent issues a new one, and each of its requests fails or is cut off by a
-/// power loss. A device that holds the new registration, or can write again, gets in with the new code; one that
-/// lost it opens no window, whatever it holds of the spent code, and gets in with the next code it issues.
+/// power loss. A device whose new registration was stored, or that can write again, gets in with the new code; one
+/// that never stored it opens no window, whatever it holds of the spent code, and gets in with the next code it issues.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_code_is_not_spent_by_the_count_of_the_one_before() -> Result<(), Failure> {

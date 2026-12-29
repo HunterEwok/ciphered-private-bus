@@ -19,6 +19,7 @@ use super::copied::REFERENCE_FORM;
 use super::events::{EVENT_KIND_ADMISSION_REQUEST_HELD, EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED, Event};
 use super::log::KeyReference;
 use super::names::{LogLevel, RecordKind, Role, Rule, StopReason};
+use super::receive::rule_of;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_pipes_support::{Node, collect, fill_events, memories};
@@ -424,6 +425,36 @@ fn a_new_device_takes_no_group_that_names_its_own_confirming_key_as_its_recovery
         let answer = message_of_bootstrapping(&mut nodes, HOST, MessageKind::BootstrapHostAnnouncement);
         assert_eq!(deliver(&mut nodes, NEW, HOST, &answer.bytes), Err(Rule::RecoveryKey));
         assert!(nodes[NEW].core.group_records.next_group.is_none());
+    }
+}
+
+#[test]
+fn a_message_longer_than_the_area_of_a_kind_its_suite_does_not_define_is_of_an_unknown_kind() {
+    use crate::codec::{MESSAGE_HEADER_LENGTH, OWN_MAJOR_VERSION};
+    let config = bootstrap_config();
+    for suite in config.suites() {
+        let mut has_undefined = false;
+        let mut memories = memories(&config, PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+        let length = u32::try_from(nodes[HOST].core.areas.message_in.len()).unwrap();
+        for kind in (0..=u8::MAX).filter_map(MessageKind::from_value).filter(|kind| *kind != MessageKind::Packet) {
+            // Its length field also says one byte less than comes: the kind is checked first.
+            let mut message = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value()];
+            message.extend_from_slice(&length.to_be_bytes());
+            message.resize(MESSAGE_HEADER_LENGTH + nodes[HOST].core.areas.message_in.len() + 1, 0);
+            let read = AnyMessage::decode(&message, suite).map(|_| ()).unwrap_err();
+            let rule = if rule_of(&read) == Rule::UnknownKind { Rule::UnknownKind } else { Rule::Length };
+            for to in [HOST, NEW] {
+                let from = PAIR - 1 - to;
+                assert_eq!(deliver(&mut nodes, to, from, &message), Err(rule), "{suite:?} {kind:?} {to}");
+            }
+            has_undefined |= rule == Rule::UnknownKind;
+        }
+        // The suites whose short bootstrapping code ends without a confirmation of the device define no such kind.
+        assert_eq!(has_undefined, suite.lengths().short_code_device_confirmation.is_none(), "{suite:?}");
     }
 }
 

@@ -197,6 +197,43 @@ fn a_long_list_that_breaks_a_rule_of_reading_is_refused_by_it() {
 }
 
 #[test]
+fn a_link_of_another_kind_longer_than_the_area_is_malformed() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let area = nodes[FIRST].core.areas.message_in.len();
+    let mut link = links_of(&groups)[0].clone();
+    link[KIND_PLACE] = MessageKind::GroupClosure.value();
+    link.extend(vec![0; area]);
+    let length = u32::try_from(link.len() - MESSAGE_HEADER_LENGTH).unwrap();
+    link[LENGTH_PLACE..MESSAGE_HEADER_LENGTH].copy_from_slice(&length.to_be_bytes());
+    let last = host_line_message(groups.last().unwrap(), FIRST_LINE);
+    assert_refused(&mut nodes, &host_line_with(&last, &[link]), Rule::Malformed);
+}
+
+#[test]
+fn a_long_packet_of_an_unknown_kind_is_refused_as_one_whatever_the_core_writes() {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let mut content = long_update(&nodes, &groups);
+    content[0] = UNKNOWN_KIND;
+    let packet = sealed_long(&mut nodes, &content);
+    assert_refused(&mut nodes, &packet, Rule::UnknownKind);
+    // One that fails is told of nothing but its tag.
+    let mut failing = sealed_long(&mut nodes, &content);
+    *failing.last_mut().unwrap() ^= 1;
+    let core = &mut nodes[FIRST].core;
+    assert_eq!(give_in_parts(core, &failing, PART), Err(Status::Discarded));
+    assert_eq!(discarded_by(core), Rule::PacketKey);
+    // A change of the group being written keeps the core from reading its list, not its kind.
+    let packet = sealed_long(&mut nodes, &content);
+    let core = &mut nodes[FIRST].core;
+    give(core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
+    assert!(core.group_records.next_group.is_some());
+    assert_eq!(give_in_parts(core, &packet, PART), Err(Status::Discarded));
+    assert_eq!(discarded_by(core), Rule::UnknownKind);
+}
+
+#[test]
 fn a_length_past_its_list_or_message_is_refused_though_the_area_is_shorter() {
     let mut memories = memories(&one_suite_config(), DEVICES);
     let (mut nodes, groups) = far_behind(&mut memories);

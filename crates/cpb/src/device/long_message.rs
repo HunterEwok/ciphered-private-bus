@@ -23,7 +23,8 @@ use super::receive::{Discard, Receiving, Refusal, SECTION_READING, check_header,
 use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, Element, KEY_POINTER_LENGTH, MAX_OWNER_KEY_UPDATE_ELEMENTS, MESSAGE_HEADER_LENGTH, MessageKind,
-    OwnerKeyUpdate, PACKET_HEADER_LENGTH, PacketHeader, PacketKind, Reader, read_message_header, read_whole,
+    OwnerKeyUpdate, PACKET_HEADER_LENGTH, PacketHeader, PacketKind, Reader, kind_defined, read_message_header,
+    read_whole,
 };
 use crate::crypto::CryptoError;
 use crate::crypto::aead_stream::AeadStream;
@@ -62,6 +63,8 @@ struct LongPacket {
     /// The tag, as far as it came.
     tag: [u8; LONGEST_TAG],
     tag_length: usize,
+    /// Whether the first byte of its text, its kind, was read.
+    kind_read: bool,
 }
 
 /// A message longer than the area for messages received, as far as it came.
@@ -143,6 +146,11 @@ impl Core<'_> {
     /// bytes came.
     fn begin_long_message(&mut self, receiving: &Receiving) -> LongMessage {
         let header = receiving.header();
+        let kind = read_message_header(header).map(|header| header.kind);
+        // A kind the suite does not define is unknown, which is checked before the length (format 3.5).
+        if kind.is_ok_and(|kind| self.breaks_in_its_suite(|suite| !kind_defined(kind, suite))) {
+            return LongMessage::dropped_by(Rule::UnknownKind);
+        }
         if let Err(rule) = check_header(header, receiving.length()) {
             return LongMessage::dropped_by(rule);
         }
@@ -175,7 +183,7 @@ impl Core<'_> {
         };
         // One change of the group held is written at a time.
         let changes = self.changes_group();
-        match read_message_header(header).map(|header| header.kind) {
+        match kind {
             Ok(MessageKind::HostLine) if !changes => begun(HOST_LINE_LIST, length, None),
             Ok(MessageKind::Packet) => {
                 let tag = held.suite.lengths().aead_tag;
@@ -192,6 +200,7 @@ impl Core<'_> {
                     stream,
                     tag: [0; LONGEST_TAG],
                     tag_length: 0,
+                    kind_read: false,
                 };
                 let mut message = begun(UPDATE_LIST, sealed_length.saturating_sub(tag), Some(opened));
                 message.dropped = changes.then_some(Rule::Capacity);
@@ -290,6 +299,13 @@ impl Core<'_> {
             }
             Err(_) => return Err(internal(here!())),
         }
+        // The kind of a packet is its first byte, and an unknown one is checked before anything else of it.
+        if let Some(packet) = message.packet.as_mut()
+            && !core::mem::replace(&mut packet.kind_read, true)
+            && place.first().is_some_and(|kind| PacketKind::from_value(*kind).is_none())
+        {
+            message.dropped = Some(Rule::UnknownKind);
+        }
         if message.dropped.is_some() {
             place.zeroize();
             return Ok(length);
@@ -328,9 +344,12 @@ impl Core<'_> {
                 }
                 break;
             };
-            // A link of another kind is refused below by its header.
-            let length = read_message_header(header)
-                .map_err(|error| rule_of(&error))?
+            let header = read_message_header(header).map_err(|error| rule_of(&error))?;
+            // However long a message of another kind is, it is no link.
+            if header.kind != MessageKind::OwnerKeyUpdate {
+                return Err(Rule::Malformed);
+            }
+            let length = header
                 .length
                 .and_then(|length| usize::try_from(length).ok())
                 .map_or(MESSAGE_HEADER_LENGTH, |length| length.saturating_add(MESSAGE_HEADER_LENGTH));

@@ -204,7 +204,7 @@ fn check_suite_before_length(
 /// Whether `suite` defines messages of `kind`: a suite without the short bootstrapping code, or
 /// without one of its messages, defines none of them, and for its receiver they are of a kind it
 /// does not know, checked before anything else in the message (format 4.2, 3.5).
-fn kind_defined(kind: MessageKind, suite: CipherSuite) -> bool {
+pub(crate) fn kind_defined(kind: MessageKind, suite: CipherSuite) -> bool {
     let lengths = suite.lengths();
     match kind {
         MessageKind::ShortCodeAnnouncement => lengths.short_code_salt.is_some(),

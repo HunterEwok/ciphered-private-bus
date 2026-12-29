@@ -48,7 +48,7 @@ pub use error::EncodeError;
 pub(crate) use error::{Check, DecodeError, EncodeProblem, Place};
 #[doc(hidden)]
 pub use frame::{AnyMessage, MESSAGE_HEADER_LENGTH};
-pub(crate) use frame::{is_later_minor_version, read_whole};
+pub(crate) use frame::{is_later_minor_version, kind_defined, read_whole};
 pub(crate) use frame::{message_header_bytes, named_cipher_suite, read_message_header, split_signature};
 pub(crate) use group_copy::RecoveryKeyProof;
 pub(crate) use group_state::{

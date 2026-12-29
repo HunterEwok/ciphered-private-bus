@@ -868,11 +868,11 @@ fn a_new_group_state_waits_for_its_certificate() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A certificate of the new group state with host number 0 is discarded naming
-/// `CPB_CHECK_GROUP_STATE_NUMBER`; the certificate of the new group state makes the member ready with one `CPB_EVENT_READY`; then
-/// a next group state reaches it in a group state update packet, after its state request, and it
-/// reports `CPB_EVENT_GROUP_STATE_ACCEPTED` before `CPB_EVENT_READY`. Gives the observation if a
-/// check failed.
+/// A certificate of the new group state with host number 0, which stands for none, is discarded naming
+/// `CPB_CHECK_MALFORMED` (format 3.5, 13.1); the certificate of the new group state makes the member ready
+/// with one `CPB_EVENT_READY`; then a next group state reaches it in a group state update packet, after its
+/// state request, and it reports `CPB_EVENT_GROUP_STATE_ACCEPTED` before `CPB_EVENT_READY`. Gives the
+/// observation if a check failed.
 fn ready_with_the_certificate(
     world: &mut World,
     test: &str,
@@ -892,13 +892,12 @@ fn ready_with_the_certificate(
     let claim = required(
         test,
         &[],
-        "format 6.7, 9.6; api.md 5.3, A.5",
-        "a certificate of the group state the group member holds without one, with host_number 0, the number it \
-         holds for a group state without a certificate: CPB_STATUS_DISCARDED, the log names \
-         CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, no event, the snapshot and records as before",
+        "format 3.5, 6.7, 13.1; api.md 5.3, A.5",
+        "a certificate of the group state the group member holds without one, with host_number 0, which stands for \
+         none: CPB_STATUS_DISCARDED, the log names CPB_CHECK_MALFORMED, nothing sent, no event, the snapshot and records as before",
     );
     let observed = given.observed();
-    let held = given.discarded_naming(cpb_check::CPB_CHECK_GROUP_STATE_NUMBER, false);
+    let held = given.discarded_naming(cpb_check::CPB_CHECK_MALFORMED, false);
     if record(world, claim, &observed, held)? == Outcome::Failed {
         return Ok(Some(format!("with host number 0: {observed}")));
     }

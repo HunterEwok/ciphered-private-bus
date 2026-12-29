@@ -54,6 +54,8 @@ const NOT_FROM_THE_HOST: [cpb_check; 2] = [cpb_check::CPB_CHECK_PACKET_KIND_FOR_
 const TRANSFER_LENGTH: u32 = 1;
 /// The application protocol of that transfer.
 const TRANSFER_PROTOCOL: u16 = 9;
+/// The host number that stands for none (format 13.1).
+const NO_HOST_NUMBER: i128 = 0;
 /// A line index beyond the lines of a group of two, in the `list` of a `LineSet`, which also is not
 /// the form the set of one index takes (format 5).
 const LINE_BEYOND_THE_GROUP: i128 = 7;
@@ -558,6 +560,14 @@ fn new_device_discards_update_packets_that_are_malformed_or_do_not_match() -> Re
             if !discards(&mut world, claim, device, &host.address, packet)? {
                 failed.push(format!("{row} {suite:?}: the changed group state update packet was not discarded"));
             }
+        }
+        let unnumbered = json::object([("host_number", Value::Number(NO_HOST_NUMBER))]);
+        let packet = update_packet(&mut world, &captured, &host, &reference, json::object([]), unnumbered, held)?;
+        let expected = "a bootstrapped device discards a group state update packet whose certificate has host_number 0, \
+                        which stands for none: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 3.5, 9.7, 13.1", expected);
+        if !discards(&mut world, claim, device, &host.address, packet)? {
+            failed.push(format!("{suite:?}: the group state update packet with host number 0 was not discarded"));
         }
         let packet = update_packet(&mut world, &captured, &host, &reference, json::object([]), json::object([]), held)?;
         let mark = world.mark();

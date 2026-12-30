@@ -24,7 +24,9 @@ use cpb_simulator::device::Call;
 use cpb_simulator::interface::{Event, EventDetail};
 use cpb_simulator::world::{Entry, Happening, SETUP_PACKET_NUMBER, TransferPacket};
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status, cpb_stop_reason, cpb_transfer_direction};
+use cpb_sys::{
+    cpb_event_kind, cpb_record_kind, cpb_status, cpb_stop_reason, cpb_transfer_direction, cpb_transfer_end_reason,
+};
 
 /// The functions that send in a transfer; a device that a step only sent with is where it was before.
 const OPEN_TRANSFER: &str = "cpb_core_open_transfer";
@@ -46,6 +48,8 @@ const OPENED_LENGTH: usize = 0;
 const OPENED_LIMIT: usize = 1;
 /// In the numbers of `CPB_EVENT_PACKET_ACCEPTED`: the packet number.
 const ACCEPTED_NUMBER: usize = 0;
+/// In the numbers of `CPB_EVENT_TRANSFER_ENDED`: why it ended.
+const ENDED_REASON: usize = 0;
 
 /// What a snapshot shows of another device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,6 +114,8 @@ struct Taken {
     limit: u64,
     /// The data packets accepted, by their numbers.
     packets: BTreeSet<u64>,
+    /// A key revocation ended it, and it does not go on once the host lifts the revocation (format 6.7).
+    has_ended: bool,
 }
 
 impl Taken {
@@ -128,6 +134,8 @@ struct Transfers {
     opened: usize,
     /// Its application raised a threshold or changed a limit.
     is_changed: bool,
+    /// The devices whose keys it reported revoked.
+    revoked: BTreeSet<Vec<u8>>,
 }
 
 /// What a device did otherwise than the text says with a message it was given.
@@ -154,6 +162,8 @@ pub struct Owed {
     given: BTreeSet<(usize, u64)>,
     pipes: BTreeSet<(Session, Session)>,
     transfers: BTreeMap<usize, Transfers>,
+    /// The devices whose session ended and that have not begun another.
+    without_a_session: BTreeSet<usize>,
     count: usize,
     /// How many of the other packets given to an honest device each condition kept from being owed.
     reasons: BTreeMap<&'static str, usize>,
@@ -293,6 +303,8 @@ impl Owed {
             && before.boot_count == sent.receiver.1
             && now.boot_count == before.boot_count;
         let of_the_devices = [
+            // The write of the next boot count failed: the snapshot still shows the session before (api.md 5.2).
+            (!self.without_a_session.contains(&device), "the receiver began no session after the last one"),
             (is_same_session, "another session of the receiver"),
             (before.deadline.is_none_or(|deadline| deadline > time), "a deadline of the receiver has come"),
             (sender.is_some(), "the receiver holds another session of the sender, or none"),
@@ -321,7 +333,8 @@ impl Owed {
         let is_setup = sent.packet.packet_number == SETUP_PACKET_NUMBER;
         let has_a_place = transfers.taken.len().saturating_add(transfers.opened) < before.places;
         let is_within = |taken: &Taken| {
-            taken.sender_boot_count == sent.sender.1
+            !taken.has_ended
+                && taken.sender_boot_count == sent.sender.1
                 && number <= taken.limit
                 && number.saturating_add(before.window) > taken.highest()
         };
@@ -336,7 +349,7 @@ impl Owed {
             (!is_setup || has_a_place, "the receiver may have no place"),
             (
                 is_setup || transfers.taken.get(&key).is_some_and(is_within),
-                "no setup packet taken before, or a number outside the limits",
+                "no setup packet taken before, a transfer ended by a key revocation or a number outside the limits",
             ),
         ];
         of_the_transfer.into_iter().find(|(is_shown, _)| !is_shown).map(|(_, reason)| reason)
@@ -345,6 +358,11 @@ impl Owed {
     /// What an entry of the history changes in the transfers of a device.
     fn transfers_of(&mut self, device: usize, entry: &Entry) {
         let shown = self.now.get(&device).cloned().unwrap_or_default();
+        if announces_a_session(&entry.happening) {
+            self.without_a_session.remove(&device);
+        } else if begins_a_session(&entry.happening) {
+            self.without_a_session.insert(device);
+        }
         let is_ending = begins_a_session(&entry.happening)
             || matches!(&entry.happening, Happening::Event(event) if ENDING.contains(&event.kind));
         if is_ending {
@@ -361,8 +379,11 @@ impl Owed {
             Happening::Call(call) if CHANGING.contains(&call.function) => transfers.is_changed = true,
             Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED => {
                 // A device whose own key is revoked takes no packet.
-                if let EventDetail::Device { device: revoked, .. } = &event.detail {
+                if let EventDetail::Device { device: revoked, suspended, .. } = &event.detail {
                     transfers.is_changed |= *revoked == shown.reference;
+                    if *suspended {
+                        transfers.revoked.insert(revoked.clone());
+                    }
                 }
             }
             Happening::Event(event) => {
@@ -377,10 +398,18 @@ impl Owed {
                 if event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_OPENED {
                     let sender_boot_count = shown.peers.get(peer).map(|peer| peer.boot_count).unwrap_or_default();
                     let limit = number(OPENED_LENGTH).min(number(OPENED_LIMIT));
-                    transfers.taken.insert(key, Taken { sender_boot_count, limit, packets: BTreeSet::new() });
+                    let taken = Taken { sender_boot_count, limit, packets: BTreeSet::new(), has_ended: false };
+                    transfers.taken.insert(key, taken);
                 } else if event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED {
                     if let Some(taken) = transfers.taken.get_mut(&key) {
                         taken.packets.insert(number(ACCEPTED_NUMBER));
+                    }
+                } else if event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_ENDED {
+                    let revoked = cpb_transfer_end_reason::CPB_TRANSFER_END_PEER_KEY_REVOKED.0;
+                    let is_by_a_revocation =
+                        number(ENDED_REASON) == u64::from(revoked) && transfers.revoked.contains(peer);
+                    if let Some(taken) = transfers.taken.get_mut(&key).filter(|_| is_by_a_revocation) {
+                        taken.has_ended = true;
                     }
                 }
             }
@@ -535,9 +564,13 @@ fn begins_a_session(happening: &Happening) -> bool {
         Happening::StoreAsked { name, record: Some(_), .. } => {
             name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0
         }
-        Happening::Event(event) => event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED,
-        _ => false,
+        happening => announces_a_session(happening),
     }
+}
+
+/// Whether a happening tells that a session of a device has begun.
+fn announces_a_session(happening: &Happening) -> bool {
+    matches!(happening, Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED)
 }
 
 /// Whether a happening is the event of the packet `sent`.
@@ -571,7 +604,7 @@ mod tests {
 
     use super::{
         BTreeMap, Entry, EventDetail, Happening, OPEN_TRANSFER, Owed, Participant, PeerShown, Shown, TransferPacket,
-        cpb_event_kind, cpb_transfer_direction, reason_of_a_stop,
+        cpb_event_kind, cpb_transfer_direction, cpb_transfer_end_reason, reason_of_a_stop,
     };
 
     const HOST: usize = 0;
@@ -823,6 +856,48 @@ mod tests {
             let write = of(HOST, Happening::StoreAsked { store_id: 1, name, record });
             assert!(run.keeps(&[write, of(HOST, Happening::Stored { store_id: 1, written: false })]));
             assert_eq!(run.keeps(&[delivered(HOST, 2)]), !is_owed, "{kind:?}");
+        }
+    }
+
+    /// A group member that opens a packet of the host in their pipe shows the keys of the host as they were: a host whose
+    /// session ended without another has none left, and takes packets again once it reports the next session.
+    #[test]
+    fn a_packet_is_not_owed_by_a_receiver_without_a_session() {
+        for (next, is_owed) in [(None, false), (Some(cpb_event_kind::CPB_EVENT_SESSION_STARTED), true)] {
+            let mut run = Run::new();
+            let name = RecordName { kind: cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0, index: 0 };
+            let write = of(HOST, Happening::StoreAsked { store_id: 1, name, record: Some(MARK) });
+            let stored = of(HOST, Happening::Stored { store_id: 1, written: is_owed });
+            let begun = next.map(|kind| event(HOST, kind, EventDetail::None));
+            assert!(run.keeps(&[write, stored].into_iter().chain(begun).collect::<Vec<_>>()));
+            let ready = event(MEMBER, cpb_event_kind::CPB_EVENT_READY, EventDetail::None);
+            assert!(run.keeps(&[delivered(MEMBER, u64::MAX), ready]));
+            run.sends(1, (MEMBER, HOST), 0);
+            assert_eq!(run.keeps(&[delivered(HOST, 1)]), !is_owed);
+        }
+    }
+
+    /// A key revocation ends the transfers of the device, also when the host lifts it; a transfer that ended although
+    /// no revocation was reported still owes its packets, and so does one opened after the revocation.
+    #[test]
+    fn a_data_packet_of_a_transfer_that_a_revocation_ended_is_not_owed() {
+        let revocation = |suspended: bool| {
+            let kind = cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED;
+            event(HOST, kind, EventDetail::Device { device: reference(MEMBER), suspended, display_name: Vec::new() })
+        };
+        let reason = u64::from(cpb_transfer_end_reason::CPB_TRANSFER_END_PEER_KEY_REVOKED.0);
+        let ended = || of_transfer(HOST, MEMBER, cpb_event_kind::CPB_EVENT_TRANSFER_ENDED, vec![reason]);
+        for (changes, is_owed) in
+            [(vec![revocation(true), ended(), revocation(false)], false), (vec![ended()], true), (vec![], true)]
+        {
+            let mut run = Run::with_a_certificate();
+            run.sends(1, (MEMBER, HOST), 0);
+            assert!(run.keeps(&[delivered(HOST, 1), opened(HOST, MEMBER)]));
+            assert!(run.keeps(&changes));
+            run.sends(2, (MEMBER, HOST), 1);
+            assert_eq!(run.keeps(&[delivered(HOST, 2)]), !is_owed);
+            run.sends_in(TRANSFER + 1, 3, (MEMBER, HOST), 0);
+            assert!(!run.keeps(&[delivered(HOST, 3)]));
         }
     }
 

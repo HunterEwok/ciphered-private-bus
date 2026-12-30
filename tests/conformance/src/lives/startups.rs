@@ -21,6 +21,7 @@ use crate::schedules::{lacks_a_group_state, pick};
 /// The last steps of the stories, as `Life::met` counts them.
 pub(super) const TOLD_BETWEEN_RECORDS: &str = "startups in which the time was told between two records";
 pub(super) const CAME_AGAIN: &str = "failed requests for a record that were due when the time was told";
+pub(super) const OVERTAKEN: &str = "failed requests for a record that a later change or a stop overtook";
 pub(super) const CAME_WITHOUT_A_SEED: &str = "new devices that came to a host whose random seed was not written";
 
 const SEED_RECORD: cpb_record_kind = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
@@ -89,7 +90,7 @@ impl Life {
 
     /// One of the next requests for a record fails while the devices take a group state or an owner key update, or a
     /// new device comes, and the application tells the time once it can write again: the request comes again then, if
-    /// not before.
+    /// not before, unless the device has stopped or gone to a later group state or epoch meanwhile.
     pub(super) fn failed_request_again(
         &mut self,
         world: &mut World,
@@ -123,16 +124,20 @@ impl Life {
         if !has_to_come || !lives(world, met.device) {
             return Ok(());
         }
-        let Some((observed, held)) = came_again(world)? else { return Ok(()) };
+        let Some(again) = came_again(world)? else { return Ok(()) };
+        if again.is_overtaken && !again.came {
+            self.meet(OVERTAKEN);
+            return Ok(());
+        }
         self.meet(CAME_AGAIN);
         step(
             world,
             test,
             "api.md 5.2",
             "the core asks again for a write or a deletion that failed at the next cpb_core_handle_timeout, if it did \
-             not ask for it before",
-            &observed,
-            held,
+             not ask for it before, unless the device has stopped or gone to a later group state or epoch",
+            &again.observed,
+            again.came,
         )
     }
 
@@ -142,8 +147,8 @@ impl Life {
     pub(super) fn new_device_without_a_seed(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         let host = self.group.host.device;
         // A host answers no new device before it holds a group state of its epoch.
-        let is_usual = self.group.captured_host.is_none() && lives(world, host) && !lacks_a_group_state(world, host);
-        let answers = is_usual && state_of(world, host)?.ready;
+        let is_usual = self.group.captured_host.is_none() && lives(world, host);
+        let answers = is_usual && state_of(world, host)?.ready && !lacks_a_group_state(world, host)?;
         if self.added >= MOST_ADDED || !answers {
             return Ok(());
         }

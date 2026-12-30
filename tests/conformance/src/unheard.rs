@@ -13,7 +13,8 @@
 use std::collections::BTreeMap;
 
 use cpb_simulator::interface::Destination;
-use cpb_simulator::world::{Entry, Happening};
+use cpb_simulator::storage::RecordName;
+use cpb_simulator::world::{Entry, Happening, RecordMark};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_status};
 
@@ -24,6 +25,9 @@ use crate::states::message_kind;
 /// The records whose writes come before a device holds a group state: that of a group member, and that of a host.
 const OF_A_GROUP_STATE: [cpb_record_kind; 2] =
     [cpb_record_kind::CPB_RECORD_GROUP_STATE, cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE];
+
+/// The function that gives a device the group copy of another host.
+const TAKE_GROUP_COPY: &str = "cpb_core_take_group_copy";
 
 /// A device and its key reference.
 pub type Named<'world> = (usize, &'world [u8]);
@@ -37,6 +41,28 @@ pub struct Missed {
     pub line: bool,
 }
 
+/// A group state record that a device asked to write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Asked {
+    record: RecordMark,
+    /// Where in the history it first asked.
+    place: usize,
+    /// It was the host until then.
+    was_host: bool,
+}
+
+/// The full group state of a group copy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Copy {
+    /// The device took none.
+    #[default]
+    None,
+    /// It took one, and asks for the write next.
+    Taken,
+    /// It asked for the write of this record.
+    Asked(RecordMark),
+}
+
 /// What the history says of the two since their sessions began.
 #[derive(Clone, Debug, Default)]
 struct Heard {
@@ -44,12 +70,19 @@ struct Heard {
     sessions: [usize; 2],
     /// Where in the history each of the two began to be in the session and the group state it is in.
     begins: [usize; 2],
-    /// Where each first asked for the write of a group state that it has not told its application of yet. It may ask for
-    /// more writes of it before its application takes that event: again after a failed one, and with the display names.
-    asked: [Option<usize>; 2],
-    /// Whether each lost its power and has told nothing of its group state since: it then tells the display names of
-    /// the group state in its records, whatever it has asked to write by then.
-    has_started: [bool; 2],
+    /// The group state records of each that its application has not heard of yet, oldest first, and where it first asked
+    /// for the write of each. A record comes for each group state and one more once the device has its display names,
+    /// and the application hears of them in that order, however late it takes the events: a failed write comes again
+    /// with the same record.
+    asked: [Vec<Asked>; 2],
+    /// Whether the last group state record of each was that of a host.
+    is_host: [bool; 2],
+    /// What each holds of a group copy it took: the record is not of the group state the device is in, and no event
+    /// tells of it (api.md 8.5).
+    copy: [Copy; 2],
+    /// Whether each lost its power and has told of no session since: the display names it tells by then are those of the
+    /// group state in its records, whatever it has asked to write.
+    is_starting: [bool; 2],
     /// The announcements of one for the other: where each was sent, and whether it was taken in.
     announced: BTreeMap<u64, (usize, bool)>,
     /// As `announced`, the packets of one for the other.
@@ -79,32 +112,80 @@ impl Heard {
         if let Some(session) = self.sessions.get_mut(side) {
             *session = place;
         }
-        self.forget_what_it_asked(side);
     }
 
-    /// The device on `side` tells display names: what it asked to write was the group state it holds, with the names,
-    /// unless they are those it tells after a start.
-    fn tell_names(&mut self, side: usize) {
-        if !self.is_first_since_a_start(side) {
-            self.forget_what_it_asked(side);
+    /// The device on `side` loses its power: no application hears of what its core asked to write, and what it tells
+    /// first after the start is in its records.
+    fn lose_power(&mut self, side: usize, place: usize) {
+        self.end_session(side, place);
+        if let (Some(asked), Some(is_starting)) = (self.asked.get_mut(side), self.is_starting.get_mut(side)) {
+            asked.clear();
+            *is_starting = true;
         }
     }
 
-    /// The device on `side` tells something of its group state; whether that is the first time since a start.
-    fn is_first_since_a_start(&mut self, side: usize) -> bool {
-        self.has_started.get_mut(side).is_some_and(std::mem::take)
+    /// The device on `side` takes a part of a group copy.
+    fn take_copy(&mut self, side: usize) {
+        if let Some(copy) = self.copy.get_mut(side) {
+            *copy = Copy::Taken;
+        }
     }
 
-    fn forget_what_it_asked(&mut self, side: usize) {
+    /// The device on `side` asks for the write of a group state record.
+    fn ask(&mut self, side: usize, name: RecordName, record: RecordMark, place: usize) {
+        let is_full = name.kind == cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE.0;
+        if let Some(copy) = self.copy.get_mut(side).filter(|_| is_full) {
+            if *copy == Copy::Taken {
+                *copy = Copy::Asked(record);
+            }
+            if *copy == Copy::Asked(record) {
+                return;
+            }
+        }
+        let was_host =
+            self.is_host.get_mut(side).is_some_and(|is_host| std::mem::replace(is_host, is_full) && !is_full);
         if let Some(asked) = self.asked.get_mut(side) {
-            *asked = None;
+            if asked.iter().all(|waiting| waiting.record != record) {
+                asked.push(Asked { record, place, was_host });
+            }
         }
     }
 
-    /// The device on `side` holds the group state it asked to write.
+    /// The device on `side` tells display names: the oldest record it has not told of is that of the group state it
+    /// holds, with the names, unless they are those it tells at a start.
+    fn tell_names(&mut self, side: usize) {
+        if self.is_starting.get(side) != Some(&true) {
+            let _with_the_names = self.oldest_asked(side);
+        }
+    }
+
+    /// The device on `side` tells that a session has begun.
+    fn tell_a_session(&mut self, side: usize) {
+        if let Some(is_starting) = self.is_starting.get_mut(side) {
+            *is_starting = false;
+        }
+    }
+
+    /// Where the device on `side` first asked for the write of the oldest record that it had not told of until now.
+    fn oldest_asked(&mut self, side: usize) -> Option<usize> {
+        let asked = self.asked.get_mut(side).filter(|asked| !asked.is_empty())?;
+        Some(asked.remove(0).place)
+    }
+
+    /// The device on `side` tells of an owner key update: a host that this one makes a group member writes the group
+    /// state it holds once more, as a group member holds it, and tells of nothing else.
+    fn tell_an_epoch(&mut self, side: usize) {
+        if self.asked.get(side).and_then(|asked| asked.first()).is_some_and(|oldest| oldest.was_host) {
+            let _held_before = self.oldest_asked(side);
+        }
+    }
+
+    /// The device on `side` tells of a group state: it has held it since it asked for the write of its record, and in
+    /// the session it is in at the earliest since that began.
     fn take_group_state(&mut self, side: usize) {
-        if let Some(place) = self.asked.get_mut(side).and_then(Option::take) {
-            self.begin(side, place);
+        if let Some(place) = self.oldest_asked(side) {
+            let session = self.sessions.get(side).copied().unwrap_or_default();
+            self.begin(side, later_of([place, session]));
         }
     }
 
@@ -138,28 +219,33 @@ pub fn may_lack(world: &World, one: Named<'_>, other: Named<'_>, is_with_the_hos
         let Some(side) = side_of(entry) else { continue };
         match &entry.happening {
             Happening::PowerLost => {
-                heard.end_session(side, place);
-                if let Some(started) = heard.has_started.get_mut(side) {
-                    *started = true;
-                }
+                heard.lose_power(side, place);
             }
-            Happening::StoreAsked { name, record: Some(_), .. } => {
+            Happening::StoreAsked { name, record: Some(record), .. } => {
                 if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 {
                     // The session before has ended, and the next one is announced once this is stored (format 7.1).
                     heard.end_session(side, place);
                 } else if OF_A_GROUP_STATE.iter().any(|kind| name.kind == kind.0) {
-                    if let Some(asked) = heard.asked.get_mut(side) {
-                        asked.get_or_insert(place);
-                    }
+                    heard.ask(side, *name, *record, place);
                 }
             }
             Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
-                let _ = heard.is_first_since_a_start(side);
                 heard.take_group_state(side);
+            }
+            Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_EPOCH_CHANGED => {
+                heard.tell_an_epoch(side);
+            }
+            Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED => {
+                heard.tell_a_session(side);
             }
             Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES => {
                 heard.tell_names(side);
             }
+            Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPED => {
+                // The group state of the host does not name the device yet.
+                let _not_its_own = heard.oldest_asked(side);
+            }
+            Happening::Call(call) if call.function == TAKE_GROUP_COPY && call.is_ok() => heard.take_copy(side),
             Happening::Sent { id, .. } => {
                 let Some((sender, receiver)) = sides.get(side) else { continue };
                 let Some(envelope) = sent.get(id).filter(|envelope| is_for(world, envelope, *receiver)) else {
@@ -227,13 +313,11 @@ fn is_for(world: &World, envelope: &Envelope, (device, reference): Named<'_>) ->
 mod tests {
     use cpb_simulator::device::Call;
     use cpb_simulator::interface::{Event, EventDetail, LogRecord};
-    use cpb_simulator::storage::RecordName;
-    use cpb_simulator::world::RecordMark;
     use cpb_sys::{cpb_diagnostics_mode, cpb_log_level, cpb_packet_kind};
 
     use super::{
-        Destination, Entry, Envelope, Happening, Missed, Named, Participant, World, cpb_check, cpb_event_kind,
-        cpb_message_kind, cpb_record_kind, cpb_status, may_lack,
+        Destination, Entry, Envelope, Happening, Missed, Named, Participant, RecordMark, RecordName, World, cpb_check,
+        cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_status, may_lack,
     };
     use crate::observe::announcement_like;
 
@@ -241,6 +325,10 @@ mod tests {
     const SECOND: Named<'static> = (1, b"other device");
     const BOOT_COUNT: cpb_record_kind = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
     const GROUP_STATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE;
+    const OF_THE_HOST: cpb_record_kind = cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE;
+    const ACCEPTED: cpb_event_kind = cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED;
+    const NAMES: cpb_event_kind = cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES;
+    const SESSION: cpb_event_kind = cpb_event_kind::CPB_EVENT_SESSION_STARTED;
 
     /// A history of the two, told step by step.
     struct Told(World);
@@ -278,16 +366,25 @@ mod tests {
             }
         }
 
+        /// Asks for the write of a record that is like no other.
         fn ask_to_write(&mut self, device: Named<'_>, kind: cpb_record_kind) {
+            self.ask_to_write_again(device, kind, self.0.history.len());
+        }
+
+        /// Asks for the write of the record that was first asked for at `place` of the history.
+        fn ask_to_write_again(&mut self, device: Named<'_>, kind: cpb_record_kind, place: usize) {
             let name = RecordName { kind: kind.0, index: 0 };
-            let record = Some(RecordMark { length: 0, hash: 0 });
+            let record = Some(RecordMark { length: place, hash: 0 });
             self.tell(device, Happening::StoreAsked { store_id: 1, name, record });
+        }
+
+        fn report(&mut self, device: Named<'_>, kind: cpb_event_kind) {
+            self.tell(device, Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None }));
         }
 
         fn take_group_state(&mut self, device: Named<'_>) {
             self.ask_to_write(device, GROUP_STATE);
-            let kind = cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED;
-            self.tell(device, Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None }));
+            self.report(device, ACCEPTED);
         }
 
         fn may_lack_keys(&self) -> bool {
@@ -364,19 +461,97 @@ mod tests {
         let mut told = Told::new();
         told.ask_to_write(SECOND, GROUP_STATE);
         let _lost = told.answer();
-        told.take_group_state(SECOND);
-        assert!(told.may_lack_keys());
-        let kind = cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES;
         told.ask_to_write(SECOND, GROUP_STATE);
-        told.tell(SECOND, Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None }));
+        told.report(SECOND, ACCEPTED);
+        assert!(told.may_lack_keys());
+        told.report(SECOND, NAMES);
         told.take_group_state(SECOND);
         assert!(!told.may_lack_keys());
         told.tell(SECOND, Happening::PowerLost);
         told.ask_to_write(SECOND, GROUP_STATE);
         let _lost = told.answer();
-        told.tell(SECOND, Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None }));
-        told.take_group_state(SECOND);
-        assert!(told.may_lack_keys(), "the names after a start are those of the group state before");
+        told.report(SECOND, NAMES);
+        told.report(SECOND, ACCEPTED);
+        assert!(told.may_lack_keys(), "the names at a start are those of the group state before");
+    }
+
+    /// Two group states told in a row each begin with a record of their own, also if the write of the first failed and
+    /// came again.
+    #[test]
+    fn two_group_states_told_late_begin_with_their_own_writes() {
+        for (is_lost_before, count) in [(true, false), (false, true)] {
+            let mut told = Told::new();
+            let first = told.0.history.len();
+            told.ask_to_write(SECOND, GROUP_STATE);
+            told.ask_to_write_again(SECOND, GROUP_STATE, first);
+            if is_lost_before {
+                let _lost = told.answer();
+            }
+            told.ask_to_write(SECOND, GROUP_STATE);
+            if !is_lost_before {
+                let _lost = told.answer();
+            }
+            told.ask_to_write(SECOND, GROUP_STATE);
+            told.report(SECOND, ACCEPTED);
+            told.report(SECOND, ACCEPTED);
+            assert_eq!(told.may_lack_keys(), count);
+            told.report(SECOND, NAMES);
+            assert_eq!(told.may_lack_keys(), count);
+        }
+    }
+
+    /// A session that began after the write of a group state counts from its own beginning.
+    #[test]
+    fn a_group_state_told_after_the_next_session_begins_with_that_session() {
+        let mut told = Told::new();
+        told.ask_to_write(SECOND, GROUP_STATE);
+        let _lost = told.answer();
+        told.ask_to_write(SECOND, BOOT_COUNT);
+        told.report(SECOND, ACCEPTED);
+        assert!(!told.may_lack_keys());
+        let _lost = told.answer();
+        assert!(told.may_lack_keys());
+    }
+
+    /// Records of a group state that no `CPB_EVENT_GROUP_STATE_ACCEPTED` tells of leave the next one its own: that of a
+    /// bootstrapped device, that of a group copy, that of a former host, and the display names a device without them in
+    /// its records takes after a start.
+    #[test]
+    fn a_record_without_an_event_of_its_own_moves_no_beginning() {
+        type Records = fn(&mut Told);
+        let cases: [(&str, Records); 4] = [
+            ("bootstrapped", |told| {
+                told.ask_to_write(SECOND, GROUP_STATE);
+                told.report(SECOND, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+            }),
+            ("group copy", |told| {
+                let call = Call { function: super::TAKE_GROUP_COPY, status: cpb_status::CPB_STATUS_OK };
+                told.tell(SECOND, Happening::Call(call));
+                let copy = told.0.history.len();
+                told.ask_to_write(SECOND, OF_THE_HOST);
+                told.ask_to_write_again(SECOND, OF_THE_HOST, copy);
+            }),
+            ("former host", |told| {
+                told.ask_to_write(SECOND, OF_THE_HOST);
+                told.report(SECOND, ACCEPTED);
+                told.ask_to_write(SECOND, GROUP_STATE);
+                told.report(SECOND, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
+            }),
+            ("names after a start", |told| {
+                told.tell(SECOND, Happening::PowerLost);
+                told.report(SECOND, SESSION);
+                told.ask_to_write(SECOND, GROUP_STATE);
+                told.report(SECOND, NAMES);
+            }),
+        ];
+        for (name, records) in cases {
+            let mut told = Told::new();
+            records(&mut told);
+            let _lost = told.answer();
+            assert!(told.may_lack_keys(), "{name}");
+            told.take_group_state(SECOND);
+            assert!(!told.may_lack_keys(), "{name}");
+        }
     }
 
     #[test]

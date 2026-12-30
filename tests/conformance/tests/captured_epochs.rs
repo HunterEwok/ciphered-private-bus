@@ -111,13 +111,14 @@ fn was_opened(world: &World, device: usize, mark: usize) -> bool {
 }
 
 /// Every device is in the epoch after that of the group state it holds. A captured group member seals under
-/// the keys of that epoch a setup packet for the host and a line packet for another group member, each with
-/// the number of the group state all of them hold: the receiver discards it, for under those keys the number
-/// is of a group state of the new epoch. Once the group owner has approved the first group state of the epoch
-/// the host takes a setup packet that names it (format 9.5, 9.13).
+/// the keys of that epoch a setup packet for the host and a line packet and a display name packet for another
+/// group member, each with the number of the group state all of them hold: the receiver discards it, for under
+/// those keys the number is of a group state of the new epoch. Once the group owner has approved the first group state of the epoch
+/// the host takes a setup packet that names it (format 9.5, 9.13, 9.15).
 ///
 /// Requirement: R-046
 /// Requirement: R-059
+/// Requirement: R-107
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_number_names_a_group_state_of_the_epoch_of_the_key() -> Result<(), Failure> {
@@ -126,9 +127,11 @@ fn a_number_names_a_group_state_of_the_epoch_of_the_key() -> Result<(), Failure>
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let AheadOfItsState { mut world, captured, group, member, sender, number } = ahead_of_its_state(TEST, suite)?;
-        for (receiver, type_name, requirement) in
-            [(&group.host, "SetupPacketContent", "R-046"), (&member, "LinePacketContent", "R-059")]
-        {
+        for (receiver, type_name, requirement) in [
+            (&group.host, "SetupPacketContent", "R-046"),
+            (&member, "LinePacketContent", "R-059"),
+            (&member, "DisplayNamePacketContent", "R-107"),
+        ] {
             let packet = sealed(
                 &mut world,
                 &captured,
@@ -142,7 +145,7 @@ fn a_number_names_a_group_state_of_the_epoch_of_the_key() -> Result<(), Failure>
                  CPB_CHECK_GROUP_STATE_NUMBER or CPB_CHECK_EPOCH, nothing sent, stored or reported"
             );
             let requirements = [requirement];
-            let claim = discard_claim(TEST, &requirements, "format 6.5, 9.5, 9.13; api.md A.5", &expected);
+            let claim = discard_claim(TEST, &requirements, "format 6.5, 9.5, 9.13, 9.15; api.md A.5", &expected);
             let mark = world.mark();
             let address = &sender.address;
             let checks = &OF_ANOTHER_GROUP_STATE;

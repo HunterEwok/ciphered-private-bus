@@ -62,6 +62,8 @@ const TRANSFER_LENGTH: u32 = 1;
 const TRANSFER_PROTOCOL: u16 = 7;
 /// The payload of a data packet of the tests.
 const PAYLOAD: &[u8] = b"model";
+/// How often a display name packet comes once the line is held.
+const NAMES_GIVEN: usize = 2;
 /// The display name of the group in the group state after the one two group members made their pipe in.
 const NEXT_GROUP_NAME: &[u8] = b"next group state";
 /// The first data packet of a transfer.
@@ -664,8 +666,8 @@ fn packets_of_an_uncaptured_sender_changed_in_flight_are_discarded() -> Result<(
             &event_kinds(&world, Participant::Device(receiver.device), mark),
             opened_from(&world, receiver.device, mark, &sender.reference) && last_taken && !ended_early,
         )?;
-        // The members' names went to each member in its group state update and in the line packets
-        // between the two (format 9.7, 9.13).
+        // The members' names went to each member in its group state update and in the display name packets
+        // of the host and between the two (format 9.7, 9.15).
         let sealed_only = [
             ("the payload", PAYLOAD),
             ("the group name", GROUP_NAME),
@@ -1221,13 +1223,69 @@ fn setup_packet(
     sealed(world, captured, sender, peer, Content::honest("SetupPacketContent", changes))
 }
 
+/// The captured devices, one of them that sends, and the device it sends to with its key reference.
+type Pair<'a> = (&'a Captured, &'a CapturedDevice, (usize, &'a [u8]));
+
+/// The display name packet of the captured device for the other.
+fn name_packet(world: &mut World, (captured, sender, (_, peer)): Pair<'_>) -> Result<Vec<u8>, Failure> {
+    let request = [("peer", json::hex(peer)), ("named_party", Value::Text("sender".to_owned()))];
+    Ok(bytes_of(&captured.quietly(world, sender, "display_name_to", request)?.0, "packet")?)
+}
+
+/// The captured device sends its display name to a group member that does not hold its line; gives what is wrong.
+fn name_before_the_line(world: &mut World, test: &str, pair: Pair<'_>) -> Result<Option<String>, Failure> {
+    let (_, sender, (device, _)) = pair;
+    let claim = discard_claim(
+        test,
+        &["R-107"],
+        "format 9.15",
+        "a group member that holds no line of another in the group state it holds discards its display name packet of \
+         that group state: CPB_STATUS_DISCARDED, the log names CPB_CHECK_LINE_NOT_HELD, nothing sent, stored or \
+         reported",
+    );
+    let packet = name_packet(world, pair)?;
+    let named = cpb_check::CPB_CHECK_LINE_NOT_HELD;
+    let is_discarded = discards_naming(world, claim, device, &sender.address, packet, named)?;
+    Ok((!is_discarded).then(|| format!("a display name before the line was not discarded naming {named:?}")))
+}
+
+/// The captured device sends its display name again, to the group member that by now holds its line; gives what is
+/// wrong.
+fn name_after_the_line(world: &mut World, test: &str, pair: Pair<'_>) -> Result<Option<String>, Failure> {
+    let (_, sender, (device, _)) = pair;
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    let mut statuses = Vec::new();
+    for _ in 0..NAMES_GIVEN {
+        let packet = name_packet(world, pair)?;
+        statuses.push(world.inject(participant, &sender.address, packet)?.status);
+    }
+    let events = world.events_since(participant, mark);
+    let names = events.iter().filter(|event| event.kind == cpb_event_kind::CPB_EVENT_PEER_DISPLAY_NAME).count();
+    let peer = world.devices.get_mut(device).ok_or("no such device")?.peer_named(&sender.reference)?;
+    let is_shown = peer.is_some_and(|peer| peer.display_name.length != 0);
+    let claim = required(
+        test,
+        &["R-107", "T-145"],
+        "format 9.15; api.md A.2, cpb_peer_state",
+        "a display name packet that a group member discarded for want of the line is taken once the line is held, also \
+         after a transfer: the group member shows the name of the other device and reports it at most once",
+    );
+    let observed = format!("display name packets after the line {statuses:?}; reported {names}, shown {is_shown}");
+    let held = statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_OK) && names <= 1 && is_shown;
+    record(world, claim, &observed, held)?;
+    Ok((!held).then_some(observed))
+}
+
 /// Two group members hold a pipe and take the next group state, but the line of the one in it does not reach
 /// the other. The other sends nothing in the pipe, not even a transfer it is told to open, and discards a setup
-/// packet; the line packet it takes, and then a setup packet. In the group state after it no permission links the
+/// packet and a display name packet; the line packet it takes, and then a setup packet and the name. In the group state after it no permission links the
 /// two: the pipe goes on until the line of the one arrives, which ends it, and a packet sealed in it before opens
 /// no more.
 ///
 /// Requirement: R-101
+/// Requirement: R-107
+/// Requirement: T-145
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_pipe_waits_for_the_line_of_the_other_device() -> Result<(), Failure> {
@@ -1253,6 +1311,8 @@ fn a_pipe_waits_for_the_line_of_the_other_device() -> Result<(), Failure> {
         if !discards(&mut world, claim, device, &other.address, early)? {
             failed.push(format!("{suite:?}: a setup packet before the line was taken, or something changed"));
         }
+        let pair = (&captured, &other, (device, reference.as_slice()));
+        failed.extend(name_before_the_line(&mut world, TEST, pair)?.map(|text| format!("{suite:?}: {text}")));
         let (open, _) = world.open_transfer(device, &other.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
         let sent = packets_for(&world, participant, mark, &other.reference);
         let claim = required(
@@ -1281,6 +1341,7 @@ fn a_pipe_waits_for_the_line_of_the_other_device() -> Result<(), Failure> {
         if record(&world, claim, &observed, call.is_ok() && taken)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
+        failed.extend(name_after_the_line(&mut world, TEST, pair)?.map(|text| format!("{suite:?}: {text}")));
 
         let sealed_before = setup_packet(&mut world, &captured, &other, &reference, THIRD_TRANSFER)?;
         let parted = [(&reference, &other.reference), (&other.reference, &reference)]

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{AdmissionRequest, CapturedOutputs, Choices, Faults, Participant, Start, World};
+use cpb_simulator::{AdmissionRequest, CapturedOutputs, Choices, Faults, NamePackets, Participant, Start, World};
 use cpb_sys::{
     cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_record_kind, cpb_role, cpb_status,
     cpb_stop_reason,
@@ -331,11 +331,17 @@ pub fn next_move(random: &mut dyn Choices, moves: &[Move], story: Move) -> Move 
     }
 }
 
-/// A network that loses and repeats messages, or one of the two, or none, in any order or in that of sending.
+/// A network that loses and repeats messages, or one of the two, or none, in any order or in that of sending; in half
+/// of the lives it does more to the display name packets, for which nothing waits (format 9.15).
 pub fn faults_of_a_life(random: &mut dyn Choices) -> Faults {
     let one_in = |is_faulty: bool| if is_faulty { FAULT_ONE_IN } else { 0 };
     let (loses, repeats, reorder) = (random.chance(1, 2), random.chance(1, 2), random.chance(3, 4));
-    Faults { drop_one_in: one_in(loses), duplicate_one_in: one_in(repeats), reorder }
+    Faults {
+        drop_one_in: one_in(loses),
+        duplicate_one_in: one_in(repeats),
+        reorder,
+        names: NamePackets::chosen(random),
+    }
 }
 
 /// A group in its random life.

@@ -229,12 +229,12 @@ impl Addressee {
     }
 }
 
-/// The packets `from` sent the device `to` since `mark`.
+/// The packets `from` sent the device `to` since `mark`, but for display names, which no packet waits for.
 fn packets_sent_to(world: &World, from: usize, to: &Addressee, mark: usize) -> usize {
     world
         .sent_since(Participant::Device(from), mark)
         .into_iter()
-        .filter(|envelope| to.is_sent_a_packet_in(envelope))
+        .filter(|envelope| to.is_sent_a_packet_in(envelope) && !world.brings_a_name(envelope))
         .count()
 }
 

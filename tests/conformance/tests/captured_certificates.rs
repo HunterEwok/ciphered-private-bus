@@ -9,9 +9,9 @@
 //! the line count, with a broken signature, or under a host number the rule of format 6.7 refuses,
 //! is discarded naming its check. A taken certificate reports `CPB_EVENT_READY` once in each own
 //! session, and the suspensions and key revocations it changes. A line packet of another group
-//! state, of a line that is not the sender's, with a broken inclusion proof or with a name whose
-//! hash does not match, is discarded naming its check; the first line packet of a session in a
-//! group state reports the peer's display name, a repeated one does not. The captured devices of
+//! state, of a line that is not the sender's or with a broken inclusion proof, is discarded naming
+//! its check, and so is a display name packet of another group state or with a name that does not
+//! have the hash; a display name is reported when it first comes, and a repeated one is not. The captured devices of
 //! `cpb_conformance::captured` send what no honest device sends; as a group member one shows that a
 //! host signs no two certificates under one host number.
 
@@ -23,12 +23,13 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, Content, bytes_change, bytes_of, captured_host_with_members, flip, join, sealed,
-    steps_named, supported_suites, took_step,
+    Captured, CapturedDevice, Content, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group,
+    captured_host_with_members, flip, join, sealed, steps_named, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{rename_group, restart};
 use cpb_conformance::group::{
-    GROUP_NAME, Group, Member, event_kinds, group_with_members, settle_network, state_of, step, step_ok,
+    GROUP_NAME, Group, HOST_NAME, Member, event_kinds, group_with_members, new_device, reported, settle_network,
+    state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::{asks_to_store, devices_named, required};
@@ -60,6 +61,12 @@ const RUN_FIRST: i128 = 1;
 const RUN_OF_ONE: i128 = 1;
 /// A display name other than the one whose hash the line holds.
 const ANOTHER_NAME: &[u8] = b"another name";
+/// Whose name a display name packet brings, as the captured devices call it (format 9.15).
+const SENDER_NAME: &str = "sender";
+const RECEIVER_NAME: &str = "receiver";
+const GROUPS_NAME: &str = "group";
+/// The values beside those of `NamedParty`.
+const UNASSIGNED_NAMED_PARTIES: [i128; 2] = [0, 4];
 /// The host number a group member holds for a group state without a certificate, which no issued
 /// certificate has (format 6.7).
 const NO_CERTIFICATE_HOST_NUMBER: u32 = 0;
@@ -105,6 +112,16 @@ impl Given {
             && self.no_event
             && self.sent == answers
             && self.unchanged
+    }
+
+    /// Whether the device discarded the message with no event, its snapshot and records as before, and nothing sent.
+    fn discarded_quietly(&self) -> bool {
+        self.status == cpb_status::CPB_STATUS_DISCARDED && self.no_event && self.sent == NOTHING_SENT && self.unchanged
+    }
+
+    /// Whether the device took the message, reported no event for it and sent nothing.
+    fn brings_nothing_new(&self) -> bool {
+        self.status == cpb_status::CPB_STATUS_OK && self.no_event && self.sent == NOTHING_SENT
     }
 
     /// The observation, for a result line.
@@ -670,9 +687,9 @@ fn group_with_two_captured(
 
 /// A group member discards a line packet that breaks one rule of format 9.13, naming the check A.5
 /// gives that rule: another group state number, without asking the host for the group state; the
-/// line of another device; a broken inclusion proof; a name whose hash does not match the line. It
-/// reported the captured member's display name when it first took its line packet in this group
-/// state, and takes the same line packet again without reporting it.
+/// line of another device; a broken inclusion proof. It takes a line that it holds already once more, and
+/// neither reports nor sends anything for it.
+///
 /// Requirement: R-059
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -683,7 +700,6 @@ fn member_names_the_check_of_each_line_packet_it_discards() -> Result<(), Failur
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let first = world.mark();
         let (_, member, sender, lender) = group_with_two_captured(&mut world, TEST, &captured, suite)?;
         let held = state_of(&mut world, member)?.group_state_number;
         let peer = world.key_reference_of(member)?;
@@ -694,7 +710,6 @@ fn member_names_the_check_of_each_line_packet_it_discards() -> Result<(), Failur
             Ok(bytes_of(&result, "packet")?)
         };
         let later = Value::Number(i128::from(held.saturating_add(ONE_STEP)));
-        let another_name = json::object([("name", json::object([("name", bytes_change(ANOTHER_NAME))]))]);
         let faults = [
             (
                 "another group state number",
@@ -717,17 +732,6 @@ fn member_names_the_check_of_each_line_packet_it_discards() -> Result<(), Failur
                 line_packet(&mut world, vec![("change_proof", Value::Bool(true))])?,
                 cpb_check::CPB_CHECK_INCLUSION_PROOF,
             ),
-            (
-                "a name whose hash does not match the line",
-                sealed(
-                    &mut world,
-                    &captured,
-                    &sender,
-                    &peer,
-                    Content::honest("LinePacketContent", json::object([("named_line", another_name)])),
-                )?,
-                cpb_check::CPB_CHECK_MALFORMED,
-            ),
         ];
         for (what, packet, check) in faults {
             let given = give(&mut world, member, &sender.address, packet)?;
@@ -741,29 +745,232 @@ fn member_names_the_check_of_each_line_packet_it_discards() -> Result<(), Failur
                 failed.push(format!("{suite:?} {what}: {observed}"));
             }
         }
-        let first_names = names_of(&world, member, first, &sender.reference);
         let again = line_packet(&mut world, Vec::new())?;
-        let mark = world.mark();
-        let call = world.inject(Participant::Device(member), &sender.address, again)?;
-        let again_names = names_of(&world, member, mark, &sender.reference);
+        let given = give(&mut world, member, &sender.address, again)?;
         let claim = required(
             TEST,
             &["R-059"],
             "format 9.13; api.md A.2",
-            "a group member reports CPB_EVENT_PEER_DISPLAY_NAME with the captured member's name when it first \
-             takes its line packet in the group state, and takes the same line packet again without reporting it",
+            "a group member takes a line packet with a line that it holds already, and neither reports nor sends \
+             anything for it",
+        );
+        let observed = given.observed();
+        if record(&world, claim, &observed, given.brings_nothing_new())? == Outcome::Failed {
+            failed.push(format!("{suite:?} the line packet again: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// What `sender` seals to the device of `peer`: a display name packet with the name of `named_party` and `changes`.
+fn display_name_packet(
+    world: &mut World,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    peer: &[u8],
+    (named_party, changes): (&str, Value),
+) -> Result<Vec<u8>, Failure> {
+    let request =
+        [("peer", json::hex(peer)), ("named_party", Value::Text(named_party.to_owned())), ("changes", changes)];
+    let (result, _) = captured.quietly(world, sender, "display_name_to", request)?;
+    Ok(bytes_of(&result, "packet")?)
+}
+
+/// A display name packet that breaks one rule of format 9.15.
+struct WrongName {
+    /// What is wrong, for a result line.
+    what: &'static str,
+    packet: Vec<u8>,
+    /// The check that api.md A.5 gives the rule.
+    check: cpb_check,
+    /// Whether it says to bring the name of its sender, the only one that the host takes.
+    is_of_the_sender: bool,
+}
+
+/// The display name packets of `sender` for the device of `peer`, which holds the group state `number`, that break
+/// one rule of format 9.15 each.
+fn wrong_names(
+    world: &mut World,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    (peer, number): (&[u8], u32),
+) -> Result<Vec<WrongName>, Failure> {
+    let later = || json::object([("group_state_number", Value::Number(i128::from(number.saturating_add(ONE_STEP))))]);
+    let another_name = || json::object([("name", json::object([("name", bytes_change(ANOTHER_NAME))]))]);
+    let another_salt = json::object([("name", json::object([("salt", flip())]))]);
+    let of_the_receiver = json::object([("named_party", Value::Text(RECEIVER_NAME.to_owned()))]);
+    let of_the_sender = json::object([("named_party", Value::Text(SENDER_NAME.to_owned()))]);
+    let (malformed, of_another_state) = (cpb_check::CPB_CHECK_MALFORMED, cpb_check::CPB_CHECK_GROUP_STATE_NUMBER);
+    let mut wrong = vec![
+        ("the number of a later group state", (SENDER_NAME, later()), of_another_state, true),
+        (
+            "the name of the group and the number of a later group state",
+            (GROUPS_NAME, later()),
+            of_another_state,
+            false,
+        ),
+        ("another name of the sender", (SENDER_NAME, another_name()), malformed, true),
+        ("another salt", (SENDER_NAME, another_salt), malformed, true),
+        ("another name of the group", (GROUPS_NAME, another_name()), malformed, false),
+        ("the name of the sender as that of the receiver", (SENDER_NAME, of_the_receiver), malformed, false),
+        ("the name of the group as that of the sender", (GROUPS_NAME, of_the_sender), malformed, true),
+    ];
+    for value in UNASSIGNED_NAMED_PARTIES {
+        let nobody = json::object([("named_party", Value::Number(value))]);
+        wrong.push(("a named_party without a meaning", (SENDER_NAME, nobody), malformed, true));
+    }
+    let mut packets = Vec::new();
+    for (what, name, check, is_of_the_sender) in wrong {
+        let packet = display_name_packet(world, captured, sender, peer, name)?;
+        packets.push(WrongName { what, packet, check, is_of_the_sender });
+    }
+    Ok(packets)
+}
+
+/// A group member and the host discard a display name packet that breaks one rule of format 9.15, naming the check A.5
+/// gives that rule: the number of another group state, a name or a salt that does not give the hash, the name of
+/// another party, a `named_party` without a meaning. Each reported the name of the sender when it came first; the
+/// packet given again, byte for byte or sealed anew, is taken and brings no event. A group member also takes the name
+/// of the group from another group member, for the hash alone decides; the host takes from a group member its own name
+/// alone. Whatever came, the receiver holds what it held of the sender: it takes its transfer.
+///
+/// Requirement: R-107
+/// Requirement: T-145
+/// Requirement: T-146
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn devices_name_the_check_of_each_display_name_packet_they_discard() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_certificates.rs::devices_name_the_check_of_each_display_name_packet_they_discard";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let first = world.mark();
+        let (group, member, sender, _) = group_with_two_captured(&mut world, TEST, &captured, suite)?;
+        for (device, is_host, row) in [(member, false, "T-145"), (group.host.device, true, "T-146")] {
+            let who = if is_host { "the host" } else { "a group member" };
+            let peer = world.key_reference_of(device)?;
+            let number = state_of(&mut world, device)?.group_state_number;
+            for wrong in wrong_names(&mut world, &captured, &sender, (&peer, number))? {
+                let WrongName { what, packet, check, is_of_the_sender } = wrong;
+                let given = give(&mut world, device, &sender.address, packet)?;
+                let expected = format!(
+                    "{who} discards a display name packet with {what}: CPB_STATUS_DISCARDED, the log names {check:?}, \
+                     nothing sent, no event"
+                );
+                // The host takes from a group member no name but its own, whatever else is wrong (T-146).
+                let is_named =
+                    given.discarded_naming(check, false) || (is_host && !is_of_the_sender && given.discarded_quietly());
+                let claim = required(TEST, &["R-107"], "format 9.15; api.md A.5", &expected);
+                let observed = given.observed();
+                if record(&world, claim, &observed, is_named)? == Outcome::Failed {
+                    failed.push(format!("{suite:?}, {who}, {what}: {observed}"));
+                }
+            }
+            let nothing = || json::object([]);
+            let own = display_name_packet(&mut world, &captured, &sender, &peer, (SENDER_NAME, nothing()))?;
+            let of_the_group = display_name_packet(&mut world, &captured, &sender, &peer, (GROUPS_NAME, nothing()))?;
+            let anew = give(&mut world, device, &sender.address, own.clone())?;
+            let same_bytes = give(&mut world, device, &sender.address, own)?;
+            let group_name = give(&mut world, device, &sender.address, of_the_group)?;
+            let mut names = names_of(&world, device, first, &sender.reference);
+            // Once in each session and group state of the time before (T-146).
+            names.dedup();
+            let rows = [row, "R-107"];
+            let expected = format!(
+                "{who} reports the display name of a group member by CPB_EVENT_PEER_DISPLAY_NAME; it takes the \
+                 packet with that name again, sealed anew or byte for byte, with no event and nothing sent; the name \
+                 of the group from a group member {}",
+                if is_host { "it discards" } else { "it takes as well, with no event" }
+            );
+            let claim = required(TEST, &rows, "format 9.15; api.md A.2", &expected);
+            let observed = format!(
+                "names reported {:?}; sealed anew: {}; byte for byte: {}; the name of the group: {}",
+                names.iter().map(|name| String::from_utf8_lossy(name)).collect::<Vec<_>>(),
+                anew.observed(),
+                same_bytes.observed(),
+                group_name.observed()
+            );
+            let group_name_held =
+                if is_host { group_name.discarded_quietly() } else { group_name.brings_nothing_new() };
+            let held = names == [sender.name.as_bytes()]
+                && anew.brings_nothing_new()
+                && same_bytes.brings_nothing_new()
+                && group_name_held;
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(format!("{suite:?}, {who}: {observed}"));
+            }
+            let setup = Content::honest("SetupPacketContent", json::object([]));
+            let setup = sealed(&mut world, &captured, &sender, &peer, setup)?;
+            let mark = world.mark();
+            let call = world.inject(Participant::Device(device), &sender.address, setup)?;
+            let is_taken =
+                reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+            let expected = format!("{who} that discarded display names of a group member takes its setup packet");
+            let claim = required(TEST, &["R-107"], "format 9.5, 9.15", &expected);
+            let observed = format!("{:?}, transfer opened {is_taken}", call.status);
+            if record(&world, claim, &observed, is_taken)? == Outcome::Failed {
+                failed.push(format!("{suite:?}, {who}, setup packet: {observed}"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A bootstrapped device, which no group state names yet, takes from the host the name of the host alone: it reports it
+/// once, takes it again with no event, and discards one that does not have the hash and the name of the group.
+///
+/// Requirement: T-144
+/// Requirement: R-107
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_bootstrapped_device_takes_the_name_of_the_host_alone() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_certificates.rs::a_bootstrapped_device_takes_the_name_of_the_host_alone";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (_, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "bootstrapped device", suite)?;
+        let mark = world.mark();
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"bootstrapped device")?;
+        let peer = world.key_reference_of(device)?;
+        let (line, _) = captured.quietly(&mut world, &host, "line_packet_to", [("peer", json::hex(&peer))])?;
+        world.inject(Participant::Device(device), &host.address, bytes_of(&line, "packet")?)?;
+        let another_name = json::object([("name", json::object([("name", bytes_change(ANOTHER_NAME))]))]);
+        let mut given = Vec::new();
+        for name in [
+            (SENDER_NAME, another_name),
+            (GROUPS_NAME, json::object([])),
+            (SENDER_NAME, json::object([])),
+            (SENDER_NAME, json::object([])),
+        ] {
+            let packet = display_name_packet(&mut world, &captured, &host, &peer, name)?;
+            given.push(give(&mut world, device, &host.address, packet)?);
+        }
+        let names = names_of(&world, device, mark, &host.reference);
+        let claim = required(
+            TEST,
+            &["T-144", "R-107"],
+            "format 9.15, C.3; api.md A.2, A.5",
+            "a bootstrapped device discards a name of the host without the hash in its line, naming \
+             CPB_CHECK_MALFORMED, and the name of the group; it takes the name of the host, by one \
+             CPB_EVENT_PEER_DISPLAY_NAME, and once more with no event",
         );
         let observed = format!(
-            "names reported before {:?}; the line packet again: {:?}, names reported {:?}",
-            first_names.iter().map(|name| String::from_utf8_lossy(name).into_owned()).collect::<Vec<_>>(),
-            call.status,
-            again_names.len()
+            "names reported {:?}; another name, the group, the host, the host again: {:?}",
+            names.iter().map(|name| String::from_utf8_lossy(name)).collect::<Vec<_>>(),
+            given.iter().map(Given::observed).collect::<Vec<_>>()
         );
-        let held = first_names.iter().any(|name| name.as_slice() == sender.name.as_bytes())
-            && call.status == cpb_status::CPB_STATUS_OK
-            && again_names.is_empty();
+        let held = matches!(given.as_slice(), [another, group, taken, again]
+            if another.discarded_naming(cpb_check::CPB_CHECK_MALFORMED, false)
+                && group.discarded_quietly()
+                && taken.status == cpb_status::CPB_STATUS_OK
+                && again.brings_nothing_new())
+            && names == [HOST_NAME];
         if record(&world, claim, &observed, held)? == Outcome::Failed {
-            failed.push(format!("{suite:?} the line packet again: {observed}"));
+            failed.push(format!("{suite:?}: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

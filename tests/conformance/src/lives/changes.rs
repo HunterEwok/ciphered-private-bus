@@ -56,7 +56,7 @@ const OF_NAMES: [cpb_event_kind; 2] =
 
 /// Whether the application lacks the display names of the group state of its device after `happening`, if it lacked them
 /// before that as `are_lacking` says. A start forgets what the application was told: the core tells the names it has
-/// in its records once more, and asks the host for those it has not (api.md A.2).
+/// in its records once more, and the host gives those it has not with its next certificate (format 9.15; api.md A.2).
 fn are_lacking_after(are_lacking: bool, happening: &Happening) -> bool {
     match happening {
         Happening::Event(event) if OF_NAMES.contains(&event.kind) => match &event.detail {
@@ -69,7 +69,7 @@ fn are_lacking_after(are_lacking: bool, happening: &Happening) -> bool {
 }
 
 /// Whether the application of `device` was not told the display names of its group state since the last start, although
-/// its records or its host give them (format 9.11; api.md A.2).
+/// its records or its host give them (format 9.15; api.md A.2).
 fn lacks_names(world: &World, device: usize) -> bool {
     world
         .history
@@ -148,7 +148,7 @@ impl Life {
     }
 
     /// The honest group members that nothing cuts off and that hold what the host holds. Each has just begun a session
-    /// with the host over a network that loses nothing, so its application was told the display names (format 9.11).
+    /// with the host over a network that loses nothing, so its application was told the display names (format 9.15).
     fn those_with_the_host(
         &self,
         world: &mut World,
@@ -165,7 +165,7 @@ impl Life {
             step(
                 world,
                 test,
-                "format 9.11; api.md A.2",
+                "format 9.15; api.md A.2",
                 "a group member that began a session with its host over a network that loses nothing has told its \
                  application the display names of the group state it holds",
                 &format!("device {}: {:?}, ready {}", member.device, stand(&state), state.ready),
@@ -228,7 +228,7 @@ fn is_with_the_host(
     step(
         world,
         test,
-        "format 6.7, 9.6, 9.7, 9.11; api.md 5.2, A.2",
+        "format 6.7, 9.6, 9.7, 9.11, 9.15; api.md 5.2, A.2",
         "over a network that loses nothing a group member that held the group state and the certificate of its host \
          holds the last ones after changes in a row, whatever the applications did late and whatever write failed \
          once, without a new session, and its application was told the display names of the group state",

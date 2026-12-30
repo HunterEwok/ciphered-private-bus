@@ -53,7 +53,7 @@ use cpb_conformance::states::message_kind;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{Envelope, Faults, Participant, Random, Start, World};
+use cpb_simulator::{Envelope, Faults, NamePackets, Participant, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind};
 
 /// The seed of every run in this file, unless `CPB_FUZZ_SEED` gives another; each schedule mixes in its number.
@@ -305,8 +305,9 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         let mut world = World::new(seed);
         share_out(&mut world, suite)?;
         let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
-        world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
         let mut random = Random::new(world.seed);
+        let names = NamePackets::chosen(&mut random);
+        world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true, names };
         let mark = world.mark();
         let mut steps = Vec::new();
         let failed_before = failed.len();

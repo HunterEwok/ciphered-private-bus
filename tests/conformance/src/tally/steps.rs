@@ -22,6 +22,8 @@ pub(super) struct PeerLook {
     pub(super) boot_count: u32,
     pub(super) may_send_to: bool,
     pub(super) may_receive_from: bool,
+    /// It holds the display name of it.
+    pub(super) has_a_name: bool,
 }
 
 /// What a device shows of itself.
@@ -52,6 +54,7 @@ impl Look {
                 boot_count: peer.boot_count,
                 may_send_to: peer.may_send_to,
                 may_receive_from: peer.may_receive_from,
+                has_a_name: peer.display_name.length != 0,
             };
             (reference_of(&peer.device), look)
         };

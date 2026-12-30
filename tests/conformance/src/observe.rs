@@ -420,7 +420,8 @@ pub fn held_group_state_update(world: &mut World, host: usize, member: &Member) 
 }
 
 /// As `held_group_state_update`, but a `HostLine` that comes before the state request reaches the member, which
-/// then holds the group state without its names.
+/// then holds the group state without its names: the display name packets of the host for it are taken out of the
+/// network too, and lost.
 ///
 /// # Errors
 ///
@@ -455,7 +456,11 @@ fn held_answer(
         let is_to_the_member = matches!(&envelope.destination, Destination::Device { key_reference, .. }
             if *key_reference == member.reference);
         let is_host_line = kind == Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE);
-        let is_held_now = is_requested.get() || (is_host_line && earlier == EarlierHostLines::Held);
+        let is_held_now = is_requested.get()
+            || match earlier {
+                EarlierHostLines::Held => is_host_line,
+                EarlierHostLines::Delivered => World::is_as_long_as_a_name(envelope),
+            };
         envelope.from == host && is_to_the_member && (is_host_line || is_packet) && is_held_now
     })?;
     held.into_iter()

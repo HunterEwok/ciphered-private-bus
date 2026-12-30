@@ -146,7 +146,7 @@ pub enum Act {
 
 impl Act {
     /// The number and the name of each: a number, once given, is of that step for good.
-    const NUMBERED: [(u8, &'static str, Self); 32] = [
+    const NUMBERED: [(u8, &'static str, Self); 33] = [
         (1, "deliver-some", Self::Move(Move::Deliver)),
         (2, "rest", Self::Move(Move::Rest)),
         (3, "transfer", Self::Move(Move::Transfer)),
@@ -179,6 +179,7 @@ impl Act {
         (30, "interrupted-startup", Self::Move(Move::InterruptedStartup)),
         (31, "failed-request-again", Self::Move(Move::FailedRequestAgain)),
         (32, "new-device-without-a-seed", Self::Move(Move::NewDeviceWithoutASeed)),
+        (33, "line-learnt-late", Self::Move(Move::LineLearntLate)),
     ];
 
     /// The steps of random scripts. `RecordFault` is none: most roles and kinds of record that it can name go with no

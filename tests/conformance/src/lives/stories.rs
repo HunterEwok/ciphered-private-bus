@@ -254,21 +254,7 @@ impl Life {
                 self.meet(OVERTOOK);
             }
         }
-        for envelope in behind {
-            for recipient in world.recipients(&envelope) {
-                let is_there = match recipient {
-                    Participant::Device(device) => {
-                        world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered)
-                    }
-                    _ => true,
-                };
-                if is_there {
-                    world.deliver_to(&envelope, recipient)?;
-                    world.observe()?;
-                }
-            }
-        }
-        Ok(())
+        bring(world, behind)
     }
 
     /// A core device begins a session, and the packets between it and another one are lost, the line packets among
@@ -474,7 +460,7 @@ impl Life {
     }
 
     /// The network brings all it holds but the messages that `stays_behind` picks, which it gives back.
-    fn rest_without(
+    pub(super) fn rest_without(
         &self,
         world: &mut World,
         stays_behind: impl Fn(&Envelope) -> bool,
@@ -492,6 +478,23 @@ impl Life {
         }
         Err(Failure::from("the network does not come to rest while messages stay behind"))
     }
+}
+
+/// The network brings messages that stayed behind, each to those of its recipients that have power.
+pub(super) fn bring(world: &mut World, behind: impl IntoIterator<Item = Envelope>) -> Result<(), Failure> {
+    for envelope in behind {
+        for recipient in world.recipients(&envelope) {
+            let is_there = match recipient {
+                Participant::Device(device) => world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered),
+                _ => true,
+            };
+            if is_there {
+                world.deliver_to(&envelope, recipient)?;
+                world.observe()?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether a device is a group member and ready.

@@ -52,6 +52,7 @@ use store_faults::StoreFaults;
 
 mod applications;
 mod changes;
+mod late_lines;
 mod session_ends;
 mod startups;
 pub mod store_faults;
@@ -166,6 +167,9 @@ pub enum Move {
     FailedRequestAgain,
     /// A new device comes to the host while its random seed is not written (api.md 2.5, 5.2).
     NewDeviceWithoutASeed,
+    /// A device whose display names are lost takes the next group state from a `HostLine`, and another one that takes it
+    /// later learns its line from its line packet alone (format 7.5, 9.13, 9.15).
+    LineLearntLate,
 }
 
 /// What a move asks of the storage of the core devices.
@@ -181,7 +185,7 @@ pub enum Storage {
 
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 35] = [
+    pub const OPTIONAL: [Self; 36] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -217,11 +221,12 @@ impl Move {
         Self::InterruptedStartup,
         Self::FailedRequestAgain,
         Self::NewDeviceWithoutASeed,
+        Self::LineLearntLate,
     ];
 
     /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
     /// least one.
-    pub const STORIES: [Self; 12] = [
+    pub const STORIES: [Self; 13] = [
         Self::HeardOfACopy,
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
@@ -234,6 +239,7 @@ impl Move {
         Self::InterruptedStartup,
         Self::FailedRequestAgain,
         Self::NewDeviceWithoutASeed,
+        Self::LineLearntLate,
     ];
 
     /// The situations (`Life::met`) with which a story comes to its last step; empty for a move that is none.
@@ -252,6 +258,7 @@ impl Move {
             Self::InterruptedStartup => &[startups::TOLD_BETWEEN_RECORDS],
             Self::FailedRequestAgain => &[startups::CAME_AGAIN],
             Self::NewDeviceWithoutASeed => &[startups::CAME_WITHOUT_A_SEED],
+            Self::LineLearntLate => &[late_lines::LEARNT_LATE],
             _ => &[],
         }
     }
@@ -275,7 +282,8 @@ impl Move {
             | Self::KeyAdmittedAgain
             | Self::ChangesInARow
             | Self::FailedRequestAgain
-            | Self::NewDeviceWithoutASeed => Some(false),
+            | Self::NewDeviceWithoutASeed
+            | Self::LineLearntLate => Some(false),
             _ => None,
         }
     }
@@ -303,7 +311,8 @@ impl Move {
             | Self::SessionEndWithoutRoom
             | Self::InterruptedStartup
             | Self::FailedRequestAgain
-            | Self::NewDeviceWithoutASeed => Storage::Works,
+            | Self::NewDeviceWithoutASeed
+            | Self::LineLearntLate => Storage::Works,
             _ => Storage::MayFail,
         }
     }
@@ -628,6 +637,7 @@ impl Life {
             Move::InterruptedStartup => self.interrupted_startup(world, test, random)?,
             Move::FailedRequestAgain => self.failed_request_again(world, test, random)?,
             Move::NewDeviceWithoutASeed => self.new_device_without_a_seed(world, test)?,
+            Move::LineLearntLate => self.line_learnt_late(world, test, random)?,
         }
         Ok(())
     }
@@ -1539,7 +1549,8 @@ mod tests {
     use crate::{Failure, life_cycle_suite};
 
     const TEST: &str = "tests/conformance/src/lives.rs::lives_of_captured_devices_alone_go_on_and_end_in_quiet";
-    const LIVES: u64 = 16;
+    /// Twice as many as there are stories: chance says which one a life has.
+    const LIVES: u64 = 2 * Move::STORIES.len() as u64;
     const STEPS: usize = 150;
     const CAPTURED_ALONE: usize = 4;
 

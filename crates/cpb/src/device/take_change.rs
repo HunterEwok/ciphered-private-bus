@@ -18,8 +18,9 @@ use super::host_part::HostPart;
 use super::kept::Epochs;
 use super::manage::{Change, ProofHeld, Subject, WithoutState};
 use super::manage_records::Leftover;
+use super::name_packets::kept_name_hash;
 use super::names::{RecordKind, Role};
-use super::peers::{MarksReported, PeerLink};
+use super::peers::{MarksReported, NameReport, PeerLink};
 use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::waiting::MissingUpdates;
@@ -147,7 +148,7 @@ impl Core<'_> {
         self.end_transfers(None, EndReason::GroupStateChanged);
         self.restart_transfer_numbers();
         self.draft_first_certificate()?;
-        self.report_acceptance(held)?;
+        self.report_acceptance(held, true)?;
         self.step(SECTION_GROUP_STATE, here!());
         if first {
             return self.begin_session_of_change();
@@ -218,8 +219,7 @@ impl Core<'_> {
                 // line in the new group state as every device does (format 9.13).
                 let peer = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut());
                 if let Some(peer) = peer.filter(|peer| peer.is_bootstrapped()) {
-                    peer.lines_sent = 0;
-                    peer.lines_owed = u8::from(peer.pipe.keys.is_some());
+                    peer.owe_line_anew();
                 } else {
                     self.forget_peer(slot);
                 }
@@ -232,6 +232,7 @@ impl Core<'_> {
                 may_send_to: true,
                 may_receive_from: held.is_receiver_in(&line.permissions),
             };
+            let name_hash = kept_name_hash(line.display_name_hash)?;
             let (_, key_revoked) = self.hosted_marks_of(line_index);
             let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { continue };
             // What was owed is of the group state before: the certificate of this one asks again.
@@ -246,8 +247,9 @@ impl Core<'_> {
             peer.reported = MarksReported::default();
             peer.marks.key_revoked = key_revoked;
             peer.line_held = false;
-            peer.lines_sent = 0;
-            peer.lines_owed = u8::from(peer.pipe.keys.is_some());
+            peer.hold_name_hash(name_hash);
+            peer.name_report = NameReport::NotTaken;
+            peer.owe_line_anew();
             peer.evidence_from = None;
             peer.certificate_owed = false;
         }

@@ -431,7 +431,7 @@ impl Core<'_> {
 
     /// Reports what the group state certificate in force changed since the last events: each suspension and
     /// key revocation, and then the readiness of the core (format 6.7, 9.5); after them the display names
-    /// that came with a line. What finds no room in the table of events goes at a later step.
+    /// that came after a line. What finds no room in the table of events goes at a later step.
     pub(super) fn report_certificate_and_names(&mut self) -> Result<(), Failure> {
         // Every call into the core comes here, and hardly one has anything to report of a device.
         let owed = self.peer_table.iter().filter_map(|entry| entry.peer.as_ref()).any(Peer::owes_report);

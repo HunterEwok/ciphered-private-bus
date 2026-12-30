@@ -18,9 +18,10 @@
 use zeroize::Zeroize;
 
 use super::Core;
-use super::group::{OWN_TAIL, with_tails};
+use super::group::{HeldGroup, OWN_TAIL, with_tails};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::messages::{addressed_announcement_length, session_announcement_length};
+use super::name_packets::{NameHash, NamesOwed};
 use super::transmit::TransportAddress;
 use crate::codec::{CipherSuite, LineIndex, MAX_DISPLAY_NAME_LENGTH, Number, PacketKind};
 use crate::crypto::schedule::PacketKeys;
@@ -304,16 +305,25 @@ pub struct PeerMarks {
     pub key_copied: bool,
 }
 
-/// What the events said last of a device: of what the group state certificate in force says of it, and of its
-/// line.
+/// What the events said last of a device, of what the group state certificate in force says of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct MarksReported {
     /// Whether it is suspended.
     pub(super) suspended: bool,
     /// Whether its key is revoked.
     pub(super) key_revoked: bool,
-    /// Whether its display name, taken with its line, is still to be reported.
-    pub(super) name_owed: bool,
+}
+
+/// What became of the display name of a device in its session and the group state held (format 9.15).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum NameReport {
+    /// No display name packet brought it.
+    #[default]
+    NotTaken,
+    /// It is taken, and the events have still to say it.
+    Owed,
+    /// The events said it: it is reported once.
+    Done,
 }
 
 impl PeerMarks {
@@ -346,6 +356,13 @@ pub(super) struct Peer {
     pub(super) address_count: usize,
     /// The length of its display name in its bytes, once checked.
     pub(super) display_name: Option<usize>,
+    /// `display_name_hash` of the last line of it that the core took, whichever message brought it. While
+    /// the place of the device is not known, it is of a group state before.
+    pub(super) name_hash: Option<NameHash>,
+    /// Whether its name came in a display name packet, and the event of it.
+    pub(super) name_report: NameReport,
+    /// The display name packets owed to it in this pipe.
+    pub(super) names_owed: NamesOwed,
     /// The length of the announcement of its session in its bytes (format 7.3).
     pub(super) announcement_length: usize,
     /// Its line in the group state held came in a line packet of this session (format 9.13).
@@ -386,9 +403,33 @@ pub(super) struct Peer {
 }
 
 impl Peer {
+    /// The length of its display name held if a line with `name_hash` has that name.
+    pub(super) fn name_under(&self, name_hash: Option<NameHash>) -> Option<usize> {
+        self.display_name.filter(|_| name_hash.is_some() && self.name_hash == name_hash)
+    }
+
+    /// Holds `name_hash` as that of its line: a name with another hash is its name no more.
+    pub(super) fn hold_name_hash(&mut self, name_hash: NameHash) {
+        self.display_name = self.name_under(Some(name_hash));
+        self.name_hash = Some(name_hash);
+    }
+
+    /// Whether it may get the own line of the group state `held` (format 9.13): in the epoch of that group
+    /// state, the host at once, and any other device once the core sends `to_any_member` and holds its line.
+    pub(super) fn may_get_line(&self, held: &HeldGroup, to_any_member: bool) -> bool {
+        self.epoch == held.state_epoch && (self.link.is_host || (to_any_member && !self.place_unknown))
+    }
+
+    /// Owes it the own line of the group state just taken.
+    pub(super) fn owe_line_anew(&mut self) {
+        self.lines_sent = 0;
+        self.lines_owed = u8::from(self.pipe.keys.is_some());
+        self.names_owed = NamesOwed::default();
+    }
+
     /// Whether the events have still to say something of the device: of its marks or of its display name.
     pub(super) const fn owes_report(&self) -> bool {
-        self.reported.name_owed
+        matches!(self.name_report, NameReport::Owed)
             || self.marks.suspended != self.reported.suspended
             || self.marks.key_revoked != self.reported.key_revoked
     }
@@ -522,8 +563,13 @@ impl Core<'_> {
         if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
             peer.pipe = Pipe::new();
             peer.line_held = false;
+            // A name that no event has said yet goes on waiting for room.
+            if peer.name_report == NameReport::Done {
+                peer.name_report = NameReport::NotTaken;
+            }
             peer.lines_owed = 0;
             peer.lines_sent = 0;
+            peer.names_owed = NamesOwed::default();
             // What the host owed in the pipe: a new pipe asks again.
             peer.update_owed = None;
             peer.evidence_from = None;

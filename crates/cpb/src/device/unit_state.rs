@@ -45,6 +45,8 @@ const FIRST_LINE: LineIndex = LineIndex::FIRST;
 pub(super) const EARLIER: Number = Number::of(2);
 /// The group state number the host holds.
 pub(super) const LATER: Number = EARLIER.plus(1);
+/// What a display name has more in a group state that changes it.
+const RENAMED: &[u8] = b" renamed";
 /// The length of a transfer the tests open.
 const TRANSFER_LENGTH: u32 = 64;
 /// The application protocol of the transfers of the tests.
@@ -129,14 +131,37 @@ pub(super) fn members_behind(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGro
     members_behind_with(memories, host_config())
 }
 
+/// As [`members_behind`], where the later group state gives each group member another display name: a member
+/// that takes it from a `HostLine` holds the name of the group and not its own.
+pub(super) fn renamed_members_behind(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+    members_behind_to(memories, host_config(), renamed)
+}
+
+/// `group` with another display name of each group member, not signed again.
+pub(super) fn renamed(mut group: TestGroup) -> TestGroup {
+    for member in [FIRST, SECOND] {
+        group.lines[member].name.extend_from_slice(RENAMED);
+    }
+    group
+}
+
 /// As [`members_behind`], with the configuration `config` of the host.
 fn members_behind_with(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, TestGroup) {
+    members_behind_to(memories, config, |group| group)
+}
+
+/// As [`members_behind_with`], where `change` changes the later group state.
+fn members_behind_to(
+    memories: &mut [Memory],
+    config: Config,
+    change: impl FnOnce(TestGroup) -> TestGroup,
+) -> (Vec<Node<'_>>, TestGroup) {
     let mut nodes = nodes_in(memories, config);
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
         join(&mut nodes[member].core, &earlier, LineIndex::at(member).unwrap());
     }
-    let later = numbered(earlier, LATER);
+    let later = numbered(change(earlier), LATER);
     host_joins_pipes(&mut nodes, &later);
     (nodes, later)
 }
@@ -770,9 +795,9 @@ pub(super) fn anyone() -> TransportAddress {
 }
 
 #[test]
-fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its_names() {
+fn a_member_takes_a_later_group_state_from_a_host_line_and_its_names_with_its_certificate() {
     let mut memories = memories(&host_config(), DEVICES);
-    let (mut nodes, later) = members_behind(&mut memories);
+    let (mut nodes, later) = renamed_members_behind(&mut memories);
     let message = host_line_message(&later, LineIndex::at(FIRST).unwrap());
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::Ok), next_generation());
@@ -781,14 +806,12 @@ fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its
     let kinds = nodes[FIRST].event_kinds();
     assert_eq!(kinds.iter().filter(|kind| **kind == EVENT_KIND_GROUP_STATE_ACCEPTED).count(), 1);
 
-    // In its session with the host it takes the certificate, asks for the names, and writes them
-    // as another generation of the same group state. The other member, still behind, is not
-    // looked at here.
+    // In its session with the host it takes the certificate and the names after it. That of the group, which
+    // stayed, it held; its own goes into the record of the same generation. The other member, still behind, is
+    // not looked at here.
     settle(&mut nodes);
     assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
-    let written = confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    let generation: Vec<(RecordKind, u32)> = GENERATION_KINDS.iter().map(|kind| (*kind, ONLY_INDEX)).collect();
-    assert!(written.ends_with(&generation), "{written:?}");
+    assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::Ok), [(RecordKind::OwnLine, NEXT_INDEX)]);
     let (own, group_name) = nodes[FIRST].core.held_names();
     assert!(!own.is_empty() && !group_name.is_empty());
     let held = [own.to_vec(), group_name.to_vec(), later.application_data_hash.clone()];
@@ -822,9 +845,32 @@ fn names_reported(node: &mut Node<'_>) -> (Vec<u32>, Vec<[Vec<u8>; 3]>) {
 }
 
 #[test]
-fn the_names_of_a_group_state_taken_without_them_are_reported_in_a_later_session_too() {
+fn names_that_stay_in_a_later_group_state_from_a_host_line_are_held_and_reported_once_after_it() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
+    nodes[FIRST].event_kinds();
+    let before = nodes[FIRST].core.held_names();
+    let held = [before.0.to_vec(), before.1.to_vec(), later.application_data_hash.clone()];
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    // The acceptance has no names; the event of them follows, though the host has given none.
+    let (event, _) = nodes[FIRST].core.poll_event().unwrap().unwrap();
+    let Event::GroupStateAccepted { own_name, group_name, .. } = event else { panic!("{event:?}") };
+    assert!([own_name, group_name].iter().all(|name| nodes[FIRST].core.event_bytes(*name).is_empty()));
+    let (kinds, named) = names_reported(&mut nodes[FIRST]);
+    assert_eq!((kinds, named), (vec![EVENT_KIND_GROUP_DISPLAY_NAMES], vec![held]));
+    // The records have them, and those that the host gives with its certificate change nothing.
+    settle(&mut nodes);
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
+    assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::Ok), []);
+    settle(&mut nodes);
+    assert!(!nodes[FIRST].event_kinds().contains(&EVENT_KIND_GROUP_DISPLAY_NAMES), "once for a group state");
+}
+
+#[test]
+fn the_names_of_a_group_state_taken_without_them_are_reported_in_a_later_session_too() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = renamed_members_behind(&mut memories);
     // Among them are the names of the group state it started with.
     nodes[FIRST].events.clear();
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
@@ -841,9 +887,9 @@ fn the_names_of_a_group_state_taken_without_them_are_reported_in_a_later_session
 }
 
 #[test]
-fn names_that_come_while_their_group_state_is_written_are_asked_for_in_the_same_session() {
+fn names_that_come_while_their_group_state_is_written_come_again_in_the_same_session() {
     let mut memories = memories(&host_config(), DEVICES);
-    let (mut nodes, later) = members_behind(&mut memories);
+    let (mut nodes, later) = renamed_members_behind(&mut memories);
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
     let boot_count = nodes[FIRST].core.state().boot_count;
     // The host gives its update packet, with the names, before the records are confirmed.
@@ -864,7 +910,7 @@ fn names_that_come_while_their_group_state_is_written_are_asked_for_in_the_same_
 #[test]
 fn names_that_a_later_group_state_overtakes_are_not_reported() {
     let mut memories = memories(&host_config(), DEVICES);
-    let (mut nodes, later) = members_behind(&mut memories);
+    let (mut nodes, later) = renamed_members_behind(&mut memories);
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     settle(&mut nodes);
@@ -873,7 +919,7 @@ fn names_that_a_later_group_state_overtakes_are_not_reported() {
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert!(nodes[FIRST].core.names_to_report.is_some(), "the names wait for room");
     // The later group state is written meanwhile; it is taken with the first room, before the names.
-    let after = host_line_message(&numbered(later, LATER.plus(1)), FIRST_LINE);
+    let after = host_line_message(&numbered(renamed(later), LATER.plus(1)), FIRST_LINE);
     give(&mut nodes[FIRST].core, &anyone(), &after).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let (kinds, named) = names_reported(&mut nodes[FIRST]);
@@ -933,7 +979,7 @@ fn the_event_of_a_group_state_lends_what_was_held_however_late_it_is_polled() {
 #[test]
 fn the_names_of_the_group_state_held_wait_for_no_room_in_the_table_of_events() {
     let mut memories = memories(&host_config(), DEVICES);
-    let (mut nodes, later) = members_behind(&mut memories);
+    let (mut nodes, later) = renamed_members_behind(&mut memories);
     let message = host_line_message(&later, LineIndex::at(FIRST).unwrap());
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);

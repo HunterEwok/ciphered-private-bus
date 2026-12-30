@@ -8,12 +8,10 @@
 //! reported (format 9.10). An opened packet is taken only if its kind belongs to the direction of
 //! its key (format 9.4), the group state certificate held does not revoke the sender's key
 //! (format 6.7), and, for a kind without a number of its own, its sequence number is above that of
-//! every packet of the kind taken under the key (format 9.12). Of the kinds, this version of the
-//! library takes the certificate packet (format 9.6) and the line packet (format 9.13); the others
-//! are discarded.
+//! every packet of the kind taken under the key (format 9.12).
 //!
-//! The core seals its own line packets and state requests under the sending key of a pipe, and
-//! begins a new session when the key may seal no further packet (format 9.2).
+//! The core seals its packets under the sending key of a pipe, and begins a new session when the key
+//! may seal no further packet (format 9.2).
 
 use zeroize::Zeroizing;
 
@@ -21,15 +19,16 @@ use super::Core;
 use super::bootstrap::names_no_own_line;
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, here};
-use super::group::{LONGEST_SALTED_NAME, decode_own_line};
+use super::group::decode_own_line;
 use super::log::KeyReference;
+use super::name_packets::kept_name_hash;
 use super::names::Rule;
-use super::peers::{KeptAnswer, ONCE_KINDS, Peer, PeerLink, PeerMarks, PeerSlot, PipeKeys, peer_bytes};
-use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
+use super::peers::{KeptAnswer, NameReport, ONCE_KINDS, Peer, PeerLink, PeerMarks, PeerSlot, PipeKeys, peer_bytes};
+use super::receive::{Discard, LineFacts, Refusal, SECTION_READING, rule_of};
 use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{
-    Element, KEY_POINTER_LENGTH, LineIndex, LinePacketContent, NamedLine, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
-    Packet, PacketContent, PacketHeader, PacketKind, SliceWriter, StateRequestPacketContent, label,
+    KEY_POINTER_LENGTH, LinePacketContent, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Packet, PacketContent,
+    PacketHeader, PacketKind, SliceWriter, StateRequestPacketContent, label,
 };
 use crate::crypto::CryptoError;
 use crate::crypto::aead_stream::AeadStream;
@@ -64,7 +63,7 @@ pub(super) const MOST_LINE_PACKETS: u8 = 2;
 /// or not, to a receiver that is the host or not (format 9.4).
 const fn kind_fits_key(kind: PacketKind, sender_is_host: bool, receiver_is_host: bool) -> bool {
     match kind {
-        PacketKind::Setup | PacketKind::Data | PacketKind::Line => true,
+        PacketKind::Setup | PacketKind::Data | PacketKind::Line | PacketKind::DisplayName => true,
         PacketKind::Certificate
         | PacketKind::GroupStateUpdate
         | PacketKind::UpdateUnavailable
@@ -285,7 +284,7 @@ impl Core<'_> {
             .map_err(|error| discard(rule_of(&error), SECTION_READING, here!()))?;
         let kind = content.kind();
         self.receiving_packet_kind = Some(kind);
-        self.check_packet_for_bootstrapped(&content, device, sender_is_bootstrapped)?;
+        self.check_packet_for_bootstrapped(&content, device, (sender_is_host, sender_is_bootstrapped))?;
         if !kind_fits_key(kind, sender_is_host, held.is_host()) {
             return Err(discard(Rule::PacketKindForKey, SECTION_KINDS, here!()));
         }
@@ -312,6 +311,7 @@ impl Core<'_> {
                 self.take_certificate(device, message)?;
             }
             PacketContent::Line(line) => self.take_line(slot, device, &line)?,
+            PacketContent::DisplayName(name) => self.take_display_name(slot, device, &name)?,
             PacketContent::Setup(setup) => self.take_setup(slot, device, &setup)?,
             PacketContent::Data(data) => self.take_data(slot, device, &data)?,
             PacketContent::GroupStateUpdate(update) => self.take_update(device, &update, plaintext)?,
@@ -351,14 +351,11 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        let (suite, _) = self.group_crypto()?;
-        let lengths = suite.lengths();
         // Its line is in the group state of its number in the epoch of its key (format 9.13).
         if content.group_state_number != held.group_state_number || self.peer_epoch(slot) != Some(held.state_epoch) {
             return Err(discard(Rule::GroupStateNumber, SECTION_LINE, here!()));
         }
-        let named = &content.named_line;
-        let line = &named.line;
+        let line = &content.line;
         if line.check_permissions(Some(held.line_count)).is_err() {
             return Err(discard(Rule::Malformed, SECTION_LINE, here!()));
         }
@@ -391,20 +388,16 @@ impl Core<'_> {
                 may_receive_from: is_host || held.is_receiver_in(&line.line.permissions),
             }
         };
-        let mut written = [0; LONGEST_SALTED_NAME];
-        let mut writer = SliceWriter::new(&mut written);
-        named.name.write(suite, &mut writer).map_err(|_| internal(here!()))?;
-        let name_length = writer.written();
-        let name_hash =
-            self.reference(label::DISPLAY_NAME, written.get(..name_length).ok_or_else(|| internal(here!()))?)?;
-        if line.line.display_name_hash.get(..lengths.hash) != Some(name_hash.as_bytes()) {
-            return Err(discard(Rule::Malformed, c"format 6.3", here!()));
-        }
         if !line_was_held {
             // While the group state certificate revokes the key of the sender, its place is all that its
-            // line gives: the name is not taken, as no later packet of it is (format 6.7).
+            // line gives (format 6.7).
             let (_, key_revoked) = self.certificate_marks(Some(their_index));
-            if !self.take_place(slot, Some(their_index), place_link)? {
+            let facts = LineFacts {
+                line_index: Some(their_index),
+                link: place_link,
+                name_hash: Some(kept_name_hash(line.line.display_name_hash)?),
+            };
+            if !self.take_place(slot, facts)? {
                 self.step(SECTION_LINE, here!());
                 return Ok(());
             }
@@ -412,12 +405,8 @@ impl Core<'_> {
                 return Err(discard(Rule::KeyRevoked, super::take_certificate::SECTION_CERTIFICATE, here!()));
             }
         }
-        let name = named.name.name.0;
-        let bytes = peer_bytes(self.areas.peer_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
-        bytes.display_name.get_mut(..name.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(name);
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-        peer.display_name = Some(name.len());
         peer.line_held = true;
         if !line_was_held {
             // The own line packet sent before may have come while the other device held an
@@ -425,16 +414,11 @@ impl Core<'_> {
             if peer.lines_sent > 0 && peer.lines_sent.saturating_add(peer.lines_owed) < MOST_LINE_PACKETS {
                 peer.lines_owed = peer.lines_owed.saturating_add(1);
             }
-            // The device sends its line once: it is taken whatever room the table of events has.
-            peer.reported.name_owed = true;
-            if self.hosted.is_some() || self.report_marks_of(slot)? {
-                self.report_name_of(slot)?;
-            }
         }
         Ok(())
     }
 
-    /// Reports the display names taken with a line that the table of events had no room for. What finds none
+    /// Reports the display names taken that the table of events had no room for. What finds none
     /// again goes at a later step.
     pub(super) fn report_names(&mut self) -> Result<(), Failure> {
         for slot in 0..self.peer_table.len() {
@@ -444,13 +428,13 @@ impl Core<'_> {
     }
 
     /// Reports the display name of the device of slot `slot`, if that is owed and the table of events has room.
-    fn report_name_of(&mut self, slot: usize) -> Result<(), Failure> {
+    pub(super) fn report_name_of(&mut self, slot: usize) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         let owed = self
             .peer_table
             .get(slot)
             .and_then(|entry| entry.peer.as_ref())
-            .filter(|peer| peer.reported.name_owed)
+            .filter(|peer| peer.name_report == NameReport::Owed)
             .and_then(|peer| Some((peer.device, peer.display_name?)));
         let Some(((device, length), event_slot)) = owed.zip(self.events.next_slot(self.event_table)) else {
             return Ok(());
@@ -462,21 +446,20 @@ impl Core<'_> {
             lay_in_event_place(self.areas.event_payloads, event_slot, [name]).ok_or_else(|| internal(here!()))?;
         self.report(Event::PeerDisplayName { device, name })?;
         if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
-            peer.reported.name_owed = false;
+            peer.name_report = NameReport::Done;
         }
         Ok(())
     }
 
-    /// Takes line `index` of the group state held, which gives `link`, as the place of the device
-    /// of slot `slot`, with the marks the certificate held gives that line, and reports what
-    /// changes, now or once the table of events has room (format 7.2, 9.13).
+    /// Takes the line of `facts` in the group state held as the place of the device of slot `slot`, with the
+    /// marks the certificate held gives that line, and reports what changes, now or once the table of events
+    /// has room (format 7.2, 9.13).
     /// A line that lets the two exchange no packets ends their pipe, and the device is forgotten
     /// with its session (format 7.2, 7.5). Gives whether the pipe goes on.
     pub(super) fn take_place(
         &mut self,
         slot: usize,
-        index: Option<LineIndex>,
-        link: PeerLink,
+        LineFacts { line_index, link, name_hash }: LineFacts,
     ) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         if !link.lets_packets_pass() {
@@ -484,11 +467,14 @@ impl Core<'_> {
             return Ok(false);
         }
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
-        let (suspended, key_revoked) = self.certificate_marks(index);
+        let (suspended, key_revoked) = self.certificate_marks(line_index);
         let marks = PeerMarks { suspended, key_revoked, key_copied: peer.marks.key_copied };
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-        peer.line_index = index;
+        peer.line_index = line_index;
+        if let Some(name_hash) = name_hash {
+            peer.hold_name_hash(name_hash);
+        }
         peer.link = link;
         peer.place_unknown = false;
         peer.marks = marks;
@@ -503,11 +489,11 @@ impl Core<'_> {
     // Packets to send (format 9.2, 9.11, 9.13).
 
     /// Writes the next packet the core owes into the area of messages lent: a state request to the
-    /// host; at the host, the certificate packets and then the group state update packets owed;
-    /// then the own line packets owed, to the host at once and to any other device once the core
-    /// holds a group state certificate in this session and the line of that device in the group
-    /// state held (format 9.6, 9.7, 9.11, 9.13): the packet gives a display name, and a device the
-    /// new group state may have removed gets none.
+    /// host; the display names owed after a packet sent before; at the host, the certificate packets and
+    /// then the group state update packets owed; then the own line packets owed, to the host at once and to
+    /// any other device once the core holds a group state certificate in this session and the line of that
+    /// device in the group state held (format 9.6, 9.7, 9.11, 9.13, 9.15): a device the new group state may
+    /// have removed gets none.
     pub(super) fn write_next_packet(&mut self) -> Result<Option<Lending>, Failure> {
         // A device no group state names yet has no packet to send (format 9.4, 9.13).
         let Some(held) = self.group.filter(|held| !names_no_own_line(held)) else { return Ok(None) };
@@ -527,6 +513,9 @@ impl Core<'_> {
             }
             return Ok(self.sent_or_renewed(sealed, device, address, SECTION_STATE_REQUEST)?.map(Lending::whole));
         }
+        if let Some(sent) = self.write_name_packet()? {
+            return Ok(Some(Lending::whole(sent)));
+        }
         if held.is_host()
             && let Some(sent) = self.write_certificate_packet()?
         {
@@ -543,14 +532,7 @@ impl Core<'_> {
             return Ok(Some(Lending::whole(sent)));
         }
         let ready = self.sends_to_any_member();
-        let wanted = |peer: &Peer| {
-            peer.lines_owed > 0
-                && held.own_name
-                // The packet is of the group state of its number in the epoch of its key (format 9.13).
-                && peer.epoch == held.state_epoch
-                && (peer.link.is_host || (ready && !peer.place_unknown))
-        };
-        let Some(slot) = self.sending_slot(wanted) else {
+        let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && peer.may_get_line(&held, ready)) else {
             return Ok(self.write_next_transfer_packet()?.map(Lending::whole));
         };
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
@@ -567,11 +549,9 @@ impl Core<'_> {
             .and_then(|length| self.areas.own_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
         let record = decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
-        // Line packets are sent only once the core holds its own display name.
-        let (line, name) = (record.line, record.name.ok_or_else(|| internal(here!()))?);
         let content = PacketContent::Line(LinePacketContent {
             group_state_number: held.group_state_number,
-            named_line: NamedLine { line: line.line, name },
+            line: record.line.line,
         });
         let sealed = seal_into(crypto, suite, keys, &content, self.areas.message_out).map_err(|_| internal(here!()))?;
         if sealed.is_some()
@@ -579,6 +559,8 @@ impl Core<'_> {
         {
             peer.lines_owed = peer.lines_owed.saturating_sub(1);
             peer.lines_sent = peer.lines_sent.saturating_add(1);
+            // The own name follows, at once or as soon as the core holds it (format 9.15).
+            peer.names_owed.own = true;
         }
         Ok(self.sent_or_renewed(sealed, device, address, SECTION_LINE)?.map(Lending::whole))
     }

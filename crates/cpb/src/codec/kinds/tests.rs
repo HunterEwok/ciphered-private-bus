@@ -11,16 +11,18 @@ fn reserved_values_are_unknown() {
         assert_eq!(MessageKind::from_value(reserved), None);
     }
     assert_eq!(PacketKind::from_value(0x00), None);
-    assert_eq!(PacketKind::from_value(0x0B), None);
+    assert_eq!(PacketKind::from_value(0x0C), None);
     assert_eq!(Exchange::from_value(0x00), None);
     assert_eq!(Exchange::from_value(0x04), None);
+    assert_eq!(NamedParty::from_value(0), None);
+    assert_eq!(NamedParty::from_value(4), None);
 }
 
-/// Format 13.1: 28 message kinds and 10 packet kinds are used.
+/// Format 13.1: 28 message kinds and 11 packet kinds are used.
 #[test]
 fn counts_of_kinds() {
     const MESSAGE_KINDS_USED: usize = 28;
-    const PACKET_KINDS_USED: usize = 10;
+    const PACKET_KINDS_USED: usize = 11;
     assert_eq!(MessageKind::ALL.len(), MESSAGE_KINDS_USED);
     assert_eq!(PacketKind::ALL.len(), PACKET_KINDS_USED);
     for kind in MessageKind::ALL {
@@ -28,5 +30,8 @@ fn counts_of_kinds() {
     }
     for kind in PacketKind::ALL {
         assert_eq!(PacketKind::from_value(kind.value()), Some(*kind));
+    }
+    for party in NamedParty::ALL {
+        assert_eq!(NamedParty::from_value(party.value()), Some(*party));
     }
 }

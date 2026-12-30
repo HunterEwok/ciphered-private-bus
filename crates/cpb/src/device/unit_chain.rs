@@ -135,19 +135,30 @@ pub(super) fn assert_unmoved(nodes: &mut [Node<'_>]) {
     assert_eq!(node.core.group_records.next_group, None);
 }
 
-/// Checks that the first node moved into the epoch of `reached` with its group state.
+/// Checks that the first node moved into the epoch of `reached` with its group state, and that its display names
+/// were reported once: with the acceptance, or after it if the group state came in a `HostLine`.
 pub(super) fn assert_moved(node: &mut Node<'_>, reached: &TestGroup) {
     let state = node.core.state();
     assert_eq!((state.epoch, state.group_state_number), (reached.epoch, Some(reached.group_state_number)));
     assert_eq!((state.boot_count, state.peer_count, state.ready), (Some(SECOND_BOOT_COUNT), 0, false));
     assert_eq!(state.role, Role::Member);
     node.take_events();
-    let [Event::GroupStateAccepted { epoch, group_state_number, role: Role::Member, .. }, Event::SessionStarted] =
-        node.events[..]
+    let [accepted, names @ .., Event::SessionStarted] = &node.events[..] else { panic!("{:?}", node.events) };
+    let Event::GroupStateAccepted { epoch, group_state_number, role: Role::Member, own_name, group_name, .. } =
+        *accepted
     else {
-        panic!("{:?}", node.events);
+        panic!("{accepted:?}");
     };
     assert_eq!((epoch, group_state_number), (reached.epoch, reached.group_state_number));
+    let came_with_names = own_name.length > 0 && group_name.length > 0;
+    match names {
+        [] => assert!(came_with_names, "no display name was reported"),
+        [Event::GroupDisplayNames { group_state_number, .. }] => {
+            assert!(!came_with_names, "the display names were reported twice");
+            assert_eq!(*group_state_number, reached.group_state_number);
+        }
+        _ => panic!("{names:?}"),
+    }
 }
 
 /// The records of a group state, in the order they are written.

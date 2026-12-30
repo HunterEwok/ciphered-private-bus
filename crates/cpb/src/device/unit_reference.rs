@@ -21,7 +21,7 @@ use super::unit_copied::{
     evidence_of, reference_record, revoked_in, second_session, written,
 };
 use super::unit_group_support::TestGroup;
-use super::unit_packets_support::sealed_by;
+use super::unit_packets_support::{CERTIFICATE_PACKETS, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join, join_as_host, poll_message};
 use super::unit_state::{EARLIER, LATER, numbered};
@@ -105,7 +105,7 @@ fn a_host_with_the_key_reference_alone_revokes_the_line_and_sends_the_evidence_o
     nodes[HOST].core.certify_group_state(MESSAGE_TIME).unwrap();
     assert_eq!(revoked_lines(&all_written(&mut nodes[HOST])), [[FIRST_LINE]]);
     let sent = collect(&mut nodes);
-    assert_eq!(sent.iter().filter(|message| message.from == HOST).count(), 1, "the certificate alone");
+    assert_eq!(sent.iter().filter(|message| message.from == HOST).count(), CERTIFICATE_PACKETS, "no evidence");
     for message in sent.iter().filter(|message| message.from == HOST) {
         give_to(&mut nodes, SECOND, message.from, &message.bytes).unwrap();
     }

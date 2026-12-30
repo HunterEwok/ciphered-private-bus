@@ -740,7 +740,8 @@ impl Core<'_> {
             return Ok(());
         }
         let link = PeerLink { is_host: true, may_send_to: false, may_receive_from: false };
-        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: Some(held.host), link })
+        let name_hash = Some(self.held_host_name_hash()?);
+        self.hold_session_of_exchange(OWN_EXCHANGE, LineFacts { line_index: Some(held.host), link, name_hash })
     }
 
     /// Ends the exchange and the bootstrapping of a bootstrapped device once the host sent its

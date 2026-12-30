@@ -551,10 +551,20 @@ impl Samples {
             PacketContent::StateRequest(StateRequestPacketContent { group_state_number: Number::FIRST }),
             PacketContent::Line(LinePacketContent {
                 group_state_number: Number::FIRST,
-                named_line: self.named_line(0, 1),
+                line: self.named_line(0, 1).line,
             }),
             PacketContent::Evidence(EvidencePacketContent { evidence: self.evidence(true) }),
+            Self::display_name(MAX_DISPLAY_NAME_LENGTH),
         ]
+    }
+
+    /// A display name packet with a name of `length` bytes.
+    pub(super) fn display_name(length: usize) -> PacketContent<'static> {
+        PacketContent::DisplayName(DisplayNamePacketContent {
+            group_state_number: Number::FIRST,
+            named_party: NamedParty::Receiver,
+            name: Self::salted_name(length),
+        })
     }
 
     /// One sample of every message this suite has.

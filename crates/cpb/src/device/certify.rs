@@ -596,6 +596,13 @@ impl Core<'_> {
     // ---------------------------------------------------------------------------------------
     // Certificate packets (format 9.6).
 
+    /// The epoch of the group state the core hosts, if that names the device of slot `slot`.
+    fn epoch_that_names(&self, slot: usize) -> Option<u16> {
+        let device = self.peer_table.get(slot)?.peer.as_ref()?.device;
+        self.hosted_line_of(device.as_bytes())?;
+        Some(self.group?.state_epoch)
+    }
+
     /// Writes the next certificate packet the host owes, with its latest certificate whose record
     /// is confirmed, into the area of messages lent.
     pub(super) fn write_certificate_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
@@ -609,6 +616,7 @@ impl Core<'_> {
         }
         let (suite, crypto) = self.group_crypto()?;
         let address = self.latest_address(slot);
+        let named_in = self.epoch_that_names(slot);
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         let device = peer.device;
@@ -627,6 +635,11 @@ impl Core<'_> {
             peer.certificate_owed = false;
             // The evidence about the keys it revokes follows (format 9.14).
             peer.evidence_from = Some(0);
+            // So do the names of the group and of the device, which that takes only in the epoch of the group
+            // state they are of (format 9.15).
+            let taken = named_in == Some(peer.epoch);
+            peer.names_owed.group = taken;
+            peer.names_owed.receiver = taken;
         }
         self.sent_or_renewed(sealed, device, address, SECTION_CERTIFICATE_PACKET)
     }

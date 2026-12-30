@@ -23,7 +23,7 @@ use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::store::StoreQueue;
 use super::unit_group_support::*;
-use super::unit_packets_support::{CertificateFields, device_private, issued_record, sealed_by};
+use super::unit_packets_support::{CERTIFICATE_PACKETS, CertificateFields, device_private, issued_record, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{
     SESSION_ENTROPY_BYTE, SESSION_LOAD_PART, START, confirm_records, external_core, join, keyed_core, poll_message,
@@ -401,7 +401,7 @@ fn while_the_record_of_a_new_certificate_is_written_the_host_sends_the_one_issue
     let slot = slot_of(&nodes[HOST].core, &first);
     nodes[HOST].core.peer_table[slot].peer.as_mut().unwrap().certificate_owed = true;
     let passed = collect(&mut nodes);
-    assert_eq!(passed.iter().map(|message| message.from).collect::<Vec<_>>(), [HOST]);
+    assert_eq!(passed.iter().map(|message| message.from).collect::<Vec<_>>(), [HOST; CERTIFICATE_PACKETS]);
     let host = nodes[HOST].address;
     // The member holds that one already: not a later certificate.
     assert_eq!(give(&mut nodes[FIRST].core, &host, &passed[0].bytes), Err(Status::Discarded));

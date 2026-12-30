@@ -201,14 +201,14 @@ fn pass_until_quiet(nodes: &mut [Node<'_>], poll: bool) -> Vec<(usize, Rule)> {
     let (mut discarded, mut rounds) = (Vec::new(), Rounds::default());
     loop {
         rounds.begin();
-        let passed = collect(nodes);
-        if passed.is_empty() {
-            return discarded;
-        }
         if poll {
             for node in nodes.iter_mut() {
                 node.take_events();
             }
+        }
+        let passed = collect(nodes);
+        if passed.is_empty() {
+            return discarded;
         }
         for message in &passed {
             for to in 0..nodes.len() {

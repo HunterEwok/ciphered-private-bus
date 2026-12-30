@@ -507,6 +507,7 @@ impl Core<'_> {
             .and_then(|()| self.record_certificate_number())
             .and_then(|()| self.report_certificate_and_names())
             .and_then(|()| self.advance_group_state())
+            .and_then(|()| self.advance_name_records())
             .and_then(|()| self.report_group_names())
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())

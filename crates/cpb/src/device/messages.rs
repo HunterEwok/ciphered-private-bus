@@ -25,6 +25,8 @@ const TWO_BYTES: usize = 2;
 const FOUR_BYTES: usize = 4;
 /// Bytes of the kind at the start of the content of a packet (format 9.4).
 const PACKET_KIND_LENGTH: usize = 1;
+/// Bytes of `named_party` of a display name packet (format 9.15).
+const NAMED_PARTY_LENGTH: usize = 1;
 /// Bytes of the fixed fields of a data packet after its kind: the group state number, the
 /// transfer number, the packet number and `end_of_transfer` (format 9.5).
 const DATA_FIELDS: usize = FOUR_BYTES + FOUR_BYTES + FOUR_BYTES + 1;
@@ -125,7 +127,16 @@ pub(crate) fn packet_length(suite: CipherSuite, content: usize) -> usize {
 /// Bytes of the longest line packet of `suite` (format 9.13).
 #[must_use]
 pub(crate) fn longest_line_packet(suite: CipherSuite) -> usize {
-    let content = [PACKET_KIND_LENGTH, FOUR_BYTES, longest_line(suite), longest_proof(suite), LONGEST_SALTED_NAME]
+    let content = [PACKET_KIND_LENGTH, FOUR_BYTES, longest_line(suite), longest_proof(suite)]
+        .into_iter()
+        .fold(0, usize::saturating_add);
+    packet_length(suite, content)
+}
+
+/// Bytes of the longest display name packet of `suite` (format 9.15).
+#[must_use]
+pub(crate) fn longest_display_name_packet(suite: CipherSuite) -> usize {
+    let content = [PACKET_KIND_LENGTH, FOUR_BYTES, NAMED_PARTY_LENGTH, LONGEST_SALTED_NAME]
         .into_iter()
         .fold(0, usize::saturating_add);
     packet_length(suite, content)
@@ -207,6 +218,7 @@ pub(crate) fn longest_message_sent(suite: CipherSuite) -> usize {
         with_tails(longest_copied_key_evidence(suite), ANNOUNCED_TAILS),
         with_tails(longest_evidence_packet(suite), ANNOUNCED_TAILS),
         longest_line_packet(suite),
+        longest_display_name_packet(suite),
         longest_data_packet(suite),
         new_device_announcement_length(suite),
         device_answer_length(suite),
@@ -252,6 +264,7 @@ pub(crate) fn longest_message_taken(suite: CipherSuite) -> usize {
         with_tails(longest_copied_key_evidence(suite), OWN_TAIL + ANNOUNCED_TAILS),
         with_tails(longest_evidence_packet(suite), OWN_TAIL + ANNOUNCED_TAILS),
         longest_line_packet(suite),
+        longest_display_name_packet(suite),
         longest_data_packet(suite),
         // The tail of the certificate.
         with_tails(longest_certificate_packet(suite), OWN_TAIL),

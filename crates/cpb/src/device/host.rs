@@ -688,7 +688,7 @@ pub(crate) fn take_hosted_group(
         // The host takes no group state certificate: it issues them (format 6.7).
         certificate: None,
         generation: HOSTED_GENERATION,
-        names: true,
+        group_name: true,
         own_name: true,
         hosts: Some(part),
     };

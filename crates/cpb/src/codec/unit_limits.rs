@@ -42,7 +42,7 @@ const RESERVED_MESSAGE_KINDS: [u8; 7] = [0x00, 0x06, 0x11, 0x13, 0x14, 0x15, 0x1
 const UNASSIGNED_MESSAGE_KINDS: [u8; 2] = [0x23, 0xFF];
 /// The packet kind that format 9.4 reserves, and two that it does not assign.
 const RESERVED_PACKET_KIND: u8 = 0x00;
-const UNASSIGNED_PACKET_KINDS: [u8; 2] = [0x0B, 0xFF];
+const UNASSIGNED_PACKET_KINDS: [u8; 2] = [0x0C, 0xFF];
 /// The tail of a later minor version: any bytes serve.
 const TAIL_OF_A_LATER_VERSION: &[u8] = &[0xC0, 0xDE];
 /// A `max_session_lifetime` that marks where the host and the line count end in the bytes.
@@ -1206,12 +1206,9 @@ fn a_line_may_not_send_to_itself() {
     let bytes = message_bytes(suite, &AnyMessage::AnnouncementWithLine(announcement));
     assert!(AnyMessage::decode(&bytes, suite).is_ok());
     // The line packet checks the same.
-    let line = LinePacketContent {
-        group_state_number: Number::FIRST,
-        named_line: NamedLine { line: to_itself, name: Samples::salted_name(1) },
-    };
+    let line = LinePacketContent { group_state_number: Number::FIRST, line: to_itself };
     assert_eq!(PacketContent::Line(line).encode(suite, &mut VecSink::default()).unwrap_err().place, rule);
-    let to_another_packet = LinePacketContent { named_line: NamedLine { line: to_another, ..line.named_line }, ..line };
+    let to_another_packet = LinePacketContent { line: to_another, ..line };
     let bytes = content_bytes(suite, &PacketContent::Line(to_another_packet));
     assert!(PacketContent::decode(&bytes, suite).is_ok());
     let to_itself_bytes =
@@ -1457,7 +1454,7 @@ fn no_message_that_names_a_group_state_carries_the_number_of_closure() {
         let state_request =
             |group_state_number| PacketContent::StateRequest(StateRequestPacketContent { group_state_number });
         let line = |group_state_number| {
-            PacketContent::Line(LinePacketContent { group_state_number, named_line: samples.receivers_line() })
+            PacketContent::Line(LinePacketContent { group_state_number, line: samples.receivers_line().line })
         };
         let contents: [&dyn Fn(Number) -> PacketContent<'static>; 4] = [&setup, &data, &state_request, &line];
         for content in contents {

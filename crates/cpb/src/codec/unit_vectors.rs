@@ -156,7 +156,7 @@ macro_rules! json_by_name {
     };
 }
 
-json_by_name!(MessageKind, PacketKind, Exchange);
+json_by_name!(MessageKind, PacketKind, Exchange, NamedParty);
 
 impl Json for DisplayName<'_> {
     fn json(&self, _suite: CipherSuite) -> Value {
@@ -386,8 +386,11 @@ impl Json for PacketContent<'_> {
             Self::BootstrapAck(content) => content_fields!(content, suite, kind; proposed_display_name),
             Self::UpdateUnavailable(_) => content_fields!((), suite, kind;),
             Self::StateRequest(content) => content_fields!(content, suite, kind; group_state_number),
-            Self::Line(content) => content_fields!(content, suite, kind; group_state_number, named_line),
+            Self::Line(content) => content_fields!(content, suite, kind; group_state_number, line),
             Self::Evidence(content) => content_fields!(content, suite, kind; evidence),
+            Self::DisplayName(content) => {
+                content_fields!(content, suite, kind; group_state_number, named_party, name)
+            }
         }
     }
 }

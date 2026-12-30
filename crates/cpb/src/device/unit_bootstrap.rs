@@ -33,6 +33,8 @@ use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
+/// The packets in which a device gives another its line: that, and its name after it.
+const PACKETS_OF_A_LINE: usize = 2;
 
 #[test]
 fn a_new_device_is_bootstrapped_with_a_code_of_the_host() {
@@ -118,13 +120,14 @@ fn a_new_device_is_bootstrapped_with_a_code_of_the_host() {
     assert_eq!(nodes[HOST].core.admission_request(1), Err(Status::Empty));
 
     // Both exchange session announcements addressed to each other, and the host then gives the device its
-    // line, and nothing else (format 7.2, 9.13).
+    // line and its name, and nothing else (format 7.2, 9.13, 9.15).
     let (mut kinds, discarded) = settle_all(&mut nodes);
     assert_eq!(discarded, []);
-    assert_eq!(kinds.pop(), Some((HOST, MessageKind::Packet)));
+    let packets = kinds.split_off(kinds.len().checked_sub(PACKETS_OF_A_LINE).unwrap());
+    assert_eq!(packets, [(HOST, MessageKind::Packet); PACKETS_OF_A_LINE]);
     let seen = nodes[NEW].core.peer(0).unwrap();
     assert_eq!((seen.device, seen.link.is_host), (host, true));
-    assert!(!seen.display_name.is_empty(), "the name of the host came with its line");
+    assert!(!seen.display_name.is_empty(), "the name of the host came after its line");
     assert!(kinds.iter().all(|(_, kind)| *kind == MessageKind::AddressedSessionAnnouncement), "{kinds:?}");
     assert!(kinds.iter().any(|(from, _)| *from == HOST), "{kinds:?}");
     for (node, other) in [(HOST, new), (NEW, host)] {

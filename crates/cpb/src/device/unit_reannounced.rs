@@ -16,12 +16,15 @@
     feature = "suite-0x0006"
 ))]
 
-use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_STOPPED};
+use super::events::{
+    EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_STOPPED,
+};
 use super::names::{RecordKind, Rule};
 use super::peers::{Answer, KeptAnswer, Peer, PeerPart, peer_part};
 use super::pipes::{AnswerStage, Answering};
 use super::transmit::Destination;
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
+use super::unit_name_packets::lose_names;
 use super::unit_new_state::{assert_second_forgotten, first_takes, on_earlier, second_beside_line};
 use super::unit_pipes::pipe_key;
 use super::unit_pipes_support::*;
@@ -133,6 +136,7 @@ fn takes_from_host_line(nodes: &mut [Node<'_>], node: usize, group: &TestGroup, 
     give(&mut nodes[node].core, &anyone(), &host_line_message(group, line)).unwrap();
     confirm_with(&mut nodes[node].core, Status::Ok);
     assert_eq!(number_and_ready(nodes, node).0, Some(LATER));
+    nodes[node].take_events();
 }
 
 #[test]
@@ -193,13 +197,13 @@ fn the_names_of_the_group_state_held_bring_no_further_announcement() {
     assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
     // The host sends the group state held, with its names, once more.
     let host_private = super::unit_packets_support::device_private(&nodes[HOST].core);
-    nodes[FIRST].core.group.as_mut().unwrap().names = false;
+    lose_names(&mut nodes[FIRST].core, &later, FIRST_LINE);
     let update = update_with(&host_private, &later, FIRST, |parts| parts.number = LATER.get());
     let packet = super::unit_state::sealed_between(&mut nodes, HOST, FIRST, &update);
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
-    assert!(nodes[FIRST].core.pending_state.unwrap().names_only);
+    assert!(nodes[FIRST].core.pending_state.is_none());
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert!(nodes[FIRST].core.group.unwrap().names);
+    assert!(nodes[FIRST].core.group.unwrap().has_names());
     assert_eq!(announcements_of(&collect(&mut nodes), FIRST), []);
 }
 
@@ -671,7 +675,7 @@ fn a_session_after_a_lost_permission_begins_once_the_group_state_is_stored_and_w
     }
     store_next(&mut nodes[FIRST].core);
     // The group state is held and the session before is over; the new one says nothing yet.
-    assert_eq!(nodes[FIRST].event_kinds(), [EVENT_KIND_GROUP_STATE_ACCEPTED]);
+    assert_eq!(nodes[FIRST].event_kinds(), [EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_GROUP_DISPLAY_NAMES]);
     let begun = nodes[FIRST].core.session.unwrap();
     assert_eq!(begun.boot_count, boot_count_after(before.boot_count, true));
     assert!(collect(&mut nodes[FIRST..=FIRST]).is_empty());

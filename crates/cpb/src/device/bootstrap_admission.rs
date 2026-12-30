@@ -406,7 +406,7 @@ impl Core<'_> {
     fn greet_bootstrapped(&mut self, slot: usize) -> Result<(), Failure> {
         let Some(exchange) = self.exchange(slot) else { return Ok(()) };
         if self.peer_slot(exchange.device.as_bytes()).is_none() {
-            let facts = LineFacts { line_index: None, link: PeerLink::default() };
+            let facts = LineFacts { line_index: None, link: PeerLink::default(), name_hash: None };
             self.hold_session_of_exchange(slot, facts)?;
         }
         Ok(())
@@ -454,7 +454,7 @@ impl Core<'_> {
         announcement: &Announcement<'_>,
         device: KeyReference,
     ) -> Option<Result<(), Refusal>> {
-        let facts = LineFacts { line_index: None, link: PeerLink::default() };
+        let facts = LineFacts { line_index: None, link: PeerLink::default(), name_hash: None };
         if let Some(slot) = self.request_of_device(device, false) {
             let area = core::mem::take(&mut self.areas.admission_requests);
             let record = place(self.areas.request_stride, slot).and_then(|place| area.get(place));

@@ -179,16 +179,19 @@ fn packets_have_the_sizes_of_13_4() {
     check("State request packet", same(40), |s| {
         Some(sample_packet(s, |content| matches!(content, PacketContent::StateRequest(_))))
     });
-    for name_length in [1, MAX_DISPLAY_NAME_LENGTH] {
-        for hashes in 0..=TRIED_PATH_HASHES {
-            check("Line packet", all([180, 1427, 2067, 2723, 179, 180]), |s| {
-                let content = PacketContent::Line(LinePacketContent {
-                    group_state_number: Number::FIRST,
-                    named_line: s.named_line(hashes, name_length),
-                });
-                Some(s.packet_size(&content) - name_length - s.lengths.hash * hashes)
+    for hashes in 0..=TRIED_PATH_HASHES {
+        check("Line packet", all([147, 1394, 2034, 2690, 146, 147]), |s| {
+            let content = PacketContent::Line(LinePacketContent {
+                group_state_number: Number::FIRST,
+                line: s.named_line(hashes, 1).line,
             });
-        }
+            Some(s.packet_size(&content) - s.lengths.hash * hashes)
+        });
+    }
+    for name_length in [1, MAX_DISPLAY_NAME_LENGTH] {
+        check("Display name packet", same(74), |s| {
+            Some(s.packet_size(&Samples::display_name(name_length)) - name_length)
+        });
     }
     check("Evidence packet, least", all([656, 8883, 16_389, 20_433, 779, 656]), |s| {
         Some(s.packet_size(&PacketContent::Evidence(EvidencePacketContent { evidence: s.evidence(false) })))

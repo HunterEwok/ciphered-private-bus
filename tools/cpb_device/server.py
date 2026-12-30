@@ -44,6 +44,7 @@ SETTABLE = frozenset(
         "answer_announcements",
         "answer_unknown_keys",
         "send_certificates",
+        "send_display_names",
         "send_host_lines",
         "send_updates",
         "send_bootstrap",
@@ -147,6 +148,11 @@ class Server:
                     raw(request, "peer"),
                     self.devices[request["lender"]] if "lender" in request else None,
                     change_proof=bool(request.get("change_proof", False)),
+                ).hex()
+            },
+            "display_name_to": lambda device, request: {
+                "packet": device.display_name_to(
+                    raw(request, "peer"), request["named_party"], from_changes(request.get("changes", {}))
                 ).hex()
             },
             "update_to": lambda device, request: {

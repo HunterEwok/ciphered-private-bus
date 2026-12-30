@@ -85,6 +85,10 @@ MOST_LINE_PACKETS = 2
 CODE_LENGTH_NAME = "Ncode"
 # The messages of the group owner that anyone may deliver in the clear (format.md, Sections 6.5 and 6.6).
 OWNER_MESSAGES_IN_THE_CLEAR = frozenset({"GroupClosure", "OwnerKeyUpdate"})
+# Whose name a display name packet brings: the values of NamedParty (Section 9.15).
+SENDER = "sender"
+RECEIVER = "receiver"
+GROUP = "group"
 # Packet kinds that come only from the host (Section 9.4).
 FROM_HOST = frozenset({"certificate", "group_state_update", "update_unavailable", "evidence"})
 # A group state among the others of its group: its epoch, then its number (format.md, Section 6.1).
@@ -266,6 +270,9 @@ class Device:
         # Send each group member the group state certificate when a pipe with it is ready; a test
         # turns this off to hold members without one.
         self.send_certificates = True
+        # As the host: send the display names after each certificate packet; a test turns this off to send
+        # them itself.
+        self.send_display_names = True
         # Answer a session it takes, and the host that has bootstrapped it, with an addressed session
         # announcement; a test turns this off to make the addressed announcement itself.
         self.answer_announcements = True
@@ -294,8 +301,8 @@ class Device:
         self.owner_messages: list[tuple[str, dict[str, Any]]] = []
         # The owner key updates it took, in order of epoch (Section 13.3).
         self.owner_key_updates: list[dict[str, Any]] = []
-        # The boot count of the session in which it asked the host for the names a HostLine leaves out.
-        self.names_asked_in: int | None = None
+        # Whether it has yet to ask the host for the certificate that a HostLine leaves out (Section 9.11).
+        self.asks_after_host_line = False
         self.transfer_number = FIRST_TRANSFER_NUMBER - 1
         self.outputs: list[tuple[dict[str, Any], bytes]] = []
         self.events: list[dict[str, Any]] = []
@@ -729,7 +736,7 @@ class Device:
                 self.send_certificate(pipe)
             return
         self.offer_line(pipe)
-        self.ask_for_names()
+        self.ask_after_host_line()
 
     def send_certificate(self, pipe: Pipe) -> None:
         """The certificate packet, or for a session of an epoch it holds no owner key updates from,
@@ -740,6 +747,7 @@ class Device:
             self.seal_content(pipe, self.update_unavailable())
         else:
             self.seal_content(pipe, self.certificate_packet())
+            self.send_names(pipe)
 
     def update_unavailable(self) -> bytes:
         return self.wire.write("UpdateUnavailablePacketContent", {"packet_kind": "update_unavailable"})
@@ -784,6 +792,7 @@ class Device:
             "GroupStateUpdatePacketContent": self.take_group_state_update,
             "StateRequestPacketContent": self.take_state_request,
             "LinePacketContent": self.take_line_packet,
+            "DisplayNamePacketContent": self.take_display_name,
         }
         handler = handlers.get(type_name)
         if handler is not None:
@@ -795,9 +804,8 @@ class Device:
         """Whether this group member sends its line packet over `pipe`, whose keys are of the epoch of the
         group state it holds (Section 9.5): to the host at once, to another
         device once it holds the group state certificate of its group state taken in its session, only
-        when it holds the line of that device in the same group state, so that a device the group
-        state no longer names gets no name of it, and at most MOST_LINE_PACKETS times in one group
-        state (Section 9.13). The captured host sends none: a test that needs its name sends one."""
+        when it holds the line of that device in the same group state, and at most MOST_LINE_PACKETS times
+        in one group state (Section 9.13). The captured host sends none: a test that needs one sends it."""
         holds_what_it_needs = self.is_held_host(pipe.peer.device) or (
             self.certificate_in_session
             and pipe.peer.line_of_state == self.state_order
@@ -808,7 +816,6 @@ class Device:
             and self.holds_a_state_of(pipe)
             and not self.is_host
             and self.own_line is not None
-            and self.own_name is not None
             and holds_what_it_needs
             and pipe.line_packets_sent[self.state_order] < MOST_LINE_PACKETS
         )
@@ -829,17 +836,93 @@ class Device:
         content = {
             "packet_kind": "line",
             "group_state_number": self.group_state["group_state_number"],
-            "named_line": {"line": self.own_line, "name": self.own_name},
+            "line": self.own_line,
         }
         pipe.line_packets_sent[self.state_order] += 1
         self.seal_content(pipe, self.wire.write("LinePacketContent", content))
+        self.send_own_name(pipe)
+
+    # Display names (Section 9.15).
+
+    def display_name_value(self, named_party: str, name: dict[str, Any]) -> dict[str, Any]:
+        number = self.group_state["group_state_number"] if self.group_state else 0
+        return {
+            "packet_kind": "display_name",
+            "group_state_number": number,
+            "named_party": named_party,
+            "name": name,
+        }
+
+    def send_name(self, pipe: Pipe, named_party: str, name: dict[str, Any]) -> None:
+        content = self.wire.write("DisplayNamePacketContent", self.display_name_value(named_party, name))
+        self.seal_content(pipe, content)
+
+    def send_own_name(self, pipe: Pipe) -> None:
+        """Sends its own name after a line packet, if it holds the name."""
+        if self.own_name is not None:
+            self.send_name(pipe, SENDER, self.own_name)
+
+    def send_names(self, pipe: Pipe) -> None:
+        """What the host sends after a certificate packet: the name of the group and that of the receiver."""
+        index = self.index_of(pipe.peer.device)
+        if self.host is None or index is None or not self.send_display_names:
+            return
+        names = self.host.full["display_names"]
+        self.send_name(pipe, GROUP, names["group_name"])
+        self.send_name(pipe, RECEIVER, names["member_names"][index])
+
+    def hold_own_name(self, name: dict[str, Any]) -> None:
+        """Holds its own name; one that it did not hold goes to the sessions that have its line of the group
+        state it holds."""
+        is_new = self.own_name is None
+        self.own_name = name
+        if not is_new or self.state_order is None:
+            return
+        for pipe in self.pipes.values():
+            if pipe.ready and self.holds_a_state_of(pipe) and pipe.line_packets_sent[self.state_order]:
+                self.send_own_name(pipe)
+
+    def take_display_name(self, pipe: Pipe, value: dict[str, Any]) -> None:
+        state, named_party, name = self.group_state, value["named_party"], value["name"]
+        if state is None or (pipe.group["epoch"], value["group_state_number"]) != self.state_order:
+            self.tell("display_name_of_another_state", device=pipe.peer.device)
+            return
+        line_of_sender = pipe.peer.line if pipe.peer.line_of_state == self.state_order else None
+        proven_line = line_of_sender if named_party == SENDER else self.own_line
+        if named_party == GROUP:
+            is_the_name = self.name_hash(GROUP_NAME, name) == state["group_name_hash"]
+        else:
+            is_the_name = (
+                proven_line is not None
+                and self.name_hash(DISPLAY_NAME, name) == proven_line["line"]["display_name_hash"]
+            )
+        if not is_the_name:
+            self.tell("display_name_refused", device=pipe.peer.device, named_party=named_party)
+            return
+        self.tell("display_name_taken", device=pipe.peer.device, named_party=named_party, name=name["name"])
+        if named_party == GROUP:
+            self.group_name = name
+        elif named_party == RECEIVER:
+            self.hold_own_name(name)
+
+    def display_name_to(self, device: bytes, named_party: str, changes: dict[str, Any]) -> bytes:
+        """Seals to `device` a display name packet of the group state it holds with the name of `named_party`
+        and `changes`, without keeping it (Section 9.15). Only the host holds the name of a receiver."""
+        if named_party == RECEIVER:
+            name = self.own_named_line(self.line_held_by(device))["name"]
+        else:
+            name = self.group_name if named_party == GROUP else self.own_name
+        if name is None:
+            raise ValueError("the device does not hold that name")
+        content = merge(self.display_name_value(named_party, name), changes)
+        return self.seal_content(self.pipe_with(device), self.wire.write("DisplayNamePacketContent", content))
 
     def line_packet_to(self, device: bytes, lender: Device | None = None, *, change_proof: bool = False) -> bytes:
-        """Seals to `device` a line packet of the group state it holds whose named line is the one
+        """Seals to `device` a line packet of the group state it holds whose line is the one
         `lender` holds as its own in place of this device's, or whose inclusion proof has its first
         hash changed (Section 9.13), without keeping it."""
         source = lender or self
-        if self.group_state is None or source.own_line is None or source.own_name is None:
+        if self.group_state is None or source.own_line is None:
             raise ValueError("the device holds no line of its own to send")
         line = copy.deepcopy(source.own_line)
         if change_proof:
@@ -850,7 +933,7 @@ class Device:
         content = {
             "packet_kind": "line",
             "group_state_number": self.group_state["group_state_number"],
-            "named_line": {"line": line, "name": source.own_name},
+            "line": line,
         }
         return self.seal_content(self.pipe_with(device), self.wire.write("LinePacketContent", content))
 
@@ -863,7 +946,7 @@ class Device:
             return
         # A device that sends its line is a group member and no longer a new device (Section 9.9).
         self.new_devices.pop(pipe.peer.device, None)
-        pipe.peer.line, pipe.peer.line_of_state = value["named_line"]["line"], state
+        pipe.peer.line, pipe.peer.line_of_state = value["line"], state
         pipe.line_packets_taken[state] += 1
         first_after_its_own = pipe.line_packets_taken[state] == 1 and pipe.line_packets_sent[state] == 1
         if first_after_its_own or not pipe.line_packets_sent[state]:
@@ -994,7 +1077,8 @@ class Device:
         if own_line is None:
             return
         self.show_group_state(new_epoch=moved)
-        self.ask_for_names()
+        self.asks_after_host_line = True
+        self.ask_after_host_line()
 
     def show_group_state(self, *, new_epoch: bool) -> None:
         """What a group member does once it holds a later group state that names it: in a new epoch
@@ -1043,13 +1127,13 @@ class Device:
         if pipe is not None:
             self.state_request(pipe)
 
-    def ask_for_names(self) -> None:
-        """Asks the host once in a session for the display names that a HostLine leaves out (Section
-        9.11)."""
-        if self.is_host or self.own_line is None or self.own_name is not None:
+    def ask_after_host_line(self) -> None:
+        """Asks the host once for its group state after a HostLine brought it, which carries no group state
+        certificate (Section 9.11)."""
+        if self.is_host or self.own_line is None or not self.asks_after_host_line:
             return
-        if self.names_asked_in != self.boot_count and self.host_pipe() is not None:
-            self.names_asked_in = self.boot_count
+        if self.host_pipe() is not None:
+            self.asks_after_host_line = False
             self.ask_host()
 
     def state_request(self, pipe: Pipe) -> None:
@@ -1077,7 +1161,8 @@ class Device:
             own_line = named["line"] if named else None
             self.hold_group_state(value["owner_key_updates"], group, state, value["host_line"], own_line)
         if named:
-            self.group_name, self.own_name = value["group_name"], named["name"]
+            self.group_name = value["group_name"]
+            self.hold_own_name(named["name"])
         if later and named:
             self.show_group_state(new_epoch=moved)
         if not moved and self.is_held_host(pipe.peer.device):
@@ -2103,6 +2188,7 @@ class Device:
         for pipe in list(self.pipes.values()):
             if pipe.exchange == PAIR and pipe.ready and self.line_of(pipe.peer.device) is not None:
                 self.seal_content(pipe, self.certificate_packet())
+                self.send_names(pipe)
         return self.host.certificate
 
     def pipe_with(self, device: bytes, exchange: str = PAIR) -> Pipe:
@@ -2149,8 +2235,10 @@ class Device:
             return {
                 "packet_kind": "line",
                 "group_state_number": number,
-                "named_line": {"line": self.own_line, "name": self.own_name},
+                "line": self.own_line,
             }
+        if type_name == "DisplayNamePacketContent" and self.own_name is not None:
+            return self.display_name_value(SENDER, self.own_name)
         raise ValueError(f"no honest content of {type_name}")
 
     def send_content(

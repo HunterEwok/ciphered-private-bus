@@ -65,7 +65,11 @@ UNASSIGNED_SUITE = 0x0007
 PRIVATE_USE_SUITE = 0xF000
 # Packet kinds no packet content has: the reserved 0 and the first unassigned value (Section 9.4).
 RESERVED_PACKET_KIND = 0x00
-UNASSIGNED_PACKET_KIND = 0x0B
+UNASSIGNED_PACKET_KIND = 0x0C
+# Where named_party stands in the content of a display name packet, after packet_kind and group_state_number, and
+# the values beside those of NamedParty (Section 9.15).
+NAMED_PARTY_OFFSET = 5
+UNASSIGNED_NAMED_PARTIES = (0x00, 0x04)
 # The suite whose vectors carry the cases of values, which do not depend on the suite: the other
 # files keep to the cases whose bytes the suite changes, so that they stay small.
 FIRST_SUITE = 0x0001
@@ -106,6 +110,7 @@ GROUP_STATE_NUMBER_TYPES = (
     "GroupStateUpdatePacketContent",
     "StateRequestPacketContent",
     "LinePacketContent",
+    "DisplayNamePacketContent",
 )
 # A bitmap of one byte with no line in it: an empty set in a form that is not empty (Section 5).
 EMPTY_BITMAP = bytes(1)
@@ -1698,6 +1703,7 @@ class Cases:
             requirements=(),
             description="a payload of max_payload_length bytes",
         )
+        self.named_party_cases()
         self.malformed(
             "GroupStateUpdatePacketContent",
             "certificate-host-not-below-line-count",
@@ -1748,6 +1754,31 @@ class Cases:
             requirements=("F-011",),
             description="the host's line has a permission",
         )
+
+    def named_party_cases(self) -> None:
+        """The three values of NamedParty and the two beside them (Section 9.15)."""
+        type_name = "DisplayNamePacketContent"
+        for party in ("receiver", "group"):
+            self.out.accept(
+                f"{type_name}/name-of-the-{party}",
+                READ_AS_PACKET_CONTENT,
+                type_name,
+                self.changed(type_name, lambda value, party=party: value.update(named_party=party)),
+                section="9.15",
+                requirements=(),
+                description=f"the display name of the {party}",
+            )
+        data = self.changed(type_name, lambda _value: None)
+        for number in UNASSIGNED_NAMED_PARTIES:
+            self.out.discard(
+                f"{type_name}/named-party-{number:#04x}",
+                READ_AS_PACKET_CONTENT,
+                type_name,
+                data[:NAMED_PARTY_OFFSET] + bytes((number,)) + data[NAMED_PARTY_OFFSET + 1 :],
+                section="9.15",
+                requirements=("R-006", "R-107"),
+                description=f"named_party {number:#04x}, which is no value of NamedParty",
+            )
 
     def short_code_cases(self) -> None:
         numbers = self.schema.numbers

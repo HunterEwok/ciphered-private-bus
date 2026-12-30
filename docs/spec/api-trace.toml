@@ -661,11 +661,15 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[packet_kind]]
 kind = "line"
-elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_EVENT_PEER_DISPLAY_NAME"]
+elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[packet_kind]]
 kind = "evidence"
 elements = ["cpb_core_receive", "CPB_EVENT_COPIED_KEY_EVIDENCE", "CPB_RECORD_COPIED_KEY_REFERENCE"]
+
+[[packet_kind]]
+kind = "display_name"
+elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_EVENT_PEER_DISPLAY_NAME", "CPB_EVENT_GROUP_DISPLAY_NAMES"]
 
 # ------------------------------------------------- who sends what to whom (format 1.3 and 9.4)
 
@@ -780,6 +784,12 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 kind = "evidence"
 from = "host"
 to = "group member"
+elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
+
+[[packet_route]]
+kind = "display_name"
+from = "either device of a pipe"
+to = "the other"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 # --------------------------------------------------------------- sentences of docs/spec/goals.md

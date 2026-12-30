@@ -509,7 +509,7 @@ typedef enum cpb_check {
     /**
      * A malformed list, a value outside its field, bytes beyond the last field, a display name that
      * does not have the hash in its line, or a packet without content or, in suite 0x0005, longer
-     * than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.13).
+     * than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.15).
      */
     CPB_CHECK_MALFORMED = 5,
     /**
@@ -863,6 +863,10 @@ typedef enum cpb_packet_kind {
      * Evidence packet (format 9.14).
      */
     CPB_PACKET_EVIDENCE = 10,
+    /**
+     * Display name packet (format 9.15).
+     */
+    CPB_PACKET_DISPLAY_NAME = 11,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_PACKET_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_packet_kind;
@@ -1364,7 +1368,8 @@ typedef enum cpb_event_kind {
     CPB_EVENT_PEER_SESSION_STARTED = 4,
     /**
      * The display name of a device the core exchanges packets with, checked against the hash in its
-     * line.
+     * line. It is for people: no function waits for it, and transfers with the device can come
+     * before it (format 9.15).
      */
     CPB_EVENT_PEER_DISPLAY_NAME = 5,
     /**

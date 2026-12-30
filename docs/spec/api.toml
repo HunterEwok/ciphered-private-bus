@@ -351,7 +351,7 @@ values = [
   { name = "CPB_CHECK_UNKNOWN_KIND", value = 2, description = "A message kind or packet kind the core does not know, or one that the cipher suite of the group does not define (format 3.5, 4.2)." },
   { name = "CPB_CHECK_CIPHER_SUITE", value = 3, description = "A cipher suite the core does not implement or the group does not use (format 3.5, 4.1)." },
   { name = "CPB_CHECK_LENGTH", value = 4, description = "The length field disagrees with the bytes delivered (format 3.5, 12)." },
-  { name = "CPB_CHECK_MALFORMED", value = 5, description = "A malformed list, a value outside its field, bytes beyond the last field, a display name that does not have the hash in its line, or a packet without content or, in suite 0x0005, longer than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.13)." },
+  { name = "CPB_CHECK_MALFORMED", value = 5, description = "A malformed list, a value outside its field, bytes beyond the last field, a display name that does not have the hash in its line, or a packet without content or, in suite 0x0005, longer than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.15)." },
   { name = "CPB_CHECK_SIGNATURE", value = 6, description = "A signature does not verify (format 3.4)." },
   { name = "CPB_CHECK_DECAPSULATION", value = 7, description = "Decap rejected an encapsulation (format 4.9)." },
   { name = "CPB_CHECK_PACKET_KEY", value = 8, description = "No key of the core opens the packet, or a packet longer than those that a device other than the host sends has the key pointer of no key of the host (format 9.3)." },
@@ -452,6 +452,7 @@ values = [
   { name = "CPB_PACKET_STATE_REQUEST", value = 8, format_value = "state_request", description = "State request packet (format 9.11)." },
   { name = "CPB_PACKET_LINE", value = 9, format_value = "line", description = "Line packet (format 9.13)." },
   { name = "CPB_PACKET_EVIDENCE", value = 10, format_value = "evidence", description = "Evidence packet (format 9.14)." },
+  { name = "CPB_PACKET_DISPLAY_NAME", value = 11, format_value = "display_name", description = "Display name packet (format 9.15)." },
 ]
 
 [[enum]]
@@ -621,7 +622,7 @@ values = [
   { name = "CPB_EVENT_EPOCH_CHANGED", value = 3, description = "The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch." },
   { name = "CPB_EVENT_CONFLICTING_GROUP_STATE", value = 24, description = "The core discarded a group state with the epoch, the number and the owner key of the one it holds, and with a valid owner signature, that is another group state: the owner key of the epoch is stolen or the group owner has made an error. The core keeps the group state it holds and goes on. Given at most once for each group state the core holds, until a restart (goal 2, format 7.4, 9.7)." },
   { name = "CPB_EVENT_PEER_SESSION_STARTED", value = 4, description = "A session of a device linked by a permission, or of the host, is now held; transfers with it can begin." },
-  { name = "CPB_EVENT_PEER_DISPLAY_NAME", value = 5, description = "The display name of a device the core exchanges packets with, checked against the hash in its line." },
+  { name = "CPB_EVENT_PEER_DISPLAY_NAME", value = 5, description = "The display name of a device the core exchanges packets with, checked against the hash in its line. It is for people: no function waits for it, and transfers with the device can come before it (format 9.15)." },
   { name = "CPB_EVENT_TRANSFER_OPENED", value = 6, description = "A setup packet was accepted: sender, transfer number, length and application protocol (goal 3)." },
   { name = "CPB_EVENT_PACKET_ACCEPTED", value = 7, description = "A data packet was accepted: packet number, end-of-transfer flag and payload (goal 3)." },
   { name = "CPB_EVENT_TRANSFER_ENDED", value = 8, description = "A transfer ended before its last packet; the application starts it again (goal 3)." },

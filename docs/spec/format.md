@@ -88,6 +88,7 @@ Appendix B is informative.
   - 9.12. Packets Without a Number of Their Own
   - 9.13. Line Packet
   - 9.14. Evidence Packet
+  - 9.15. Display Name Packet
 - 10\. Key Derivation
   - 10.1. Expand with a Label
   - 10.2. Packet Keys
@@ -207,10 +208,10 @@ of them (Section 9). What signs or seals each of them is in the data of its sect
 | anyone | any group member | OwnerKeyUpdate (Section 6.5), GroupClosure (Section 6.6), HostLine (Section 7.4) |
 | host | a device whose key its group state does not name | KeyNotInGroup, then a HostLine with the proof of absence (Section 7.6) |
 | that device | the device that sent the KeyNotInGroup | AnnouncementWithState (Section 7.6) |
-| host | group member | certificate, group_state_update and update_unavailable packets (Sections 9.6-9.8), evidence packets (Section 9.14) |
+| host | group member | certificate, group_state_update and update_unavailable packets (Sections 9.6-9.8), evidence packets (Section 9.14), display_name packets with the names of the group and of the receiver (Section 9.15) |
 | group member | host | state_request packet (Section 9.11) |
 | sender | receiver | setup and data packets (Section 9.5) |
-| device | one session of a device it exchanges packets with | line packet with its line and display name (Section 9.13) |
+| device | one session of a device it exchanges packets with | line packet with its line (Section 9.13), display_name packet with its name (Section 9.15) |
 | new device and host | each other | NewDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapDeviceAnnouncement, bootstrap and bootstrap_ack packets (Sections 8.2-8.4, 9.9) |
 | new device and host | each other | ShortCodeAnnouncement, ShortCodeHostAnnouncement, ShortCodeDeviceAnnouncement, ShortCodeConfirmation, in suite 0x0005 also ShortCodeDeviceConfirmation, bootstrap and bootstrap_ack packets (Sections 8.6, 9.9) |
 | host or new device | the other side, outside the bus | bootstrapping code (Section 8.1) |
@@ -673,7 +674,7 @@ How a receiver takes a packet at most once when its content carries no number.
 
 ### 9.13. Line Packet
 
-The two devices of a pipe give each other their lines and display names in a new group state.
+The two devices of a pipe give each other their lines in a new group state.
 
 *Types:* `LinePacketContent`. *Topics:* `line`.
 
@@ -682,6 +683,13 @@ The two devices of a pipe give each other their lines and display names in a new
 The host passes the evidence of a copied key to the group members.
 
 *Types:* `EvidencePacketContent`. *Topics:* `evidence`.
+
+### 9.15. Display Name Packet
+
+A device tells another its display name, and the host gives a group member the names of the group and
+of the member. No other step of the bus waits for a name.
+
+*Types:* `DisplayNamePacketContent`, `NamedParty`. *Topics:* `display_name_packet`.
 
 ## 10. Key Derivation
 
@@ -1381,8 +1389,8 @@ named in the table. In the code of the models of the keys the recovery key is na
 | `'key'`, `'pair'`, `<'bootstrap', code_secret>` | KeyContext, Section 10.2 | the model makes the key from both secrets and has no references to the encapsulations |
 | packet `'setup'` | setup (0x01) | sender, receiver and sessions are given by the key; no packet number |
 | packet `'data'` | data (0x02) | sender, receiver and sessions are given by the key |
-| packet `'data'` (`SendData`, `ReceiveData`) | line (0x09) | a packet of the pair exchange whose content is the sender's line and display name (Section 9.13); no new rule in the model, which sends it any number of times, so the line packet sent once more (Section 9.13) is within it |
-| packet `'statepacket'`, body `'cstate'` | certificate (0x03) | no transfer or packet number; in the model the packet also carries the display name of the member it names and the name of the group, which the receiver compares with their hashes (`NameTaken`; lemmas `display_name_is_given_by_the_group_owner` and `display_name_is_the_same_for_all_group_members`), and one fresh secret for the other display names (`display_names_from_the_host_are_hidden_from_the_network`); the format carries the name of the group and the receiver's own display name in the group state update packet (Section 9.7), and the display name of another device in its line packet (Section 9.13), each compared with its hash |
+| packet `'data'` (`SendData`, `ReceiveData`) | line (0x09), display_name (0x0B) | a packet of the pair exchange whose content is the sender's line (Section 9.13) or a display name (Section 9.15); no new rule in the model, which sends it any number of times, so the line packet sent once more (Section 9.13) is within it |
+| packet `'statepacket'`, body `'cstate'` | certificate (0x03) | no transfer or packet number; in the model the packet also carries the display name of the member it names and the name of the group, which the receiver compares with their hashes (`NameTaken`; lemmas `display_name_is_given_by_the_group_owner` and `display_name_is_the_same_for_all_group_members`), and one fresh secret for the other display names (`display_names_from_the_host_are_hidden_from_the_network`); the format carries the name of the group and the receiver's own display name in the group state update packet (Section 9.7), and the display name of another device in a display name packet of that device (Section 9.15), each compared with its hash |
 | none | group_state_update (0x04) | not in the symbolic model as a packet: there a device takes a later group state and the owner key updates up to it from anybody (`LearnState`, `PassEpoch`), and the packet of the host is one way to deliver them; the format carries every owner key update from the receiver's epoch, the number of the group state the receiver holds, the new group state with the host's line, the receiver's own line and the names, and its group state certificate; in the state model `take_state` |
 | packet `'bootstrap'` | bootstrap (0x05) | as in the format, it carries the host's own line under the root of the group state (Section 9.9); both sides record the number and the root of that group state (lemma `new_device_takes_a_group_only_from_a_holder_of_the_code`) |
 | packet `'bootstrapack'` | bootstrap_ack (0x06) | in the model one fresh secret stands for the proposed display name (`proposed_display_name_is_read_only_by_the_host`); the application the host files from it (`BootstrapDone`, lemma `host_admits_only_a_new_device_that_took_its_group`) is the admission request it keeps, which is no message |

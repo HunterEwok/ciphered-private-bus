@@ -318,7 +318,8 @@ says = "The display names of a full group state."
 rules = [
   { says = "Made by the group owner; each name is protected by its hash, that of the group in the signed GroupState and that of a group member in its line." },
   { says = "A DisplayNames is never sent on the network: it is part of the full group state.", see = ["full_group_state"] },
-  { says = "A group member gets the name of the group and its own name from the host and the name of each device it exchanges packets with from that device.", see = ["group_state_update", "line"] },
+  { says = "A group member gets the name of the group and its own name from the host and the name of each device it exchanges packets with from that device.", see = ["group_state_update", "display_name_packet"] },
+  { says = "A name that a device does not hold keeps back no message, no packet and no transfer.", why = "The bus does not use a display name to determine its behavior ([GOALS], goal 2)." },
   { says = "`member_names` has exactly `line_count` entries." },
   { id = "R-015", check = "CPB_CHECK_MALFORMED", says = "The receiver takes a DisplayNames only if the hash of `group_name` equals `group_name_hash` of the GroupState and the hash of each entry equals `display_name_hash` of the line of the same index.", see = ["group_state_line"] },
 ]
@@ -592,7 +593,7 @@ rules = [
   { says = "The receiver then moves into the epoch it reached and takes `group_state`, the line of its host and its own line." },
   { says = "The transfers of the receiver end, as with any new group state.", why = "[GOALS], goal 3." },
   { says = "If the receiver has reached a later epoch, it begins a new session there." },
-  { says = "The receiver takes the group state certificate, the group name and its own display name from the host of `group_state`.", see = ["certificate", "state_request"] },
+  { says = "The receiver takes the group state certificate, the group name and its own display name from the host of `group_state`.", see = ["certificate", "display_name_packet"] },
   { says = "A HostLine whose group state is not later than the one the receiver holds changes nothing: the receiver keeps its group state certificate, its transfers and its session." },
   { says = "The receiver reports another group state under that number once for each group state it holds, until it restarts, and discards further ones silently; if it had no room to report one, it reports the next." },
   { check = "CPB_CHECK_NONE", says = "A device that no group state it held has named discards a HostLine with an empty `own_line` at once, before the checks, and reports nothing.", see = ["bootstrap"] },
@@ -998,7 +999,7 @@ checks = [
   { check = "CPB_CHECK_MALFORMED", says = "Its content is well formed.", see = ["reading_a_message"] },
   { check = "CPB_CHECK_NONE", says = "Neither is the receiver a bootstrapped device that takes no packet of this kind, nor the sender one that sends none of this kind yet.", see = ["bootstrap"] },
   { check = "CPB_CHECK_PACKET_KIND_FOR_KEY", says = "Its kind belongs to the exchange and the direction of its key.", see = ["packet_kinds"] },
-  { check = "CPB_CHECK_KEY_REVOKED", says = "The group state certificate the receiver holds does not list the sender's line in `revoked`; of a line packet of such a sender the receiver takes only the place of the line, not the name.", see = ["group_state_certificate", "line"] },
+  { check = "CPB_CHECK_KEY_REVOKED", says = "The group state certificate the receiver holds does not list the sender's line in `revoked`; of a line packet of such a sender the receiver takes only the place of the line.", see = ["group_state_certificate", "line"] },
   { check = "CPB_CHECK_LINE_NOT_HELD", says = "After the receiver took a new group state, it holds the line of the sender in it, or the packet is a line packet.", see = ["pipe"] },
   { check = "CPB_CHECK_ONCE", says = "It does not come again, if its content has no number of its own.", see = ["packets_without_a_number"] },
 ]
@@ -1081,6 +1082,7 @@ says = "The packet in which the host sends its group state certificate."
 rules = [
   { says = "The host sends a certificate packet to one session of a group member in answer to its session announcement, once the two have exchanged addressed session announcements." },
   { says = "The host sends a certificate packet too whenever it certifies its group state again." },
+  { says = "After each certificate packet the host sends the display names of the group and of the receiver.", see = ["display_name_packet"] },
   { says = "A certificate packet carries the host's latest group state certificate.", why = "The host does not know which group state the receiver holds, and the packet does not say." },
   { says = "The host sends a certificate packet only to a session of an epoch from which on it holds every owner key update; to a session of an earlier epoch it sends an update unavailable packet instead.", why = "It can answer the state request that may follow." },
   { says = "If `group_state_certificate` names the group state the receiver holds, and it is of the epoch the receiver holds, the receiver takes the group state certificate as `group_state_certificate` says.", see = ["group_state_certificate"] },
@@ -1109,7 +1111,7 @@ checks = [
   { id = "R-056", check = "CPB_CHECK_GROUP_STATE_NUMBER", says = "If `group_state` is earlier than the one the receiver holds, it takes nothing from the packet." },
 ]
 rules = [
-  { says = "Sent by the host of `group_state` to one session of a group member in answer to its state request packet, when the member holds an earlier group state or an earlier epoch than the host, or holds the host's group state without its names.", see = ["state_request", "host_line"], why = "The certificate packet is another kind, so that the host does not send a GroupState with its owner signature in answer to every session announcement." },
+  { says = "Sent by the host of `group_state` to one session of a group member in answer to its state request packet, when the member holds an earlier group state or an earlier epoch than the host, or holds the host's group state already.", see = ["state_request", "host_line"], why = "The certificate packet is another kind, so that the host does not send a GroupState with its owner signature in answer to every session announcement." },
   { says = "`owner_key_updates` holds every owner key update from the receiver's epoch to the epoch of `group_state`, in order; it is empty within one epoch." },
   { says = "The receiver reads it one link at a time.", see = ["kept_owner_key_updates"] },
   { says = "A host that no longer holds the updates from the receiver's epoch sends an update unavailable packet instead.", see = ["update_unavailable"] },
@@ -1120,7 +1122,7 @@ rules = [
   { says = "A receiver whose key `own_absence` shows absent keeps of that group state only that the group owner has removed it, reports this to the application, and takes no further step in the group, as after a removal notice; without that proof nothing removes it, so a host cannot remove a group member that the group state names.", see = ["removal_notice"] },
   { id = "R-052", says = "A new device that no group state it held has named is not removed: it discards the packet and waits for a group state that names it.", see = ["bootstrap"] },
   { check = "CPB_CHECK_NONE", says = "Such a device discards a packet with an empty `own_line` at once, before the checks, and reports nothing.", see = ["bootstrap"] },
-  { says = "The receiver takes the lines and names of other devices from those devices.", see = ["announcement_with_line", "line"] },
+  { says = "The receiver takes the lines and names of other devices from those devices.", see = ["announcement_with_line", "line", "display_name_packet"] },
   { id = "R-053", check = "CPB_CHECK_MALFORMED", says = "The receiver takes `group_name` and `own_line` only if their hashes equal `group_name_hash` of `group_state` and `display_name_hash` of the line; otherwise it discards the packet.", see = ["display_names"] },
   { says = "`group_state_certificate` is the host's group state certificate for `group_state`." },
   { says = "A receiver that the packet takes to a later epoch begins a new session there, in which it waits for a certificate packet as after a startup.", see = ["session_announcement", "transfers"] },
@@ -1187,7 +1189,7 @@ rules = [
 section = "9.11"
 says = "The packet in which a group member asks the host for its group state."
 rules = [
-  { says = "A group member sends a state request packet to one session of the host:", any = ["When a certificate packet names a later group state or a later epoch than the member holds.", "When an AnnouncementWithLine of a device other than the host names a later group state.", "Once after it has taken a later group state from a HostLine, which carries no display names, in the session in which it exchanges packets with the host of that group state."] },
+  { says = "A group member sends a state request packet to one session of the host:", any = ["When a certificate packet names a later group state or a later epoch than the member holds.", "When an AnnouncementWithLine of a device other than the host names a later group state.", "Once after it has taken a later group state from a HostLine, in the session in which it exchanges packets with the host of that group state."], why = "A HostLine carries no group state certificate, and a certificate packet that came before it named a group state the member did not hold yet." },
   { says = "A group member that waits for owner key updates sends none in the session in which the host told it so.", see = ["update_unavailable"] },
   { says = "`group_state_number` is the number of the group state the member holds." },
   { says = "The epoch of that group state can be earlier than that of the key, after an owner key update that the member took on its own.", see = ["owner_key_update"] },
@@ -1202,24 +1204,24 @@ says = "How a receiver takes at most once a packet whose content has no number o
 rules = [
   { says = "The content of an update unavailable packet, a bootstrap packet, a bootstrap acknowledgement, a state request packet, a line packet and an evidence packet holds no number that tells one such packet from another.", why = "The transport may duplicate packets." },
   { id = "F-031", level = "MUST", check = "CPB_CHECK_ONCE", says = "A receiver therefore takes a packet of these kinds only if its `sequence_number` is above that of every packet of the same kind it took under the same key, and MUST discard it otherwise, so that it takes each such packet at most once." },
+  { says = "A display name packet holds no such number either, and needs none.", see = ["display_name_packet"] },
 ]
 
 [topics.line]
 section = "9.13"
-says = "The packet in which a device sends its line and its display name."
+says = "The packet in which a device sends its line."
 rules = [
   { says = "A device sends a line packet to one session of each device it exchanges packets with, once the two have exchanged addressed session announcements and again each time it takes a new group state." },
-  { says = "To a device other than the host the sender sends a line packet only once it holds the group state certificate of the group state it holds, taken in its current session, and the receiver's line in that group state, from its announcement or its line packet.", why = "Its display name goes only to a device that the group state still names." },
-  { says = "The receiver then holds the sender's line in the group state it holds and its display name." },
+  { says = "To a device other than the host the sender sends a line packet only once it holds the group state certificate of the group state it holds, taken in its current session, and the receiver's line in that group state, from its announcement or its line packet.", see = ["transfers", "pipe"] },
+  { says = "The receiver then holds the sender's line in the group state it holds." },
   { says = "A new device that no group state names yet sends none." },
   { id = "R-059", check = [
     { name = "CPB_CHECK_GROUP_STATE_NUMBER", when = "The epoch or `group_state_number` is another." },
     { name = "CPB_CHECK_MALFORMED", when = "The `permissions` of the line are not well formed for the `line_count` of the group state." },
     { name = "CPB_CHECK_LINE_NOT_HELD", when = "The key of the line is not that of the sender." },
     { name = "CPB_CHECK_INCLUSION_PROOF", when = "The proof does not lead to the root." },
-    { name = "CPB_CHECK_MALFORMED", when = "The name does not have the hash in the line." },
-  ], says = "The receiver takes it only if the epoch of the key and `group_state_number` are the pair of the group state it holds, `RefHash(\"CPB key reference\", named_line.line.line.member_key)` is `sender` of the key of the packet, the inclusion proof leads to the root of that group state, and the hash of `named_line.name` equals the line's `display_name_hash`.", see = ["transfers", "key_schedule", "group_state_line", "display_names"] },
-  { says = "The receiver then holds that line and name for the sender's session in that group state." },
+  ], says = "The receiver takes it only if the epoch of the key and `group_state_number` are the pair of the group state it holds, `RefHash(\"CPB key reference\", line.line.member_key)` is `sender` of the key of the packet, and the inclusion proof leads to the root of that group state.", see = ["transfers", "key_schedule", "group_state_line"] },
+  { says = "The receiver then holds that line for the sender's session in that group state." },
   { id = "R-060", says = "When a device takes the first line packet of a session in a group state and has already sent that session its own line packet of that group state, it sends it once more, under the conditions above: the first one may have reached the receiver while the receiver held an earlier group state, which discards it." },
   { says = "A device thus sends at most two line packets of one group state in one pipe, and the exchange ends: two devices that begin a pipe in the same group state send two to four line packets in all, and after a new group state of either of them at most four." },
   { id = "R-061", says = "A receiver takes a setup or data packet only if its `group_state_number` is that of the group state it holds, only once it holds the sender's line in that group state, and only if the sender is the host or that line's `permissions` contain the receiver's line index ([GLOSSARY], Permission).", see = ["transfers"] },
@@ -1234,6 +1236,25 @@ rules = [
   { says = "The host sends no evidence about other lines, so a group member receives evidence only about the devices it deals with, whatever the size of the group." },
   { says = "The host sends nothing to a device whose own key it revokes, and a host whose own key is copied stops, so it sends no evidence about the receiver or itself.", see = ["copied_key_evidence"] },
   { id = "R-062", says = "The receiver checks the evidence and takes it as `copied_key_evidence` says; the host does not know which sessions the receiver holds, so the receiver may discard evidence about a device whose session it does not hold; until it has done so, the revocation holds it back from that device only while the revocation stands.", see = ["group_state_certificate", "copied_key_evidence"] },
+]
+
+[topics.display_name_packet]
+section = "9.15"
+says = "The packet that brings one display name of a group state."
+rules = [
+  { says = "`named_party` says whose name `name` is: that of the sender, of the receiver or of the group." },
+  { says = "A device sends its own name after each line packet it sends, to the same session.", see = ["line"] },
+  { says = "A device that did not hold its own name then sends it as soon as it does, under the same conditions as a line packet.", why = "The line does not wait for the name." },
+  { says = "The host sends the name of the group and the name of the receiver after each certificate packet, in two packets.", see = ["certificate"], why = "The host does not know whether the receiver holds them, and one that is lost comes with the next certificate packet." },
+  { says = "A device asks nobody for a name.", see = ["display_names"] },
+  { id = "R-107", check = [
+    { name = "CPB_CHECK_MALFORMED", when = "`named_party` has no value of NamedParty, or `name` does not have the hash." },
+    { name = "CPB_CHECK_GROUP_STATE_NUMBER", when = "The epoch or `group_state_number` is another." },
+    { name = "CPB_CHECK_LINE_NOT_HELD", when = "The receiver does not hold the line." },
+  ], says = "The receiver takes the packet only if the epoch of the key and `group_state_number` are the pair of the group state it holds and the hash of `name` equals, for the group, `group_name_hash` of that group state and, for the sender or the receiver, `display_name_hash` of its line in that group state, which the receiver holds.", see = ["display_names", "group_state_line", "key_schedule"] },
+  { says = "The hash alone decides whether the name is the one the group owner approved, whichever device brings it." },
+  { says = "A receiver that discards a display name packet keeps everything else it holds of the sender." },
+  { says = "The packet may come again: it then brings a name that the receiver holds already and changes nothing.", see = ["packets_without_a_number"] },
 ]
 
 [topics.key_schedule]
@@ -1715,6 +1736,10 @@ see = ["line"]
 kind = "packet"
 see = ["evidence"]
 
+[inputs.display_name]
+kind = "packet"
+see = ["display_name_packet"]
+
 [inputs.group_state]
 kind = "carried"
 says = "Inside a FullGroupState, a HostLine, an AnnouncementWithState and the bootstrap and group state update packets."
@@ -2060,7 +2085,7 @@ check = [
   { name = "CPB_CHECK_CAPACITY", when = "There is no room for the evidence, and the device discards the input." },
 ]
 events = ["CPB_EVENT_COPIED_KEY_EVIDENCE"]
-sends = ["copied_key_evidence", "certificate", "evidence"]
+sends = ["copied_key_evidence", "certificate", "evidence", "display_name"]
 see = ["copied_key_evidence", "sessions_of_other_devices"]
 
 [reactions.sessions_forgotten_for_room]
@@ -2220,6 +2245,7 @@ inputs = [
   "state_request",
   "line",
   "evidence",
+  "display_name",
 ]
 see = ["creation_of_the_group", "group_copy"]
 
@@ -2715,7 +2741,7 @@ reaction = "no_room_for_the_key"
 when = "`device` is the key reference of a line of the host's group state, and the announcement verifies with that line over the Group of its epoch."
 does = ["Holds the session.", "Sends a HostLine first, once for that session, or owes it, as `host_line_from_the_host` says, if the announcement does not come with the line of its own group state.", "Answers with an addressed session announcement, once for that pipe.", "If the input holds the SessionAnnouncement of a session that it has answered already, sends the answer again if it still keeps it, as `addressed_session_announcement` says.", "If the input holds an addressed session announcement, holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Once the two have exchanged addressed session announcements, sends a certificate packet with its latest group state certificate to a session of an epoch from which on it holds every owner key update, and an update unavailable packet to one of an earlier epoch."]
 events = ["CPB_EVENT_PEER_SESSION_STARTED"]
-sends = ["host_line", "addressed_session_announcement", "certificate", "update_unavailable"]
+sends = ["host_line", "addressed_session_announcement", "certificate", "update_unavailable", "display_name"]
 
 [[outcomes.cases]]
 when = "`device` is the key reference of a new device that the host has bootstrapped, and the announcement verifies with the key of the new device announcement."
@@ -2757,7 +2783,7 @@ reaction = "no_room_for_the_key"
 when = "The input comes from a group member and passes the checks of `sessions_of_other_devices`."
 does = ["Takes it as `sessions_of_other_devices` says, also as the first of a new session.", "Answers with an addressed session announcement of its own, if it has not made one for that pipe.", "Holds the keys of the pipe, and reports `CPB_EVENT_PEER_SESSION_STARTED` when it did not hold them before.", "Sends the certificate packet or the update unavailable packet as for a session announcement."]
 events = ["CPB_EVENT_PEER_SESSION_STARTED"]
-sends = ["addressed_session_announcement", "certificate", "update_unavailable"]
+sends = ["addressed_session_announcement", "certificate", "update_unavailable", "display_name"]
 
 [[outcomes.cases]]
 when = "The input comes from a new device that the host has bootstrapped and passes the checks of `sessions_of_other_devices`."
@@ -2867,7 +2893,7 @@ next = ["stopped"]
 when = "The input is about the key of a line of the host's group state and is valid."
 does = ["Keeps the evidence in nonvolatile memory.", "Lists that line in `revoked` of the group state certificates it makes.", "Sends the evidence in evidence packets, after the certificate packet that carries the revocation, to each group member that exchanges packets with that device."]
 events = ["CPB_EVENT_COPIED_KEY_EVIDENCE"]
-sends = ["certificate", "evidence"]
+sends = ["certificate", "evidence", "display_name"]
 
 [[outcomes.cases]]
 does = ["Discards it."]
@@ -3238,6 +3264,7 @@ inputs = [
   "state_request",
   "line",
   "evidence",
+  "display_name",
 ]
 see = ["key_pointer", "packet_kinds", "bootstrap"]
 
@@ -3322,8 +3349,7 @@ see = ["line"]
 
 [[outcomes.cases]]
 when = "The input is of the host and passes the checks of `line`."
-does = ["Takes the host's line and name.", "Reports `CPB_EVENT_PEER_DISPLAY_NAME` with the first line packet of that session."]
-events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
+does = ["Takes the host's line."]
 
 [[outcomes.cases]]
 does = ["Discards it."]
@@ -3525,14 +3551,13 @@ why = "The later group state had taken the line of the sender, but not the sessi
 
 [[outcomes.cases]]
 when = "The input passes the checks of `line`, and the group state certificate that the device holds lists the line of the sender in `revoked`."
-does = ["Takes only the place of that line in the group state, not the name."]
+does = ["Takes only the place of that line in the group state."]
 check = "CPB_CHECK_KEY_REVOKED"
 
 [[outcomes.cases]]
 when = "The input passes the checks of `line`."
-does = ["Takes the sender's line and name, also before it holds a group state certificate.", "Reports `CPB_EVENT_PEER_DISPLAY_NAME` with the first line packet of that session.", "If it is the first line packet of that session in that group state and the device has already sent that session its own, sends its own once more."]
-events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
-sends = ["line"]
+does = ["Takes the sender's line, also before it holds a group state certificate.", "If it is the first line packet of that session in that group state and the device has already sent that session its own, sends its own once more."]
+sends = ["line", "display_name"]
 
 [[outcomes.cases]]
 does = ["Discards it."]
@@ -3611,14 +3636,61 @@ why = "The later group state had taken the line of the sender, but not the sessi
 
 [[outcomes.cases]]
 when = "The input passes the checks of `line`, and the group state certificate that the device holds lists the line of the sender in `revoked`."
-does = ["Takes only the place of that line in the group state, not the name."]
+does = ["Takes only the place of that line in the group state."]
 check = "CPB_CHECK_KEY_REVOKED"
 
 [[outcomes.cases]]
 when = "The input passes the checks of `line`."
-does = ["Takes the sender's line and name.", "Reports `CPB_EVENT_PEER_DISPLAY_NAME` with the first line packet of that session.", "If it is the first line packet of that session in that group state and the host has already sent that session its own, sends its own once more."]
+does = ["Takes the sender's line.", "If it is the first line packet of that session in that group state and the host has already sent that session its own, sends its own once more."]
+sends = ["line", "display_name"]
+
+[[outcomes.cases]]
+does = ["Discards it."]
+
+[[outcomes]]
+id = "T-144"
+states = ["bootstrapped"]
+inputs = ["display_name"]
+see = ["display_name_packet", "packet_checks"]
+
+[[outcomes.cases]]
+when = "The input brings the name of the host, from the host, and passes the checks of `display_name_packet`."
+does = ["Takes the name.", "Reports it, unless it held the name already."]
 events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
-sends = ["line"]
+
+[[outcomes.cases]]
+does = ["Discards it."]
+
+[[outcomes]]
+id = "T-145"
+states = ["group_member_without_certificate", "group_member"]
+inputs = ["display_name"]
+see = ["display_name_packet", "packet_checks"]
+
+[[outcomes.cases]]
+when = "The input brings the name of the sender and passes the checks of `display_name_packet`."
+does = ["Takes the name.", "Reports it, unless it held the name already."]
+events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
+
+[[outcomes.cases]]
+when = "The input brings the name of the group or of the device and passes the checks of `display_name_packet`."
+does = ["Takes the name in nonvolatile memory, unless it held it already.", "Reports the two names once it holds both, unless it held both already.", "Once it holds its own name, sends it to each session to which it has sent its line in that group state."]
+events = ["CPB_EVENT_GROUP_DISPLAY_NAMES"]
+sends = ["display_name"]
+
+[[outcomes.cases]]
+does = ["Discards it."]
+
+[[outcomes]]
+id = "T-146"
+states = ["host_without_certificate", "host"]
+inputs = ["display_name"]
+see = ["display_name_packet", "packet_checks"]
+
+[[outcomes.cases]]
+when = "The input brings the name of the sender and passes the checks of `display_name_packet`."
+does = ["Reports it, unless it reported it already in that session and group state."]
+events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
 
 [[outcomes.cases]]
 does = ["Discards it."]
@@ -3637,6 +3709,7 @@ inputs = [
   "state_request",
   "line",
   "evidence",
+  "display_name",
 ]
 see = ["group_closure"]
 
@@ -3659,6 +3732,7 @@ inputs = [
   "state_request",
   "line",
   "evidence",
+  "display_name",
 ]
 see = ["group_closure", "copied_key_evidence", "removal_notice"]
 
@@ -4610,7 +4684,7 @@ status = "CPB_STATUS_INVALID_ARGUMENT"
 
 [[outcomes.cases]]
 does = ["If it has not stored the first group state certificate of its group state, issues that one first, with no line suspended.", "Issues a group state certificate of the group state it hosts under the next host number, with the suspension added or lifted and the key revocations in force.", "Writes it in nonvolatile memory.", "Sends it in certificate packets to the sessions it holds, followed by the evidence packets of its revocations."]
-sends = ["certificate", "evidence"]
+sends = ["certificate", "evidence", "display_name"]
 next = ["host"]
 
 [[outcomes]]

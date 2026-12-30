@@ -1405,7 +1405,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch. |
 | `CPB_EVENT_CONFLICTING_GROUP_STATE` | 24 | The core discarded a group state with the epoch, the number and the owner key of the one it holds, and with a valid owner signature, that is another group state: the owner key of the epoch is stolen or the group owner has made an error. The core keeps the group state it holds and goes on. Given at most once for each group state the core holds, until a restart (goal 2, format 7.4, 9.7). |
 | `CPB_EVENT_PEER_SESSION_STARTED` | 4 | A session of a device linked by a permission, or of the host, is now held; transfers with it can begin. |
-| `CPB_EVENT_PEER_DISPLAY_NAME` | 5 | The display name of a device the core exchanges packets with, checked against the hash in its line. |
+| `CPB_EVENT_PEER_DISPLAY_NAME` | 5 | The display name of a device the core exchanges packets with, checked against the hash in its line. It is for people: no function waits for it, and transfers with the device can come before it (format 9.15). |
 | `CPB_EVENT_TRANSFER_OPENED` | 6 | A setup packet was accepted: sender, transfer number, length and application protocol (goal 3). |
 | `CPB_EVENT_PACKET_ACCEPTED` | 7 | A data packet was accepted: packet number, end-of-transfer flag and payload (goal 3). |
 | `CPB_EVENT_TRANSFER_ENDED` | 8 | A transfer ended before its last packet; the application starts it again (goal 3). |
@@ -1499,7 +1499,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_CHECK_UNKNOWN_KIND` | 2 | A message kind or packet kind the core does not know, or one that the cipher suite of the group does not define (format 3.5, 4.2). |
 | `CPB_CHECK_CIPHER_SUITE` | 3 | A cipher suite the core does not implement or the group does not use (format 3.5, 4.1). |
 | `CPB_CHECK_LENGTH` | 4 | The length field disagrees with the bytes delivered (format 3.5, 12). |
-| `CPB_CHECK_MALFORMED` | 5 | A malformed list, a value outside its field, bytes beyond the last field, a display name that does not have the hash in its line, or a packet without content or, in suite 0x0005, longer than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.13). |
+| `CPB_CHECK_MALFORMED` | 5 | A malformed list, a value outside its field, bytes beyond the last field, a display name that does not have the hash in its line, or a packet without content or, in suite 0x0005, longer than the longest packet of the suite (format 2.2, 3.3, 3.5, 9.1, 9.10, 9.15). |
 | `CPB_CHECK_SIGNATURE` | 6 | A signature does not verify (format 3.4). |
 | `CPB_CHECK_DECAPSULATION` | 7 | Decap rejected an encapsulation (format 4.9). |
 | `CPB_CHECK_PACKET_KEY` | 8 | No key of the core opens the packet, or a packet longer than those that a device other than the host sends has the key pointer of no key of the host (format 9.3). |
@@ -1578,9 +1578,9 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `[[keys_rule]]` | 49 | rules of the honest parties of models/keys/keys.spthy |
 | `[[keys_rule_outside]]` | 15 | rules of the attacker of models/keys/keys.spthy |
 | `[[message_kind]]` | 28 | message kinds, format 16.1 |
-| `[[packet_kind]]` | 10 | packet kinds, format 16.2 |
+| `[[packet_kind]]` | 11 | packet kinds, format 16.2 |
 | `[[message_route]]` | 13 | rows of the table of format 1.3 |
-| `[[packet_route]]` | 8 | senders and receivers of the packets, format.toml |
+| `[[packet_route]]` | 9 | senders and receivers of the packets, format.toml |
 | `[[goal]]` | 37 | sentences of goals.md |
 | `[[format_rule]]` | 17 | rules of format-rules.toml |
 | `[[interface_rule]]` | 17 | rules of the C interface, api.md |

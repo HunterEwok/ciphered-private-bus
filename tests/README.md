@@ -377,7 +377,10 @@ answer: every device has to start again from the records it holds. Requests for 
 the order in which the core made them, those for different records in any order. One of its two fuzzers also
 bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
-many of its schedules a host started from both records. `fuzz_storage_faults.rs` lets one store request go
+many of its schedules a host started from both records. In both a device misses a group state and takes it from
+a `HostLine`, so that it stores the display names when they come, while requests fail and the power is lost;
+`tests/conformance/tests/display_name_records.rs` takes each store request of the two names on its own.
+`fuzz_storage_faults.rs` lets one store request go
 wrong in each of its runs: a group goes through one act, such as an admission or a new host, some of them also
 after an owner key update, another new host or an approval whose group copy was not saved, and that write or deletion fails, or the device loses its power
 right before it, right after it, or before it while the requests that wait with it are carried out; or the

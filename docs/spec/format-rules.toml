@@ -1246,6 +1246,7 @@ rules = [
   { says = "A device sends its own name after each line packet it sends, to the same session.", see = ["line"] },
   { says = "A device that did not hold its own name then sends it as soon as it does, under the same conditions as a line packet.", why = "The line does not wait for the name." },
   { says = "The host sends the name of the group and the name of the receiver after each certificate packet, in two packets.", see = ["certificate"], why = "The host does not know whether the receiver holds them, and one that is lost comes with the next certificate packet." },
+  { says = "A name whose hash is the same in a later group state is held in that group state too: the device waits for no packet to send its own name there." },
   { says = "A device asks nobody for a name.", see = ["display_names"] },
   { id = "R-107", check = [
     { name = "CPB_CHECK_MALFORMED", when = "`named_party` has no value of NamedParty, or `name` does not have the hash." },
@@ -3674,7 +3675,7 @@ events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
 
 [[outcomes.cases]]
 when = "The input brings the name of the group or of the device and passes the checks of `display_name_packet`."
-does = ["Takes the name in nonvolatile memory, unless it held it already.", "Reports the two names once it holds both, unless it held both already.", "Once it holds its own name, sends it to each session to which it has sent its line in that group state."]
+does = ["Takes the name in nonvolatile memory, unless it held it already.", "Reports the two names once it holds both, unless it has reported them for that group state.", "Once it holds its own name, sends it to each session to which it has sent its line in that group state."]
 events = ["CPB_EVENT_GROUP_DISPLAY_NAMES"]
 sends = ["display_name"]
 

@@ -19,7 +19,7 @@ use super::Core;
 use super::bootstrap::names_no_own_line;
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, here};
-use super::group::decode_own_line;
+use super::group::{HeldGroup, decode_own_line};
 use super::log::KeyReference;
 use super::name_packets::kept_name_hash;
 use super::names::Rule;
@@ -489,11 +489,10 @@ impl Core<'_> {
     // Packets to send (format 9.2, 9.11, 9.13).
 
     /// Writes the next packet the core owes into the area of messages lent: a state request to the
-    /// host; the display names owed after a packet sent before; at the host, the certificate packets and
-    /// then the group state update packets owed; then the own line packets owed, to the host at once and to
-    /// any other device once the core holds a group state certificate in this session and the line of that
-    /// device in the group state held (format 9.6, 9.7, 9.11, 9.13, 9.15): a device the new group state may
-    /// have removed gets none.
+    /// host; at the host, the certificate packets, then the group state update packets and the evidence
+    /// packets owed; then the own line packets owed (format 9.6, 9.7, 9.11, 9.13, 9.14). The display names
+    /// give way to all of these, whichever device they are for: nothing in the exchange waits for a name
+    /// (format 9.15). The packets of transfers come last.
     pub(super) fn write_next_packet(&mut self) -> Result<Option<Lending>, Failure> {
         // A device no group state names yet has no packet to send (format 9.4, 9.13).
         let Some(held) = self.group.filter(|held| !names_no_own_line(held)) else { return Ok(None) };
@@ -513,9 +512,6 @@ impl Core<'_> {
             }
             return Ok(self.sent_or_renewed(sealed, device, address, SECTION_STATE_REQUEST)?.map(Lending::whole));
         }
-        if let Some(sent) = self.write_name_packet()? {
-            return Ok(Some(Lending::whole(sent)));
-        }
         if held.is_host()
             && let Some(sent) = self.write_certificate_packet()?
         {
@@ -531,10 +527,24 @@ impl Core<'_> {
         {
             return Ok(Some(Lending::whole(sent)));
         }
+        if let Some(sent) = self.write_line_packet(&held)? {
+            return Ok(Some(Lending::whole(sent)));
+        }
+        if let Some(sent) = self.write_name_packet(&held)? {
+            return Ok(Some(Lending::whole(sent)));
+        }
+        Ok(self.write_next_transfer_packet()?.map(Lending::whole))
+    }
+
+    /// Writes the next own line packet the core owes into the area of messages lent: to the host at once and
+    /// to any other device once the core holds a group state certificate in this session and the line of that
+    /// device in the group state `held` (format 9.13): a device the new group state may have removed gets none.
+    fn write_line_packet(&mut self, held: &HeldGroup) -> Result<Option<(Destination, usize)>, Failure> {
         let ready = self.sends_to_any_member();
-        let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && peer.may_get_line(&held, ready)) else {
-            return Ok(self.write_next_transfer_packet()?.map(Lending::whole));
+        let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && peer.may_get_line(held, ready)) else {
+            return Ok(None);
         };
+        let (suite, crypto) = self.group_crypto()?;
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         let address = self.latest_address(slot);
         let peer =
@@ -559,10 +569,10 @@ impl Core<'_> {
         {
             peer.lines_owed = peer.lines_owed.saturating_sub(1);
             peer.lines_sent = peer.lines_sent.saturating_add(1);
-            // The own name follows, at once or as soon as the core holds it (format 9.15).
+            // The own name follows, once the core holds it (format 9.15).
             peer.names_owed.own = true;
         }
-        Ok(self.sent_or_renewed(sealed, device, address, SECTION_LINE)?.map(Lending::whole))
+        self.sent_or_renewed(sealed, device, address, SECTION_LINE)
     }
 
     /// The device of slot `slot` and what `seal` gives with the keys of its pipe and the area of

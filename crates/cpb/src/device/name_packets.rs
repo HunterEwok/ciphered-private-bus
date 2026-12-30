@@ -289,10 +289,9 @@ impl Core<'_> {
 
     /// Writes the next display name packet the core owes into the area of messages lent: the names a host owes
     /// after a certificate packet, and the own name after a line packet, under the conditions of that one.
-    pub(super) fn write_name_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
-        let held = self.group.ok_or_else(|| internal(here!()))?;
+    pub(super) fn write_name_packet(&mut self, held: &HeldGroup) -> Result<Option<(Destination, usize)>, Failure> {
         let to_any_member = self.sends_to_any_member();
-        let owes_own = |peer: &Peer| peer.names_owed.own && held.own_name && peer.may_get_line(&held, to_any_member);
+        let owes_own = |peer: &Peer| peer.names_owed.own && held.own_name && peer.may_get_line(held, to_any_member);
         let Some(slot) = self.sending_slot(|peer| peer.names_owed.is_any_of_host() || owes_own(peer)) else {
             return Ok(None);
         };

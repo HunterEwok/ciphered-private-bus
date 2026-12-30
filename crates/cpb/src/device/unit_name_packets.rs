@@ -274,6 +274,69 @@ fn lines_and_transfers_go_on_while_every_name_is_lost() {
     transfer_runs(&mut nodes);
 }
 
+/// The names a host sends two members: that of the group and of the receiver after a certificate packet to each,
+/// and its own after the line packet to one.
+const NAMES_TO_TWO_MEMBERS: usize = 5;
+
+/// What a host sends a device, as far as the test of the order tells packets apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    Certificate,
+    Update,
+    Line,
+    Name,
+    /// A packet of a transfer.
+    Transfer,
+}
+
+/// What `core` owes the device of slot `slot`: how many packets of each sort but those of transfers.
+fn owed_to(core: &Core<'_>, slot: usize) -> [(Sent, usize); 4] {
+    let peer = core.peer_table[slot].peer.as_ref().unwrap();
+    [
+        (Sent::Certificate, usize::from(peer.certificate_owed)),
+        (Sent::Update, usize::from(peer.update_owed.is_some())),
+        (Sent::Line, usize::from(peer.lines_owed)),
+        (Sent::Name, names_owed(&[Some((peer.lines_sent, peer.names_owed))])),
+    ]
+}
+
+/// The next packet `core` sends, by what it owes less after it.
+fn next_owed_sent(core: &mut Core<'_>, slots: [usize; 2]) -> Option<(usize, Sent)> {
+    let before = slots.map(|slot| owed_to(core, slot));
+    poll_message(core)?;
+    for (slot, before) in slots.into_iter().zip(before) {
+        for ((sort, owed), (_, left)) in before.into_iter().zip(owed_to(core, slot)) {
+            if left < owed {
+                return Some((slot, sort));
+            }
+        }
+    }
+    Some((slots[0], Sent::Transfer))
+}
+
+#[test]
+fn a_name_gives_way_to_what_the_exchange_needs_and_goes_before_the_packets_of_transfers() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, _) = unnamed_members(&mut memories);
+    assert_eq!(pass_but(&mut nodes, |_, _| false), []);
+    let devices = [FIRST, SECOND].map(|member| nodes[member].device());
+    let host = &mut nodes[HOST].core;
+    let [first, second] = devices.map(|device| slot_of(host, &device));
+    // One member is owed its names and the packets of a transfer, the other all that the exchange waits for.
+    let peer = host.peer_table[first].peer.as_mut().unwrap();
+    (peer.names_owed.group, peer.names_owed.receiver) = (true, true);
+    host.open_transfer(MESSAGE_TIME, devices[0].as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+    let peer = host.peer_table[second].peer.as_mut().unwrap();
+    (peer.certificate_owed, peer.update_owed, peer.lines_owed) = (true, Some(EARLIER), 1);
+    let sent: Vec<_> = core::iter::from_fn(|| next_owed_sent(host, [first, second])).collect();
+    let place_of = |(slot, sort)| sent.iter().position(|packet| *packet == (slot, sort)).unwrap();
+    let last_needed = [Sent::Certificate, Sent::Update, Sent::Line].map(|sort| place_of((second, sort)));
+    let names: Vec<_> = (0..sent.len()).filter(|place| sent[*place].1 == Sent::Name).collect();
+    assert!(last_needed.into_iter().max() < names.first().copied(), "{sent:?}");
+    assert!(names.last().copied() < Some(place_of((first, Sent::Transfer))), "{sent:?}");
+    assert_eq!(names.len(), NAMES_TO_TWO_MEMBERS, "{sent:?}");
+}
+
 #[test]
 fn a_member_without_names_asks_the_host_for_nothing() {
     let mut memories = memories(&state_config(), DEVICES);

@@ -943,6 +943,9 @@ fn created_while_an_announcement_waits(nodes: &mut [Node<'_>], storages: &mut [S
 fn an_announcement_that_waits_is_not_sent_once_a_group_is_created_on_the_device() {
     let keys = OwnerKeys::new();
     for short in [false, true] {
+        if short && first_suite().lengths().short_code_digits.is_none() {
+            continue;
+        }
         let mut memories = memories(&config(), PAIR);
         let (mut nodes, mut storages) = created_group(&mut memories, &keys);
         if short {

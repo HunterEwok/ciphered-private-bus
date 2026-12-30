@@ -66,7 +66,7 @@ tests = ["tests/application-protocols/tests/responder.rs::identifiers_are_only_c
 id = "P-009"
 section = "3.5"
 phrase = "If one of these fails, it MUST NOT send the request, and it tells the application the reason."
-tests = ["tests/application-protocols/tests/requester.rs::a_copy_is_not_sent_where_no_answer_can_come", "tests/application-protocols/tests/requester.rs::a_request_is_not_sent_where_no_answer_can_come"]
+tests = ["tests/application-protocols/tests/failures.rs::a_device_without_the_certificate_of_its_session_does_not_ask", "tests/application-protocols/tests/requester.rs::a_copy_is_not_sent_where_no_answer_can_come", "tests/application-protocols/tests/requester.rs::a_request_is_not_sent_where_no_answer_can_come"]
 not_reached = "a responder whose key is revoked and not known to be copied: only a host with evidence of a copied key revokes one, and the member of the test then holds that evidence too"
 
 [[keyword]]
@@ -309,7 +309,7 @@ outside = "The interface does not show when a transfer is forgotten. The tests c
 id = "P-047"
 section = "7.3"
 phrase = "Forgetting raises the threshold of the sender and drops every transfer at or below it ([GOALS], goal 4), so the implementation MUST put this off while an earlier transfer of the same sender is still wanted, in whatever protocol."
-tests = ["tests/application-protocols/tests/built_in.rs::an_earlier_transfer_that_is_wanted_is_not_forgotten", "tests/application-protocols/tests/limits.rs::a_long_run_of_notifications_is_given_whole", "tests/application-protocols/tests/limits.rs::an_earlier_message_is_not_forgotten_for_later_ones"]
+tests = ["tests/application-protocols/tests/built_in.rs::an_earlier_transfer_that_is_wanted_is_not_forgotten", "tests/application-protocols/tests/limits.rs::a_long_run_of_notifications_is_given_whole", "tests/application-protocols/tests/limits.rs::an_earlier_message_is_not_forgotten_for_later_ones", "tests/application-protocols/tests/places.rs::a_request_with_a_packet_beyond_the_window_is_not_executed", "tests/application-protocols/tests/places.rs::transfers_are_given_up_in_any_order"]
 
 [[keyword]]
 id = "P-048"
@@ -633,7 +633,7 @@ tests = ["tests/application-protocols/tests/responder.rs::a_copy_of_a_running_re
 id = "L-008"
 section = "3.6"
 first_cell = "4"
-tests = ["tests/application-protocols/tests/memory.rs::the_errors_of_the_application_reach_the_requester", "tests/application-protocols/tests/responder.rs::a_copy_of_an_answered_request_brings_its_answer_again", "tests/application-protocols/tests/responder.rs::the_first_line_that_holds_decides"]
+tests = ["tests/application-protocols/tests/memory.rs::the_errors_of_the_application_reach_the_requester", "tests/application-protocols/tests/places.rs::a_response_that_waits_for_the_core_is_sent_whole", "tests/application-protocols/tests/responder.rs::a_copy_of_an_answered_request_brings_its_answer_again", "tests/application-protocols/tests/responder.rs::the_first_line_that_holds_decides"]
 
 [[table_row]]
 id = "L-009"
@@ -657,7 +657,7 @@ tests = ["tests/application-protocols/tests/built_in.rs::an_echo_is_answered_in_
 id = "L-012"
 section = "3.6"
 first_cell = "8"
-tests = ["tests/application-protocols/tests/responder.rs::a_responder_without_room_executes_nothing_more"]
+tests = ["tests/application-protocols/tests/places.rs::a_response_that_waits_for_the_core_is_sent_whole", "tests/application-protocols/tests/responder.rs::a_responder_without_room_executes_nothing_more"]
 
 [[table_row]]
 id = "L-013"
@@ -753,13 +753,13 @@ tests = ["tests/application-protocols/tests/built_in.rs::a_receipt_follows_the_t
 id = "L-028"
 section = "6.1"
 first_cell = "`unknown`"
-tests = ["tests/application-protocols/tests/built_in.rs::a_receipt_follows_the_transfer", "tests/application-protocols/tests/built_in.rs::a_transfer_cut_short_is_never_complete", "tests/application-protocols/tests/failures.rs::a_restarted_responder_knows_nothing_of_before", "tests/application-protocols/tests/limits.rs::a_whole_transfer_is_complete_or_forgotten"]
+tests = ["tests/application-protocols/tests/built_in.rs::a_receipt_follows_the_transfer", "tests/application-protocols/tests/built_in.rs::a_transfer_cut_short_is_never_complete", "tests/application-protocols/tests/failures.rs::a_restarted_responder_knows_nothing_of_before", "tests/application-protocols/tests/limits.rs::a_whole_transfer_is_complete_or_forgotten", "tests/application-protocols/tests/places.rs::transfers_are_given_up_in_any_order"]
 
 [[table_row]]
 id = "L-029"
 section = "B"
 first_cell = "The request or part of it is lost."
-tests = ["tests/application-protocols/tests/failures.rs::a_lost_request_is_sent_again"]
+tests = ["tests/application-protocols/tests/failures.rs::a_lost_request_is_sent_again", "tests/application-protocols/tests/places.rs::a_request_with_a_packet_beyond_the_window_is_not_executed"]
 
 [[table_row]]
 id = "L-030"
@@ -771,7 +771,7 @@ tests = ["tests/application-protocols/tests/failures.rs::a_lost_response_is_aske
 id = "L-031"
 section = "B"
 first_cell = "The network delivers a packet twice."
-tests = ["tests/application-protocols/tests/failures.rs::packets_that_come_twice_have_no_effect"]
+tests = ["tests/application-protocols/tests/failures.rs::packets_that_come_twice_have_no_effect", "tests/application-protocols/tests/places.rs::a_request_longer_than_the_window_is_put_together"]
 
 [[table_row]]
 id = "L-032"
@@ -789,7 +789,7 @@ tests = ["tests/application-protocols/tests/failures.rs::packets_in_another_orde
 id = "L-034"
 section = "B"
 first_cell = "Data packets arrive in another order after the setup packet."
-tests = ["tests/application-protocols/tests/failures.rs::packets_in_another_order_are_put_together", "tests/application-protocols/tests/requester.rs::a_response_of_the_stated_length_is_taken", "tests/application-protocols/tests/responder.rs::a_request_is_executed_only_when_it_is_whole"]
+tests = ["tests/application-protocols/tests/failures.rs::packets_in_another_order_are_put_together", "tests/application-protocols/tests/places.rs::a_request_longer_than_the_window_is_put_together", "tests/application-protocols/tests/requester.rs::a_response_of_the_stated_length_is_taken", "tests/application-protocols/tests/responder.rs::a_request_is_executed_only_when_it_is_whole"]
 
 [[table_row]]
 id = "L-035"
@@ -843,7 +843,7 @@ tests = ["tests/application-protocols/tests/failures.rs::an_exchange_that_cannot
 id = "L-043"
 section = "B"
 first_cell = "One of the two devices is suspended."
-tests = ["tests/application-protocols/tests/failures.rs::a_suspended_device_neither_asks_nor_answers", "tests/application-protocols/tests/failures.rs::an_exchange_that_cannot_be_answered_is_unknown", "tests/application-protocols/tests/requester.rs::a_copy_is_not_sent_where_no_answer_can_come", "tests/application-protocols/tests/requester.rs::a_request_is_not_sent_where_no_answer_can_come"]
+tests = ["tests/application-protocols/tests/failures.rs::a_device_without_the_certificate_of_its_session_does_not_ask", "tests/application-protocols/tests/failures.rs::a_suspended_device_neither_asks_nor_answers", "tests/application-protocols/tests/failures.rs::an_exchange_that_cannot_be_answered_is_unknown", "tests/application-protocols/tests/requester.rs::a_copy_is_not_sent_where_no_answer_can_come", "tests/application-protocols/tests/requester.rs::a_request_is_not_sent_where_no_answer_can_come"]
 
 [[example]]
 id = "E-001"

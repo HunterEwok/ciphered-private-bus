@@ -12,6 +12,7 @@ use cpb_application_protocols_tests::stand::{FILES, LAMP, Stand};
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
 use cpb_conformance::manage::Change;
+use cpb_simulator::Participant;
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4641_494C;
@@ -572,6 +573,64 @@ fn a_suspended_device_neither_asks_nor_answers() -> Result<(), Failure> {
             let executed = stand.serve(ANSWERER)?.len();
             let ended = stand.outcome(ASKER, exchange)?;
             is_answered(&stand, &["L-043"], "after the suspension", (executed, ended.as_ref()), 1)?;
+        }
+        stand.finish()?;
+    }
+    Ok(())
+}
+
+/// A device begins a new session and has no group state certificate in it yet, while itself or the other device was
+/// suspended before, or neither: it asks nothing, and the reason it gives is one that holds. A suspension of an earlier
+/// session is no reason once the certificate of the present one has come without it.
+///
+/// Requirement: L-043
+/// Requirement: P-009
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn a_device_without_the_certificate_of_its_session_does_not_ask() -> Result<(), Failure> {
+    let test = test_name!("a_device_without_the_certificate_of_its_session_does_not_ask");
+    let not_ready = Status::CPB_PROTOCOLS_STATUS_NOT_READY;
+    let cases = [
+        (None, vec![not_ready]),
+        (Some(ASKER), vec![not_ready, Status::CPB_PROTOCOLS_STATUS_SUSPENDED]),
+        (Some(ANSWERER), vec![not_ready, Status::CPB_PROTOCOLS_STATUS_PEER_SUSPENDED]),
+    ];
+    for (suspended, reasons) in cases {
+        let mut stand = Stand::both(test, SEED)?;
+        if let Some(party) = suspended {
+            stand.suspend(party, true)?;
+        }
+        let host = Participant::Device(stand.group.host.device);
+        stand.world.isolated.push(host);
+        stand.new_session(ASKER)?;
+        let asker = Participant::Device(stand.position(ASKER)?);
+        for mode in MODES {
+            let mark = stand.world.mark();
+            let (status, _) = stand.request(ASKER, ANSWERER, LAMP, 1, &lamp_body(mode, b"on"))?;
+            let sent = stand.world.sent_since(asker, mark).len();
+            stand.check(
+                &["L-043", "P-009"],
+                "B, 3.5",
+                &format!(
+                    "the host does not answer the new session of the asker, and before it suspended {suspended:?}: a \
+                     request ({}) is not sent, for one of {reasons:?}",
+                    called(mode)
+                ),
+                &format!("{status:?}, {sent} messages sent"),
+                reasons.contains(&status) && sent == 0,
+            )?;
+        }
+        if let Some(party) = suspended {
+            stand.suspend(party, false)?;
+        }
+        stand.world.isolated.clear();
+        stand.new_session(ASKER)?;
+        for mode in MODES {
+            let exchange = stand.sends_lamp(1, &lamp_body(mode, b"on"))?;
+            stand.settle()?;
+            let executed = stand.serve(ANSWERER)?.len();
+            let ended = stand.outcome(ASKER, exchange)?;
+            is_answered(&stand, &["L-043"], "with the certificate of the session", (executed, ended.as_ref()), 1)?;
         }
         stand.finish()?;
     }

@@ -18,7 +18,9 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::{self, Change};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
-use cpb_simulator::device::{DEFAULT_MAX_OPEN_TRANSFERS, struct_size};
+use cpb_simulator::device::{
+    DEFAULT_MAX_OPEN_TRANSFERS, DEFAULT_MAX_QUEUED_PACKETS, DEFAULT_RECEIVE_WINDOW, struct_size,
+};
 use cpb_simulator::interface::copy_bytes;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
 use cpb_sys::{
@@ -127,6 +129,8 @@ pub fn everything() -> Setup {
     Setup {
         limits: limits(),
         max_open_transfers: DEFAULT_MAX_OPEN_TRANSFERS,
+        receive_window: DEFAULT_RECEIVE_WINDOW,
+        max_queued_packets: DEFAULT_MAX_QUEUED_PACKETS,
         echo: Some(true),
         description: Some(DescriptionSetup {
             answers: true,
@@ -219,6 +223,8 @@ impl Stand {
             let mut config = DeviceConfig::new(suite);
             if let Some(setup) = setup {
                 config.limits.max_open_transfers = setup.max_open_transfers;
+                config.limits.receive_window = setup.receive_window;
+                config.limits.max_queued_packets = setup.max_queued_packets;
             }
             let device = new_device_with(&mut world, test, &name, config)?;
             bootstrap_with_host_code(&mut world, test, &group, device, name.as_bytes())?;
@@ -786,6 +792,18 @@ impl Stand {
             unsafe { sys::cpb_protocols_get_notification_transfer(object, &raw const notification, &raw mut name) }
         });
         Ok((status, transfer_name(name)))
+    }
+
+    /// `cpb_protocols_advance`, once the core has given everything it had to send.
+    ///
+    /// # Errors
+    ///
+    /// The library broke a rule of the interface.
+    pub fn advance(&mut self, party: usize) -> Result<cpb_protocols_status, Failure> {
+        self.call(party, "cpb_protocols_advance", &mut |object, core, now| {
+            // SAFETY: the object and its core are live.
+            unsafe { sys::cpb_protocols_advance(object, core, now) }
+        })
     }
 
     /// `cpb_protocols_discard_transfer`.

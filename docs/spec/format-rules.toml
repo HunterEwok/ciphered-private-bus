@@ -1082,7 +1082,7 @@ says = "The packet in which the host sends its group state certificate."
 rules = [
   { says = "The host sends a certificate packet to one session of a group member in answer to its session announcement, once the two have exchanged addressed session announcements." },
   { says = "The host sends a certificate packet too whenever it certifies its group state again." },
-  { says = "After each certificate packet the host sends the display names of the group and of the receiver.", see = ["display_name_packet"] },
+  { says = "The display names of the group and of the receiver follow it.", see = ["display_name_packet"] },
   { says = "A certificate packet carries the host's latest group state certificate.", why = "The host does not know which group state the receiver holds, and the packet does not say." },
   { says = "The host sends a certificate packet only to a session of an epoch from which on it holds every owner key update; to a session of an earlier epoch it sends an update unavailable packet instead.", why = "It can answer the state request that may follow." },
   { says = "If `group_state_certificate` names the group state the receiver holds, and it is of the epoch the receiver holds, the receiver takes the group state certificate as `group_state_certificate` says.", see = ["group_state_certificate"] },
@@ -1245,7 +1245,7 @@ rules = [
   { says = "`named_party` says whose name `name` is: that of the sender, of the receiver or of the group." },
   { says = "A device sends its own name after each line packet it sends, to the same session.", see = ["line"] },
   { says = "A device that did not hold its own name then sends it as soon as it does, under the same conditions as a line packet.", why = "The line does not wait for the name." },
-  { says = "The host sends the name of the group and the name of the receiver after each certificate packet, in two packets.", see = ["certificate"], why = "The host does not know whether the receiver holds them, and one that is lost comes with the next certificate packet." },
+  { says = "The host sends the name of the group and the name of the receiver after each certificate packet to a session of the epoch of its group state, in two packets.", see = ["certificate"], why = "The host does not know whether the receiver holds them, and one that is lost comes with the next certificate packet." },
   { says = "A name whose hash is the same in a later group state is held in that group state too: the device waits for no packet to send its own name there." },
   { says = "A device asks nobody for a name.", see = ["display_names"] },
   { id = "R-107", check = [
@@ -3656,7 +3656,7 @@ see = ["display_name_packet", "packet_checks"]
 
 [[outcomes.cases]]
 when = "The input brings the name of the host, from the host, and passes the checks of `display_name_packet`."
-does = ["Takes the name.", "Reports it, unless it held the name already."]
+does = ["Takes the name.", "Reports it, unless it has reported it in that session and group state."]
 events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
 
 [[outcomes.cases]]
@@ -3670,7 +3670,7 @@ see = ["display_name_packet", "packet_checks"]
 
 [[outcomes.cases]]
 when = "The input brings the name of the sender and passes the checks of `display_name_packet`."
-does = ["Takes the name.", "Reports it, unless it held the name already."]
+does = ["Takes the name.", "Reports it, unless it has reported it in that session and group state."]
 events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
 
 [[outcomes.cases]]
@@ -3690,7 +3690,7 @@ see = ["display_name_packet", "packet_checks"]
 
 [[outcomes.cases]]
 when = "The input brings the name of the sender and passes the checks of `display_name_packet`."
-does = ["Reports it, unless it reported it already in that session and group state."]
+does = ["Reports it, unless it has reported it in that session and group state."]
 events = ["CPB_EVENT_PEER_DISPLAY_NAME"]
 
 [[outcomes.cases]]

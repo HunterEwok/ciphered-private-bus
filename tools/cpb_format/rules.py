@@ -69,6 +69,7 @@ PACKET_CONTENTS = {
     "StateRequestPacketContent": "state_request",
     "LinePacketContent": "line",
     "EvidencePacketContent": "evidence",
+    "DisplayNamePacketContent": "display_name",
 }
 
 # Fields `opaque name[...]` that hold a whole message and end where its `length` says (Section 2.2):
@@ -91,7 +92,13 @@ NO_TAIL = frozenset({PACKET_TYPE})
 
 # An application protocol takes every value (Sections 3.5 and 5).
 ENUMS_TAKING_EVERY_VALUE = frozenset({"ApplicationProtocol"})
-ENUM_SECTIONS = {"MessageKind": "3.5", "PacketKind": "9.4", "Exchange": "10.2", "CipherSuite": "4.1"}
+ENUM_SECTIONS = {
+    "MessageKind": "3.5",
+    "PacketKind": "9.4",
+    "Exchange": "10.2",
+    "CipherSuite": "4.1",
+    "NamedParty": "9.15",
+}
 RANGE_BOUND_SUFFIXES = ("_first", "_last")
 # The field of NewDeviceContentNamed and NewDeviceContentUnnamed that holds the reserved suite 0x0000.
 NO_SUITE_FIELD = "no_suite"

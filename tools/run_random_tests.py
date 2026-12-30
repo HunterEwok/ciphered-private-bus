@@ -298,23 +298,23 @@ class Run:
             inputs, cases = work.play(number, self, folder)
         except StoppedError:
             # The round is not at its end, but its inputs were given.
-            self.count(work, number, work.inputs_so_far(folder), folder)
+            self.count(work, number, work.inputs_so_far(folder), folder, is_complete=False)
             for case in work.cases_so_far(number, self, folder):
                 self.findings.add(case)
             raise
-        self.count(work, number, inputs, folder)
-        with self.lock:
-            work.rounds += 1
+        self.count(work, number, inputs, folder, is_complete=True)
         for case in cases:
             self.keep(work, case, folder)
         random_findings.remove(folder)
 
-    def count(self, work: Work, number: int, inputs: int, folder: Path) -> None:
-        """Adds what a round gave and came to, at its end or when it was ended."""
+    def count(self, work: Work, number: int, inputs: int, folder: Path, *, is_complete: bool) -> None:
+        """Adds what a round gave and came to, at its end or when it was ended. A round leaves those that run and
+        joins those that are done in one step: the number of the next round is taken from both."""
         counts = random_counts.read(folder / TALLY_FILE)
         with self.lock:
             work.seconds += time.monotonic() - work.started.pop(number)
             work.inputs += inputs
+            work.rounds += int(is_complete)
             work.counts = random_counts.together(work.counts, counts)
 
     def folder_of(self, work: Work, number: int) -> Path:

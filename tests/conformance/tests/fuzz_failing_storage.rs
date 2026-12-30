@@ -57,7 +57,7 @@ use cpb_conformance::tally::{Stage, Tally, Weight};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::world::StorePolicy;
-use cpb_simulator::{Faults, Participant, Random, Start, World};
+use cpb_simulator::{Faults, NamePackets, Participant, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_status};
 
 /// The seed of the runs of a group, unless `CPB_FUZZ_SEED` gives another; each schedule mixes in its number.
@@ -554,9 +554,10 @@ fn play(
     let mut world = World::new(seed);
     share_out(&mut world, suite)?;
     let mut group = group_with_members(&mut world, test, suite, MEMBERS)?;
-    world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
-    world.store_policy.wait_one_in = WAIT_ONE_IN;
     let mut random = Random::new(world.seed);
+    let names = NamePackets::chosen(&mut random);
+    world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true, names };
+    world.store_policy.wait_one_in = WAIT_ONE_IN;
     let mark = world.mark();
     let mut new = NewDevices { host_since: mark, ..NewDevices::default() };
     let mut steps = Vec::new();

@@ -29,4 +29,4 @@ pub use device::{Call, Device, DeviceConfig, Layer, Outputs};
 pub use network::{Envelope, Network, Participant};
 pub use owner::{GroupOwner, OwnerAnswer, OwnerKeyPair};
 pub use random::{Choices, Random};
-pub use world::{Answer, Faults, Heard, QuietDelivery, RecordOrder, Start, StorePolicy, World};
+pub use world::{Answer, Faults, Heard, NamePackets, QuietDelivery, RecordOrder, Start, StorePolicy, World};

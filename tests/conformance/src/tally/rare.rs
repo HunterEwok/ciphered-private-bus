@@ -45,6 +45,8 @@ pub enum Rare {
     LaterGroupStateBeforeTheNames,
     /// A device takes the setup packet of another one, all of whose packets to it in these sessions were lost.
     TransferAfterLostPackets,
+    /// A device takes the setup packet of another one whose display name it does not hold.
+    TransferWithoutAName,
     /// The host takes the revocation of a key back while an answer to a session of that device, or of it, is under
     /// way.
     RevocationLiftedDuringAnAnswer,
@@ -72,7 +74,7 @@ pub enum Rare {
 
 impl Rare {
     /// Every one of them with its name in the counts of a run.
-    pub const ALL: [(Self, &'static str); 24] = [
+    pub const ALL: [(Self, &'static str); 25] = [
         (Self::MessageWhileRecordsWait, "a message comes while records wait"),
         (Self::MessageAfterAFailedRecord, "a message comes after a record failed"),
         (Self::HostPacketWhileACertificateWaits, "a packet of the host comes while a certificate waits"),
@@ -86,6 +88,7 @@ impl Rare {
         (Self::NamesAfterAPowerLoss, "display names follow after a power loss"),
         (Self::LaterGroupStateBeforeTheNames, "a later group state comes before the display names"),
         (Self::TransferAfterLostPackets, "a transfer is taken after all earlier packets were lost"),
+        (Self::TransferWithoutAName, "a transfer is taken without the display name of its sender"),
         (Self::RevocationLiftedDuringAnAnswer, "a revocation is lifted while an answer is under way"),
         (Self::MessageWhileOthersWaitInTheCore, "a message comes while others wait in the core"),
         (Self::MessageWhileEventsWaitInTheCore, "a message comes while events wait in the core"),
@@ -266,6 +269,8 @@ impl Rarities {
                     found.push(Rare::CopiedKeyOfABootstrappedDevice);
                 }
                 found.extend(comes_after_lost_packets.then_some(Rare::TransferAfterLostPackets));
+                let comes_without_a_name = is_a_transfer(event) && lacks_the_name(steps, device, event);
+                found.extend(comes_without_a_name.then_some(Rare::TransferWithoutAName));
                 found
             }
             Happening::Log(logged) => {
@@ -282,7 +287,7 @@ impl Rarities {
         }
     }
 
-    /// Notes which packets of the pairs were lost and which were given, but for those of transfers.
+    /// Notes which packets of the pairs were lost and which were given, but for those of transfers and of display names.
     fn follow_the_packets(&mut self, world: &World, steps: &Steps, step: &Step) {
         let is_a_packet = |message: &&Message| message.kind == cpb_message_kind::CPB_MESSAGE_PACKET.0;
         for act in &step.acts {
@@ -291,7 +296,11 @@ impl Rarities {
                 Act::Given { id, .. } => (id, false),
                 _ => continue,
             };
-            if world.transfer_packets.contains_key(id) {
+            // A display name says nothing of what the two can do.
+            let is_a_name = |id: &u64| {
+                world.seen.iter().rev().find(|sent| sent.id == *id).is_some_and(|sent| world.brings_a_name(sent))
+            };
+            if world.transfer_packets.contains_key(id) || is_a_name(id) {
                 continue;
             }
             let Some(message) = steps.messages.get(id).filter(is_a_packet) else { continue };
@@ -322,6 +331,13 @@ impl Rarities {
         let Some(sender) = steps.looks.iter().position(is_the_sender) else { return false };
         self.packets.get(&(sender, device)).is_some_and(|packets| packets.has_lost && !packets.has_given)
     }
+}
+
+/// Whether `device` holds the session of the device whose transfer `event` reports, and not its display name.
+fn lacks_the_name(steps: &Steps, device: usize, event: &Event) -> bool {
+    let EventDetail::Transfer { peer, .. } = &event.detail else { return false };
+    let look = steps.looks.get(device).and_then(Option::as_ref);
+    look.and_then(|look| look.peers.get(peer)).is_some_and(|sender| !sender.has_a_name)
 }
 
 /// What an order of the application is, given what the device went through and showed before it.

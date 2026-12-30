@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from unittest import mock
 
@@ -31,10 +32,13 @@ from run_random_tests import Run, SuiteFuzzer, Target
 
 SEED = 7000
 JOBS = 3
-SECONDS_TO_WAIT = 30
+# A machine with much other work starts a program late: what a test waits for has this long to come about.
+SECONDS_TO_WAIT = 600
 LOOK_SECONDS = 0.02
 NO_REPORT = 1000.0
-SECONDS_FOR_REPORTS = 0.5
+# The rounds and the shares of two works whose rounds take the same time.
+MUCH_SHARE = 9
+ROUNDS_BY_SHARES = 20
 MUCH_MEMORY = 1024**5
 EXECUTABLE = 0o700
 INPUTS_OF_THE_TARGET = 12
@@ -74,6 +78,51 @@ exit 77
 """
 
 
+def comes_about(condition: Callable[[], bool]) -> bool:
+    """Waits until something holds; false if it does not in SECONDS_TO_WAIT."""
+    end = time.monotonic() + SECONDS_TO_WAIT
+    while not condition():
+        if time.monotonic() >= end:
+            return False
+        time.sleep(LOOK_SECONDS)
+    return True
+
+
+class Clock:
+    """A clock that goes on only when a test says so."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@dataclass
+class Timed(run_random_tests.Work):
+    """A work whose rounds take one second each of its own clock."""
+
+    clock: Clock = field(default_factory=Clock)
+
+    def play(self, number: int, run: Run, folder: Path) -> tuple[int, list[Case]]:
+        del number, run, folder
+        self.clock.now += 1
+        return 1, []
+
+
+class WatchedLock:
+    """A lock that calls `then` each time it is given back, as another job may take it then."""
+
+    def __init__(self, then: Callable[[], None]) -> None:
+        self.then = then
+
+    def __enter__(self) -> None:
+        return
+
+    def __exit__(self, *_: object) -> None:
+        self.then()
+
+
 def is_alive(process: int) -> bool:
     try:
         state = Path(f"/proc/{process}/stat").read_text().rpartition(")")[2].split()[0]
@@ -107,11 +156,10 @@ class RunTest(unittest.TestCase):
 
     def go(self, run: Run, until: Callable[[], bool], memory: int = MUCH_MEMORY, report: float = NO_REPORT) -> str:
         """Lets the run go until something holds, then stops it; gives what it printed."""
+        came_about = []
 
         def stop() -> None:
-            end = time.monotonic() + SECONDS_TO_WAIT
-            while not until() and time.monotonic() < end:
-                time.sleep(LOOK_SECONDS)
+            came_about.append(comes_about(lambda: run.stopped.is_set() or until()))
             run.stopped.set()
 
         stopper, printed = threading.Thread(target=stop), io.StringIO()
@@ -120,6 +168,7 @@ class RunTest(unittest.TestCase):
             run.go(JOBS, report, memory)
         stopper.join()
         self.assertEqual(run.broken, [])
+        self.assertEqual(came_about, [True])
         return printed.getvalue()
 
     def lines(self, name: str) -> list[str]:
@@ -133,7 +182,8 @@ class RunTest(unittest.TestCase):
         seeds = self.lines("seeds.txt")
         self.assertGreater(len(seeds), 2 * JOBS)
         self.assertEqual(len(set(seeds)), len(seeds))
-        self.assertEqual(fuzzer.inputs, 1000 * fuzzer.rounds)
+        # A round that is stopped just before its end has given its inputs too.
+        self.assertIn(fuzzer.inputs, range(1000 * fuzzer.rounds, 1000 * (fuzzer.rounds + JOBS) + 1))
         self.assertEqual(run.findings.count(), "0 findings of 0 kinds")
         self.assertEqual(run.summary().splitlines()[-1], "no findings")
 
@@ -148,10 +198,15 @@ class RunTest(unittest.TestCase):
         failing, passing = self.fuzzer("fuzz_bad", FAILS), self.fuzzer("fuzz_good", PASSES)
         run = self.run_of(failing, passing)
         enough = random_findings.CASES_KEPT + 1
-        printed = self.go(run, lambda: failing.rounds > enough and passing.rounds > enough)
+        kind = self.folder / "findings" / "kind-1"
+
+        def is_over() -> bool:
+            repeated = len(list(kind.glob("*/again.txt")))
+            return min(failing.rounds, passing.rounds) > enough and repeated == random_findings.CASES_KEPT
+
+        printed = self.go(run, is_over)
         self.assertEqual(len(run.findings.kinds), 1)
         self.assertEqual(printed.count("FINDING, kind 1: fuzz_bad: CPB_FUZZ_SCHEDULE_SEED=5: step"), 1)
-        kind = self.folder / "findings" / "kind-1"
         self.assertEqual(len(list(kind.iterdir())), random_findings.CASES_KEPT)
         case = kind / random_findings.FIRST_CASE
         found = (case / "finding.txt").read_text()
@@ -186,8 +241,7 @@ class RunTest(unittest.TestCase):
         self.go(run, lambda: len(self.lines("children.txt")) == JOBS)
         children = [int(line) for line in self.lines("children.txt")]
         self.assertEqual(len(children), JOBS)
-        time.sleep(LOOK_SECONDS)
-        self.assertEqual([child for child in children if is_alive(child)], [])
+        self.assertTrue(comes_about(lambda: not any(is_alive(child) for child in children)))
         self.assertEqual(run.findings.kinds, {})
 
     def test_the_largest_process_ends_above_the_memory_limit(self) -> None:
@@ -198,11 +252,17 @@ class RunTest(unittest.TestCase):
         self.assertIn("held the most memory", self.lines("findings/kinds.txt")[0])
 
     def test_a_line_says_how_far_the_run_is(self) -> None:
-        enough = time.monotonic() + SECONDS_FOR_REPORTS
         run = self.run_of(self.fuzzer("fuzz_slow", SLEEPS))
-        printed = self.go(run, lambda: time.monotonic() > enough, report=LOOK_SECONDS)
-        self.assertIn("alive 0 min: 0 rounds done, 0 inputs given, 0 findings of 0 kinds", printed)
-        self.assertRegex(printed, r"now 3 rounds of 1 fuzzers, the longest fuzz_slow, 0 s")
+        report, begun = run.report, []
+
+        def noted_report() -> None:
+            begun.append(len(self.lines("children.txt")))
+            report()
+
+        with mock.patch.object(run, "report", noted_report):
+            printed = self.go(run, lambda: JOBS in begun, report=LOOK_SECONDS)
+        self.assertRegex(printed, r"alive \d+ min: 0 rounds done, 0 inputs given, 0 findings of 0 kinds")
+        self.assertRegex(printed, rf"now {JOBS} rounds of 1 fuzzers, the longest fuzz_slow, \d+ s")
 
     def test_the_inputs_of_a_round_that_is_stopped_are_counted(self) -> None:
         fuzzer = self.fuzzer("fuzz_slow", GIVES_AND_SLEEPS)
@@ -231,10 +291,30 @@ class RunTest(unittest.TestCase):
         self.assertEqual(target.inputs, INPUTS_OF_THE_TARGET * target.rounds)
 
     def test_the_time_goes_by_the_shares(self) -> None:
-        much, little = self.fuzzer("fuzz_much", "sleep 0.05"), self.fuzzer("fuzz_little", "sleep 0.05")
-        much.share = 9
-        self.go(self.run_of(much, little), lambda: much.rounds > 4 * JOBS)
-        self.assertGreater(much.rounds, 2 * little.rounds)
+        clock = Clock()
+        much, little = Timed("much", MUCH_SHARE, clock=clock), Timed("little", clock=clock)
+        run = self.run_of(much, little)
+        with mock.patch.object(run_random_tests, "time", clock):
+            for _ in range(ROUNDS_BY_SHARES):
+                run.play_round()
+        self.assertEqual((much.rounds, little.rounds), (MUCH_SHARE * 2, 2))
+
+    def test_no_two_rounds_have_one_number(self) -> None:
+        """Whenever a job gives the lock back another may begin a round: its number is one no round had."""
+        clock = Clock()
+        work, begun, next_numbers = Timed("fuzz_a", clock=clock), set(), []
+        run = self.run_of(work)
+
+        def note() -> None:
+            begun.update(work.started)
+            next_numbers.append(work.rounds + len(work.started))
+            self.assertNotIn(next_numbers[-1], begun)
+
+        run.lock = WatchedLock(note)
+        with mock.patch.object(run_random_tests, "time", clock):
+            for _ in range(JOBS):
+                run.play_round()
+        self.assertEqual(begun, set(range(JOBS)))
 
     def test_a_round_in_one_suite_says_so_and_is_repeated_there(self) -> None:
         fuzzer = self.in_a_suite(COUNTS + FAILS)
@@ -247,7 +327,8 @@ class RunTest(unittest.TestCase):
             "python3 tools/run_tests.py --suite core --filter fuzz_a\n",
             found,
         )
-        self.assertEqual(run.findings.of_test("fuzz_a"), fuzzer.rounds)
+        # A round that is stopped after its check failed leaves a finding too.
+        self.assertIn(run.findings.of_test("fuzz_a"), range(fuzzer.rounds, fuzzer.rounds + JOBS + 1))
 
     def test_a_group_of_several_builds_is_repeated_with_them(self) -> None:
         fuzzer = self.in_a_suite("")
@@ -311,7 +392,8 @@ class SharesTest(unittest.TestCase):
 
 class MainTest(unittest.TestCase):
     def status(self, works: list[run_random_tests.Work] | None) -> tuple[int, str]:
-        printed = io.StringIO()
+        """The status and the output of a run that is interrupted once a round is over, if one ever is."""
+        printed, is_over = io.StringIO(), threading.Event()
         earlier = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
         self.addCleanup(lambda: [signal.signal(number, handler) for number, handler in earlier.items()])
         with (
@@ -320,11 +402,17 @@ class MainTest(unittest.TestCase):
             mock.patch.dict(os.environ, {run_random_tests.LIBRARY_VARIABLE: "/library"}),
             contextlib.redirect_stdout(printed),
         ):
-            timer = threading.Timer(1, os.kill, (os.getpid(), signal.SIGINT))
-            if works:
-                timer.start()
+
+            def interrupt() -> None:
+                comes_about(lambda: is_over.is_set() or any(work.rounds for work in works or ()))
+                if not is_over.is_set():
+                    os.kill(os.getpid(), signal.SIGINT)
+
+            interrupting = threading.Thread(target=interrupt)
+            interrupting.start()
             status = run_random_tests.main([folder, "--without-targets", "--jobs=1", f"--seed={SEED}"])
-            timer.cancel()
+            is_over.set()
+            interrupting.join()
         return status, printed.getvalue()
 
     def fuzzer(self, command: str) -> SuiteFuzzer:

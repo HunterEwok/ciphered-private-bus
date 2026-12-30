@@ -23,7 +23,7 @@ use cpb_conformance::group::{
     GROUP_NAME, Group, Member, approve_held_devices, begin_member_sessions, bootstrap_with_host_code,
     group_with_members, new_device, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::manage::{Change, approve};
+use cpb_conformance::manage::{Change, approve, approve_in_flight};
 use cpb_conformance::observe::{STATE_REQUEST_LENGTH, deliver_holding, required, sent_to};
 use cpb_conformance::runs::{member_at, transfer_goes_through};
 use cpb_conformance::states::message_kind;
@@ -43,6 +43,8 @@ const LATE: usize = 0;
 const OTHER: usize = 1;
 /// The display name of the group in the group state that a member takes from a `HostLine`.
 const NEW_GROUP_NAME: &[u8] = b"group renamed meanwhile";
+/// The same in the group state after that.
+const LATER_GROUP_NAME: &[u8] = b"group renamed again";
 /// The display name of a new device.
 const NEW_DEVICE_NAME: &[u8] = b"named late";
 /// How often a member asks for the group state after a `HostLine` (format 9.11).
@@ -252,6 +254,53 @@ impl Three {
         Ok(mark)
     }
 
+    /// The group owner approves a next group state. The late member begins a session of which both others hear, and
+    /// exchanges packets with the other member, which holds the group state before, as it does: neither needs an
+    /// announcement of the other any more. Then the `HostLine` reaches it; the packets of the host with its names, and
+    /// its state request, are lost. Gives the mark before its session and what the host sent the other member, which has
+    /// not reached it.
+    fn is_ahead_without_its_names(&mut self, test: &str) -> Result<(usize, Vec<Envelope>), Failure> {
+        let (late, host, other) = (self.late.clone(), self.group.host.clone(), self.other.clone());
+        let is_for_the_other = |envelope: &Envelope| goes(envelope, &host, &other);
+        let participant = Participant::Device(late.device);
+        self.world.isolated.push(participant);
+        approve_in_flight(&mut self.world, test, &self.group, &[Change::GroupName(LATER_GROUP_NAME)])?;
+        let mut kept = deliver_holding(&mut self.world, is_for_the_other)?;
+        self.world.isolated.retain(|isolated| *isolated != participant);
+        let mark = self.announces_itself(test)?;
+        let held =
+            deliver_holding(&mut self.world, |envelope| is_for_the_other(envelope) || goes(envelope, &host, &late))?;
+        let (for_the_other, answers): (Vec<Envelope>, Vec<Envelope>) = held.into_iter().partition(is_for_the_other);
+        kept.extend(for_the_other);
+        // Of the packets of the host a group state update packet alone is longer than a HostLine: it holds the names too.
+        let host_line = answers
+            .iter()
+            .find(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE));
+        let longest = host_line.ok_or("the host sent no HostLine")?.bytes.len();
+        let is_lost = |envelope: &Envelope| {
+            let brings_names = is_a_name(envelope)
+                || (message_kind(&envelope.bytes) == Some(PACKET) && envelope.bytes.len() > longest);
+            (goes(envelope, &host, &late) && brings_names) || (goes(envelope, &late, &host) && is_a_request(envelope))
+        };
+        let answers: Vec<Envelope> = answers.into_iter().filter(|envelope| !is_lost(envelope)).collect();
+        hand_over(&mut self.world, &answers)?;
+        let held = deliver_holding(&mut self.world, |envelope| is_for_the_other(envelope) || is_lost(envelope))?;
+        kept.extend(held.into_iter().filter(is_for_the_other));
+        let (ahead, behind) = (state_of(&mut self.world, late.device)?, state_of(&mut self.world, other.device)?);
+        step(
+            &self.world,
+            test,
+            "format 7.4, 9.6",
+            "a group member is ready in the group state of a HostLine while another one holds the group state before",
+            &format!(
+                "ready {}, group states {} and {}",
+                ahead.ready, ahead.group_state_number, behind.group_state_number
+            ),
+            ahead.ready && ahead.group_state_number > behind.group_state_number,
+        )?;
+        Ok((mark, kept))
+    }
+
     /// The host certifies its group state again; what follows is in flight.
     fn certifies(&mut self, test: &str) -> Result<(), Failure> {
         let call = self.world.certify_group_state(self.group.host.device)?;
@@ -385,6 +434,56 @@ fn transfers_go_both_ways_while_a_member_lacks_its_name() -> Result<(), Failure>
                 failed.push(observed);
             }
             run.transfers_go_both_ways(TEST)?;
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Two group members exchanged packets, and then one takes the next group state from a `HostLine`, without its display
+/// name, while the other holds the group state before. Neither sends the other an addressed session announcement again,
+/// and the other discards the line in the announcement to all, which is of a group state it does not hold. When it takes
+/// the group state it can learn the line from a line packet alone, and that waits for no name.
+///
+/// Requirement: T-145
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_line_packet_goes_out_while_its_sender_lacks_its_name() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/display_name_packets.rs::a_line_packet_goes_out_while_its_sender_lacks_its_name";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        for past in [Past::Member, Past::NewDevice] {
+            let mut run = Three::with_a_late_one(TEST, suite, past)?;
+            let _ = run.lacks_its_names(TEST, Request::Lost)?;
+            run.transfers_go_both_ways(TEST)?;
+            let (mark, kept) = run.is_ahead_without_its_names(TEST)?;
+            let (host, late, other) = (run.group.host.clone(), run.late.clone(), run.other.clone());
+            hand_over(&mut run.world, &kept)?;
+            settle_network(&mut run.world, TEST)?;
+            let numbers = [&host, &late, &other].map(|device| state_of(&mut run.world, device.device));
+            let numbers: Vec<u32> =
+                numbers.into_iter().map(|state| Ok(state?.group_state_number)).collect::<Result<_, Failure>>()?;
+            let own = own_names(&run.world, &late, mark).len();
+            let mut went = Vec::new();
+            for (sender, receiver) in [(&late, &other), (&other, &late)] {
+                went.push(transfer_goes_through(&mut run.world, TEST, "format 9.13", sender, receiver).is_ok());
+            }
+            let claim = required(
+                TEST,
+                &["T-145"],
+                "format 7.2, 9.13, 9.15",
+                "a group member that lacks a display name sends its line packet to another one that takes the group \
+                 state after it, and the two exchange transfers both ways",
+            );
+            let observed = format!(
+                "{suite:?}, {past:?}: group states {numbers:?}, names told {own}, transfers taken to and from the other \
+                 {went:?}"
+            );
+            let is_one_state = numbers.windows(TWO_MEMBERS).all(|pair| pair.first() == pair.last());
+            let held = is_one_state && own == 0 && !went.contains(&false);
+            if record(&run.world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
         }
     }
     fail_if_any(TEST, SEED, &failed)

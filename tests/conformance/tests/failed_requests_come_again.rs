@@ -179,8 +179,8 @@ fn comes_again(
     // A play that a failed request ends early is as good as one that goes on: the request is what is looked at.
     let played = play_in(&mut world, test, (suite, play), Some(fault));
     world.planned_record_fault = None;
-    let Some((observed, held)) = came_again(&mut world)? else { return played.map(|_| None) };
-    Ok(Some((world, format!("{suite:?}, {play:?}: {observed}"), held)))
+    let Some(again) = came_again(&mut world)? else { return played.map(|_| None) };
+    Ok(Some((world, format!("{suite:?}, {play:?}: {}", again.observed), again.came)))
 }
 
 /// Every kind of request in every play fails once, and comes again, but those that the text excepts.

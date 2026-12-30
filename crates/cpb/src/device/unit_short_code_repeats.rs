@@ -39,6 +39,8 @@ use crate::crypto::{Signer, suite_crypto};
 const PAIR: usize = 2;
 /// A host and two new devices.
 const THREE: usize = 3;
+/// How often the time to send a message again comes before the application takes it.
+const TIMES_WAITED: [u32; 2] = [1, 2];
 /// A window of the tests in which a minute passes, in seconds.
 const LONG_WINDOW_SECONDS: u32 = 600;
 
@@ -117,6 +119,42 @@ fn a_lost_message_is_made_up_for_within_the_attempt() {
             wait_until(&mut nodes, at);
             settle_pair(&mut nodes, &mut disk, at);
             assert_bootstrapped(&mut nodes, &mut disk, &format!("{from} {kind:?} lost"));
+        }
+    }
+}
+
+#[test]
+fn a_message_that_waits_to_be_sent_again_is_not_sent_once_the_host_has_answered_it() {
+    for suite in short_code_suites() {
+        let messages = messages_of(suite);
+        let answers = messages.iter().enumerate().filter(|(_, (from, _))| *from == HOST);
+        for (position, (_, kind)) in answers {
+            // What the new device sends next: nothing while the next message is of the host too, and its
+            // session announcement beside the acknowledgement.
+            let mut next: Vec<_> = messages[position + 1..].iter().take(1).filter(|(from, _)| *from == NEW).collect();
+            if *kind == MessageKind::Packet {
+                next.push(&(NEW, MessageKind::AddressedSessionAnnouncement));
+            }
+            for times in TIMES_WAITED {
+                let what = format!("{suite:?}, {kind:?} after {times}");
+                let mut memories = memories(&bootstrap_config(), PAIR);
+                let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+                let (answer, after) = round(&mut nodes, &mut disk, HOST, *kind);
+                let mut now = START;
+                for _ in 0..times {
+                    now += LONGEST_REPEAT_INTERVAL;
+                    nodes[NEW].core.handle_timeout(now).unwrap();
+                }
+                assert_eq!(pass_at(&mut nodes, &answer, now), Ok(()), "{what}");
+                let sent = messages_now(&mut nodes, &mut disk);
+                let kinds: Vec<_> = sent.iter().map(|message| (message.from, kind_of(&message.bytes))).collect();
+                assert_eq!(kinds.iter().collect::<Vec<_>>(), next, "{what}");
+                for message in after.iter().chain(&sent) {
+                    assert_eq!(pass_at(&mut nodes, message, now), Ok(()), "{what}");
+                }
+                assert_eq!(settle_pair(&mut nodes, &mut disk, now), [], "{what}");
+                assert_bootstrapped(&mut nodes, &mut disk, &what);
+            }
         }
     }
 }

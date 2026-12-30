@@ -510,7 +510,9 @@ gives no time for it: the application calls `cpb_core_handle_timeout` with the t
 write again. A host without a group state has no session, so only that call and a restart bring the
 request again. A raised count of failed attempts with a short bootstrapping code is not asked for
 again: the core makes no attempt whose count could not be written (Section 7.3), and the count is
-what it was before.
+what it was before. A request that a later change of the group has made needless, such as a later
+group state or the next epoch, is not asked for again either, and a core that has stopped asks for
+nothing.
 
 The core sends nothing that depends on a record before the application confirms it ([GOALS],
 assumptions 4 to 6). The boot count and the random seed are stored before the session is announced,

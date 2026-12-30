@@ -212,6 +212,20 @@ fn stored_update<'world>(world: &'world World, group: &Group) -> Option<&'world 
     world.updates_given.get(&group.owner).filter(|given| fate_of(world, given) == Fate::IsStored)
 }
 
+/// The core that took the last owner key update of the group owner and has neither stored it nor lost it. The group
+/// owner signs one owner key update of an epoch, never two different ones (goals, Assumptions, 1): before it makes
+/// another device the host with a new update, this device has to finish the one it took. One that stopped never will.
+///
+/// # Errors
+///
+/// The snapshot of the device could not be read.
+pub fn waits_with_an_update(world: &mut World, group: &Group) -> Result<Option<usize>, Failure> {
+    let waiting = world.updates_given.get(&group.owner).filter(|given| fate_of(world, given) == Fate::Waits);
+    let Some(device) = waiting.map(|given| given.device) else { return Ok(None) };
+    let has_stopped = state_of(world, device)?.role == cpb_role::CPB_ROLE_STOPPED;
+    Ok((!has_stopped).then_some(device))
+}
+
 /// The group owner hears of the owner key update it gave last: once the core has stored it, the group owner is in the
 /// next epoch.
 ///
@@ -596,7 +610,8 @@ pub fn move_host(
 ///
 /// # Errors
 ///
-/// The group has no key store or does not name the device, or the process failed.
+/// The group has no key store or does not name the device, the process failed, or a core still waits with another owner
+/// key update of the epoch (`waits_with_an_update`).
 pub fn move_host_to_captured_in_flight(
     world: &mut World,
     group: &mut Group,
@@ -604,6 +619,11 @@ pub fn move_host_to_captured_in_flight(
     former: FormerHost,
 ) -> Result<(), Failure> {
     owner_hears(world, group)?;
+    if let Some(device) = waits_with_an_update(world, group)? {
+        return Err(Failure::from(format!(
+            "the group owner gave device {device} another owner key update of the epoch"
+        )));
+    }
     world.updates_given.remove(&group.owner);
     let copy = last_group_copy(world, group)?;
     let store = group.store.clone().ok_or("the group has no key store")?;

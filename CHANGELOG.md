@@ -66,6 +66,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A new device whose announcement waited to be sent again when the answer of the host came no longer stays in
+  `CPB_STATUS_INTERNAL`, nor does one on which a group is created while its announcement waits.
 - A group state certificate that came while the records of the one before it, or of a group state, were being written
   could be lost or come into force before its record, so that a suspension or a key revocation did not take effect
   until the next session. The certificate with the highest host number whose record is confirmed is now in force, whole

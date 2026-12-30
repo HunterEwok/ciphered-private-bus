@@ -996,6 +996,11 @@ impl Life {
         if self.group.captured_host.is_some() == is_captured {
             return Ok(());
         }
+        // The group owner signs no second owner key update of the epoch while a core has not finished the first.
+        if let Some(device) = manage::waits_with_an_update(world, &self.group)? {
+            applications::catches_up(world, device)?;
+            self.meet("owner key updates finished before the next host");
+        }
         self.reach_all(world);
         self.rest(world)?;
         let mut candidates = self.candidates(world)?;

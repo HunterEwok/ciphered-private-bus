@@ -23,12 +23,14 @@ use super::short_code_records::MAX_SHORT_CODE_DIGITS;
 use super::unit_bootstrap_support::{
     HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, closed_codes, deliver_all, issue, issue_own, sent, start,
 };
+use super::unit_group_support::key_pair_from;
 use super::unit_manage_support::*;
 use super::unit_pipes_support::{Node, fill_events, memories};
-use super::unit_session_support::START;
+use super::unit_session_support::{START, external_core};
 use super::unit_support::{Memory, config_with, first_suite, poll_record};
 use super::unit_take_copy::{copy_of, epochs_reported, give_copy};
 use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, LineIndex, MIN_PBKDF_ITERATIONS, MessageKind, Number};
+use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// The devices of a test: a host and two new devices.
@@ -55,6 +57,8 @@ const FIRST_EXCHANGE: usize = 0;
 const COPY_PART: usize = 512;
 /// The index of the record with the number of the group state shown.
 const ONLY_INDEX: u32 = 0;
+/// The bytes from which the device key outside the library is made.
+const EXTERNAL_KEY_BYTES: u8 = 0x31;
 /// The owner key updates of a test that makes more than one.
 const UPDATES: usize = 2;
 /// More rounds of messages than any test needs.
@@ -924,6 +928,68 @@ fn a_group_created_on_a_device_ends_its_bootstrapping() {
         approve_drafted(&mut nodes[NEW], &mut storages[NEW], &keys);
         assert_eq!(nodes[NEW].core.state().role, Role::Host);
     }
+}
+
+/// A new device of [`created_group`] whose announcement of its bootstrapping is made and not taken by the
+/// application, on which the group owner then creates a group: before the records of that group are written.
+fn created_while_an_announcement_waits(nodes: &mut [Node<'_>], storages: &mut [Storage], keys: &OwnerKeys) {
+    storages[NEW].store_all(&mut nodes[NEW]);
+    let suite = u32::from(first_suite().value());
+    nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)).unwrap();
+    assert_eq!(keys.answer(&mut nodes[NEW].core).len(), 1);
+}
+
+#[test]
+fn an_announcement_that_waits_is_not_sent_once_a_group_is_created_on_the_device() {
+    let keys = OwnerKeys::new();
+    for short in [false, true] {
+        if short && first_suite().lengths().short_code_digits.is_none() {
+            continue;
+        }
+        let mut memories = memories(&config(), PAIR);
+        let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+        if short {
+            let mut digits = [0; MAX_SHORT_CODE_DIGITS];
+            nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+            storages[NEW].store_all(&mut nodes[NEW]);
+            nodes[NEW].core.open_short_code_window(START, VALID_SECONDS, GIVEN_NAME).unwrap();
+        } else {
+            let (code, _) = issue(&mut nodes[HOST], None);
+            start(&mut nodes[NEW], &code);
+        }
+        created_while_an_announcement_waits(&mut nodes, &mut storages, &keys);
+        assert!(super::unit_pipes_support::collect(&mut nodes[NEW..]).is_empty(), "short code: {short}");
+        storages[NEW].store_all(&mut nodes[NEW]);
+        draft_first(&mut nodes[NEW].core);
+        approve_drafted(&mut nodes[NEW], &mut storages[NEW], &keys);
+        assert_eq!(nodes[NEW].core.state().role, Role::Host, "short code: {short}");
+    }
+}
+
+#[test]
+fn no_signature_of_an_announcement_is_waited_for_once_a_group_is_created_on_the_device() {
+    let keys = OwnerKeys::new();
+    let external = config_with(managing_limits(), KeyLocation::External);
+    let mut external_memory = Memory::new(&external, 0);
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (_, public) = key_pair_from(suite_crypto(first_suite()).unwrap(), Signer::Device, EXTERNAL_KEY_BYTES);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    nodes[NEW].core = external_core(&mut external_memory, external, &public);
+    start(&mut nodes[NEW], &code);
+    storages[NEW].store_all(&mut nodes[NEW]);
+    let new = &mut nodes[NEW].core;
+    new.create_group(u32::from(first_suite().value()), keys.public(1), keys.public(2)).unwrap();
+    let request = new.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::NewDeviceAnnouncement);
+    let request_id = request.request_id;
+    assert_eq!(keys.answer(new).len(), 1);
+    let signature = vec![0; first_suite().lengths().device_signature];
+    assert_eq!(new.supply_signature(request_id, &signature), Err(Status::InvalidArgument));
+    assert_eq!(new.cancel_signature_request(request_id), Err(Status::InvalidArgument), "not open");
+    assert_eq!(new.last_error().unwrap().rule, Rule::None);
+    storages[NEW].store_all(&mut nodes[NEW]);
+    assert_eq!(nodes[NEW].core.state().role, Role::HostWithoutGroupState);
 }
 
 /// The records of a group state shown, in the order in which a new device writes them.

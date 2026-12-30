@@ -472,6 +472,45 @@ fn a_lost_bootstrap_acknowledgement_is_sent_again() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// A new device has been bootstrapped: the host took its acknowledgement and announced its session to it, and the two
+/// hold a pipe. The bootstrap packet that then comes again gets no acknowledgement any more, from the new device and
+/// from the group member it becomes: the exchange has ended, and with it the key of that packet (format 9.3, 9.9).
+///
+/// Requirement: T-053
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_bootstrap_packet_after_the_session_announcement_gets_no_answer() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/codes.rs::a_bootstrap_packet_after_the_session_announcement_gets_no_answer";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let (host, mark) = (Participant::Device(group.host.device), world.mark());
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"new device")?;
+        let sent = world.sent_since(host, mark);
+        let is_packet = |envelope: &&&Envelope| message_kind(&envelope.bytes) == Some(PACKET);
+        let packet = sent.iter().find(is_packet).ok_or("the host sent no bootstrap packet")?;
+        let (address, bytes) = (packet.from_address.clone(), packet.bytes.clone());
+        for role in [cpb_role::CPB_ROLE_NEW_DEVICE, cpb_role::CPB_ROLE_MEMBER] {
+            if role == cpb_role::CPB_ROLE_MEMBER {
+                admit_held_devices(&mut world, TEST, &mut group)?;
+            }
+            let shown = state_of(&mut world, device)?.role;
+            let expected = "a device that holds a pipe with the host that bootstrapped it discards the bootstrap packet \
+                            that comes again: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+            let claim = discard_claim(TEST, &["T-053"], "format 9.3, 9.9, C.3", expected);
+            if !discards(&mut world, claim, device, &address, bytes.clone())? || shown != role {
+                failed.push(format!("{suite:?}, {shown:?}: {expected}"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// The host begins a new session while a new device has not taken its bootstrap packet yet: the exchange,
 /// whose keys come from the two sessions, has ended. The host discards the bootstrap device announcement
 /// made for its ended session. The code stays open: the new device, on which the application begins

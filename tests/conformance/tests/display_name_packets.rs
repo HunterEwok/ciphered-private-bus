@@ -274,10 +274,9 @@ impl Three {
         let [to_host, to_other] = &told.of_it;
         told.own.is_empty()
             && match past {
-                // The other member may hold the name from before, and then does not report it again.
+                // Each reports the name once in the new session, also if it holds it from before (format 9.15).
                 Past::Member => {
-                    *to_host == [self.late.name.clone()]
-                        && (to_other.is_empty() || to_other == to_host)
+                    [to_host, to_other].iter().all(|names| **names == [self.late.name.clone()])
                         && told.sent.iter().all(|sent| NAMES_AFTER_ITS_LINES.contains(sent))
                 }
                 Past::NewDevice => to_host.is_empty() && to_other.is_empty() && told.sent == [0, 0],
@@ -358,7 +357,7 @@ fn transfers_go_both_ways_while_a_member_lacks_its_name() -> Result<(), Failure>
                 "format 6.3, 9.11, 9.15",
                 "a group member that got no display names with its group state exchanges transfers with the host and \
                  another group member and reports no names of its own; if it has its display name from the group state \
-                 before, it sends it after its line packets, and the host reports it; a new device sends none",
+                 before, it sends it after its line packets, and each of the two reports it once; a new device sends none",
             );
             let observed = format!("{suite:?}, {past:?}, state request {request:?}: {}", before.listed());
             if record(&run.world, claim, &observed, run.is_due_before(past, &before))? == Outcome::Failed {
@@ -684,7 +683,8 @@ fn after_a_start_a_member_gives_its_name_from_its_records() -> Result<(), Failur
             from_the_records.len(),
             learned.iter().map(|name| String::from_utf8_lossy(name)).collect::<Vec<_>>()
         );
-        let held = lost.len() == NAMES_OF_THE_HOST
+        // Beside the two names after its certificate packet the host sends its own after each of its line packets.
+        let held = lost.len() >= NAMES_OF_THE_HOST
             && from_the_records.len() == 1
             && to_the_host > 0
             && !is_ready

@@ -32,6 +32,9 @@ const FIRST_EXCHANGE: usize = 0;
 const PAIR: usize = 2;
 /// How much longer each interval is than the one before.
 const REPEAT_FACTOR: u64 = 2;
+/// How often the time to send a message again comes before the application takes it, in the tests of a message
+/// that waits to be sent again.
+const TIMES_WAITED: [u32; 2] = [1, 2];
 /// Messages sent again in the test of the intervals: the last ones at the longest interval.
 const REPEATS: usize = 9;
 
@@ -206,4 +209,41 @@ fn a_request_that_could_not_be_written_is_asked_for_as_time_passes_or_the_acknow
     assert_eq!(settle_all_after(&mut nodes, &again), [(HOST, Rule::Once)]);
     assert!(nodes[HOST].core.admission_request(0).is_ok());
     assert!(nodes[HOST].events.iter().any(|event| matches!(event, Event::AdmissionRequestHeld { .. })));
+}
+
+/// Passes the messages of a bootstrapping that is begun until the one of `kind` from the host waits, brings
+/// the time to send its last message again to the new device `times` times, without its messages being taken,
+/// and only then gives it that of the host; the kinds of what the new device sends after that.
+fn sent_after_the_answer_of_the_host(nodes: &mut [Node<'_>], kind: MessageKind, times: u32) -> Vec<MessageKind> {
+    let answer = message_of_bootstrapping(nodes, HOST, kind);
+    let mut now = START;
+    for _ in 0..times {
+        now = now.saturating_add(LONGEST_REPEAT_INTERVAL);
+        nodes[NEW].core.handle_timeout(now).unwrap();
+    }
+    assert_eq!(deliver(nodes, NEW, HOST, &answer.bytes), Ok(()));
+    let messages = sent(nodes);
+    assert!(messages.iter().all(|message| message.from == NEW));
+    assert_eq!(settle_all_after(nodes, &messages), []);
+    messages.iter().map(|message| kind_of(&message.bytes)).collect()
+}
+
+#[test]
+fn a_message_that_waits_to_be_sent_again_is_not_sent_once_the_host_has_answered_it() {
+    let answers = [
+        (MessageKind::BootstrapHostAnnouncement, &[MessageKind::BootstrapDeviceAnnouncement][..]),
+        (MessageKind::Packet, &[MessageKind::Packet, MessageKind::AddressedSessionAnnouncement]),
+    ];
+    for (answer, next) in answers {
+        for times in TIMES_WAITED {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let (mut nodes, _) = host_and_new(&mut memories);
+            let (code, _) = issue(&mut nodes[HOST], None);
+            start(&mut nodes[NEW], &code);
+            let sent = sent_after_the_answer_of_the_host(&mut nodes, answer, times);
+            assert_eq!(sent, next, "{answer:?} after {times}");
+            assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+            assert!(nodes[HOST].core.admission_request(0).is_ok(), "{answer:?} after {times}");
+        }
+    }
 }

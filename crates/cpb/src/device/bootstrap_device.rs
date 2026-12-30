@@ -299,6 +299,9 @@ impl Core<'_> {
     pub(super) fn end_bootstrapping_for_change(&mut self) -> bool {
         if self.group.is_none() && self.management.without_state.is_none() {
             self.end_exchange(OWN_EXCHANGE);
+            if self.bootstrapping.is_some() {
+                self.withdraw_announcement();
+            }
             self.end_own_bootstrapping();
         }
         // The records written of the group state shown are deleted before the first record of the change.
@@ -705,12 +708,8 @@ impl Core<'_> {
         if let Some(exchange) = self.exchange_mut(OWN_EXCHANGE) {
             exchange.packet = OwnPacket::Owed;
         }
-        // A `NewDeviceAnnouncement` still waiting to be sent again is of no use to anyone now.
-        if let Some(session) = self.session.as_mut()
-            && matches!(session.announcing, Announcing::Made { .. })
-        {
-            session.announcing = Announcing::Made { queued: false };
-        }
+        // One may wait again since the bootstrap packet was taken, if a record could not be written.
+        self.drop_waiting_repeat();
         self.step(SECTION_SHOWN, here!());
         Ok(())
     }
@@ -768,6 +767,22 @@ impl Core<'_> {
     pub(super) fn restart_repeats(&mut self) {
         if let Some(bootstrapping) = self.bootstrapping.as_mut() {
             bootstrapping.repeat = Repeat::NEW;
+        }
+        self.drop_waiting_repeat();
+    }
+
+    /// Drops the message of the step before that waits to be sent again: what the device took answers it, and
+    /// what it is written from may be erased.
+    fn drop_waiting_repeat(&mut self) {
+        if let Some(session) = self.session.as_mut()
+            && matches!(session.announcing, Announcing::Made { .. })
+        {
+            session.announcing = Announcing::Made { queued: false };
+        }
+        if let Some(exchange) = self.exchange_mut(OWN_EXCHANGE)
+            && matches!(exchange.answer, OwnAnswer::Signed { .. })
+        {
+            exchange.answer = OwnAnswer::Signed { queued: false };
         }
     }
 

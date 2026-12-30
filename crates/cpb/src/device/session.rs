@@ -360,6 +360,20 @@ impl Core<'_> {
         }
     }
 
+    /// Has the own session, which a bootstrapping that ends began, go on without its announcement: neither the
+    /// message nor its signature is waited for any more.
+    pub(super) fn withdraw_announcement(&mut self) {
+        let is_begun = |session: &OwnSession| {
+            matches!(
+                session.announcing,
+                Announcing::SignatureNeeded | Announcing::SignatureRequested(_) | Announcing::Made { .. }
+            )
+        };
+        if self.session.as_ref().is_some_and(is_begun) {
+            self.set_announcing(Announcing::Unannounced);
+        }
+    }
+
     /// Sets where the announcement of the own session stands.
     fn set_announcing(&mut self, announcing: Announcing) {
         if let Some(session) = self.session.as_mut() {

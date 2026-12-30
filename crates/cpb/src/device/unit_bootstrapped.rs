@@ -16,6 +16,7 @@
 use super::Core;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST, EVENT_KIND_READY};
 use super::names::{RecordKind, Role, Rule, StopReason};
+use super::removal::ClearReply;
 use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
 use super::unit_copied::reference_record;
@@ -688,4 +689,24 @@ fn a_bootstrapped_device_and_its_host_send_a_kept_answer_again_for_the_same_anno
 fn addressed_by(nodes: &mut [Node<'_>], node: usize) -> Vec<Vec<u8>> {
     let messages = sent(&mut nodes[node..=node]).into_iter().map(|message| message.bytes);
     messages.filter(|bytes| kind_of(bytes) == MessageKind::AddressedSessionAnnouncement).collect()
+}
+
+#[test]
+fn a_host_sends_back_no_announcement_of_a_session_it_knows_from_the_bootstrapping_alone() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let acknowledgement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::Packet);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement.bytes), Ok(()));
+    store_all(&mut nodes[HOST]);
+    let (device, address) = (nodes[NEW].device(), nodes[NEW].address);
+    let host = &mut nodes[HOST].core;
+    let slot = host.peer_slot(device.as_bytes()).unwrap();
+    assert_eq!(host.peer_table[slot].peer.as_ref().unwrap().announcement_length, 0);
+    // It waited for the session before, which is forgotten since.
+    host.clear_reply = Some(ClearReply::HeldAnnouncement { address, device });
+    let messages = sent(&mut nodes);
+    assert!(messages.iter().all(|message| !message.bytes.is_empty()));
+    assert!(nodes[HOST].core.clear_reply.is_none());
 }

@@ -423,7 +423,8 @@ impl Core<'_> {
     }
 
     /// Writes the announcement held of the session of `device`, as it came, into the area of
-    /// messages lent: its length; none if the core no longer holds a session of that device.
+    /// messages lent: its length; none if the core no longer holds a session of that device, or holds one
+    /// known from a bootstrapping exchange only, without an announcement.
     fn write_held_announcement(&mut self, device: KeyReference) -> Result<Option<usize>, Failure> {
         let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
         let Some(slot) = self.peer_slot(device.as_bytes()) else { return Ok(None) };
@@ -433,6 +434,9 @@ impl Core<'_> {
             .and_then(|entry| entry.peer.as_ref())
             .map(|peer| peer.announcement_length)
             .ok_or_else(|| internal(here!()))?;
+        if length == 0 {
+            return Ok(None);
+        }
         let held = peer_part(self.areas.peer_bytes, suite, slot, PeerPart::Announcement { length })
             .filter(|held| held.len() == length)
             .ok_or_else(|| internal(here!()))?;

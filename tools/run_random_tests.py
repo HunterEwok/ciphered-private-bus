@@ -72,6 +72,8 @@ INPUT_SECONDS_VARIABLE = "CPB_FUZZ_INPUT_SECONDS"
 PROGRESS_VARIABLE = "CPB_FUZZ_PROGRESS"
 RESULTS_VARIABLE = "CPB_RESULTS_LOG"
 LIBRARY_VARIABLE = "CPB_LIBRARY_DIR"
+# The further libraries of a group: with others, the same seed plays another life.
+MEMBER_LIBRARIES_VARIABLE = "CPB_MEMBER_LIBRARIES"
 # The counts of a round, in its folder.
 TALLY_FILE = "tally.json"
 # The seed of libFuzzer has 32 bits, and 0 asks for one of its own.
@@ -194,7 +196,9 @@ class SuiteFuzzer(Work):
         return random_findings.inputs_given(folder / "progress.txt")
 
     def command(self, variables: Mapping[str, str]) -> str:
-        settings = " ".join(f"{name}={text}" for name, text in variables.items())
+        further = os.environ.get(MEMBER_LIBRARIES_VARIABLE)
+        libraries = {MEMBER_LIBRARIES_VARIABLE: further} if further else {}
+        settings = " ".join(f"{name}={text}" for name, text in {**libraries, **variables}.items())
         return f"{settings} python3 tools/run_tests.py --suite {self.suite} --filter {self.test}"
 
     def play_again(self, case: Case, run: Run, folder: Path) -> str:

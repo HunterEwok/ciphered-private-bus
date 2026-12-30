@@ -490,7 +490,8 @@ A group in use has a host with the whole library and group members whose build h
 flash. The runs of a whole group and the test file `group_of_builds.rs` give the devices of one group such libraries
 in turns: the first device has that of `CPB_LIBRARY_DIR`, and the others also those whose folders
 `CPB_MEMBER_LIBRARIES` names, as far as they support the cipher suite. A device whose build cannot host is never made
-the host.
+the host. The same seed plays another life with other libraries: what repeats a finding of such a group includes
+`CPB_MEMBER_LIBRARIES`, with the folders in the same order.
 
 ```sh
 sh tools/build_core_library.sh COMMIT /tmp/whole

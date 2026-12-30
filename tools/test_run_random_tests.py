@@ -249,6 +249,12 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(run.findings.of_test("fuzz_a"), fuzzer.rounds)
 
+    def test_a_group_of_several_builds_is_repeated_with_them(self) -> None:
+        fuzzer = self.in_a_suite("")
+        with mock.patch.dict(os.environ, {run_random_tests.MEMBER_LIBRARIES_VARIABLE: "a/lib:b/lib"}):
+            told = fuzzer.command({"CPB_FUZZ_SCHEDULE_SEED": "5"})
+        self.assertTrue(told.startswith("CPB_MEMBER_LIBRARIES=a/lib:b/lib CPB_FUZZ_SCHEDULE_SEED=5 python3 "), told)
+
     def test_the_counts_of_the_rounds_become_one(self) -> None:
         fuzzer = self.in_a_suite(COUNTS)
         self.go(self.run_of(fuzzer), lambda: fuzzer.rounds > JOBS)

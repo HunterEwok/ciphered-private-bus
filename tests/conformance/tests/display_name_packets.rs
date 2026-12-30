@@ -15,6 +15,7 @@
 )]
 
 use core::cell::Cell;
+use core::ops::RangeInclusive;
 use std::collections::BTreeMap;
 
 use cpb_conformance::captured::supported_suites;
@@ -50,6 +51,9 @@ const ONE_REQUEST: usize = 1;
 const NAMES_OF_THE_HOST: usize = 2;
 /// How often a device is given a packet that comes again.
 const COPIES: usize = 2;
+/// How many display name packets a device that holds its name sends another in a group state: one after each of its
+/// line packets, of which there is a second if the first may have come too early (format 9.13, 9.15).
+const NAMES_AFTER_ITS_LINES: RangeInclusive<usize> = 1..=2;
 
 /// Whether `envelope` goes from `sender` to the device of `receiver` alone.
 fn goes(envelope: &Envelope, sender: &Member, receiver: &Member) -> bool {
@@ -119,7 +123,7 @@ fn own_names(world: &World, device: &Member, mark: usize) -> Vec<(Vec<u8>, Vec<u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Past {
     /// It is a group member that did not hear of the last group state. The group owner cannot change its display name,
-    /// so it may still hold it from the group state before.
+    /// so it holds it from the group state before, whose line has the same hash.
     Member,
     /// It is a new device that did not hear of the first group state that names it: it never had its display name.
     NewDevice,
@@ -199,8 +203,8 @@ impl Three {
     }
 
     /// The late member takes the group state from a `HostLine`. What it then asks the host is lost or comes too early, as
-    /// `request` says, and every display name packet is lost, and every group state update packet, which holds the names
-    /// too. Gives the mark before its session.
+    /// `request` says, and every display name packet of the host to it is lost, and every group state update packet,
+    /// which holds the names too. Gives the mark before its session.
     fn lacks_its_names(&mut self, test: &str, request: Request) -> Result<usize, Failure> {
         let mark = self.announces_itself(test)?;
         let (late, host) = (self.late.clone(), self.group.host.clone());
@@ -212,8 +216,8 @@ impl Three {
                 host_line.set(envelope.bytes.len());
             }
             let is_a_packet = message_kind(&envelope.bytes) == Some(PACKET);
-            is_a_name(envelope)
-                || (is_a_packet && goes(envelope, &host, &late) && envelope.bytes.len() > host_line.get())
+            goes(envelope, &host, &late)
+                && (is_a_name(envelope) || (is_a_packet && envelope.bytes.len() > host_line.get()))
         };
         let held = deliver_holding(&mut self.world, |envelope| {
             let is_an_announcement = message_kind(&envelope.bytes) != Some(PACKET);
@@ -221,8 +225,7 @@ impl Three {
             brings_names(envelope) || (is_held && goes(envelope, &late, &host))
         })?;
         let held: Vec<Envelope> = held.into_iter().filter(|envelope| goes(envelope, &late, &host)).collect();
-        let (requests, held): (Vec<Envelope>, Vec<Envelope>) = held.into_iter().partition(is_a_request);
-        let announcements: Vec<Envelope> = held.into_iter().filter(|envelope| !is_a_name(envelope)).collect();
+        let (requests, announcements): (Vec<Envelope>, Vec<Envelope>) = held.into_iter().partition(is_a_request);
         step(
             &self.world,
             test,
@@ -266,20 +269,30 @@ impl Three {
         }
     }
 
-    /// Whether `told` is what comes about before the late member has its names, and after that if `has_names`.
-    fn is_due(&self, past: Past, told: &Told, has_names: bool) -> bool {
-        if !has_names {
-            let is_told = !told.own.is_empty() || told.of_it.iter().any(|names| !names.is_empty());
-            return !is_told && (past == Past::Member || told.sent == [0, 0]);
-        }
-        let group_name = if past == Past::Member { NEW_GROUP_NAME } else { GROUP_NAME };
-        let is_named = told.own == [(self.late.name.clone(), group_name.to_vec())];
-        let is_told_once = told.of_it.iter().all(|names| *names == [self.late.name.clone()]);
-        // A member may have sent the name that it had before, which was lost.
-        is_named
+    /// Whether `told` is what comes about before the host has given the late member its names.
+    fn is_due_before(&self, past: Past, told: &Told) -> bool {
+        let [to_host, to_other] = &told.of_it;
+        told.own.is_empty()
             && match past {
-                Past::Member => told.of_it.iter().all(|names| names.len() <= 1),
-                Past::NewDevice => is_told_once && told.sent == [1, 1],
+                // The other member may hold the name from before, and then does not report it again.
+                Past::Member => {
+                    *to_host == [self.late.name.clone()]
+                        && (to_other.is_empty() || to_other == to_host)
+                        && told.sent.iter().all(|sent| NAMES_AFTER_ITS_LINES.contains(sent))
+                }
+                Past::NewDevice => to_host.is_empty() && to_other.is_empty() && told.sent == [0, 0],
+            }
+    }
+
+    /// Whether `told` is what comes about once the host has given it its names, where `before` came about before that.
+    fn is_due_after(&self, past: Past, before: &Told, told: &Told) -> bool {
+        let group_name = if past == Past::Member { NEW_GROUP_NAME } else { GROUP_NAME };
+        told.own == [(self.late.name.clone(), group_name.to_vec())]
+            && match past {
+                Past::Member => told.of_it == before.of_it && told.sent == before.sent,
+                Past::NewDevice => {
+                    told.of_it.iter().all(|names| *names == [self.late.name.clone()]) && told.sent == [1, 1]
+                }
             }
     }
 }
@@ -315,9 +328,11 @@ impl Told {
 }
 
 /// The state request of a group member that took its group state from a `HostLine` is lost, or overtakes the
-/// announcement that answers the host, and every packet with names is lost: the member, one that did not hear of the
-/// last group state or a new device, gets neither its own name nor that of the group. It exchanges transfers with the host and with the other member both ways, and asks for nothing more.
-/// The names come with the next certificate of the host; the member then gives its name to both, which have its line.
+/// announcement that answers the host, and every packet of the host with names is lost: the member, one that did not
+/// hear of the last group state or a new device, gets neither its own name nor that of the group. It exchanges transfers
+/// with the host and with the other member both ways, and asks for nothing more. A member that has its name from the
+/// group state before gives it to both without waiting for the host. The names come with the next certificate of the
+/// host; a new device then gives its name to both, which have its line.
 ///
 /// Requirement: R-107
 /// Requirement: T-145
@@ -342,10 +357,11 @@ fn transfers_go_both_ways_while_a_member_lacks_its_name() -> Result<(), Failure>
                 &["T-145", "T-146"],
                 "format 6.3, 9.11, 9.15",
                 "a group member that got no display names with its group state exchanges transfers with the host and \
-                 another group member; it reports no names, and sends none that it never held",
+                 another group member and reports no names of its own; if it has its display name from the group state \
+                 before, it sends it after its line packets, and the host reports it; a new device sends none",
             );
             let observed = format!("{suite:?}, {past:?}, state request {request:?}: {}", before.listed());
-            if record(&run.world, claim, &observed, run.is_due(past, &before, false))? == Outcome::Failed {
+            if record(&run.world, claim, &observed, run.is_due_before(past, &before))? == Outcome::Failed {
                 failed.push(observed);
             }
             run.certifies(TEST)?;
@@ -357,15 +373,15 @@ fn transfers_go_both_ways_while_a_member_lacks_its_name() -> Result<(), Failure>
                 &["T-145", "T-146", "R-107"],
                 "format 9.6, 9.11, 9.15; api.md A.2",
                 "after the next certificate packet of the host the group member reports its display name and that of the \
-                 group by one CPB_EVENT_GROUP_DISPLAY_NAMES, and sends its own, if it never held it, to each device that \
-                 has its line, which reports it by one CPB_EVENT_PEER_DISPLAY_NAME; it has asked the host for the group state once and for \
-                 no name",
+                 group by one CPB_EVENT_GROUP_DISPLAY_NAMES; a new device sends its own to each device that has its line, \
+                 which reports it by one CPB_EVENT_PEER_DISPLAY_NAME, and a member that had it before sends it no more; \
+                 it has asked the host for the group state once and for no name",
             );
             let observed = format!(
                 "{suite:?}, {past:?}, state request {request:?}: {}; state requests {requests}",
                 after.listed()
             );
-            let held = run.is_due(past, &after, true) && requests == ONE_REQUEST;
+            let held = run.is_due_after(past, &before, &after) && requests == ONE_REQUEST;
             if record(&run.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }
@@ -429,7 +445,7 @@ fn a_member_tells_its_names_once_it_holds_both() -> Result<(), Failure> {
                 with_one.listed(),
                 with_both.listed()
             );
-            let held = with_one.own.is_empty() && run.is_due(Past::NewDevice, &with_both, true);
+            let held = with_one.own.is_empty() && run.is_due_after(Past::NewDevice, &with_one, &with_both);
             if record(&run.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }

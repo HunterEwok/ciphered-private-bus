@@ -12,6 +12,7 @@
 [each_suite_apart]
 "tests/kept_lives.rs::long_speed_of_written_lives" = { 0x0001 = 22, 0x0002 = 36, 0x0003 = 28, 0x0004 = 28, 0x0005 = 31, 0x0006 = 23 }
 "tests/discards.rs::devices_discard_what_their_state_does_not_take" = { 0x0002 = 71, 0x0003 = 15, 0x0004 = 24, 0x0005 = 15, 0x0006 = 6 }
+"tests/answers_to_waiting_announcements.rs::an_answer_that_overtakes_the_message_sent_again_ends_the_wait" = { 0x0002 = 39 }
 "tests/captured_group_states.rs::an_update_packet_of_a_later_minor_version_is_taken_or_has_no_room" = { 0x0002 = 45, 0x0003 = 17, 0x0004 = 12, 0x0005 = 27, 0x0006 = 8 }
 "tests/first_certificates.rs::suspensions_wait_for_the_first_certificate" = { 0x0002 = 21, 0x0003 = 14, 0x0004 = 22, 0x0005 = 19, 0x0006 = 8 }
 "tests/commands.rs::commands_about_what_is_not_there_change_nothing" = { 0x0002 = 54, 0x0003 = 8, 0x0004 = 6, 0x0005 = 6 }

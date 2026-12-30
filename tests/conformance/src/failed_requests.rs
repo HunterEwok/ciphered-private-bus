@@ -2,12 +2,13 @@
 // Copyright (C) 2026 HunterEwok
 
 //! A write or a deletion that failed comes again (api.md 5.2): what the text has the core ask for again when the
-//! time is told, and whether it did.
+//! time is told, whether it did, and whether the device needs the record no more.
 
 use std::collections::BTreeSet;
 
+use cpb_simulator::world::Happening;
 use cpb_simulator::{Participant, World};
-use cpb_sys::cpb_record_kind;
+use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status};
 
 use crate::Failure;
 
@@ -39,13 +40,49 @@ pub fn has_to_come_again((device, kind, is_deletion): Request, requests: &BTreeS
     kind != cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED && !is_of_an_attempt
 }
 
+/// What became of a request that failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Again {
+    /// Whether it came again, at the latest when the time was told.
+    pub came: bool,
+    /// Whether the device was no more where it was when the request failed (`has_moved_on`).
+    pub is_overtaken: bool,
+    /// What was seen, for a result line.
+    pub observed: String,
+}
+
+/// Whether `device` has since `mark` stopped, or gone to a later group state or epoch: a request that failed before
+/// does not come again then (api.md 5.2). An event alone does not say so, since that of the group state whose record
+/// failed comes later too: the core has also asked since `mark` for the record that a later one begins with.
+#[must_use]
+pub fn has_moved_on(world: &World, device: usize, mark: usize) -> bool {
+    let of_a_group_state = [cpb_record_kind::CPB_RECORD_GROUP_STATE, cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE];
+    let (mut asks_for_a_group_state, mut asks_for_a_group) = (false, false);
+    let since = world.history.get(mark..).unwrap_or_default();
+    since.iter().filter(|entry| entry.participant == Participant::Device(device)).any(|entry| match &entry.happening {
+        Happening::StoreAsked { name, record: Some(_), .. } => {
+            let kind = cpb_record_kind(name.kind);
+            asks_for_a_group_state |= of_a_group_state.contains(&kind);
+            asks_for_a_group |= kind == cpb_record_kind::CPB_RECORD_GROUP;
+            false
+        }
+        Happening::Event(event) => match event.kind {
+            cpb_event_kind::CPB_EVENT_STOPPED => true,
+            cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => asks_for_a_group_state,
+            cpb_event_kind::CPB_EVENT_EPOCH_CHANGED => asks_for_a_group,
+            _ => false,
+        },
+        _ => false,
+    })
+}
+
 /// Whether the device that lost the request met by the planned fault asked for it again, at the latest when it is
 /// told the time now, and what was seen. `None` if the fault met no request.
 ///
 /// # Errors
 ///
 /// The device has no power, or broke a rule of the interface.
-pub fn came_again(world: &mut World) -> Result<Option<(String, bool)>, Failure> {
+pub fn came_again(world: &mut World) -> Result<Option<Again>, Failure> {
     let Some(met) = world.met_fault else { return Ok(None) };
     let is_asked = |world: &World, mark| {
         let asked = world.stores_asked_since(Participant::Device(met.device), mark);
@@ -55,13 +92,61 @@ pub fn came_again(world: &mut World) -> Result<Option<(String, bool)>, Failure> 
     let mark = world.mark();
     let told = if before { None } else { Some(world.tell_time(met.device, world.now)?.status) };
     let after = is_asked(world, mark);
+    let is_overtaken =
+        told == Some(cpb_status::CPB_STATUS_STOPPED) || has_moved_on(world, met.device, world.met_fault_at);
     let observed = format!(
         "device {}, {} of {:?} (index {}) failed; asked again before the time was told: {before}; \
-         cpb_core_handle_timeout {told:?}, asked again after it: {after}",
+         cpb_core_handle_timeout {told:?}, asked again after it: {after}; \
+         later changes or a stop between: {is_overtaken}",
         met.device,
         if met.is_deletion { "the deletion" } else { "the write" },
         cpb_record_kind(met.name.kind),
         met.name.index
     );
-    Ok(Some((observed, before || after)))
+    Ok(Some(Again { came: before || after, is_overtaken, observed }))
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_simulator::interface::{Event, EventDetail};
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::{Entry, RecordMark};
+
+    use super::{Happening, Participant, World, cpb_event_kind, cpb_record_kind, has_moved_on};
+
+    const DEVICE: usize = 0;
+
+    fn asks_for(kind: cpb_record_kind) -> Happening {
+        let name = RecordName { kind: kind.0, index: 0 };
+        Happening::StoreAsked { store_id: 0, name, record: Some(RecordMark { length: 0, hash: 0 }) }
+    }
+
+    const fn reports(kind: cpb_event_kind) -> Happening {
+        Happening::Event(Event { kind, state_version: 0, detail: EventDetail::None })
+    }
+
+    /// The event of the change whose record failed overtakes nothing: only a later change does, or a stop.
+    #[test]
+    fn a_device_has_moved_on_after_a_later_change_or_a_stop() {
+        let accepted = || reports(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        let changed = || reports(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
+        let group_state = || asks_for(cpb_record_kind::CPB_RECORD_GROUP_STATE);
+        let group = || asks_for(cpb_record_kind::CPB_RECORD_GROUP);
+        for (happenings, has_moved) in [
+            (vec![accepted()], false),
+            (vec![changed()], false),
+            (vec![group_state()], false),
+            (vec![group(), accepted()], false),
+            (vec![group_state(), accepted()], true),
+            (vec![group(), changed()], true),
+            (vec![reports(cpb_event_kind::CPB_EVENT_STOPPED)], true),
+            (vec![reports(cpb_event_kind::CPB_EVENT_READY)], false),
+        ] {
+            let mut world = World::new(0);
+            let participant = Participant::Device(DEVICE);
+            world.history = happenings.into_iter().map(|happening| Entry { time: 0, participant, happening }).collect();
+            assert_eq!(has_moved_on(&world, DEVICE, 0), has_moved, "{:?}", world.history);
+            assert!(!has_moved_on(&world, DEVICE, world.history.len()));
+        }
+    }
 }

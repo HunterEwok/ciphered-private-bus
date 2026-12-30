@@ -93,6 +93,10 @@ pub struct Setup {
     pub limits: cpb_protocols_limits,
     /// The places for open transfers of its core.
     pub max_open_transfers: u32,
+    /// The packet numbers of a received transfer that its core keeps.
+    pub receive_window: u32,
+    /// The outgoing data packets that its core holds.
+    pub max_queued_packets: u32,
     /// Echo, and whether it answers.
     pub echo: Option<bool>,
     /// Device Description.

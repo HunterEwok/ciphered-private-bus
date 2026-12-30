@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::device::Call;
+use cpb_simulator::interface::EventDetail;
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Choices, Faults, Participant, Start, World};
@@ -238,13 +239,23 @@ pub fn unlawful_calls(world: &World, mark: usize, admits: impl Fn(&str, cpb_stat
 
 /// Whether the host moved to its epoch by an owner key update and the group owner has approved no group
 /// state there yet. No group member is ready then: a group state certificate names a group state of the
-/// epoch of the device that takes it (format 6.7, 9.6, 11.4).
-#[must_use]
-pub fn lacks_a_group_state(world: &World, host: usize) -> bool {
-    let of_the_epoch = [cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED];
+/// epoch of the device that takes it (format 6.7, 9.6, 11.4). The snapshot gives the epoch of the host; the events of a
+/// group state it took, or began with after a start, give the epoch of that group state. `CPB_EVENT_EPOCH_CHANGED`
+/// alone would not do: a loss of power takes an event that the application has not taken yet.
+///
+/// # Errors
+///
+/// The host has no power, or its snapshot could not be read.
+pub fn lacks_a_group_state(world: &mut World, host: usize) -> Result<bool, Failure> {
+    let of_a_group_state =
+        [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_GROUP_DISPLAY_NAMES];
+    let current = state_of(world, host)?.epoch;
     let events = world.events_since(Participant::Device(host), 0);
-    let last = events.iter().map(|event| event.kind).rfind(|kind| of_the_epoch.contains(kind));
-    last == Some(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+    let held =
+        events.iter().filter(|event| of_a_group_state.contains(&event.kind)).rev().find_map(|event| {
+            if let EventDetail::GroupState { epoch, .. } = &event.detail { Some(*epoch) } else { None }
+        });
+    Ok(held != Some(current))
 }
 
 /// The group after its schedule, on a network that loses nothing: with a group state in the epoch of the
@@ -262,7 +273,7 @@ pub fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), F
     let call = world.start_session(host)?;
     step_ok(world, test, "api.md 3.1, 4.3", call)?;
     settle_network(world, test)?;
-    if lacks_a_group_state(world, host) {
+    if lacks_a_group_state(world, host)? {
         approve(world, test, group, &[Change::GroupName(FIRST_NAME_OF_THE_EPOCH)])?;
     }
     begin_member_sessions(world, test, group)?;

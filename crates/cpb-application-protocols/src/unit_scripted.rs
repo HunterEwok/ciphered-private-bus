@@ -73,6 +73,12 @@ impl Scripted {
             last_number: 0,
         }
     }
+
+    /// Lends `payload` with the next event.
+    pub(crate) fn lend(&mut self, payload: &[u8]) {
+        self.payload = payload.to_vec();
+        self.lent.set(true);
+    }
 }
 
 impl LogicalDevice for Scripted {
@@ -188,8 +194,7 @@ impl Bench {
     }
 
     pub(crate) fn packet(&mut self, sender: u8, number: u32, packet: u32, last: bool, payload: &[u8]) -> Handled {
-        self.device.payload = payload.to_vec();
-        self.device.lent.set(true);
+        self.device.lend(payload);
         self.event(Event::PacketAccepted {
             transfer: incoming(sender, number),
             packet_number: number_of(packet),

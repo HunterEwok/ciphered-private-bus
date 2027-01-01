@@ -91,6 +91,8 @@ pub struct Exchange {
     pub(crate) max_response_length: u32,
     /// Bytes of the request, which stay as they are until the outcome: every copy is the same.
     pub(crate) length: usize,
+    /// Bytes written in its place from the start: the request, and the answer where it is longer.
+    pub(crate) written: usize,
     /// Copies sent, those before a restart not counted.
     pub(crate) copies: u32,
     /// Copies may have been sent before a restart.
@@ -128,6 +130,7 @@ pub struct Outgoing {
     pub(crate) protocol: u16,
     pub(crate) exchange: ExchangeId,
     pub(crate) is_notification: bool,
+    /// Bytes of the message, the only ones written in its place.
     pub(crate) length: usize,
     pub(crate) stage: OutgoingStage,
     /// The transfer in which it was sent last.
@@ -158,6 +161,10 @@ pub struct Incoming {
     pub(crate) exchange: Option<ExchangeId>,
     /// Packet 1 is that of a response or an error.
     pub(crate) is_answer: bool,
+    /// Packets put into its place.
+    pub(crate) packets: u32,
+    /// Where the furthest of them ends: nothing is written behind it.
+    pub(crate) written: usize,
     /// Bytes of packet 1, once it was taken.
     pub(crate) first_length: usize,
     /// Increases with every packet taken: the message with the lowest has waited longest.

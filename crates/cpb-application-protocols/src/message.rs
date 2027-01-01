@@ -10,6 +10,8 @@ use cpb::codec::MAX_PAYLOAD_LENGTH;
 pub const EXCHANGE_HEADER_LENGTH: usize = 9;
 /// `request_header_length`: bytes of a request before its body.
 pub const REQUEST_HEADER_LENGTH: usize = 17;
+/// Bytes of an error before its diagnostic: the header of every message and the code.
+const ERROR_HEADER_LENGTH: usize = EXCHANGE_HEADER_LENGTH + size_of::<u16>();
 /// `max_exchange_number`: the greatest exchange number of a session.
 pub const MAX_EXCHANGE_NUMBER: u32 = u32::MAX;
 /// `max_diagnostic_length`: the longest diagnostic of an error, in bytes.
@@ -247,6 +249,12 @@ impl<'b> Writer<'b> {
         Self { buffer, written: 0 }
     }
 
+    /// A writer for a message of `length` bytes and the length of `rest`; `None` if `buffer` has no room
+    /// for it, which then keeps every byte it has.
+    fn for_message(buffer: &'b mut [u8], length: usize, rest: &[u8]) -> Option<Self> {
+        (length.checked_add(rest.len())? <= buffer.len()).then_some(Self { buffer, written: 0 })
+    }
+
     /// The bytes written.
     pub(crate) const fn written(&self) -> usize {
         self.written
@@ -342,7 +350,7 @@ pub(crate) fn cut_diagnostic(text: &str) -> &str {
 
 /// Writes a request with `body` into `buffer`; its length, or `None` if it does not fit.
 pub(crate) fn write_request(buffer: &mut [u8], header: &RequestHeader, body: &[u8]) -> Option<usize> {
-    let mut writer = Writer::new(buffer);
+    let mut writer = Writer::for_message(buffer, REQUEST_HEADER_LENGTH, body)?;
     writer.header(KIND_REQUEST, header.exchange)?;
     writer.u32(header.responder_boot_count)?;
     writer.u32(header.max_response_length)?;
@@ -352,7 +360,7 @@ pub(crate) fn write_request(buffer: &mut [u8], header: &RequestHeader, body: &[u
 
 /// Writes a response with `body`; its length, or `None` if it does not fit.
 pub(crate) fn write_response(buffer: &mut [u8], exchange: ExchangeId, body: &[u8]) -> Option<usize> {
-    let mut writer = Writer::new(buffer);
+    let mut writer = Writer::for_message(buffer, EXCHANGE_HEADER_LENGTH, body)?;
     writer.header(KIND_RESPONSE, exchange)?;
     writer.bytes(body)?;
     Some(writer.written())
@@ -360,7 +368,7 @@ pub(crate) fn write_response(buffer: &mut [u8], exchange: ExchangeId, body: &[u8
 
 /// Writes a notification with `body`; its length, or `None` if it does not fit.
 pub(crate) fn write_notification(buffer: &mut [u8], exchange: ExchangeId, body: &[u8]) -> Option<usize> {
-    let mut writer = Writer::new(buffer);
+    let mut writer = Writer::for_message(buffer, EXCHANGE_HEADER_LENGTH, body)?;
     writer.header(KIND_NOTIFICATION, exchange)?;
     writer.bytes(body)?;
     Some(writer.written())
@@ -369,10 +377,11 @@ pub(crate) fn write_notification(buffer: &mut [u8], exchange: ExchangeId, body: 
 /// Writes an error, with its diagnostic cut to what one can carry; its length, or `None` if it does
 /// not fit.
 pub(crate) fn write_error(buffer: &mut [u8], exchange: ExchangeId, code: ErrorCode, diagnostic: &str) -> Option<usize> {
-    let mut writer = Writer::new(buffer);
+    let diagnostic = cut_diagnostic(diagnostic).as_bytes();
+    let mut writer = Writer::for_message(buffer, ERROR_HEADER_LENGTH, diagnostic)?;
     writer.header(KIND_ERROR, exchange)?;
     writer.u16(code.value())?;
-    writer.bytes(cut_diagnostic(diagnostic).as_bytes())?;
+    writer.bytes(diagnostic)?;
     Some(writer.written())
 }
 

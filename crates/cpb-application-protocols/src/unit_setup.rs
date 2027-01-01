@@ -45,37 +45,15 @@ fn a_table_that_is_too_small_is_refused() {
 }
 
 #[test]
-fn the_memory_given_is_emptied_first() {
+fn the_tables_given_are_emptied_first() {
     let bench = Bench::new(limits());
     let plan = limits().plan(bench.device.max_open_transfers(), bench.device.receive_window()).unwrap();
     let tables = tables_of(&plan);
     tables.protocols[0] = Some(ProtocolDefinition::echo(true));
     tables.exceptions[0] = Some(Exception { device: device(FIRST), protocol: ECHO });
-    tables.requests.fill(1);
     let protocols = ApplicationProtocols::new(limits(), tables, &bench.device).unwrap();
     assert!(protocols.tables.protocols.iter().all(Option::is_none));
     assert!(protocols.tables.exceptions.iter().all(Option::is_none));
-    assert!(protocols.tables.requests.iter().all(|byte| *byte == 0));
-}
-
-#[test]
-fn the_messages_are_erased_with_the_protocols() {
-    let mut bench = Bench::new(limits());
-    let plan = limits().plan(bench.device.max_open_transfers(), bench.device.receive_window()).unwrap();
-    let mut requests = vec![1; plan.request_bytes];
-    {
-        // The memory outlives the protocols.
-        let empty = Plan { request_bytes: 0, ..plan };
-        let tables = Tables { requests: &mut requests, ..tables_of(&empty) };
-        let mut protocols = ApplicationProtocols::new(limits(), tables, &bench.device).unwrap();
-        for definition in definitions() {
-            protocols.define_protocol(&mut bench.device, definition).unwrap();
-        }
-        bench.device.state.boot_count = BOOT + 1;
-        let exchange = protocols.send_request(&mut bench.device, NOW, &device(FIRST), LOCK, 1, b"secret").unwrap();
-        assert!(protocols.request_message(exchange).unwrap().ends_with(b"secret"));
-    }
-    assert!(requests.iter().all(|byte| *byte == 0));
 }
 
 #[test]

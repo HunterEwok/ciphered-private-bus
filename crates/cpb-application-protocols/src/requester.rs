@@ -80,6 +80,7 @@ impl ApplicationProtocols<'_> {
                 protocol,
                 max_response_length,
                 length,
+                written: length,
                 copies: 1,
                 resumed: false,
                 first_sent: now,
@@ -250,6 +251,7 @@ impl ApplicationProtocols<'_> {
                 protocol,
                 max_response_length: header.max_response_length,
                 length: message.len(),
+                written: message.len(),
                 copies: 1,
                 resumed: true,
                 first_sent: now,
@@ -315,20 +317,22 @@ impl ApplicationProtocols<'_> {
             DEVICE_DESCRIPTION if DeviceDescription::read(body).is_none() => return Decision::NotUnderstood,
             _ => {}
         }
-        let place = self.request_bytes_mut(slot).get_mut(..body.len());
-        place.map_or(Decision::NotUnderstood, |place| {
-            place.copy_from_slice(body);
-            Decision::Response(BodyPlace::Exchange { length: body.len() })
-        })
+        self.keep_in_exchange(slot, body)
+            .map_or(Decision::NotUnderstood, |length| Decision::Response(BodyPlace::Exchange { length }))
+    }
+
+    /// Copies what came of the answer to exchange `slot` over its request, which is not sent any more;
+    /// its length, or `None` if it does not fit.
+    fn keep_in_exchange(&mut self, slot: usize, bytes: &[u8]) -> Option<usize> {
+        self.request_bytes_mut(slot).get_mut(..bytes.len())?.copy_from_slice(bytes);
+        let exchange = self.tables.exchanges.get_mut(slot)?.as_mut()?;
+        exchange.written = exchange.written.max(bytes.len());
+        Some(bytes.len())
     }
 
     fn read_error(&mut self, slot: usize, code: ErrorCode, diagnostic: &[u8]) -> Decision {
         let diagnostic = usable_diagnostic(diagnostic).as_bytes();
-        let place = self.request_bytes_mut(slot).get_mut(..diagnostic.len());
-        let diagnostic_length = place.map_or(0, |place| {
-            place.copy_from_slice(diagnostic);
-            diagnostic.len()
-        });
+        let diagnostic_length = self.keep_in_exchange(slot, diagnostic).unwrap_or(0);
         Decision::Error { code, diagnostic_length }
     }
 

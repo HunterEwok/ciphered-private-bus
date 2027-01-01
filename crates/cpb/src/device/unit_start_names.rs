@@ -113,16 +113,18 @@ fn the_names_of_the_records_wait_for_room_and_yield_to_a_later_group_state() {
         let core = &mut nodes[FIRST].core;
         fill_events(core);
         join(core, &group, FIRST_LINE);
-        let held = names_held(core, &group, Role::Member);
+        let mut held = names_held(core, &group, Role::Member);
         assert!(core.names_to_report.is_some(), "the names wait for room");
         if overtaken {
             let later = host_line_message(&numbered(group, LATER), FIRST_LINE);
             give(core, &anyone(), &later).unwrap();
             confirm_with(core, Status::Ok);
+            // The names stayed: they are reported of the later group state alone.
+            held.1 = LATER;
         }
         let (kinds, names) = polled_names(core);
         assert_eq!(kinds.contains(&EVENT_KIND_GROUP_STATE_ACCEPTED), overtaken, "{kinds:?}");
-        assert_eq!(names, if overtaken { vec![] } else { vec![held] });
+        assert_eq!(names, [held]);
     }
 }
 

@@ -1695,32 +1695,26 @@
    "read_as": "packet_content",
    "type": "LinePacketContent",
    "receiver_minor_version": 0,
-   "bytes": "090000000150ed979bef141bad90ca638b2b1dc9a45945e2923fd16b20ac29d053766b5b2bd73eab84713be55d3a3c98d177a61df1a69ca1989ba37ace84bf1f096396b0470000000000006062e8196cce922e82f6d783a0ef0360974609a5aa478750a9231279ebf9996c0000002018b30264e5da9a1a2de1777b3635d56883a7480f65c4892ec331fefac1e1b0123ff3e0720040d0a6c8c704a65c554e507ab0caffa5b9dbe2d8b932c6cfca3f920e4b69746368656e2073656e736f72",
+   "bytes": "090000000150ed979bef141bad90ca638b2b1dc9a45945e2923fd16b20ac29d053766b5b2bd73eab84713be55d3a3c98d177a61df1a69ca1989ba37ace84bf1f096396b0470000000000006062e8196cce922e82f6d783a0ef0360974609a5aa478750a9231279ebf9996c0000002018b30264e5da9a1a2de1777b3635d56883a7480f65c4892ec331fefac1e1b012",
    "outcome": "accept",
    "value": {
     "packet_kind": "line",
     "group_state_number": 1,
-    "named_line": {
+    "line": {
      "line": {
-      "line": {
-       "member_key": "50ed979bef141bad90ca638b2b1dc9a45945e2923fd16b20ac29d053766b5b2bd73eab84713be55d3a3c98d177a61df1a69ca1989ba37ace84bf1f096396b047",
-       "permissions": {
-        "list": [],
-        "runs": [],
-        "bitmap": ""
-       },
-       "display_name_hash": "6062e8196cce922e82f6d783a0ef0360974609a5aa478750a9231279ebf9996c"
+      "member_key": "50ed979bef141bad90ca638b2b1dc9a45945e2923fd16b20ac29d053766b5b2bd73eab84713be55d3a3c98d177a61df1a69ca1989ba37ace84bf1f096396b047",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
       },
-      "proof": {
-       "line_index": 0,
-       "path": [
-        "18b30264e5da9a1a2de1777b3635d56883a7480f65c4892ec331fefac1e1b012"
-       ]
-      }
+      "display_name_hash": "6062e8196cce922e82f6d783a0ef0360974609a5aa478750a9231279ebf9996c"
      },
-     "name": {
-      "salt": "3ff3e0720040d0a6c8c704a65c554e507ab0caffa5b9dbe2d8b932c6cfca3f92",
-      "name": "4b69746368656e2073656e736f72"
+     "proof": {
+      "line_index": 0,
+      "path": [
+       "18b30264e5da9a1a2de1777b3635d56883a7480f65c4892ec331fefac1e1b012"
+      ]
      }
     }
    },
@@ -1767,6 +1761,26 @@
    "section": "9.14",
    "requirements": [],
    "description": "a well-formed EvidencePacketContent"
+  },
+  {
+   "id": "DisplayNamePacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0b0000000101e198275a591c822f6521937dfa4dcbe3018b2b35725651e5b24d353eef932a630e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "display_name",
+    "group_state_number": 1,
+    "named_party": "sender",
+    "name": {
+     "salt": "e198275a591c822f6521937dfa4dcbe3018b2b35725651e5b24d353eef932a63",
+     "name": "4b69746368656e2073656e736f72"
+    }
+   },
+   "section": "9.15",
+   "requirements": [],
+   "description": "a well-formed DisplayNamePacketContent"
   },
   {
    "id": "KDFLabel/well-formed",
@@ -3134,16 +3148,16 @@
    "description": "packet_kind 0x00, which no packet content has"
   },
   {
-   "id": "PacketContent/packet-kind-0x0b",
+   "id": "PacketContent/packet-kind-0x0c",
    "read_as": "packet_content",
    "type": null,
    "receiver_minor_version": 0,
-   "bytes": "0b",
+   "bytes": "0c",
    "outcome": "discard",
    "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "9.4",
    "requirements": [],
-   "description": "packet_kind 0x0b, which no packet content has"
+   "description": "packet_kind 0x0c, which no packet content has"
   },
   {
    "id": "HostLine/path-at-maximum",

@@ -21,7 +21,7 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::join;
 use super::unit_state::{
     EARLIER, LATER, anyone, confirm_with, host_line_message, members_behind, number_and_ready, numbered,
-    sealed_between, settle_apart, update_with,
+    renamed_members_behind, sealed_between, settle_apart, update_with,
 };
 use super::unit_support::*;
 use crate::codec::{LineIndex, Number};
@@ -165,9 +165,9 @@ fn a_conflict_without_room_for_its_event_is_reported_when_it_is_seen_again() {
 #[test]
 fn a_conflict_is_reported_once_though_the_display_names_come_after_it_and_again_after_a_restart() {
     let mut line_memories = memories(&host_config(), DEVICES);
-    let (mut nodes, later) = members_behind(&mut line_memories);
+    let (mut nodes, later) = renamed_members_behind(&mut line_memories);
     let other = conflicting(&later, OTHER_NAMES[0]);
-    // A HostLine brings the group state without the display names.
+    // A HostLine brings the group state without the display names, and that of the device has changed.
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, OWN_LINE)).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     refuse(&mut nodes[FIRST], &other, Rule::ConflictingGroupState);

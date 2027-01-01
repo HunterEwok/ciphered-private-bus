@@ -21,7 +21,7 @@ use crate::flow::MOST_BYTES_BEFORE_QUIET;
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
 use crate::network::{Envelope, Network, Participant};
 use crate::owner::{GivenUpdate, GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
-use crate::random::Random;
+use crate::random::{Choices, Random};
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName};
 
 /// Where the kind of a message stands in its bytes (format 3.1).
@@ -377,7 +377,45 @@ pub struct Faults {
     pub duplicate_one_in: u64,
     /// Whether messages are delivered in a random order rather than the order sent.
     pub reorder: bool,
+    /// What it does to the display name packets beside that.
+    pub names: NamePackets,
 }
+
+/// What the network does to the packets that bring a display name (format 9.15), on which nothing else depends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NamePackets {
+    /// The same as to every message.
+    #[default]
+    AsOthers,
+    /// It loses them all.
+    Lost,
+    /// It loses one in three, repeats one in three, and lets others overtake them.
+    Disturbed,
+}
+
+impl NamePackets {
+    /// One of the three, half of the time that of every message.
+    pub fn chosen(random: &mut dyn Choices) -> Self {
+        const CASES: u64 = 4;
+        const LOST: u64 = 2;
+        const DISTURBED: u64 = 3;
+        match random.below(CASES) {
+            LOST => Self::Lost,
+            DISTURBED => Self::Disturbed,
+            _ => Self::AsOthers,
+        }
+    }
+}
+
+/// One in this many display name packets is lost where they are disturbed, and one in this many repeated.
+const DISTURBED_ONE_IN: u64 = 3;
+/// The header of a packet and the tag of its seal (format 9.1), which are as long in every cipher suite.
+const PACKET_BESIDE_ITS_CONTENT: usize = 35;
+/// The content of a display name packet without the bytes of the name (format 6.3, 9.15).
+const CONTENT_BESIDE_THE_NAME: usize = 39;
+/// The longest display name that the tests give where they tell these packets from others: with a longer one the
+/// packet may be as long as the shortest line packet.
+const LONGEST_NAME_TOLD_APART: usize = 71;
 
 /// How a signer answers a signature request of a key held outside the library (api.md 5.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -588,6 +626,8 @@ pub struct World {
     pub seen: Vec<Envelope>,
     /// The packets that `open_transfer` and `send_data` put in flight, by the number of the message.
     pub transfer_packets: BTreeMap<u64, TransferPacket>,
+    /// The messages that the network made as copies, by number, and the message in `seen` that each copies.
+    copied_messages: BTreeMap<u64, u64>,
     /// The messages, by number, that someone was given with other bytes than those put in flight.
     pub changed: BTreeSet<u64>,
     /// Participants the network does not reach: a message for them is not delivered to them,
@@ -695,6 +735,7 @@ impl World {
             heard: BTreeSet::new(),
             unpolled: Vec::new(),
             transfer_packets: BTreeMap::new(),
+            copied_messages: BTreeMap::new(),
             changed: BTreeSet::new(),
             quiet_deliveries: 0,
             captured_devices: None,
@@ -756,6 +797,7 @@ impl World {
         begun.heard.clone_from(&self.heard);
         begun.unpolled.clone_from(&self.unpolled);
         begun.transfer_packets.clone_from(&self.transfer_packets);
+        begun.copied_messages.clone_from(&self.copied_messages);
         begun.changed.clone_from(&self.changed);
         begun.quiet_deliveries = self.quiet_deliveries;
         begun.random = Random::new(self.random.clone().next_u64() ^ seed);
@@ -2110,6 +2152,36 @@ impl World {
         Ok(taken)
     }
 
+    /// Whether `envelope` is a display name packet. The kind of a packet is sealed, its length is not: a state request, a
+    /// setup packet and the data packets of the tests are shorter, but for a data packet that the application of a core
+    /// filled, which the world knows, and every other packet is longer.
+    #[must_use]
+    pub fn brings_a_name(&self, envelope: &Envelope) -> bool {
+        Self::is_as_long_as_a_name(envelope) && !self.transfer_packets.contains_key(&self.original_of(envelope.id))
+    }
+
+    /// The number of the message in `seen` that message `id` copies, if the network made it, and `id` otherwise.
+    #[must_use]
+    pub fn original_of(&self, id: u64) -> u64 {
+        self.copied_messages.get(&id).copied().unwrap_or(id)
+    }
+
+    /// Whether `envelope` is a packet with the length of a display name packet: one, unless the application of a core
+    /// filled it.
+    #[must_use]
+    pub fn is_as_long_as_a_name(envelope: &Envelope) -> bool {
+        let shortest = PACKET_BESIDE_ITS_CONTENT.saturating_add(CONTENT_BESIDE_THE_NAME);
+        let name_length = envelope.bytes.len().saturating_sub(shortest);
+        envelope.bytes.get(KIND_OFFSET) == cpb_message_kind::CPB_MESSAGE_PACKET.0.to_le_bytes().first()
+            && (1..=LONGEST_NAME_TOLD_APART).contains(&name_length)
+    }
+
+    /// Whether the message in flight at `position` is a display name packet that the network treats in a way of its own.
+    fn treats_a_name_at(&self, position: usize) -> bool {
+        self.faults.names != NamePackets::AsOthers
+            && self.network.in_flight().nth(position).is_some_and(|envelope| self.brings_a_name(envelope))
+    }
+
     fn step_unobserved(&mut self) -> Result<bool, String> {
         if self.network.is_empty() {
             return self.advance_to_next_deadline();
@@ -2117,14 +2189,27 @@ impl World {
         let length = u64::try_from(self.network.len()).unwrap_or(u64::MAX);
         let faults = self.faults;
         let random = self.network_random.as_mut().unwrap_or(&mut self.random);
-        let position = if faults.reorder { usize::try_from(random.below(length)).unwrap_or(0) } else { 0 };
+        let mut position = if faults.reorder { usize::try_from(random.below(length)).unwrap_or(0) } else { 0 };
+        if self.treats_a_name_at(position) && faults.names == NamePackets::Disturbed {
+            let random = self.network_random.as_mut().unwrap_or(&mut self.random);
+            if random.chance(1, 2) {
+                position = usize::try_from(random.below(length)).unwrap_or(0);
+            }
+        }
+        // Another message may have overtaken it.
+        let names = if self.treats_a_name_at(position) { faults.names } else { NamePackets::AsOthers };
+        let (drop_one_in, duplicate_one_in) = match names {
+            NamePackets::AsOthers => (faults.drop_one_in, faults.duplicate_one_in),
+            NamePackets::Lost => (1, 0),
+            NamePackets::Disturbed => (DISTURBED_ONE_IN, DISTURBED_ONE_IN),
+        };
         let Some(id) = self.network.in_flight().nth(position).map(|envelope| envelope.id) else {
             return Ok(false);
         };
         let random = self.network_random.as_mut().unwrap_or(&mut self.random);
         // A message that is lost is not repeated.
-        let is_lost = faults.drop_one_in > 0 && random.chance(1, faults.drop_one_in);
-        let is_repeated = !is_lost && faults.duplicate_one_in > 0 && random.chance(1, faults.duplicate_one_in);
+        let is_lost = drop_one_in > 0 && random.chance(1, drop_one_in);
+        let is_repeated = !is_lost && duplicate_one_in > 0 && random.chance(1, duplicate_one_in);
         if is_lost {
             self.network.take(id);
             self.log(Participant::Attacker, Happening::Dropped { id });
@@ -2132,6 +2217,7 @@ impl World {
         }
         if is_repeated {
             if let Some(copy) = self.network.duplicate(id) {
+                self.copied_messages.insert(copy, self.original_of(id));
                 self.log(Participant::Attacker, Happening::Repeated { id: copy, copied: id });
             }
         }
@@ -2464,11 +2550,11 @@ impl ShownPeer {
 mod tests {
     use std::collections::BTreeSet;
 
-    use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_status};
+    use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_status};
 
     use super::{
-        DEFAULT_STORAGE_FAILURE_CODE, Ending, Happening, Heard, Observer, PlannedFault, RecordFault, RecordOrder,
-        ShownPeer, StoreFault, World, is_evidence,
+        CONTENT_BESIDE_THE_NAME, DEFAULT_STORAGE_FAILURE_CODE, Ending, Faults, Happening, Heard, NamePackets, Observer,
+        PACKET_BESIDE_ITS_CONTENT, PlannedFault, RecordFault, RecordOrder, ShownPeer, StoreFault, World, is_evidence,
     };
     use crate::device::{DeviceConfig, Outputs, StoreRequest};
     use crate::interface::Destination;
@@ -2705,6 +2791,89 @@ mod tests {
             }
             let broken = world.violations();
             assert_eq!(broken.len(), broken_rules, "{broken:?}");
+        }
+        Ok(())
+    }
+
+    /// A network that treats the display name packets in a way of its own does what it does to them alone.
+    #[test]
+    fn a_network_loses_and_repeats_the_names_alone() -> Result<(), String> {
+        const NAME: &[u8] = b"a name";
+        const MANY: u64 = 60;
+        let nameless = PACKET_BESIDE_ITS_CONTENT.saturating_add(CONTENT_BESIDE_THE_NAME);
+        let packet = |length: usize| {
+            let mut bytes = vec![0; length];
+            bytes.splice(
+                super::KIND_OFFSET..=super::KIND_OFFSET,
+                cpb_message_kind::CPB_MESSAGE_PACKET.0.to_le_bytes().into_iter().take(1),
+            );
+            bytes
+        };
+        for (names, loses_all, repeats) in [
+            (NamePackets::AsOthers, false, false),
+            (NamePackets::Lost, true, false),
+            (NamePackets::Disturbed, false, true),
+        ] {
+            let mut world = World::new(SEED);
+            world.faults = Faults { names, ..Faults::default() };
+            let mut sent = BTreeSet::new();
+            for _ in 0..MANY {
+                for length in [nameless, nameless.saturating_add(NAME.len())] {
+                    let id =
+                        world.network.send(Participant::Attacker, NAME, Destination::Application, packet(length), 0);
+                    if length != nameless {
+                        sent.insert(id);
+                    }
+                }
+            }
+            while !world.network.is_empty() {
+                world.step()?;
+            }
+            let of = |wanted: fn(&Happening) -> Option<u64>| -> Vec<u64> {
+                world.history.iter().filter_map(|entry| wanted(&entry.happening)).collect()
+            };
+            let lost = of(|happening| if let Happening::Dropped { id } = happening { Some(*id) } else { None });
+            let repeated =
+                of(|happening| if let Happening::Repeated { copied, .. } = happening { Some(*copied) } else { None });
+            assert_eq!(!lost.is_empty(), names != NamePackets::AsOthers, "{names:?}");
+            assert_eq!(sent.iter().all(|id| lost.contains(id)), loses_all, "{names:?}");
+            assert_eq!(!repeated.is_empty(), repeats, "{names:?}");
+            let copies = of(|happening| if let Happening::Repeated { id, .. } = happening { Some(*id) } else { None });
+            assert!(lost.iter().chain(&repeated).all(|id| sent.contains(id) || copies.contains(id)), "{names:?}");
+        }
+        Ok(())
+    }
+
+    /// A copy of a data packet with the length of a display name packet is no display name packet either, nor is a copy
+    /// of that copy.
+    #[test]
+    fn a_copy_of_a_data_packet_is_no_name() -> Result<(), String> {
+        const NAME_LENGTH: usize = 6;
+        const COPIES: usize = 2;
+        let length = PACKET_BESIDE_ITS_CONTENT.saturating_add(CONTENT_BESIDE_THE_NAME).saturating_add(NAME_LENGTH);
+        let mut bytes = vec![0; length];
+        bytes.splice(
+            super::KIND_OFFSET..=super::KIND_OFFSET,
+            cpb_message_kind::CPB_MESSAGE_PACKET.0.to_le_bytes().into_iter().take(1),
+        );
+        for is_of_a_transfer in [false, true] {
+            let (mut world, sender) = world_with_a_device()?;
+            world.faults.duplicate_one_in = 1;
+            world.put_in_flight(Participant::Attacker, OTHER_ADDRESS, Destination::AllDevices, bytes.clone());
+            let original = world.seen.last().map(|envelope| envelope.id).ok_or("nothing in flight")?;
+            if is_of_a_transfer {
+                let receiver = Vec::new();
+                let packet =
+                    super::TransferPacket { sender, receiver, transfer_number: 1, packet_number: 1, is_last: false };
+                world.transfer_packets.insert(original, packet);
+            }
+            for _ in 0..COPIES {
+                world.step()?;
+                let copy = world.network.in_flight().next().ok_or("the network made no copy")?;
+                assert_ne!(copy.id, original);
+                assert_eq!(world.original_of(copy.id), original);
+                assert_eq!(world.brings_a_name(copy), !is_of_a_transfer);
+            }
         }
         Ok(())
     }

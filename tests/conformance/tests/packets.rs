@@ -61,8 +61,10 @@ const MISSED_UNTIL_FORGOTTEN: usize = 5;
 /// Group members of the evidence test: the receiver of the evidence and the device whose key is
 /// copied.
 const MEMBERS_FOR_EVIDENCE: usize = 2;
-/// The packets a host sends a group member unasked when it certifies its group state again.
+/// The packets a host sends a group member unasked when it certifies its group state again: the certificate, and
+/// after it the display names of the group and of the member (format 9.6, 9.15).
 const ONE_CERTIFICATE_PACKET: usize = 1;
+const NAMES_AFTER_A_CERTIFICATE: usize = 2;
 /// The new display name of the group in a next group state.
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
 
@@ -79,7 +81,7 @@ fn names_reported(world: &World, device: usize, mark: usize) -> Vec<(Vec<u8>, Ve
         .collect()
 }
 
-/// Whether `device` reported the display name of `peer` since `mark`, as its line names it.
+/// Whether `device` reported the display name of `peer` since `mark`, the one whose hash is in its line.
 fn knows_name(world: &World, device: usize, mark: usize, peer: &Member) -> bool {
     names_reported(world, device, mark)
         .iter()
@@ -145,14 +147,18 @@ fn send_transfer(world: &mut World, test: &str, sender: &Member, receiver: &Memb
     Ok(opened)
 }
 
-/// A bootstrapped device takes the host's line and name; group members take each other's lines
-/// and names once they hold a group state certificate, and the host takes the line of each group
-/// member.
+/// A bootstrapped device takes the host's line, and then its display name; group members take each other's lines
+/// once they hold a group state certificate, and the host takes the line of each group member, each with the name
+/// that follows it. A name is taken only with the line that holds its hash, so the event with it shows both.
 ///
 /// Requirement: T-055
 /// Requirement: T-066
 /// Requirement: T-071
+/// Requirement: T-144
+/// Requirement: T-145
+/// Requirement: T-146
 /// Requirement: R-059
+/// Requirement: R-107
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_take_the_lines_of_the_devices_they_deal_with() -> Result<(), Failure> {
@@ -169,10 +175,10 @@ fn devices_take_the_lines_of_the_devices_they_deal_with() -> Result<(), Failure>
             &world,
             required(
                 TEST,
-                &["T-055"],
-                "format C.3, 9.13",
-                "a bootstrapped device takes the line packet of the host: it reports CPB_EVENT_PEER_DISPLAY_NAME with \
-                 the host's display name",
+                &["T-055", "T-144"],
+                "format C.3, 9.13, 9.15",
+                "a bootstrapped device takes the line packet of the host and the display name packet after it: it \
+                 reports CPB_EVENT_PEER_DISPLAY_NAME with the host's display name",
             ),
             &format!("names reported: {:?}", names_reported(&world, device, mark)),
             knows_name(&world, device, mark, &group.host),
@@ -188,10 +194,10 @@ fn devices_take_the_lines_of_the_devices_they_deal_with() -> Result<(), Failure>
             &world,
             required(
                 TEST,
-                &["T-066"],
-                "format C.3, 9.13",
-                "two group members in their sessions take each other's line packets: each reports \
-                 CPB_EVENT_PEER_DISPLAY_NAME with the other's display name",
+                &["T-066", "T-145"],
+                "format C.3, 9.13, 9.15",
+                "two group members in their sessions take each other's line packets and the display name packets after \
+                 them: each reports CPB_EVENT_PEER_DISPLAY_NAME with the other's display name",
             ),
             &format!(
                 "first: {:?}; second: {:?}",
@@ -204,10 +210,10 @@ fn devices_take_the_lines_of_the_devices_they_deal_with() -> Result<(), Failure>
             &world,
             required(
                 TEST,
-                &["T-071"],
-                "format C.3, 9.13",
-                "the host takes the line packet of each group member: it reports CPB_EVENT_PEER_DISPLAY_NAME with each \
-                 group member's display name",
+                &["T-071", "T-146"],
+                "format C.3, 9.13, 9.15",
+                "the host takes the line packet of each group member and the display name packet after it: it reports \
+                 CPB_EVENT_PEER_DISPLAY_NAME with each group member's display name",
             ),
             &format!("host: {:?}", names_reported(&world, group.host.device, mark)),
             group.members.iter().all(|member| knows_name(&world, group.host.device, mark, member)),
@@ -302,9 +308,9 @@ fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<()
             required(
                 TEST,
                 &["T-066"],
-                "format C.3, 9.5, 9.13",
+                "format C.3, 9.5, 9.13, 9.15",
                 "a group member that holds no group state certificate in its new session takes the line packet of \
-                 another group member: it reports CPB_EVENT_PEER_DISPLAY_NAME",
+                 another group member and the display name packet after it: it reports CPB_EVENT_PEER_DISPLAY_NAME",
             ),
             &format!("ready {ready}; names reported: {:?}", names_reported(&world, receiver.device, mark)),
             !ready && knows_name(&world, receiver.device, mark, &sender),
@@ -392,7 +398,11 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
             world.logs_since(participant, mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_GROUP_STATE_NUMBER);
         let request = packets_to(&world, member.device, mark, &group.host.reference).first().map(|packet| packet.id);
         let answers = packets_to(&world, group.host.device, mark, &member.reference);
-        let unasked = answers.iter().filter(|packet| request.is_none_or(|request| packet.id < request)).count();
+        let (names, unasked): (Vec<&Envelope>, Vec<&Envelope>) = answers
+            .iter()
+            .filter(|packet| request.is_none_or(|request| packet.id < request))
+            .partition(|packet| world.brings_a_name(packet));
+        let (names, unasked) = (names.len(), unasked.len());
         check(
             &world,
             required(
@@ -400,12 +410,12 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
                 &["T-061", "T-069"],
                 "format C.3, 9.6, 9.7, 9.11",
                 "a group member given a group state certificate of a later group state, the one packet the host sends \
-                 unasked, discards it naming CPB_CHECK_GROUP_STATE_NUMBER and sends the host a state request; the \
+                 unasked beside the display names of the group and of the member, discards it naming CPB_CHECK_GROUP_STATE_NUMBER and sends the host a state request; the \
                  host answers with a group state update packet, which brings the member to the host's group state \
                  with its group state certificate: CPB_EVENT_GROUP_STATE_ACCEPTED, then CPB_EVENT_READY",
             ),
             &format!(
-                "packets of the host before the member's first {unasked}, in all {}; check named: {asked}; member held group state {} while the host held {}; after: group state {}, ready {}; events: {}",
+                "packets of the host before the member's first {unasked} and {names} with display names, in all {}; check named: {asked}; member held group state {} while the host held {}; after: group state {}, ready {}; events: {}",
                 answers.len(),
                 behind.group_state_number,
                 host.group_state_number,
@@ -416,7 +426,8 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
             behind.group_state_number < host.group_state_number
                 && request.is_some()
                 && unasked == ONE_CERTIFICATE_PACKET
-                && answers.len() > unasked
+                && names == NAMES_AFTER_A_CERTIFICATE
+                && answers.len() > unasked.saturating_add(names)
                 && asked
                 && taken == order
                 && after.group_state_number == host.group_state_number
@@ -926,7 +937,11 @@ fn a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more() -> R
         hand_packets(&mut world, group.host.device, mark, &late)?;
         settle_network(&mut world, TEST)?;
         let after = world.mark();
-        let line_packets = packets_to(&world, sender.device, mark, &late.reference).len();
+        let (names, line_packets): (Vec<Envelope>, Vec<Envelope>) =
+            packets_to(&world, sender.device, mark, &late.reference)
+                .into_iter()
+                .partition(|packet| world.brings_a_name(packet));
+        let (names, line_packets) = (names.len(), line_packets.len());
         let opened = send_transfer(&mut world, TEST, &sender, &late)?;
         let accepted = accepted_from(&world, late.device, after, &sender.reference);
         check(
@@ -934,20 +949,21 @@ fn a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more() -> R
             required(
                 TEST,
                 &["R-060"],
-                "format 9.13, 9.5",
+                "format 9.5, 9.13, 9.15",
                 "a group member sends another no packet in a next group state before it holds the other's line in \
                  it; then it sends its line packet, and once more when it takes the other's first line packet of \
-                 that group state, two line packets in all: the other then opens its transfer and accepts every data \
-                 packet",
+                 that group state, two line packets in all, each with its display name in a packet after it: the other \
+                 then opens its transfer and accepts every data packet",
             ),
             &format!(
                 "packets before the late group member took the group state {too_early}, line packets before the \
-                 transfer {line_packets}; open returned {opened:?}; \
+                 transfer {line_packets}, display names {names}; open returned {opened:?}; \
                  transfer opened: {}; data packets accepted {accepted} of {TRANSFER_LENGTH}",
                 opened_from(&world, late.device, after, &sender.reference)
             ),
             too_early == 0
                 && line_packets == LINE_PACKETS_OF_ONE_GROUP_STATE
+                && names == line_packets
                 && opened == cpb_status::CPB_STATUS_OK
                 && opened_from(&world, late.device, after, &sender.reference)
                 && u32::try_from(accepted).ok() == Some(TRANSFER_LENGTH),

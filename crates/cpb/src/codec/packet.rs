@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Packets (format 9): the header in the clear, the sealed content, and the ten kinds of
+//! Packets (format 9): the header in the clear, the sealed content, and the eleven kinds of
 //! content that a packet carries once it is opened.
 //!
 //! A packet has no length and no tail (format 9.1): the transport delivers it whole, and the
@@ -13,7 +13,7 @@ use super::common::{DisplayName, GroupStateLine, InclusionProof, KeyAbsenceProof
 use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{INVARIANT_HEADER_LENGTH, finish_without_tail, read_message_header};
 use super::group_state::{GroupState, GroupStateCertificate, OwnerKeyUpdate};
-use super::kinds::{MessageKind, PacketKind};
+use super::kinds::{MessageKind, NamedParty, PacketKind};
 use super::list::{Element, LengthWidth, List, write_elements};
 use super::numbers::{
     END_OF_TRANSFER, KEY_POINTER_LENGTH, MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS, MAX_PAYLOAD_LENGTH,
@@ -187,6 +187,8 @@ pub enum PacketContent<'a> {
     Line(LinePacketContent<'a>),
     /// `evidence` (format 9.14).
     Evidence(EvidencePacketContent<'a>),
+    /// `display_name` (format 9.15).
+    DisplayName(DisplayNamePacketContent<'a>),
 }
 
 impl<'a> PacketContent<'a> {
@@ -228,15 +230,21 @@ impl<'a> PacketContent<'a> {
             PacketKind::Line => {
                 let content = LinePacketContent {
                     group_state_number: reader.state_number(LINE_NUMBER)?,
-                    named_line: NamedLine::read(&mut reader, suite)?,
+                    line: ProvenLine::read(&mut reader, suite)?,
                 };
                 // The packet does not carry the group state of the line.
-                content.named_line.line.check_permissions(None)?;
+                content.line.check_permissions(None)?;
                 Self::Line(content)
             }
             PacketKind::Evidence => {
                 Self::Evidence(EvidencePacketContent { evidence: CopiedKeyEvidence::read(&mut reader, suite)? })
             }
+            PacketKind::DisplayName => Self::DisplayName(DisplayNamePacketContent {
+                group_state_number: reader.state_number(NAME_NUMBER)?,
+                named_party: NamedParty::from_value(reader.u8(NAME_PARTY)?)
+                    .ok_or_else(|| DecodeError::malformed(NAME_PARTY))?,
+                name: SaltedName::read(&mut reader, suite)?,
+            }),
         };
         finish_without_tail(&reader, CONTENT_END)?;
         Ok(content)
@@ -256,6 +264,7 @@ impl<'a> PacketContent<'a> {
             Self::StateRequest(_) => PacketKind::StateRequest,
             Self::Line(_) => PacketKind::Line,
             Self::Evidence(_) => PacketKind::Evidence,
+            Self::DisplayName(_) => PacketKind::DisplayName,
         }
     }
 
@@ -284,14 +293,18 @@ impl<'a> PacketContent<'a> {
             Self::StateRequest(content) => put_state_number(sink, content.group_state_number, STATE_REQUEST_NUMBER),
             Self::Line(content) => {
                 content
-                    .named_line
                     .line
                     .check_permissions(None)
                     .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
                 put_state_number(sink, content.group_state_number, LINE_NUMBER)?;
-                content.named_line.write(suite, sink)
+                content.line.write(suite, sink)
             }
             Self::Evidence(content) => content.evidence.write(suite, sink),
+            Self::DisplayName(content) => {
+                put_state_number(sink, content.group_state_number, NAME_NUMBER)?;
+                put_u8(sink, content.named_party.value(), NAME_PARTY)?;
+                content.name.write(suite, sink)
+            }
         }
     }
 }
@@ -568,8 +581,8 @@ const LINE_NUMBER: Place = Place::new("LinePacketContent", "group_state_number",
 pub struct LinePacketContent<'a> {
     /// `group_state_number` of the group state of the line.
     pub(crate) group_state_number: Number,
-    /// `named_line`: the sender's.
-    pub(crate) named_line: NamedLine<'a>,
+    /// `line`: the sender's.
+    pub(crate) line: ProvenLine<'a>,
 }
 
 /// `EvidencePacketContent` (format 9.14), without its kind.
@@ -577,4 +590,18 @@ pub struct LinePacketContent<'a> {
 pub struct EvidencePacketContent<'a> {
     /// `evidence`.
     pub(crate) evidence: CopiedKeyEvidence<'a>,
+}
+
+const NAME_NUMBER: Place = Place::new("DisplayNamePacketContent", "group_state_number", "9.15");
+const NAME_PARTY: Place = Place::new("DisplayNamePacketContent", "named_party", "9.15");
+
+/// `DisplayNamePacketContent` (format 9.15), without its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DisplayNamePacketContent<'a> {
+    /// `group_state_number` of the group state whose name it is.
+    pub(crate) group_state_number: Number,
+    /// `named_party`: whose name it is.
+    pub(crate) named_party: NamedParty,
+    /// `name`.
+    pub(crate) name: SaltedName<'a>,
 }

@@ -28,8 +28,8 @@ use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, si
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{
-    Element, LinePacketContent, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, NamedLine, Number, PacketContent,
-    PacketKind, Reader,
+    Element, LinePacketContent, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, Number, PacketContent, PacketKind,
+    ProvenLine, Reader,
 };
 use crate::limits::FailedOpenCounter;
 use crate::status::Status;
@@ -65,7 +65,7 @@ const SUITE_OF_A_GROUP_CLOSURE: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH.
 const UNREGISTERED_SUITE: u16 = 0x0007;
 const BYTE_PAST_THE_LAST_FIELD: u8 = 0xA5;
 /// The kinds of packets of a pair exchange and of an exchange of bootstrapping.
-const PACKET_KINDS: usize = 10;
+const PACKET_KINDS: usize = 11;
 
 /// The well-formed vectors read as `read_as` in the suite of the tests: the type and the bytes.
 fn well_formed(read_as: &str) -> Vec<(String, Vec<u8>)> {
@@ -173,8 +173,9 @@ fn assert_discards_every_packet(nodes: &mut [Node<'_>], from: usize, to: usize, 
         let content = PacketContent::decode(bytes, first_suite()).unwrap();
         let packet = sealed_by(&mut nodes[from].core, &receiver, &content);
         let rule = deliver(nodes, to, from, &packet).unwrap_err();
-        // A kind that goes the other way is refused for its key.
-        assert!([Rule::None, Rule::PacketKindForKey].contains(&rule), "{name}: {rule:?}");
+        // A kind that goes the other way is refused for its key, and a name of another group state for that.
+        let of_another_state = matches!(content, PacketContent::DisplayName(_)) && rule == Rule::GroupStateNumber;
+        assert!(of_another_state || [Rule::None, Rule::PacketKindForKey].contains(&rule), "{name}: {rule:?}");
     }
 }
 
@@ -188,9 +189,9 @@ fn a_bootstrapped_device_and_its_host_take_no_packet_of_group_members_from_each_
     assert_discards_every_packet(&mut nodes, NEW, HOST, &[]);
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
     // The line of the host, which names it, the device takes.
-    let bytes = [group.proven_line(HOST_LINE), group.salted_name(HOST_LINE)].concat();
-    let named_line = NamedLine::read(&mut Reader::new(&bytes), first_suite()).unwrap();
-    let content = PacketContent::Line(LinePacketContent { group_state_number: SHOWN, named_line });
+    let bytes = group.proven_line(HOST_LINE);
+    let line = ProvenLine::read(&mut Reader::new(&bytes), first_suite()).unwrap();
+    let content = PacketContent::Line(LinePacketContent { group_state_number: SHOWN, line });
     let new = nodes[NEW].device();
     let packet = sealed_by(&mut nodes[HOST].core, &new, &content);
     assert_eq!(deliver(&mut nodes, NEW, HOST, &packet), Ok(()));

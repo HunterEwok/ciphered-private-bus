@@ -37,7 +37,8 @@ pub type Named<'world> = (usize, &'world [u8]);
 pub struct Missed {
     /// The keys of their pipe: something they announced did not arrive.
     pub keys: bool,
-    /// The line of the other in the group state both hold: a packet or something they announced did not arrive.
+    /// The line of the other in the group state both hold: a packet or something they announced did not arrive. A display
+    /// name packet counts for nothing: no line comes with it.
     pub line: bool,
 }
 
@@ -49,6 +50,8 @@ struct Asked {
     place: usize,
     /// It was the host until then.
     was_host: bool,
+    /// The last message it was given was a display name packet: the group state is the one it held, with that name.
+    is_of_a_name: bool,
 }
 
 /// The full group state of a group copy.
@@ -71,7 +74,7 @@ struct Heard {
     /// Where in the history each of the two began to be in the session and the group state it is in.
     begins: [usize; 2],
     /// The group state records of each that its application has not heard of yet, oldest first, and where it first asked
-    /// for the write of each. A record comes for each group state and one more once the device has its display names,
+    /// for the write of each. A record comes for each group state and one more for each display name of it that follows,
     /// and the application hears of them in that order, however late it takes the events: a failed write comes again
     /// with the same record.
     asked: [Vec<Asked>; 2],
@@ -83,6 +86,8 @@ struct Heard {
     /// Whether each lost its power and has told of no session since: the display names it tells by then are those of the
     /// group state in its records, whatever it has asked to write.
     is_starting: [bool; 2],
+    /// Whether the last message each was given is a display name packet.
+    was_given_a_name: [bool; 2],
     /// The announcements of one for the other: where each was sent, and whether it was taken in.
     announced: BTreeMap<u64, (usize, bool)>,
     /// As `announced`, the packets of one for the other.
@@ -144,17 +149,20 @@ impl Heard {
         }
         let was_host =
             self.is_host.get_mut(side).is_some_and(|is_host| std::mem::replace(is_host, is_full) && !is_full);
+        // No message has to come before the group owner approves a group state on the host.
+        let is_of_a_name = !is_full && self.was_given_a_name.get(side) == Some(&true);
         if let Some(asked) = self.asked.get_mut(side) {
             if asked.iter().all(|waiting| waiting.record != record) {
-                asked.push(Asked { record, place, was_host });
+                asked.push(Asked { record, place, was_host, is_of_a_name });
             }
         }
     }
 
-    /// The device on `side` tells display names: the oldest record it has not told of is that of the group state it
-    /// holds, with the names, unless they are those it tells at a start.
+    /// The device on `side` tells display names: the oldest records it has not told of are those of the group state it
+    /// holds with each name that came in a packet of its own, or the one with both names from a group state update
+    /// packet, unless they are those it tells at a start.
     fn tell_names(&mut self, side: usize) {
-        if self.is_starting.get(side) != Some(&true) {
+        if self.is_starting.get(side) != Some(&true) && !self.forget_names(side) {
             let _with_the_names = self.oldest_asked(side);
         }
     }
@@ -168,13 +176,30 @@ impl Heard {
 
     /// Where the device on `side` first asked for the write of the oldest record that it had not told of until now.
     fn oldest_asked(&mut self, side: usize) -> Option<usize> {
+        self.forget_names(side);
         let asked = self.asked.get_mut(side).filter(|asked| !asked.is_empty())?;
         Some(asked.remove(0).place)
+    }
+
+    /// Takes away the oldest records that are of nothing but a display name; false if there is none.
+    fn forget_names(&mut self, side: usize) -> bool {
+        let Some(asked) = self.asked.get_mut(side) else { return false };
+        let names = asked.iter().take_while(|asked| asked.is_of_a_name).count();
+        asked.drain(..names);
+        names > 0
+    }
+
+    /// The device on `side` is given a message.
+    fn give(&mut self, side: usize, is_a_name: bool) {
+        if let Some(was_given_a_name) = self.was_given_a_name.get_mut(side) {
+            *was_given_a_name = is_a_name;
+        }
     }
 
     /// The device on `side` tells of an owner key update: a host that this one makes a group member writes the group
     /// state it holds once more, as a group member holds it, and tells of nothing else.
     fn tell_an_epoch(&mut self, side: usize) {
+        self.forget_names(side);
         if self.asked.get(side).and_then(|asked| asked.first()).is_some_and(|oldest| oldest.was_host) {
             let _held_before = self.oldest_asked(side);
         }
@@ -253,12 +278,15 @@ pub fn may_lack(world: &World, one: Named<'_>, other: Named<'_>, is_with_the_hos
                 };
                 if own_announcement(&envelope.bytes, sender.1).is_some() {
                     heard.announced.insert(*id, (place, false));
-                } else if message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET) {
+                } else if message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+                    && !world.brings_a_name(envelope)
+                {
                     heard.packets.insert(*id, (place, false));
                 }
             }
             Happening::Delivered { id, call } => {
                 let original = copies.get(id).copied().unwrap_or(*id);
+                heard.give(side, sent.get(&original).is_some_and(|envelope| world.brings_a_name(envelope)));
                 let is_a_packet = heard.packets.contains_key(&original);
                 let Some((_, is_heard)) = heard.message(original) else { continue };
                 if world.changed.contains(id) || world.changed.contains(&original) {
@@ -348,8 +376,19 @@ mod tests {
         }
 
         fn send(&mut self, kind: cpb_message_kind) -> u64 {
+            self.send_bytes(announcement_like(kind, FIRST.1))
+        }
+
+        /// The first sends the second a display name packet, which its length tells from others.
+        fn send_a_name(&mut self) -> u64 {
+            const LENGTH: usize = 80;
+            let mut bytes = announcement_like(cpb_message_kind::CPB_MESSAGE_PACKET, FIRST.1);
+            bytes.resize(LENGTH, 0);
+            self.send_bytes(bytes)
+        }
+
+        fn send_bytes(&mut self, bytes: Vec<u8>) -> u64 {
             let id = u64::try_from(self.0.seen.len()).unwrap_or_default();
-            let bytes = announcement_like(kind, FIRST.1);
             self.tell(FIRST, Happening::Sent { id, length: bytes.len() });
             let destination = Destination::Device { key_reference: SECOND.1.to_vec(), address: Vec::new() };
             let from = Participant::Device(FIRST.0);
@@ -552,6 +591,54 @@ mod tests {
             told.take_group_state(SECOND);
             assert!(!told.may_lack_keys(), "{name}");
         }
+    }
+
+    /// Each display name that comes in a packet of its own is stored with the group state that the device holds, and one
+    /// event tells of both: a later group state begins with its own record, whether both names came before it or one.
+    #[test]
+    fn names_that_come_one_by_one_move_no_beginning() {
+        const BOTH: usize = 2;
+        for names in 1..=BOTH {
+            let mut told = Told::new();
+            told.take_group_state(SECOND);
+            for _ in 0..names {
+                let id = told.send_a_name();
+                told.give(id, None);
+                told.ask_to_write(SECOND, GROUP_STATE);
+            }
+            if names == BOTH {
+                told.report(SECOND, NAMES);
+            }
+            let id = told.send(cpb_message_kind::CPB_MESSAGE_PACKET);
+            told.give(id, None);
+            let _lost = told.answer();
+            assert!(told.may_lack_keys(), "{names}");
+            told.take_group_state(SECOND);
+            assert!(!told.may_lack_keys(), "{names}");
+        }
+    }
+
+    /// A group member whose last message was a display name packet becomes the host, and the group owner approves a group
+    /// state on it: the record of that is not one of the name, and what was lost before is no reason any more.
+    #[test]
+    fn a_group_state_of_a_host_is_none_of_the_name_that_came_before() {
+        let mut told = Told::new();
+        let _lost = told.answer();
+        let name = told.send_a_name();
+        told.give(name, None);
+        assert!(told.may_lack_keys());
+        told.ask_to_write(SECOND, OF_THE_HOST);
+        told.report(SECOND, ACCEPTED);
+        assert!(!told.may_lack_keys());
+        let _lost = told.answer();
+        assert!(told.may_lack_keys());
+    }
+
+    #[test]
+    fn a_lost_name_is_no_reason() {
+        let mut told = Told::new();
+        let _lost = told.send_a_name();
+        assert_eq!(told.missed(false), Missed::default());
     }
 
     #[test]

@@ -647,9 +647,10 @@ impl cpb_packet_kind {
     pub const CPB_PACKET_STATE_REQUEST: Self = Self(8);
     pub const CPB_PACKET_LINE: Self = Self(9);
     pub const CPB_PACKET_EVIDENCE: Self = Self(10);
+    pub const CPB_PACKET_DISPLAY_NAME: Self = Self(11);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::CPB_PACKET_SETUP,
         Self::CPB_PACKET_DATA,
         Self::CPB_PACKET_CERTIFICATE,
@@ -660,6 +661,7 @@ impl cpb_packet_kind {
         Self::CPB_PACKET_STATE_REQUEST,
         Self::CPB_PACKET_LINE,
         Self::CPB_PACKET_EVIDENCE,
+        Self::CPB_PACKET_DISPLAY_NAME,
     ];
 
     /// The name of the value in the header, or None for a value the header does not have.
@@ -676,6 +678,7 @@ impl cpb_packet_kind {
             8 => Some("CPB_PACKET_STATE_REQUEST"),
             9 => Some("CPB_PACKET_LINE"),
             10 => Some("CPB_PACKET_EVIDENCE"),
+            11 => Some("CPB_PACKET_DISPLAY_NAME"),
             _ => None,
         }
     }

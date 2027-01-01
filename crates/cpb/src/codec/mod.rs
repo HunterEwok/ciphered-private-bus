@@ -56,7 +56,7 @@ pub(crate) use group_state::{
     owner_key_confirmation_in, write_new_full_group_state,
 };
 pub use kinds::MessageKind;
-pub(crate) use kinds::{Exchange, PacketKind};
+pub(crate) use kinds::{Exchange, NamedParty, PacketKind};
 pub(crate) use line_set::{LineSet, bitmap_length};
 pub(crate) use list::{Element, List};
 pub(crate) use numbers::*;
@@ -70,9 +70,9 @@ pub use numbers::{OWN_MAJOR_VERSION, OWN_MINOR_VERSION};
 pub use packet::PacketContent;
 pub(crate) use packet::{
     BootstrapAckPacketContent, BootstrapPacketContent, CertificatePacketContent, DataPacketContent,
-    EvidencePacketContent, GroupStateUpdatePacketContent, LinePacketContent, PACKET_HEADER_LENGTH, Packet,
-    PacketHeader, SetupPacketContent, StateRequestPacketContent, UpdateUnavailablePacketContent,
-    longer_than_any_packet, packet_blocks,
+    DisplayNamePacketContent, EvidencePacketContent, GroupStateUpdatePacketContent, LinePacketContent,
+    PACKET_HEADER_LENGTH, Packet, PacketHeader, SetupPacketContent, StateRequestPacketContent,
+    UpdateUnavailablePacketContent, longer_than_any_packet, packet_blocks,
 };
 pub(crate) use reader::Reader;
 pub(crate) use session::{

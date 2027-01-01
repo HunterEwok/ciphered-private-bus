@@ -131,8 +131,24 @@ wire_enum! {
         Line = 0x09,
         /// `evidence` (format 9.14).
         Evidence = 0x0A,
+        /// `display_name` (format 9.15).
+        DisplayName = 0x0B,
     }
     // The library never goes through the kinds.
+    all #[cfg(test)]
+}
+
+wire_enum! {
+    /// `NamedParty`: whose name a display name packet carries (format 9.15).
+    pub(crate) NamedParty: u8 {
+        /// `sender`.
+        Sender = 1,
+        /// `receiver`.
+        Receiver = 2,
+        /// `group`.
+        Group = 3,
+    }
+    // The library never goes through the parties.
     all #[cfg(test)]
 }
 

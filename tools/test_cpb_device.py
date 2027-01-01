@@ -1250,6 +1250,76 @@ class UpdatePacketTest(unittest.TestCase):
             self.assertEqual(member.state_order[0], epoch)
 
 
+class DisplayNameTest(unittest.TestCase):
+    """How the captured devices give each other display names (format.md, Sections 6.3 and 9.15)."""
+
+    @staticmethod
+    def names(device: Device, event: str = "display_name_taken") -> list[str]:
+        """Whose names came to `device`, in order, by what became of them."""
+        return [told["named_party"] for told in device.events if told["event"] == event]
+
+    def test_the_host_names_the_group_and_the_member_after_a_certificate(self) -> None:
+        group = JoinedGroup((FIRST_NAME,))
+        (member,) = group.members
+        group.marked()
+        group.host.certify_with({})
+        group.network.run()
+        self.assertEqual(self.names(member), ["group", "receiver"])
+        self.assertEqual(member.own_name["name"], FIRST_NAME)
+        group.host.send_display_names = False
+        group.marked()
+        group.host.certify_with({})
+        group.network.run()
+        self.assertEqual(self.names(member), [])
+
+    def test_a_name_that_came_late_goes_to_whom_the_line_went(self) -> None:
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        first, second = group.members
+        name, first.own_name = first.own_name, None
+        group.marked()
+        first.start_session()
+        second.start_session()
+        group.host.send_display_names = False
+        group.network.run()
+        self.assertEqual(second.peers[first.reference].line_of_state, second.state_order)
+        self.assertEqual(self.names(second), [])
+        for _ in range(2):
+            first.receive(group.host.name, group.host.display_name_to(first.reference, "receiver", {}))
+            group.network.run()
+        self.assertEqual(first.own_name, name)
+        self.assertEqual(self.names(second), ["sender"])
+
+    def test_a_name_that_is_not_the_one_in_the_line_is_refused(self) -> None:
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        first, second = group.members
+        group.marked()
+        second.receive(first.name, first.display_name_to(second.reference, "sender", {"name": {"name": HOST_ADDRESS}}))
+        second.receive(first.name, first.display_name_to(second.reference, "sender", {"named_party": "group"}))
+        self.assertEqual(self.names(second, "display_name_refused"), ["sender", "group"])
+        later = first.group_state["group_state_number"] + NEXT_STATE_STEP
+        second.receive(first.name, first.display_name_to(second.reference, "sender", {"group_state_number": later}))
+        self.assertEqual(kinds(second).count("display_name_of_another_state"), 1)
+        second.peers[first.reference].line_of_state = None
+        second.receive(first.name, first.display_name_to(second.reference, "sender", {}))
+        self.assertEqual(self.names(second, "display_name_refused"), ["sender", "group", "sender"])
+        self.assertEqual(self.names(second), [])
+
+    def test_a_group_state_from_a_host_line_is_used_without_names(self) -> None:
+        """The member asks once, for the certificate, whether names come or not (Section 9.11)."""
+        group = JoinedGroup((FIRST_NAME,))
+        (member,) = group.members
+        group.network.gone.add(FIRST_NAME)
+        group.next_state()
+        group.network.gone.remove(FIRST_NAME)
+        group.host.send_display_names = False
+        group.marked()
+        member.start_session()
+        group.network.run()
+        self.assertEqual(member.state_order, group.host.state_order)
+        self.assertTrue(member.certificate_in_session)
+        self.assertFalse(member.asks_after_host_line)
+
+
 class NewGroupStateTest(unittest.TestCase):
     """How the captured devices go from one group state to the next (format.md, Sections 7.4, 7.5, 9.7,
     9.11 and 9.13)."""

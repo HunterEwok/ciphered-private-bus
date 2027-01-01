@@ -18,8 +18,8 @@
 use super::Core;
 use super::config::{Config, Limits};
 use super::events::{
-    EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_GROUP_STATE_ACCEPTED,
-    EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
+    EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_GROUP_DISPLAY_NAMES,
+    EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
 };
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
@@ -175,7 +175,11 @@ fn a_host_that_takes_a_group_state_of_another_host_is_a_member_once_it_is_writte
     assert!(
         matches!(
             host.events[..],
-            [Event::HostLost, Event::GroupStateAccepted { group_state_number: LATER, role: Role::Member, .. }]
+            [
+                Event::HostLost,
+                Event::GroupStateAccepted { group_state_number: LATER, role: Role::Member, .. },
+                Event::GroupDisplayNames { group_state_number: LATER, role: Role::Member, .. }
+            ]
         ),
         "{:?}",
         host.events
@@ -1127,7 +1131,7 @@ fn a_host_with_no_room_for_all_the_events_of_the_loss_stays_the_host_and_then_go
     assert_eq!((state.role, state.ready, state.group_state_number), (Role::Member, false, Some(LATER)));
     assert_eq!((state.host_number, host.core.certify_group_state(MESSAGE_TIME)), (None, Err(Status::NotHost)));
     let kinds = host.event_kinds();
-    let end = [EVENT_KIND_HOST_LOST, EVENT_KIND_GROUP_STATE_ACCEPTED];
+    let end = [EVENT_KIND_HOST_LOST, EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_GROUP_DISPLAY_NAMES];
     assert!(kinds.ends_with(&end), "{kinds:?}");
 }
 

@@ -23,10 +23,11 @@ use core::cmp::Ordering;
 use super::failure::{Failure, SECTION_PARTS, here};
 use super::group::{self, ReadLine};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
+use super::name_packets::{NameHash, NamesOwed, kept_name_hash};
 use super::names::{LogLevel, Rule};
 use super::peers::{
-    GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, MarksReported, Peer, PeerLink, PeerMarks, Pipe,
-    peer_bytes,
+    GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, MarksReported, NameReport, Peer, PeerLink, PeerMarks,
+    Pipe, peer_bytes,
 };
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
@@ -188,6 +189,8 @@ fn length_written(announcement: &Announcement<'_>, suite: CipherSuite) -> Result
 pub(super) struct LineFacts {
     pub(super) line_index: Option<LineIndex>,
     pub(super) link: PeerLink,
+    /// `display_name_hash` of the line, if the device has one.
+    pub(super) name_hash: Option<NameHash>,
 }
 
 impl Core<'_> {
@@ -516,8 +519,11 @@ impl Core<'_> {
         } else {
             (self.own_line_facts()?.0.line.line.permissions.contains(held.host), true)
         };
-        let facts =
-            LineFacts { line_index: Some(held.host), link: PeerLink { is_host: true, may_send_to, may_receive_from } };
+        let facts = LineFacts {
+            line_index: Some(held.host),
+            link: PeerLink { is_host: true, may_send_to, may_receive_from },
+            name_hash: Some(self.held_host_name_hash()?),
+        };
         self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)?;
         self.owe_evidence_to_host();
         Ok(())
@@ -558,6 +564,7 @@ impl Core<'_> {
                 may_send_to: true,
                 may_receive_from: held.is_receiver_in(&line.permissions),
             },
+            name_hash: Some(kept_name_hash(line.display_name_hash)?),
         };
         self.take_checked_announcement(from, announcement, MemberKey::Hosted(line_index), facts, device)
     }
@@ -644,7 +651,8 @@ impl Core<'_> {
             // permission links the two any longer, so their pipe ends and its session is not held
             // any more (format 7.2, 7.5).
             if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
-                self.take_place(slot, Some(their_index), PeerLink::default())?;
+                let facts = LineFacts { line_index: Some(their_index), link: PeerLink::default(), name_hash: None };
+                self.take_place(slot, facts)?;
                 self.step(SECTION_ANNOUNCEMENT, here!());
             }
             return Err(discard(Rule::Permission, here!()));
@@ -661,6 +669,7 @@ impl Core<'_> {
                 may_send_to: held.is_host() || own_permits,
                 may_receive_from: their_permits,
             },
+            name_hash: Some(kept_name_hash(line.line.display_name_hash)?),
         };
         self.take_checked_announcement(
             from,
@@ -777,7 +786,7 @@ impl Core<'_> {
         }
         // The line of a session held, which came in the announcement, gives the place of the
         // device in a later group state held (format 9.13).
-        if !new_session && self.place_unknown(slot) && !self.take_place(slot, facts.line_index, facts.link)? {
+        if !new_session && self.place_unknown(slot) && !self.take_place(slot, facts)? {
             self.step(SECTION_ANNOUNCEMENT, here!());
             return Ok(());
         }
@@ -882,15 +891,19 @@ impl Core<'_> {
         let bytes = peer_bytes(self.areas.peer_bytes, held.suite, slot).ok_or_else(|| internal(here!()))?;
         bytes.session_key.copy_from_slice(announcement.session_key());
         let entry = self.peer_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
-        let (address_count, last_received, display_name) = entry
-            .peer
-            .as_ref()
-            .map_or((0, 0, None), |peer| (peer.address_count, peer.last_received, peer.display_name));
+        let (address_count, last_received, display_name, name_report) =
+            entry.peer.as_ref().map_or((0, 0, None, NameReport::NotTaken), |peer| {
+                let name = peer.name_under(facts.name_hash);
+                // A name that no event has said yet goes on waiting for room.
+                let waits = name.is_some() && !peer.place_unknown && peer.name_report == NameReport::Owed;
+                let report = if waits { NameReport::Owed } else { NameReport::NotTaken };
+                (peer.address_count, peer.last_received, name, report)
+            });
         // A change not reported yet is reported in the new session; of a device whose place was not known,
         // nothing was to report.
         let unreported = entry.peer.as_ref().filter(|peer| !peer.place_unknown).map(|peer| peer.reported);
         let (suspended, key_revoked) = self.certificate_marks(facts.line_index);
-        let reported = unreported.unwrap_or(MarksReported { suspended, key_revoked, name_owed: false });
+        let reported = unreported.unwrap_or(MarksReported { suspended, key_revoked });
         let marks = PeerMarks { suspended, key_revoked, key_copied: false };
         let closing_from = self.closing_from(epoch);
         let entry = self.peer_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
@@ -904,6 +917,9 @@ impl Core<'_> {
             last_received,
             address_count,
             display_name,
+            name_hash: facts.name_hash,
+            name_report,
+            names_owed: NamesOwed::default(),
             announcement_length: 0,
             line_held: false,
             place_unknown: false,

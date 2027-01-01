@@ -23,7 +23,7 @@ use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, EPOCH_STEP, TestGroup, key_pair_from};
 use super::unit_manage_support::*;
-use super::unit_packets_support::{device_private, sealed_by};
+use super::unit_packets_support::{CERTIFICATE_PACKETS, device_private, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
 use super::unit_support::*;
@@ -54,8 +54,8 @@ const SUITE_LENGTH: usize = 2;
 /// The bit flipped to make another value of a field.
 const FLIPPED_BIT: u8 = 1;
 /// The packets the host sends a member after it revokes a key the member exchanges packets with:
-/// the certificate and the evidence.
-const TEST_EVIDENCE_PACKETS: u8 = 2;
+/// the certificate, its two names and the evidence.
+const TEST_EVIDENCE_PACKETS: u8 = 4;
 /// The length of the transfer the tests try to open.
 const TRANSFER_LENGTH: u32 = 64;
 /// The application protocol of that transfer.
@@ -1290,11 +1290,11 @@ fn the_host_sends_evidence_only_to_members_that_exchange_packets_with_the_copied
     assert!(events_of(&mut nodes[EVIDENCE_HOST]).contains(&Event::CopiedKeyEvidence { device: first }));
     let certificate = poll_record(&mut nodes[EVIDENCE_HOST].core).unwrap();
     written(&mut nodes[EVIDENCE_HOST], &certificate);
-    // One poll of everything waiting: a certificate to each member left, the evidence only to the
+    // One poll of everything waiting: a certificate and two names to each member left, the evidence only to the
     // one that exchanges packets with the copied device.
     let sent = collect(&mut nodes);
     let to = |position: usize| sent.iter().filter(|message| reaches(&nodes, message, position)).count();
-    assert_eq!((to(FIRST), to(APART), to(BESIDE)), (0, 1, usize::from(TEST_EVIDENCE_PACKETS)));
+    assert_eq!((to(FIRST), to(APART), to(BESIDE)), (0, CERTIFICATE_PACKETS, usize::from(TEST_EVIDENCE_PACKETS)));
     let beside: Vec<Vec<u8>> =
         sent.iter().filter(|message| reaches(&nodes, message, BESIDE)).map(|message| message.bytes.clone()).collect();
     for bytes in &beside {

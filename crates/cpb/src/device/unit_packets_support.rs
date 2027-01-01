@@ -29,6 +29,9 @@ use crate::codec::{
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::tests::sign_signed;
 
+/// The packets in which the host gives a group member a certificate: that, and the names of the group and of the
+/// member after it (format 9.15).
+pub(super) const CERTIFICATE_PACKETS: usize = 3;
 /// A minor version later than the library's own, whose messages may carry a tail (format 3.3).
 pub(super) const LATER_MINOR_VERSION: u8 = OWN_MINOR_VERSION + 1;
 

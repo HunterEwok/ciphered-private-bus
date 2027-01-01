@@ -414,7 +414,7 @@ mod tests {
     const COPY: u64 = 10;
 
     fn look(key: &[u8], role: cpb_role, group_state: (u16, u32), (peer, held): (&[u8], u32)) -> Look {
-        let peer_look = PeerLook { boot_count: held, may_send_to: true, may_receive_from: false };
+        let peer_look = PeerLook { boot_count: held, may_send_to: true, may_receive_from: false, has_a_name: true };
         Look {
             reference: key.to_vec(),
             role,

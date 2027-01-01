@@ -23,7 +23,7 @@ use super::unit_bootstrap_support::*;
 use super::unit_group_support::Bytes;
 use super::unit_manage_support::OwnerKeys;
 use super::unit_packets_support::device_private;
-use super::unit_pipes_support::{Node, collect, memories};
+use super::unit_pipes_support::{Node, memories};
 use super::unit_session_support::START;
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{AnyMessage, MAX_TAIL_LENGTH, MessageKind, Number, OWN_MINOR_VERSION};
@@ -289,28 +289,6 @@ fn an_announcement_with_too_long_a_tail_is_not_taken() {
     let slot = nodes[NEW].core.peer_slot(device.as_bytes()).unwrap();
     assert_eq!(nodes[NEW].core.peer_table[slot].peer.as_ref().unwrap().announcement_length, 0);
     assert_eq!(deliver(&mut nodes, NEW, HOST, &whole.bytes), Ok(()));
-}
-
-#[test]
-fn the_names_that_no_host_line_brought_are_asked_of_the_host_in_a_new_pipe() {
-    let mut memories = memories(&bootstrap_config(), THREE);
-    let (mut nodes, _) = host_new_and_member(&mut memories);
-    nodes[OTHER].core.group.as_mut().unwrap().names = false;
-    assert!(!nodes[OTHER].core.state_request_owed);
-    nodes[HOST].core.start_session(START).unwrap();
-    let mut asked = false;
-    for _ in 0..MOST_ROUNDS {
-        for node in &mut nodes {
-            store_all(node);
-        }
-        asked |= nodes[OTHER].core.state_request_owed;
-        let messages = collect(&mut nodes);
-        for message in messages {
-            deliver_all(&mut nodes, core::slice::from_ref(&message));
-            asked |= nodes[OTHER].core.state_request_owed;
-        }
-    }
-    assert!(asked);
 }
 
 #[test]

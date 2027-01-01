@@ -145,7 +145,7 @@ impl Core<'_> {
             group_state_hash,
             certificate: None,
             generation: record.generation,
-            names: false,
+            group_name: false,
             own_name: false,
             hosts: None,
         })

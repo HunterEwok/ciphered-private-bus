@@ -65,3 +65,5 @@ interrupted-startup
 failed-request-again 1
 new-device-without-a-seed
 rest
+line-learnt-late
+rest

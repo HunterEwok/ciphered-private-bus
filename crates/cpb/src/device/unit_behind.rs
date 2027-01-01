@@ -36,8 +36,8 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    AnyMessage, HostLine, LineIndex, LinePacketContent, NamedLine, Number, OwnerKeyUpdate, PacketContent,
-    SessionAnnouncement, SetupPacketContent, StateRequestPacketContent,
+    AnyMessage, HostLine, LineIndex, LinePacketContent, Number, OwnerKeyUpdate, PacketContent, SessionAnnouncement,
+    SetupPacketContent, StateRequestPacketContent,
 };
 use crate::status::Status;
 
@@ -406,10 +406,9 @@ fn a_host_between_epochs_serves_the_members_of_both_epochs() {
     assert_eq!(open(&mut nodes, &second), Ok(()));
     let own_line = groups[0].own_line_record(LineIndex::FIRST);
     let record = decode_own_line(&own_line, &config).unwrap();
-    let named_line = NamedLine { line: record.line.line, name: record.name.unwrap() };
     let contents = [
         PacketContent::StateRequest(StateRequestPacketContent { group_state_number: EARLIER }),
-        PacketContent::Line(LinePacketContent { group_state_number: EARLIER, named_line }),
+        PacketContent::Line(LinePacketContent { group_state_number: EARLIER, line: record.line.line }),
         PacketContent::Setup(SetupPacketContent {
             group_state_number: EARLIER,
             transfer_number: Number::FIRST,

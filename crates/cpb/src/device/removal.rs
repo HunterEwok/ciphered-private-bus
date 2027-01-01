@@ -23,6 +23,7 @@ use super::failure::{Failure, here};
 use super::group;
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, proven_line_at};
 use super::log::KeyReference;
+use super::name_packets::{NameHash, kept_name_hash};
 use super::names::Rule;
 use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, Refusal};
@@ -230,13 +231,22 @@ impl Core<'_> {
 
     /// The key reference of the host of the group state held.
     pub(super) fn held_host_reference(&self) -> Result<KeyReference, Failure> {
+        self.reference(label::KEY_REFERENCE, self.held_host_line()?.line.line.member_key)
+    }
+
+    /// `display_name_hash` of the line of the host of the group state held.
+    pub(super) fn held_host_name_hash(&self) -> Result<NameHash, Failure> {
+        kept_name_hash(self.held_host_line()?.line.line.display_name_hash)
+    }
+
+    /// The line of the host of the group state held, from its record.
+    fn held_host_line(&self) -> Result<group::ReadLine<'_>, Failure> {
         let bytes = self
             .group_records
             .host_line
             .and_then(|length| self.areas.host_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
-        let host = group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.line;
-        self.reference(label::KEY_REFERENCE, host.line.line.member_key)
+        Ok(group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.line)
     }
 
     /// Host: takes an `AnnouncementWithState` from `from`, whose whole bytes are `bytes`, after the

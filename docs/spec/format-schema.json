@@ -3832,6 +3832,10 @@
         {
           "name": "evidence",
           "value": 10
+        },
+        {
+          "name": "display_name",
+          "value": 11
         }
       ],
       "size": {
@@ -4372,35 +4376,35 @@
           "width": 4
         },
         {
-          "name": "named_line",
-          "type": "NamedLine",
+          "name": "line",
+          "type": "ProvenLine",
           "kind": "struct"
         }
       ],
       "size": {
         "0x0001": {
-          "min": 146,
-          "max": 9104
+          "min": 112,
+          "max": 8816
         },
         "0x0002": {
-          "min": 1393,
-          "max": 10351
+          "min": 1359,
+          "max": 10063
         },
         "0x0003": {
-          "min": 2033,
-          "max": 10991
+          "min": 1999,
+          "max": 10703
         },
         "0x0004": {
-          "min": 2689,
-          "max": 11903
+          "min": 2655,
+          "max": 11615
         },
         "0x0005": {
-          "min": 145,
-          "max": 9103
+          "min": 111,
+          "max": 8815
         },
         "0x0006": {
-          "min": 146,
-          "max": 9104
+          "min": 112,
+          "max": 8816
         }
       }
     },
@@ -4445,6 +4449,108 @@
         "0x0006": {
           "min": 621,
           "max": 879
+        }
+      }
+    },
+    {
+      "name": "NamedParty",
+      "kind": "enum",
+      "section": "9.15",
+      "width": 1,
+      "values": [
+        {
+          "name": "sender",
+          "value": 1
+        },
+        {
+          "name": "receiver",
+          "value": 2
+        },
+        {
+          "name": "group",
+          "value": 3
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0002": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0003": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0004": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0005": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0006": {
+          "min": 1,
+          "max": 1
+        }
+      }
+    },
+    {
+      "name": "DisplayNamePacketContent",
+      "kind": "struct",
+      "section": "9.15",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "named_party",
+          "type": "NamedParty",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "name",
+          "type": "SaltedName",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 40,
+          "max": 294
+        },
+        "0x0002": {
+          "min": 40,
+          "max": 294
+        },
+        "0x0003": {
+          "min": 40,
+          "max": 294
+        },
+        "0x0004": {
+          "min": 40,
+          "max": 294
+        },
+        "0x0005": {
+          "min": 40,
+          "max": 294
+        },
+        "0x0006": {
+          "min": 40,
+          "max": 294
         }
       }
     },

@@ -54,6 +54,7 @@ mod long_message;
 mod manage;
 pub mod manage_records;
 pub mod messages;
+mod name_packets;
 pub mod names;
 mod new_host;
 mod packets;
@@ -162,6 +163,8 @@ mod unit_long_message;
 mod unit_manage;
 #[cfg(test)]
 mod unit_manage_support;
+#[cfg(test)]
+mod unit_name_packets;
 #[cfg(test)]
 mod unit_new_host;
 #[cfg(test)]
@@ -1065,6 +1068,8 @@ pub struct Core<'m> {
     /// The number of the group state held, if its display names came after it or with the records given back,
     /// and are not reported yet.
     names_to_report: Option<Number>,
+    /// The records of the group state held that are written again with a display name.
+    name_records: name_packets::NameRecords,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
     /// An end of the part the device has in the group, whose record is being written (see
@@ -1176,6 +1181,7 @@ impl<'m> Core<'m> {
             state_request_owed: false,
             next_records_wait: false,
             names_to_report: None,
+            name_records: name_packets::NameRecords::default(),
             pending_state: None,
             pending_ending: None,
             pending_epoch: None,
@@ -2251,7 +2257,7 @@ impl<'m> Core<'m> {
         self.group = group;
         if self.phase == Phase::Loading {
             // The application has no names after a restart: once for it, not for each session.
-            self.names_to_report = group.filter(|held| held.names).map(|held| held.group_state_number);
+            self.names_to_report = group.filter(HeldGroup::has_names).map(|held| held.group_state_number);
         }
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
@@ -2272,6 +2278,7 @@ impl<'m> Core<'m> {
         self.next_records_wait = false;
         self.retry_evidence_records();
         self.group_record.retry();
+        self.name_records.retry();
         self.retry_ending();
         self.retry_admission_requests();
         self.retry_shown_records();
@@ -2301,6 +2308,8 @@ impl<'m> Core<'m> {
         }
         self.state_version = state_version;
         self.phase = Phase::Stopped(reason);
+        // Names that wait for room are not reported of a group in which the core takes no further step.
+        self.names_to_report = None;
         // Nothing of a transfer is reported after the core stopped.
         self.clear_transfers();
         self.end_own_session();
@@ -2408,6 +2417,7 @@ impl<'m> Core<'m> {
     fn record_index(&self, content: StoreContent) -> Result<u32, Status> {
         Ok(match content {
             StoreContent::Generation { .. } => self.next_index(),
+            StoreContent::HeldName { index, .. } => index,
             StoreContent::CopiedEvidence { slot }
             | StoreContent::CopiedReference { slot }
             | StoreContent::DeleteCopiedEvidence { slot }
@@ -2453,7 +2463,7 @@ impl<'m> Core<'m> {
                 (RecordKind::CopiedKeyEvidence, copied::EVIDENCE_FORM, false)
             }
             StoreContent::CopiedReference { .. } => (RecordKind::CopiedKeyReference, copied::REFERENCE_FORM, false),
-            StoreContent::Generation { kind, .. } => {
+            StoreContent::Generation { kind, .. } | StoreContent::HeldName { kind, .. } => {
                 (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
             }
             // The version of a group copy stands in its message.
@@ -2491,6 +2501,8 @@ impl<'m> Core<'m> {
         self.check_serves()?;
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         if self.store.lending().is_none() {
+            // The areas hold the group state held now: a record of the one before would get its bytes.
+            self.drop_names_of_another_state();
             let next = StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other));
             let Some((slot, content)) = next else {
                 return Ok(None);
@@ -2616,14 +2628,18 @@ impl<'m> Core<'m> {
                 out.copy_from_slice(self.areas.next_group.get(..length).ok_or(Status::Internal)?);
                 Ok((content, length))
             }
-            StoreContent::Generation { kind, .. } => {
-                // Made when the group state was offered; unchanged while it is being written.
+            StoreContent::Generation { kind, .. } | StoreContent::HeldName { kind, .. } => {
+                // Those of the next generation were made when the group state was offered, and are unchanged while
+                // they are written.
+                let is_held = matches!(content, StoreContent::HeldName { .. });
                 let areas = &mut self.areas;
                 let lengths = self.group_records;
-                let (source, length): (&[u8], _) = match kind {
-                    RecordKind::GroupState => (areas.next_group_state, lengths.next_group_state),
-                    RecordKind::OwnLine => (areas.next_own_line, lengths.next_own_line),
-                    RecordKind::HostLine => (areas.next_host_line, lengths.next_host_line),
+                let (source, length): (&[u8], _) = match (kind, is_held) {
+                    (RecordKind::GroupState, false) => (areas.next_group_state, lengths.next_group_state),
+                    (RecordKind::OwnLine, false) => (areas.next_own_line, lengths.next_own_line),
+                    (RecordKind::HostLine, false) => (areas.next_host_line, lengths.next_host_line),
+                    (RecordKind::GroupState, true) => (areas.group_state, lengths.group_state),
+                    (RecordKind::OwnLine, true) => (areas.own_line, lengths.own_line),
                     _ => return Err(Status::Internal),
                 };
                 let length = length.ok_or(Status::Internal)?;
@@ -2698,6 +2714,9 @@ impl<'m> Core<'m> {
                     self.note_member_record(kind, self.next_index(), true);
                 }
                 self.generation_record_stored(kind, generation, written);
+            }
+            (StoreContent::HeldName { kind, generation, .. }, written) => {
+                self.name_record_stored(kind, generation, written);
             }
             (StoreContent::NextGroup, written) => self.next_group_stored(written),
             (StoreContent::Managed(record), written) => self.managed_record_stored(record, written),
@@ -2940,6 +2959,7 @@ impl<'m> Core<'m> {
         self.state_request_owed = false;
         self.next_records_wait = false;
         self.names_to_report = None;
+        self.name_records = name_packets::NameRecords::default();
         self.pending_state = None;
         self.drop_ending();
         self.drop_next_group();

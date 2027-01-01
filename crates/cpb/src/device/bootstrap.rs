@@ -24,7 +24,7 @@ use super::peers::Peer;
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::short_code_host::SECTION_SHORT_CODE;
 use super::transmit::{Lending, TransportAddress};
-use crate::codec::{AnyMessage, KEY_POINTER_LENGTH, MessageKind, PacketContent, PacketHeader};
+use crate::codec::{AnyMessage, KEY_POINTER_LENGTH, MessageKind, NamedParty, PacketContent, PacketHeader};
 use crate::limits::FailedOpen;
 
 /// The section of the bootstrap packets.
@@ -164,17 +164,18 @@ impl Core<'_> {
         if refused { Err(Discard::new(Rule::None, SECTION_WAITING, here!()).into()) } else { Ok(()) }
     }
 
-    /// Discards at a bootstrapped device the packets that only a group member takes: it takes the line of
-    /// the host and a group state update that names it (C.3, bootstrapped device). At the host, every packet
-    /// of a device it bootstrapped and no group state names.
+    /// Discards at a bootstrapped device the packets that only a group member takes: it takes the line and the
+    /// own display name of the host and a group state update that names it (C.3, bootstrapped device). At the
+    /// host, every packet of a device it bootstrapped and no group state names.
     pub(super) fn check_packet_for_bootstrapped(
         &self,
         content: &PacketContent<'_>,
         device: KeyReference,
-        sender_is_bootstrapped: bool,
+        (sender_is_host, sender_is_bootstrapped): (bool, bool),
     ) -> Result<(), Refusal> {
         let taken = match content {
             PacketContent::Line(_) => true,
+            PacketContent::DisplayName(name) => sender_is_host && name.named_party == NamedParty::Sender,
             PacketContent::GroupStateUpdate(update) => !update.own_line.is_empty(),
             _ => false,
         };

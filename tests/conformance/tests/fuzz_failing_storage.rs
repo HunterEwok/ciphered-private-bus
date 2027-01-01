@@ -20,6 +20,9 @@
 //! One of its steps makes what chance seldom does: the group owner decides on a request, the deletion of its
 //! record fails, another new device arrives, and the host loses its power and starts from both records. The run
 //! says in how many of its schedules a host did.
+//! In both, a device also misses a group state with another name of the group and begins a session: the `HostLine` of
+//! the host leaves out the names, so the device stores them when they come, while requests fail and wait. The devices
+//! of the second fuzzer may miss the first one that names them, and lack their own name as well.
 //! After its steps a request that the host reported holding, and that nobody decided, is still held, none is of
 //! a device that the group state names, and the group owner admits all that wait.
 //!
@@ -57,8 +60,8 @@ use cpb_conformance::tally::{Stage, Tally, Weight};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::world::StorePolicy;
-use cpb_simulator::{Faults, Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_status};
+use cpb_simulator::{Faults, NamePackets, Participant, Random, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status};
 
 /// The seed of the runs of a group, unless `CPB_FUZZ_SEED` gives another; each schedule mixes in its number.
 const SEED: u64 = 0x5354_4F52_4147_4531;
@@ -94,6 +97,8 @@ const MOST_NEW_DEVICES_IN_ALL: usize = MOST_NEW_DEVICES + DEVICES_OF_A_KEPT_RECO
 const DEVICES_OF_A_KEPT_RECORD: usize = 2;
 /// The most messages delivered while a new device arrives without a loss.
 const DELIVERIES_OF_AN_ARRIVAL: usize = 200;
+/// The most messages delivered while a device does not hear of a group state, and again once it announced itself.
+const DELIVERIES_OF_A_MISSED_STATE: usize = 50;
 /// The group owner refuses one new device in this many and admits the others.
 const REFUSE_ONE_IN: u64 = 2;
 /// The display name that the group owner gives the group after a schedule.
@@ -118,6 +123,8 @@ enum Action {
     Suspension,
     /// The group owner approves a next group state.
     NextGroupState,
+    /// The same while one device hears of nobody; then it begins a new session and has time to catch up.
+    MissedGroupState,
     /// The group owner moves the group to the recovery key.
     OwnerKeyUpdate,
     /// The group owner makes a group member the host with the group copy saved last.
@@ -164,7 +171,7 @@ struct NewDevices {
 }
 
 /// The steps with new devices, weighted.
-const ACTIONS_WITH_NEW_DEVICES: [Action; 28] = [
+const ACTIONS_WITH_NEW_DEVICES: [Action; 32] = [
     Action::Deliver,
     Action::Deliver,
     Action::Deliver,
@@ -189,14 +196,18 @@ const ACTIONS_WITH_NEW_DEVICES: [Action; 28] = [
     Action::PowerFailure,
     Action::PowerFailure,
     Action::PowerFailure,
+    Action::Transfer,
+    Action::Transfer,
     Action::NewSession,
+    Action::MissedGroupState,
+    Action::MissedGroupState,
     Action::NextGroupState,
     Action::OwnerKeyUpdate,
     Action::NewHost,
 ];
 
 /// The steps of a group alone, weighted.
-const ACTIONS: [Action; 23] = [
+const ACTIONS: [Action; 25] = [
     Action::Deliver,
     Action::Deliver,
     Action::Deliver,
@@ -217,6 +228,8 @@ const ACTIONS: [Action; 23] = [
     Action::NextDeadline,
     Action::NextDeadline,
     Action::Suspension,
+    Action::MissedGroupState,
+    Action::MissedGroupState,
     Action::NextGroupState,
     Action::OwnerKeyUpdate,
     Action::NewHost,
@@ -409,6 +422,33 @@ fn decide(world: &mut World, random: &mut Random, group: &Group, new: &mut NewDe
     ))
 }
 
+/// Whether `device` has power and is a group member or the host.
+fn is_in_a_group(world: &mut World, device: usize) -> Result<bool, String> {
+    const ROLES: [cpb_role; 2] = [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST];
+    Ok(powered(world, device) && ROLES.contains(&world.devices.get_mut(device).ok_or("no such device")?.state()?.role))
+}
+
+/// The group owner approves a next group state while `device` hears of nobody; it then begins a new session, and the
+/// host brings it that group state with a `HostLine`, without the display names, which follow unless they are lost.
+/// Neither it nor the host waits for them to begin a transfer.
+fn misses_a_group_state(world: &mut World, group: &Group, device: usize, round: u64) -> Result<(), Failure> {
+    let participant = Participant::Device(device);
+    world.isolated.push(participant);
+    approve_next_name(world, group, group.host.device, round)?;
+    world.run_messages(DELIVERIES_OF_A_MISSED_STATE)?;
+    world.isolated.retain(|isolated| *isolated != participant);
+    world.start_session(device)?;
+    world.run_messages(DELIVERIES_OF_A_MISSED_STATE)?;
+    let reference = world.key_reference_of(device)?;
+    for (sender, receiver) in [(device, &group.host.reference), (group.host.device, &reference)] {
+        if is_in_a_group(world, sender)? {
+            send_a_transfer(world, sender, receiver)?;
+        }
+    }
+    world.run_messages(DELIVERIES_OF_A_MISSED_STATE)?;
+    Ok(())
+}
+
 /// Takes one step; the statuses of the calls are judged from the history afterwards.
 fn take(
     world: &mut World,
@@ -429,8 +469,12 @@ fn take(
             world.step()?;
         }
         Action::AnswerStores => answer_the_oldest(world, random, device)?,
-        Action::Transfer if is_member && device != other && powered(world, device) => {
-            send_a_transfer(world, device, &other_reference)?;
+        // A device that no group state names yet is no sender.
+        Action::Transfer if is_in_a_group(world, device)? => {
+            let (receiver, reference) = all.get(pick(random, all.len())).cloned().ok_or("no device")?;
+            if receiver != device {
+                send_a_transfer(world, device, &reference)?;
+            }
         }
         Action::NewSession => {
             world.start_session(device)?;
@@ -441,6 +485,9 @@ fn take(
         }
         Action::Suspension if other != host => suspend_or_cancel(world, random, host, &other_reference)?,
         Action::NextGroupState => approve_next_name(world, group, host, round).map_err(told)?,
+        Action::MissedGroupState if device != host => {
+            misses_a_group_state(world, group, device, round).map_err(told)?;
+        }
         Action::OwnerKeyUpdate => update_owner_key(world, group).map_err(told)?,
         Action::NewHost if is_member && device != host => {
             change_host(world, test, (group, new), device).map_err(told)?;
@@ -554,9 +601,10 @@ fn play(
     let mut world = World::new(seed);
     share_out(&mut world, suite)?;
     let mut group = group_with_members(&mut world, test, suite, MEMBERS)?;
-    world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
-    world.store_policy.wait_one_in = WAIT_ONE_IN;
     let mut random = Random::new(world.seed);
+    let names = NamePackets::chosen(&mut random);
+    world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true, names };
+    world.store_policy.wait_one_in = WAIT_ONE_IN;
     let mark = world.mark();
     let mut new = NewDevices { host_since: mark, ..NewDevices::default() };
     let mut steps = Vec::new();

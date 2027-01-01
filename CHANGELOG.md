@@ -27,6 +27,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Changed
 
+- A display name no longer has a say in whether two devices exchange transfers, and travels in a packet of its own, the
+  display name packet. Before, a device that did not hold its own name yet, because the packet with it was lost, could
+  not show other devices its line, and they discarded its transfers. The host now sends the names of the group and of a
+  group member after each certificate packet. The line packet no longer carries a name, so devices with this version
+  and with 1.0.0-rc.2 do not work together.
 - A device names the same check for a message that is longer than its area for messages as for one that fits it: a
   stopped device answers `CPB_CHECK_STOPPED`, and a link of an owner key update that runs past its list answers
   `CPB_CHECK_LENGTH`.

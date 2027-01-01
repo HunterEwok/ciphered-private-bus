@@ -291,7 +291,9 @@ the first time, has to be accepted where the interface shows that every conditio
 Where a condition does not show, such as whether a group member holds the line of another, the packet is
 not judged. The fuzzers of schedules and of lives say how many packets they judged and which condition kept
 the others out, and that of lives fails if there were none; `tests/conformance/tests/owed_packets.rs` checks that in a group that
-nothing disturbs every packet is judged.
+nothing disturbs every packet is judged. A display name is for people, and no exchange waits for one (Sections 6.3 and
+9.15): none of these checks asks whether a device holds a name, and a display name packet that is lost, late or
+repeated excuses nothing. `tests/conformance/tests/display_name_packets.rs` plays each of these cases on its own.
 
 A third part (`tests/conformance/src/deliveries.rs`) looks at the message each event came from, which no
 snapshot tells: a device takes the bytes of a setup or data packet at most once, whatever began or ended
@@ -375,7 +377,10 @@ answer: every device has to start again from the records it holds. Requests for 
 the order in which the core made them, those for different records in any order. One of its two fuzzers also
 bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
-many of its schedules a host started from both records. `fuzz_storage_faults.rs` lets one store request go
+many of its schedules a host started from both records. In both a device misses a group state and takes it from
+a `HostLine`, so that it stores the display names when they come, while requests fail and the power is lost;
+`tests/conformance/tests/display_name_records.rs` takes each store request of the two names on its own.
+`fuzz_storage_faults.rs` lets one store request go
 wrong in each of its runs: a group goes through one act, such as an admission or a new host, some of them also
 after an owner key update, another new host or an approval whose group copy was not saved, and that write or deletion fails, or the device loses its power
 right before it, right after it, or before it while the requests that wait with it are carried out; or the
@@ -400,7 +405,8 @@ devices of an attacker: the host is a core device or a captured one and two more
 members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
 takes the revocations back, a captured device passes on in its own session what the host signed, and the
 attacker gives earlier messages again, to their receiver or to another device, brings an owner key update
-alone, cuts a device off and starts a copy of one. The storage of a core device fails or loses its power at a request,
+alone, cuts a device off and starts a copy of one. In a part of the lives the network treats the display name packets in a
+way of their own: it loses all of them, or loses, repeats and reorders them where the others arrive in order. The storage of a core device fails or loses its power at a request,
 its application is slow to confirm its records, to send its messages or to take its events, and a device runs
 out of sessions. Each life takes about half of these kinds of steps, and at least one of the stories
 (`Move::STORIES` in `conformance/src/lives.rs`), which are several steps in a row, such as a device that hears what
@@ -469,6 +475,7 @@ A run that finds nothing says little as long as nobody knows what it tried. The 
 | --- | --- |
 | `moves` | for each kind of move, how often it was `taken`, and how often it `changed` something: a device did more than answer the call |
 | `lives_by_moves_that_changed` | the lives by their length: how many moves changed something, without those that only deliver messages |
+| `lives_with_a_transfer_without_a_name` | the lives in which a device took a transfer of another whose display name it did not hold |
 | `store_faults` | for each way in which a store request goes wrong and each kind of record, how many were `planned`; the requests they `met`; how many another one `replaced`, and how many `never_came` about |
 | `store_requests` | for each kind of record, what became of the requests to write and to delete it |
 | `statuses`, `refusals`, `events` | the statuses each function returned, the checks by which messages were refused, and the events |
@@ -537,7 +544,8 @@ of its kind is.
 A life of a group of core devices can be written down, and the same text gives the same life
 (`conformance/src/scripts.rs`): a line each for the cipher suite, how the group stands at the beginning, what the
 network does with the messages, how the life ends and the seed of the random values of the devices, and then a line
-for each step, whose name the numbers of its choices follow. A step is one of a random life that needs no captured
+for each step, whose name the numbers of its choices follow. The network `loses`, `repeats` or `reorders` messages, and
+`loses-names` or `disturbs-names`, the display name packets alone. A step is one of a random life that needs no captured
 device, the delivery or the loss of one message, or a store request that goes wrong: `store-fault` for one of the next
 requests by its number, `record-fault` for the next one of a device of one role for a record of one kind, which means
 the same when a library asks for its records in another order:

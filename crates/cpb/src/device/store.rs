@@ -38,6 +38,16 @@ pub(crate) enum StoreContent {
         /// The generation.
         generation: u32,
     },
+    /// `CPB_RECORD_GROUP_STATE` or `CPB_RECORD_OWN_LINE` of the group state held, from its area, written again
+    /// with a display name that came after it (see [`super::name_packets`]).
+    HeldName {
+        /// Which of the two.
+        kind: super::names::RecordKind,
+        /// The record index of the group state held.
+        index: u32,
+        /// Its generation.
+        generation: u32,
+    },
     /// `CPB_RECORD_GROUP` of the epoch held, which a group state of a later epoch brought.
     Group,
     /// `CPB_RECORD_GROUP` of the next epoch, from the area that holds it (format 6.5).

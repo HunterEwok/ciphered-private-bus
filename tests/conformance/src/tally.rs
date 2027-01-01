@@ -104,6 +104,8 @@ type Times<Thing> = BTreeMap<Thing, u64>;
 struct Counts {
     lives: u64,
     lives_with_a_finding: u64,
+    /// Those in which a device took a transfer of another whose display name it did not hold.
+    lives_without_a_name: u64,
     seconds: BTreeMap<Stage, Duration>,
     moves: BTreeMap<String, Taken>,
     /// How many lives had so many moves that changed something and were more than a delivery.
@@ -150,6 +152,11 @@ impl Counts {
         situations
     }
 
+    /// How many transfers a device took without holding the display name of the sender.
+    fn without_a_name(&self) -> u64 {
+        self.rare.get(&Rare::TransferWithoutAName).copied().unwrap_or(0)
+    }
+
     fn to_value(&self, test: &str) -> Value {
         let seconds = Stage::ALL.iter().map(|(stage, name)| {
             // JSON of the suite has whole numbers only.
@@ -183,6 +190,7 @@ impl Counts {
             ("test", Value::Text(test.to_owned())),
             ("lives", number(self.lives)),
             ("lives_with_a_finding", number(self.lives_with_a_finding)),
+            ("lives_with_a_transfer_without_a_name", number(self.lives_without_a_name)),
             ("milliseconds", table(seconds)),
             ("moves", table(moves)),
             ("lives_by_moves_that_changed", times_of(&self.lengths, ToString::to_string)),
@@ -323,6 +331,8 @@ pub enum Weight {
 struct LifeSoFar {
     reached: Reached,
     moves: u64,
+    /// How many transfers without a display name the run had come to when the life began.
+    without_a_name_before: u64,
     /// The keys that the group state names, and those that an earlier one named.
     named: BTreeSet<Vec<u8>>,
     removed: BTreeSet<Vec<u8>>,
@@ -410,7 +420,7 @@ impl Tally {
         if self.counts_nothing() {
             return;
         }
-        self.life = LifeSoFar::begin(world);
+        self.life = self.begun(world);
         let steps = Steps::begin(world);
         let Some(inner) = world.observer.take() else { return };
         let watch = Watch {
@@ -427,8 +437,13 @@ impl Tally {
     /// Another life begins where the one before ended, in the same world.
     pub fn life_goes_on(&mut self, world: &World) {
         if !self.counts_nothing() {
-            self.life = LifeSoFar::begin(world);
+            self.life = self.begun(world);
         }
+    }
+
+    /// A life that begins where `world` stands.
+    fn begun(&self, world: &World) -> LifeSoFar {
+        LifeSoFar { without_a_name_before: self.counts.borrow().without_a_name(), ..LifeSoFar::begin(world) }
     }
 
     /// Where `world` stands before a move; none if nothing is counted.
@@ -514,6 +529,8 @@ impl Tally {
         let mut counts = self.counts.borrow_mut();
         counts.lives = counts.lives.saturating_add(1);
         counts.lives_with_a_finding = counts.lives_with_a_finding.saturating_add(u64::from(has_a_finding));
+        let went_without_a_name = counts.without_a_name() > life.without_a_name_before;
+        counts.lives_without_a_name = counts.lives_without_a_name.saturating_add(u64::from(went_without_a_name));
         count(&mut counts.lengths, life.moves);
         for (name, situations) in &self.kept {
             let times = counts.kept.entry(name.clone()).or_default();

@@ -29,8 +29,8 @@ use super::unit_packets_support::*;
 use super::unit_pipes_support::*;
 use super::unit_support::*;
 use crate::codec::{
-    DisplayName, LineIndex, LinePacketContent, LineSet, MAX_TAIL_LENGTH, NamedLine, Number, PacketContent, PacketKind,
-    Reader, StateRequestPacketContent, UpdateUnavailablePacketContent,
+    LineIndex, LinePacketContent, LineSet, MAX_TAIL_LENGTH, Number, PacketContent, PacketKind, Reader,
+    StateRequestPacketContent, UpdateUnavailablePacketContent,
 };
 use crate::crypto::suite_crypto;
 use crate::limits::{FailedOpenCounter, SealCounter};
@@ -407,11 +407,8 @@ fn line_packet_of(nodes: &mut [Node<'_>], from: usize, to: usize) -> Vec<u8> {
     let records = nodes[from].core.group_records.own_line.unwrap();
     let own_line = nodes[from].core.areas.own_line[..records].to_vec();
     let record = super::group::decode_own_line(&own_line, nodes[from].core.config()).unwrap();
-    let (line, name) = (record.line, record.name.unwrap());
-    let content = PacketContent::Line(LinePacketContent {
-        group_state_number: TEST_GROUP_STATE_NUMBER,
-        named_line: NamedLine { line: line.line, name },
-    });
+    let content =
+        PacketContent::Line(LinePacketContent { group_state_number: TEST_GROUP_STATE_NUMBER, line: record.line.line });
     let device = nodes[to].device();
     sealed_by(&mut nodes[from].core, &device, &content)
 }
@@ -565,8 +562,6 @@ const LINES_BEYOND: u16 = 8;
 const OTHER_HASH_BYTE: u8 = 0x6E;
 /// The byte of the tail of a certificate of a later minor version.
 const TAIL_BYTE: u8 = 0x7A;
-/// A display name no line of the tests hashes.
-const OTHER_NAME: &[u8] = b"not the name of the line";
 
 #[test]
 fn a_certificate_of_another_group_or_of_a_wrong_form_is_discarded_and_the_longest_taken() {
@@ -991,13 +986,10 @@ fn a_line_packet_is_taken_only_as_format_9_13_says() {
     let config = *nodes[FIRST].core.config();
     let (first_record, second_record) = (own_line_of(&nodes, FIRST), own_line_of(&nodes, SECOND));
     let record = super::group::decode_own_line(&first_record, &config).unwrap();
-    let (line, name) = (record.line, record.name.unwrap());
+    let line = record.line;
     let record = super::group::decode_own_line(&second_record, &config).unwrap();
-    let (second_line, second_name) = (record.line, record.name.unwrap());
-    let good = LinePacketContent {
-        group_state_number: TEST_GROUP_STATE_NUMBER,
-        named_line: NamedLine { line: line.line, name },
-    };
+    let second_line = record.line;
+    let good = LinePacketContent { group_state_number: TEST_GROUP_STATE_NUMBER, line: line.line };
     let host = nodes[HOST].device();
     let send = |nodes: &mut [Node<'_>], content: LinePacketContent<'_>| {
         let packet = sealed_by(&mut nodes[FIRST].core, &host, &PacketContent::Line(content));
@@ -1008,37 +1000,28 @@ fn a_line_packet_is_taken_only_as_format_9_13_says() {
     assert_eq!(send(&mut nodes, later), Some(Rule::GroupStateNumber));
     let beyond_bytes = line_set(&[LineIndex::of(group.line_count())], group.line_count() + LINES_BEYOND);
     let mut beyond = good;
-    beyond.named_line.line.line.permissions = LineSet::read(&mut Reader::new(&beyond_bytes)).unwrap();
+    beyond.line.line.permissions = LineSet::read(&mut Reader::new(&beyond_bytes)).unwrap();
     assert_eq!(send(&mut nodes, beyond), Some(Rule::Malformed));
     let mut other_index = good;
     // Every other line of the group state is in the permissions of the first, so the packet
     // names a line beyond the group state.
-    other_index.named_line.line.proof.line_index = LineIndex::of(group.line_count());
+    other_index.line.proof.line_index = LineIndex::of(group.line_count());
     assert_eq!(send(&mut nodes, other_index), Some(Rule::LineNotHeld));
-    let other_line = LinePacketContent {
-        group_state_number: TEST_GROUP_STATE_NUMBER,
-        named_line: NamedLine { line: second_line.line, name: second_name },
-    };
+    let other_line = LinePacketContent { group_state_number: TEST_GROUP_STATE_NUMBER, line: second_line.line };
     assert_eq!(send(&mut nodes, other_line), Some(Rule::LineNotHeld));
     // The line of another device under the index of the sender: the host's line, which permits
     // nothing.
     let host_record = own_line_of(&nodes, HOST);
     let record = super::group::decode_own_line(&host_record, &config).unwrap();
-    let (host_line, host_name) = (record.line, record.name.unwrap());
-    let mut other_key = LinePacketContent {
-        group_state_number: TEST_GROUP_STATE_NUMBER,
-        named_line: NamedLine { line: host_line.line, name: host_name },
-    };
-    other_key.named_line.line.proof.line_index = FIRST_LINE;
+    let host_line = record.line;
+    let mut other_key = LinePacketContent { group_state_number: TEST_GROUP_STATE_NUMBER, line: host_line.line };
+    other_key.line.proof.line_index = FIRST_LINE;
     assert_eq!(send(&mut nodes, other_key), Some(Rule::LineNotHeld));
     let mut path = line.line.proof.path.to_vec();
     path[0] ^= FLIPPED_BIT;
     let mut broken_proof = good;
-    broken_proof.named_line.line.proof.path = &path;
+    broken_proof.line.proof.path = &path;
     assert_eq!(send(&mut nodes, broken_proof), Some(Rule::InclusionProof));
-    let mut other_name = good;
-    other_name.named_line.name.name = DisplayName(OTHER_NAME);
-    assert_eq!(send(&mut nodes, other_name), Some(Rule::Malformed));
     assert_eq!(send(&mut nodes, good), None);
 }
 

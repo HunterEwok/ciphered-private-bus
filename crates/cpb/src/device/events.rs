@@ -203,8 +203,8 @@ pub enum Event {
         /// The application data hash of that group state; empty if the core holds none.
         application_data_hash: PayloadPlace,
     },
-    /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its line packet and
-    /// matches the hash in its line (format 9.13).
+    /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its display name packet
+    /// and matches the hash in its line (format 9.15).
     PeerDisplayName {
         /// The device.
         device: KeyReference,

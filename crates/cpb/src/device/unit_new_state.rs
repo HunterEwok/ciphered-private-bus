@@ -17,7 +17,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
+use super::events::{EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
 use super::names::{RecordKind, Rule};
 use super::peers::{Peer, PeerLink, PeerPart, peer_part};
 use super::transmit::TransportAddress;
@@ -30,12 +30,12 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::join;
 use super::unit_state::{
     EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, host_line_of_lines,
-    number_and_ready, numbered, sealed_between, state_config, update_with,
+    number_and_ready, numbered, renamed, sealed_between, state_config, update_with,
 };
 use super::unit_support::*;
 use crate::codec::{
     AnnouncementWithLine, AnyMessage, Element, FIRST_HOST_NUMBER, LineIndex, LinePacketContent, MAX_TAIL_LENGTH,
-    NamedLine, Number, OWN_MINOR_VERSION, PacketContent, ProvenLine, Reader, SetupPacketContent,
+    Number, OWN_MINOR_VERSION, PacketContent, ProvenLine, Reader, SetupPacketContent,
 };
 use crate::status::Status;
 
@@ -121,10 +121,9 @@ fn peer_of<'n>(nodes: &'n [Node<'_>], other: usize) -> &'n Peer {
 
 /// The line packet of line `index` of `group`, from node `from` to the first member.
 fn line_packet(nodes: &mut [Node<'_>], group: &TestGroup, from: usize, index: LineIndex) -> Vec<u8> {
-    let mut bytes = group.proven_line(index);
-    bytes.extend_from_slice(&group.salted_name(index));
-    let named_line = NamedLine::read(&mut Reader::new(&bytes), group.suite).unwrap();
-    let content = PacketContent::Line(LinePacketContent { group_state_number: group.group_state_number, named_line });
+    let bytes = group.proven_line(index);
+    let line = ProvenLine::read(&mut Reader::new(&bytes), group.suite).unwrap();
+    let content = PacketContent::Line(LinePacketContent { group_state_number: group.group_state_number, line });
     let first = nodes[FIRST].device();
     sealed_by(&mut nodes[from].core, &first, &content)
 }
@@ -392,7 +391,7 @@ fn a_new_group_state_starts_with_no_suspensions_and_no_key_revocations() {
     // The acceptance reports the change; the next certificate reports from no marks.
     nodes[FIRST].take_events();
     let kinds: Vec<u32> = nodes[FIRST].events.iter().map(|event| event.kind()).collect();
-    assert_eq!(kinds, [EVENT_KIND_GROUP_STATE_ACCEPTED]);
+    assert_eq!(kinds, [EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_GROUP_DISPLAY_NAMES]);
     // To the host the member sends as after its start.
     let host = nodes[HOST].device();
     nodes[FIRST].core.open_transfer(MESSAGE_TIME, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
@@ -414,14 +413,15 @@ fn a_certificate_that_came_with_a_group_state_is_not_taken_in_a_later_own_sessio
 fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_the_host() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = on_earlier(&mut memories);
-    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    let later = numbered(renamed(group_of(&nodes, HOST_LINE)), LATER);
     for member in [FIRST, SECOND] {
         let index = LineIndex::at(member).unwrap();
         give(&mut nodes[member].core, &anyone(), &host_line_message(&later, index)).unwrap();
         confirm_with(&mut nodes[member].core, Status::Ok);
         assert_eq!(number_and_ready(&nodes, member), (Some(LATER), false));
     }
-    // The host, which stays on the earlier group state here, gives them no names: what they ask is lost.
+    // The host, which stays on the earlier group state here, gives them no names, and theirs have changed:
+    // what they ask is lost.
     let between_members = |nodes: &mut [Node<'_>]| {
         let (mut sealed, mut rounds) = (Vec::new(), Rounds::default());
         loop {
@@ -451,7 +451,7 @@ fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_
         give_to(&mut nodes, member, HOST, &packet).unwrap();
         write_certificate_number(&mut nodes[member].core);
         assert_eq!(number_and_ready(&nodes, member), (Some(LATER), true));
-        assert!(!nodes[member].core.group.unwrap().names);
+        assert!(!nodes[member].core.group.unwrap().has_names());
     }
     between_members(&mut nodes);
     // Each holds the line of the other now: a transfer between them is taken.
@@ -470,7 +470,7 @@ fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_
     let given = give_to(&mut nodes, FIRST, HOST, &packet);
     assert_eq!(given, Ok(()), "{:?}", discarded_by(&nodes[FIRST].core));
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert!(nodes[FIRST].core.group.unwrap().names);
+    assert!(nodes[FIRST].core.group.unwrap().has_names());
     between_members(&mut nodes);
     assert_eq!(sent(&nodes), lines_sent);
 }

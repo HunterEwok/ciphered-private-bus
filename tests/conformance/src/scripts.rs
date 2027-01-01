@@ -26,7 +26,7 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use cpb_simulator::world::{PlannedFault, RecordFault, StoreFault};
-use cpb_simulator::{Choices, Faults, Random, Start, World};
+use cpb_simulator::{Choices, Faults, NamePackets, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
 
 use crate::at_rest::rest;
@@ -76,6 +76,8 @@ const SEED: usize = 4;
 const LOSES: u8 = 1;
 const REPEATS: u8 = 2;
 const REORDERS: u8 = 4;
+const LOSES_NAMES: u8 = 8;
+const DISTURBS_NAMES: u8 = 16;
 
 const COMMENT: char = '#';
 /// The word before a situation that the steps have to come to.
@@ -144,7 +146,7 @@ pub enum Act {
 
 impl Act {
     /// The number and the name of each: a number, once given, is of that step for good.
-    const NUMBERED: [(u8, &'static str, Self); 32] = [
+    const NUMBERED: [(u8, &'static str, Self); 33] = [
         (1, "deliver-some", Self::Move(Move::Deliver)),
         (2, "rest", Self::Move(Move::Rest)),
         (3, "transfer", Self::Move(Move::Transfer)),
@@ -177,6 +179,7 @@ impl Act {
         (30, "interrupted-startup", Self::Move(Move::InterruptedStartup)),
         (31, "failed-request-again", Self::Move(Move::FailedRequestAgain)),
         (32, "new-device-without-a-seed", Self::Move(Move::NewDeviceWithoutASeed)),
+        (33, "line-learnt-late", Self::Move(Move::LineLearntLate)),
     ];
 
     /// The steps of random scripts. `RecordFault` is none: most roles and kinds of record that it can name go with no
@@ -281,15 +284,24 @@ fn place_of<Kind: Copy + PartialEq>(named: &[(Kind, &'static str)], kind: Kind) 
 
 fn network(byte: u8) -> Faults {
     let one_in = |bit: u8| if byte & bit == 0 { 0 } else { FAULT_ONE_IN };
-    Faults { drop_one_in: one_in(LOSES), duplicate_one_in: one_in(REPEATS), reorder: byte & REORDERS != 0 }
+    let names = if byte & LOSES_NAMES != 0 {
+        NamePackets::Lost
+    } else if byte & DISTURBS_NAMES != 0 {
+        NamePackets::Disturbed
+    } else {
+        NamePackets::AsOthers
+    };
+    Faults { drop_one_in: one_in(LOSES), duplicate_one_in: one_in(REPEATS), reorder: byte & REORDERS != 0, names }
 }
 
 /// The words of the text for what a network does, each with whether it does so.
-fn words_of(faults: Faults) -> [(&'static str, bool, u8); 3] {
+fn words_of(faults: Faults) -> [(&'static str, bool, u8); 5] {
     [
         ("loses", faults.drop_one_in != 0, LOSES),
         ("repeats", faults.duplicate_one_in != 0, REPEATS),
         ("reorders", faults.reorder, REORDERS),
+        ("loses-names", faults.names == NamePackets::Lost, LOSES_NAMES),
+        ("disturbs-names", faults.names == NamePackets::Disturbed, DISTURBS_NAMES),
     ]
 }
 

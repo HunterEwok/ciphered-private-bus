@@ -1670,32 +1670,26 @@
    "read_as": "packet_content",
    "type": "LinePacketContent",
    "receiver_minor_version": 0,
-   "bytes": "090000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f000000207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23bc3b8c5d88d169c8efe44ca2505f1399aa9e1a63334ef92fa5cfc88768765fc00e4b69746368656e2073656e736f72",
+   "bytes": "090000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f000000207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23",
    "outcome": "accept",
    "value": {
     "packet_kind": "line",
     "group_state_number": 1,
-    "named_line": {
+    "line": {
      "line": {
-      "line": {
-       "member_key": "04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50",
-       "permissions": {
-        "list": [],
-        "runs": [],
-        "bitmap": ""
-       },
-       "display_name_hash": "e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f"
+      "member_key": "04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
       },
-      "proof": {
-       "line_index": 0,
-       "path": [
-        "7db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23"
-       ]
-      }
+      "display_name_hash": "e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f"
      },
-     "name": {
-      "salt": "bc3b8c5d88d169c8efe44ca2505f1399aa9e1a63334ef92fa5cfc88768765fc0",
-      "name": "4b69746368656e2073656e736f72"
+     "proof": {
+      "line_index": 0,
+      "path": [
+       "7db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23"
+      ]
      }
     }
    },
@@ -1742,6 +1736,26 @@
    "section": "9.14",
    "requirements": [],
    "description": "a well-formed EvidencePacketContent"
+  },
+  {
+   "id": "DisplayNamePacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0b0000000101cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b0980e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "display_name",
+    "group_state_number": 1,
+    "named_party": "sender",
+    "name": {
+     "salt": "cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b098",
+     "name": "4b69746368656e2073656e736f72"
+    }
+   },
+   "section": "9.15",
+   "requirements": [],
+   "description": "a well-formed DisplayNamePacketContent"
   },
   {
    "id": "KDFLabel/well-formed",
@@ -9383,16 +9397,16 @@
    "description": "packet_kind 0x00, which no packet content has"
   },
   {
-   "id": "PacketContent/packet-kind-0x0b",
+   "id": "PacketContent/packet-kind-0x0c",
    "read_as": "packet_content",
    "type": null,
    "receiver_minor_version": 0,
-   "bytes": "0b",
+   "bytes": "0c",
    "outcome": "discard",
    "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "9.4",
    "requirements": [],
-   "description": "packet_kind 0x0b, which no packet content has"
+   "description": "packet_kind 0x0c, which no packet content has"
   },
   {
    "id": "HostLine/path-at-maximum",
@@ -11639,7 +11653,7 @@
    "read_as": "packet_content",
    "type": "LinePacketContent",
    "receiver_minor_version": 0,
-   "bytes": "09ffffffff04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f000000207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23bc3b8c5d88d169c8efe44ca2505f1399aa9e1a63334ef92fa5cfc88768765fc00e4b69746368656e2073656e736f72",
+   "bytes": "09ffffffff04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f000000207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23",
    "outcome": "discard",
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
@@ -11654,7 +11668,37 @@
    "read_as": "packet_content",
    "type": "LinePacketContent",
    "receiver_minor_version": 0,
-   "bytes": "090000000004bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f000000207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23bc3b8c5d88d169c8efe44ca2505f1399aa9e1a63334ef92fa5cfc88768765fc00e4b69746368656e2073656e736f72",
+   "bytes": "090000000004bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f000000207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006",
+    "R-098"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
+  },
+  {
+   "id": "DisplayNamePacketContent/group-state-number-of-closure",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0bffffffff01cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b0980e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006",
+    "R-098"
+   ],
+   "description": "group_state_number closure_state_number, which only the group closure has"
+  },
+  {
+   "id": "DisplayNamePacketContent/group-state-number-before-the-first",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0b0000000001cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b0980e4b69746368656e2073656e736f72",
    "outcome": "discard",
    "check": "CPB_CHECK_MALFORMED",
    "section": "13.1",
@@ -13031,6 +13075,76 @@
    "description": "a payload of max_payload_length bytes"
   },
   {
+   "id": "DisplayNamePacketContent/name-of-the-receiver",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0b0000000102cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b0980e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "display_name",
+    "group_state_number": 1,
+    "named_party": "receiver",
+    "name": {
+     "salt": "cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b098",
+     "name": "4b69746368656e2073656e736f72"
+    }
+   },
+   "section": "9.15",
+   "requirements": [],
+   "description": "the display name of the receiver"
+  },
+  {
+   "id": "DisplayNamePacketContent/name-of-the-group",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0b0000000103cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b0980e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "display_name",
+    "group_state_number": 1,
+    "named_party": "group",
+    "name": {
+     "salt": "cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b098",
+     "name": "4b69746368656e2073656e736f72"
+    }
+   },
+   "section": "9.15",
+   "requirements": [],
+   "description": "the display name of the group"
+  },
+  {
+   "id": "DisplayNamePacketContent/named-party-0x00",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0b0000000100cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b0980e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": null,
+   "section": "9.15",
+   "requirements": [
+    "R-006",
+    "R-107"
+   ],
+   "description": "named_party 0x00, which is no value of NamedParty"
+  },
+  {
+   "id": "DisplayNamePacketContent/named-party-0x04",
+   "read_as": "packet_content",
+   "type": "DisplayNamePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0b0000000104cdad595c010cccae1f70f9b625050d642f79ba7e8b13893eeb93e4ab2227b0980e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": null,
+   "section": "9.15",
+   "requirements": [
+    "R-006",
+    "R-107"
+   ],
+   "description": "named_party 0x04, which is no value of NamedParty"
+  },
+  {
    "id": "GroupStateUpdatePacketContent/certificate-host-not-below-line-count",
    "read_as": "packet_content",
    "type": "GroupStateUpdatePacketContent",
@@ -13773,18 +13887,18 @@
    "description": "host_line_proof.line_index 65535, a line that no group state has"
   },
   {
-   "id": "LinePacketContent/named-line-line-proof-line-index-65535",
+   "id": "LinePacketContent/line-proof-line-index-65535",
    "read_as": "packet_content",
    "type": "LinePacketContent",
    "receiver_minor_version": 0,
-   "bytes": "090000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543fffff00207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23bc3b8c5d88d169c8efe44ca2505f1399aa9e1a63334ef92fa5cfc88768765fc00e4b69746368656e2073656e736f72",
+   "bytes": "090000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543fffff00207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23",
    "outcome": "discard",
    "check": "CPB_CHECK_MALFORMED",
    "section": "5",
    "requirements": [
     "R-006"
    ],
-   "description": "named_line.line.proof.line_index 65535, a line that no group state has"
+   "description": "line.proof.line_index 65535, a line that no group state has"
   },
   {
    "id": "FullGroupState/permissions-as-list",

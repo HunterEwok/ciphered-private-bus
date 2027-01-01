@@ -1367,6 +1367,7 @@ update_unavailable = 0x07
 state_request = 0x08
 line = 0x09
 evidence = 0x0A
+display_name = 0x0B
 
 [types.SetupPacketContent]
 section = "9.5"
@@ -1503,11 +1504,11 @@ packet_kind = "line"
 from = "either device of a pipe"
 to = "the other"
 exchanges = ["pair"]
-says = "Brings the other device the line and the display name of the sender."
+says = "Brings the other device the line of the sender."
 fields = [
   { name = "packet_kind", type = "PacketKind" },
   { name = "group_state_number", type = "uint32", says = "The group state of the line; its epoch is that of the key." },
-  { name = "named_line", type = "NamedLine", says = "The line of the sender." },
+  { name = "line", type = "ProvenLine", says = "The line of the sender." },
 ]
 
 [types.EvidencePacketContent]
@@ -1521,6 +1522,32 @@ says = "Copied key evidence that the host holds about a device whose key it revo
 fields = [
   { name = "packet_kind", type = "PacketKind" },
   { name = "evidence", type = "CopiedKeyEvidence" },
+]
+
+[types.NamedParty]
+section = "9.15"
+kind = "enum"
+type = "uint8"
+says = "Whose name a display name packet brings."
+
+[types.NamedParty.values]
+sender = 0x01
+receiver = 0x02
+group = 0x03
+
+[types.DisplayNamePacketContent]
+section = "9.15"
+kind = "struct"
+packet_kind = "display_name"
+from = "either device of a pipe"
+to = "the other"
+exchanges = ["pair"]
+says = "Brings the other device one display name of a group state."
+fields = [
+  { name = "packet_kind", type = "PacketKind" },
+  { name = "group_state_number", type = "uint32", says = "The group state of the name; its epoch is that of the key." },
+  { name = "named_party", type = "NamedParty" },
+  { name = "name", type = "SaltedName" },
 ]
 
 # ----------------------------------------------------------------- inputs of the key derivation

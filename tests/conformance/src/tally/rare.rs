@@ -41,10 +41,16 @@ pub enum Rare {
     NamesAfterTheGroupState,
     /// They follow only after the device lost its power.
     NamesAfterAPowerLoss,
+    /// The record of a display name that came after its group state fails.
+    FailedNameRecord,
+    /// A device loses its power while such a record waits, or after it failed.
+    PowerLostBeforeANameRecord,
     /// A later group state comes before them.
     LaterGroupStateBeforeTheNames,
     /// A device takes the setup packet of another one, all of whose packets to it in these sessions were lost.
     TransferAfterLostPackets,
+    /// A device takes the setup packet of another one whose display name it does not hold.
+    TransferWithoutAName,
     /// The host takes the revocation of a key back while an answer to a session of that device, or of it, is under
     /// way.
     RevocationLiftedDuringAnAnswer,
@@ -72,7 +78,7 @@ pub enum Rare {
 
 impl Rare {
     /// Every one of them with its name in the counts of a run.
-    pub const ALL: [(Self, &'static str); 24] = [
+    pub const ALL: [(Self, &'static str); 27] = [
         (Self::MessageWhileRecordsWait, "a message comes while records wait"),
         (Self::MessageAfterAFailedRecord, "a message comes after a record failed"),
         (Self::HostPacketWhileACertificateWaits, "a packet of the host comes while a certificate waits"),
@@ -84,8 +90,11 @@ impl Rare {
         (Self::PowerLostAfterAFailedRecord, "the power is lost after a record failed"),
         (Self::NamesAfterTheGroupState, "display names follow their group state"),
         (Self::NamesAfterAPowerLoss, "display names follow after a power loss"),
+        (Self::FailedNameRecord, "the record of a late display name fails"),
+        (Self::PowerLostBeforeANameRecord, "the power is lost before a late display name is stored"),
         (Self::LaterGroupStateBeforeTheNames, "a later group state comes before the display names"),
         (Self::TransferAfterLostPackets, "a transfer is taken after all earlier packets were lost"),
+        (Self::TransferWithoutAName, "a transfer is taken without the display name of its sender"),
         (Self::RevocationLiftedDuringAnAnswer, "a revocation is lifted while an answer is under way"),
         (Self::MessageWhileOthersWaitInTheCore, "a message comes while others wait in the core"),
         (Self::MessageWhileEventsWaitInTheCore, "a message comes while events wait in the core"),
@@ -106,6 +115,9 @@ const CERTIFICATES: [cpb_record_kind; 2] =
 /// The records of a group state: that of a group member and that of the host.
 const GROUP_STATES: [cpb_record_kind; 2] =
     [cpb_record_kind::CPB_RECORD_GROUP_STATE, cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE];
+/// The records of a group member that hold its display names: that of the group and its own.
+const NAME_RECORDS: [cpb_record_kind; 2] =
+    [cpb_record_kind::CPB_RECORD_GROUP_STATE, cpb_record_kind::CPB_RECORD_OWN_LINE];
 /// The orders of the host's application that a certificate carries.
 const ORDERS: [&str; 2] = ["cpb_core_suspend_member", "cpb_core_cancel_suspension"];
 /// The messages that hold a session announcement.
@@ -134,6 +146,10 @@ struct Memory {
     /// Those of the requests that failed and were not carried out since.
     failed: BTreeSet<RecordName>,
     names: Names,
+    /// The index of the group state that it wrote last.
+    index: Option<u32>,
+    /// The records that it writes again for the display names that came after that group state.
+    name_records: BTreeSet<RecordName>,
     /// The group owner began a group closure on it.
     has_begun_a_closure: bool,
 }
@@ -143,13 +159,27 @@ impl Memory {
         self.waiting.values().any(|name| kinds.contains(&cpb_record_kind(name.kind)))
     }
 
+    /// A device asks for a write or a deletion of the record `name`.
+    fn asks(&mut self, store_id: u32, name: RecordName) {
+        self.waiting.insert(store_id, name);
+        let holds_names = NAME_RECORDS.contains(&cpb_record_kind(name.kind));
+        // Of the group state that it holds already the record changes only by the names.
+        if self.names != Names::Told && holds_names && self.index == Some(name.index) {
+            self.name_records.insert(name);
+        }
+    }
+
     fn answered(&mut self, store_id: u32, written: bool) -> Option<Rare> {
         let name = self.waiting.remove(&store_id)?;
         if !written {
             self.failed.insert(name);
-            return None;
+            return self.name_records.contains(&name).then_some(Rare::FailedNameRecord);
         }
+        self.name_records.remove(&name);
         let kind = cpb_record_kind(name.kind);
+        if kind == cpb_record_kind::CPB_RECORD_GROUP_STATE {
+            self.index = Some(name.index);
+        }
         let was_failed = self.failed.remove(&name);
         if was_failed && CERTIFICATES.contains(&kind) {
             Some(Rare::FailedCertificateWritten)
@@ -158,15 +188,17 @@ impl Memory {
         }
     }
 
-    fn loses_its_power(&mut self) -> Option<Rare> {
+    fn loses_its_power(&mut self) -> Vec<Rare> {
         let had_failed = !self.failed.is_empty();
+        let had_a_name = !std::mem::take(&mut self.name_records).is_empty();
         if self.names == Names::Lacking {
             self.names = Names::LackingSinceAPowerLoss;
         }
         self.waiting.clear();
         self.failed.clear();
         self.has_begun_a_closure = false;
-        had_failed.then_some(Rare::PowerLostAfterAFailedRecord)
+        let after_a_failure = had_failed.then_some(Rare::PowerLostAfterAFailedRecord);
+        after_a_failure.into_iter().chain(had_a_name.then_some(Rare::PowerLostBeforeANameRecord)).collect()
     }
 
     fn told(&mut self, event: &Event) -> Option<Rare> {
@@ -247,11 +279,11 @@ impl Rarities {
             Happening::StoreAsked { store_id, name, .. } => {
                 let is_evidence = name.kind == cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE.0;
                 let comes_late = is_evidence && !(memory.waiting.is_empty() && memory.failed.is_empty());
-                memory.waiting.insert(*store_id, *name);
+                memory.asks(*store_id, *name);
                 comes_late.then_some(Rare::EvidenceWhileRecordsWait).into_iter().collect()
             }
             Happening::Stored { store_id, written } => memory.answered(*store_id, *written).into_iter().collect(),
-            Happening::PowerLost => memory.loses_its_power().into_iter().collect(),
+            Happening::PowerLost => memory.loses_its_power(),
             Happening::Event(event) => {
                 let lifts = event.kind == cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED
                     && matches!(&event.detail, EventDetail::Device { suspended: false, .. });
@@ -266,6 +298,8 @@ impl Rarities {
                     found.push(Rare::CopiedKeyOfABootstrappedDevice);
                 }
                 found.extend(comes_after_lost_packets.then_some(Rare::TransferAfterLostPackets));
+                let comes_without_a_name = is_a_transfer(event) && lacks_the_name(steps, device, event);
+                found.extend(comes_without_a_name.then_some(Rare::TransferWithoutAName));
                 found
             }
             Happening::Log(logged) => {
@@ -282,7 +316,7 @@ impl Rarities {
         }
     }
 
-    /// Notes which packets of the pairs were lost and which were given, but for those of transfers.
+    /// Notes which packets of the pairs were lost and which were given, but for those of transfers and of display names.
     fn follow_the_packets(&mut self, world: &World, steps: &Steps, step: &Step) {
         let is_a_packet = |message: &&Message| message.kind == cpb_message_kind::CPB_MESSAGE_PACKET.0;
         for act in &step.acts {
@@ -291,7 +325,12 @@ impl Rarities {
                 Act::Given { id, .. } => (id, false),
                 _ => continue,
             };
-            if world.transfer_packets.contains_key(id) {
+            let original = world.original_of(*id);
+            // A display name says nothing of what the two can do.
+            let is_a_name = || {
+                world.seen.iter().rev().find(|sent| sent.id == original).is_some_and(|sent| world.brings_a_name(sent))
+            };
+            if world.transfer_packets.contains_key(&original) || is_a_name() {
                 continue;
             }
             let Some(message) = steps.messages.get(id).filter(is_a_packet) else { continue };
@@ -322,6 +361,13 @@ impl Rarities {
         let Some(sender) = steps.looks.iter().position(is_the_sender) else { return false };
         self.packets.get(&(sender, device)).is_some_and(|packets| packets.has_lost && !packets.has_given)
     }
+}
+
+/// Whether `device` holds the session of the device whose transfer `event` reports, and not its display name.
+fn lacks_the_name(steps: &Steps, device: usize, event: &Event) -> bool {
+    let EventDetail::Transfer { peer, .. } = &event.detail else { return false };
+    let look = steps.looks.get(device).and_then(Option::as_ref);
+    look.and_then(|look| look.peers.get(peer)).is_some_and(|sender| !sender.has_a_name)
 }
 
 /// What an order of the application is, given what the device went through and showed before it.
@@ -382,12 +428,15 @@ fn is_answered(world: &World, steps: &Steps, reference: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use cpb_simulator::interface::Destination;
     use cpb_simulator::storage::RecordName;
-    use cpb_simulator::{Call, World};
+    use cpb_simulator::world::TransferPacket;
+    use cpb_simulator::{Call, Participant, World};
     use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
-    use super::super::steps::{Look, Message};
-    use super::{Event, EventDetail, Memory, Rare, given, is_new, ordered};
+    use super::super::steps::{Act, Look, Message, Step, Steps};
+    use super::{Event, EventDetail, Memory, Rare, Rarities, given, is_new, ordered};
+    use crate::observe::announcement_like;
 
     const SEED: u64 = 1;
     const REQUEST: u32 = 1;
@@ -396,7 +445,7 @@ mod tests {
     const DEVICE: usize = 0;
 
     fn asked(memory: &mut Memory, store_id: u32, kind: cpb_record_kind) {
-        memory.waiting.insert(store_id, RecordName { kind: kind.0, index: 0 });
+        memory.asks(store_id, RecordName { kind: kind.0, index: 0 });
     }
 
     fn a_group_state(name: &[u8]) -> Event {
@@ -429,10 +478,10 @@ mod tests {
         assert_eq!(memory.answered(REQUEST, false), None);
         asked(&mut memory, NEXT_REQUEST, cpb_record_kind::CPB_RECORD_GROUP_STATE);
         assert_eq!(memory.answered(NEXT_REQUEST, true), Some(Rare::FailedGroupStateWritten));
-        assert_eq!(memory.loses_its_power(), None);
+        assert!(memory.loses_its_power().is_empty());
         asked(&mut memory, REQUEST, cpb_record_kind::CPB_RECORD_CERTIFICATE_NUMBER);
         assert_eq!(memory.answered(REQUEST, false), None);
-        assert_eq!(memory.loses_its_power(), Some(Rare::PowerLostAfterAFailedRecord));
+        assert_eq!(memory.loses_its_power(), [Rare::PowerLostAfterAFailedRecord]);
         asked(&mut memory, NEXT_REQUEST, cpb_record_kind::CPB_RECORD_CERTIFICATE_NUMBER);
         assert_eq!(memory.answered(NEXT_REQUEST, true), None);
     }
@@ -446,11 +495,30 @@ mod tests {
         assert_eq!(memory.told(&names), Some(Rare::NamesAfterTheGroupState));
         assert_eq!(memory.told(&a_group_state(b"")), None);
         assert_eq!(memory.told(&a_group_state(b"")), Some(Rare::LaterGroupStateBeforeTheNames));
-        assert_eq!(memory.loses_its_power(), None);
+        assert!(memory.loses_its_power().is_empty());
         assert_eq!(memory.told(&names), Some(Rare::NamesAfterAPowerLoss));
-        assert_eq!(memory.loses_its_power(), None);
+        assert!(memory.loses_its_power().is_empty());
         assert_eq!(memory.told(&names), None);
         assert_eq!(memory.told(&a_group_state(b"home")), None);
+    }
+
+    #[test]
+    fn the_record_of_a_late_name_is_told_from_that_of_its_group_state() {
+        let state = cpb_record_kind::CPB_RECORD_GROUP_STATE;
+        let mut memory = Memory::default();
+        asked(&mut memory, REQUEST, state);
+        assert_eq!(memory.answered(REQUEST, true), None);
+        assert_eq!(memory.told(&a_group_state(b"")), None);
+        asked(&mut memory, REQUEST, cpb_record_kind::CPB_RECORD_CERTIFICATE_NUMBER);
+        assert_eq!(memory.answered(REQUEST, true), None);
+        asked(&mut memory, REQUEST, state);
+        assert_eq!(memory.answered(REQUEST, false), Some(Rare::FailedNameRecord));
+        assert_eq!(memory.loses_its_power(), [Rare::PowerLostAfterAFailedRecord, Rare::PowerLostBeforeANameRecord]);
+        asked(&mut memory, REQUEST, cpb_record_kind::CPB_RECORD_OWN_LINE);
+        assert_eq!(memory.loses_its_power(), [Rare::PowerLostBeforeANameRecord]);
+        let next = RecordName { kind: state.0, index: 1 };
+        memory.asks(REQUEST, next);
+        assert!(memory.loses_its_power().is_empty());
     }
 
     #[test]
@@ -460,7 +528,7 @@ mod tests {
         assert_eq!(memory.told(&update), Some(Rare::UpdateAfterAClosureBegan));
         assert_eq!(memory.told(&update), None);
         memory.has_begun_a_closure = true;
-        assert_eq!(memory.loses_its_power(), None);
+        assert!(memory.loses_its_power().is_empty());
         assert_eq!(memory.told(&update), None);
         let detail = EventDetail::Stopped { reason: cpb_stop_reason::CPB_STOP_BOOT_COUNT_EXHAUSTED.0 };
         let stopped = Event { kind: cpb_event_kind::CPB_EVENT_STOPPED, state_version: 0, detail };
@@ -491,6 +559,46 @@ mod tests {
         let stopped = Look { role: cpb_role::CPB_ROLE_STOPPED, ..Look::default() };
         let of_a_stopped_one = given(&world, &Memory::default(), (DEVICE, Some(&stopped)), None);
         assert_eq!(of_a_stopped_one, [Rare::MessageToAStoppedDevice]);
+    }
+
+    /// A copy that the network makes of a display name packet or of a data packet counts as little as what it copies,
+    /// and the copy of any other packet counts.
+    #[test]
+    fn a_lost_copy_counts_as_what_it_copies() -> Result<(), String> {
+        const SENDER: usize = 1;
+        const LENGTH_OF_A_NAME: usize = 80;
+        const LENGTH_OF_ANOTHER: usize = 300;
+        for (length, is_of_a_transfer, counts) in
+            [(LENGTH_OF_A_NAME, false, false), (LENGTH_OF_A_NAME, true, false), (LENGTH_OF_ANOTHER, false, true)]
+        {
+            let mut world = World::new(SEED);
+            world.faults.duplicate_one_in = 1;
+            let mut bytes = announcement_like(cpb_message_kind::CPB_MESSAGE_PACKET, HOST);
+            bytes.resize(length, 0);
+            let original = world.network.send(Participant::Attacker, b"sender", Destination::Application, bytes, 0);
+            world.seen.extend(world.network.in_flight().cloned());
+            if is_of_a_transfer {
+                let receiver = HOST.to_vec();
+                let packet =
+                    TransferPacket { sender: SENDER, receiver, transfer_number: 1, packet_number: 1, is_last: false };
+                world.transfer_packets.insert(original, packet);
+            }
+            world.step()?;
+            let copy = world.network.in_flight().next().map(|copy| copy.id).ok_or("the network made no copy")?;
+            let look = |reference: &[u8]| Some(Look { reference: reference.to_vec(), ..Look::default() });
+            let mut steps = Steps::default();
+            steps.looks = vec![look(HOST), look(b"member")];
+            let kind = cpb_message_kind::CPB_MESSAGE_PACKET.0;
+            let message =
+                Message { kind, from: Some(SENDER), sender: None, to: Some(HOST.to_vec()), is_an_answer: false };
+            steps.messages.insert(copy, message);
+            let mut rarities = Rarities::default();
+            let lost = Step { acts: vec![Act::Lost { id: copy }], ..Step::default() };
+            rarities.follow_the_packets(&world, &steps, &lost);
+            let has_lost = rarities.packets.get(&(SENDER, DEVICE)).is_some_and(|packets| packets.has_lost);
+            assert_eq!(has_lost, counts, "length {length}, of a transfer {is_of_a_transfer}");
+        }
+        Ok(())
     }
 
     #[test]

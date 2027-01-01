@@ -37,9 +37,10 @@ use super::group::{
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::manage::{Change, Subject};
+use super::name_packets::names_hash_to;
 use super::names::{RecordKind, Role, Rule};
 use super::packets::{begin_sealing, seal_written};
-use super::peers::{MarksReported, PeerLink};
+use super::peers::{MarksReported, NameReport, PeerLink};
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
 use super::store::{StoreContent, StoreQueue};
@@ -130,9 +131,6 @@ pub(super) struct PendingState {
     /// The host named a later group state or a later group state certificate meanwhile: once this one is held,
     /// the host is asked for it (format 9.6, 9.11).
     pub(super) ask_host_after: bool,
-    /// It is the group state held, written again with the names that came for it (format 9.7):
-    /// taking it changes nothing else.
-    pub(super) names_only: bool,
 }
 
 /// What an offered group state is to the group state the core holds.
@@ -349,33 +347,30 @@ impl Core<'_> {
                 Err(discard(Rule::GroupStateNumber, SECTION_UPDATE, here!()))
             }
             Offer::Removed => self.take_removal(content.group_state.group_state_number, Some(device)),
-            Offer::Same if held.names => {
-                // The certificate that came with the group state held is taken; nothing else is.
+            Offer::Same if !self.is_bootstrapped() => {
+                // Of the group state held, the names it lacks and the certificate are taken; nothing else is.
                 self.areas.erase_next_generation();
+                self.take_held_name(RecordKind::GroupState, &content.group_name)?;
+                if let Some(own) = own_line {
+                    self.take_held_name(RecordKind::OwnLine, &own.name)?;
+                }
                 self.take_update_certificate(device, certificate)
             }
-            // The group state held, taken from a HostLine without names: the packet brings them,
-            // written as the next generation of the same group state.
+            // A bootstrapped device takes the group state it was shown as its first one if that names it: it
+            // becomes a group member (C.3, bootstrapped device).
             Offer::Same | Offer::Later => {
                 let own = own_line.ok_or_else(|| Failure::new(Status::Internal, SECTION_UPDATE, here!()))?;
-                // A bootstrapped device takes the group state it was shown as its first one if that names it: it
-                // becomes a group member (C.3, bootstrapped device).
-                let names_only = offer == Offer::Same && !self.is_bootstrapped();
                 self.write_offered_lines(&own.line, Some(&own.name), &content.host_line, state_length)
                     .map_err(|rule| discard(rule, SECTION_STORE, here!()))?;
-                // That of the group state held, which came without names, is in turn already.
-                if !names_only {
-                    self.keep_next_certificate(certificate)?;
-                }
+                self.keep_next_certificate(certificate)?;
                 let pending = self
                     .pending_state
                     .as_mut()
                     .ok_or_else(|| Failure::new(Status::Internal, SECTION_UPDATE, here!()))?;
                 pending.from = device;
-                pending.names_only = names_only;
-                pending.certificate = (!names_only).then_some(certificate.len());
+                pending.certificate = Some(certificate.len());
                 self.step(SECTION_UPDATE, here!());
-                if names_only { self.take_update_certificate(device, certificate) } else { Ok(()) }
+                Ok(())
             }
         }
     }
@@ -383,7 +378,7 @@ impl Core<'_> {
     /// Takes a `HostLine` (format 7.4): checked as for a group state update packet, without names
     /// and without a certificate, from anyone. A later group state that names the device is
     /// written as the next generation and taken once written; the core then asks the host for its
-    /// names and its certificate (format 9.11). A host that takes one stops being the host first
+    /// certificate (format 9.11). A host that takes one stops being the host first
     /// ([`super::former_host`]).
     pub(super) fn take_host_line(&mut self, message: &HostLine<'_>) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
@@ -616,13 +611,13 @@ impl Core<'_> {
     ) -> Result<(), Rule> {
         let held = self.group.ok_or(Rule::None)?;
         let suite = held.suite;
+        // A `HostLine` brings no display name (format 7.4), but one whose hash stays is held in the later group
+        // state too (format 9.15).
+        let state_length = self.keep_group_name(state_length)?;
         let offered = self.areas.next_group_state.get(..state_length).ok_or(Rule::None)?;
         let offered = group::decode_group_state(offered, &self.config).map_err(|_| Rule::None)?;
         let (epoch, group_state_number) = (offered.state.group().epoch, offered.state.group_state_number);
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
-        // A `HostLine` brings no display name (format 7.4), but the line of a device whose name stays
-        // carries the hash of the name held: with it the device sends its line packets as soon as it
-        // holds the group state certificate, whether or not the host's answer has come (format 9.13).
         let own_record = self
             .group_records
             .own_line
@@ -664,7 +659,6 @@ impl Core<'_> {
             certificate: None,
             from: KeyReference::NONE,
             ask_host_after: false,
-            names_only: false,
         });
         Ok(())
     }
@@ -678,8 +672,8 @@ impl Core<'_> {
     /// while the core holds none (format 7.4); lent for `CPB_EVENT_GROUP_STATE_ACCEPTED`.
     #[must_use]
     pub fn held_names(&self) -> (&[u8], &[u8]) {
-        // Of a group state from a `HostLine` they come together, from the host (format 7.4, 9.11).
-        if self.group.is_none_or(|held| !held.names) {
+        // One of the two alone is not lent.
+        if self.group.is_none_or(|held| !held.has_names()) {
             return (&[], &[]);
         }
         let own = self
@@ -845,8 +839,6 @@ impl Core<'_> {
         if self.begins_session(pending) {
             // The largest boot count has no session after it (format 13.2).
             self.events_before_session()
-        } else if pending.names_only {
-            0
         } else {
             ACCEPTANCE_EVENTS
         }
@@ -855,8 +847,7 @@ impl Core<'_> {
     /// Whether a new session begins with `pending`: with a group state of a later epoch, and with a later
     /// one of the epoch held after a pipe that a withdrawn permission ended (format 7.1).
     fn begins_session(&self, pending: PendingState) -> bool {
-        self.group.is_some_and(|held| held.epoch != pending.epoch)
-            || !pending.names_only && self.next_state_begins_session()
+        self.group.is_some_and(|held| held.epoch != pending.epoch) || self.next_state_begins_session()
     }
 
     /// Holds the next generation as the group state held (format 7.4, 9.5, 9.7, 9.13).
@@ -886,62 +877,49 @@ impl Core<'_> {
         };
         let public = areas.device_public.get(..key.suite.lengths().device_key).ok_or_else(|| internal(here!()))?;
         // Checked when the offer was taken; read again as the records the core now holds.
-        let mut held = group::take_group(&records, &self.config, key.suite, public)
+        let held = group::take_group(&records, &self.config, key.suite, public)
             .map_err(|_| internal(here!()))?
             .ok_or_else(|| internal(here!()))?;
-        if pending.names_only {
-            // The same group state: the certificate accepted for it still is.
-            held.certificate = before.and_then(|before| before.certificate);
-        }
         self.areas.erase_next_generation();
         self.group_records.next_group_state = None;
         self.group_records.next_own_line = None;
         self.group_records.next_host_line = None;
         self.group = Some(held);
-        // The names of a group state are reported with it, or after it if they came later.
-        let names_came = pending.names_only && before.is_some_and(|before| !before.names);
-        self.names_to_report = names_came.then_some(held.group_state_number);
-        if !pending.names_only {
-            // A later group state: nothing it waited for is missing any more (format 9.8).
-            self.missing_updates = MissingUpdates::None;
-            // As after its start: no group state certificate in this session (format 9.5), and a
-            // new group state starts with no suspensions and no key revocations (goal 9). The
-            // acceptance reports that change of what the core shows; each certificate after it
-            // reports the marks it sets (format 6.7).
-            // The number of one taken while the records were written is of the group state before.
-            self.forget_certificates();
-            self.end_transfers(None, EndReason::GroupStateChanged);
-            self.restart_transfer_numbers();
-            self.go_on_as_member(held);
-            if begins_session {
-                return self.go_on_in_new_session(pending, held, later_epoch);
-            }
-            self.report_acceptance(held)?;
-            self.place_peers_anew()?;
-            // The line in the new group state goes to every device beside the session announcement
-            // made, the same bytes (format 7.5): each device that stays in the group takes it and
-            // answers with its own. The offer is of the epoch held, so the session goes on. So does
-            // every device this group state makes a group member, whatever it was before: a host
-            // made its announcement without a line. These records are of a group member only: the
-            // host of a group state holds the full group state.
-            if let Some(session) = self.session.as_mut()
-                && matches!(session.announcing, Announcing::Made { .. })
-            {
-                session.announcing = Announcing::Made { queued: true };
-            }
+        // A later group state: nothing it waited for is missing any more (format 9.8).
+        self.missing_updates = MissingUpdates::None;
+        // As after its start: no group state certificate in this session (format 9.5), and a
+        // new group state starts with no suspensions and no key revocations (goal 9). The
+        // acceptance reports that change of what the core shows; each certificate after it
+        // reports the marks it sets (format 6.7).
+        // The number of one taken while the records were written is of the group state before.
+        self.forget_certificates();
+        self.end_transfers(None, EndReason::GroupStateChanged);
+        self.restart_transfer_numbers();
+        self.go_on_as_member(held);
+        if begins_session {
+            return self.go_on_in_new_session(pending, held, later_epoch);
         }
-        // Not again when only the group's name was missing: the line packets of this group state go on.
-        let had_own_name = pending.names_only && before.is_some_and(|before| before.own_name);
-        for entry in self.peer_table.iter_mut().filter(|_| !had_own_name) {
-            let Some(peer) = entry.peer.as_mut() else { continue };
-            // The own line goes again on every pipe, once the core holds its name and the line of
-            // the other device, unless that is the host (format 9.13).
-            peer.lines_sent = 0;
-            peer.lines_owed = u8::from(peer.pipe.keys.is_some());
+        self.report_acceptance(held, pending.certificate.is_some())?;
+        self.place_peers_anew()?;
+        // The line in the new group state goes to every device beside the session announcement
+        // made, the same bytes (format 7.5): each device that stays in the group takes it and
+        // answers with its own. The offer is of the epoch held, so the session goes on. So does
+        // every device this group state makes a group member, whatever it was before: a host
+        // made its announcement without a line. These records are of a group member only: the
+        // host of a group state holds the full group state.
+        if let Some(session) = self.session.as_mut()
+            && matches!(session.announcing, Announcing::Made { .. })
+        {
+            session.announcing = Announcing::Made { queued: true };
         }
-        // A group state taken without names asks the host for them, with its certificate (format
-        // 7.4, 9.11).
-        self.state_request_owed = !held.names || pending.ask_host_after;
+        for peer in self.peer_table.iter_mut().filter_map(|entry| entry.peer.as_mut()) {
+            // The own line goes again on every pipe, once the core holds the line of the other device, unless
+            // that is the host (format 9.13).
+            peer.owe_line_anew();
+        }
+        // A group state taken from a `HostLine` came without a certificate: the host is asked once (format
+        // 9.11).
+        self.state_request_owed = pending.certificate.is_none() || pending.ask_host_after;
         if let Some(length) = pending.certificate {
             let taken = self.take_next_certificate(pending.from, length);
             self.drop_next_certificate();
@@ -953,10 +931,13 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Reports `CPB_EVENT_GROUP_STATE_ACCEPTED` of `held`.
-    pub(super) fn report_acceptance(&mut self, held: HeldGroup) -> Result<(), Failure> {
+    /// Reports `CPB_EVENT_GROUP_STATE_ACCEPTED` of `held`, with the display names if `names_came` with it: it has
+    /// none after a `HostLine`. If the core holds both already then, `CPB_EVENT_GROUP_DISPLAY_NAMES` follows.
+    pub(super) fn report_acceptance(&mut self, held: HeldGroup, names_came: bool) -> Result<(), Failure> {
         let role = if held.is_host() { Role::Host } else { Role::Member };
         let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
+        let given = |name: PayloadPlace| if names_came { name } else { PayloadPlace::default() };
+        let (own_name, group_name) = (given(own_name), given(group_name));
         self.report(Event::GroupStateAccepted {
             epoch: held.epoch,
             group_state_number: held.group_state_number,
@@ -965,8 +946,8 @@ impl Core<'_> {
             group_name,
             application_data_hash,
         })?;
-        // It gives the names too, in place of those of an earlier group state that waited for room.
-        self.names_to_report = None;
+        // Those of an earlier group state that waited for room are not reported any more.
+        self.names_to_report = (!names_came && held.has_names()).then_some(held.group_state_number);
         Ok(())
     }
 
@@ -1028,14 +1009,14 @@ impl Core<'_> {
     ) -> Result<(), Failure> {
         let accepted = pending.certificate.map(|length| self.next_certificate_accepted(length)).transpose()?;
         self.drop_next_certificate();
-        self.report_acceptance(held)?;
+        self.report_acceptance(held, pending.certificate.is_some())?;
         if later_epoch {
             self.forget_peers();
         } else {
             self.place_peers_anew()?;
         }
-        // A group state taken without names asks the host for them (format 7.4, 9.11).
-        self.state_request_owed = !held.names;
+        // One taken from a `HostLine` came without a certificate (format 9.11).
+        self.state_request_owed = pending.certificate.is_none();
         self.step(SECTION_UPDATE, here!());
         match self.begin_session() {
             Err(failure) if failure.status == Status::Stopped => return Ok(()),
@@ -1078,6 +1059,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let host_reference = self.held_host_reference()?;
+        let host_name_hash = self.held_host_name_hash()?;
         let (own, _) = self.own_line_facts()?;
         let link_to_host = PeerLink {
             is_host: true,
@@ -1090,7 +1072,9 @@ impl Core<'_> {
             peer.marks.key_revoked = false;
             peer.reported = MarksReported::default();
             peer.line_held = false;
+            peer.name_report = NameReport::NotTaken;
             if peer.device == host_reference {
+                peer.hold_name_hash(host_name_hash);
                 peer.line_index = Some(held.host);
                 peer.link = link_to_host;
                 peer.place_unknown = false;
@@ -1115,20 +1099,6 @@ impl Core<'_> {
         self.areas.certificate = area;
         result
     }
-}
-
-/// Whether `name` hashes under `label` to `hash` (format 6.3).
-fn names_hash_to(
-    crypto: &dyn SuiteCrypto,
-    label: crate::codec::Label,
-    name: &SaltedName<'_>,
-    hash: &[u8],
-) -> Result<bool, Rule> {
-    let suite = crypto.suite();
-    let mut out = [0; MAX_HASH_LENGTH];
-    group::reference(crypto, label, crate::codec::RefHashValue::Written(&|sink| name.write(suite, sink)), &mut out)
-        .map_err(|_| Rule::None)?;
-    Ok(out.get(..suite.lengths().hash) == Some(hash))
 }
 
 /// Whether `proof` shows that the key reference `key` is not a leaf of the key tree of `state`

@@ -341,9 +341,24 @@ fn boot_counts(world: &mut World, devices: [&Loaded; 2]) -> Result<Vec<Option<u3
 /// Two devices did not, or a device broke a rule of the interface.
 pub fn check_common_keys(world: &mut World, test: &str) -> Result<usize, Failure> {
     let devices = sound_devices(world)?;
+    check_common_keys_among(world, test, &devices)
+}
+
+/// As `check_common_keys`, for two devices alone.
+///
+/// # Errors
+///
+/// The two did not, or a device broke a rule of the interface.
+pub fn check_common_keys_of(world: &mut World, test: &str, pair: [usize; 2]) -> Result<usize, Failure> {
+    let mut devices = sound_devices(world)?;
+    devices.retain(|loaded| pair.contains(&loaded.device));
+    check_common_keys_among(world, test, &devices)
+}
+
+fn check_common_keys_among(world: &mut World, test: &str, devices: &[Loaded]) -> Result<usize, Failure> {
     let mut found = Vec::new();
     let mut ways = 0usize;
-    for sender in &devices {
+    for sender in devices {
         for receiver in devices.iter().filter(|receiver| receiver.device != sender.device) {
             let places = places_left(world, sender.device)?.min(places_left(world, receiver.device)?);
             if places == 0 || !has_to_reach(world, sender, receiver)? {

@@ -152,7 +152,7 @@ fn added_with_one_late(test: &str, suite: cpb_cipher_suite, late: usize) -> Resu
         required(
             test,
             &[],
-            "format 7.5, 9.13",
+            "format 7.5, 9.13, 9.15",
             "each group member that takes a later group state of its epoch announces its session again exactly once, \
              the same announcement byte for byte with its new line, and each learns the display name of the added \
              device (CPB_EVENT_PEER_DISPLAY_NAME), whichever of them takes the group state last",
@@ -275,13 +275,16 @@ fn packets_of_a_certificate(
     Ok(packets)
 }
 
-/// The packets in flight, and those that follow, from the host to the device of `reference`, undelivered.
+/// The packets in flight, and those that follow, from the host to the device of `reference`, undelivered, but for the
+/// display names, which are lost.
 fn packets_to(world: &mut World, host: usize, reference: &[u8]) -> Result<Vec<Envelope>, Failure> {
-    deliver_holding(world, |envelope| {
+    let mut packets = deliver_holding(world, |envelope| {
         envelope.from == Participant::Device(host)
             && message_kind(&envelope.bytes) == Some(PACKET)
             && matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
-    })
+    })?;
+    packets.retain(|packet| !world.brings_a_name(packet));
+    Ok(packets)
 }
 
 fn admitted_after_a_loss(test: &str, suite: cpb_cipher_suite, certificate_first: bool) -> Result<(), Failure> {

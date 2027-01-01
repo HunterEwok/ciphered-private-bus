@@ -46,11 +46,11 @@
 //!   the `SaltedName` of the device if it is 1;
 //! - `CPB_RECORD_HOST_LINE`: `uint32 generation` and the `ProvenLine`.
 //!
-//! A group state taken from a `HostLine` comes without names (format 7.4); the names come with the
-//! group state update packet of the same group state (format 9.7).
+//! A group state taken from a `HostLine` comes without names (format 7.4): of those held, each whose hash
+//! stays is held in it too, and one that changed comes in a display name packet (format 9.15).
 
 use crate::codec::{
-    CipherSuite, DecodeError, Element, EncodeError, Group, GroupState, GroupStateLine, InclusionProof, Label,
+    CipherSuite, Counter, DecodeError, Element, EncodeError, Group, GroupState, GroupStateLine, InclusionProof, Label,
     LineIndex, LineSet, MAX_DISPLAY_NAME_LENGTH, MAX_MEMBERS, MAX_PATH_HASHES, MAX_TAIL_LENGTH, MESSAGE_HEADER_LENGTH,
     Number, Place, ProvenLine, Reader, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, SliceWriter,
     bitmap_length, label, split_signature,
@@ -453,6 +453,39 @@ fn write_optional_name(
     }
 }
 
+/// Puts `name` into the record of `kind` in the first `length` bytes of `area`, which holds none: that of a
+/// group state or that of the own line. Returns the length of the record with it.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INTERNAL` for a record that has a name or an area without room for it, a defect.
+pub(super) fn put_name_in_record(
+    kind: RecordKind,
+    suite: CipherSuite,
+    name: &SaltedName<'_>,
+    area: &mut [u8],
+    length: usize,
+) -> Result<usize, Status> {
+    // The mark stands before the message of a group state, and at the end of the record of the own line.
+    let (record, mark) = match kind {
+        RecordKind::GroupState => (GROUP_STATE_RECORD, with_header(GENERATION_FIELD)),
+        _ => (OWN_LINE_RECORD, length.checked_sub(NAME_MARK_FIELD).ok_or(Status::Internal)?),
+    };
+    let mut counter = Counter::new();
+    write_optional_name(&mut counter, suite, Some(name), record).map_err(|_| Status::Internal)?;
+    let after_mark = mark.checked_add(NAME_MARK_FIELD).ok_or(Status::Internal)?;
+    let after_name = mark.checked_add(counter.total()).ok_or(Status::Internal)?;
+    let rest = length.checked_sub(after_mark).ok_or(Status::Internal)?;
+    let new_length = after_name.checked_add(rest).ok_or(Status::Internal)?;
+    if area.get(mark) != Some(&NAME_ABSENT) || area.len() < new_length {
+        return Err(Status::Internal);
+    }
+    area.copy_within(after_mark..length, after_name);
+    let mut writer = SliceWriter::new(area.get_mut(mark..after_name).ok_or(Status::Internal)?);
+    write_optional_name(&mut writer, suite, Some(name), record).map_err(|_| Status::Internal)?;
+    Ok(new_length)
+}
+
 /// Reads the record of a group state whose header is checked.
 ///
 /// # Errors
@@ -820,9 +853,9 @@ pub(crate) struct HeldGroup {
     pub(crate) certificate: Option<AcceptedCertificate>,
     /// The generation of the records of this group state and its lines.
     pub(crate) generation: u32,
-    /// Whether the core holds the group's display name and its own (format 9.7).
-    pub(crate) names: bool,
-    /// Whether it holds its own, with which it sends its line packets (format 9.13).
+    /// Whether the core holds the group's display name (format 6.3).
+    pub(crate) group_name: bool,
+    /// Whether it holds its own.
     pub(crate) own_name: bool,
     /// Whether the device is the host of its group. The group state of the epoch before may name a
     /// device as host that is no longer (format 11.6).
@@ -830,6 +863,12 @@ pub(crate) struct HeldGroup {
 }
 
 impl HeldGroup {
+    /// Whether the core holds the group's display name and its own.
+    #[must_use]
+    pub(crate) const fn has_names(&self) -> bool {
+        self.group_name && self.own_name
+    }
+
     /// Whether the device is the host of its group.
     #[must_use]
     pub(crate) const fn is_host(&self) -> bool {
@@ -1020,7 +1059,7 @@ pub(crate) fn take_group(
         group_state_hash,
         certificate,
         generation: state_record.generation,
-        names: state_record.group_name.is_some() && own_record.name.is_some(),
+        group_name: state_record.group_name.is_some(),
         own_name: own_record.name.is_some(),
         hosts: None,
     }))

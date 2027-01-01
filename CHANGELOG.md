@@ -16,7 +16,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   Android, iOS with its simulators as XCFrameworks, and HarmonyOS. Linux with glibc on 32-bit x86 is a new platform
   of [Platforms](docs/platforms.md).
 - The Cargo profile `microcontroller`, for a microcontroller with little flash: with the cipher suite 0x0001 a group
-  member takes 342 KB on an Arm Cortex-M4F, and its packets and sessions take more time. The price is in the
+  member takes 354 KB on an Arm Cortex-M4F, and its packets and sessions take more time. The price is in the
   [README of the C library](crates/cpb-ffi/README.md).
 - The random runs of a whole group count what their lives come to, such as rare situations, store faults and how two
   devices stand to each other, and `tools/run_random_tests.py` gives them most of the processor time.
@@ -48,7 +48,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   of the archive gives what a device needs: the flash of the library, the deepest stack of a call and the memory of
   the core.
 - The library takes less flash on a microcontroller. A build without the host part no longer holds the code of a host:
-  with the cipher suite 0x0001 it takes 570 KB on an Arm Cortex-M4F instead of 806 KB, and its deepest stack is 19 KB
+  with the cipher suite 0x0001 it takes 596 KB on an Arm Cortex-M4F instead of 806 KB, and its deepest stack is 19 KB
   instead of 32 KB.
 - The part of a host is a Cargo feature of the crate `ciphered-private-bus`, `host`, on by default. A program that
   takes the crate with `default-features = false` and hosts a group, or manages one as its owner, names it.

@@ -68,9 +68,7 @@ impl Core<'_> {
     /// Whether the tables have room for the event of a change, and for a new session if it
     /// `begins_session`.
     fn has_room_for_change(&self, begins_session: bool) -> bool {
-        // The largest boot count has no session after it: the core stops (format 13.2).
-        let events = if begins_session { self.events_before_session() } else { CHANGE_EVENTS };
-        self.events.room(self.event_table) >= events
+        self.events.room(self.event_table) >= CHANGE_EVENTS
             && (!begins_session || StoreQueue::has_room(self.store_table, SESSION_RECORDS))
     }
 

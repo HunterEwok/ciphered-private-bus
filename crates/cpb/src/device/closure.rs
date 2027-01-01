@@ -82,10 +82,8 @@ impl Core<'_> {
         if OpenCodes::has_closed(self.code_table) {
             return Ok(false);
         }
-        // It reports `CPB_EVENT_GROUP_CLOSED`; the largest boot count has no session after it, and the
-        // core stops (format 13.2).
-        let room = self.events.room(self.event_table);
-        if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
+        // It reports `CPB_EVENT_GROUP_CLOSED`.
+        if !self.events.has_room(self.event_table) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(false);
         }
         self.take_closure_as_host();

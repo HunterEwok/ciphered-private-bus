@@ -458,14 +458,7 @@ fn a_device_with_its_last_boot_count_stops_as_it_takes_what_the_group_owner_appr
 fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
     let keys = OwnerKeys::new();
     let config = managing_config();
-    let cases = [
-        // An event more than one stands for the end of the last session.
-        (false, FIRST_COUNT, 1),
-        (true, FIRST_COUNT, 1),
-        (false, Number::LAST, 1),
-        (true, Number::LAST, 2),
-    ];
-    for (new, boot_count, events) in cases {
+    for (new, boot_count) in [(false, FIRST_COUNT), (true, FIRST_COUNT), (false, Number::LAST), (true, Number::LAST)] {
         let mut memory = Memory::new(&config, 0);
         let mut memories = memories(&config, DEVICES);
         let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
@@ -485,11 +478,9 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
         fill_events(&mut node.core);
         let before = node.core.state().group_state_number;
         while storage.store_next(&mut node.core).is_some() {}
-        for _ in 0..events {
-            assert!(poll_record(&mut node.core).is_none(), "{new} {boot_count:?}");
-            assert_eq!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
-            node.core.poll_event().unwrap().unwrap();
-        }
+        assert!(poll_record(&mut node.core).is_none(), "{new} {boot_count:?}");
+        assert_eq!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
+        node.core.poll_event().unwrap().unwrap();
         node.core.handle_timeout(START).unwrap();
         assert_ne!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
     }

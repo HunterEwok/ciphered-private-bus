@@ -15,7 +15,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::events::{EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_SESSION_STARTED, Event};
+use super::events::{EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_SESSION_STARTED, EVENT_KIND_STOPPED, Event};
 use super::names::{KeyLocation, LogLevel, Role, Rule, StopReason};
 use super::session::{MILLISECONDS_PER_SECOND, PURPOSE_SESSION_ANNOUNCEMENT, SIGNING_KEY_DEVICE};
 use super::transmit::Destination;
@@ -354,7 +354,7 @@ fn a_session_asked_for_before_the_lifetime_without_room_for_its_record_leaves_th
 }
 
 #[test]
-fn the_last_session_ends_at_its_lifetime_and_the_stop_after_it_is_reported_once_it_can_be() {
+fn the_last_session_ends_at_its_lifetime_and_the_stop_after_it_is_told_of_once_there_is_room() {
     let config = test_config();
     let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
     let (mut core, public) = keyed_core(&mut memory, config);
@@ -365,11 +365,10 @@ fn the_last_session_ends_at_its_lifetime_and_the_stop_after_it_is_reported_once_
     core.boot_count = Some(Number::LAST);
     let deadline = core.poll_deadline().unwrap().unwrap();
     fill_events(&mut core);
-    assert_eq!(core.handle_timeout(deadline), Ok(()));
+    assert_eq!(core.handle_timeout(deadline), Err(Status::Stopped));
     assert!(is_without_session(&mut core));
-    assert_eq!(core.state().stop_reason, StopReason::None);
-    event_kinds(&mut core);
     assert_eq!(core.state().stop_reason, StopReason::BootCountExhausted);
+    assert_eq!(event_kinds(&mut core).last(), Some(&EVENT_KIND_STOPPED));
     assert_eq!(core.handle_timeout(deadline), Err(Status::Stopped));
 }
 

@@ -658,9 +658,9 @@ fn events_of_the_last_move(waiting: usize, polled: usize) -> Vec<u32> {
 fn the_session_with_the_largest_boot_count_ends_at_the_update_and_the_member_stops() {
     let both = [EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_STOPPED];
     assert_eq!(events_of_the_last_move(NONE, NONE), both);
-    // With room for one of the two, and with none, the move waits.
-    assert_eq!(events_of_the_last_move(ROOM_FOR_ONE, ONE), both);
-    assert_eq!(events_of_the_last_move(NO_ROOM, ROOM_FOR_ONE), both);
+    // The move waits for room for its own event, and the stop for none.
+    assert_eq!(events_of_the_last_move(ROOM_FOR_ONE, NONE), both);
+    assert_eq!(events_of_the_last_move(NO_ROOM, ONE), both);
 }
 
 #[test]

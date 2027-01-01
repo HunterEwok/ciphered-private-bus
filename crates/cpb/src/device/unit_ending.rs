@@ -159,7 +159,7 @@ fn a_group_closure_whose_record_failed_stays_when_a_later_group_state_or_a_remov
 }
 
 #[test]
-fn an_end_waits_for_room_for_its_record_and_its_event() {
+fn an_end_waits_for_room_for_its_record_and_for_none_for_its_events() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, group) = ready_nodes(&mut memories);
     let core = &mut nodes[FIRST].core;
@@ -171,11 +171,8 @@ fn an_end_waits_for_room_for_its_record_and_its_event() {
     give(core, &anyone(), &closure).unwrap();
     fill_events(core);
     confirm_with(core, Status::Ok);
-    assert_eq!(core.state().role, Role::Member);
-    // The event taken makes the room, which the core finds at the next call.
-    core.poll_event().unwrap().unwrap();
-    core.poll_event().unwrap().unwrap();
     assert_eq!(core.state().role, Role::Stopped);
+    assert_eq!(nodes[FIRST].event_kinds().last(), Some(&EVENT_KIND_STOPPED));
 }
 
 #[test]

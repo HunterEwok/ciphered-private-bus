@@ -20,7 +20,7 @@ use super::events::Event;
 use super::failure::{Failure, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
 use super::group::{self, OWN_TAIL, with_tails};
 use super::log::{KeyReference, LogRecord};
-use super::names::{KeyLocation, LogLevel};
+use super::names::{KeyLocation, LogLevel, StopReason};
 use super::peers::Answer;
 use super::pipes::AnswerStage;
 use super::{Core, Phase};
@@ -225,13 +225,6 @@ pub(super) fn sign_in_library(
     made.map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
 }
 
-/// The event a step reports before it begins a new session: that of the group state, the epoch, the
-/// change or the group closure it took.
-const EVENT_BEFORE_SESSION: usize = 1;
-/// The events of such a step in the session with the largest boot count: the one before and
-/// `CPB_EVENT_STOPPED` (format 13.2).
-pub(super) const LAST_SESSION_EVENTS: usize = 2;
-
 /// What the core did of late.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Progress {
@@ -245,6 +238,8 @@ pub(super) struct Progress {
     pub(super) output_taken: bool,
     /// Whether the session ended without room for the next one, which begins once there is room.
     pub(super) session_owed: bool,
+    /// Why the core stopped, until the application is told of it, which is after the end of every transfer.
+    pub(super) stop_to_report: Option<StopReason>,
 }
 
 /// The most passes over its steps the core makes in one call. A pass takes every step that is open and a few
@@ -504,25 +499,19 @@ impl Core<'_> {
         self.session.is_some_and(|session| session.answer_outlived_pipe)
     }
 
-    /// Whether the session held is the one with the largest boot count, which has no session after it:
-    /// a step that would begin a new session stops the core instead (format 13.2).
-    pub(super) const fn is_last_session(&self) -> bool {
-        crate::limits::next_boot_count(self.boot_count).is_err()
-    }
-
-    /// The events a step needs room for that reports one event and then begins a new session: in the
-    /// last session `CPB_EVENT_STOPPED` as well.
-    pub(super) const fn events_before_session(&self) -> usize {
-        if self.is_last_session() { LAST_SESSION_EVENTS } else { EVENT_BEFORE_SESSION }
-    }
-
     /// Takes every step the core can take without a further input, those that one of them opens too: the
     /// application polls each queue once after an input (`api.md` 3.2). A failure of a step is logged: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
-        // A stopped core takes no further step (format 9.8), and one that has not taken the records given back
-        // takes none on them: they may not be whole, and say nothing of the device yet (`api.md` 3.1).
-        if matches!(self.phase, Phase::Stopped(_)) || self.holds_records_not_taken() {
+        // A stopped core takes no further step (format 9.8): it only tells the application of its stop.
+        if matches!(self.phase, Phase::Stopped(_)) {
+            let reported = self.report_stop();
+            self.log_failed_advance(reported);
+            return;
+        }
+        // One that has not taken the records given back takes none on them: they may not be whole, and say
+        // nothing of the device yet (`api.md` 3.1).
+        if self.holds_records_not_taken() {
             return;
         }
         for _ in 0..MOST_PASSES {

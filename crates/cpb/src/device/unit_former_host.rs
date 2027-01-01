@@ -1266,24 +1266,19 @@ fn a_host_hands_no_evidence_to_itself_while_the_group_state_of_another_host_wait
     assert_eq!(evidence_record.kind, RecordKind::CopiedKeyEvidence);
     sent_by(host);
     host.take_events();
-    // Its session is the last it can begin: the later epoch reports the end of its part in the group
-    // too, and so needs room for two events.
-    host.core.boot_count = Some(Number::LAST);
     let host_line = host_line_with(&host_line_message(&later, HOST_LINE), &updates);
     give(&mut host.core, &anyone(), &host_line).unwrap();
     fill_events(&mut host.core);
     write_records(&mut host.core);
     // Room for the event of the evidence, not for those of the loss and of the later epoch.
-    for _ in 0..2 {
-        host.core.poll_event().unwrap().unwrap();
-    }
+    host.core.poll_event().unwrap().unwrap();
     assert!(poll_message(&mut host.core).is_none());
     written(host, &evidence_record);
     assert!(poll_message(&mut host.core).is_none(), "the host it holds is itself");
     assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Host, group.epoch));
     host.take_events();
     assert!(host.events.iter().any(|event| matches!(event, Event::CopiedKeyEvidence { .. })));
-    assert_eq!(host.core.state().role, Role::Stopped);
+    assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Member, later.epoch));
 }
 
 #[test]

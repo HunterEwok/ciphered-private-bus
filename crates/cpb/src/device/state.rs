@@ -68,8 +68,8 @@ const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
 
 /// How many records of a group state and its lines are written together.
 pub(super) const GENERATION_RECORDS: usize = 3;
-/// Events the commit of a new group state reports at once: its acceptance. The transfers it ends
-/// are reported as the table of events has room.
+/// Events the commit of a new group state reports at once: its acceptance. The transfers it ends, and
+/// what the group state certificate that came with it changes, are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
 
 /// The most records a group state that begins a new session asks to write once it is held: the boot count
@@ -824,7 +824,7 @@ impl Core<'_> {
             return Ok(());
         };
         let begins_session = self.begins_session(pending);
-        let events = self.events_of_a_lost_host().saturating_add(self.commit_events(pending));
+        let events = self.events_of_a_lost_host().saturating_add(ACCEPTANCE_EVENTS);
         if self.events.room(self.event_table) < events
             || (begins_session && !StoreQueue::has_room(self.store_table, EPOCH_RECORDS))
         {
@@ -832,17 +832,6 @@ impl Core<'_> {
         }
         self.stop_hosting()?;
         self.commit_group_state(pending)
-    }
-
-    /// The events the commit of `pending` reports at once. What the group state certificate that came with
-    /// it changes is reported as the table of events has room.
-    fn commit_events(&self, pending: PendingState) -> usize {
-        if self.begins_session(pending) {
-            // The largest boot count has no session after it (format 13.2).
-            self.events_before_session()
-        } else {
-            ACCEPTANCE_EVENTS
-        }
     }
 
     /// Whether a new session begins with `pending`: with a group state of a later epoch, and with a later

@@ -39,6 +39,9 @@ const SECTION_APPROVED_UPDATE: &core::ffi::CStr = c"format 11.4";
 /// The records the move writes before the core moves: the Group of the next epoch.
 const GROUP_RECORDS: usize = 1;
 
+/// The event of the move: `CPB_EVENT_EPOCH_CHANGED`.
+const EPOCH_EVENTS: usize = 1;
+
 /// The records of the new session the move begins: the boot count.
 pub(super) const SESSION_RECORDS: usize = 1;
 
@@ -381,10 +384,9 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored) else { return Ok(()) };
-        // It reports `CPB_EVENT_EPOCH_CHANGED`, after `CPB_EVENT_HOST_LOST` at a host; the largest boot
-        // count has no session after it, and the core stops (format 13.2). Nothing changes before all has
-        // room.
-        let events = self.events_of_a_lost_host().saturating_add(self.events_before_session());
+        // It reports `CPB_EVENT_EPOCH_CHANGED`, after `CPB_EVENT_HOST_LOST` at a host. Nothing changes before
+        // all has room.
+        let events = self.events_of_a_lost_host().saturating_add(EPOCH_EVENTS);
         if self.events.room(self.event_table) < events || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(());
         }

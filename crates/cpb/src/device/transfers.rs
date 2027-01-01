@@ -1110,18 +1110,6 @@ impl Core<'_> {
         }
     }
 
-    /// Forgets every transfer and queued packet at once, with nothing reported: the core stops
-    /// or is wiped.
-    pub(super) fn clear_transfers(&mut self) {
-        for entry in self.transfer_table.iter_mut() {
-            entry.transfer = None;
-        }
-        self.queue_table.fill(QueueSlot::default());
-        self.areas.windows.fill(0);
-        self.areas.queued_payloads.fill(0);
-        self.transfers.last_number = None;
-    }
-
     /// Puts `transfer` at place `slot`, its window empty.
     fn place_transfer(&mut self, slot: usize, transfer: Transfer) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSFERS, location);

@@ -238,6 +238,8 @@ mod unit_start_names;
 #[cfg(test)]
 mod unit_state;
 #[cfg(test)]
+mod unit_stop_transfers;
+#[cfg(test)]
 mod unit_support;
 #[cfg(test)]
 mod unit_tails;
@@ -2377,28 +2379,31 @@ impl<'m> Core<'m> {
         self.random.check_startup_seed().map_err(|not_ready| not_ready.failure(here!()))
     }
 
-    /// Stops the core in its group (`api.md` 3.3) and queues `CPB_EVENT_STOPPED`.
+    /// Stops the core in its group (`api.md` 3.3): its session and every key end at once. The application is
+    /// told of the end of each open transfer and then of the stop, as the table of events has room.
     pub(super) fn stop(&mut self, reason: StopReason) -> Result<(), Failure> {
-        if !self.events.has_room(self.event_table) {
-            return Err(Failure::new(Status::Capacity, failure::SECTION_LIMITS, here!()));
-        }
-        let state_version = self.state_version.saturating_add(1);
-        if !self.events.push(self.event_table, Event::Stopped { reason }, state_version) {
-            return Err(Failure::new(Status::Internal, failure::SECTION_LIMITS, here!()));
-        }
-        self.state_version = state_version;
         self.note_progress();
         self.phase = Phase::Stopped(reason);
+        self.progress.stop_to_report = Some(reason);
         // Names that wait for room are not reported of a group in which the core takes no further step.
         self.names_to_report = None;
-        // Nothing of a transfer is reported after the core stopped.
-        self.clear_transfers();
         self.end_own_session();
         self.forget_bootstrapping();
         self.forget_peers();
         self.transmit = None;
         self.drop_pending();
-        Ok(())
+        self.report_stop()
+    }
+
+    /// Reports the transfers that ended with the stop and then the stop, the last event of the core, as far as
+    /// the table of events has room.
+    fn report_stop(&mut self) -> Result<(), Failure> {
+        let Some(reason) = self.progress.stop_to_report else { return Ok(()) };
+        if !self.report_ended_transfers()? || !self.events.has_room(self.event_table) {
+            return Ok(());
+        }
+        self.progress.stop_to_report = None;
+        self.report(Event::Stopped { reason })
     }
 
     /// Drops at a stop what waits for a later step, so that no event, record or signature follows
@@ -3042,6 +3047,7 @@ impl<'m> Core<'m> {
         self.state_request_owed = false;
         self.next_records_wait = false;
         self.names_to_report = None;
+        self.progress = Progress::default();
         self.name_records = name_packets::NameRecords::default();
         self.pending_state = None;
         self.drop_ending();

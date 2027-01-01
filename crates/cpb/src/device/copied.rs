@@ -821,8 +821,8 @@ impl Core<'_> {
         }
     }
 
-    /// Acts on the evidence stored, once the table of events has room: the core stops on evidence
-    /// about its own key; for another device it reports `CPB_EVENT_COPIED_KEY_EVIDENCE` and ends
+    /// Acts on the evidence stored: the core stops on evidence about its own key; for another device it
+    /// reports, once the table of events has room, `CPB_EVENT_COPIED_KEY_EVIDENCE` and ends
     /// the pipe and the transfers with that device. A record of evidence passed to the host is
     /// deleted.
     pub(super) fn advance_copied(&mut self) -> Result<(), Failure> {
@@ -838,8 +838,7 @@ impl Core<'_> {
                 // The own announcement that completes the evidence is sent whole before the core
                 // stops.
                 CopiedState::Own
-                    if self.events.has_room(self.event_table)
-                        && !matches!(self.phase, super::Phase::Stopped(_))
+                    if !matches!(self.phase, super::Phase::Stopped(_))
                         && self.transmit.is_none()
                         && !self
                             .session

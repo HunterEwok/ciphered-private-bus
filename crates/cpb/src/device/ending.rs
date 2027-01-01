@@ -329,8 +329,7 @@ impl Core<'_> {
         zeroize::Zeroize::zeroize(&mut *self.areas.group_closure);
     }
 
-    /// Stops the core after an end whose record is written, once the table of events has room for
-    /// `CPB_EVENT_STOPPED`.
+    /// Stops the core after an end whose record is written.
     pub(super) fn advance_ending(&mut self) -> Result<(), Failure> {
         let Some(mut pending) = self.pending_ending else { return Ok(()) };
         if pending.record == OwedRecord::Owed && !self.ending_waits() {
@@ -361,7 +360,7 @@ impl Core<'_> {
             self.pending_ending = Some(pending);
             self.begin_deletions_before_stop();
         }
-        if pending.was_host && self.has_records_of_a_host() || !self.events.has_room(self.event_table) {
+        if pending.was_host && self.has_records_of_a_host() {
             return Ok(());
         }
         self.pending_ending = None;

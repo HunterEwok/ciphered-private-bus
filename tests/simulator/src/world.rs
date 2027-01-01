@@ -1893,6 +1893,15 @@ impl World {
         }
     }
 
+    /// Asks a device for its next deadline and polls nothing else of it: what it has to give stays in the core.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or the answer broke a rule of the interface.
+    pub fn deadline_alone(&mut self, position: usize) -> Result<Option<u64>, String> {
+        self.device(position)?.poll_deadline()
+    }
+
     /// Takes one event of a device and polls nothing else of it; false if it has none.
     ///
     /// # Errors

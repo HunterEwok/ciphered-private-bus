@@ -1216,7 +1216,7 @@ impl Device {
         self.powered.as_ref().map_or(&[], |powered| powered.transmit_parts.so_far())
     }
 
-    fn poll_deadline(&mut self) -> Result<Option<u64>, String> {
+    pub(crate) fn poll_deadline(&mut self) -> Result<Option<u64>, String> {
         let core = self.core()?;
         let mut deadline = 0u64;
         // SAFETY: the core is live.

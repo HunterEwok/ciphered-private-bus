@@ -688,16 +688,18 @@ data packets and its application protocol ([GOALS], goals 3 and 4); it gives the
 The application sends the data packets with `cpb_core_send_data`, choosing each packet number, so
 that it can send a lost packet again; the core refuses a number beyond the declared length. The
 packet marked last has a number above every one sent and ends the transfer for the sender: once the
-core has sent it, it refuses every further packet of the transfer with `CPB_STATUS_TRANSFER_LIMIT`,
-whatever its number, the last packet itself included, so the application repeats a lost packet
-before it.
+application has given it, the core refuses every further packet of the transfer with
+`CPB_STATUS_TRANSFER_LIMIT`, whatever its number, the last packet itself included, so the
+application repeats a lost packet before it gives the last one.
 
 The core holds at most `max_queued_packets` outgoing data packets that the application has not
 polled. When the queue is full, `cpb_core_send_data` gives `CPB_STATUS_BLOCKED`. The core reports
 `CPB_EVENT_TRANSFER_WRITABLE` when a transfer is opened and whenever the queue has room again after
 `CPB_STATUS_BLOCKED`, with the number of packets it takes now and the lowest packet number not yet
-given. So the application gives data only as fast as the transport takes it, as a QUIC sender is
-limited by the flow control of its peer [RFC9000], and never holds more than the queue in memory.
+given. The core remembers the numbers given only within `receive_window` of the highest one: a
+number at least that far below it counts as given. So the application gives data only as fast as
+the transport takes it, as a QUIC sender is limited by the flow control of its peer [RFC9000], and
+never holds more than the queue in memory.
 
 A transfer ends before its last packet when the group state changes or either side restarts; the
 core reports `CPB_EVENT_TRANSFER_ENDED` with the reason, and the application starts the transfer
@@ -1488,7 +1490,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_SUSPENDED` | 11 | `CPB_ERROR_CLASS_RETRY_LATER` | The host has suspended the outgoing transfers of this device (goal 9). |
 | `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no group state certificate in this session yet, or, on the host, no group state of the epoch of the receiver yet, and sends no transfer (goal 9, format 9.5). |
 | `CPB_STATUS_NO_PEER_SESSION` | 13 | `CPB_ERROR_CLASS_RETRY_LATER` | The core holds no session of the named device. |
-| `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
+| `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the application already gave the last packet of the transfer (goal 4). |
 | `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer). |
 | `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
 | `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. Also when a bootstrapping code or a message in a group copy has a tail longer than the format allows (format 3.3). |

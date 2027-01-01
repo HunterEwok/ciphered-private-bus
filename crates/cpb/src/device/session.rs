@@ -28,6 +28,7 @@ use crate::codec::{
     CipherSuite, EncodeError, Group, MessageKind, Number, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
 };
 use crate::crypto::{Signer, SuiteCrypto, library_signer, sign_with_new_draws, suite_crypto};
+use crate::device::StoreQueue;
 use crate::status::Status;
 
 /// The most bytes the core draws from its generator at once: the input of a session key pair or
@@ -231,6 +232,20 @@ const EVENT_BEFORE_SESSION: usize = 1;
 /// `CPB_EVENT_STOPPED` (format 13.2).
 pub(super) const LAST_SESSION_EVENTS: usize = 2;
 
+/// What the core did of late.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Progress {
+    /// Counts what the core did: a pass over its steps that leaves the count as it was had nothing to do.
+    pub(super) count: u64,
+    /// Whether a function polled after the messages took a step since [`Core::poll_transmit`] last had none
+    /// to give: one may wait since.
+    pub(super) message_may_wait: bool,
+}
+
+/// The most passes over its steps the core makes in one call. A pass takes every step that is open and a few
+/// of them follow one another; a core that is never done has a defect, which the log names then.
+const MOST_PASSES: usize = 64;
+
 impl Core<'_> {
     /// The provider of the suite of the group the core holds, or of the one a new device is bootstrapped
     /// into.
@@ -375,6 +390,7 @@ impl Core<'_> {
 
     /// Sets where the announcement of the own session stands.
     fn set_announcing(&mut self, announcing: Announcing) {
+        self.note_progress();
         if let Some(session) = self.session.as_mut() {
             session.announcing = announcing;
         }
@@ -457,6 +473,7 @@ impl Core<'_> {
             return Err(Failure::new(Status::Capacity, super::failure::SECTION_LIMITS, here!()));
         }
         self.state_version = state_version;
+        self.note_progress();
         Ok(())
     }
 
@@ -493,7 +510,8 @@ impl Core<'_> {
         if self.is_last_session() { LAST_SESSION_EVENTS } else { EVENT_BEFORE_SESSION }
     }
 
-    /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
+    /// Takes every step the core can take without a further input, those that one of them opens too: the
+    /// application polls each queue once after an input (`api.md` 3.2). A failure of a step is logged: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
         // A stopped core takes no further step (format 9.8), and one that has not taken the records given back
@@ -501,8 +519,29 @@ impl Core<'_> {
         if matches!(self.phase, Phase::Stopped(_)) || self.holds_records_not_taken() {
             return;
         }
-        let advanced = self
-            .advance_own_session()
+        for _ in 0..MOST_PASSES {
+            let count_before = self.progress.count;
+            let advanced = self.advance_once();
+            let failed = advanced.is_err();
+            self.log_failed_advance(advanced);
+            if failed || self.progress.count == count_before || matches!(self.phase, Phase::Stopped(_)) {
+                return;
+            }
+        }
+        self.log_failed_advance(Err(Failure::new(Status::Internal, SECTION_SESSION, here!())));
+    }
+
+    /// As [`Self::advance_and_log`], in a function polled after [`Self::poll_transmit`]: a step it takes may
+    /// leave a message.
+    pub(super) fn advance_after_messages(&mut self) {
+        let count_before = self.progress.count;
+        self.advance_and_log();
+        self.progress.message_may_wait |= self.progress.count != count_before;
+    }
+
+    /// One pass over the steps the core can take by itself.
+    fn advance_once(&mut self) -> Result<(), Failure> {
+        self.advance_own_session()
             .and_then(|()| self.advance_certificate())
             .and_then(|()| self.record_certificate_number())
             .and_then(|()| self.report_certificate_and_names())
@@ -517,8 +556,7 @@ impl Core<'_> {
             .and_then(|()| self.advance_bootstrapping())
             .and_then(|()| self.advance_answers())
             .and_then(|()| self.complete_pipes())
-            .and_then(|()| self.report_transfers());
-        self.log_failed_advance(advanced);
+            .and_then(|()| self.report_transfers())
     }
 
     /// Logs the failure of a step the core took by itself.
@@ -541,7 +579,8 @@ impl Core<'_> {
     /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record; `CPB_STATUS_INTERNAL` for a
     /// defect.
     pub fn poll_signature_request(&mut self) -> Result<Option<SignatureRequest<'_>>, Status> {
-        let result = self.check_serves().map(|()| self.advance_and_log()).and_then(|()| self.next_signature_request());
+        let result =
+            self.check_serves().map(|()| self.advance_after_messages()).and_then(|()| self.next_signature_request());
         let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
@@ -641,7 +680,7 @@ impl Core<'_> {
     /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record.
     pub fn supply_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Status> {
         let result = self.take_signature(request_id, signature);
-        self.finish(result)
+        self.finish_and_advance(result)
     }
 
     fn take_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Failure> {
@@ -726,7 +765,7 @@ impl Core<'_> {
     /// [`Core::wipe`] or a refused record.
     pub fn cancel_signature_request(&mut self, request_id: u32) -> Result<(), Status> {
         let result = self.drop_signature_request(request_id);
-        self.finish(result)
+        self.finish_and_advance(result)
     }
 
     fn drop_signature_request(&mut self, request_id: u32) -> Result<(), Failure> {
@@ -809,7 +848,21 @@ impl Core<'_> {
         if !self.serves() {
             return Err(Status::WrongState);
         }
-        Ok([self.session_deadline(), self.bootstrapping_deadline()].into_iter().flatten().min())
+        let now = self.has_output_to_give().then_some(self.time);
+        Ok([now, self.session_deadline(), self.bootstrapping_deadline()].into_iter().flatten().min())
+    }
+
+    /// Whether a record or an event waits to be polled, or a message may. What waits for a confirmation
+    /// or a signature is not to give, nor is anything while records are given back to the core.
+    /// A signature request is left out: an application whose device key is in the library need not poll
+    /// for one.
+    fn has_output_to_give(&self) -> bool {
+        !self.holds_records_not_taken()
+            && (self.store.lending().is_some()
+                || StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other)).is_some()
+                || !self.events.is_empty()
+                || self.transmit.is_some()
+                || self.progress.message_may_wait)
     }
 
     /// Takes the time when a deadline has come (`cpb_core_handle_timeout`): at the end of the
@@ -838,7 +891,7 @@ impl Core<'_> {
                 _ => Ok(()),
             }
         });
-        self.finish(result)
+        self.finish_and_advance(result)
     }
 }
 

@@ -68,7 +68,7 @@ const FAILED_WRITES: usize = 2;
 const MOST_OUTPUTS: usize = 8;
 
 /// The configuration of these tests: that of most tests, with room for copied keys.
-fn copied_config() -> Config {
+pub(super) fn copied_config() -> Config {
     config_with(Limits { max_copied_keys: TEST_COPIED_KEYS, ..test_limits() }, KeyLocation::InLibrary)
 }
 
@@ -82,14 +82,14 @@ pub(super) fn copied_host_config() -> Config {
 
 /// Three devices of one group whose announcements of the first round passed, and those
 /// announcements.
-fn settled_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
+pub(super) fn settled_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
     let (nodes, group) = started_group(memories, copied_config());
     settle_first_round(nodes, group)
 }
 
 /// Two group members and the host, which holds the full group state, whose announcements of the
 /// first round passed, and those announcements.
-fn settled_hosted_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
+pub(super) fn settled_hosted_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
     settled_hosted_group_of(memories, copied_host_config())
 }
 

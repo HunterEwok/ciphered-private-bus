@@ -173,8 +173,10 @@ impl Core<'_> {
             Some(ApprovedChange::GroupState { full, state, .. })
                 if stands == Some(GivenChange::Follows(Subject::GroupState)) =>
             {
-                let held = self.given_full_state()?.map(|(_, held)| held.group_state_number);
-                if held.is_some_and(|held| full.group_state.group_state_number <= held) {
+                // The order of group states is that of their epochs, then of their numbers (format 6.1).
+                let place = |state: &GroupState<'_>| (state.group().epoch, state.group_state_number);
+                let held = self.given_full_state()?.map(|(_, held)| place(&held));
+                if held.is_some_and(|held| place(&full.group_state) <= held) {
                     return Err(refused_set(Rule::GroupStateNumber, here!()));
                 }
                 verify_group_state(crypto, &full.group_state, state).map_err(|_| refused_set(Rule::Signature, here!()))

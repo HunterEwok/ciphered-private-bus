@@ -338,10 +338,11 @@ fn a_session_of_the_largest_boot_count_lives_until_the_stop_after_it_can_be_repo
     let group = group_with(&public, MEMBER_INDEX);
     join(&mut core, &group, MEMBER_INDEX);
     while poll_message(&mut core).is_some() {}
+    event_kinds(&mut core);
     core.boot_count = Some(Number::LAST);
+    let deadline = core.poll_deadline().unwrap().unwrap();
     fill_events(&mut core);
     let state = core.state();
-    let deadline = core.poll_deadline().unwrap().unwrap();
     assert_eq!(core.handle_timeout(deadline), Err(Status::Capacity));
     assert_eq!((core.state(), core.poll_deadline()), (state, Ok(Some(deadline))), "the session goes on");
     event_kinds(&mut core);
@@ -359,6 +360,8 @@ fn the_session_ends_at_its_lifetime_and_a_new_one_is_announced() {
     let first = poll_message(&mut core).unwrap();
     let first_boot_count = core.state().boot_count;
     let full = u64::from(TEST_SESSION_LIFETIME) * MILLISECONDS_PER_SECOND;
+    assert_eq!(core.poll_deadline(), Ok(Some(START)), "events wait to be polled");
+    assert_eq!(event_kinds(&mut core), [EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_SESSION_STARTED]);
     assert_eq!(core.poll_deadline(), Ok(Some(START + full)));
 
     assert_eq!(core.set_session_lifetime(0), Err(Status::InvalidArgument));
@@ -379,8 +382,7 @@ fn the_session_ends_at_its_lifetime_and_a_new_one_is_announced() {
     assert!(poll_message(&mut core).is_none(), "the new session waits for its record");
     confirm_records(&mut core);
     assert_eq!(core.state().boot_count, first_boot_count.map(|number| number.plus(1)));
-    let kinds = [EVENT_KIND_SESSION_STARTED, EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_SESSION_STARTED];
-    assert_eq!(event_kinds(&mut core), kinds);
+    assert_eq!(event_kinds(&mut core), [EVENT_KIND_SESSION_STARTED]);
     let second = poll_message(&mut core).unwrap();
     let old = announcement_with_line(&first.bytes, &group, MEMBER_INDEX);
     let new = announcement_with_line(&second.bytes, &group, MEMBER_INDEX);

@@ -167,9 +167,8 @@ fn a_host_restarted_with_a_certificate_that_does_not_revoke_a_key_it_keeps_as_co
         (RecordKind::CopiedKeyReference, reference.as_slice()),
     ];
     starts_as_host(&mut restarted, &group, &given);
-    all_written(&mut restarted);
-    assert!(poll_message(&mut restarted.core).is_some(), "its announcement");
     assert_eq!(revoked_lines(&all_written(&mut restarted)), [[FIRST_LINE]]);
+    assert!(poll_message(&mut restarted.core).is_some(), "its announcement");
 }
 
 /// The group member `core` goes on as the host of `group`, whose full group state it is given, with

@@ -391,6 +391,12 @@ impl EventQueue {
         self.length < table.len()
     }
 
+    /// Whether no event waits.
+    #[must_use]
+    pub(crate) const fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+
     /// The number of events the table has room for.
     #[must_use]
     pub(crate) const fn room(&self, table: &[EventSlot]) -> usize {

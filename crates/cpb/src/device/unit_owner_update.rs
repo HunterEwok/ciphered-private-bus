@@ -224,6 +224,30 @@ fn an_update_whose_signature_does_not_come_leaves_the_epoch_and_the_draft() {
 }
 
 #[test]
+fn a_loss_of_power_leaves_the_first_group_state_of_an_epoch_approved_or_not() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let before = nodes[HOST].core.state();
+    assert_eq!((before.epoch, before.group_state_number), (NEXT_EPOCH, Some(EARLIER)));
+    // The first number of the epoch is below that of the full group state of the epoch before.
+    const { assert!(FIRST_GROUP_STATE_NUMBER.get() < EARLIER.get()) };
+    let approve = |node: &mut Node<'_>| {
+        node.core.draft_begin().unwrap();
+        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
+    };
+    let reached = lose_power_at_every_record(&config, &keys, &storages[HOST], &approve);
+    write_every_part_of_every_set(&config, &keys, &storages[HOST], &approve, &reached);
+    let (first, rest) = reached.split_first().unwrap();
+    assert_eq!((first.1, first.2), (NEXT_EPOCH, Some(EARLIER)), "that of the epoch before");
+    let approved = (Role::Host, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER));
+    assert!(!rest.is_empty() && rest.iter().all(|held| (held.0, held.1, held.2) == approved), "{reached:?}");
+}
+
+#[test]
 fn a_lost_or_failed_record_leaves_no_half_of_an_owner_key_update() {
     let keys = OwnerKeys::new();
     let config = managing_config();

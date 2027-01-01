@@ -313,6 +313,7 @@ impl Core<'_> {
                 }
             }
             self.management.leftovers.remove(first);
+            self.note_progress();
         }
         None
     }

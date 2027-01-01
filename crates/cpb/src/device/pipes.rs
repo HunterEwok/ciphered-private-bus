@@ -183,6 +183,7 @@ impl Core<'_> {
     /// Has the own encapsulation in the pipe of slot `slot` for the answer to make: the one made before a
     /// revocation took the answer back, or a new one. False if the peer is forgotten.
     fn hold_own_encapsulation(&mut self, slot: usize) -> Result<bool, Failure> {
+        self.note_progress();
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         if peer.pipe.own_secret {

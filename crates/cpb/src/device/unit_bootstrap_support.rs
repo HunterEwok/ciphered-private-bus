@@ -517,8 +517,9 @@ pub(super) fn host_with_external_key<'m>(nodes: &mut [Node<'m>], memory: &'m mut
     private
 }
 
-/// Has the new device take its next timeout; the messages it sends then.
+/// Has the new device, whose events are polled, take its next timeout; the messages it sends then.
 pub(super) fn repeated(nodes: &mut [Node<'_>]) -> Vec<Passed> {
+    nodes[NEW].take_events();
     let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
     nodes[NEW].core.handle_timeout(at).unwrap();
     sent(nodes)

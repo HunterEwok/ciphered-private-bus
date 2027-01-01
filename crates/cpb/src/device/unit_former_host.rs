@@ -567,6 +567,7 @@ fn new_host<'m>(memory: &'m mut Memory, group: &TestGroup, later: &TestGroup) ->
     for _ in 0..2 {
         second.core.start_session(START).unwrap();
         write_records(&mut second.core);
+        second.take_events();
     }
     second
 }

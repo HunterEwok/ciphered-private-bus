@@ -1064,7 +1064,9 @@ typedef enum cpb_code_close_reason {
      */
     CPB_CODE_FAILED_CHECKS = 2,
     /**
-     * The application closed the code before its time (cpb_core_revoke_bootstrapping_code).
+     * The code was closed before its time: the application closed it
+     * (cpb_core_revoke_bootstrapping_code), or the host took the group closure, after which it
+     * bootstraps no device (format 6.6).
      */
     CPB_CODE_REVOKED = 3,
     /**
@@ -1425,8 +1427,8 @@ typedef enum cpb_event_kind {
     CPB_EVENT_ADMISSION_REQUEST_HELD = 14,
     /**
      * Host: a bootstrapping code closed; the detail names the code and says why: used, its time
-     * passed, a short code failed its checks, the application revoked it, or the owner key was
-     * updated on the host that issued it (format 8.1, 8.6).
+     * passed, a short code failed its checks, the application revoked it or the host took the group
+     * closure, or the owner key was updated on the host that issued it (format 6.6, 8.1, 8.6).
      */
     CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED = 15,
     /**
@@ -1457,7 +1459,9 @@ typedef enum cpb_event_kind {
      * then on, also after a restart, it only brings group members that fell behind to the epoch of
      * the group closure and gives them the group closure; it takes no group state, HostLine or
      * packet, and every function that would send a transfer, bootstrap a device or issue a group
-     * state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6).
+     * state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6). The core deletes the
+     * admission requests it held and closes every bootstrapping code that was open:
+     * CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED of each code comes before this event.
      */
     CPB_EVENT_GROUP_CLOSED = 22,
     /**
@@ -2744,8 +2748,10 @@ cpb_status cpb_core_handle_timeout(cpb_core *core, uint64_t now);
 
 /**
  * Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if
- * there is none. It takes nothing out of a queue: called again without another call in between, it
- * gives the same time. Not thread-safe: call it for one object from one thread at a time.
+ * there is none. While a record, an event or a message waits to be polled, it is the time the
+ * application gave last (api.md 3.2). It takes nothing out of a queue: called again without another
+ * call in between, it gives the same time. Not thread-safe: call it for one object from one thread
+ * at a time.
  *
  * @param core The core.
  * @param deadline Receives the time in milliseconds.

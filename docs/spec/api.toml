@@ -531,7 +531,7 @@ values = [
   { name = "CPB_CODE_USED", value = 0, description = "The bootstrapping with the code succeeded." },
   { name = "CPB_CODE_TIME_PASSED", value = 1, description = "The time the host gave the code passed." },
   { name = "CPB_CODE_FAILED_CHECKS", value = 2, description = "A short bootstrapping code failed the checks the format allows (format 8.6); a person may type it again." },
-  { name = "CPB_CODE_REVOKED", value = 3, description = "The application closed the code before its time (cpb_core_revoke_bootstrapping_code)." },
+  { name = "CPB_CODE_REVOKED", value = 3, description = "The code was closed before its time: the application closed it (cpb_core_revoke_bootstrapping_code), or the host took the group closure, after which it bootstraps no device (format 6.6)." },
   { name = "CPB_CODE_OWNER_KEY_UPDATED", value = 4, description = "The owner key was updated on this host, which had issued the code: the code names the Group of the epoch that has ended, so no new device is bootstrapped with it (format 8.1)." },
 ]
 
@@ -633,12 +633,12 @@ values = [
   { name = "CPB_EVENT_KEY_DROPPED", value = 12, description = "A packet key reached its limit of failed packets and was dropped (format 9.10)." },
   { name = "CPB_EVENT_BOOTSTRAPPED", value = 13, description = "New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2)." },
   { name = "CPB_EVENT_ADMISSION_REQUEST_HELD", value = 14, description = "Host: a new device was bootstrapped and its admission request waits for the decision of the group owner (format 8.5)." },
-  { name = "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", value = 15, description = "Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, the application revoked it, or the owner key was updated on the host that issued it (format 8.1, 8.6)." },
+  { name = "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", value = 15, description = "Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, the application revoked it or the host took the group closure, or the owner key was updated on the host that issued it (format 6.6, 8.1, 8.6)." },
   { name = "CPB_EVENT_KEY_REVOCATION_CHANGED", value = 18, description = "A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7)." },
   { name = "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED", value = 19, description = "New device: an attempt with its short bootstrapping code failed, also one in progress when the window closed; the detail gives the counts (format 8.6)." },
   { name = "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", value = 20, description = "New device: the window for its short bootstrapping code closed; the detail says why (format 8.6)." },
   { name = "CPB_EVENT_HOST_LOST", value = 21, description = "Former host: the core took an owner key update that was not made on it, or a HostLine whose group state names another host (format 6.5, 7.4, 11.6), and stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device and issues no group state certificate. The core goes on as a group member; if a group state it took does not name the device, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED." },
-  { name = "CPB_EVENT_GROUP_CLOSED", value = 22, description = "Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6)." },
+  { name = "CPB_EVENT_GROUP_CLOSED", value = 22, description = "Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6). The core deletes the admission requests it held and closes every bootstrapping code that was open: CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED of each code comes before this event." },
   { name = "CPB_EVENT_TRANSFER_WRITABLE", value = 17, description = "The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC)." },
 ]
 
@@ -1288,7 +1288,7 @@ parameters = [
 name = "cpb_core_poll_deadline"
 group = "core"
 returns = "cpb_status"
-description = "Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. It takes nothing out of a queue: called again without another call in between, it gives the same time."
+description = "Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. While a record, an event or a message waits to be polled, it is the time the application gave last (api.md 3.2). It takes nothing out of a queue: called again without another call in between, it gives the same time."
 parameters = [
   { name = "core", type = "const cpb_core *", description = "The core." },
   { name = "deadline", type = "uint64_t *", description = "Receives the time in milliseconds." },

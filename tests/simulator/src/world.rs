@@ -2300,6 +2300,16 @@ impl World {
         Ok(true)
     }
 
+    /// Whether the deadline of a device has come that was not told so: `advance_to_next_deadline` tells one device at a
+    /// time, and others may have the same deadline.
+    #[must_use]
+    pub fn has_a_due_deadline(&self) -> bool {
+        let is_due = |(position, deadline): (usize, &Option<u64>)| {
+            deadline.is_some_and(|time| time <= self.now && !self.waits_for_its_application(position, time))
+        };
+        self.deadlines.iter().enumerate().any(is_due)
+    }
+
     /// Tells one device the time `time` with `cpb_core_handle_timeout`, whether or not it asked for
     /// it and whatever time it was told before, and answers what follows: the clock of the
     /// application may jump (api.md 4.2, 10). The world's time becomes `time`.

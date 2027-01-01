@@ -262,7 +262,7 @@ fn a_host_is_ready_once_its_announcement_is_signed() -> Result<(), Failure> {
         let events = world.events_since(participant, mark);
         events.iter().map(|event| event.kind).filter(|kind| [STARTED, READY].contains(kind)).collect()
     };
-    let signer = std::mem::replace(&mut world.signer, Box::new(HoldingSigner));
+    let usual_signer = std::mem::replace(&mut world.signer, Box::new(HoldingSigner));
     let mark = world.mark();
     let call = world.start_session(host.device)?;
     step_ok(&world, TEST, "api.md 3.1", call)?;
@@ -274,7 +274,7 @@ fn a_host_is_ready_once_its_announcement_is_signed() -> Result<(), Failure> {
     let (once_cancelled, _) = open_run_transfer(&mut world, &host, &member, RUN_TRANSFER_LENGTH)?;
     let unsigned = told(&world, mark);
 
-    world.signer = signer;
+    world.signer = usual_signer;
     let mark = world.mark();
     let call = world.start_session(host.device)?;
     step_ok(&world, TEST, "api.md 3.1", call)?;

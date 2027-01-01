@@ -1655,7 +1655,7 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 id = "T-084"
 state = "Group member without a group state certificate, Group member"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/session_end_without_room.rs::a_session_that_ends_without_room_is_followed_by_another", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/session_end_without_room.rs::a_session_that_ends_without_room_is_followed_by_another", "tests/conformance/tests/session_end_without_room.rs::the_session_of_a_former_host_ends_without_room", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
 
 [[transition]]
 id = "T-085"

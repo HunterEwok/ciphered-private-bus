@@ -15,8 +15,8 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{Member, group_with_members, settle_network, state_of, step};
-use cpb_conformance::manage::{Change, approve_in_flight};
+use cpb_conformance::group::{Member, group_with_members, settle_network, state_of, step, step_ok};
+use cpb_conformance::manage::{Change, FormerHost, approve_in_flight, move_host};
 use cpb_conformance::observe::{require_suites, required, supported_suites};
 use cpb_conformance::runs::{FIRST_DATA_PACKET, RUN_TRANSFER_LENGTH, member_at, open_run_transfer, send_run_packet};
 use cpb_conformance::waiting::FEWEST_QUEUED_OUTPUTS;
@@ -79,9 +79,60 @@ fn nothing_passes_under_its_keys(
     check(world, claim, &observed, held)
 }
 
+/// Its application answers every store request of `device`, whose session is over as `ended` says, and tells the time
+/// where the core asks for it: the device is in its next session and becomes ready again.
+fn begins_the_next_one(world: &mut World, test: &str, device: usize, ended: &EndedSession) -> Result<(), Failure> {
+    world.stores_held.clear();
+    world.answer_held_stores(device)?;
+    let observed = ended.told(world)?;
+    let has_begun = ended.has_a_next_one(world)?;
+    let deadline = deadline_of(world, device);
+    check(
+        world,
+        required(
+            test,
+            &["T-084"],
+            SECTION,
+            "a device whose session lifetime ended while its core had no place for the record of the next \
+             session, and whose application has now answered every store request: it has begun the next session, \
+             or gives a deadline at which it does",
+        ),
+        &observed,
+        has_begun || deadline.is_some(),
+    )?;
+    if !has_begun {
+        let time = deadline.map_or(world.now, |deadline| deadline.max(world.now));
+        world.tell_time(device, time)?;
+    }
+    let observed = ended.told(world)?;
+    let has_begun = ended.has_a_next_one(world)?;
+    let deadline = deadline_of(world, device);
+    check(
+        world,
+        required(
+            test,
+            &["T-084"],
+            SECTION,
+            "told the time after its application has answered every store request, it is in the next session, \
+             under a higher boot count, with CPB_EVENT_SESSION_STARTED and the deadline of that session",
+        ),
+        &observed,
+        has_begun && deadline.is_some_and(|deadline| deadline > world.now),
+    )?;
+    settle_network(world, test)?;
+    let state = state_of(world, device)?;
+    check(
+        world,
+        required(test, &["T-084"], "format 7.1, 9.6", "the device becomes ready in its next session"),
+        &format!("ready {}, group state {}", state.ready, state.group_state_number),
+        state.ready,
+    )?;
+    Ok(())
+}
+
 /// A group member takes a group state, whose three records take every place its core has, and its session lifetime
-/// ends before the application has answered one of them: the session is over, and it begins none yet. Once it has, and has told the time where the core asks for
-/// it, the member is in its next session and becomes ready again.
+/// ends before the application has answered one of them: the session is over, and it begins none yet. Once it has, and
+/// has told the time where the core asks for it, the member is in its next session and becomes ready again.
 ///
 /// Requirement: T-084
 #[test]
@@ -135,51 +186,59 @@ fn a_session_that_ends_without_room_is_followed_by_another() -> Result<(), Failu
         let held = call.status == cpb_status::CPB_STATUS_CAPACITY && is_still_over;
         check(&world, claim, &format!("{:?}; {seen}", call.status), held)?;
 
-        world.stores_held.clear();
-        world.answer_held_stores(member)?;
-        let observed = ended.told(&mut world)?;
-        let has_begun = ended.has_a_next_one(&mut world)?;
-        let deadline = deadline_of(&world, member);
-        check(
-            &world,
-            required(
-                TEST,
-                &["T-084"],
-                SECTION,
-                "a group member whose session lifetime ended while its core had no place for the record of the next \
-                 session, and whose application has now answered every store request: it has begun the next session, \
-                 or gives a deadline at which it does",
-            ),
-            &observed,
-            has_begun || deadline.is_some(),
-        )?;
-        if !has_begun {
-            let time = deadline.map_or(world.now, |deadline| deadline.max(world.now));
-            world.tell_time(member, time)?;
-        }
-        let observed = ended.told(&mut world)?;
-        let has_begun = ended.has_a_next_one(&mut world)?;
-        let deadline = deadline_of(&world, member);
-        check(
-            &world,
-            required(
-                TEST,
-                &["T-084"],
-                SECTION,
-                "told the time after its application has answered every store request, it is in the next session, \
-                 under a higher boot count, with CPB_EVENT_SESSION_STARTED and the deadline of that session",
-            ),
-            &observed,
-            has_begun && deadline.is_some_and(|deadline| deadline > world.now),
-        )?;
+        begins_the_next_one(&mut world, TEST, member, &ended)?;
+    }
+    Ok(())
+}
+
+/// A host that could not be reached while another device became the host learns of it, and the records of the new
+/// epoch take every place its core has. Until they are written it is the host of its own group state. Its session
+/// lifetime ends before the application has answered: its session is over all the same, and it is ready no more
+/// until the next one.
+///
+/// Requirement: T-084
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_session_of_a_former_host_ends_without_room() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/session_end_without_room.rs::the_session_of_a_former_host_ends_without_room";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
+        let (former, new_host) = (group.host.device, member_at(&group, 0)?);
+        start_with_places(&mut world, former, FEWEST_QUEUED_OUTPUTS)?;
         settle_network(&mut world, TEST)?;
-        let state = state_of(&mut world, member)?;
-        check(
+        world.isolated.push(Participant::Device(former));
+        move_host(&mut world, TEST, &mut group, &new_host, FormerHost::Stays)?;
+        world.isolated.clear();
+        let call = world.start_session(former)?;
+        world.stores_held.push(former);
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let is_full = has_no_place_left(&world, former);
+        let role = state_of(&mut world, former)?.role;
+        let deadline = deadline_of(&world, former);
+        step(
             &world,
-            required(TEST, &["T-084"], "format 7.1, 9.6", "the group member becomes ready in its next session"),
-            &format!("ready {}, group state {}", state.ready, state.group_state_number),
-            state.ready,
+            TEST,
+            "api.md 5.2, 10; format 11.6",
+            "a former host that learns of the new one asks to store as many records as its core has places",
+            &format!("role {role:?}, every place is taken {is_full}, deadline {deadline:?}"),
+            is_full && deadline.is_some(),
         )?;
+        let ended = EndedSession::at_the_deadline(&mut world, former)?.ok_or("the session has no deadline")?;
+        let (observed, held) = ended.is_over(&mut world)?;
+        let claim = required(
+            TEST,
+            &["T-084"],
+            SECTION,
+            "the core of a former host that is told that the session lifetime has ended, and has no place for the \
+             record of the next session, returns CPB_STATUS_OK, is not ready and sends nothing",
+        );
+        check(&world, claim, &observed, held)?;
+        begins_the_next_one(&mut world, TEST, former, &ended)?;
     }
     Ok(())
 }

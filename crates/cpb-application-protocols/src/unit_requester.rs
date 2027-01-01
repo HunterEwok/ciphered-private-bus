@@ -433,7 +433,7 @@ fn a_wipe_erases_every_message() {
     assert_eq!(bench.seen(), []);
     let tables = &bench.protocols.tables;
     for area in [&*tables.requests, &*tables.outgoing_messages, &*tables.incoming_messages] {
-        assert!(area.iter().all(|byte| *byte == 0));
+        assert!(area.iter().all(|byte| matches!(*byte, 0 | UNWRITTEN)));
     }
     assert_eq!(ask(&mut bench), Err(Refusal::SessionBeganBefore));
 }

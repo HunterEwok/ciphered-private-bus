@@ -77,6 +77,8 @@ mod unit_setup;
 #[cfg(test)]
 mod unit_support;
 #[cfg(test)]
+mod unit_unwritten_memory;
+#[cfg(test)]
 mod unit_window;
 
 use cpb::device::log::KeyReference;
@@ -171,8 +173,13 @@ pub struct ApplicationProtocols<'m> {
 }
 
 impl<'m> ApplicationProtocols<'m> {
-    /// Makes the protocols of `device` in the memory of `tables`, which it empties. No protocol is
-    /// defined yet.
+    /// Makes the protocols of `device` in the memory of `tables`. No protocol is defined yet.
+    ///
+    /// It empties the tables, but neither reads nor writes the memory for messages
+    /// ([`Tables::requests`], [`Tables::outgoing_messages`] and [`Tables::incoming_messages`]), which can
+    /// have any contents. None of them is ever sent or given to the application. The protocols write
+    /// there only the messages themselves, and erase each of them once it is no longer needed. Memory
+    /// that the system provides with the first write is therefore used only as far as messages need it.
     ///
     /// If the logical device is in a session already, exchanges and requests of the mode at most once
     /// wait until it begins another one ([`Refusal::SessionBeganBefore`]).
@@ -195,7 +202,7 @@ impl<'m> ApplicationProtocols<'m> {
                 outgoing: length(limits.longest_message_sent)?,
                 incoming: length(limits.longest_message_taken)?,
             },
-            tables,
+            tables: tables.cut_to(&plan),
             log: LogQueue::default(),
             diagnostics: DiagnosticsMode::FollowBuild,
             texts: DescriptionTexts::default(),
@@ -208,7 +215,7 @@ impl<'m> ApplicationProtocols<'m> {
             own_transfers: OwnTransfers::default(),
             last_event: 0,
         };
-        protocols.tables.erase();
+        protocols.tables.empty();
         protocols.tables.protocols.fill(None);
         protocols.tables.exceptions.fill(None);
         Ok(protocols)
@@ -342,11 +349,11 @@ impl<'m> ApplicationProtocols<'m> {
         Ok(())
     }
 
-    /// Forgets every exchange, message and record, erases their bytes, and refuses exchanges until the
+    /// Forgets every exchange, message and record, erases every byte of a message, and refuses exchanges until the
     /// logical device begins another session. The definitions of the protocols stay, and so does what
     /// [`ApplicationProtocols::set_taken_from`] said.
     pub fn wipe(&mut self) {
-        self.tables.erase();
+        self.erase();
         self.log = LogQueue::default();
         self.lent = None;
         self.made_in = self.made_in.max(self.numbering.boot_count);
@@ -425,17 +432,36 @@ impl<'m> ApplicationProtocols<'m> {
             .unwrap_or(&mut [])
     }
 
-    /// Frees exchange `slot` and erases its request.
+    /// Erases every message and empties the tables. Only the places of messages hold any of their bytes:
+    /// each place was erased when it was freed.
+    fn erase(&mut self) {
+        for slot in 0..self.tables.exchanges.len() {
+            self.free_exchange(slot);
+        }
+        for slot in 0..self.tables.outgoing.len() {
+            self.free_outgoing(slot);
+        }
+        for slot in 0..self.tables.incoming.len() {
+            self.free_incoming(slot);
+        }
+        self.tables.empty();
+    }
+
+    /// Frees exchange `slot` and erases what was written in its place.
     fn free_exchange(&mut self, slot: usize) {
-        cpb::device::erase(self.request_bytes_mut(slot));
+        let held = self.tables.exchanges.get(slot).and_then(Option::as_ref);
+        let written = held.map_or(0, |exchange| exchange.written);
+        erase_start(self.request_bytes_mut(slot), written);
         if let Some(entry) = self.tables.exchanges.get_mut(slot) {
             *entry = None;
         }
     }
 
-    /// Frees incoming message `slot` and erases it.
+    /// Frees incoming message `slot` and erases it as far as it came.
     fn free_incoming(&mut self, slot: usize) {
-        cpb::device::erase(self.incoming_bytes_mut(slot));
+        let held = self.tables.incoming.get(slot).and_then(Option::as_ref);
+        let written = held.map_or(0, |message| message.written);
+        erase_start(self.incoming_bytes_mut(slot), written);
         if let Some(entry) = self.tables.incoming.get_mut(slot) {
             *entry = None;
         }
@@ -443,7 +469,9 @@ impl<'m> ApplicationProtocols<'m> {
 
     /// Frees outgoing message `slot` and erases it.
     fn free_outgoing(&mut self, slot: usize) {
-        cpb::device::erase(self.outgoing_bytes_mut(slot));
+        let held = self.tables.outgoing.get(slot).and_then(Option::as_ref);
+        let written = held.map_or(0, |message| message.length);
+        erase_start(self.outgoing_bytes_mut(slot), written);
         self.records().not_kept(slot);
         if let Some(entry) = self.tables.outgoing.get_mut(slot) {
             *entry = None;
@@ -506,9 +534,16 @@ impl<'m> ApplicationProtocols<'m> {
     }
 }
 
+/// Erases the first `written` bytes of a place for a message, and touches none behind them.
+fn erase_start(place: &mut [u8], written: usize) {
+    if let Some(bytes) = place.get_mut(..written) {
+        cpb::device::erase(bytes);
+    }
+}
+
 impl Drop for ApplicationProtocols<'_> {
     /// Erases the messages.
     fn drop(&mut self) {
-        self.tables.erase();
+        self.erase();
     }
 }

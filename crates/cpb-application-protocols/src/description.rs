@@ -448,9 +448,10 @@ impl<'m> ApplicationProtocols<'m> {
                     let Some(slot) = self.answer(device, now, transfer, exchange, |_| Some(length)) else {
                         return Next::Discard;
                     };
-                    // Its length was found to fit.
                     let header = MessageHeader::response(exchange);
-                    let _ = self.write_description(slot, header, &transfer.sender, asked);
+                    let written = self.write_description(slot, header, &transfer.sender, asked);
+                    // Its length was found to fit. Bytes that it did not write are not sent in any case.
+                    self.set_outgoing_length(slot, written.unwrap_or(0));
                     return Next::Done;
                 }
                 // The memory given for messages, or the list of the message itself, is too small for what

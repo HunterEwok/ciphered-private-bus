@@ -391,9 +391,17 @@ impl ApplicationProtocols<'_> {
         }
     }
 
-    /// Stores a packet of a message that takes more than one step; `false` without room for it.
+    /// Stores a packet of a message that takes more than one step; `false` without room for it, or if
+    /// not every packet before it was stored.
     fn store_packet(&mut self, now: u64, transfer: &IncomingTransfer, number: u32, last: bool, payload: &[u8]) -> bool {
-        let Some(slot) = self.assembling(transfer.order).or_else(|| self.begin_message(now, transfer)) else {
+        let begun = self.assembling(transfer.order);
+        let stored = begun.and_then(|slot| self.tables.incoming.get(slot)?.as_ref()).map_or(0, |held| held.packets);
+        if stored.saturating_add(1) != transfer.taken {
+            // Packets came while the protocol was not defined in this form, and went to the application.
+            self.log_discarded(now, transfer, None, LogCause::ProtocolNotTaken);
+            return false;
+        }
+        let Some(slot) = begun.or_else(|| self.begin_message(now, transfer)) else {
             self.log_discarded(now, transfer, None, LogCause::NoRoomForMessage);
             return false;
         };
@@ -404,6 +412,8 @@ impl ApplicationProtocols<'_> {
         let step = self.next_order();
         let Some(Some(message)) = self.tables.incoming.get_mut(slot) else { return false };
         message.last_step = step;
+        message.packets = message.packets.saturating_add(1);
+        message.written = message.written.max(end);
         if number == MIN_PACKET_NUMBER.get() {
             let first = read_first_packet(payload);
             message.exchange = first.map(FirstPacket::exchange);
@@ -429,6 +439,8 @@ impl ApplicationProtocols<'_> {
             protocol: transfer.protocol,
             exchange: None,
             is_answer: false,
+            packets: 0,
+            written: 0,
             first_length: 0,
             last_step,
             length: 0,

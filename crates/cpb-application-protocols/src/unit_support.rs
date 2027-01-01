@@ -87,6 +87,14 @@ pub(crate) fn entries<'m, T: Default + 'm>(length: usize) -> &'m mut [T] {
     Box::leak((0..length).map(|_| T::default()).collect())
 }
 
+/// What the memory for messages is full of before the protocols write into it: any message in which it
+/// shows has bytes that nobody gave.
+pub(crate) const UNWRITTEN: u8 = 0xA5;
+
+fn unwritten<'m>(length: usize) -> &'m mut [u8] {
+    Box::leak(vec![UNWRITTEN; length].into_boxed_slice())
+}
+
 pub(crate) fn tables_of<'m>(plan: &Plan) -> Tables<'m> {
     Tables {
         exchanges: table(plan.exchanges),
@@ -98,9 +106,9 @@ pub(crate) fn tables_of<'m>(plan: &Plan) -> Tables<'m> {
         protocols: table(plan.protocols),
         exceptions: table(plan.exceptions),
         log: table(plan.log),
-        requests: entries(plan.request_bytes),
-        outgoing_messages: entries(plan.outgoing_bytes),
-        incoming_messages: entries(plan.incoming_bytes),
+        requests: unwritten(plan.request_bytes),
+        outgoing_messages: unwritten(plan.outgoing_bytes),
+        incoming_messages: unwritten(plan.incoming_bytes),
         windows: entries(plan.window_bytes),
     }
 }

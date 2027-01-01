@@ -206,16 +206,18 @@ impl Core<'_> {
         })
     }
 
-    /// Whether the host can hold the admission request of `device`, whose exchange takes slot `taken` if that is
-    /// known: each exchange that goes on with another device keeps a place for its request (format 8.5). One of a
-    /// device that tried a short code and has been silent since keeps none.
+    /// Whether the host can hold the admission request of `device`, whose exchange takes slot `taken`: each
+    /// exchange that goes on with another device keeps a place for its request (format 8.5). One of a device
+    /// that tried a short code and has been silent since keeps none. While `taken` is not known, whether it
+    /// can hold one more at all.
     pub(super) fn has_room_for_request(&self, device: KeyReference, taken: Option<usize>) -> bool {
         let others = self.exchanges_before_request(taken).filter(|slot| {
             self.exchange(*slot).is_some_and(|exchange| exchange.device != device) && !self.is_abandoned(*slot)
         });
+        let kept = taken.map_or(0, |_| others.count());
         let free = self.request_table.iter().filter(|entry| entry.is_free()).count();
         // After the last place in the order no request can be made.
-        self.requests.next.is_some() && free > others.count()
+        self.requests.next.is_some() && free > kept
     }
 
     /// Ends the exchanges of devices silent since they tried a short code, as far as the new device of slot

@@ -28,7 +28,7 @@ use super::bootstrap_checks::{ExchangeSide, key_reference};
 use super::bootstrap_codes::{CodeCloseReason, CodeForm, NewCode, OpenCodes, OpenSecret, code_number};
 use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
 use super::bootstrap_exchange::{AnnouncementHash, OtherSide, OwnAnswer, OwnPacket, exchange_view, internal};
-use super::bootstrap_host::{Repeated, code_failure, refusal};
+use super::bootstrap_host::{Repeated, SECTION_REQUESTS, code_failure, refusal};
 use super::failure::{Failure, SECTION_ARGUMENTS, here};
 use super::log::KeyReference;
 use super::names::Rule;
@@ -156,6 +156,9 @@ impl Core<'_> {
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key)?;
         let hash = AnnouncementHash::of(crypto, message)?;
         let found = self.find_short_code(device, session, announcement).map_err(|rule| discard(rule, here!()))?;
+        if !self.has_room_for_request(device, Some(found.slot)) {
+            return Err(Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device).into());
+        }
         if found.answered {
             if !self.is_answered(found.slot, &hash) {
                 return Err(discard(Rule::Once, here!()));

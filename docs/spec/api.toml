@@ -992,6 +992,7 @@ fields = [
   { name = "application_data_hash", type = "cpb_application_data_hash", description = "Its application data hash (format 5)." },
   { name = "group_name", type = "cpb_bytes", description = "The display name of the group; empty in a draft that has none yet." },
   { name = "line_count", type = "uint16_t", description = "The number of its lines, one for each group member." },
+  { name = "max_session_lifetime", type = "uint32_t", description = "Its maximum session lifetime, in seconds (format 6.1); 0 in a draft that has none yet." },
 ]
 
 [[struct]]
@@ -1003,6 +1004,16 @@ fields = [
   { name = "device", type = "cpb_key_reference", description = "The key reference of the device." },
   { name = "display_name", type = "cpb_bytes", description = "Its display name." },
   { name = "is_host", type = "bool", description = "It is the host of this group state; in the draft, this device." },
+]
+
+[[struct]]
+name = "cpb_permission_run"
+group = "core"
+description = "Lines one after another that a group member may all send transfers to, or none of them (format 6.2)."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_permission_run), set by the caller." },
+  { name = "allowed", type = "bool", description = "The sender may send transfers to these lines." },
+  { name = "receiver_count", type = "uint16_t", description = "The number of lines from the first receiver on with the same answer, at least 1. The line of the sender itself is counted to the lines beside it, and alone gives false." },
 ]
 
 [[struct]]
@@ -1753,6 +1764,19 @@ parameters = [
   { name = "source", type = "cpb_group_state_source", description = "Which group state." },
   { name = "line_index", type = "uint16_t", description = "The line index, from 0 to line_count - 1 of cpb_group_state." },
   { name = "line", type = "cpb_group_state_line *", description = "Receives the line." },
+]
+
+[[function]]
+name = "cpb_core_get_permissions"
+group = "core"
+returns = "cpb_status"
+description = "Tells whether a group member may send transfers to a line of the group state the application chooses, and how many lines from that one on have the same answer, and changes nothing. The line after the run is the first receiver of the next call, up to line_count of cpb_group_state. The line of the host gives false, since the host sends to every group member without a permission (format 6.2). CPB_STATUS_EMPTY for a line past the last; CPB_STATUS_WRONG_STATE as for cpb_core_get_group_state."
+parameters = [
+  { name = "core", type = "const cpb_core *", description = "The core." },
+  { name = "source", type = "cpb_group_state_source", description = "Which group state." },
+  { name = "sender_line", type = "uint16_t", description = "The line index of the sender." },
+  { name = "first_receiver_line", type = "uint16_t", description = "The line index of the first receiver." },
+  { name = "run", type = "cpb_permission_run *", description = "Receives the answer and the number of lines that have it." },
 ]
 
 [[function]]

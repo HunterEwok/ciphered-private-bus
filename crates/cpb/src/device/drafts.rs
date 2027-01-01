@@ -84,7 +84,7 @@ pub(super) struct Draft {
     /// new device, or of this device itself.
     begun_with: u16,
     /// The maximum session lifetime, once set.
-    lifetime: Option<u32>,
+    pub(super) lifetime: Option<u32>,
 }
 
 /// The parts of one entry.

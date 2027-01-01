@@ -54,7 +54,7 @@ const SECTION_NEW_DEVICE: &core::ffi::CStr = c"format 8.2";
 /// The section of the bootstrap device announcement.
 const SECTION_DEVICE_ANSWER: &core::ffi::CStr = c"format 8.4";
 /// The section of the admission requests.
-const SECTION_REQUESTS: &core::ffi::CStr = c"format 8.5";
+pub(super) const SECTION_REQUESTS: &core::ffi::CStr = c"format 8.5";
 /// The section of copied keys.
 pub(super) const SECTION_COPIED: &core::ffi::CStr = c"format 7.3";
 

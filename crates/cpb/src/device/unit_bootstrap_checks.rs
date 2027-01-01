@@ -442,7 +442,8 @@ fn both_sides_derive_the_same_keys_and_each_value_changes_them() {
         };
         let group = scene.group.group();
         let derive = |group: Group<'_>, code: &[u8], sender: &KeyShare<'_>, receiver: &KeyShare<'_>| {
-            exchange_keys(crypto, Exchange::Bootstrapping, group, code, sender, receiver).unwrap()
+            let input = exchange_key_input(suite, Exchange::Bootstrapping, group, code, sender, receiver);
+            PacketKeys::derive(crypto, &input).unwrap()
         };
         let same = |left: &PacketKeys, right: &PacketKeys| {
             left.key_pointer() == right.key_pointer() && left.key().unwrap() == right.key().unwrap()

@@ -339,9 +339,9 @@ pub(super) mod of_a_host {
     use super::*;
     use crate::bootstrap_api::{cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code};
     use crate::manage_api::{
-        AdmissionRequestFields, GroupStateFields, GroupStateLineFields, cpb_core_draft_add_member,
+        AdmissionRequestFields, GroupStateFields, GroupStateLineFields, PermissionRunFields, cpb_core_draft_add_member,
         cpb_core_draft_find_member, cpb_core_get_admission_request, cpb_core_get_group_state,
-        cpb_core_get_group_state_line,
+        cpb_core_get_group_state_line, cpb_core_get_permissions,
     };
     use crate::short_code_api::cpb_core_enter_short_code;
 
@@ -426,6 +426,9 @@ pub(super) mod of_a_host {
             }),
             structure::<GroupStateLineFields>("cpb_core_get_group_state_line", |core, place| {
                 call!(cpb_core_get_group_state_line(core, source(), 0, place.cast()))
+            }),
+            structure::<PermissionRunFields>("cpb_core_get_permissions", |core, place| {
+                call!(cpb_core_get_permissions(core, source(), 0, 0, place.cast()))
             }),
             plain("cpb_core_draft_find_member", |core, place| {
                 let device = reference();

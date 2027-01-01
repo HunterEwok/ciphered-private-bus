@@ -123,6 +123,8 @@ fn a_session_whose_record_is_stored_after_the_seed_was_erased_is_announced_with_
     assert_eq!([first.kind, second.kind], [RecordKind::BootCountAndSeed; 2]);
     nodes[HOST].core.confirm_store(second.store_id, Status::Ok.value(), 0).unwrap();
     disks[HOST].apply(second);
+    // Room for the event of the session, which the request given back at the start took.
+    nodes[HOST].take_events();
     // The session is not announced with a seed that is not stored: a new one is made and written first.
     assert_eq!(collect(&mut nodes).len(), 0);
     assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed]);

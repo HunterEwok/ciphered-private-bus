@@ -53,6 +53,8 @@ pub struct GroupStateFields {
     pub group_name: LentBytes,
     /// `line_count`.
     pub line_count: u16,
+    /// `max_session_lifetime`.
+    pub max_session_lifetime: u32,
 }
 
 /// `cpb_group_state_line`.
@@ -67,6 +69,18 @@ pub struct GroupStateLineFields {
     pub display_name: LentBytes,
     /// `is_host`.
     pub is_host: bool,
+}
+
+/// `cpb_permission_run`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct PermissionRunFields {
+    /// `struct_size`.
+    pub struct_size: u32,
+    /// `allowed`.
+    pub allowed: bool,
+    /// `receiver_count`.
+    pub receiver_count: u16,
 }
 
 /// `function` on the core, in a build with the host part.
@@ -331,6 +345,7 @@ pub unsafe extern "C" fn cpb_core_get_group_state(
                     application_data_hash: ApplicationDataHashFields::from(&held.application_data_hash),
                     group_name: lent(held.group_name),
                     line_count: held.line_count,
+                    max_session_lifetime: held.max_session_lifetime.unwrap_or(0),
                 }
             );
             Ok(())
@@ -372,6 +387,47 @@ pub unsafe extern "C" fn cpb_core_get_group_state_line(
                     device: KeyReferenceFields::from(&held.device),
                     display_name: lent(held.display_name),
                     is_host: held.is_host,
+                }
+            );
+            Ok(())
+        })
+    }
+}
+
+/// `cpb_core_get_permissions`. The core is `const` here, so a failure queues no log record.
+///
+/// # Safety
+///
+/// `core` is null or a handle of `cpb_core_init`, and no other call changes it meanwhile; `run` is null or
+/// points to a `cpb_permission_run` whose `struct_size` is set.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it writes caller memory")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_core_get_permissions(
+    core: *const CoreHandle,
+    source: u32,
+    sender_line: u16,
+    first_receiver_line: u16,
+    run: *mut PermissionRunFields,
+) -> u32 {
+    if !cfg!(feature = "host") {
+        return Status::NotBuilt.value();
+    }
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        let given_twice = outputs_given_twice(core, &[Span::value(run.cast_const())], &[]);
+        with_core_read(core, |core| {
+            if given_twice {
+                return Err(Status::InvalidArgument);
+            }
+            let struct_size = struct_size_of(run)?;
+            let source = GroupStateSource::from_value(source).ok_or(Status::InvalidArgument)?;
+            let held = core.permission_run(source, sender_line, first_receiver_line)?;
+            write_fields!(
+                run,
+                PermissionRunFields {
+                    struct_size: struct_size,
+                    allowed: held.allowed,
+                    receiver_count: held.receiver_count,
                 }
             );
             Ok(())

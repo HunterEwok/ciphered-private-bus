@@ -646,15 +646,16 @@ fn a_device_silent_since_it_tried_a_short_code_gives_its_place_for_a_request_to_
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), THREE);
         let (mut nodes, digits) = several(suite, &mut memories);
-        for digits in &digits {
-            type_code(&mut nodes[HOST], digits);
-        }
+        type_code(&mut nodes[HOST], &digits[0]);
         // One place for a request is left.
         nodes[HOST].core.request_table = core::mem::take(&mut nodes[HOST].core.request_table).split_at_mut(1).0;
         let first = announcement_of(&mut nodes, NEW, START);
         assert_eq!(give(&mut nodes, &first, HOST, START), Ok(()));
         next_of(&mut nodes, HOST);
         let second = announcement_of(&mut nodes, OTHER, START);
+        // The only code is in an exchange; another code would lead to a request that has no place.
+        assert_eq!(give(&mut nodes, &second, HOST, START), Err(Rule::Once), "{suite:?}");
+        type_code(&mut nodes[HOST], &digits[1]);
         assert_eq!(give(&mut nodes, &second, HOST, START + ABANDONED_AFTER - 1), Err(Rule::Capacity), "{suite:?}");
         let later = START + ABANDONED_AFTER;
         assert_eq!(give(&mut nodes, &second, HOST, later), Ok(()), "{suite:?}");

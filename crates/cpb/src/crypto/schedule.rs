@@ -273,14 +273,34 @@ impl Drop for PacketKeys {
 impl ZeroizeOnDrop for PacketKeys {}
 
 impl PacketKeys {
-    /// Derives the keys of one direction (format 10.2):
-    /// `prk = HKDF-Extract("", ikm)` and three expansions over the key context.
+    /// The place of the keys of one direction of `suite`, before [`Self::derive_in_place`].
+    pub(crate) const fn underived(suite: CipherSuite) -> Self {
+        Self { suite, key: [0; MAX_KEY_LENGTH], iv: [0; MAX_NONCE_LENGTH], key_pointer: [0; KEY_POINTER_LENGTH] }
+    }
+
+    /// Derives the keys of one direction (format 10.2), as [`Self::derive_in_place`] does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::derive_in_place`].
+    pub fn derive(crypto: &dyn SuiteCrypto, input: &PacketKeyInput<'_>) -> Result<Self, ScheduleError> {
+        let mut keys = Self::underived(crypto.suite());
+        keys.derive_in_place(crypto, input)?;
+        Ok(keys)
+    }
+
+    /// Derives the keys of one direction (format 10.2) where they are to stay, so that no copy of them is left
+    /// in memory by a move: `prk = HKDF-Extract("", ikm)` and three expansions over the key context.
     ///
     /// # Errors
     ///
     /// A secret has the wrong length, the third secret does not match the exchange, the key
     /// context is of another suite or cannot be encoded, or the provider refuses.
-    pub fn derive(crypto: &dyn SuiteCrypto, input: &PacketKeyInput<'_>) -> Result<Self, ScheduleError> {
+    pub fn derive_in_place(
+        &mut self,
+        crypto: &dyn SuiteCrypto,
+        input: &PacketKeyInput<'_>,
+    ) -> Result<(), ScheduleError> {
         let suite = crypto.suite();
         let lengths = suite.lengths();
         if input.context.cipher_suite != suite {
@@ -300,13 +320,11 @@ impl PacketKeys {
         let mut prk = Zeroizing::new([0; MAX_HASH_LENGTH]);
         let prk = first_mut(&mut prk, lengths.hash)?;
         crypto.hkdf_extract(&[], &[input.secret_of_sender, input.secret_of_receiver, third], prk)?;
-        let mut keys =
-            Self { suite, key: [0; MAX_KEY_LENGTH], iv: [0; MAX_NONCE_LENGTH], key_pointer: [0; KEY_POINTER_LENGTH] };
+        self.suite = suite;
         let context = KdfContext::Key(input.context);
-        expand_with_label(crypto, prk, label::PACKET_KEY, context, first_mut(&mut keys.key, lengths.aead_key)?)?;
-        expand_with_label(crypto, prk, label::PACKET_IV, context, first_mut(&mut keys.iv, lengths.aead_nonce)?)?;
-        expand_with_label(crypto, prk, label::KEY_POINTER, context, &mut keys.key_pointer)?;
-        Ok(keys)
+        expand_with_label(crypto, prk, label::PACKET_KEY, context, first_mut(&mut self.key, lengths.aead_key)?)?;
+        expand_with_label(crypto, prk, label::PACKET_IV, context, first_mut(&mut self.iv, lengths.aead_nonce)?)?;
+        expand_with_label(crypto, prk, label::KEY_POINTER, context, &mut self.key_pointer)
     }
 
     /// The key, Nk bytes.

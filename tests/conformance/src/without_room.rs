@@ -71,7 +71,7 @@ impl EndedSession {
     }
 
     /// Whether the session is over and no other has begun: the core took the time and is not ready, and it has sent
-    /// nothing since; and what was seen.
+    /// nothing since, nor told that it is ready; and what was seen.
     ///
     /// # Errors
     ///
@@ -79,9 +79,12 @@ impl EndedSession {
     pub fn is_over(&self, world: &mut World) -> Result<(String, bool), Failure> {
         let state = state_of(world, self.device)?;
         let sent = world.sent_since(Participant::Device(self.device), self.mark).len();
-        let held = self.call.is_ok() && !state.ready && state.boot_count == self.boot_count && sent == 0;
+        let participant = Participant::Device(self.device);
+        let is_told_ready = reported(world, participant, self.mark, cpb_event_kind::CPB_EVENT_READY);
+        let is_quiet = sent == 0 && !is_told_ready;
+        let held = self.call.is_ok() && !state.ready && state.boot_count == self.boot_count && is_quiet;
         let observed = format!(
-            "{:?}; {}, then {}, ready {}, messages sent {sent}",
+            "{:?}; {}, then {}, ready {}, CPB_EVENT_READY {is_told_ready}, messages sent {sent}",
             self.call.status,
             self.before,
             session_shown(&state),

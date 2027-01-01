@@ -279,26 +279,68 @@ pub fn owner_key(world: &mut World, group: &Group) -> Result<Vec<u8>, Failure> {
 /// in (api.md 8.3, format 11.3): a host that is out of reach, or whose owner key update was called for without
 /// `owner_moved`, may be in another epoch than the one the group owner goes on from.
 ///
-/// A host without a group state begins no session at its start, so it may write the random seed of the startup
-/// only when the approval needs a random value: it returns `CPB_STATUS_SEED_NOT_STORED`, and the group owner
-/// approves again once the record is written (api.md 2.5, A.4).
+/// The group owner approves again once the random seed of the startup is written (`once_its_seed_is_written`).
 ///
 /// # Errors
 ///
 /// The device or the key does not exist, or the device broke a rule of the interface.
 pub fn approve_draft(world: &mut World, group: &Group, device: usize) -> Result<Call, Failure> {
-    let begins_no_session = state_of(world, device)?.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE;
-    let mark = world.mark();
-    let call = approve_draft_once(world, group, device)?;
-    if begins_no_session && call.status == cpb_status::CPB_STATUS_SEED_NOT_STORED && world.event_order.is_some() {
+    let (call, ()) =
+        once_its_seed_is_written(world, device, |world| Ok((approve_draft_once(world, group, device)?, ())))?;
+    Ok(call)
+}
+
+/// Whether the core at `device` has had its random seed written since it started.
+fn has_its_seed_written(world: &World, device: usize) -> bool {
+    let mut asked = BTreeSet::new();
+    let mut is_written = false;
+    for entry in world.history.iter().filter(|entry| entry.participant == Participant::Device(device)) {
+        match &entry.happening {
+            Happening::PowerLost => {
+                asked.clear();
+                is_written = false;
+            }
+            Happening::StoreAsked { store_id, name, record: Some(_) }
+                if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
+            {
+                asked.insert(*store_id);
+            }
+            Happening::Stored { store_id, written: true } => is_written |= asked.contains(store_id),
+            _ => {}
+        }
+    }
+    is_written
+}
+
+/// What `call` gives on the core at `device`, a call that may need a random value, and what came with it. A core whose random seed is not written
+/// since it started returns `CPB_STATUS_SEED_NOT_STORED` and asks for the write: a host without a group state begins no
+/// session at its start and needs no seed before, and the write for the session of another may have failed. The
+/// application calls again once the record is written (api.md 2.5, 5.2, A.4).
+///
+/// # Errors
+///
+/// As `call`, or the device broke a rule of the interface.
+pub fn once_its_seed_is_written<Given>(
+    world: &mut World,
+    device: usize,
+    mut call: impl FnMut(&mut World) -> Result<(Call, Given), Failure>,
+) -> Result<(Call, Given), Failure> {
+    let lacks_its_seed = !has_its_seed_written(world, device);
+    let first = call(world)?;
+    if !lacks_its_seed || first.0.status != cpb_status::CPB_STATUS_SEED_NOT_STORED {
+        return Ok(first);
+    }
+    if world.event_order.is_some() {
         // The seed is stored in its turn among the events.
         world.run_messages(SETTLE_STEPS)?;
     }
-    let is_seed_written = world.writes_since(Participant::Device(device), mark).contains(&true);
-    if begins_no_session && call.status == cpb_status::CPB_STATUS_SEED_NOT_STORED && is_seed_written {
-        return approve_draft_once(world, group, device);
+    if world.stores_held.contains(&device) {
+        // The application is slow, and carries out what waits before it goes on.
+        world.stores_held.retain(|held| *held != device);
+        world.answer_held_stores(device)?;
+        world.stores_held.push(device);
     }
-    Ok(call)
+    if has_its_seed_written(world, device) { call(world) } else { Ok(first) }
 }
 
 /// As `approve_draft`, whatever the first call returns.

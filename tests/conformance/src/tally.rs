@@ -241,7 +241,7 @@ impl Watch {
                     let fate = if is_carried_out { "carried_out_at_a_power_loss" } else { "lost" };
                     answered(&mut self.asked, *store_id, fate);
                 }
-                Happening::Call(call) | Happening::Delivered { call, .. } => {
+                Happening::Call(call) | Happening::ToldAtOnce { call, .. } | Happening::Delivered { call, .. } => {
                     count(counts.statuses.entry(call.function).or_default(), call.status.0);
                 }
                 Happening::Log(logged) if logged.check != cpb_check::CPB_CHECK_NONE => {
@@ -308,7 +308,11 @@ impl Before {
         let is_a_change = |happening: &Happening| {
             !matches!(
                 happening,
-                Happening::Call(_) | Happening::Step(_) | Happening::Layer(_) | Happening::KeysShown(_)
+                Happening::Call(_)
+                    | Happening::ToldAtOnce { .. }
+                    | Happening::Step(_)
+                    | Happening::Layer(_)
+                    | Happening::KeysShown(_)
             )
         };
         let now = Self::of(world);

@@ -9,6 +9,7 @@
 //! update unavailable packet in place of these (format 9.8).
 
 use super::Core;
+use super::bootstrap_codes::{CodeCloseReason, OpenCodes};
 use super::ending::{decode_group_closure, longest_group_closure};
 use super::events::Event;
 use super::failure::{Failure, here};
@@ -52,8 +53,8 @@ impl Core<'_> {
     /// the record of it is given back: it drops what a host does only in a group that is open (format
     /// 6.6). That is the certificate it was making, what the group owner approved on it and it has not
     /// taken (format 11.3, 11.4), a group closure the group owner began on it, an owner key update that
-    /// has not gone to all devices, which the sessions of group members behind get from it, and the
-    /// admission requests the application was not told of.
+    /// has not gone to all devices, which the sessions of group members behind get from it, and every
+    /// admission request: no device is bootstrapped or admitted any more.
     pub(super) fn take_closure_as_host(&mut self) {
         self.closure = Closure::Taken;
         if let Some(hosted) = self.hosted.as_mut() {
@@ -66,14 +67,21 @@ impl Core<'_> {
         self.drop_approved();
         self.drop_closure_begun();
         self.management.update_to_send = None;
-        self.end_unreported_requests();
+        self.delete_admission_requests();
     }
 
-    /// The host goes on after the group closure, whose record is written: it reports
-    /// `CPB_EVENT_GROUP_CLOSED`, drops what it does only in a group that is open, and begins a new
+    /// The host goes on after the group closure, whose record is written: it closes its bootstrapping codes and
+    /// reports them, reports `CPB_EVENT_GROUP_CLOSED`, drops what it does only in a group that is open, and begins a new
     /// session; each session of a group member it holds is owed the group closure. False while the
     /// tables have no room for that.
     pub(super) fn close_as_host(&mut self) -> Result<bool, Failure> {
+        self.close_every_code(CodeCloseReason::Revoked);
+        // A code that was used is told of once its admission request ended.
+        self.delete_admission_requests();
+        self.report_closed_codes()?;
+        if OpenCodes::has_closed(self.code_table) {
+            return Ok(false);
+        }
         // It reports `CPB_EVENT_GROUP_CLOSED`; the largest boot count has no session after it, and the
         // core stops (format 13.2).
         let room = self.events.room(self.event_table);

@@ -369,6 +369,15 @@ session before it issues a code or begins its bootstrapping. The application cal
 without a group state from a device whose other records are still to come, and a record that comes
 after the core took the others gives `CPB_STATUS_WRONG_STATE`.
 
+When the core takes the records, it checks what no record shows alone, and a check that fails
+gives `CPB_STATUS_INVALID_RECORD`. No device takes a Group that names its own confirming key as its
+recovery key ([FORMAT], Section 6.5). The group owner signed the full group state given back, and
+the group state or the owner key update that was approved on the device and waits to be taken. An
+approved group state is later than the full group state given back, by its epoch and then by its
+number, and an approved owner key update reaches the Group of its recovery key proof. The signature
+of the recovery key proof is not checked then: no record holds the key it verifies with ([FORMAT],
+Section 6.9).
+
 ### 3.2. The Loop
 
 After every input, the application calls the poll functions in this order, each until it gives
@@ -378,6 +387,15 @@ once: that function gives the next deadline and not an entry of a queue, so a se
 same time. A message whose sending depends on a record is not given by `cpb_core_poll_transmit`
 before the application confirms the record, so the order of polling never breaks the rule that a
 record is stored before what depends on it is sent (Section 5.2).
+
+One pass after every input is enough. Before a call returns, the core takes every step that it can
+take without another input, so what the input leads to waits in the queues when the application
+polls them. A step that the core takes while it is polled can still leave a record, an event or a
+message in a queue that the application has polled in this pass already. While one of the three
+waits to be polled, `cpb_core_poll_deadline` gives the time the application gave last, which has
+come: the application calls `cpb_core_handle_timeout` with its present time and polls again, as
+after any input, whatever status that call gives. Nothing therefore waits in the core for an input
+that may never come. A signature request and a log record do not bring the deadline forward.
 
 ### 3.3. Stop
 
@@ -1345,7 +1363,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_set_session_lifetime` | The CPB logical device | one | Shortens the session lifetime below the maximum of the group state (goal 8). The lower of the two holds. |
 | `cpb_core_receive` | The CPB logical device | one | Gives the core one part of a bus message that the transport delivered whole (format 12). A message the application holds whole is one part with offset 0. A long one, such as a HostLine, may come in parts in order; the core reads it as a stream (format 13.3). A part with offset 0 begins a new message and drops one that is not yet whole. A part out of order, or past the end of the message, gives CPB_STATUS_INVALID_ARGUMENT and changes nothing: the message can go on. Whether the core takes a message, the status of its last part says. |
 | `cpb_core_handle_timeout` | The CPB logical device | one | Tells the core the time, when the deadline it gave has come: a session lifetime ends, a bootstrapping code closes. |
-| `cpb_core_poll_deadline` | The CPB logical device | one | Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. It takes nothing out of a queue: called again without another call in between, it gives the same time. |
+| `cpb_core_poll_deadline` | The CPB logical device | one | Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. While a record, an event or a message waits to be polled, it is the time the application gave last (api.md 3.2). It takes nothing out of a queue: called again without another call in between, it gives the same time. |
 | `cpb_core_poll_transmit` | The CPB logical device | one | Gives the next part of a message to send, or CPB_STATUS_EMPTY. A message that waits for a record to be confirmed is not given before the confirmation. |
 | `cpb_core_poll_store` | The CPB logical device | one | Gives the next part of a record to write, or a record to delete, or CPB_STATUS_EMPTY. |
 | `cpb_core_confirm_store` | The CPB logical device | one | Tells the core that a record is in nonvolatile memory, or that writing it failed. Only then does the core send what depends on it (assumptions 4, 5 and 6). The report of a failed write is a call that succeeds: it returns CPB_STATUS_OK and queues a log record at level CPB_LOG_WARNING. |
@@ -1416,12 +1434,12 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_KEY_DROPPED` | 12 | A packet key reached its limit of failed packets and was dropped (format 9.10). |
 | `CPB_EVENT_BOOTSTRAPPED` | 13 | New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2). |
 | `CPB_EVENT_ADMISSION_REQUEST_HELD` | 14 | Host: a new device was bootstrapped and its admission request waits for the decision of the group owner (format 8.5). |
-| `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, the application revoked it, or the owner key was updated on the host that issued it (format 8.1, 8.6). |
+| `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, the application revoked it or the host took the group closure, or the owner key was updated on the host that issued it (format 6.6, 8.1, 8.6). |
 | `CPB_EVENT_KEY_REVOCATION_CHANGED` | 18 | A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7). |
 | `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` | 19 | New device: an attempt with its short bootstrapping code failed, also one in progress when the window closed; the detail gives the counts (format 8.6). |
 | `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` | 20 | New device: the window for its short bootstrapping code closed; the detail says why (format 8.6). |
 | `CPB_EVENT_HOST_LOST` | 21 | Former host: the core took an owner key update that was not made on it, or a HostLine whose group state names another host (format 6.5, 7.4, 11.6), and stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device and issues no group state certificate. The core goes on as a group member; if a group state it took does not name the device, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED. |
-| `CPB_EVENT_GROUP_CLOSED` | 22 | Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6). |
+| `CPB_EVENT_GROUP_CLOSED` | 22 | Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6). The core deletes the admission requests it held and closes every bootstrapping code that was open: CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED of each code comes before this event. |
 | `CPB_EVENT_TRANSFER_WRITABLE` | 17 | The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC). |
 
 ### A.3. Records

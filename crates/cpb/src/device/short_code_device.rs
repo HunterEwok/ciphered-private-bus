@@ -485,6 +485,7 @@ impl Core<'_> {
         self.short_code.registration = None;
         self.short_code.registration_record = OwedRecord::None;
         self.short_code.records.registration_over = true;
+        self.note_progress();
         self.areas.own_short_code.zeroize();
         StoreQueue::unqueue(self.store_table, is_registration);
     }

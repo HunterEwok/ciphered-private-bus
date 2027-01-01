@@ -346,7 +346,7 @@ impl Core<'_> {
                 self.drop_next_generation();
                 Err(discard(Rule::GroupStateNumber, SECTION_UPDATE, here!()))
             }
-            Offer::Removed => self.take_removal(content.group_state.group_state_number, Some(device)),
+            Offer::Removed => self.take_removal(&content.group_state, Some(device)),
             Offer::Same if !self.is_bootstrapped() => {
                 // Of the group state held, the names it lacks and the certificate are taken; nothing else is.
                 self.areas.erase_next_generation();
@@ -412,7 +412,7 @@ impl Core<'_> {
                 self.drop_next_generation();
                 Err(discard(rule, SECTION_HOST_LINE, here!()))
             }
-            Ok((Offer::Removed, _)) => self.take_removal(message.group_state.group_state_number, None),
+            Ok((Offer::Removed, _)) => self.take_removal(&message.group_state, None),
             Ok((_, state_length)) => {
                 let own = own_line.ok_or_else(|| Failure::new(Status::Internal, SECTION_HOST_LINE, here!()))?;
                 self.write_offered_lines(&own, None, &message.host_line, state_length)
@@ -423,18 +423,21 @@ impl Core<'_> {
         }
     }
 
-    /// Takes the removal of the device by the later group state numbered `number`, whose proof of
+    /// Takes the removal of the device by the later group state `group_state`, whose proof of
     /// absence was checked, from the session of `device` or from anyone: the core stores
     /// `CPB_RECORD_REMOVED` and, once it is written, reports `CPB_EVENT_STOPPED` with
     /// `CPB_STOP_REMOVED` and takes no further step in the group (format 7.4, 7.6, 9.7; `api.md`
     /// 5.2, 7.4). It keeps no record of that group state: the removal is all it holds of it.
-    fn take_removal(&mut self, number: Number, device: Option<KeyReference>) -> Result<(), Refusal> {
+    fn take_removal(&mut self, group_state: &GroupState<'_>, device: Option<KeyReference>) -> Result<(), Refusal> {
         self.drop_next_generation();
         self.check_room_for_ending().map_err(|rule| {
             let discard = Discard::new(rule, SECTION_STORE, here!());
             device.map_or(discard, |device| discard.of(device))
         })?;
-        self.begin_ending(Ending::Removed { group_state_number: number }, SECTION_HOST_LINE)
+        let group_state_number = group_state.group_state_number;
+        let of_this_epoch = self.group.is_some_and(|held| held.epoch == group_state.group().epoch);
+        let removed_by = of_this_epoch.then_some(group_state_number);
+        self.begin_ending(Ending::Removed { group_state_number }, removed_by, SECTION_HOST_LINE)
     }
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it
@@ -650,7 +653,6 @@ impl Core<'_> {
             self.queue_record(StoreContent::Generation { kind, generation }).map_err(|_| Rule::Capacity)?;
         }
         self.next_records_wait = false;
-        self.drop_failed_ending();
         self.pending_state = Some(PendingState {
             epoch,
             group_state_number,
@@ -885,6 +887,7 @@ impl Core<'_> {
         self.group_records.next_own_line = None;
         self.group_records.next_host_line = None;
         self.group = Some(held);
+        self.drop_outdated_ending();
         // A later group state: nothing it waited for is missing any more (format 9.8).
         self.missing_updates = MissingUpdates::None;
         // As after its start: no group state certificate in this session (format 9.5), and a

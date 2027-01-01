@@ -11,13 +11,14 @@
 use super::Core;
 use super::approved::{ApprovedChange, decode_recovery_key_proof};
 use super::config::Limits;
+use super::epoch::follow_link;
 use super::failure::{Failure, here};
 use super::group::with_header;
 use super::host::decode_full_group_state;
 use super::kept::Epochs;
 use super::manage::{Change, Manager, Subject};
-use crate::codec::{Group, MESSAGE_HEADER_LENGTH, MessageKind, message_header_bytes};
-use crate::limits::next_epoch;
+use super::names::Rule;
+use crate::codec::{Group, MESSAGE_HEADER_LENGTH, MessageKind, OwnerKeyUpdate, message_header_bytes, split_signature};
 use crate::status::Status;
 
 /// The section of the group copy.
@@ -187,16 +188,28 @@ impl Core<'_> {
         decode_recovery_key_proof(record, &self.config).map(|kept| kept.proof.group).map_err(|_| internal(here!()))
     }
 
-    /// Whether `update` reaches the Group that the owner key update approved on this device reaches from
-    /// the same one: it is the same update, which the core takes only in its order (format 11.4).
-    pub(super) fn is_approved_update(&self, update: &crate::codec::OwnerKeyUpdate<'_>) -> bool {
-        let approved =
-            self.management.change.filter(|change| change.is_approved()).and_then(|_| self.approved_update().ok());
-        approved.is_some_and(|approved| {
-            approved.update.group == update.group
-                && approved.update.confirming_key.public_key == update.confirming_key.public_key
-                && approved.update.recovery_key_hash == update.recovery_key_hash
-                && next_epoch(update.group.epoch).ok() == Some(approved.proof.group.epoch)
-        })
+    /// Whether the owner key update `update`, whose whole message is `message`, is the one approved on this
+    /// device, which the core takes only in its order (format 11.4). It is, if it reaches the same Group from
+    /// the same one: a signature the group owner made again over these fields differs, and makes no other update.
+    ///
+    /// # Errors
+    ///
+    /// The check that an update with these fields fails: the group owner did not sign it.
+    pub(super) fn is_approved_update(&self, update: &OwnerKeyUpdate<'_>, message: &[u8]) -> Result<bool, Rule> {
+        let change = self.management.change.filter(|change| change.is_approved());
+        let Some(approved) = change.and_then(|_| self.approved_update().ok()) else { return Ok(false) };
+        if approved.message == message {
+            return Ok(true);
+        }
+        let has_its_fields = approved.update.group == update.group
+            && approved.update.confirming_key.public_key == update.confirming_key.public_key
+            && approved.update.recovery_key_hash == update.recovery_key_hash;
+        if !has_its_fields {
+            return Ok(false);
+        }
+        let (suite, crypto) = self.group_crypto().map_err(|_| Rule::None)?;
+        let (to_be_signed, _) =
+            split_signature(message, suite.lengths().owner_signature).map_err(|_| Rule::Malformed)?;
+        follow_link(crypto, &approved.update.group, update, to_be_signed).map(|_| true)
     }
 }

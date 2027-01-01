@@ -6,7 +6,8 @@
 //!
 //! The core writes first the record that says so, and only once it is written it reports
 //! `CPB_EVENT_STOPPED` and takes no further step in the group, also after a restart (`api.md` 3.3,
-//! 5.2). A record that fails drops the end: the same message may come again.
+//! 5.2). One whose record failed is asked for again as time passes, until the core holds what outdates it: a
+//! group state later than that of the removal, or the Group of the next epoch.
 
 use super::Core;
 use super::failure::{Failure, here};
@@ -18,6 +19,7 @@ use super::names::{RecordKind, Rule, StopReason};
 use super::receive::{Discard, Refusal};
 use super::records::RecordRefusal;
 use super::session::held_group;
+use super::state::PendingState;
 use super::store::{OwedRecord, StoreContent, StoreQueue};
 use crate::codec::{
     CipherSuite, Element, Group, GroupClosure, MESSAGE_HEADER_LENGTH, Number, Reader, Sink, split_signature,
@@ -53,6 +55,16 @@ pub(crate) enum Ending {
 }
 
 impl Ending {
+    /// Whether an end whose record failed stays when `next` is taken: the group closure tells of the whole
+    /// group, and a later removal replaces an earlier one.
+    fn outlasts(self, next: Self) -> bool {
+        match (self, next) {
+            (_, Self::GroupClosed) => false,
+            (Self::GroupClosed, Self::Removed { .. }) => true,
+            (Self::Removed { group_state_number: held }, Self::Removed { group_state_number: taken }) => held > taken,
+        }
+    }
+
     /// The kind of its record.
     pub(super) const fn record_kind(self) -> RecordKind {
         match self {
@@ -77,8 +89,23 @@ pub(super) struct PendingEnding {
     ending: Ending,
     /// Where its record stands.
     record: OwedRecord,
+    /// The epoch of the Group held when the end was taken: that of a later epoch outdates the end.
+    epoch: Option<u16>,
+    /// The number of the group state of that epoch which removed the device: a later one of the epoch
+    /// outdates the end. `None` if none does, as after the group closure.
+    removed_by: Option<Number>,
     /// Whether the core was the host until then: it deletes the records of a host before it stops.
     was_host: bool,
+}
+
+impl PendingEnding {
+    /// Whether the group state numbered `group_state_number`, of `epoch`, outdates the end, or the Group of
+    /// that epoch alone without one.
+    fn is_outdated_by(&self, epoch: Option<u16>, group_state_number: Option<Number>) -> bool {
+        epoch > self.epoch
+            || epoch == self.epoch
+                && self.removed_by.is_some_and(|removed_by| group_state_number.is_some_and(|held| held > removed_by))
+    }
 }
 
 /// Bytes of a `GroupClosure` of `suite` in this minor version, without a tail (format 6.6, 13.4).
@@ -167,7 +194,7 @@ impl Core<'_> {
         )
         .map_err(|_| internal(here!()))?;
         self.group_records.group_closure = Some(length);
-        self.begin_ending(Ending::GroupClosed, SECTION_CLOSURE)
+        self.begin_ending(Ending::GroupClosed, None, SECTION_CLOSURE)
     }
 
     /// One change of the group held is written at a time, and an end needs room for its record.
@@ -181,17 +208,27 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Asks for the record of `ending`, found in `section`: the core stops once it is written.
-    pub(super) fn begin_ending(&mut self, ending: Ending, section: &'static core::ffi::CStr) -> Result<(), Refusal> {
+    /// Asks for the record of `ending`, found in `section`: the core stops once it is written. A removal by a
+    /// group state of the epoch held names its number as `removed_by`. An end whose record failed is asked
+    /// for instead where it says more than `ending`.
+    pub(super) fn begin_ending(
+        &mut self,
+        ending: Ending,
+        removed_by: Option<Number>,
+        section: &'static core::ffi::CStr,
+    ) -> Result<(), Refusal> {
         if self.next_records_failed() {
             self.pending_state = None;
             self.drop_next_generation();
         }
-        self.queue_record(StoreContent::Ending(ending))?;
-        if ending != Ending::GroupClosed {
-            self.drop_failed_ending();
-        }
-        self.pending_ending = Some(PendingEnding { ending, record: OwedRecord::Writing, was_host: false });
+        let record = OwedRecord::Writing;
+        let taken = PendingEnding { ending, record, epoch: self.group_epoch(), removed_by, was_host: false };
+        let pending = match self.pending_ending {
+            Some(held) if held.ending.outlasts(ending) => PendingEnding { record, ..held },
+            _ => taken,
+        };
+        self.queue_record(StoreContent::Ending(pending.ending))?;
+        self.pending_ending = Some(pending);
         self.step(section, here!());
         Ok(())
     }
@@ -204,24 +241,49 @@ impl Core<'_> {
         }
     }
 
-    /// Has the record of an end asked for again if it could not be written.
+    /// Has the record of an end asked for again if it could not be written. A group state whose record failed
+    /// too, and which does not outdate the end, gives way to it.
     pub(super) fn retry_ending(&mut self) {
-        if let Some(pending) = self.pending_ending.as_mut() {
-            pending.record.retry();
+        let Some(mut ending) = self.pending_ending.filter(|ending| ending.record.is_missing()) else { return };
+        ending.record.retry();
+        self.pending_ending = Some(ending);
+        let gives_way = |state: PendingState| !ending.is_outdated_by(Some(state.epoch), Some(state.group_state_number));
+        if self.next_records_failed() && self.pending_state.is_some_and(gives_way) {
+            self.pending_state = None;
+            self.drop_next_generation();
         }
     }
 
-    /// Whether an end holds back every other change of the group held. One whose record failed gives way: its
-    /// message may come again, and a later group state or the Group of the next epoch says more than it.
+    /// The epoch of the Group held; `None` without one.
+    fn group_epoch(&self) -> Option<u16> {
+        held_group(self.areas.group, self.group_records.group, &self.config).ok().map(|group| group.epoch)
+    }
+
+    /// Whether an end holds back every other change of the group held. One whose record failed lets others
+    /// begin: a later group state or the Group of the next epoch outdates it once the core holds it.
     pub(super) fn writes_ending(&self) -> bool {
         self.pending_ending.is_some_and(|pending| pending.record != OwedRecord::Failed)
     }
 
-    /// Drops an end whose record failed as another change of the group held begins.
-    pub(super) fn drop_failed_ending(&mut self) {
-        if !self.writes_ending() {
+    /// Drops an end whose record could not be written once what the core holds outdates it.
+    pub(super) fn drop_outdated_ending(&mut self) {
+        let Some(ending) = self.pending_ending else { return };
+        let is_written_or_queued = matches!(ending.record, OwedRecord::None | OwedRecord::Writing);
+        let epoch = self.group_epoch();
+        let number = self.group.filter(|held| Some(held.state_epoch) == epoch).map(|held| held.group_state_number);
+        if !is_written_or_queued && ending.is_outdated_by(epoch, number) {
             self.drop_ending();
         }
+    }
+
+    /// Whether an end to be written again waits: one change of the group held is written at a time, and one
+    /// begun while the record of the end could not be written is over first.
+    fn ending_waits(&self) -> bool {
+        self.pending_state.is_some()
+            || self.pending_epoch.is_some()
+            || self.management.has_begun_taking()
+            || self.management.is_taking() && StoreQueue::holds(self.store_table, StoreContent::is_managed_record)
+            || !StoreQueue::has_room(self.store_table, ENDING_RECORDS)
     }
 
     /// Drops an end whose record is not written.
@@ -235,7 +297,7 @@ impl Core<'_> {
     /// `CPB_EVENT_STOPPED`.
     pub(super) fn advance_ending(&mut self) -> Result<(), Failure> {
         let Some(mut pending) = self.pending_ending else { return Ok(()) };
-        if pending.record == OwedRecord::Owed && StoreQueue::has_room(self.store_table, ENDING_RECORDS) {
+        if pending.record == OwedRecord::Owed && !self.ending_waits() {
             self.queue_record(StoreContent::Ending(pending.ending))?;
             pending.record = OwedRecord::Writing;
             self.pending_ending = Some(pending);
@@ -270,7 +332,9 @@ impl Core<'_> {
     /// Has the core stop by `ending`, whose record was given back, once the records of a host given back
     /// with it are deleted.
     pub(super) fn end_after_deletions(&mut self, ending: Ending) {
-        self.pending_ending = Some(PendingEnding { ending, record: OwedRecord::None, was_host: true });
+        let epoch = self.group_epoch();
+        let record = OwedRecord::None;
+        self.pending_ending = Some(PendingEnding { ending, record, epoch, removed_by: None, was_host: true });
         self.step(SECTION_STORE, here!());
     }
 

@@ -46,6 +46,7 @@ fn the_new_device_announces_itself_again_at_longer_and_longer_intervals() {
     start(&mut nodes[NEW], &code);
     let first = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
     let (mut now, mut interval) = (START, FIRST_REPEAT_INTERVAL);
+    nodes[NEW].take_events();
     for _ in 0..REPEATS {
         let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
         assert_eq!(at, now + interval);

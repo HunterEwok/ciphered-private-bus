@@ -91,6 +91,7 @@ class Work:
 
     name: str
     share: float = 1
+    next_number: int = 0
     rounds: int = 0
     inputs: int = 0
     seconds: float = 0
@@ -290,7 +291,8 @@ class Run:
         with self.lock:
             now = time.monotonic()
             work = min(self.works, key=lambda each: (each.progress(now), len(each.started)))
-            number = work.rounds + len(work.started)
+            number = work.next_number
+            work.next_number += 1
             work.started[number] = now
         folder = self.folder_of(work, number)
         folder.mkdir(parents=True)
@@ -309,7 +311,7 @@ class Run:
 
     def count(self, work: Work, number: int, inputs: int, folder: Path, *, is_complete: bool) -> None:
         """Adds what a round gave and came to, at its end or when it was ended. A round leaves those that run and
-        joins those that are done in one step: the number of the next round is taken from both."""
+        joins those that are done in one step."""
         counts = random_counts.read(folder / TALLY_FILE)
         with self.lock:
             work.seconds += time.monotonic() - work.started.pop(number)

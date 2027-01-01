@@ -407,7 +407,8 @@ fn a_device_whose_records_name_a_group_is_no_new_device_before_its_session() {
 fn a_new_device_takes_no_group_that_names_its_own_confirming_key_as_its_recovery_key() {
     for suite in built_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
-        let (mut nodes, _) = host_and_new_with(suite, &mut memories, TestGroup::naming_confirming_key);
+        let (mut nodes, group) = host_and_new_of(suite, &mut memories);
+        put_in_place(&mut nodes[HOST].core, &group.naming_confirming_key());
         // A code of the host names the Group, with the new device or without it: no session begins with it.
         let new_device = nodes[NEW].device();
         for named in [None, Some(&new_device)] {

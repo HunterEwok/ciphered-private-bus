@@ -6,11 +6,14 @@
 
 use std::collections::BTreeSet;
 
-use cpb_simulator::world::Happening;
+use cpb_simulator::interface::{Event, EventDetail};
+use cpb_simulator::world::{Entry, Happening};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_status};
 
 use crate::Failure;
+use crate::judge::{Lengths, group_state_brought};
+use crate::observe::suite_lengths;
 
 /// A request for a record that a device made: the device, the kind of the record and whether it is a deletion.
 pub type Request = (usize, u32, bool);
@@ -76,6 +79,33 @@ pub fn has_moved_on(world: &World, device: usize, mark: usize) -> bool {
     })
 }
 
+/// Whether everything `device` took since `mark` is from before its removal, whose record failed there: its group states
+/// are none later than the one of the `HostLine` that it was given last before `mark`. Such a group state does not
+/// overtake the removal. None if the removal came otherwise.
+fn is_behind_its_removal(world: &World, device: usize, mark: usize) -> Option<bool> {
+    let of_the_device = |entry: &&Entry| entry.participant == Participant::Device(device);
+    let before = world.history.get(..mark).unwrap_or_default();
+    let given = before.iter().rev().filter(of_the_device).find_map(|entry| match entry.happening {
+        Happening::Delivered { id, .. } => Some(id),
+        _ => None,
+    })?;
+    let host_line = world.seen.iter().find(|envelope| envelope.id == given)?;
+    let suite = world.devices.get(device)?.config.cipher_suites.first().copied()?;
+    let removing = group_state_brought(&host_line.bytes, Lengths::of(&suite_lengths(suite)?)?)?;
+    let since = world.history.get(mark..).unwrap_or_default();
+    Some(since.iter().filter(of_the_device).all(|entry| match &entry.happening {
+        Happening::Event(Event { kind, detail, .. }) => match (*kind, detail) {
+            (
+                cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
+                EventDetail::GroupState { epoch, group_state_number, .. },
+            ) => (*epoch, *group_state_number) < removing,
+            (cpb_event_kind::CPB_EVENT_STOPPED | cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, _) => false,
+            _ => true,
+        },
+        _ => true,
+    }))
+}
+
 /// Whether the device that lost the request met by the planned fault asked for it again, at the latest when it is
 /// told the time now, and what was seen. `None` if the fault met no request.
 ///
@@ -92,8 +122,11 @@ pub fn came_again(world: &mut World) -> Result<Option<Again>, Failure> {
     let mark = world.mark();
     let told = if before { None } else { Some(world.tell_time(met.device, world.now)?.status) };
     let after = is_asked(world, mark);
-    let is_overtaken =
-        told == Some(cpb_status::CPB_STATUS_STOPPED) || has_moved_on(world, met.device, world.met_fault_at);
+    let is_of_the_removal = met.name.kind == cpb_record_kind::CPB_RECORD_REMOVED.0;
+    let is_from_before =
+        is_of_the_removal && is_behind_its_removal(world, met.device, world.met_fault_at).unwrap_or(false);
+    let is_overtaken = told == Some(cpb_status::CPB_STATUS_STOPPED)
+        || (!is_from_before && has_moved_on(world, met.device, world.met_fault_at));
     let observed = format!(
         "device {}, {} of {:?} (index {}) failed; asked again before the time was told: {before}; \
          cpb_core_handle_timeout {told:?}, asked again after it: {after}; \

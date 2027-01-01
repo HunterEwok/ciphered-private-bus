@@ -306,6 +306,13 @@ impl Core<'_> {
         }
     }
 
+    /// Closes every open code for `reason`.
+    pub(super) fn close_every_code(&mut self, reason: CodeCloseReason) {
+        for slot in 0..self.code_table.len() {
+            self.close_code(slot, reason);
+        }
+    }
+
     /// Reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` of the codes that closed, as the table of events has
     /// room: of every one of them when it has room for all.
     pub(super) fn report_closed_codes(&mut self) -> Result<(), Failure> {

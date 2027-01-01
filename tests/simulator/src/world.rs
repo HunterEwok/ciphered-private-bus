@@ -74,6 +74,14 @@ pub struct KeyShown {
 pub enum Happening {
     /// A call into the library and its status.
     Call(Call),
+    /// `cpb_core_handle_timeout`, called as soon as the poll functions had nothing more, since the deadline was not
+    /// later than the time (api.md 3.2). What the core gave before and after it follows.
+    ToldAtOnce {
+        /// The call.
+        call: Call,
+        /// Whether the core gave more after it.
+        gives_more: bool,
+    },
     /// An event of a core.
     Event(Event),
     /// A log record.
@@ -1203,7 +1211,14 @@ impl World {
         let device = self.device(position)?;
         device.now = now;
         let polled = device.poll();
-        if let Some((call, logs)) = device.take_refused() {
+        let refused = device.take_refused();
+        if let Ok(outputs) = &polled {
+            for (call, gives_more) in &outputs.told_at_once {
+                let told = Happening::ToldAtOnce { call: *call, gives_more: *gives_more };
+                self.log(Participant::Device(position), told);
+            }
+        }
+        if let Some((call, logs)) = refused {
             let participant = Participant::Device(position);
             self.log(participant, Happening::Call(call));
             for record in logs {
@@ -2100,8 +2115,14 @@ impl World {
         }
     }
 
+    /// Whether the core of a device says only that its application left outputs in it: its deadline stays the time until
+    /// these are taken, and hides the one after it (api.md 3.2).
+    fn waits_for_its_application(&self, position: usize, deadline: u64) -> bool {
+        deadline <= self.now && self.devices.get(position).is_some_and(Device::leaves_outputs)
+    }
+
     /// Moves the time to the earliest deadline of a device and tells that device; false if no
-    /// device has one.
+    /// device has one. A device whose application leaves outputs in the core has none.
     ///
     /// # Errors
     ///
@@ -2112,6 +2133,7 @@ impl World {
             .iter()
             .enumerate()
             .filter_map(|(position, deadline)| deadline.map(|time| (time, position)))
+            .filter(|(time, position)| !self.waits_for_its_application(*position, *time))
             .min();
         let Some((time, position)) = next else {
             return Ok(false);

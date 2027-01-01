@@ -112,6 +112,7 @@ fn a_lost_message_is_made_up_for_within_the_attempt() {
             }
             assert!(messages_now(&mut nodes, &mut disk).is_empty(), "{from} {kind:?}");
             // The new device sends its last message again, at its time and not before.
+            nodes[NEW].take_events();
             let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
             assert_eq!(at, START + FIRST_REPEAT_INTERVAL, "{from} {kind:?}");
             wait_until(&mut nodes, at - 1);
@@ -524,6 +525,8 @@ fn an_answer_goes_to_the_address_the_last_message_of_the_attempt_came_from() {
         // The new device takes the address of the confirmation in the same way, whatever it sends next.
         assert_eq!(give(&mut nodes, &from_elsewhere(&confirmation), NEW, START), Ok(()));
         if !counts_in_a_row(suite) {
+            store_to(&mut nodes[NEW], &mut Disk::default());
+            nodes[NEW].take_events();
             let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
             nodes[NEW].core.handle_timeout(at).unwrap();
         }

@@ -210,24 +210,24 @@ without-host-suite-0x0004-mldsa-native-microcontroller = 80896
 # build: a twentieth more than was measured, rounded up to a multiple of 1024. The other builds are
 # measured without a limit.
 [flash_limit_bytes.cortex-m4f]
-without-host-suite-0x0001 = 599040
-without-host-suite-0x0002-mldsa-native = 763904
-without-host-suite-0x0003-mldsa-native = 768000
-without-host-suite-0x0004-mldsa-native = 749568
-without-host-suite-0x0001-microcontroller = 359424
-without-host-suite-0x0002-mldsa-native-microcontroller = 514048
-without-host-suite-0x0003-mldsa-native-microcontroller = 533504
-without-host-suite-0x0004-mldsa-native-microcontroller = 506880
+without-host-suite-0x0001 = 626688
+without-host-suite-0x0002-mldsa-native = 776192
+without-host-suite-0x0003-mldsa-native = 786432
+without-host-suite-0x0004-mldsa-native = 764928
+without-host-suite-0x0001-microcontroller = 372736
+without-host-suite-0x0002-mldsa-native-microcontroller = 515072
+without-host-suite-0x0003-mldsa-native-microcontroller = 535552
+without-host-suite-0x0004-mldsa-native-microcontroller = 507904
 
 [flash_limit_bytes.riscv32imac]
-without-host-suite-0x0001 = 708608
-without-host-suite-0x0002-mldsa-native = 860160
-without-host-suite-0x0003-mldsa-native = 769024
-without-host-suite-0x0004-mldsa-native = 825344
-without-host-suite-0x0001-microcontroller = 443392
-without-host-suite-0x0002-mldsa-native-microcontroller = 573440
-without-host-suite-0x0003-mldsa-native-microcontroller = 518144
-without-host-suite-0x0004-mldsa-native-microcontroller = 555008
+without-host-suite-0x0001 = 744448
+without-host-suite-0x0002-mldsa-native = 889856
+without-host-suite-0x0003-mldsa-native = 804864
+without-host-suite-0x0004-mldsa-native = 857088
+without-host-suite-0x0001-microcontroller = 459776
+without-host-suite-0x0002-mldsa-native-microcontroller = 589824
+without-host-suite-0x0003-mldsa-native-microcontroller = 534528
+without-host-suite-0x0004-mldsa-native-microcontroller = 570368
 
 # The operations of the library whose instructions are counted, each as `program` of tools/speed repeats
 # it `times` times with data of `bytes` bytes. `counts` names the functions of the library that are

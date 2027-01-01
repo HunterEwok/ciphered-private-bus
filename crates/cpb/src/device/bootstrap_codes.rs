@@ -617,6 +617,11 @@ impl OpenCodes {
         })
     }
 
+    /// Whether the application is still to be told of a code that closed.
+    pub(crate) fn has_closed(table: &[CodeSlot]) -> bool {
+        table.iter().any(|slot| slot.ended.is_some() || matches!(slot.entry, CodeEntry::Closed(_)))
+    }
+
     /// Forgets every code and erases its secret, without a word to the application.
     pub(crate) fn erase(table: &mut [CodeSlot]) {
         for slot in table {

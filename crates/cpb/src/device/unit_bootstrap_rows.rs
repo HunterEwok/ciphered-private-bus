@@ -484,6 +484,7 @@ fn a_host_after_the_group_closure_bootstraps_no_device_and_reports_its_codes_clo
     closed_codes(&mut nodes[HOST]);
     assert_eq!(deliver(&mut nodes, HOST, HOST, &group.group_closure()), Ok(()));
     store_on(&mut nodes[HOST], &mut disks[HOST]);
+    assert_eq!(closed_codes(&mut nodes[HOST]), [(code_id, CodeCloseReason::Revoked)]);
     assert_eq!(nodes[HOST].core.state().role, Role::HostAfterClosure);
     // Its functions.
     let host = &mut nodes[HOST].core;
@@ -492,7 +493,7 @@ fn a_host_after_the_group_closure_bootstraps_no_device_and_reports_its_codes_clo
     assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, &code), Err(Status::GroupClosed));
     assert_eq!(host.admission_request(0), Err(Status::WrongState));
     assert_eq!(host.drop_admission_request(&[]), Err(Status::WrongState));
-    // A new device with its open code, and the one it bootstrapped before.
+    // A new device with the code it issued, and the one it bootstrapped before.
     start(&mut nodes[OTHER], &code);
     store_on(&mut nodes[OTHER], &mut disks[OTHER]);
     let announced = poll_message(&mut nodes[OTHER].core).unwrap();
@@ -501,8 +502,4 @@ fn a_host_after_the_group_closure_bootstraps_no_device_and_reports_its_codes_clo
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     let session = poll_message(&mut nodes[NEW].core).unwrap();
     assert_eq!(deliver(&mut nodes, HOST, NEW, &session.bytes), Err(Rule::LineNotHeld));
-    // The code closes at its time all the same.
-    let end = nodes[HOST].core.poll_deadline().unwrap().unwrap();
-    nodes[HOST].core.handle_timeout(end).unwrap();
-    assert_eq!(closed_codes(&mut nodes[HOST]), [(code_id, CodeCloseReason::TimePassed)]);
 }

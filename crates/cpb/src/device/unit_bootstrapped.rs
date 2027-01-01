@@ -26,7 +26,7 @@ use super::unit_pipes_support::{Node, Passed, memories, session_in, signed_with}
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{START, external_core, poll_message};
 use super::unit_state::{AskedAgain, decoded, fail_record, host_line_message, numbered, update_with};
-use super::unit_support::{Memory, Polled, built_suites, first_suite};
+use super::unit_support::{Memory, Polled, built_suites, first_suite, poll_record};
 use crate::codec::{
     Announcement, AnyMessage, CipherSuite, Element, KeyNotInGroup, LineIndex, MessageKind, Number, OWN_MINOR_VERSION,
     SessionAnnouncement, SliceWriter,
@@ -539,6 +539,73 @@ fn a_later_session_of_the_own_key_stops_a_bootstrapped_device() {
     assert_eq!(give_new(&mut nodes, &copied), Ok(()));
     settle_on(&mut nodes, &mut disks);
     assert_eq!(nodes[NEW].core.state().stop_reason, StopReason::OwnKeyCopied);
+}
+
+/// The request of `node` for the signature of its `SessionAnnouncement`: its number, and the content signed
+/// with `private`.
+fn announcement_request(node: &mut Node<'_>, private: &[u8]) -> (u32, Vec<u8>) {
+    let request = node.core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
+    let mut signature = vec![0; first_suite().lengths().device_signature];
+    sign_with(private, request.signed_content, &mut signature);
+    (request.request_id, signature)
+}
+
+/// How the request for the signature that completes the evidence about the own key ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// The application gives the signature.
+    Signed,
+    /// It cancels the request.
+    Cancelled,
+    /// The session ends before it answers.
+    Unanswered,
+}
+
+#[test]
+fn a_copy_of_the_session_announced_as_a_new_device_stops_a_bootstrapped_device() {
+    for asked in [Asked::Signed, Asked::Cancelled, Asked::Unanswered] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut external_memory = Memory::new(&external_bootstrap_config(), 0);
+        let (mut nodes, private) = bootstrapped_with_external_key(&mut memories, &mut external_memory);
+        let group = TestGroup::new(first_suite(), &[nodes[HOST].public.clone()], HOST_LINE);
+        let (boot_count, device) = (nodes[NEW].core.state().boot_count.unwrap(), nodes[NEW].device());
+        let session_key = nodes[HOST].core.areas.session_public[..first_suite().lengths().session_key].to_vec();
+        let copy = SessionAnnouncement {
+            minor_version: OWN_MINOR_VERSION,
+            epoch: group.epoch,
+            device: device.as_bytes(),
+            session_key: &session_key,
+            boot_count,
+            tail: &[],
+            device_signature: &[],
+        };
+        let copy = signed_with(&private, &group, &copy);
+        assert_eq!(give_new(&mut nodes, &copy), Ok(()));
+        let new = &mut nodes[NEW];
+        new.event_kinds();
+        let (mut request_id, mut signature) = announcement_request(new, &private);
+        if asked != Asked::Signed {
+            if asked == Asked::Cancelled {
+                new.core.cancel_signature_request(request_id).unwrap();
+            }
+            // It is not asked for again in this session, and the next one takes the same boot count.
+            assert!(new.core.poll_signature_request().unwrap().is_none());
+            new.core.start_session(START).unwrap();
+            store_all(new);
+            assert_eq!(new.core.state().boot_count, Some(boot_count), "{asked:?}");
+            (request_id, signature) = announcement_request(new, &private);
+        }
+        new.core.supply_signature(request_id, &signature).unwrap();
+        // The application asks for records first, and not again before its next call gives the core something
+        // (`api.md` 3.2): the record waits for it already.
+        let evidence = poll_record(&mut new.core).unwrap();
+        assert_eq!(evidence.kind, RecordKind::CopiedKeyEvidence, "{asked:?}");
+        new.core.confirm_store(evidence.store_id, Status::Ok.value(), 0).unwrap();
+        poll_message(&mut new.core);
+        new.event_kinds();
+        assert_eq!(new.core.state().stop_reason, StopReason::OwnKeyCopied, "{asked:?}");
+    }
 }
 
 #[test]

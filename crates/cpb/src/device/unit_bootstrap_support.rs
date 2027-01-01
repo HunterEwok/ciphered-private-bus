@@ -12,6 +12,7 @@
     feature = "suite-0x0006"
 ))]
 
+use super::Core;
 use super::bootstrap_codes::CodeCloseReason;
 use super::bootstrap_requests::{AdmissionRequest, encode_admission_request, longest_admission_request_record};
 use super::config::{Config, Limits};
@@ -147,6 +148,15 @@ pub(super) fn bootstrap_nodes(memories: &mut [Memory]) -> Vec<Node<'_>> {
         .enumerate()
         .map(|(position, memory)| device_core(memory, bootstrap_config(), position))
         .collect()
+}
+
+/// Has the host `core` hold `group` in place of the one it started with, whose records are as long: one it
+/// would refuse at a start.
+pub(super) fn put_in_place(core: &mut Core<'_>, group: &TestGroup) {
+    let areas = &mut core.areas;
+    let (group, full_group_state) = (group.group_record(), group.full_group_state_record());
+    areas.group[..group.len()].copy_from_slice(&group);
+    areas.full_group_state[..full_group_state.len()].copy_from_slice(&full_group_state);
 }
 
 /// A code the host issues for any device, with its number.
@@ -507,8 +517,9 @@ pub(super) fn host_with_external_key<'m>(nodes: &mut [Node<'m>], memory: &'m mut
     private
 }
 
-/// Has the new device take its next timeout; the messages it sends then.
+/// Has the new device, whose events are polled, take its next timeout; the messages it sends then.
 pub(super) fn repeated(nodes: &mut [Node<'_>]) -> Vec<Passed> {
+    nodes[NEW].take_events();
     let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
     nodes[NEW].core.handle_timeout(at).unwrap();
     sent(nodes)

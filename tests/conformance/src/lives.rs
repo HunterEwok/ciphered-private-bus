@@ -53,6 +53,7 @@ use store_faults::StoreFaults;
 mod applications;
 mod changes;
 mod late_lines;
+mod second_holders;
 mod session_ends;
 mod startups;
 pub mod store_faults;
@@ -170,6 +171,8 @@ pub enum Move {
     /// A device whose display names are lost takes the next group state from a `HostLine`, and another one that takes it
     /// later learns its line from its line packet alone (format 7.5, 9.13, 9.15).
     LineLearntLate,
+    /// A new device hears of a second holder of its key before it has announced its session to all (format 7.3).
+    SecondHolderOfANewKey,
 }
 
 /// What a move asks of the storage of the core devices.
@@ -185,7 +188,7 @@ pub enum Storage {
 
 impl Move {
     /// Those that a life takes or leaves out as a whole.
-    pub const OPTIONAL: [Self; 36] = [
+    pub const OPTIONAL: [Self; 37] = [
         Self::Transfer,
         Self::CapturedTransfer,
         Self::NewSession,
@@ -222,11 +225,12 @@ impl Move {
         Self::FailedRequestAgain,
         Self::NewDeviceWithoutASeed,
         Self::LineLearntLate,
+        Self::SecondHolderOfANewKey,
     ];
 
     /// Those of several steps in a row, which seldom come about one after another by chance: every life has at
     /// least one.
-    pub const STORIES: [Self; 13] = [
+    pub const STORIES: [Self; 14] = [
         Self::HeardOfACopy,
         Self::RevocationTakenBack,
         Self::NewHostNotHeard,
@@ -240,6 +244,7 @@ impl Move {
         Self::FailedRequestAgain,
         Self::NewDeviceWithoutASeed,
         Self::LineLearntLate,
+        Self::SecondHolderOfANewKey,
     ];
 
     /// The situations (`Life::met`) with which a story comes to its last step; empty for a move that is none.
@@ -259,6 +264,7 @@ impl Move {
             Self::FailedRequestAgain => &[startups::CAME_AGAIN],
             Self::NewDeviceWithoutASeed => &[startups::CAME_WITHOUT_A_SEED],
             Self::LineLearntLate => &[late_lines::LEARNT_LATE],
+            Self::SecondHolderOfANewKey => &[second_holders::HEARD_BY_A_NEW_DEVICE],
             _ => &[],
         }
     }
@@ -283,7 +289,8 @@ impl Move {
             | Self::ChangesInARow
             | Self::FailedRequestAgain
             | Self::NewDeviceWithoutASeed
-            | Self::LineLearntLate => Some(false),
+            | Self::LineLearntLate
+            | Self::SecondHolderOfANewKey => Some(false),
             _ => None,
         }
     }
@@ -312,7 +319,8 @@ impl Move {
             | Self::InterruptedStartup
             | Self::FailedRequestAgain
             | Self::NewDeviceWithoutASeed
-            | Self::LineLearntLate => Storage::Works,
+            | Self::LineLearntLate
+            | Self::SecondHolderOfANewKey => Storage::Works,
             _ => Storage::MayFail,
         }
     }
@@ -638,6 +646,7 @@ impl Life {
             Move::FailedRequestAgain => self.failed_request_again(world, test, random)?,
             Move::NewDeviceWithoutASeed => self.new_device_without_a_seed(world, test)?,
             Move::LineLearntLate => self.line_learnt_late(world, test, random)?,
+            Move::SecondHolderOfANewKey => self.second_holder_of_a_new_key(world, test, random)?,
         }
         Ok(())
     }
@@ -748,21 +757,28 @@ impl Life {
     }
 
     /// The application of a core host that has yet to store a group state with other group members answers what waits,
-    /// as before a device may lose its power: that group state would be lost, and the group owner of a life does not
-    /// repeat an admission or a removal.
+    /// as before a device may lose its power or the group owner moves the host by its last group copy: that group state
+    /// would be lost, and the group owner of a life does not repeat an admission or a removal.
     fn finish_who_is_in_the_group(&self, world: &mut World) -> Result<(), Failure> {
         let host = self.group.host.device;
         let waits = world.devices.get(host).is_some_and(|holder| !holder.store.pending().is_empty());
-        if self.group.captured_host.is_some() || !waits {
-            return Ok(());
-        }
-        let (_, held) = world.shown_group_state(host, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_HOSTED)?;
-        let others = self.group.members.iter().chain(&self.group.captured);
-        let named = others.chain([&self.group.host]).count();
-        if held.is_some_and(|held| usize::from(held.line_count) != named) {
+        if waits && !self.host_names_everyone(world)? {
             world.answer_held_stores(host)?;
         }
         Ok(())
+    }
+
+    /// Whether the group state of the host names as many devices as the group owner admitted and did not remove; a
+    /// captured host stores what it is given at once.
+    fn host_names_everyone(&self, world: &mut World) -> Result<bool, Failure> {
+        let host = self.group.host.device;
+        let is_powered = world.devices.get(host).is_some_and(cpb_simulator::Device::is_powered);
+        if self.group.captured_host.is_some() || !is_powered {
+            return Ok(true);
+        }
+        let (_, held) = world.shown_group_state(host, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_HOSTED)?;
+        let named = self.group.members.len().saturating_add(self.group.captured.len()).saturating_add(1);
+        Ok(held.is_none_or(|held| usize::from(held.line_count) == named))
     }
 
     fn new_session(&mut self, world: &mut World, test: &str, random: &mut dyn Choices) -> Result<(), Failure> {
@@ -894,7 +910,9 @@ impl Life {
     /// that the host answered not (format 8.2).
     fn code_of_the_host(&mut self, world: &mut World, test: &str) -> Result<Option<Vec<u8>>, Failure> {
         let host = self.group.host.device;
-        let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        let (call, issued) = manage::once_its_seed_is_written(world, host, |world| {
+            Ok(world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?)
+        })?;
         if call.status == cpb_status::CPB_STATUS_CAPACITY && may_have_no_place_left(world, host) {
             self.meet("bootstrapping codes without a place");
             return Ok(None);
@@ -1047,7 +1065,8 @@ impl Life {
     }
 
     /// The group owner makes `new_host` the host, unless a core device refuses the last group copy, which may
-    /// lag behind the group state it holds; whether it did.
+    /// lag behind the group state it holds, or the copy names other devices than the group owner admitted, since the
+    /// former host failed to store the last group state; whether it did.
     fn move_host_to(
         &mut self,
         world: &mut World,
@@ -1057,6 +1076,11 @@ impl Life {
     ) -> Result<bool, Failure> {
         let before = self.group.host.clone();
         let was_captured = self.group.captured_host.is_some();
+        self.finish_who_is_in_the_group(world)?;
+        if !self.host_names_everyone(world)? {
+            self.meet("moves of the host put off: who is in the group is not stored");
+            return Ok(false);
+        }
         match new_host {
             Acting::Core(member) => {
                 // What the group owner does next on the new host waits for the records of the step before.

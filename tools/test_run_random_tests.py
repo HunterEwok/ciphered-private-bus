@@ -27,6 +27,7 @@ import run_fuzzers
 import run_random_tests
 import run_suite_fuzzers
 import run_tests
+from process_groups import StoppedError
 from random_findings import Case, Findings
 from run_random_tests import Run, SuiteFuzzer, Target
 
@@ -38,6 +39,8 @@ LOOK_SECONDS = 0.02
 NO_REPORT = 1000.0
 # The rounds and the shares of two works whose rounds take the same time.
 MUCH_SHARE = 9
+# Which round of an `Interrupted` is stopped.
+STOPPED_ROUND = 2
 ROUNDS_BY_SHARES = 20
 MUCH_MEMORY = 1024**5
 EXECUTABLE = 0o700
@@ -107,6 +110,28 @@ class Timed(run_random_tests.Work):
     def play(self, number: int, run: Run, folder: Path) -> tuple[int, list[Case]]:
         del number, run, folder
         self.clock.now += 1
+        return 1, []
+
+
+@dataclass
+class Interrupted(run_random_tests.Work):
+    """A work whose second round is stopped while the first goes on; the first ends after a third."""
+
+    numbers: list[int] = field(default_factory=list)
+
+    def inputs_so_far(self, folder: Path) -> int:
+        del folder
+        return 0
+
+    def play(self, number: int, run: Run, folder: Path) -> tuple[int, list[Case]]:
+        del folder
+        self.numbers.append(number)
+        if len(self.numbers) == 1:
+            with contextlib.suppress(StoppedError):
+                run.play_round()
+            run.play_round()
+        elif len(self.numbers) == STOPPED_ROUND:
+            raise StoppedError
         return 1, []
 
 
@@ -302,19 +327,24 @@ class RunTest(unittest.TestCase):
     def test_no_two_rounds_have_one_number(self) -> None:
         """Whenever a job gives the lock back another may begin a round: its number is one no round had."""
         clock = Clock()
-        work, begun, next_numbers = Timed("fuzz_a", clock=clock), set(), []
+        work, begun = Timed("fuzz_a", clock=clock), set()
         run = self.run_of(work)
 
         def note() -> None:
             begun.update(work.started)
-            next_numbers.append(work.rounds + len(work.started))
-            self.assertNotIn(next_numbers[-1], begun)
+            self.assertNotIn(work.next_number, begun)
 
         run.lock = WatchedLock(note)
         with mock.patch.object(run_random_tests, "time", clock):
             for _ in range(JOBS):
                 run.play_round()
         self.assertEqual(begun, set(range(JOBS)))
+
+    def test_a_round_after_a_stopped_one_has_a_number_of_its_own(self) -> None:
+        """Beside the first round another is stopped, and a job that had not seen the stop begins one more."""
+        work = Interrupted("fuzz_a")
+        self.run_of(work).play_round()
+        self.assertEqual(work.numbers, [0, 1, 2])
 
     def test_a_round_in_one_suite_says_so_and_is_repeated_there(self) -> None:
         fuzzer = self.in_a_suite(COUNTS + FAILS)

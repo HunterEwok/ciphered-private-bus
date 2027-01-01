@@ -236,6 +236,7 @@ fn the_records_of_a_bootstrapping_given_up_do_not_count_for_the_next() {
         let packet = poll_message(&mut nodes[HOST].core).unwrap();
         assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Err(Rule::Capacity));
         nodes[NEW].core.confirm_store(left.store_id, Status::Ok.value(), 0).unwrap();
+        store_all(&mut nodes[NEW]);
         let again = repeated(&mut nodes);
         deliver_all(&mut nodes, &again);
         settle_all(&mut nodes);

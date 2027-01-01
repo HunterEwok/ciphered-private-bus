@@ -10,7 +10,8 @@
 //! - a group member takes a group state certificate only from a session of the host that the certificate names
 //!   (format 9.6);
 //! - a device given an announcement under its own key of a session that is not its own, with a boot count not
-//!   below its own, stops (format 7.2, 7.3; goals, goal 8), once the evidence is stored (api.md 5.2).
+//!   below its own, stops (format 7.2, 7.3; goals, goal 8), once the evidence is stored (api.md 5.2); one whose last
+//!   session ended and that could not write its next boot count stops with its next session at the latest.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -69,6 +70,54 @@ impl Evidence {
     }
 }
 
+/// What a device that has no session holds of its copy. Its last session ended, and the write of its next boot count
+/// failed: it has no session until its application starts one (api.md 5.2), and only an announcement of its own is,
+/// with that of the copy, the evidence that its key is copied (format 7.3).
+#[derive(Clone, Debug, Default)]
+struct Sessionless {
+    /// The writes of the boot count asked for and not answered.
+    asked: BTreeSet<u32>,
+    /// The last of them failed.
+    is_not_written: bool,
+    /// The announcement of a copy under the boot count of the last session, given since.
+    heard: Option<HeardCopy>,
+}
+
+/// An announcement of a copy, and what the device had announced when it was given it.
+#[derive(Clone, Debug)]
+struct HeardCopy {
+    message: u64,
+    epoch: u16,
+    own: AnnouncedSession,
+}
+
+impl Sessionless {
+    fn read(&mut self, happening: &Happening) {
+        match happening {
+            Happening::StoreAsked { store_id, name, record: Some(_) }
+                if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
+            {
+                self.asked.insert(*store_id);
+            }
+            Happening::Stored { store_id, written } if self.asked.remove(store_id) => self.is_not_written = !written,
+            Happening::PowerLost => *self = Self::default(),
+            _ => {}
+        }
+    }
+
+    /// The announcement of a copy beside which the device goes on in a session it announced since. A device of
+    /// another epoch by then is owed nothing of it.
+    fn outlived(&mut self, own: Option<&AnnouncedSession>, now: Option<&Shown>) -> Option<u64> {
+        let heard = self.heard.as_ref()?;
+        let Some(now) = now.filter(|now| now.group_state.0 == heard.epoch) else {
+            self.heard = None;
+            return None;
+        };
+        let goes_on = own.is_some_and(|own| *own != heard.own) && !now.is_held_up;
+        goes_on.then_some(heard.message)
+    }
+}
+
 /// The oracle's memory of the messages of a run.
 #[derive(Clone, Debug, Default)]
 pub struct Deliveries {
@@ -83,6 +132,7 @@ pub struct Deliveries {
     /// its own in a record, and compares an announcement under its key with what it announced itself (format 7.3).
     announced: BTreeMap<usize, AnnouncedSession>,
     evidence: BTreeMap<usize, Evidence>,
+    sessionless: BTreeMap<usize, Sessionless>,
     /// `World::quiet_deliveries` after the step before.
     quiet: u64,
 }
@@ -112,6 +162,7 @@ impl Deliveries {
             }
             let Participant::Device(device) = entry.participant else { continue };
             self.evidence.entry(device).or_default().read(happening);
+            self.sessionless.entry(device).or_default().read(happening);
             if let Happening::Delivered { id, call } = happening {
                 let is_read = is_sound(device) && !is_quiet && !world.changed.contains(id);
                 let content = self.contents.get(id).copied().filter(|_| is_read);
@@ -134,7 +185,22 @@ impl Deliveries {
                 busy.insert(device);
             }
         }
-        first
+        first.or_else(|| self.outlived_a_copy(shown.1))
+    }
+
+    /// A device that goes on in a new session although it was given an announcement of its copy before it.
+    fn outlived_a_copy(&mut self, shown: &BTreeMap<usize, Shown>) -> Option<Finding> {
+        let Self { sessionless, announced, evidence, .. } = self;
+        sessionless.iter_mut().find_map(|(device, sessionless)| {
+            let waits = evidence.get(device).is_some_and(|evidence| evidence.is_not_stored);
+            let message = sessionless.outlived(announced.get(device), shown.get(device)).filter(|_| !waits)?;
+            Some(Finding {
+                section: "format 7.3; goals, goal 8",
+                expected: "a device without a session that is given an announcement of another session under its own \
+                           key with the boot count of its last one stops with its next session at the latest",
+                observed: format!("device {device} goes on in its next session after message {message}"),
+            })
+        })
     }
 
     /// Forgets what the devices that lost power in this step announced before; gives the messages of this step that
@@ -226,7 +292,7 @@ impl Deliveries {
 
     /// A device that goes on after it was given an announcement of a copy of itself.
     fn goes_on_beside_a_copy(
-        &self,
+        &mut self,
         world: &World,
         device: usize,
         message: u64,
@@ -237,12 +303,12 @@ impl Deliveries {
         let before = shown.0.filter(|before| !before.is_held_up)?;
         // An announcement whose maker is no device of the world may have a wrong signature.
         let Participant::Device(maker) = *self.makers.get(content)? else { return None };
-        let own = self.announced.get(&device)?;
+        let own = self.announced.get(&device)?.clone();
         if maker == device || own.device != before.reference || own.boot_count != before.boot_count {
             return None;
         }
         let bytes = &world.seen.iter().rev().find(|envelope| content_of(&envelope.bytes) == *content)?.bytes;
-        let session = session_of_a_copy(bytes, &lengths_of(world, device)?, own, before.group_state.0)?;
+        let session = session_of_a_copy(bytes, &lengths_of(world, device)?, &own, before.group_state.0)?;
         // Another device sends back only what it was given: the copy itself is a device whose records were restored.
         let is_of_a_copy =
             world.devices.get(maker).is_some_and(|maker| maker.key_references.contains(&before.reference));
@@ -253,7 +319,15 @@ impl Deliveries {
                 matches!(&entry.happening, Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_STOPPED)
             });
         let goes_on_for_a_reason = has_stopped || lacks_the_evidence || lacks_a_record_before_a_stop(followed);
-        (is_of_a_copy && !goes_on_for_a_reason).then(|| Finding {
+        if !is_of_a_copy || goes_on_for_a_reason {
+            return None;
+        }
+        let sessionless = self.sessionless.entry(device).or_default();
+        if sessionless.is_not_written && session.boot_count == own.boot_count {
+            sessionless.heard = Some(HeardCopy { message, epoch: before.group_state.0, own });
+            return None;
+        }
+        Some(Finding {
             section: "format 7.2, 7.3; goals, goal 8",
             expected: "a device given an announcement, to all or to another device, of another session under its \
                            own key with a boot count not below its own stops",

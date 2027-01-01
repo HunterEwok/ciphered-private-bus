@@ -74,11 +74,15 @@ pub enum Rare {
     AnnouncementWithoutRoom,
     /// A core refuses to begin a session for want of room.
     SessionWithoutRoom,
+    /// A core gives a deadline not later than the time once it gave all it had, and more when it is told the time.
+    AnotherPassGivesMore,
+    /// It gives such a deadline, and nothing when it is told the time.
+    AnotherPassGivesNothing,
 }
 
 impl Rare {
     /// Every one of them with its name in the counts of a run.
-    pub const ALL: [(Self, &'static str); 27] = [
+    pub const ALL: [(Self, &'static str); 29] = [
         (Self::MessageWhileRecordsWait, "a message comes while records wait"),
         (Self::MessageAfterAFailedRecord, "a message comes after a record failed"),
         (Self::HostPacketWhileACertificateWaits, "a packet of the host comes while a certificate waits"),
@@ -106,6 +110,8 @@ impl Rare {
         (Self::NoSessionLeft, "a device has no session left"),
         (Self::AnnouncementWithoutRoom, "a session announcement finds no room"),
         (Self::SessionWithoutRoom, "a session is refused for want of room"),
+        (Self::AnotherPassGivesMore, "the deadline asks for another pass, which gives more"),
+        (Self::AnotherPassGivesNothing, "the deadline asks for another pass, which gives nothing"),
     ];
 }
 
@@ -310,6 +316,8 @@ impl Rarities {
                 Vec::new()
             }
             Happening::Call(call) if is_refused_session(call) => vec![Rare::SessionWithoutRoom],
+            Happening::ToldAtOnce { gives_more: true, .. } => vec![Rare::AnotherPassGivesMore],
+            Happening::ToldAtOnce { gives_more: false, .. } => vec![Rare::AnotherPassGivesNothing],
             Happening::Call(call) => ordered(memory, look, call).into_iter().collect(),
             Happening::Delivered { id, .. } => given(world, memory, (device, look), steps.messages.get(id)),
             _ => Vec::new(),

@@ -233,6 +233,9 @@ pub struct Outputs {
     pub layer: Vec<String>,
     /// The next time the core needs to be told the time, if any.
     pub deadline: Option<u64>,
+    /// The calls of `cpb_core_handle_timeout` made at once, because the deadline was not later than the time, and
+    /// whether the core then gave more.
+    pub told_at_once: Vec<(Call, bool)>,
 }
 
 impl Outputs {
@@ -245,6 +248,7 @@ impl Outputs {
         self.steps.append(&mut other.steps);
         self.layer.append(&mut other.layer);
         self.deadline = other.deadline;
+        self.told_at_once.append(&mut other.told_at_once);
     }
 
     /// Whether the round gave nothing but a deadline.
@@ -258,6 +262,48 @@ impl Outputs {
             && self.steps.is_empty()
             && self.layer.is_empty()
     }
+}
+
+/// An output that the application would take only after its next input: the poll functions had all given
+/// `CPB_STATUS_EMPTY`, and the deadline was later than the time (api.md 3.2).
+fn given_late(late: &Outputs) -> Violation {
+    let kinds = late.stores.iter().map(|store| store.name.kind).collect::<Vec<_>>();
+    let detail = format!(
+        "after every poll function gave CPB_STATUS_EMPTY in the order of api.md 3.2, with a deadline later than \
+         the time and no input between, the core \
+         gave {} store requests, for records of the kinds {kinds:?}, {} messages, {} events, {} signature requests, {} \
+         log records and {} steps",
+        late.stores.len(),
+        late.transmits.len(),
+        late.events.len(),
+        late.signature_requests.len(),
+        late.logs.len(),
+        late.steps.len()
+    );
+    Violation { function: "cpb_core_poll_store", detail }
+}
+
+/// A deadline that is never later than the time, where the core has nothing to give: an application that tells the core
+/// the time at each deadline would never rest (api.md 3.2).
+fn never_rests(now: u64) -> Violation {
+    let detail = format!(
+        "the deadline is not later than the time, {now} ms, and after cpb_core_handle_timeout with that time every poll \
+         function gives CPB_STATUS_EMPTY and the deadline is again not later than the time"
+    );
+    Violation { function: "cpb_core_poll_deadline", detail }
+}
+
+/// What the core was given before the application goes through its poll functions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Before {
+    /// An input; or room in a queue, which its deadline tells an application that leaves outputs in the core.
+    AnInput,
+    /// Nothing since it gave all it had, with a deadline later than the time.
+    NoInput,
+    /// The time, since its deadline was not later; and whether it had given nothing before that.
+    TheTime { gave_nothing: bool },
+    /// The time, which it refused: a session that cannot begin for want of room (api.md 4.2), or a core that stopped.
+    ARefusedTime,
 }
 
 /// How far a core goes: one that refused a record, or the records together when it took them, goes no further, and its
@@ -283,6 +329,8 @@ struct Powered {
     /// The `state_version` of the last event polled in this power cycle, or, before the first one,
     /// of the snapshot the device gave before its first session.
     event_version: Option<u64>,
+    /// The last deadline it gave that was later than the time then.
+    later_deadline: Option<u64>,
     /// How far the core goes after a record it refused.
     progress: Progress,
 }
@@ -330,6 +378,9 @@ pub struct Device {
     /// Its application takes every output of the core but the events, which stay queued there until it
     /// takes them again (api.md 5.3).
     pub leaves_events: bool,
+    /// How many events an application that leaves its events in the core takes all the same, before it gives the core
+    /// anything else.
+    pub events_to_take: usize,
     /// Its application takes every output of the core but the messages to send, which stay queued there until it
     /// takes them again.
     pub leaves_transmits: bool,
@@ -379,6 +430,7 @@ impl Device {
             layer: None,
             now: 0,
             leaves_events: false,
+            events_to_take: 0,
             leaves_transmits: false,
             leaves_signature_requests: false,
             flow: Flow::default(),
@@ -407,6 +459,7 @@ impl Device {
             layer: None,
             now: self.now,
             leaves_events: self.leaves_events,
+            events_to_take: self.events_to_take,
             leaves_transmits: self.leaves_transmits,
             leaves_signature_requests: self.leaves_signature_requests,
             flow: Flow::default(),
@@ -485,6 +538,7 @@ impl Device {
                 transmit_parts: Parts::default(),
                 store_parts: Parts::default(),
                 event_version: None,
+                later_deadline: None,
                 progress: Progress::default(),
             });
             let named = std::env::var(DIAGNOSTICS_MODE_VARIABLE).ok();
@@ -703,33 +757,84 @@ impl Device {
         ))
     }
 
-    /// Calls every poll function, in the order of api.md 3.2, until each gives
-    /// `CPB_STATUS_EMPTY`. Store requests also go to the record store, as pending.
+    /// Goes through the poll functions as an application does, in the order of api.md 3.2, until each gives
+    /// `CPB_STATUS_EMPTY`. Where the deadline is then not later than the time, and the core did not give it before that
+    /// time came, it tells the core the time at once and goes through them again. Otherwise a second time through them
+    /// gives nothing, unless a layer above the core made calls of its own. Store requests also go to the record store,
+    /// as pending.
     ///
     /// # Errors
     ///
-    /// The device has no power, or a poll function returned something other than `CPB_STATUS_OK`
-    /// or `CPB_STATUS_EMPTY`.
+    /// The device has no power, a poll function returned something other than `CPB_STATUS_OK` or
+    /// `CPB_STATUS_EMPTY`, the core gave an output late, or its deadline stays the time it was told.
     pub fn poll(&mut self) -> Result<Outputs, String> {
         let mut outputs = Outputs::default();
+        let mut before = Before::AnInput;
         loop {
             let round = self.poll_round()?;
             for event in &round.events {
                 self.follow_event_version(event)?;
             }
-            let quiet = round.is_quiet();
+            let is_quiet = round.is_quiet();
+            let is_due = round.deadline.is_some_and(|deadline| deadline <= self.now);
+            let is_awaited = self.is_awaited(round.deadline);
+            if before == Before::NoInput && !is_quiet && self.layer.is_none() {
+                return Err(self.record(given_late(&round)));
+            }
+            if let Some((_, gives_more)) = outputs.told_at_once.last_mut() {
+                *gives_more |= matches!(before, Before::TheTime { .. }) && !is_quiet;
+            }
             outputs.append(round);
-            if quiet {
-                if !outputs.events.is_empty() {
-                    self.check_snapshot_version()?;
-                    self.check_application_data_hash(&outputs.events)?;
+            if is_due && !is_awaited && self.can_be_told_at_once() && before != Before::ARefusedTime {
+                if is_quiet && before == (Before::TheTime { gave_nothing: true }) {
+                    return Err(self.record(never_rests(self.now)));
                 }
-                if outputs.stores.is_empty() {
-                    self.is_quiet_now();
-                }
+                let call = self.handle_timeout(self.now)?;
+                let is_taken = call.status == cpb_status::CPB_STATUS_OK;
+                outputs.told_at_once.push((call, false));
+                before = if is_taken { Before::TheTime { gave_nothing: is_quiet } } else { Before::ARefusedTime };
+            } else if is_quiet {
+                self.check_quiet(&outputs)?;
                 return Ok(outputs);
+            } else if before != Before::ARefusedTime {
+                before = if is_due { Before::AnInput } else { Before::NoInput };
             }
         }
+    }
+
+    /// Whether its application leaves events or messages in the core, whose deadline then stays the time.
+    #[must_use]
+    pub fn leaves_outputs(&self) -> bool {
+        self.leaves_events || self.leaves_transmits
+    }
+
+    /// Whether `deadline` is one that the core gave before its time came, such as the end of its session, and not one
+    /// that asks for another pass: when the core is told that time is up to the test, as for every such deadline.
+    fn is_awaited(&mut self, deadline: Option<u64>) -> bool {
+        let now = self.now;
+        let Some(powered) = self.powered.as_mut() else { return false };
+        if deadline.is_none_or(|deadline| deadline > now) {
+            powered.later_deadline = deadline;
+        }
+        deadline.is_some() && deadline == powered.later_deadline
+    }
+
+    /// Whether the time told at once brings its deadline beyond that time: not while its application leaves outputs in
+    /// the core, nor at the last time the type holds, which no deadline is later than.
+    fn can_be_told_at_once(&self) -> bool {
+        !self.leaves_outputs() && self.now < u64::MAX
+    }
+
+    /// What holds once the core gave `outputs` and has nothing more to give.
+    fn check_quiet(&mut self, outputs: &Outputs) -> Result<(), String> {
+        if !outputs.events.is_empty() && !self.leaves_events {
+            self.check_snapshot_version()?;
+            self.check_application_data_hash(&outputs.events)?;
+        }
+        if outputs.stores.is_empty() {
+            self.is_quiet_now();
+        }
+        Ok(())
     }
 
     /// The core gave all that the last input gave rise to, and no store request of it is about to be answered:
@@ -874,10 +979,10 @@ impl Device {
                 outputs.transmits.push(transmit);
             }
         }
-        if !self.leaves_events {
-            while let Some(event) = self.poll_event()? {
-                outputs.events.push(event);
-            }
+        while !self.leaves_events || self.events_to_take > 0 {
+            let Some(event) = self.poll_event()? else { break };
+            self.events_to_take = self.events_to_take.saturating_sub(1);
+            outputs.events.push(event);
         }
         if let Some(polled) = self.layer.as_mut().map(|layer| layer.poll()) {
             outputs.layer = polled.map_err(|violation| self.record(violation))?;

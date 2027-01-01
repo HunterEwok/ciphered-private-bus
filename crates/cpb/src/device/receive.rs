@@ -224,7 +224,7 @@ impl Core<'_> {
                 self.advance_and_log();
                 Err(Status::Discarded)
             }
-            Ok(Some(Refusal::Failure(failure))) | Err(failure) => self.finish(Err(failure)),
+            Ok(Some(Refusal::Failure(failure))) | Err(failure) => self.finish_and_advance(Err(failure)),
         }
     }
 

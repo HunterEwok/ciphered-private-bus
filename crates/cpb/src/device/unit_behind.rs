@@ -27,6 +27,7 @@ use super::unit_chain::{epochs, links_of, write_records};
 use super::unit_copied::{TEST_COPIED_KEYS, evidence_between, second_session, with_line_of};
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
 use super::unit_kept::{kept_records, load_records};
+use super::unit_owner_update::key_not_in_group;
 use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_removal::{REMOVING, assert_removed, without_first};
@@ -250,13 +251,22 @@ fn a_removed_device_of_an_earlier_epoch_is_shown_its_removal_with_the_updates_si
         host_joins(&mut nodes[HOST].core, &groups[LINKS]);
         sent_by(&mut nodes[HOST]);
         let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
-        give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
-        let not_in_group = sent_by(&mut nodes[HOST]);
-        give_to(&mut nodes, FIRST, HOST, &not_in_group[0].bytes).unwrap();
+        let announced = give_to(&mut nodes, HOST, FIRST, &announcement);
+        let not_in_group = if from > 0 {
+            // It gets nothing from a host that keeps no update of its epoch (format 7.6), also if another one
+            // told it so.
+            assert_eq!(announced, Err(Status::Discarded));
+            assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
+            assert!(sent_by(&mut nodes[HOST]).is_empty());
+            key_not_in_group(&nodes[FIRST].device(), &nodes[FIRST].core.session.unwrap().reference)
+        } else {
+            announced.unwrap();
+            sent_by(&mut nodes[HOST]).swap_remove(0).bytes
+        };
+        give_to(&mut nodes, FIRST, HOST, &not_in_group).unwrap();
         let with_state = sent_by(&mut nodes[FIRST]);
         let shown = give_to(&mut nodes, HOST, FIRST, &with_state[0].bytes);
         if from > 0 {
-            // It gets nothing from a host that keeps no update of its epoch (format 7.6).
             assert_eq!(shown, Err(Status::Discarded));
             assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
             assert!(sent_by(&mut nodes[HOST]).is_empty());

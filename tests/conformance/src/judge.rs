@@ -148,13 +148,15 @@ impl Lengths {
 
     /// The bytes of a `GroupState` with its header (format 6.1).
     const fn group_state(self) -> usize {
-        let tree = self.hash + TWO_BYTES + self.hash + self.hash;
+        let names_and_data = self.hash + self.hash;
+        let trees = TWO_BYTES + self.hash + self.hash;
         MESSAGE_HEADER_LENGTH
             + self.owner_key_confirmation()
             + FOUR_BYTES
             + TWO_BYTES
             + FOUR_BYTES
-            + tree
+            + names_and_data
+            + trees
             + self.owner_signature
     }
 }
@@ -1103,6 +1105,20 @@ mod tests {
         let line = message(cpb_message_kind::CPB_MESSAGE_HOST_LINE, &[&[0; 4], state.as_slice(), b"lines"].concat());
         assert_eq!(group_state_brought(&line, LENGTHS), Some((HELD_EPOCH, HELD_NUMBER)));
         assert_eq!(group_state_brought(b"no group state", LENGTHS), None);
+    }
+
+    /// The lengths are those of a whole `GroupState` of the format: the one that the vectors of a suite give.
+    #[test]
+    fn a_group_state_of_the_vectors_is_found_in_other_bytes() {
+        const LENGTHS: Lengths =
+            Lengths { hash: 32, device_key: 65, owner_key: 65, owner_signature: 64, device_signature: 64 };
+        let vectors = crate::vectors::load(SUITE).unwrap_or_default();
+        let of_a_group_state = vectors.iter().find(|vector| vector.id == "GroupState/well-formed");
+        let state = of_a_group_state.map(|vector| vector.bytes.clone()).unwrap_or_default();
+        assert_eq!(state.len(), LENGTHS.group_state());
+        let line = [b"before", state.as_slice(), b"after"].concat();
+        assert_eq!(super::group_states_in(&line, LENGTHS), [state]);
+        assert!(group_state_brought(&line, LENGTHS).is_some());
     }
 
     #[test]

@@ -139,6 +139,7 @@ impl Core<'_> {
         }
         let before = self.group.map(|group| group.group_state_number);
         let held = self.host_approved_state(change)?;
+        self.drop_outdated_ending();
         self.management.without_state = None;
         self.management.draft = None;
         self.end_change(true);

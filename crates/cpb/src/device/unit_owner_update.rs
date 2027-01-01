@@ -37,7 +37,7 @@ use super::unit_state::{EARLIER, LATER, anyone, host_line_message};
 use super::unit_support::*;
 use crate::codec::{
     Announcement, AnyMessage, Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, KeyNotInGroup, LineIndex,
-    MessageKind, OWN_MINOR_VERSION, OwnerKeyUpdate, Reader,
+    MessageKind, Number, OWN_MINOR_VERSION, OwnerKeyUpdate, Reader,
 };
 use crate::status::Status;
 
@@ -224,6 +224,30 @@ fn an_update_whose_signature_does_not_come_leaves_the_epoch_and_the_draft() {
 }
 
 #[test]
+fn a_loss_of_power_leaves_the_first_group_state_of_an_epoch_approved_or_not() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let before = nodes[HOST].core.state();
+    assert_eq!((before.epoch, before.group_state_number), (NEXT_EPOCH, Some(EARLIER)));
+    // The first number of the epoch is below that of the full group state of the epoch before.
+    const { assert!(FIRST_GROUP_STATE_NUMBER.get() < EARLIER.get()) };
+    let approve = |node: &mut Node<'_>| {
+        node.core.draft_begin().unwrap();
+        node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
+    };
+    let reached = lose_power_at_every_record(&config, &keys, &storages[HOST], &approve);
+    write_every_part_of_every_set(&config, &keys, &storages[HOST], &approve, &reached);
+    let (first, rest) = reached.split_first().unwrap();
+    assert_eq!((first.1, first.2), (NEXT_EPOCH, Some(EARLIER)), "that of the epoch before");
+    let approved = (Role::Host, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER));
+    assert!(!rest.is_empty() && rest.iter().all(|held| (held.0, held.1, held.2) == approved), "{reached:?}");
+}
+
+#[test]
 fn a_lost_or_failed_record_leaves_no_half_of_an_owner_key_update() {
     let keys = OwnerKeys::new();
     let config = managing_config();
@@ -291,6 +315,9 @@ fn updates_that_follow_one_another_all_go_to_all_devices_from_a_host_that_keeps_
     }
 }
 
+/// A bit flipped in a signature.
+const FLIPPED_BIT: u8 = 1;
+
 /// The section of the text that the log names for an owner key update approved on the device.
 const SECTION_OF_UPDATE: &core::ffi::CStr = c"format 11.4";
 
@@ -315,6 +342,16 @@ fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work
     // It fails no check: the core takes it in its order, from what was approved on it (format 11.4).
     assert_eq!(discarded_by(&host.core), Rule::None);
     assert_eq!(host.core.last_error().unwrap().section, SECTION_OF_UPDATE);
+    // The group owner made it on another host too, which signed the same fields again: the same update, by
+    // which neither of the two hosts gives way to the other.
+    let again = update_signed_again(&keys, &same);
+    assert_eq!(give(&mut host.core, &anyone_at(), &again), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::None);
+    // One with the same fields that the group owner did not sign is not.
+    let mut forged = same.clone();
+    *forged.last_mut().unwrap() ^= FLIPPED_BIT;
+    assert_eq!(give(&mut host.core, &anyone_at(), &forged), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::Signature);
     storages[HOST].store_all(host);
     assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Host, NEXT_EPOCH));
 
@@ -552,6 +589,12 @@ fn a_host_whose_group_state_is_of_an_earlier_epoch_tells_a_removed_device_once_i
     assert_eq!(give_to(&mut nodes, HOST, FIRST, &announcement), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
     assert!(poll_message(&mut nodes[HOST].core).is_none());
+    // A session before one it took of the device is discarded for that first.
+    let taken = nodes[HOST].core.taken_sessions.to_vec();
+    assert!(nodes[HOST].core.remember_taken(removed, Number::LAST));
+    assert_eq!(give_to(&mut nodes, HOST, FIRST, &announcement), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[HOST].core), Rule::Session);
+    nodes[HOST].core.taken_sessions.copy_from_slice(&taken);
     // Nor does it answer that group state, which the device shows to anyone who tells it that its key is in
     // no group.
     let session = nodes[FIRST].core.session.unwrap().reference;
@@ -573,6 +616,44 @@ fn a_host_whose_group_state_is_of_an_earlier_epoch_tells_a_removed_device_once_i
     give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
     let written = storages[FIRST].store_all(&mut nodes[FIRST]);
     assert!(written.iter().any(|(kind, _, deleted)| *kind == RecordKind::Removed && !*deleted), "{written:?}");
+}
+
+#[test]
+fn a_removed_device_of_an_epoch_from_which_the_host_keeps_no_updates_gets_no_answer() {
+    for updates_dropped in [false, true] {
+        let keys = OwnerKeys::new();
+        let config = managing_config();
+        let mut memories = memories(&config, DEVICES);
+        let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+        let removed = nodes[FIRST].device();
+        let host = &mut nodes[HOST];
+        host.core.draft_begin().unwrap();
+        host.core.draft_remove_member(removed.as_bytes()).unwrap();
+        approve_drafted(host, &mut storages[HOST], &keys);
+        update(host, &keys, 0);
+        storages[HOST].store_all(host);
+        approve_state(host, &mut storages[HOST], &keys);
+        if updates_dropped {
+            host.core.kept.drop_before(u32::from(NEXT_EPOCH));
+            storages[HOST].store_all(host);
+        }
+        core::iter::from_fn(|| poll_message(&mut host.core)).for_each(drop);
+        // The Group of that epoch, which it hosted, it still holds.
+        assert!(host.core.served_groups().group(TEST_EPOCH).unwrap().is_some());
+
+        nodes[FIRST].core.start_session(START).unwrap();
+        storages[FIRST].store_all(&mut nodes[FIRST]);
+        let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+        let given = give_to(&mut nodes, HOST, FIRST, &announcement);
+        if updates_dropped {
+            assert_eq!(given, Err(Status::Discarded));
+            assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
+            assert!(poll_message(&mut nodes[HOST].core).is_none());
+        } else {
+            assert_eq!(given, Ok(()));
+            the_one_sent(&mut nodes, HOST, MessageKind::KeyNotInGroup);
+        }
+    }
 }
 
 #[test]

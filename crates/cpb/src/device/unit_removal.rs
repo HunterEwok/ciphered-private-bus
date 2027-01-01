@@ -17,20 +17,21 @@
 
 use super::bootstrap_requests::{AdmissionRequest, encode_admission_request, longest_admission_request_record};
 use super::events::Event;
+use super::group::NEXT_INDEX;
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::records::{ONLY_INDEX, REMOVED_FORM};
 use super::removal::ClearReply;
 use super::transmit::Destination;
 use super::unit_bootstrap_managed::config as managed_config;
 use super::unit_group_support::*;
-use super::unit_manage_support::{OwnerKeys, approve_drafted, started_devices};
+use super::unit_manage_support::{OwnerKeys, approve_drafted, approve_state, started_devices};
 use super::unit_owner_update::key_not_in_group;
 use super::unit_packets_support::{certificate, device_private};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, confirm_records, join, keyed_core, poll_message};
 use super::unit_state::{
-    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, members_behind, number_and_ready, numbered,
-    sealed_between, settle_apart,
+    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, members_behind, number_and_ready,
+    numbered, sealed_between, settle_apart, update_with,
 };
 use super::unit_support::*;
 use crate::codec::{
@@ -154,6 +155,120 @@ fn a_removal_whose_record_fails_is_asked_for_again_as_time_passes_or_it_is_shown
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::StorageFailed), [(RecordKind::Removed, ONLY_INDEX)]);
     nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+}
+
+/// The first member of `nodes`, on [`EARLIER`], shown its removal by the group state [`REMOVING`], whose record
+/// failed.
+fn removal_not_written<'n, 'm>(nodes: &'n mut [Node<'m>]) -> &'n mut Node<'m> {
+    let removing = without_first(nodes, REMOVING);
+    let message = absence_host_line(&removing, &removing.absence_positions(&nodes[FIRST].public));
+    let member = &mut nodes[FIRST];
+    give(&mut member.core, &anyone(), &message).unwrap();
+    assert_eq!(confirm_with(&mut member.core, Status::StorageFailed), [(RecordKind::Removed, ONLY_INDEX)]);
+    member
+}
+
+/// The records of the next group state that a member writes, in their order.
+const NEXT_STATE: [(RecordKind, u32); 3] =
+    [(RecordKind::OwnLine, NEXT_INDEX), (RecordKind::HostLine, NEXT_INDEX), (RecordKind::GroupState, NEXT_INDEX)];
+
+#[test]
+fn a_removal_whose_record_failed_stays_when_a_group_state_before_it_is_taken() {
+    for written in [Status::Ok, Status::StorageFailed] {
+        let mut memories = memories(&host_config(), DEVICES);
+        let (mut nodes, later) = members_behind(&mut memories);
+        let member = removal_not_written(&mut nodes);
+        give(&mut member.core, &anyone(), &host_line_message(&later, LineIndex::FIRST)).unwrap();
+        assert!(confirm_with(&mut member.core, written).starts_with(&NEXT_STATE[..1]));
+        member.core.handle_timeout(MESSAGE_TIME).unwrap();
+        let asked = confirm_with(&mut member.core, Status::Ok);
+        assert_eq!(asked, [(RecordKind::Removed, ONLY_INDEX)], "{written:?}");
+        assert_eq!(member.core.state().stop_reason, StopReason::Removed);
+    }
+}
+
+#[test]
+fn a_removal_asked_for_again_waits_for_the_records_of_a_group_state_before_it() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let member = removal_not_written(&mut nodes);
+    give(&mut member.core, &anyone(), &host_line_message(&later, LineIndex::FIRST)).unwrap();
+    member.core.handle_timeout(MESSAGE_TIME).unwrap();
+    let asked = confirm_with(&mut member.core, Status::Ok);
+    assert!(asked.starts_with(&NEXT_STATE), "{asked:?}");
+    assert!(asked.contains(&(RecordKind::Removed, ONLY_INDEX)), "{asked:?}");
+    assert_eq!(member.core.state().stop_reason, StopReason::Removed);
+}
+
+#[test]
+fn a_removal_whose_record_failed_is_dropped_once_a_group_state_after_it_is_held() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let member = removal_not_written(&mut nodes);
+    let admitting = numbered(later, REMOVING.plus(1));
+    give(&mut member.core, &anyone(), &host_line_message(&admitting, LineIndex::FIRST)).unwrap();
+    assert_eq!(confirm_with(&mut member.core, Status::StorageFailed), NEXT_STATE[..1]);
+    // The later group state is to be written: it is asked for, and not the removal it ends.
+    member.core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert_eq!(confirm_with(&mut member.core, Status::StorageFailed), NEXT_STATE[..1]);
+    member.core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert!(confirm_with(&mut member.core, Status::Ok).starts_with(&NEXT_STATE));
+    assert_eq!(member.core.state().group_state_number, Some(REMOVING.plus(1)));
+    member.core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert!(confirm_with(&mut member.core, Status::Ok).iter().all(|(kind, _)| *kind != RecordKind::Removed));
+    assert_eq!(member.core.state().role, Role::Member);
+}
+
+#[test]
+fn of_two_removals_the_later_one_is_asked_for_again() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    // The group state before, which does not name the device either, is shown after the later one.
+    let earlier = without_first(&nodes, LATER);
+    let message = absence_host_line(&earlier, &earlier.absence_positions(&nodes[FIRST].public));
+    let member = removal_not_written(&mut nodes);
+    give(&mut member.core, &anyone(), &message).unwrap();
+    assert_removed(member);
+}
+
+#[test]
+fn a_group_closure_whose_record_failed_stays_when_the_host_takes_a_group_state_approved_on_it() {
+    let config = managed_config();
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = started_devices(&mut memories, config);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    let before = host.core.state().group_state_number;
+    give(&mut host.core, &anyone(), &group.group_closure()).unwrap();
+    confirm_with(&mut host.core, Status::StorageFailed);
+    approve_state(host, storage, &keys);
+    assert_eq!(host.core.state().group_state_number, before.map(|number| number.plus(1)));
+    assert_eq!(host.core.state().role, Role::Host);
+    host.core.handle_timeout(MESSAGE_TIME).unwrap();
+    let asked = poll_record(&mut host.core).unwrap();
+    assert_eq!((asked.kind, asked.index), (RecordKind::GroupClosure, ONLY_INDEX));
+    host.core.confirm_store(asked.store_id, Status::Ok.value(), 0).unwrap();
+    storage.store_all(host);
+    assert_eq!(host.core.state().role, Role::HostAfterClosure);
+}
+
+#[test]
+fn a_removal_whose_record_failed_stays_after_an_update_packet_of_the_group_state_held() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    settle_apart(&mut nodes);
+    assert_eq!(number_and_ready(&nodes, FIRST), (Some(LATER), true));
+    removal_not_written(&mut nodes);
+    let update = update_with(&device_private(&nodes[HOST].core), &later, FIRST, |parts| parts.number = LATER.get());
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
     assert_removed(&mut nodes[FIRST]);
 }
 

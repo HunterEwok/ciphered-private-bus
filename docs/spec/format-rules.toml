@@ -389,6 +389,7 @@ rules = [
   { says = "The host then announces sessions and answers the session announcements of group members." },
   { says = "To a session of a group member the host then sends, in the clear, the owner key updates it keeps from that group member's epoch on, none to one of the epoch of the group closure, and after them the group closure, or an update unavailable packet when it does not keep them." },
   { says = "The host then certifies no group state and takes no group state, HostLine or packet." },
+  { says = "The host then bootstraps no device: when it takes the group closure, it deletes the admission requests it holds and closes its open bootstrapping codes.", see = ["admission_request", "bootstrapping_code"] },
   { says = "The host then stops as any device does when it holds evidence that its own key is copied, or when its boot count reaches its largest value; nothing else ends this.", see = ["copied_key_evidence", "largest_values"] },
   { says = "The group owner signs the group closure on the host, or on a device that is to become the host, with the recovery key of the current epoch, when it closes the group or in advance.", see = ["change_of_the_host", "owner_signatures"] },
   { id = "R-069", says = "That device gives the finished message to the application, does not keep it and does not take it by making it: the group closes when that message is delivered to the host or to any group member." },
@@ -1365,7 +1366,7 @@ checks = [
     { name = "CPB_CHECK_RECOVERY_KEY", when = "The key that the link reveals is not the one that the Group names, or the new recovery key is that same key." },
     { name = "CPB_CHECK_SIGNATURE", when = "The signature of a link does not verify." },
   ], says = "Every link of `owner_key_updates` passes the checks of `owner_key_update` over its own `group`, those before the Group of `full_group_state` too; each link's `group` equals the Group that the link before it reached; and, if there is any link, one begins at the Group of `full_group_state` or the last one reaches it.", see = ["owner_key_update"] },
-  { check = "CPB_CHECK_CAPACITY", says = "The device can hold as many lines as the full group state has, as its host, and can keep every owner key update of the copy that leads on from the Group of `full_group_state`.", see = ["kept_owner_key_updates"] },
+  { check = "CPB_CHECK_CAPACITY", says = "The device can hold as many lines as the full group state has, as its host, and can keep every owner key update of the copy that leads on from the Group of `full_group_state`.", why = "The device cannot read to its end a copy that is beyond what it can hold, so this check refuses such a copy whatever else is wrong with what follows in it.", see = ["kept_owner_key_updates"] },
   { id = "R-079", check = [
     { name = "CPB_CHECK_SIGNATURE", when = "The group state does not verify over its Group." },
     { name = "CPB_CHECK_INCLUSION_PROOF", when = "The lines do not give `root` or `key_root`." },
@@ -2298,9 +2299,9 @@ see = ["group_closure"]
 
 [[outcomes.cases]]
 when = "The input is of the epoch the device holds and passes the checks of `group_closure`."
-does = ["Records in nonvolatile memory that it took the group closure."]
+does = ["Records in nonvolatile memory that it took the group closure.", "Deletes the admission requests it holds.", "Closes its open bootstrapping codes, and reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` for each."]
 then = ["end_the_session", "begin_a_session"]
-events = ["CPB_EVENT_GROUP_CLOSED"]
+events = ["CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", "CPB_EVENT_GROUP_CLOSED"]
 next = ["host_after_the_group_closure"]
 
 [[outcomes.cases]]
@@ -2701,6 +2702,12 @@ reaction = "sender_key_copied"
 when = "The input is of an epoch the host does not serve."
 does = ["Discards it."]
 check = "CPB_CHECK_EPOCH"
+
+[[outcomes.cases]]
+when = "`device` is neither the key reference of a line of the host's group state nor that of a new device that the host has bootstrapped, and the host does not hold every owner key update from the epoch of the input on."
+does = ["Discards it and sends nothing."]
+check = "CPB_CHECK_EPOCH"
+why = "The host could not make the HostLine that shows the device its removal."
 
 [[outcomes.cases]]
 when = "`device` is neither the key reference of a line of the host's group state nor that of a new device that the host has bootstrapped, and `boot_count` is lower than the one the host remembers of that key."
@@ -3941,7 +3948,7 @@ why = "Only a new device opens such a window."
 
 [[outcomes]]
 id = "T-088"
-states = ["host_without_certificate", "host", "host_after_the_group_closure"]
+states = ["host_without_certificate", "host"]
 inputs = ["bootstrapping_code_end"]
 see = ["bootstrapping_code", "short_code_on_the_host"]
 
@@ -3951,13 +3958,13 @@ events = ["CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED"]
 
 [[outcomes]]
 id = "T-089"
-states = ["new_device", "bootstrapped", "group_member_without_certificate", "group_member"]
+states = ["new_device", "bootstrapped", "group_member_without_certificate", "group_member", "host_after_the_group_closure"]
 inputs = ["bootstrapping_code_end"]
-see = ["bootstrapping_code"]
+see = ["bootstrapping_code", "group_closure"]
 
 [[outcomes.cases]]
 does = ["Changes nothing."]
-why = "Only the host keeps the time limit of a code."
+why = "Only a host that can bootstrap a device keeps the time limit of a code, and a host that took the group closure has closed its codes."
 
 [[outcomes]]
 id = "T-090"

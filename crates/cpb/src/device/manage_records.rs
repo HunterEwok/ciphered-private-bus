@@ -10,8 +10,8 @@
 //! deleted last, so that a start of the device after a loss of power at any point finds either a change
 //! still to be taken or one that is taken.
 //!
-//! A record that failed is written again at the next `cpb_core_handle_timeout` or when a session begins;
-//! but if what was approved could not be written, the approval is undone and the draft stays.
+//! A record that failed is written again at the next `cpb_core_handle_timeout` or when a session begins,
+//! also that of what was approved: the approval stays, and the group owner signs nothing twice.
 
 use super::Core;
 use super::approved::{encode_recovery_key_proof, proof_place};
@@ -180,7 +180,7 @@ impl StoreContent {
     }
 
     /// Whether it is one of them that the core holds: all but the group copy.
-    const fn is_managed_record(&self) -> bool {
+    pub(super) const fn is_managed_record(&self) -> bool {
         self.is_managed() && !matches!(self, Self::Managed(ManagedRecord::GroupCopy))
     }
 }
@@ -234,9 +234,6 @@ impl Core<'_> {
             },
         };
         self.queue_record(StoreContent::Managed(record))?;
-        if matches!(change.step, Step::Taking(_)) {
-            self.drop_failed_ending();
-        }
         Ok(())
     }
 
@@ -316,6 +313,7 @@ impl Core<'_> {
                 }
             }
             self.management.leftovers.remove(first);
+            self.note_progress();
         }
         None
     }

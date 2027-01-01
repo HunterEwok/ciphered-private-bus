@@ -194,6 +194,8 @@ mod unit_pipes_support;
 #[cfg(test)]
 mod unit_places_for_sessions;
 #[cfg(test)]
+mod unit_poll_round;
+#[cfg(test)]
 mod unit_reannounced;
 #[cfg(test)]
 mod unit_record_input;
@@ -274,7 +276,7 @@ use self::pipes::Answering;
 use self::random::{NotReady, RandomSource};
 use self::receive::Receiving;
 use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
-use self::session::{Announcing, OwnSession};
+use self::session::{Announcing, OwnSession, Progress};
 use self::store::{StoreContent, StoreQueue, StoreSlot};
 use self::taken_sessions::TakenSessionSlot;
 use self::transfers::{QueueSlot, TransferSlot, TransferState};
@@ -1004,6 +1006,10 @@ pub struct Core<'m> {
     boot_count: Option<Number>,
     /// The highest boot count known to be in nonvolatile memory, if any is.
     stored_boot_count: Option<Number>,
+    /// The boot count given back at the start: the core may have announced a session with it before.
+    loaded_boot_count: Option<Number>,
+    /// The boot count and the session reference of the last session announced since the start.
+    announced_session: Option<(Number, KeyReference)>,
     boot_record_loaded: bool,
     /// The number of the group state that removed the device, from its record given back
     /// (format 7.6).
@@ -1090,6 +1096,7 @@ pub struct Core<'m> {
     log: LogQueue,
     last_error: Option<LogRecord>,
     state_version: u64,
+    progress: Progress,
 }
 
 impl<'m> Core<'m> {
@@ -1148,6 +1155,8 @@ impl<'m> Core<'m> {
             device_key: None,
             boot_count: None,
             stored_boot_count: None,
+            loaded_boot_count: None,
+            announced_session: None,
             boot_record_loaded: false,
             removed_by: None,
             polled_code_number: KeyReference::default(),
@@ -1195,6 +1204,7 @@ impl<'m> Core<'m> {
             log: LogQueue::default(),
             last_error: None,
             state_version: 0,
+            progress: Progress::default(),
         };
         core.clear_tables();
         Ok(core)
@@ -1237,6 +1247,15 @@ impl<'m> Core<'m> {
         })
     }
 
+    /// As [`Self::finish`], and takes the steps that `result` leaves the core to take.
+    pub(super) fn finish_and_advance<T>(&mut self, result: Result<T, Failure>) -> Result<T, Status> {
+        let finished = self.finish(result);
+        if self.serves() {
+            self.advance_and_log();
+        }
+        finished
+    }
+
     /// Reports a failure found outside the core, at the boundary of the interface, such as a
     /// null pointer or a structure too small: queues its log record, keeps it as the last error
     /// and returns its status (`api.md` 9.2).
@@ -1259,11 +1278,17 @@ impl<'m> Core<'m> {
 
     /// Queues a record of a step at `CPB_LOG_DEBUG`, in debug mode only (`api.md` 9.3).
     fn step(&mut self, section: &'static core::ffi::CStr, source_location: &'static core::ffi::CStr) {
+        self.note_progress();
         if self.effective_diagnostics() == DiagnosticsMode::Debug {
             let step = Failure::new(Status::Ok, section, source_location);
             let record = LogRecord::of_failure(&step, LogLevel::Debug, self.time, DiagnosticsMode::Debug);
             self.log.push(self.log_table, record);
         }
+    }
+
+    /// Notes that the core did something: what waited for it may go on.
+    pub(super) const fn note_progress(&mut self) {
+        self.progress.count = self.progress.count.wrapping_add(1);
     }
 
     /// Whether the core serves its application: one that was wiped or refused a record does nothing more
@@ -1392,7 +1417,12 @@ impl<'m> Core<'m> {
 
     /// Queues a record.
     fn queue_record(&mut self, content: StoreContent) -> Result<u32, Failure> {
-        self.store.queue(self.store_table, content).map_err(|status| Failure::new(status, SECTION_RECORDS, here!()))
+        let store_id = self
+            .store
+            .queue(self.store_table, content)
+            .map_err(|status| Failure::new(status, SECTION_RECORDS, here!()))?;
+        self.note_progress();
+        Ok(store_id)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1598,8 +1628,8 @@ impl<'m> Core<'m> {
                 let (boot_count, persistent) =
                     records::decode_boot_count_and_seed(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
                 self.random.load(persistent);
-                self.boot_count = boot_count;
-                self.stored_boot_count = boot_count;
+                (self.boot_count, self.stored_boot_count) = (boot_count, boot_count);
+                self.loaded_boot_count = boot_count;
                 self.boot_record_loaded = true;
                 Ok(())
             }
@@ -2037,7 +2067,7 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
     pub fn generate_device_key(&mut self, cipher_suite: u32) -> Result<(), Status> {
         let result = self.make_device_key(cipher_suite);
-        self.finish(result)
+        self.finish_and_advance(result)
     }
 
     fn make_device_key(&mut self, cipher_suite: u32) -> Result<(), Failure> {
@@ -2096,7 +2126,7 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
     pub fn set_external_device_key(&mut self, cipher_suite: u32, public_key: &[u8]) -> Result<(), Status> {
         let result = self.name_external_key(cipher_suite, public_key);
-        self.finish(result)
+        self.finish_and_advance(result)
     }
 
     fn name_external_key(&mut self, cipher_suite: u32, public_key: &[u8]) -> Result<(), Failure> {
@@ -2152,14 +2182,8 @@ impl<'m> Core<'m> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let ended_before = self.ends_after_deletions();
         let result = self.begin_session();
-        // A device that was the host when it was removed deletes its records from here on. A session
-        // that begins never asks for this itself: it may begin while the core advances.
-        if self.ends_after_deletions() && !ended_before {
-            self.advance_and_log();
-        }
-        self.finish(result)
+        self.finish_and_advance(result)
     }
 
     /// Begins a new session that a message or a command being refused calls for. That it cannot begin, for
@@ -2275,11 +2299,11 @@ impl<'m> Core<'m> {
         self.retry_managed_records();
         self.retry_kept_records();
         self.retry_certificate_records();
+        self.retry_ending();
         self.next_records_wait = false;
         self.retry_evidence_records();
         self.group_record.retry();
         self.name_records.retry();
-        self.retry_ending();
         self.retry_admission_requests();
         self.retry_shown_records();
         self.short_code.retry_records();
@@ -2307,6 +2331,7 @@ impl<'m> Core<'m> {
             return Err(Failure::new(Status::Internal, failure::SECTION_LIMITS, here!()));
         }
         self.state_version = state_version;
+        self.note_progress();
         self.phase = Phase::Stopped(reason);
         // Names that wait for room are not reported of a group in which the core takes no further step.
         self.names_to_report = None;
@@ -2357,9 +2382,9 @@ impl<'m> Core<'m> {
         let result = self
             .check_serves()
             .map(|()| {
-                if !matches!(self.phase, Phase::Stopped(_)) {
-                    let advanced = self.advance_management();
-                    self.log_failed_advance(advanced);
+                // The call before took every step there was, but for those that what was polled since left open.
+                if self.progress.output_taken {
+                    self.advance_and_log();
                 }
             })
             .and_then(|()| self.next_store_part());
@@ -2788,8 +2813,9 @@ impl<'m> Core<'m> {
     pub fn poll_event(&mut self) -> Result<Option<(Event, u64)>, Status> {
         let result = self.check_serves();
         self.finish(result)?;
-        self.advance_and_log();
+        self.advance_after_messages();
         let polled = self.events.pop(self.event_table);
+        self.progress.output_taken |= polled.is_some();
         self.polled_code_number = match polled {
             Some((
                 Event::Bootstrapped { code_number, .. }
@@ -2924,6 +2950,8 @@ impl<'m> Core<'m> {
         self.device_key = None;
         self.boot_count = None;
         self.stored_boot_count = None;
+        self.loaded_boot_count = None;
+        self.announced_session = None;
         self.boot_record_loaded = false;
         self.removed_by = None;
         self.polled_code_number = KeyReference::default();

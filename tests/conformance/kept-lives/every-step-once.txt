@@ -67,3 +67,5 @@ new-device-without-a-seed
 rest
 line-learnt-late
 rest
+second-holder-of-a-new-key
+rest

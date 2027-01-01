@@ -830,9 +830,10 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// The time at which the own session ends, if a session of a group is on.
+    /// The time at which the own session ends, if a session of a group is on: at the latest the last time there
+    /// is. No time comes after that one, so a session that begins at it reaches no end.
     fn session_deadline(&self) -> Option<u64> {
-        let session = self.session?;
+        let session = self.session.filter(|session| session.began < u64::MAX)?;
         let group = self.group?;
         let seconds =
             self.session_lifetime.map_or(group.max_session_lifetime, |own| own.min(group.max_session_lifetime));

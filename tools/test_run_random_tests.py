@@ -60,9 +60,12 @@ exit 101
 """
 CRASHES = "echo the last words; kill -SEGV $$"
 GIVES_AND_SLEEPS = 'echo "fuzz_a: 1000 of 1600 inputs" > "$CPB_FUZZ_PROGRESS"; echo >> given.txt; sleep 1000'
+# As tests/conformance/src/tally.rs writes the counts: a round that is stopped leaves those written before, or none.
 COUNTS = """
 echo "$CPB_CONFORMANCE_ONLY_SUITE $CPB_FUZZ_INPUTS" >> suites.txt
-echo '{"test":"t","lives":2,"situations":{"seldom":1,"never":0},"standings":{"Equal":1}}' > "$CPB_FUZZ_TALLY"
+unfinished="${CPB_FUZZ_TALLY%.json}.unfinished"
+echo '{"test":"t","lives":2,"situations":{"seldom":1,"never":0},"standings":{"Equal":1}}' > "$unfinished"
+mv "$unfinished" "$CPB_FUZZ_TALLY"
 """
 FAILS_AND_GOES_ON = (
     COUNTS
@@ -72,6 +75,11 @@ echo >> given.txt
 sleep 1000
 """
 )
+BEGINS_TO_COUNT = """
+printf '{"test":"t","li' > "${CPB_FUZZ_TALLY%.json}.unfinished"
+echo >> given.txt
+sleep 1000
+"""
 SLEEPS = "sleep 1000 & echo $! >> children.txt; wait"
 FINDS_AN_INPUT = """
 for option; do case $option in -artifact_prefix=*) echo input > "${option#-artifact_prefix=}crash-01";; esac; done
@@ -383,6 +391,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(run.findings.count(), f"{JOBS} findings of 1 kinds")
         case = self.folder / "findings" / "kind-1" / random_findings.FIRST_CASE
         self.assertIn("CPB_FUZZ_SCHEDULE_SEED=5 python3", (case / "finding.txt").read_text())
+
+    def test_a_round_stopped_while_it_writes_counts_leaves_those_before(self) -> None:
+        for before, lives in (("", None), (COUNTS, 2 * JOBS)):
+            with self.subTest(before=before):
+                (self.folder / "given.txt").unlink(missing_ok=True)
+                fuzzer = self.in_a_suite(before + BEGINS_TO_COUNT)
+                self.go(self.run_of(fuzzer), lambda: len(self.lines("given.txt")) == JOBS)
+                self.assertEqual((fuzzer.rounds, fuzzer.counts.get("lives")), (0, lives))
 
 
 class SharesTest(unittest.TestCase):

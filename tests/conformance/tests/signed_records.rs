@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What the group owner signed is checked again when a device starts from its records (format 6.1, 6.4, 6.5, 11.3; api.md 5.2, A.3):
-//! the full group state, and what was approved and not yet taken, each with its signature, and the group state that
-//! was approved with its number too, which is above that of the full group state or is that of the same group state.
+//! What the group owner signed is checked again when a device starts from its records (format 6.1, 6.4, 6.5, 11.3;
+//! api.md 3.1, 5.2, A.3): the full group state, and what was approved and not yet taken, each with its signature, and
+//! the group state that was approved with its place too, which is after the full group state or is that of the same
+//! group state.
 
 #![deny(
     clippy::unwrap_used,
@@ -260,9 +261,9 @@ fn a_device_starts_only_with_what_the_group_owner_signed() -> Result<(), Failure
                 TEST,
                 &[],
                 "format 6.1, 6.4, 6.5, 11.3; api.md 5.2, A.3, A.4",
-                "cpb_core_load_record or cpb_core_start_session returns CPB_STATUS_INVALID_RECORD for a full group \\
-                 state, or an approved group state or owner key update, whose owner signature does not verify, and for \\
-                 an approved group state with a lower number than the full group state; the same records without that \\
+                "cpb_core_load_record or cpb_core_start_session returns CPB_STATUS_INVALID_RECORD for a full group \
+                 state, or an approved group state or owner key update, whose owner signature does not verify, and for \
+                 an approved group state with a lower number than the full group state; the same records without that \
                  start the device in the role it had",
             );
             if record(&off.world, claim, &observed, held)? == Outcome::Failed {

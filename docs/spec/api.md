@@ -363,7 +363,8 @@ The core takes the records given back with the first `cpb_core_start_session`, o
 the device a host without a group state, with the next `cpb_core_handle_timeout`. From the first
 record given back until then, more records may come whatever is polled in between, and a call that
 changes the device, its group, its codes or its records gives `CPB_STATUS_WRONG_STATE`, changes
-nothing and queues nothing. A new device that was given back its records therefore starts its
+nothing and queues nothing. `cpb_core_set_session_lifetime` and `cpb_core_set_receive_limit` change
+none of these: the core takes them then too. A new device that was given back its records therefore starts its
 session before it issues a code or begins its bootstrapping. The application calls
 `cpb_core_handle_timeout` only after it has given back the last record: the core cannot tell a host
 without a group state from a device whose other records are still to come, and a record that comes
@@ -528,7 +529,9 @@ gives no time for it: the application calls `cpb_core_handle_timeout` with the t
 write again. A host without a group state has no session, so only that call and a restart bring the
 request again. A raised count of failed attempts with a short bootstrapping code is not asked for
 again: the core makes no attempt whose count could not be written (Section 7.3), and the count is
-what it was before. A request that a later change of the group has made needless, such as a later
+what it was before. A device key whose write failed is not asked for again either: the core erases
+it, and the application gives the command again, which makes another key in a core that holds the
+key itself. A request that a later change of the group has made needless, such as a later
 group state or the next epoch, is not asked for again either, and a core that has stopped asks for
 nothing.
 
@@ -540,7 +543,8 @@ stored before the core acts on them or passes them on, and the count of failed a
 bootstrapping code before each attempt (Section 7.3). After a failed write, or a restart before the
 confirmation, the application gives back the record it holds, old or new; both are whole, and the
 core continues from either without sending anything twice under one number. A failed write of the
-boot count and the random seed leaves the session unannounced and the core without random values.
+boot count and the random seed leaves the session unannounced, and the core without random values
+unless the random seed of this startup was stored before (Section 2.5).
 The session stays unannounced until the application calls `cpb_core_start_session` or the core takes
 an announcement under its own key with a higher boot count; `cpb_core_handle_timeout` does not ask
 again for the write that a session waits for. Until then a host answers no new device: it discards

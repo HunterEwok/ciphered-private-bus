@@ -63,6 +63,7 @@
     cpb_core_draft_remove_member;
     cpb_core_get_group_state;
     cpb_core_get_group_state_line;
+    cpb_core_get_permissions;
     cpb_core_draft_find_member;
     cpb_core_draft_set_permissions;
     cpb_core_draft_set_session_lifetime;

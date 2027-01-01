@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Status codes and their classes (`api.md` 9.1, A.5): what every function of the interface
+//! Status codes and their classes (`api.md` 9.1, A.4): what every function of the interface
 //! returns, and what the application can do about it.
 
-/// The result of a function of the interface (`cpb_status`, `api.md` A.5). The values never
+/// The result of a function of the interface (`cpb_status`, `api.md` A.4). The values never
 /// change within a major version of the interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -190,7 +190,7 @@ impl Status {
         Self::ALL.into_iter().find(|status| status.value() == value)
     }
 
-    /// The class of the status, fixed by the interface (`api.md` A.5).
+    /// The class of the status, fixed by the interface (`api.md` A.4).
     #[must_use]
     pub const fn class(self) -> ErrorClass {
         match self {

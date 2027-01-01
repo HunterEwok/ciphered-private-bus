@@ -20,16 +20,17 @@ use super::bootstrap_codes::CodeSlot;
 use super::bootstrap_exchange::ExchangeSlot;
 use super::config::{Config, Limits, MIN_KEPT_OWNER_KEY_UPDATES};
 use super::copied::CopiedSlot;
+use super::ending::Removal;
 use super::events::EventSlot;
 use super::log::LogRecord;
 use super::names::{KeyLocation, RecordKind, StoreOperation};
 use super::peers::{AddressSlot, PeerSlot};
-use super::records::RECORD_HEADER_LENGTH;
+use super::records::{RECORD_HEADER_LENGTH, encode_removed};
 use super::store::StoreSlot;
 use super::taken_sessions::TakenSessionSlot;
 use super::transfers::{QueueSlot, TransferSlot};
 use super::{Core, ONLY_INDEX, Tables};
-use crate::codec::{CipherSuite, REGISTERED_SUITES};
+use crate::codec::{CipherSuite, Number, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -62,6 +63,18 @@ pub(super) const TEST_PEERS: u32 = 4;
 pub(super) const TEST_HOSTED_MEMBERS: u32 = 8;
 /// The owner key updates a core of the tests keeps: the fewest of a host.
 pub(super) const TEST_KEPT_UPDATES: u32 = MIN_KEPT_OWNER_KEY_UPDATES;
+
+/// Room for a record of the removal.
+const REMOVAL_ROOM: usize = 64;
+
+/// The record of the removal by the group state numbered `group_state_number` of `epoch`; in the form without
+/// an epoch for `None`.
+pub(super) fn removal_record(epoch: Option<u16>, group_state_number: Number) -> Vec<u8> {
+    let mut record = vec![0; REMOVAL_ROOM];
+    let length = encode_removed(Removal { epoch, group_state_number }, &mut record).unwrap();
+    record.truncate(length);
+    record
+}
 
 /// The suites of this build.
 pub(super) fn built_suites() -> Vec<CipherSuite> {
@@ -340,11 +353,34 @@ pub(super) fn every_part_of(count: usize) -> Vec<Vec<bool>> {
 pub(super) enum WriteLost {
     /// The application reports that the write failed, and the device goes on.
     Failed,
+    /// The application reports the same, and the record is written or deleted all the same (`api.md` 5.2).
+    FailedButDone,
     /// The power is lost before the record is written.
     PowerLost,
 }
 
 impl WriteLost {
-    /// Both.
-    pub(super) const ALL: [Self; 2] = [Self::Failed, Self::PowerLost];
+    /// Each of them.
+    pub(super) const ALL: [Self; 3] = [Self::Failed, Self::FailedButDone, Self::PowerLost];
+    /// Those after which the device goes on.
+    pub(super) const REPORTED: [Self; 2] = [Self::Failed, Self::FailedButDone];
+
+    /// What the application reports of a record, which is lost unless `kept`; `None` if it reports nothing.
+    pub(super) const fn reported(self, kept: bool) -> Option<Status> {
+        match (self, kept) {
+            (Self::PowerLost, _) => None,
+            (_, true) => Some(Status::Ok),
+            (_, false) => Some(Status::StorageFailed),
+        }
+    }
+
+    /// Whether what the record asked for is done, which is lost unless `kept`.
+    pub(super) const fn is_done(self, kept: bool) -> bool {
+        kept || matches!(self, Self::FailedButDone)
+    }
+
+    /// Whether the device goes on after it.
+    pub(super) const fn goes_on(self) -> bool {
+        !matches!(self, Self::PowerLost)
+    }
 }

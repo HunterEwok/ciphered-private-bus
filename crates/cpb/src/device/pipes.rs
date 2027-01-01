@@ -31,8 +31,7 @@ use super::failure::{Failure, SECTION_SIGNATURES, here};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{KeyLocation, LogLevel, Rule};
 use super::peers::{
-    Answer, KeptAnswer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, answer_signature,
-    peer_bytes, peer_part,
+    Answer, KeptAnswer, MAX_SHARED_SECRET_LENGTH, Peer, PeerPart, PipeKeys, answer_signature, peer_bytes, peer_part,
 };
 use super::receive::Discard;
 use super::session::{Announcing, MAX_DRAWN_BYTES, sign_in_library, write_signature_content};
@@ -41,8 +40,7 @@ use crate::codec::{
     AddressedSessionAnnouncement, Announcement, Exchange, KeyContext, Number, OWN_MINOR_VERSION, REGISTERED_SUITES,
     label,
 };
-use crate::crypto::schedule::{PacketKeyInput, PacketKeys};
-use crate::limits::{FailedOpenCounter, SealCounter};
+use crate::crypto::schedule::PacketKeyInput;
 use crate::status::Status;
 
 /// The section of pipes.
@@ -355,10 +353,9 @@ impl Core<'_> {
             if !self.events.has_room(self.event_table) {
                 return Ok(());
             }
-            let keys = self.derive_pipe_keys(slot)?;
+            self.derive_pipe_keys(slot)?;
             let device = self.peer_device(slot);
             if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
-                peer.pipe.keys = Some(keys);
                 // The own line goes to the other device once in the pipe (format 9.13); the host's
                 // latest group state certificate, from the host (format 9.6).
                 // A device no group state names yet sends no line and gets no certificate (format 9.4,
@@ -415,14 +412,26 @@ impl Core<'_> {
         }
     }
 
-    /// The keys of the two directions of the pipe of slot `slot` (format 10.2).
-    fn derive_pipe_keys(&self, slot: usize) -> Result<PipeKeys, Failure> {
+    /// Derives the keys of the two directions of the pipe of slot `slot` (format 10.2) in the slot, while the
+    /// core beside the table gives what they are derived from.
+    fn derive_pipe_keys(&mut self, slot: usize) -> Result<(), Failure> {
+        let table = core::mem::take(&mut self.peer_table);
+        let derived = table
+            .get_mut(slot)
+            .and_then(|entry| entry.peer.as_mut())
+            .ok_or_else(|| internal(here!()))
+            .and_then(|peer| self.derive_keys_of_peer(slot, peer));
+        self.peer_table = table;
+        derived
+    }
+
+    /// Derives the keys of the pipe with `peer`, of slot `slot`, into it.
+    fn derive_keys_of_peer(&self, slot: usize, peer: &mut Peer) -> Result<(), Failure> {
         let (suite, crypto) = self.group_crypto()?;
         let lengths = suite.lengths();
         let hash = lengths.hash;
         let session = self.session.ok_or_else(|| internal(here!()))?;
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
-        let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
         let group = self.served_groups().group(peer.epoch)?.ok_or_else(|| internal(here!()))?;
         let area = &*self.areas.peer_bytes;
         let own_secret = peer_part(area, suite, slot, PeerPart::OwnSecret).ok_or_else(|| internal(here!()))?;
@@ -453,35 +462,16 @@ impl Core<'_> {
             receiver_encapsulation: own_encapsulation,
             ..sending
         };
-        let send = PacketKeys::derive(
-            crypto,
-            &PacketKeyInput {
-                secret_of_sender: own_secret,
-                secret_of_receiver: their_secret,
-                third_secret: None,
-                context: sending,
-            },
-        )
-        .map_err(|_| internal(here!()))?;
-        let receive = PacketKeys::derive(
-            crypto,
-            &PacketKeyInput {
-                secret_of_sender: their_secret,
-                secret_of_receiver: own_secret,
-                third_secret: None,
-                context: receiving,
-            },
-        )
-        .map_err(|_| internal(here!()))?;
-        Ok(PipeKeys {
-            send,
-            sealed: SealCounter::new(suite),
-            receive: Some(ReceiveKey {
-                keys: receive,
-                failed: FailedOpenCounter::new(suite),
-                taken: [None; ONCE_KINDS.len()],
-            }),
-        })
+        let input = |secret_of_sender, secret_of_receiver, context| PacketKeyInput {
+            secret_of_sender,
+            secret_of_receiver,
+            third_secret: None,
+            context,
+        };
+        let keys = peer.pipe.keys.insert(PipeKeys::underived(suite));
+        let (sending, receiving) =
+            (input(own_secret, their_secret, sending), input(their_secret, own_secret, receiving));
+        keys.derive_in_place(crypto, &sending, &receiving).map_err(|_| internal(here!()))
     }
 }
 
@@ -502,7 +492,7 @@ pub(super) struct AnswerFrom<'a> {
 pub(super) fn answer<'a>(
     suite: crate::codec::CipherSuite,
     from: &AnswerFrom<'a>,
-    peer: &'a super::peers::Peer,
+    peer: &'a Peer,
     peer_area: &'a [u8],
     slot: usize,
     signature: &'a [u8],

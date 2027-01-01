@@ -142,7 +142,7 @@ impl From<Discard> for Refusal {
     }
 }
 
-/// The check of A.6 for a rule of format 3.5 a message breaks.
+/// The check of `api.md` A.5 for a rule of format 3.5 a message breaks.
 pub(super) const fn rule_of(error: &DecodeError) -> Rule {
     match error.check {
         Check::MajorVersion => Rule::MajorVersion,
@@ -210,9 +210,7 @@ impl Core<'_> {
         offset: u64,
         part: &[u8],
     ) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.check_serves().and_then(|()| self.take_part(from, message_length, offset, part));
         match result {
             Ok(None) => {

@@ -17,13 +17,12 @@ use super::Core;
 use super::bootstrap_device::FIRST_REPEAT_INTERVAL;
 use super::bootstrap_exchange::{OWN_EXCHANGE, exchange_bytes_length};
 use super::names::{LogLevel, RecordKind, Role, Rule};
-use super::records::encode_removed;
 use super::store::{StoreContent, StoreQueue};
 use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, Passed, collect, memories};
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::host_line_message;
-use super::unit_support::{Memory, entropy, first_suite, poll_record, store_next};
+use super::unit_support::{Memory, entropy, first_suite, poll_record, removal_record, store_next};
 use crate::codec::{LineIndex, MessageKind, Number};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -283,10 +282,7 @@ fn a_device_without_a_stored_key_or_one_that_was_removed_is_not_bootstrapped() {
     assert_eq!(new.start_bootstrapping(START, &code, PROPOSED_NAME), Ok(()));
     // The group owner removed the device: it returns only with a new device key.
     let mut disk = disks[NEW].clone();
-    let mut record = vec![0; size_of::<u64>()];
-    let length = encode_removed(SHOWN, &mut record).unwrap();
-    record.truncate(length);
-    disk.put(vec![(RecordKind::Removed, record)], &bootstrap_config());
+    disk.put(vec![(RecordKind::Removed, removal_record(None, SHOWN))], &bootstrap_config());
     let mut node = disk.restart(removed, &nodes[NEW]);
     assert_eq!(node.core.start_bootstrapping(START, &code, PROPOSED_NAME), Err(Status::WrongState));
     let mut own = vec![0; node.core.device_code_length().unwrap()];

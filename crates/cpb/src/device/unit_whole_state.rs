@@ -16,13 +16,16 @@
 
 use super::Core;
 use super::names::{GroupStateSource, Role, StopReason};
-use super::unit_group_support::{FIRST_DATA_HASH_BYTE, GROUP_NAME, TEST_EPOCH, TestGroup, test_data_hash};
+use super::unit_group_support::{
+    FIRST_DATA_HASH_BYTE, GROUP_NAME, TEST_EPOCH, TEST_SESSION_LIFETIME, TestGroup, test_data_hash,
+};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::START;
 use super::unit_state::{EARLIER, LATER, anyone};
 use super::unit_support::*;
 use super::unit_take_copy::{copy_of, give_copy};
+use super::whole_state::{PermissionRun, run_of};
 use crate::codec::{LineIndex, Number, label};
 use crate::status::Status;
 
@@ -51,6 +54,7 @@ struct Shown {
     number: Option<Number>,
     data_hash: Vec<u8>,
     group_name: Vec<u8>,
+    lifetime: Option<u32>,
     lines: Vec<ShownLine>,
 }
 
@@ -71,6 +75,7 @@ fn shown(core: &Core<'_>, source: GroupStateSource) -> Result<Shown, Status> {
         number: state.group_state_number,
         data_hash: state.application_data_hash.as_bytes().to_vec(),
         group_name: state.group_name.to_vec(),
+        lifetime: state.max_session_lifetime,
         lines,
     })
 }
@@ -80,6 +85,7 @@ fn assert_holds_none(core: &Core<'_>, source: GroupStateSource) {
     assert_eq!(core.whole_group_state(source).map(|_| ()), Err(Status::WrongState), "{source:?}");
     for index in [0, NO_SUCH_LINE] {
         assert_eq!(core.whole_group_state_line(source, index).map(|_| ()), Err(Status::WrongState), "{source:?}");
+        assert_eq!(core.permission_run(source, index, 0), Err(Status::WrongState), "{source:?}");
     }
 }
 
@@ -111,6 +117,7 @@ fn begun_with(group: &TestGroup) -> Shown {
         number: Some(EARLIER),
         data_hash: first_hash(),
         group_name: GROUP_NAME.to_vec(),
+        lifetime: Some(TEST_SESSION_LIFETIME),
         lines: lines_of(group, Some(HOST)),
     }
 }
@@ -162,13 +169,25 @@ fn the_first_draft_of_a_group_shows_what_the_group_owner_gave_it() {
     assert_holds_none(&node.core, GroupStateSource::Draft);
     node.core.draft_begin().unwrap();
     let no_data = vec![0; first_suite().lengths().hash];
-    let empty =
-        Shown { epoch: FIRST_EPOCH, number: None, data_hash: no_data, group_name: Vec::new(), lines: Vec::new() };
+    let empty = Shown {
+        epoch: FIRST_EPOCH,
+        number: None,
+        data_hash: no_data,
+        group_name: Vec::new(),
+        lifetime: None,
+        lines: Vec::new(),
+    };
     assert_eq!(shown(&node.core, GroupStateSource::Draft), Ok(empty.clone()));
     draft_first(&mut node.core);
     node.core.draft_set_application_data_hash(&new_hash()).unwrap();
     let own = (device_of(&node.public), OWN_NAME.to_vec(), true);
-    let drafted = Shown { data_hash: new_hash(), group_name: NEW_GROUP_NAME.to_vec(), lines: vec![own], ..empty };
+    let drafted = Shown {
+        data_hash: new_hash(),
+        group_name: NEW_GROUP_NAME.to_vec(),
+        lifetime: Some(NEW_LIFETIME),
+        lines: vec![own],
+        ..empty
+    };
     assert_eq!(shown(&node.core, GroupStateSource::Draft), Ok(drafted.clone()));
     assert_holds_none(&node.core, GroupStateSource::Hosted);
     assert_holds_none(&node.core, GroupStateSource::Copy);
@@ -198,10 +217,12 @@ fn a_draft_of_the_host_shows_its_changes_and_leaves_the_group_state_it_holds() {
     host.core.draft_remove_member(&device_of(&group.lines[FIRST].member_key)).unwrap();
     host.core.draft_set_group_name(NEW_GROUP_NAME).unwrap();
     host.core.draft_set_application_data_hash(&new_hash()).unwrap();
+    host.core.draft_set_session_lifetime(NEW_LIFETIME).unwrap();
     // The lines after the one removed move up, the host among them.
     let mut lines = drafted.lines;
     lines.remove(FIRST);
-    let changed = Shown { data_hash: new_hash(), group_name: NEW_GROUP_NAME.to_vec(), lines, ..drafted };
+    let (group_name, lifetime) = (NEW_GROUP_NAME.to_vec(), Some(NEW_LIFETIME));
+    let changed = Shown { data_hash: new_hash(), group_name, lifetime, lines, ..drafted };
     assert_eq!(shown(&host.core, GroupStateSource::Draft), Ok(changed.clone()));
     assert_eq!(shown(&host.core, GroupStateSource::Hosted), Ok(hosted));
     assert_holds_none(&host.core, GroupStateSource::Copy);
@@ -272,6 +293,7 @@ fn a_stopped_core_shows_no_group_state() {
     for source in GroupStateSource::ALL {
         assert_eq!(host.whole_group_state(source).map(|_| ()), Err(Status::Stopped), "{source:?}");
         assert_eq!(host.whole_group_state_line(source, 0).map(|_| ()), Err(Status::Stopped), "{source:?}");
+        assert_eq!(host.permission_run(source, 0, 0), Err(Status::Stopped), "{source:?}");
     }
 }
 
@@ -329,4 +351,104 @@ fn a_device_shows_the_group_state_of_the_copy_it_took_until_it_is_the_host() {
     assert_eq!(shown(&new.core, GroupStateSource::Hosted), Ok(Shown { number, ..drafted }));
     assert_holds_none(&new.core, GroupStateSource::Copy);
     assert_holds_none(&new.core, GroupStateSource::Draft);
+}
+
+/// The lines that each line of the group state `source` names may send to, as `core` shows it run by run; the
+/// line of a sender itself is left out.
+fn permissions_shown(core: &Core<'_>, source: GroupStateSource) -> Vec<Vec<usize>> {
+    let line_count = core.whole_group_state(source).unwrap().line_count;
+    for lines in [[line_count, 0], [0, line_count], [NO_SUCH_LINE, 0], [0, NO_SUCH_LINE]] {
+        let [sender, receiver] = lines;
+        assert_eq!(core.permission_run(source, sender, receiver), Err(Status::Empty));
+    }
+    let of_sender = |sender| {
+        let (mut receivers, mut first) = (Vec::new(), 0);
+        while first < line_count {
+            let run = core.permission_run(source, sender, first).unwrap();
+            let end = first.checked_add(run.receiver_count).unwrap();
+            receivers.extend((first..end).filter(|line| run.allowed && *line != sender).map(usize::from));
+            assert!(end > first && end <= line_count);
+            first = end;
+        }
+        receivers
+    };
+    (0..line_count).map(of_sender).collect()
+}
+
+/// The permissions of `group`, in the same form.
+fn permissions_of(group: &TestGroup) -> Vec<Vec<usize>> {
+    let of_line = |permissions: &[LineIndex]| permissions.iter().map(|line| usize::from(*line)).collect();
+    group.lines.iter().map(|line| of_line(&line.permissions)).collect()
+}
+
+/// More lines than there are ways in which runs of a small group meet.
+const MOST_LINES: u16 = 5;
+
+#[test]
+fn a_run_ends_where_the_answer_changes_and_passes_over_the_line_of_the_sender() {
+    for line_count in 1..=MOST_LINES {
+        for set in every_part_of(line_count.into()) {
+            for (sender, first) in (0..line_count).flat_map(|sender| (0..line_count).map(move |first| (sender, first)))
+            {
+                let allowed = |line: u16| set[usize::from(line)] && line != sender;
+                let receivers = (0..line_count).filter(|line| allowed(*line)).filter_map(LineIndex::new);
+                let [from, to] = [sender, first].map(|line| LineIndex::new(line).unwrap());
+                let run = run_of(receivers, from, to, line_count);
+                let end = first.checked_add(run.receiver_count).unwrap();
+                let case = format!("{set:?} from {sender}, first {first}: {run:?}");
+                assert!(end > first && end <= line_count, "{case}");
+                let same = |line: u16| line == sender || allowed(line) == run.allowed;
+                assert!((first..end).all(same), "{case}");
+                assert!(end == line_count || !same(end), "{case}");
+                // The line of the sender alone is no permission.
+                assert!(run.allowed == (first..end).any(allowed), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_host_shows_the_permissions_of_its_group_state_and_of_its_draft() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = started_devices(&mut memories, config);
+    let host = &mut nodes[HOST];
+    let hosted = permissions_of(&group);
+    assert!(hosted[HOST].is_empty() && !hosted[FIRST].is_empty());
+    assert_eq!(permissions_shown(&host.core, GroupStateSource::Hosted), hosted);
+    host.core.draft_begin().unwrap();
+    assert_eq!(permissions_shown(&host.core, GroupStateSource::Draft), hosted);
+    // One is taken away. What is set for the host is not signed: it needs no permission.
+    let [host_line, first, second] = [HOST, FIRST, SECOND].map(|line| u16::try_from(line).unwrap());
+    host.core.draft_set_permissions(first, second, 1, false).unwrap();
+    host.core.draft_set_permissions(host_line, first, 1, true).unwrap();
+    let mut drafted = hosted.clone();
+    drafted[FIRST].retain(|line| *line != SECOND);
+    assert_ne!(drafted, hosted);
+    assert_eq!(permissions_shown(&host.core, GroupStateSource::Draft), drafted);
+    let to_second = host.core.permission_run(GroupStateSource::Draft, first, second).unwrap();
+    assert!(!to_second.allowed);
+    assert_eq!(permissions_shown(&host.core, GroupStateSource::Hosted), hosted);
+    approve_drafted(host, &mut storages[HOST], &keys);
+    assert_eq!(permissions_shown(&host.core, GroupStateSource::Hosted), drafted);
+    // A device that takes the group copy shows the same.
+    let copy = copy_of(&storages[HOST]);
+    let member = &mut nodes[FIRST];
+    give_copy(&mut member.core, &copy, keys.next(0), copy.len()).unwrap();
+    storages[FIRST].store_all(member);
+    assert_eq!(permissions_shown(&member.core, GroupStateSource::Copy), drafted);
+}
+
+#[test]
+fn the_only_line_of_a_group_may_send_to_no_other() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, 0);
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    draft_first(&mut node.core);
+    let alone = PermissionRun { allowed: false, receiver_count: 1 };
+    assert_eq!(node.core.permission_run(GroupStateSource::Draft, 0, 0), Ok(alone));
 }

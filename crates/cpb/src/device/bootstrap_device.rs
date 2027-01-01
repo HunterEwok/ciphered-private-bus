@@ -179,7 +179,7 @@ impl Core<'_> {
             return Err(refuse(Status::WrongState, here!()));
         };
         // A device the group owner removed returns only with a new device key (goal 2).
-        if self.removed_by.is_some() {
+        if self.given_removal().is_some() {
             return Err(refuse(Status::WrongState, here!()));
         }
         let group = if self.phase == Phase::Loading { self.take_given_group(key)? } else { self.group };
@@ -246,9 +246,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_CAPACITY` for a code of a later minor version whose tail is longer than any may be.
     /// - The errors of [`Self::start_session`].
     pub fn start_bootstrapping(&mut self, now: u64, code: &[u8], name: &[u8]) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.begin_bootstrapping(code, name);
         let result = self.finish(result);
         self.advance_and_log();
@@ -610,7 +608,8 @@ impl Core<'_> {
         if !self.shown_record_stored(content, written) {
             return false;
         }
-        if written && let StoreContent::Generation { kind, .. } = content {
+        // The application may hold also a record whose write it reported failed (`api.md` 5.2).
+        if let StoreContent::Generation { kind, .. } = content {
             self.note_member_record(*kind, self.next_index(), true);
         }
         // Its bootstrapping ended while the record was being written.
@@ -623,10 +622,10 @@ impl Core<'_> {
     /// Counts the record `content` for the group state shown.
     fn shown_record_stored(&mut self, content: &StoreContent, written: bool) -> bool {
         let marks = matches!(content, StoreContent::ShownGroupState { .. });
-        if written && marks {
+        if marks {
             self.shown_record = RecordPlace::Held;
         }
-        if written && self.group.is_none() && *content == StoreContent::NextGroup {
+        if self.group.is_none() && *content == StoreContent::NextGroup {
             self.shown_group_record = RecordPlace::Held;
         }
         // A bootstrapped device or a group member writes the others for itself, and none is shown to it.

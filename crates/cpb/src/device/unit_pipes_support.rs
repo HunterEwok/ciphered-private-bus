@@ -235,8 +235,16 @@ pub(super) fn fill_events(core: &mut Core<'_>) {
 /// Fills the table of records of `core` with records waiting to be written.
 pub(super) fn fill_records(core: &mut Core<'_>) {
     while StoreQueue::has_room(core.store_table, 1) {
-        core.store.queue(core.store_table, super::store::StoreContent::CertificateNumber).unwrap();
+        core.store.queue(core.store_table, super::store::StoreContent::DeviceKey).unwrap();
     }
+}
+
+/// Whether `core` has no session: the keys of the one that ended are erased, and it has nothing to send.
+pub(super) fn is_without_session(core: &mut Core<'_>) -> bool {
+    poll_message(core).is_none()
+        && core.session.is_none()
+        && core.areas.session_private.iter().all(|byte| *byte == 0)
+        && core.peer_table.iter().filter_map(|entry| entry.peer.as_ref()).all(|peer| peer.pipe.keys.is_none())
 }
 
 /// Spends the key `node` seals with for `other`: it seals no further packet.

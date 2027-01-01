@@ -32,6 +32,7 @@
 
 use zeroize::{Zeroize, Zeroizing};
 
+use super::Core;
 use super::bootstrap_checks::ExchangeSide;
 use super::bootstrap_codes::code_number;
 use super::bootstrap_device::Bootstrapping;
@@ -55,7 +56,6 @@ use super::short_code_records::{
 };
 use super::store::{OwedRecord, RecordPlace, StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
-use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, CipherSuite, Element, MAX_DISPLAY_NAME_LENGTH, MAX_SHORT_CODE_WINDOW_SECONDS, MessageKind,
     OWN_MINOR_VERSION, ShortCodeAnnouncement, ShortCodeConfirmation, ShortCodeHostAnnouncement, SliceWriter, label,
@@ -347,9 +347,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_CAPACITY` while the end of the window before waits for room in the table of events.
     /// - The errors of [`Self::start_session`].
     pub fn open_short_code_window(&mut self, now: u64, window_seconds: u32, name: &[u8]) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.begin_window(window_seconds, name);
         let result = self.finish(result);
         self.advance_and_log();
@@ -414,9 +412,7 @@ impl Core<'_> {
     /// `CPB_STATUS_NOT_IN_SUITE` in a suite without short codes; `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED` if no
     /// window is open; `CPB_STATUS_STOPPED` or `CPB_STATUS_WRONG_STATE` on a core that takes no step.
     pub fn close_short_code_window(&mut self, now: u64) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.check_going(SECTION_SHORT_CODE_FUNCTIONS).and_then(|()| {
             if let Some(key) = self.device_key {
                 short_code_digits(key.suite)?;
@@ -814,15 +810,16 @@ impl Core<'_> {
         let side = self.own_exchange_side(&own).ok_or_else(|| discard(Rule::ShortCode, here!()))?;
         check_addressee(&side, confirmation.addressee, confirmation.addressee_session)
             .map_err(|refused| refusal(refused, SECTION_SHORT_CODE, here!()))?;
+        // One whose tag was taken comes again, also while the answer to it waits for a signature.
+        if let Some(taken) = self.exchange(OWN_EXCHANGE).filter(|exchange| exchange.keys.is_some()) {
+            return Err(Discard::new(Rule::Once, SECTION_SHORT_CODE, here!()).of(taken.device).into());
+        }
         let exchange = self
             .exchange_mut(OWN_EXCHANGE)
             .filter(|exchange| matches!(exchange.answer, OwnAnswer::Signed { .. }))
             .ok_or_else(|| discard(Rule::ShortCode, here!()))?;
         let device = exchange.device;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SHORT_CODE, location).of(device));
-        if exchange.keys.is_some() {
-            return Err(discard(Rule::Once, here!()));
-        }
         let short = exchange.short.as_mut().ok_or_else(|| internal(here!()))?;
         let mut keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
         let Ok(shared_key) = keys.check_host_tag(confirmation.confirm_p) else {
@@ -850,7 +847,7 @@ impl Core<'_> {
     }
 
     // ---------------------------------------------------------------------------------------
-    // The records (`api.md` 5.2, A.4).
+    // The records (`api.md` 5.2, A.3).
 
     /// Writes the record of `content`, one of the short code, into the area of records lent; returns the
     /// content as written and its length.
@@ -871,9 +868,8 @@ impl Core<'_> {
     /// the counts of the code follows it. A person may have been shown the code already, so a
     /// registration that could not be written stays and is asked for again.
     pub(super) fn registration_stored(&mut self, issued: u32, written: bool) {
-        if written {
-            self.short_code.records.registration = RecordPlace::Held;
-        }
+        // The application may hold also one whose write it reported failed (`api.md` 5.2).
+        self.short_code.records.registration = RecordPlace::Held;
         if issued != self.short_code.issued || self.short_code.registration.is_none() {
             return;
         }
@@ -888,9 +884,10 @@ impl Core<'_> {
     /// are and are written later.
     pub(super) fn short_code_failures_stored(&mut self, version: u32, written: bool) {
         let is_latest = version == self.short_code.version;
+        // The application may hold also one whose write it reported failed (`api.md` 5.2).
+        self.short_code.records.failures = RecordPlace::Held;
         if written {
             self.short_code.stored_version = version;
-            self.short_code.records.failures = RecordPlace::Held;
             self.short_code.written = Some(self.short_code.lent);
         }
         if is_latest {

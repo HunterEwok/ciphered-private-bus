@@ -3,7 +3,7 @@
 
 //! The group the host holds: the records `CPB_RECORD_FULL_GROUP_STATE` (13) and
 //! `CPB_RECORD_GROUP_STATE_CERTIFICATE` (15), their lengths, the checks the core makes before it
-//! takes them, and the index of the keys of its lines (`api.md` 7.1, A.4; format 6.4, 6.7, 6.8;
+//! takes them, and the index of the keys of its lines (`api.md` 7.1, A.3; format 6.4, 6.7, 6.8;
 //! C.1, host).
 //!
 //! The host keeps the full group state it hosts: the signed group state, every line and every

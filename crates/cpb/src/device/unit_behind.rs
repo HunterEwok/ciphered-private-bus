@@ -444,6 +444,8 @@ fn a_host_between_epochs_goes_on_from_its_records() {
     host_starts_between(&mut nodes[HOST], &groups, &groups[0]);
     let state = nodes[HOST].core.state();
     assert_eq!((state.epoch, state.group_state_number, state.role), (groups[1].epoch, Some(EARLIER), Role::Host));
+    // It may not have sent the update that it made before, and sends it again.
+    assert_eq!(poll_message(&mut nodes[HOST].core).unwrap().bytes, groups[0].owner_key_update(&groups[1]));
     let sent = sent_by(&mut nodes[HOST]);
     assert_eq!(sent.len(), 1);
     let announcement = poll_message(&mut nodes[SECOND].core).unwrap().bytes;
@@ -468,6 +470,8 @@ fn a_host_between_epochs_brings_a_member_to_its_group_state_of_the_epoch_before(
         join(&mut nodes[member].core, &groups[0], LineIndex::at(member).unwrap());
     }
     host_starts_between(&mut nodes[HOST], &groups, &later);
+    // The update that it sends again is lost.
+    assert_eq!(poll_message(&mut nodes[HOST].core).unwrap().bytes, groups[0].owner_key_update(&groups[1]));
     for _ in 0..ROUNDS {
         settle(&mut nodes);
         for node in &mut nodes {

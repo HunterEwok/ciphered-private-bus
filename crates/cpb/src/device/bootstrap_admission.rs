@@ -17,7 +17,10 @@
 //! | the device is the host no longer | `delete_admission_requests` |
 //!
 //! The deletion of the record is written before the slot takes another request, so that no write and
-//! no deletion of one record index wait at the same time.
+//! no deletion of one record index wait at the same time. Until then a start of the device gives the request
+//! back, so its code number stays taken: the host holds no two records of one number.
+//!
+//! A start tells the application of every request given back, whether or not it was told of it before.
 
 use zeroize::Zeroize;
 
@@ -66,8 +69,6 @@ struct HeldRequest {
     order: u32,
     /// The key reference of the device.
     device: KeyReference,
-    /// Bytes of its record.
-    length: usize,
     /// The slot of its code and its exchange, until the application is told of the request.
     code_slot: Option<usize>,
     stage: RequestStage,
@@ -101,6 +102,9 @@ enum Deletion {
 pub struct RequestSlot {
     request: Option<HeldRequest>,
     deletion: Deletion,
+    /// Bytes of the record in the place of the slot: that of the request, or of one that ended until its
+    /// deletion is confirmed.
+    record_length: usize,
 }
 
 impl RequestSlot {
@@ -164,8 +168,9 @@ impl Core<'_> {
 
     /// Where the record of the request of slot `slot` is in the area of admission requests.
     fn request_place(&self, slot: usize) -> Option<core::ops::Range<usize>> {
+        let length = self.request_table.get(slot).map(|entry| entry.record_length).filter(|length| *length > 0)?;
         let start = place(self.areas.request_stride, slot)?.start;
-        Some(start..start.checked_add(self.held_request(slot)?.length)?)
+        Some(start..start.checked_add(length)?)
     }
 
     /// Writes the record of the request of slot `slot` into the area of records lent; gives its length.
@@ -176,22 +181,58 @@ impl Core<'_> {
         Ok(out.len())
     }
 
-    /// The request of slot `slot` as its record holds it.
-    fn read_request(&self, slot: usize) -> Option<AdmissionRequest<'_>> {
+    /// What the record in the place of slot `slot` holds: that of its request, or of one that ended.
+    fn read_record(&self, slot: usize) -> Option<AdmissionRequest<'_>> {
         decode_admission_request(self.areas.admission_requests.get(self.request_place(slot)?)?, &self.config).ok()
     }
 
-    /// Whether the host holds an admission request with `code_number`, written or not. The application names
-    /// a request by its code number (`api.md` 8.3), so the host holds no two with one number: what would
-    /// make the second is refused, and its code stays open.
-    pub(super) fn holds_request_with_number(&self, code_number: &[u8]) -> bool {
-        self.request_slots()
-            .any(|slot| self.read_request(slot).is_some_and(|request| request.code_number == code_number))
+    /// The request of slot `slot` as its record holds it.
+    fn read_request(&self, slot: usize) -> Option<AdmissionRequest<'_>> {
+        self.held_request(slot).and_then(|_| self.read_record(slot))
     }
 
-    /// Whether the host can hold the admission request of one more new device (format 8.5).
-    pub(super) fn has_room_for_request(&self) -> bool {
-        self.request_table.iter().any(RequestSlot::is_free)
+    /// Whether the host holds an admission request with `code_number`, written or not, or the record of one
+    /// that ended. The application names a request by its code number (`api.md` 8.3), so the host holds no two
+    /// with one number, also after a start: what would make the second is refused, and its code stays open.
+    pub(super) fn holds_request_with_number(&self, code_number: &[u8]) -> bool {
+        self.request_slots()
+            .any(|slot| self.read_record(slot).is_some_and(|request| request.code_number == code_number))
+    }
+
+    /// The slots of the exchanges, without that of `except`, that may still lead to an admission request.
+    fn exchanges_before_request(&self, except: Option<usize>) -> impl Iterator<Item = usize> + '_ {
+        self.exchange_slots().filter(move |slot| {
+            Some(*slot) != except && self.exchange(*slot).is_some() && self.request_of_code(*slot).is_none()
+        })
+    }
+
+    /// Whether the host can hold the admission request of `device`, whose exchange takes slot `taken`: each
+    /// exchange that goes on with another device keeps a place for its request (format 8.5). One of a device
+    /// that tried a short code and has been silent since keeps none. While `taken` is not known, whether it
+    /// can hold one more at all.
+    pub(super) fn has_room_for_request(&self, device: KeyReference, taken: Option<usize>) -> bool {
+        let others = self.exchanges_before_request(taken).filter(|slot| {
+            self.exchange(*slot).is_some_and(|exchange| exchange.device != device) && !self.is_abandoned(*slot)
+        });
+        let kept = taken.map_or(0, |_| others.count());
+        let free = self.request_table.iter().filter(|entry| entry.is_free()).count();
+        // After the last place in the order no request can be made.
+        self.requests.next.is_some() && free > kept
+    }
+
+    /// Ends the exchanges of devices silent since they tried a short code, as far as the new device of slot
+    /// `taken` needs the place for its request.
+    pub(super) fn end_abandoned_exchanges(&mut self, taken: usize) {
+        for slot in self.exchange_slots() {
+            let free = self.request_table.iter().filter(|entry| entry.is_free()).count();
+            if free > self.exchanges_before_request(Some(taken)).count() {
+                return;
+            }
+            if slot != taken && self.is_abandoned(slot) {
+                self.forget_unrequested_peer(slot);
+                self.end_exchange(slot);
+            }
+        }
     }
 
     /// The slot of the request made with the code of slot `code_slot`, while the application is not
@@ -266,14 +307,9 @@ impl Core<'_> {
         };
         let length = encode_admission_request(&request, area).map_err(|_| internal(here!()))?;
         let entry = self.request_table.get_mut(free).ok_or_else(|| internal(here!()))?;
-        entry.request = Some(HeldRequest {
-            order,
-            device,
-            length,
-            code_slot: Some(slot),
-            stage: RequestStage::WriteOwed,
-            _part: part,
-        });
+        entry.record_length = length;
+        entry.request =
+            Some(HeldRequest { order, device, code_slot: Some(slot), stage: RequestStage::WriteOwed, _part: part });
         self.requests.note(order);
         // The code served its one bootstrapping; the exchange goes on until the record is written.
         if !OpenCodes::close(self.code_table, slot, CodeCloseReason::Used, device) {
@@ -289,6 +325,10 @@ impl Core<'_> {
     pub(super) fn advance_admission_requests(&mut self) -> Result<(), Failure> {
         for slot in self.request_slots() {
             let Some(entry) = self.request_table.get(slot).copied() else { continue };
+            let write_owed = entry.request.is_some_and(|request| request.stage == RequestStage::WriteOwed);
+            if entry.deletion != Deletion::Owed && !write_owed {
+                continue;
+            }
             if !StoreQueue::has_room(self.store_table, 1) {
                 break;
             }
@@ -298,7 +338,7 @@ impl Core<'_> {
                 }
                 self.queue_record(StoreContent::DeleteAdmissionRequest { slot })?;
                 self.set_deletion(slot, Deletion::Writing);
-            } else if entry.request.is_some_and(|request| request.stage == RequestStage::WriteOwed) {
+            } else {
                 self.queue_record(StoreContent::AdmissionRequest { slot })?;
                 if let Some(request) = self.held_request_mut(slot) {
                     request.stage = RequestStage::Writing;
@@ -338,12 +378,8 @@ impl Core<'_> {
     /// session announcements with the device from now on (format 9.9).
     fn report_request(&mut self, slot: usize, request: &HeldRequest) -> Result<(), Failure> {
         let event_slot = self.events.next_slot(self.event_table).ok_or_else(|| internal(here!()))?;
-        let record = self
-            .areas
-            .admission_requests
-            .get(place(self.areas.request_stride, slot).ok_or_else(|| internal(here!()))?)
-            .and_then(|place| place.get(..request.length))
-            .ok_or_else(|| internal(here!()))?;
+        let place = self.request_place(slot).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.admission_requests.get(place).ok_or_else(|| internal(here!()))?;
         let read = decode_admission_request(record, &self.config).map_err(|_| internal(here!()))?;
         let code_number = KeyReference::new(read.code_number).ok_or_else(|| internal(here!()))?;
         let [name] = lay_in_event_place(self.areas.event_payloads, event_slot, [read.proposed_display_name.0])
@@ -373,6 +409,21 @@ impl Core<'_> {
     /// Takes the confirmation of the deletion of the record of slot `slot`.
     pub(super) fn request_record_deleted(&mut self, slot: usize, written: bool) {
         self.set_deletion(slot, if written { Deletion::None } else { Deletion::Failed });
+        if written {
+            self.forget_request_record(slot);
+        }
+    }
+
+    /// Erases the record in the place of slot `slot`, whose deletion is confirmed: its code number is free.
+    fn forget_request_record(&mut self, slot: usize) {
+        if let Some(area) =
+            place(self.areas.request_stride, slot).and_then(|place| self.areas.admission_requests.get_mut(place))
+        {
+            area.zeroize();
+        }
+        if let Some(entry) = self.request_table.get_mut(slot) {
+            entry.record_length = 0;
+        }
     }
 
     /// Whether the core holds an admission request.
@@ -457,10 +508,9 @@ impl Core<'_> {
         let facts = LineFacts { line_index: None, link: PeerLink::default(), name_hash: None };
         if let Some(slot) = self.request_of_device(device, false) {
             let area = core::mem::take(&mut self.areas.admission_requests);
-            let record = place(self.areas.request_stride, slot).and_then(|place| area.get(place));
-            let length = self.held_request(slot).map_or(0, |request| request.length);
-            let request = record
-                .and_then(|record| record.get(..length))
+            let request = self
+                .request_place(slot)
+                .and_then(|place| area.get(place))
                 .and_then(|record| decode_admission_request(record, &self.config).ok())
                 .map(|request| request.device_key);
             let taken = match request {
@@ -553,8 +603,7 @@ impl Core<'_> {
         })
     }
 
-    /// The slot of the stored request whose code number is `code_number`; of two with one code
-    /// number, the first.
+    /// The slot of the stored request whose code number is `code_number`.
     pub(super) fn request_by_number(&self, code_number: &[u8]) -> Option<usize> {
         self.request_slots()
             .filter(|slot| self.request_table.get(*slot).is_some_and(|entry| entry.stored().is_some()))
@@ -567,11 +616,6 @@ impl Core<'_> {
         let Some(entry) = self.request_table.get_mut(slot) else { return };
         let Some(request) = entry.request.take() else { return };
         entry.deletion = Deletion::Owed;
-        if let Some(area) =
-            place(self.areas.request_stride, slot).and_then(|place| self.areas.admission_requests.get_mut(place))
-        {
-            area.zeroize();
-        }
         StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::AdmissionRequest { slot });
         if let Some(code_slot) = request.code_slot {
             OpenCodes::request_reported(self.code_table, code_slot);
@@ -658,12 +702,13 @@ impl Core<'_> {
         let request = HeldRequest {
             order: read.order,
             device,
-            length,
             code_slot: None,
-            stage: RequestStage::Reported,
+            // The application may not have been told of it: it is told of each after a start.
+            stage: RequestStage::Stored,
             _part: part,
         };
         let entry = self.request_table.get_mut(slot).ok_or(RecordRefusal::invalid("index"))?;
+        entry.record_length = length;
         entry.request = Some(request);
         self.requests.note(read.order);
         Ok(())
@@ -685,6 +730,30 @@ impl Core<'_> {
         }
         self.delete_requests_admitted_in(held);
         self.delete_requests_of_copied_keys();
+        self.delete_requests_of_one_number();
         Ok(())
+    }
+
+    /// Deletes of each two requests given back with one code number the one made earlier, which the later one
+    /// shows to have ended, and both if they stand at one place in the order.
+    fn delete_requests_of_one_number(&mut self) {
+        for slot in self.request_slots() {
+            let Some(order) = self.held_request(slot).map(|request| request.order) else { continue };
+            let Some(number) = self.read_request(slot).and_then(|request| KeyReference::new(request.code_number))
+            else {
+                continue;
+            };
+            let same_number = |other: &usize| {
+                *other != slot && self.read_record(*other).is_some_and(|read| read.code_number == number.as_bytes())
+            };
+            let is_ended = self
+                .request_slots()
+                .filter(same_number)
+                .filter_map(|other| self.read_record(other))
+                .any(|other| other.order >= order);
+            if is_ended {
+                self.delete_request(slot, false);
+            }
+        }
     }
 }

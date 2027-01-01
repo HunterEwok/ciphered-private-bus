@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::SuiteLengths;
 use crate::core_api::*;
-use crate::manage_api::{AdmissionRequestFields, GroupStateFields, GroupStateLineFields};
+use crate::manage_api::{AdmissionRequestFields, GroupStateFields, GroupStateLineFields, PermissionRunFields};
 use crate::peer_api::PeerStateFields;
 use crate::session_api::{DestinationFields, SignatureRequestFields, Transmit};
 
@@ -199,15 +199,6 @@ fn buffer_structures() -> Vec<Rust> {
             }
         ),
         rust!(
-            "cpb_admission_request",
-            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
-        ),
-        rust!(
-            "cpb_group_state",
-            GroupStateFields { struct_size, epoch, group_state_number, application_data_hash, group_name, line_count }
-        ),
-        rust!("cpb_group_state_line", GroupStateLineFields { struct_size, device, display_name, is_host }),
-        rust!(
             "cpb_core_limits",
             CoreLimits {
                 max_peers,
@@ -237,6 +228,30 @@ fn buffer_structures() -> Vec<Rust> {
                 default_receive_limit,
             }
         ),
+    ]
+}
+
+/// The structures of admission requests and of a group state that is read.
+fn group_structures() -> Vec<Rust> {
+    vec![
+        rust!(
+            "cpb_admission_request",
+            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
+        ),
+        rust!(
+            "cpb_group_state",
+            GroupStateFields {
+                struct_size,
+                epoch,
+                group_state_number,
+                application_data_hash,
+                group_name,
+                line_count,
+                max_session_lifetime
+            }
+        ),
+        rust!("cpb_permission_run", PermissionRunFields { struct_size, allowed, receiver_count }),
+        rust!("cpb_group_state_line", GroupStateLineFields { struct_size, device, display_name, is_host }),
     ]
 }
 
@@ -346,8 +361,10 @@ fn event_structures() -> Vec<Rust> {
 #[test]
 fn every_structure_is_laid_out_as_the_header_lays_it_out() {
     let (types, enumerations) = header_types();
-    let structures: Vec<Rust> =
-        [buffer_structures(), state_structures(), event_structures()].into_iter().flatten().collect();
+    let structures: Vec<Rust> = [buffer_structures(), group_structures(), state_structures(), event_structures()]
+        .into_iter()
+        .flatten()
+        .collect();
     let mut named: Vec<&str> = structures.iter().map(|structure| structure.name).collect();
     named.sort_unstable();
     assert_eq!(named, types.keys().map(String::as_str).collect::<Vec<_>>());

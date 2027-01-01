@@ -38,8 +38,8 @@ const FIRST_PART: usize = 20;
 const CALL_TIME: u64 = START + 7;
 /// The time at which records that failed are tried again.
 const RETRY: u64 = CALL_TIME + 1;
-/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
-const REMOVED_LENGTH: usize = 8;
+/// Bytes of `CPB_RECORD_REMOVED`: its header, an epoch and a number.
+const REMOVED_LENGTH: usize = 10;
 /// A boot count with others after it.
 const FIRST_COUNT: Number = Number::FIRST;
 /// The longest transfer a test opens.
@@ -104,9 +104,8 @@ fn a_group_is_created_only_on_a_device_without_one_and_without_a_record_half_giv
     assert_eq!(begin_copy(&mut node.core, &copy, keys.next(0)), Err(Status::WrongState));
     let mut memory = Memory::new(&config, 0);
     let (mut node, _) = new_device(&mut memory, config, NEW_DEVICE);
-    let mut removed = [0; REMOVED_LENGTH];
-    let length = super::records::encode_removed(REMOVED_BY, &mut removed).unwrap();
-    load_at(&mut node.core, RecordKind::Removed, 0, &removed[..length], length).unwrap();
+    let removed = removal_record(Some(TEST_EPOCH), REMOVED_BY);
+    load_at(&mut node.core, RecordKind::Removed, 0, &removed, removed.len()).unwrap();
     assert_eq!(create(&mut node.core), Err(Status::WrongState));
     assert_eq!(begin_copy(&mut node.core, &copy, keys.next(0)), Err(Status::WrongState));
 }
@@ -240,7 +239,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
     host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     assert_eq!(storage.store_next(&mut host.core), Some((RecordKind::ApprovedChange, 0, false)));
-    assert_eq!(Storage::fail_next(&mut host.core), Some(RecordKind::GroupCopy));
+    assert_eq!(storage.fail_next(&mut host.core), Some(RecordKind::GroupCopy));
     assert!(poll_record(&mut host.core).is_none());
     host.core.handle_timeout(RETRY).unwrap();
     // All of it is written but the deletion of what was approved.
@@ -261,7 +260,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
     host.core.approve_draft(RETRY, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     host.core.handle_timeout(RETRY).unwrap();
-    assert_eq!(Storage::fail_next(&mut host.core), Some(RecordKind::ApprovedChange));
+    assert_eq!(storage.fail_next(&mut host.core), Some(RecordKind::ApprovedChange));
     host.core.handle_timeout(RETRY).unwrap();
     let mut written = Vec::new();
     host.take_events();
@@ -459,14 +458,7 @@ fn a_device_with_its_last_boot_count_stops_as_it_takes_what_the_group_owner_appr
 fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
     let keys = OwnerKeys::new();
     let config = managing_config();
-    let cases = [
-        // An event more than one stands for the end of the last session.
-        (false, FIRST_COUNT, 1),
-        (true, FIRST_COUNT, 1),
-        (false, Number::LAST, 1),
-        (true, Number::LAST, 2),
-    ];
-    for (new, boot_count, events) in cases {
+    for (new, boot_count) in [(false, FIRST_COUNT), (true, FIRST_COUNT), (false, Number::LAST), (true, Number::LAST)] {
         let mut memory = Memory::new(&config, 0);
         let mut memories = memories(&config, DEVICES);
         let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
@@ -486,11 +478,9 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
         fill_events(&mut node.core);
         let before = node.core.state().group_state_number;
         while storage.store_next(&mut node.core).is_some() {}
-        for _ in 0..events {
-            assert!(poll_record(&mut node.core).is_none(), "{new} {boot_count:?}");
-            assert_eq!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
-            node.core.poll_event().unwrap().unwrap();
-        }
+        assert!(poll_record(&mut node.core).is_none(), "{new} {boot_count:?}");
+        assert_eq!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
+        node.core.poll_event().unwrap().unwrap();
         node.core.handle_timeout(START).unwrap();
         assert_ne!(node.core.state().group_state_number, before, "{new} {boot_count:?}");
     }

@@ -136,7 +136,11 @@ mod unit_data_hash;
 #[cfg(test)]
 mod unit_drafts;
 #[cfg(test)]
+mod unit_dropped_changes;
+#[cfg(test)]
 mod unit_ending;
+#[cfg(test)]
+mod unit_ending_restart;
 #[cfg(test)]
 mod unit_epoch;
 #[cfg(test)]
@@ -234,6 +238,8 @@ mod unit_start_names;
 #[cfg(test)]
 mod unit_state;
 #[cfg(test)]
+mod unit_stop_transfers;
+#[cfg(test)]
 mod unit_support;
 #[cfg(test)]
 mod unit_tails;
@@ -259,7 +265,7 @@ use self::bootstrap_codes::{CodeSlot, OpenCodes};
 use self::bootstrap_exchange::ExchangeSlot;
 use self::config::{Config, MemoryPlan};
 use self::copied::CopiedSlot;
-use self::ending::Ending;
+use self::ending::{Ending, Removal};
 use self::events::{Event, EventQueue, EventSlot};
 use self::failure::{
     Failure, SECTION_DIAGNOSTICS, SECTION_END, SECTION_NUMBERS, SECTION_PARTS, SECTION_RANDOMNESS, SECTION_RECORDS,
@@ -268,7 +274,7 @@ use self::failure::{
 use self::group::NEXT_INDEX;
 use self::group::{ApplicationDataHash, HeldGroup};
 use self::host_part::HostPart;
-use self::log::{KeyReference, LogQueue, LogRecord};
+use self::log::{CommandSubject, KeyReference, LogQueue, LogRecord};
 use self::manage_records::ManagedRecord;
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
 use self::peers::{AddressSlot, PeerSlot};
@@ -834,7 +840,7 @@ enum Phase {
     Started,
     /// Stopped in its group (`api.md` 3.3).
     Stopped(StopReason),
-    /// A record given back was refused: the core cannot go on with this object (`api.md` A.5,
+    /// A record given back was refused: the core cannot go on with this object (`api.md` A.4,
     /// class of `CPB_STATUS_INVALID_RECORD` and `CPB_STATUS_RECORD_TOO_NEW`).
     RecordRefused,
     /// Wiped (`api.md` 3.4): every call gives `CPB_STATUS_WRONG_STATE`.
@@ -1011,9 +1017,8 @@ pub struct Core<'m> {
     /// The boot count and the session reference of the last session announced since the start.
     announced_session: Option<(Number, KeyReference)>,
     boot_record_loaded: bool,
-    /// The number of the group state that removed the device, from its record given back
-    /// (format 7.6).
-    removed_by: Option<Number>,
+    /// The group state that removed the device, from its record given back (format 7.6).
+    removed_by: Option<Removal>,
     /// The code number the event polled last names, which it lends ([`Self::event_code_number`]).
     polled_code_number: KeyReference,
     /// The number of the group state it was shown in bootstrapping, from its record given back, until
@@ -1237,9 +1242,20 @@ impl<'m> Core<'m> {
 
     /// Returns the status of `result`, and queues the log record of a failure.
     fn finish<T>(&mut self, result: Result<T, Failure>) -> Result<T, Status> {
+        self.finish_about(result, CommandSubject::NONE)
+    }
+
+    /// As [`Self::finish`], for a command that names `subject`, which the log record then shows.
+    fn finish_about<T>(&mut self, result: Result<T, Failure>, subject: CommandSubject) -> Result<T, Status> {
         result.map_err(|failure| {
             if self.phase != Phase::Wiped {
-                let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
+                let CommandSubject { device, transfer_number, packet_number } = subject;
+                let record = LogRecord {
+                    device,
+                    transfer_number,
+                    packet_number,
+                    ..LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics())
+                };
                 self.last_error = Some(record);
                 self.log.push(self.log_table, record);
             }
@@ -1270,10 +1286,12 @@ impl<'m> Core<'m> {
     /// its functions that take the time, so the record holds the time of the call (`api.md` 4.2,
     /// 9.2).
     pub fn refuse_at(&mut self, now: u64, failure: Failure) -> Status {
-        if self.phase != Phase::Wiped {
-            self.time = now;
+        self.take_time(now);
+        let refused = self.refuse(failure);
+        if self.serves() {
+            self.advance_and_log();
         }
-        self.refuse(failure)
+        refused
     }
 
     /// Queues a record of a step at `CPB_LOG_DEBUG`, in debug mode only (`api.md` 9.3).
@@ -1292,7 +1310,7 @@ impl<'m> Core<'m> {
     }
 
     /// Whether the core serves its application: one that was wiped or refused a record does nothing more
-    /// (`api.md` 3.4; A.3, `cpb_core_load_record`).
+    /// (`api.md` 3.4; A.1, `cpb_core_load_record`).
     pub(crate) const fn serves(&self) -> bool {
         !matches!(self.phase, Phase::RecordRefused | Phase::Wiped)
     }
@@ -1633,14 +1651,12 @@ impl<'m> Core<'m> {
                 self.boot_record_loaded = true;
                 Ok(())
             }
-            RecordKind::Removed | RecordKind::ShownGroupState => {
-                let (read, held) = match kind {
-                    RecordKind::Removed => (records::decode_removed(bytes), &mut self.removed_by),
-                    _ => (records::decode_shown_group_state(bytes), &mut self.shown_group_state),
-                };
-                *held = Some(read.map_err(|refusal| record_failure(refusal, here!()))?);
-                Ok(())
-            }
+            RecordKind::Removed => records::decode_removed(bytes)
+                .map(|removal| self.removed_by = Some(removal))
+                .map_err(|refusal| record_failure(refusal, here!())),
+            RecordKind::ShownGroupState => records::decode_shown_group_state(bytes)
+                .map(|shown| self.shown_group_state = Some(shown))
+                .map_err(|refusal| record_failure(refusal, here!())),
             RecordKind::CopiedKeyReference => {
                 let mut copy = [0; copied::LONGEST_REFERENCE_RECORD];
                 let kept =
@@ -1714,6 +1730,7 @@ impl<'m> Core<'m> {
     /// (`api.md` 5.2; format 6.1, 6.2, 6.7). A set that is refused makes the core unusable, as a
     /// refused record does.
     fn take_group_records(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
+        self.drop_outdated_given_ends();
         let taken =
             self.check_closure_has_group().and_then(|()| self.take_owner_records(key)).and_then(|without_state| {
                 if without_state {
@@ -1840,7 +1857,7 @@ impl<'m> Core<'m> {
     }
 
     /// Checks the Group and the group state given back against each other once both are, the last of them the
-    /// record of `kind` and `index` (`api.md` A.4): a device has records of one group. Only the group state
+    /// record of `kind` and `index` (`api.md` A.3): a device has records of one group. Only the group state
     /// under the first index is checked: one under the second may be left of a bootstrapping that ended before
     /// the group was held, in another group. That one, and all else, is checked with the whole set when the
     /// first session starts.
@@ -2182,8 +2199,53 @@ impl<'m> Core<'m> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.begin_session();
+        let mut result = self.begin_session();
+        if result.is_err() && self.session_is_over() {
+            // The session that is on ends at its lifetime also when this one cannot begin.
+            result = self.end_session_at_its_lifetime().and(result);
+        }
         self.finish_and_advance(result)
+    }
+
+    /// Ends the session, whose lifetime or keys have come to their end, and begins a new one. Without room for
+    /// the record of the new session, or for the event of the stop after the last one, the device is without a
+    /// session until there is room (format 7.1).
+    fn renew_session(&mut self) -> Result<(), Failure> {
+        match self.begin_session() {
+            Err(failure) if failure.status == Status::Capacity => {
+                self.forget_session();
+                self.progress.session_owed = true;
+                self.step(SECTION_START, here!());
+                Ok(())
+            }
+            begun => begun,
+        }
+    }
+
+    /// As [`Self::renew_session`], in a step that goes on by itself: the stop after the last session is no
+    /// failure of it.
+    fn renew_session_or_stop(&mut self) -> Result<(), Failure> {
+        match self.renew_session() {
+            Err(failure) if failure.status == Status::Stopped => Ok(()),
+            renewed => renewed,
+        }
+    }
+
+    /// Begins the session that had no room when the one before it ended, once there is room.
+    fn begin_owed_session(&mut self) -> Result<(), Failure> {
+        if !self.progress.session_owed {
+            return Ok(());
+        }
+        self.begin_session_if_possible().map(|_| ())
+    }
+
+    /// Ends the session, with what belongs to it alone: the message being given, the sessions answered and the
+    /// message waiting.
+    fn forget_session(&mut self) {
+        self.end_own_session();
+        self.cut_message_of_session();
+        self.clear_reply = None;
+        self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
     }
 
     /// Begins a new session that a message or a command being refused calls for. That it cannot begin, for
@@ -2210,11 +2272,11 @@ impl<'m> Core<'m> {
         };
         // A device the group owner removed takes no further step in the group, also after a
         // restart (format 7.6; `api.md` 7.4); one that was the host deletes its records first.
-        if let Some(group_state_number) = self.removed_by {
+        if let Some(removal) = self.given_removal() {
             if self.take_records_of_a_removed_host() {
                 self.group_taken = TakenGroup::holding(None);
                 self.phase = Phase::Started;
-                self.end_after_deletions(Ending::Removed { group_state_number });
+                self.end_after_deletions(Ending::Removed(removal));
             } else {
                 self.stop(StopReason::Removed)?;
             }
@@ -2274,9 +2336,8 @@ impl<'m> Core<'m> {
             self.make_startup_seed(Some(boot_count))?
         };
         // The session that was on ends here, once nothing can fail (format 7.1).
-        self.end_own_session();
+        self.forget_session();
         self.retry_failed_records();
-        self.transmit = None;
         self.boot_count = Some(boot_count);
         self.group = group;
         if self.phase == Phase::Loading {
@@ -2285,9 +2346,6 @@ impl<'m> Core<'m> {
         }
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
-        // The sessions answered and the message waiting belong to the session that ended.
-        self.clear_reply = None;
-        self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.phase = Phase::Started;
         self.step(SECTION_START, here!());
         Ok(())
@@ -2321,28 +2379,31 @@ impl<'m> Core<'m> {
         self.random.check_startup_seed().map_err(|not_ready| not_ready.failure(here!()))
     }
 
-    /// Stops the core in its group (`api.md` 3.3) and queues `CPB_EVENT_STOPPED`.
+    /// Stops the core in its group (`api.md` 3.3): its session and every key end at once. The application is
+    /// told of the end of each open transfer and then of the stop, as the table of events has room.
     pub(super) fn stop(&mut self, reason: StopReason) -> Result<(), Failure> {
-        if !self.events.has_room(self.event_table) {
-            return Err(Failure::new(Status::Capacity, failure::SECTION_LIMITS, here!()));
-        }
-        let state_version = self.state_version.saturating_add(1);
-        if !self.events.push(self.event_table, Event::Stopped { reason }, state_version) {
-            return Err(Failure::new(Status::Internal, failure::SECTION_LIMITS, here!()));
-        }
-        self.state_version = state_version;
         self.note_progress();
         self.phase = Phase::Stopped(reason);
+        self.progress.stop_to_report = Some(reason);
         // Names that wait for room are not reported of a group in which the core takes no further step.
         self.names_to_report = None;
-        // Nothing of a transfer is reported after the core stopped.
-        self.clear_transfers();
         self.end_own_session();
         self.forget_bootstrapping();
         self.forget_peers();
         self.transmit = None;
         self.drop_pending();
-        Ok(())
+        self.report_stop()
+    }
+
+    /// Reports the transfers that ended with the stop and then the stop, the last event of the core, as far as
+    /// the table of events has room.
+    fn report_stop(&mut self) -> Result<(), Failure> {
+        let Some(reason) = self.progress.stop_to_report else { return Ok(()) };
+        if !self.report_ended_transfers()? || !self.events.has_room(self.event_table) {
+            return Ok(());
+        }
+        self.progress.stop_to_report = None;
+        self.report(Event::Stopped { reason })
     }
 
     /// Drops at a stop what waits for a later step, so that no event, record or signature follows
@@ -2604,7 +2665,7 @@ impl<'m> Core<'m> {
             StoreContent::Ending(ending) => {
                 let out = &mut *self.areas.record_out;
                 let length = match ending {
-                    Ending::Removed { group_state_number } => records::encode_removed(group_state_number, out)?,
+                    Ending::Removed(removal) => records::encode_removed(removal, out)?,
                     Ending::GroupClosed => {
                         // Made when the group closure was taken.
                         let length = self.group_records.group_closure.ok_or(Status::Internal)?;
@@ -2735,9 +2796,8 @@ impl<'m> Core<'m> {
             }
             (StoreContent::IssuedCertificate { .. }, written) => self.issued_record_stored(store_id, written)?,
             (StoreContent::Generation { kind, generation }, written) => {
-                if written {
-                    self.note_member_record(kind, self.next_index(), true);
-                }
+                // The application may hold also one whose write it reported failed (`api.md` 5.2).
+                self.note_member_record(kind, self.next_index(), true);
                 self.generation_record_stored(kind, generation, written);
             }
             (StoreContent::HeldName { kind, generation, .. }, written) => {
@@ -2987,6 +3047,7 @@ impl<'m> Core<'m> {
         self.state_request_owed = false;
         self.next_records_wait = false;
         self.names_to_report = None;
+        self.progress = Progress::default();
         self.name_records = name_packets::NameRecords::default();
         self.pending_state = None;
         self.drop_ending();

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The record of an admission request (format 8.5; `api.md` 8.3, A.4): what the host holds about a
+//! The record of an admission request (format 8.5; `api.md` 8.3, A.3): what the host holds about a
 //! device it bootstrapped until the group owner decides. It is no message and does not leave the
 //! host.
 //!

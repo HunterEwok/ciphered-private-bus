@@ -638,6 +638,7 @@ fn answers_of_the_host_functions(core: &mut cpb::device::Core<'_>) -> Vec<Status
         core.draft_set_application_data_hash(&key).unwrap_err(),
         core.whole_group_state(GroupStateSource::Draft).unwrap_err(),
         core.whole_group_state_line(GroupStateSource::Copy, 0).unwrap_err(),
+        core.permission_run(GroupStateSource::Copy, 0, 0).unwrap_err(),
         core.approve_draft(START_TIME, &key).unwrap_err(),
         core.admission_request(0).unwrap_err(),
         core.drop_admission_request(&key).unwrap_err(),

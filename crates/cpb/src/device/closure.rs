@@ -82,10 +82,8 @@ impl Core<'_> {
         if OpenCodes::has_closed(self.code_table) {
             return Ok(false);
         }
-        // It reports `CPB_EVENT_GROUP_CLOSED`; the largest boot count has no session after it, and the
-        // core stops (format 13.2).
-        let room = self.events.room(self.event_table);
-        if room < self.events_before_session() || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
+        // It reports `CPB_EVENT_GROUP_CLOSED`.
+        if !self.events.has_room(self.event_table) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(false);
         }
         self.take_closure_as_host();
@@ -97,10 +95,7 @@ impl Core<'_> {
             }
         }
         self.step(SECTION_HOST_CLOSURE, here!());
-        match self.begin_session() {
-            Err(failure) if failure.status == Status::Stopped => Ok(true),
-            begun => begun.map(|()| true),
-        }
+        self.renew_session_or_stop().map(|()| true)
     }
 
     /// The epoch from which a session of `epoch` is sent the owner key updates and the group closure
@@ -148,7 +143,7 @@ impl Core<'_> {
             if let Some(length) = length {
                 let length = length.ok_or_else(|| internal(here!()))?;
                 self.step(SECTION_HOST_CLOSURE, here!());
-                return Ok(Some(Lending::whole((Destination::Device { device, address }, length))));
+                return Ok(Some(Lending::outliving_session((Destination::Device { device, address }, length))));
             }
         }
         // The certificate a host owes each pipe it makes has no place after the group closure; a session

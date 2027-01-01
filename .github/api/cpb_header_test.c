@@ -285,6 +285,10 @@ int cpb_header_test(void)
         const cpb_core *, cpb_group_state_source, uint16_t, cpb_group_state_line *) =
         cpb_core_get_group_state_line;
     (void)cpb_core_get_group_state_line_pointer;
+    cpb_status (*cpb_core_get_permissions_pointer)(
+        const cpb_core *, cpb_group_state_source, uint16_t, uint16_t, cpb_permission_run *) =
+        cpb_core_get_permissions;
+    (void)cpb_core_get_permissions_pointer;
     cpb_status (*cpb_core_draft_find_member_pointer)(
         const cpb_core *, const cpb_key_reference *, uint16_t *) =
         cpb_core_draft_find_member;

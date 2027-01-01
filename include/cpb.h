@@ -2315,6 +2315,10 @@ typedef struct cpb_group_state {
      * The number of its lines, one for each group member.
      */
     uint16_t line_count;
+    /**
+     * Its maximum session lifetime, in seconds (format 6.1); 0 in a draft that has none yet.
+     */
+    uint32_t max_session_lifetime;
 } cpb_group_state;
 
 /**
@@ -2339,6 +2343,26 @@ typedef struct cpb_group_state_line {
      */
     bool is_host;
 } cpb_group_state_line;
+
+/**
+ * Lines one after another that a group member may all send transfers to, or none of them (format
+ * 6.2).
+ */
+typedef struct cpb_permission_run {
+    /**
+     * sizeof(cpb_permission_run), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * The sender may send transfers to these lines.
+     */
+    bool allowed;
+    /**
+     * The number of lines from the first receiver on with the same answer, at least 1. The line of
+     * the sender itself is counted to the lines beside it, and alone gives false.
+     */
+    uint16_t receiver_count;
+} cpb_permission_run;
 
 /**
  * A signature the core needs from a key it does not hold: a key of the group owner, or the device
@@ -3408,6 +3432,27 @@ cpb_status cpb_core_get_group_state_line(
     cpb_group_state_source source,
     uint16_t line_index,
     cpb_group_state_line *line);
+
+/**
+ * Tells whether a group member may send transfers to a line of the group state the application
+ * chooses, and how many lines from that one on have the same answer, and changes nothing. The line
+ * after the run is the first receiver of the next call, up to line_count of cpb_group_state. The
+ * line of the host gives false, since the host sends to every group member without a permission
+ * (format 6.2). CPB_STATUS_EMPTY for a line past the last; CPB_STATUS_WRONG_STATE as for
+ * cpb_core_get_group_state. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param source Which group state.
+ * @param sender_line The line index of the sender.
+ * @param first_receiver_line The line index of the first receiver.
+ * @param run Receives the answer and the number of lines that have it.
+ */
+cpb_status cpb_core_get_permissions(
+    const cpb_core *core,
+    cpb_group_state_source source,
+    uint16_t sender_line,
+    uint16_t first_receiver_line,
+    cpb_permission_run *run);
 
 /**
  * Gives the line index of a device in the draft. Not thread-safe: call it for one object from one

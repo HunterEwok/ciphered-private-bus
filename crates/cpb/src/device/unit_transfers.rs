@@ -17,8 +17,8 @@
 use super::Core;
 use super::config::{Config, Limits};
 use super::events::{
-    EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_ENDED, EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_TRANSFER_WRITABLE,
-    Event,
+    EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_TRANSFER_ENDED, EVENT_KIND_TRANSFER_OPENED,
+    EVENT_KIND_TRANSFER_WRITABLE, Event,
 };
 use super::log::KeyReference;
 use super::names::{KeyLocation, Rule};
@@ -103,6 +103,9 @@ fn events_of(nodes: &mut [Node<'_>], node: usize) -> (Vec<Event>, Vec<Vec<u8>>) 
     nodes[node].take_events();
     (core::mem::take(&mut nodes[node].events), core::mem::take(&mut nodes[node].payloads))
 }
+
+/// The number of the first transfer of a session.
+const FIRST_TRANSFER: Number = Number::FIRST;
 
 /// Opens a transfer of [`LENGTH`] from node `from` to node `to`.
 fn open(nodes: &mut [Node<'_>], from: usize, to: usize) -> Result<Number, Status> {
@@ -331,6 +334,80 @@ fn the_application_gives_data_packets_only_as_the_text_allows() {
 }
 
 #[test]
+fn a_device_not_ready_says_so_before_it_says_that_it_holds_no_transfer() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, transfer_config());
+    assert_eq!(settle(&mut nodes), []);
+    // Without a group state certificate of the session a member sends to the host alone.
+    let given =
+        |nodes: &mut [Node<'_>], to| send(nodes, (FIRST, to, FIRST_TRANSFER), FIRST_PACKET.get(), false, PAYLOAD);
+    assert_eq!(given(&mut nodes, SECOND), Err(Status::NotReady));
+    assert_eq!(given(&mut nodes, HOST), Err(Status::UnknownTransfer));
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST);
+    assert_eq!(given(&mut nodes, SECOND), Err(Status::UnknownTransfer));
+}
+
+#[test]
+fn the_log_record_of_a_refused_command_names_its_transfer() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let second = nodes[SECOND].device();
+    let core = &mut nodes[FIRST].core;
+    let named = |core: &Core<'_>, status| {
+        let record = core.last_error().unwrap();
+        assert_eq!(record.status, status);
+        (record.device, record.transfer_number, record.packet_number)
+    };
+    let unknown = Status::UnknownTransfer;
+    let (transfer, packet) = (Some(FIRST_TRANSFER), Some(FIRST_PACKET));
+    core.open_transfer(MESSAGE_TIME, second.as_bytes(), NO_PACKETS, PROTOCOL).unwrap_err();
+    assert_eq!(named(core, Status::InvalidArgument), (second, None, None));
+    core.send_data(MESSAGE_TIME, second.as_bytes(), FIRST_TRANSFER, FIRST_PACKET, false, PAYLOAD).unwrap_err();
+    assert_eq!(named(core, unknown), (second, transfer, packet));
+    core.cancel_transfer(MESSAGE_TIME, second.as_bytes(), FIRST_TRANSFER).unwrap_err();
+    assert_eq!(named(core, unknown), (second, transfer, None));
+    core.forget_packets(second.as_bytes(), FIRST_TRANSFER, FIRST_PACKET.get()).unwrap_err();
+    assert_eq!(named(core, unknown), (second, transfer, None));
+    // A device whose session is not held, and bytes that are no key reference.
+    let own = core.state().device;
+    core.forget_transfers(own.as_bytes(), FIRST_TRANSFER.get()).unwrap_err();
+    assert_eq!(named(core, Status::NoPeerSession), (own, None, None));
+    core.cancel_transfer(MESSAGE_TIME, PAYLOAD, FIRST_TRANSFER).unwrap_err();
+    assert_eq!(named(core, Status::InvalidArgument), (KeyReference::NONE, transfer, None));
+}
+
+#[test]
+fn the_deadline_is_the_present_time_while_a_packet_can_be_given() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = ready(&mut memories);
+    let deadline = |nodes: &mut [Node<'_>]| {
+        events_of(nodes, FIRST);
+        nodes[FIRST].core.poll_deadline().unwrap().unwrap()
+    };
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+    // The setup packet waits, and then a data packet.
+    let number = open(&mut nodes, FIRST, SECOND).unwrap();
+    assert_eq!(deadline(&mut nodes), MESSAGE_TIME);
+    assert!(poll_message(&mut nodes[FIRST].core).is_some());
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+    send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET.get(), false, PAYLOAD).unwrap();
+    assert_eq!(deadline(&mut nodes), MESSAGE_TIME);
+    // While the host suspends the device the packet waits for a certificate, not for the application.
+    let mut suspending = CertificateFields::of(&group, FIRST_HOST_NUMBER.plus(1));
+    suspending.suspended = vec![FIRST_LINE];
+    certify(&mut nodes, &group, &suspending, FIRST);
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER.plus(2)), FIRST);
+    assert_eq!(deadline(&mut nodes), MESSAGE_TIME);
+    assert!(poll_message(&mut nodes[FIRST].core).is_some());
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+}
+
+#[test]
 fn a_transfer_is_opened_only_as_the_text_allows() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, group) = started_group(&mut memories, transfer_config());
@@ -491,6 +568,29 @@ fn a_command_past_the_last_transfer_number_says_so_also_when_no_session_can_begi
         }
         assert_eq!(open(&mut nodes, FIRST, SECOND), Err(Status::NumberExhausted), "last session: {last_session}");
         assert_eq!(nodes[FIRST].core.state().role == super::names::Role::Stopped, last_session);
+    }
+}
+
+#[test]
+fn a_command_past_the_last_transfer_number_says_so_before_it_looks_at_the_pipe_the_permission_and_the_places() {
+    type Change = fn(&mut Node<'_>, usize);
+    let changes: [Change; 4] = [
+        |node, slot| node.core.forget_peer(slot),
+        |node, slot| node.core.peer_table[slot].peer.as_mut().unwrap().pipe.keys = None,
+        |node, slot| node.core.peer_table[slot].peer.as_mut().unwrap().link.may_send_to = false,
+        |node, _| fill_events(&mut node.core),
+    ];
+    for (case, change) in changes.into_iter().enumerate() {
+        let mut memories = memories(&transfer_config(), DEVICES);
+        let (mut nodes, _) = ready(&mut memories);
+        let second = nodes[SECOND].device();
+        let first = &mut nodes[FIRST];
+        let slot = first.core.peer_slot(second.as_bytes()).unwrap();
+        first.core.transfers.last_number = Some(Number::LAST);
+        let boot_count = first.core.state().boot_count.unwrap();
+        change(first, slot);
+        assert_eq!(open(&mut nodes, FIRST, SECOND), Err(Status::NumberExhausted), "case {case}");
+        assert_eq!(nodes[FIRST].core.state().boot_count, Some(boot_count.plus(1)), "case {case}: a new session begins");
     }
 }
 
@@ -1163,48 +1263,99 @@ enum Waiting {
 }
 
 #[test]
-fn a_spent_key_without_room_for_the_record_of_a_new_session_leaves_what_waits() {
+fn a_spent_key_ends_the_session_also_without_room_for_the_record_of_the_next_one() {
     for waiting in [Waiting::StateRequest, Waiting::LinePacket, Waiting::Setup, Waiting::Data] {
         let mut memories = memories(&transfer_config(), DEVICES);
         let (mut nodes, _) = ready(&mut memories);
-        let second = nodes[SECOND].device();
+        let (second, host) = (nodes[SECOND].device(), nodes[HOST].device());
         let to_host = open(&mut nodes, FIRST, HOST).unwrap();
         assert_eq!(settle(&mut nodes), []);
-        let mut to_second = None;
         match waiting {
             Waiting::StateRequest => nodes[FIRST].core.state_request_owed = true,
             Waiting::LinePacket => {
                 let slot = slot_of(&nodes[FIRST].core, &second);
                 nodes[FIRST].core.peer_table[slot].peer.as_mut().unwrap().lines_owed = ONE_LINE_OWED;
             }
-            Waiting::Setup => to_second = Some(open(&mut nodes, FIRST, SECOND).unwrap()),
+            Waiting::Setup => assert!(open(&mut nodes, FIRST, SECOND).is_ok()),
             Waiting::Data => send(&mut nodes, (FIRST, HOST, to_host), FIRST_PACKET.get(), false, PAYLOAD).unwrap(),
         }
         spend_key(&mut nodes, FIRST, SECOND);
         spend_key(&mut nodes, FIRST, HOST);
-        let boot_count = nodes[FIRST].core.state().boot_count;
+        let boot_count = nodes[FIRST].core.state().boot_count.unwrap();
         fill_records(&mut nodes[FIRST].core);
-        let core = &mut nodes[FIRST].core;
-        assert_eq!(core.poll_transmit().map(|part| part.is_some()), Err(Status::Capacity));
-        // The session stays, and what waits waits as it was.
-        assert_eq!(core.state().boot_count, boot_count);
-        match waiting {
-            Waiting::StateRequest => assert!(core.state_request_owed),
-            Waiting::LinePacket => {
-                let slot = slot_of(core, &second);
-                assert_eq!(core.peer_table[slot].peer.as_ref().unwrap().lines_owed, ONE_LINE_OWED);
+        assert!(is_without_session(&mut nodes[FIRST].core));
+        assert_eq!(nodes[FIRST].core.state().boot_count, Some(boot_count));
+        assert!(!nodes[FIRST].core.state().ready);
+        let (events, _) = events_of(&mut nodes, FIRST);
+        let transfer = TransferId { device: host, direction: Direction::Outgoing, transfer_number: to_host };
+        assert!(events.contains(&Event::TransferEnded { transfer, reason: EndReason::SessionEnded }));
+        assert!(!events.iter().any(|event| event.kind() == EVENT_KIND_SESSION_STARTED), "{events:?}");
+        // The new session begins by itself once the records are written.
+        confirm_records(&mut nodes[FIRST].core);
+        settle(&mut nodes);
+        assert_eq!(nodes[FIRST].core.state().boot_count, Some(boot_count.plus(1)));
+        assert!(reported(&mut nodes, FIRST, EVENT_KIND_SESSION_STARTED));
+        assert!(
+            nodes[FIRST]
+                .core
+                .peer_table
+                .iter()
+                .filter_map(|entry| entry.peer.as_ref())
+                .all(|peer| peer.pipe.keys.is_some())
+        );
+    }
+}
+
+/// A call that gives the core a time.
+type CallAt = fn(&mut Node<'_>, u64, &KeyReference) -> Result<(), Status>;
+
+#[test]
+fn every_call_with_a_time_past_the_lifetime_of_the_session_ends_the_session_first() {
+    let calls: [(CallAt, Status); 6] = [
+        (
+            |node, now, device| node.core.open_transfer(now, device.as_bytes(), LENGTH, PROTOCOL).map(drop),
+            Status::NotReady,
+        ),
+        (
+            |node, now, device| {
+                node.core.send_data(now, device.as_bytes(), FIRST_TRANSFER, FIRST_PACKET, true, PAYLOAD)
+            },
+            Status::NotReady,
+        ),
+        (
+            |node, now, device| node.core.cancel_transfer(now, device.as_bytes(), FIRST_TRANSFER),
+            Status::UnknownTransfer,
+        ),
+        (
+            |node, now, _| node.core.receive(now, &super::transmit::TransportAddress::EMPTY, 0, 0, &[]),
+            Status::Discarded,
+        ),
+        (|node, now, _| node.core.certify_group_state(now), Status::NotHost),
+        (|node, now, _| node.core.handle_timeout(now), Status::Ok),
+    ];
+    for (case, (call, status)) in calls.into_iter().enumerate() {
+        for has_room in [true, false] {
+            let mut memories = memories(&transfer_config(), DEVICES);
+            let (mut nodes, _) = ready(&mut memories);
+            let second = nodes[SECOND].device();
+            assert_eq!(open(&mut nodes, FIRST, SECOND), Ok(FIRST_TRANSFER));
+            assert_eq!(settle(&mut nodes), []);
+            events_of(&mut nodes, FIRST);
+            let boot_count = nodes[FIRST].core.state().boot_count.unwrap();
+            let deadline = nodes[FIRST].core.poll_deadline().unwrap().unwrap();
+            if !has_room {
+                fill_records(&mut nodes[FIRST].core);
             }
-            Waiting::Setup => {
-                let waits = core.transfer_table.iter().filter_map(|entry| entry.transfer.as_ref()).any(|transfer| {
-                    Some(transfer.id.transfer_number) == to_second
-                        && matches!(transfer.side, super::transfers::Side::Outgoing { setup_sent: false, .. })
-                });
-                assert!(waits, "the setup packet stays owed");
-            }
-            Waiting::Data => {
-                let queued = core.areas.queued_payloads.windows(PAYLOAD.len()).any(|bytes| bytes == PAYLOAD);
-                assert!(queued, "the data packet stays queued");
-            }
+            let given = call(&mut nodes[FIRST], deadline, &second).err().unwrap_or(Status::Ok);
+            assert_eq!(given, status, "case {case}, room {has_room}");
+            let first = &mut nodes[FIRST].core;
+            let next = if has_room { boot_count.plus(1) } else { boot_count };
+            assert_eq!((first.state().boot_count, first.session.is_some()), (Some(next), has_room), "case {case}");
+            let pipes = first.peer_table.iter().filter_map(|entry| entry.peer.as_ref());
+            assert!(pipes.into_iter().all(|peer| peer.pipe.keys.is_none()), "case {case}");
+            confirm_records(first);
+            assert_eq!(settle(&mut nodes), []);
+            assert_eq!(nodes[FIRST].core.state().boot_count, Some(boot_count.plus(1)), "case {case}");
         }
     }
 }
@@ -1241,7 +1392,7 @@ fn the_queued_packets_of_an_ended_transfer_are_not_sent() {
 }
 
 #[test]
-fn a_transfer_ended_because_its_number_can_come_again_does_not_hold_its_number() {
+fn a_transfer_of_the_number_of_one_that_ended_is_taken_once_that_end_is_reported() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);
     let first = nodes[FIRST].device();
@@ -1253,6 +1404,11 @@ fn a_transfer_ended_because_its_number_can_come_again_does_not_hold_its_number()
     fill_events(&mut nodes[SECOND].core);
     nodes[SECOND].core.end_transfers(Some(first), EndReason::PeerRestarted);
     nodes[SECOND].core.poll_event().unwrap();
+    // The room that came is for the end of the transfer before.
+    let setup = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &setup), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Capacity);
+    nodes[SECOND].core.poll_event().unwrap();
     let setup = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
     give_to(&mut nodes, SECOND, FIRST, &setup).unwrap();
     let id = TransferId { device: first, direction: Direction::Incoming, transfer_number: number };
@@ -1262,7 +1418,33 @@ fn a_transfer_ended_because_its_number_can_come_again_does_not_hold_its_number()
         .position(|event| *event == Event::TransferEnded { transfer: id, reason: EndReason::PeerRestarted });
     let opened =
         events.iter().position(|event| matches!(event, Event::TransferOpened { transfer, .. } if *transfer == id));
-    assert!(ended.is_some() && opened.is_some(), "{events:?}");
+    assert!(ended.is_some() && ended < opened, "{events:?}");
+}
+
+#[test]
+fn a_transfer_of_the_number_of_one_that_ended_is_opened_once_that_end_is_reported() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let number = open(&mut nodes, FIRST, SECOND).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    events_of(&mut nodes, FIRST);
+    // The end waits for room in the table of events when the numbers of the transfers begin anew.
+    let core = &mut nodes[FIRST].core;
+    fill_events(core);
+    core.end_transfers(None, EndReason::GroupStateChanged);
+    core.restart_transfer_numbers();
+    core.poll_event().unwrap();
+    assert_eq!(open(&mut nodes, FIRST, SECOND), Err(Status::Capacity), "the room that came is for the end");
+    nodes[FIRST].core.poll_event().unwrap();
+    assert_eq!(open(&mut nodes, FIRST, SECOND), Ok(number), "the same number comes again");
+    let (events, _) = events_of(&mut nodes, FIRST);
+    let id = TransferId { device: nodes[SECOND].device(), direction: Direction::Outgoing, transfer_number: number };
+    let ended = events
+        .iter()
+        .position(|event| *event == Event::TransferEnded { transfer: id, reason: EndReason::GroupStateChanged });
+    let writable =
+        events.iter().position(|event| matches!(event, Event::TransferWritable { transfer, .. } if *transfer == id));
+    assert!(ended.is_some() && ended < writable, "{events:?}");
 }
 
 #[test]

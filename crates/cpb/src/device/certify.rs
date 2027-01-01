@@ -119,9 +119,7 @@ impl Core<'_> {
     }
 
     fn host_function(&mut self, now: u64, change: Change<'_>) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.change_and_certify(change);
         let result = self.finish(result);
         self.advance_and_log();

@@ -3,7 +3,7 @@
 
 //! The group a group member holds: the records `CPB_RECORD_GROUP` (3), `CPB_RECORD_GROUP_STATE` (4),
 //! `CPB_RECORD_OWN_LINE` (5), `CPB_RECORD_HOST_LINE` (6) and `CPB_RECORD_CERTIFICATE_NUMBER` (7),
-//! their lengths, and the checks the core makes before it takes them (`api.md` 5.2, A.4; format
+//! their lengths, and the checks the core makes before it takes them (`api.md` 5.2, A.3; format
 //! 6.1, 6.2, 6.7; C.1, group member).
 //!
 //! Each record is read alone when it is given back, as strictly as a message (see [`super::records`]).

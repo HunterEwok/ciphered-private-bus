@@ -438,9 +438,10 @@ fn events_of_the_closure(last: bool, waiting: usize, polled: usize) -> Vec<u32> 
 #[test]
 fn the_closure_waits_for_room_for_what_it_reports() {
     assert_eq!(events_of_the_closure(false, NO_ROOM, ONE)[..ONE], [EVENT_KIND_GROUP_CLOSED]);
-    // The session with the largest boot count ends with two events: with room for one the closure waits.
+    // The session with the largest boot count ends with the stop too, whose event finds its room by itself.
     assert_eq!(events_of_the_closure(true, NONE, NONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
-    assert_eq!(events_of_the_closure(true, ROOM_FOR_ONE, ONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
+    assert_eq!(events_of_the_closure(true, ROOM_FOR_ONE, NONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
+    assert_eq!(events_of_the_closure(true, NO_ROOM, ONE), [EVENT_KIND_GROUP_CLOSED, EVENT_KIND_STOPPED]);
 }
 
 #[test]

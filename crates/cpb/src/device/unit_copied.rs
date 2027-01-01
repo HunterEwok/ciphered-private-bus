@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Unit tests of copied keys (format 7.3, 9.8, 9.14; `api.md` 5.2 and Appendix A.4): evidence made
+//! Unit tests of copied keys (format 7.3, 9.8, 9.14; `api.md` 5.2 and Appendix A.3): evidence made
 //! from two sessions of one device under one boot count, taken from a device or from the host,
 //! and about the own key; the records of each slot, written, failed and given back.
 
@@ -1141,7 +1141,7 @@ fn evidence_about_the_own_key_whole_before_its_record_has_room_outlives_its_sess
     taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
     let core = &mut nodes[SECOND].core;
     core.end_own_session();
-    StoreQueue::unqueue(core.store_table, |content| matches!(content, StoreContent::CertificateNumber));
+    StoreQueue::unqueue(core.store_table, |content| matches!(content, StoreContent::DeviceKey));
     core.handle_timeout(MESSAGE_TIME).unwrap();
     let record = poll_record(core).unwrap();
     assert_evidence_record(&record, OWN_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));

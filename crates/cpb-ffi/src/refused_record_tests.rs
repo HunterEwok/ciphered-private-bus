@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! What every function of the interface answers on a core that refused a record: such a core goes no
-//! further (`api.md` A.3, `cpb_core_load_record`).
+//! further (`api.md` A.1, `cpb_core_load_record`).
 
 #![cfg(any(
     feature = "suite-0x0001",

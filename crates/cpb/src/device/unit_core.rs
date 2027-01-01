@@ -16,14 +16,18 @@
 
 use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
 use super::events::Event;
+use super::failure::SECTION_ARGUMENTS;
 use super::log::LogRecord;
 use super::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, Rule, StopReason};
 use super::random::MIN_ENTROPY_LENGTH;
 use super::records::{BOOT_COUNT_AND_SEED_LENGTH, RECORD_HEADER_LENGTH};
 use super::store::{StoreContent, StoreQueue, StoreSlot};
+use super::unit_manage_support::{managed_group, managing_config, member_starts};
+use super::unit_pipes_support::{DEVICES, FIRST, memories};
+use super::unit_session_support::poll_message;
 use super::unit_support::*;
 use super::{Core, GivenRecords, Tables, TakenGroup};
-use crate::codec::{CipherSuite, Number};
+use crate::codec::{AnyMessage, CipherSuite, LineIndex, Number};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -177,16 +181,17 @@ fn a_restart_from_the_records_raises_the_boot_count_and_moves_the_seed_on() {
     };
     let (public, next) = restart(None);
     assert_eq!(boot_count_of(&next), 2);
-    assert_ne!(next.bytes, seed.bytes);
+    let seed_in = |record: &Polled| record.bytes[BOOT_COUNT_OFFSET + BOOT_COUNT_LENGTH..].to_vec();
+    assert_ne!(seed_in(&next), seed_in(&seed));
     // The same records and the same bytes give the same outputs (`api.md` 2.5, 11.3).
     assert_eq!(restart(None).1, next);
     // Bytes of the application change the seed, even one byte.
-    assert_ne!(restart(Some(OTHER_ENTROPY_BYTE)).1.bytes, next.bytes);
+    assert_ne!(seed_in(&restart(Some(OTHER_ENTROPY_BYTE)).1), seed_in(&next));
     assert_eq!(public, key.bytes[key.bytes.len() - first_suite().lengths().device_key..]);
     // Two devices given other bytes get other seeds and other keys.
     let (other_key, other_seed) = first_startup(OTHER_ENTROPY_BYTE);
     assert_ne!(other_key.bytes, key.bytes);
-    assert_ne!(other_seed.bytes, seed.bytes);
+    assert_ne!(seed_in(&other_seed), seed_in(&seed));
 }
 
 #[test]
@@ -393,7 +398,6 @@ fn the_smallest_tables_hold_what_a_step_of_the_core_puts_in_them_together() {
         [super::state::GENERATION_RECORDS, super::state::EPOCH_RECORDS, super::state::RecordsLeft::ALL.kinds().count()];
     // A smaller table would never have room for them, and one of them fills the smallest.
     assert_eq!(records.into_iter().max(), Some(least));
-    assert!(super::session::LAST_SESSION_EVENTS <= least);
 }
 
 #[test]
@@ -475,6 +479,43 @@ fn a_core_that_stopped_or_refused_a_record_refuses_the_commands_of_the_bus() {
 }
 
 #[test]
+fn a_group_member_announces_the_session_with_the_largest_boot_count_and_stops_after_it() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
+    let storage = &mut storages[FIRST];
+    member_starts(&mut nodes[FIRST], storage, &group, LineIndex::FIRST);
+    let mut bytes = storage.bytes_of(RecordKind::BootCountAndSeed, 0);
+    let field = BOOT_COUNT_OFFSET..BOOT_COUNT_OFFSET + BOOT_COUNT_LENGTH;
+    bytes[field].copy_from_slice(&(u32::MAX - 1).to_be_bytes());
+    storage.put(RecordKind::BootCountAndSeed, 0, bytes);
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    storage.load_into(&mut core);
+    core.start_session(NOW).unwrap();
+    assert!(poll_message(&mut core).is_none(), "its boot count is not written");
+    assert_eq!(boot_count_of(&store_next(&mut core)), u32::MAX);
+    let message = poll_message(&mut core).unwrap();
+    let AnyMessage::AnnouncementWithLine(announced) = AnyMessage::decode(&message.bytes, first_suite()).unwrap() else {
+        panic!("the announcement of a group member")
+    };
+    let announced = announced.announcement;
+    assert_eq!((announced.device(), announced.boot_count()), (core.state().device.as_bytes(), Number::LAST));
+    assert_eq!(core.start_session(NOW), Err(Status::Stopped));
+    assert_eq!((core.state().role, core.state().stop_reason), (Role::Stopped, StopReason::BootCountExhausted));
+    assert!(poll_message(&mut core).is_none() && poll_record(&mut core).is_none());
+}
+
+#[test]
+fn a_refused_argument_names_the_section_that_states_its_rule() {
+    const INTERFACE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/api.md"));
+    let section = SECTION_ARGUMENTS.to_str().unwrap().strip_prefix("api ").unwrap();
+    let (_, text) = INTERFACE.split_once(&format!("\n### {section}. ")).unwrap();
+    let text = text.split("\n### ").next().unwrap();
+    assert!(text.contains("An argument is out of its range, a pointer that must not be NULL is NULL"), "{text}");
+}
+
+#[test]
 fn at_the_largest_boot_count_the_device_stops() {
     let (key, seed) = first_startup(ENTROPY_BYTE);
     let with_boot_count = |boot_count: u32| {
@@ -488,7 +529,7 @@ fn at_the_largest_boot_count_the_device_stops() {
     load(&mut core, RecordKind::DeviceKey, &key.bytes, LOAD_PART).unwrap();
     load(&mut core, RecordKind::BootCountAndSeed, &with_boot_count(u32::MAX - 1), LOAD_PART).unwrap();
     core.start_session(NOW).unwrap();
-    assert_eq!(boot_count_of(&store_next(&mut core)), u32::MAX, "the session with the largest count is announced");
+    assert_eq!(boot_count_of(&store_next(&mut core)), u32::MAX, "a session with the largest count begins");
     assert_eq!(core.start_session(NOW), Err(Status::Stopped));
     assert_eq!(core.poll_event().unwrap(), Some((Event::Stopped { reason: StopReason::BootCountExhausted }, 1)));
     let state = core.state();
@@ -572,9 +613,7 @@ fn a_device_that_made_or_was_named_its_key_is_given_no_record() {
             let public = vec![ENTROPY_BYTE; first_suite().lengths().device_key];
             core.set_external_device_key(number, &public).unwrap();
         }
-        let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
-        let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
-        removed.truncate(length);
+        let removed = removal_record(None, REMOVING_STATE);
         let state = core.state();
         for (kind, record) in
             [(RecordKind::Removed, &removed), (RecordKind::BootCountAndSeed, &first_seed_record().bytes)]
@@ -590,9 +629,7 @@ fn a_device_that_made_or_was_named_its_key_is_given_no_record() {
 #[test]
 fn a_device_given_other_records_and_no_device_key_makes_no_key() {
     let seed = first_seed_record();
-    let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
-    let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
-    removed.truncate(length);
+    let removed = removal_record(None, REMOVING_STATE);
     for location in [KeyLocation::InLibrary, KeyLocation::External] {
         let config = config_with(test_limits(), location);
         let mut memory = Memory::new(&config, FILL_BYTE);

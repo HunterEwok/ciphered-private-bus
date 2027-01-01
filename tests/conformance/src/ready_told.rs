@@ -79,6 +79,14 @@ impl ReadyTold {
         }
     }
 
+    /// The application of a device leaves its events in the core: one that any call makes may wait there.
+    pub fn leaves_events(&mut self, device: usize) {
+        let told = self.devices.entry(device).or_default();
+        if *told == Told::All {
+            *told = Told::Unknown;
+        }
+    }
+
     /// Forgets a device whose core is gone.
     pub fn forgets(&mut self, device: usize) {
         self.devices.remove(&device);
@@ -148,5 +156,10 @@ mod tests {
         told.rests(DEVICE);
         told.sees(&[asks_for_a_session(), event(ready)]);
         assert!(told.finding().is_some(), "every event was taken before the request");
+        told.sees(&[event(started)]);
+        told.rests(DEVICE);
+        told.leaves_events(DEVICE);
+        told.sees(&[asks_for_a_session(), event(ready)]);
+        assert!(told.finding().is_none(), "the application had left its events before the request");
     }
 }

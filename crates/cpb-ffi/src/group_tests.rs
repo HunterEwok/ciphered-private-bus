@@ -365,6 +365,49 @@ fn refuse_the_peer_outputs_given_memory_twice(devices: &[Device]) {
     assert_eq!((address.length, last_received), (0, 0));
 }
 
+/// Asks the first member for a peer it holds, with a structure that states fewer bytes than it has: each call is
+/// refused and writes nothing. A core that holds no such peer refuses a structure of any size.
+fn refuse_a_peer_in_a_structure_too_small(devices: &[Device]) {
+    let whole = size_of::<PeerStateFields>();
+    for stated in [whole.checked_sub(1).unwrap(), 0] {
+        let mut peer = core::mem::MaybeUninit::<PeerStateFields>::uninit();
+        let bytes = peer.as_mut_ptr().cast::<u8>();
+        // SAFETY: the structure has `whole` bytes, is aligned and starts with a `uint32_t`.
+        let before = unsafe {
+            bytes.write_bytes(u8::MAX, whole);
+            peer.as_mut_ptr().cast::<u32>().write(u32::try_from(stated).unwrap());
+            core::slice::from_raw_parts(bytes, whole).to_vec()
+        };
+        // SAFETY: the core is live and the structure is the test's.
+        let given = unsafe { cpb_core_get_peer(devices[FIRST_MEMBER].core, 0, peer.as_mut_ptr()) };
+        assert_eq!(status(given), Status::InvalidArgument, "{stated} bytes stated");
+        // SAFETY: every byte was written above.
+        let after = unsafe { core::slice::from_raw_parts(bytes, whole) };
+        assert_eq!(after, before, "{stated} bytes stated");
+    }
+}
+
+/// Asks the first member for the address of a peer it holds, named by a reference in the memory of its core: the
+/// call is refused and writes nothing. The same reference in memory of the application gives the address.
+fn refuse_a_device_named_in_the_memory_of_the_core(devices: &[Device]) {
+    let first = &devices[FIRST_MEMBER];
+    let named = devices[SECOND_MEMBER].reference;
+    // SAFETY: the place is past what the core needs, which it leaves alone, and holds a key reference.
+    unsafe { first.spare.write(named) };
+    let asked = |device: *const KeyReferenceFields| {
+        let mut address = TransportAddressFields { length: u8::MAX, bytes: [u8::MAX; MAX_TRANSPORT_ADDRESS_LENGTH] };
+        let mut last_received = u64::MAX;
+        // SAFETY: the core is live and every pointer is to memory of the test.
+        let given =
+            unsafe { cpb_core_get_peer_address(first.core, device, 0, &raw mut address, &raw mut last_received) };
+        (status(given), address.length, address.bytes, last_received)
+    };
+    let untouched = (u8::MAX, [u8::MAX; MAX_TRANSPORT_ADDRESS_LENGTH], u64::MAX);
+    assert_eq!(asked(first.spare), (Status::InvalidArgument, untouched.0, untouched.1, untouched.2));
+    let second = devices[SECOND_MEMBER].address;
+    assert_eq!(asked(&raw const named), (Status::Ok, ADDRESS_LENGTH, second.bytes, START_TIME));
+}
+
 /// A transfer of the first member to the second, with one data packet.
 fn send_a_transfer_to_the_second_member(group: &mut Group) {
     let devices = &group.devices;
@@ -475,6 +518,8 @@ fn a_group_lives_through_the_exported_functions() {
     }
     check_the_peers_of_the_first_member(&group.devices);
     refuse_the_peer_outputs_given_memory_twice(&group.devices);
+    refuse_a_peer_in_a_structure_too_small(&group.devices);
+    refuse_a_device_named_in_the_memory_of_the_core(&group.devices);
     send_a_transfer_to_the_second_member(&mut group);
     suspend_and_lift_the_first_member(&mut group);
     if !cfg!(feature = "host") {

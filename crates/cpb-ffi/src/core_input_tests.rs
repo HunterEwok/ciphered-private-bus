@@ -170,7 +170,6 @@ fn a_core_reads_what_lies_in_the_memory_of_another_core() {
     assert_eq!(status_of(call!(cpb_core_add_entropy(first.handle, second.room.cast(), GIVEN))), Status::Ok);
 }
 
-#[cfg(feature = "host")]
 pub(super) mod of_a_host {
     use super::*;
     use crate::bootstrap_api::{cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code};
@@ -264,12 +263,14 @@ pub(super) mod of_a_host {
         ]
     }
 
+    #[cfg(feature = "host")]
     #[test]
     fn nothing_a_call_of_a_host_reads_lies_in_the_memory_of_its_core() {
         assert_eq!(read_from_the_core(calls_that_read()), []);
     }
 
     /// The call takes the core as `const` and leaves no log record, so its status alone tells.
+    #[cfg(feature = "host")]
     #[test]
     fn the_device_a_draft_is_searched_for_lies_outside_the_memory_of_the_core() {
         let core = core_with_room();

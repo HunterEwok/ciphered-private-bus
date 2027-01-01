@@ -1575,28 +1575,25 @@ unsafe fn describe(
     described.level = LogLevel::from_value(field!(level)).ok_or(invalid)?;
     described.status = Status::from_value(field!(status)).ok_or(invalid)?;
     described.rule = Rule::from_value(field!(check)).ok_or(invalid)?;
-    described.section = {
-        let text = field!(section);
-        // SAFETY: the record was filled by the library, whose pointers are static texts.
-        unsafe { static_text(text) }
-    };
     described.message_kind = field!(message_kind);
     described.packet_kind = field!(packet_kind);
     described.device = KeyReference::new(device).ok_or(invalid)?;
     described.transfer_number = Number::new(field!(transfer_number));
     described.packet_number = Number::new(field!(packet_number));
     described.underlying_code = field!(underlying_code);
-    described.source_location = {
-        let text = field!(source_location);
-        // SAFETY: the record was filled by the library, whose pointers are static texts.
-        unsafe { static_text(text) }
-    };
     described.dropped_before = field!(dropped_before);
     described.time = field!(time);
     // A record holds the mode in force when it was made, never the mode that follows the build.
     described.diagnostics = DiagnosticsMode::from_value(field!(diagnostics))
         .filter(|mode| *mode != DiagnosticsMode::FollowBuild)
         .ok_or(invalid)?;
+    // The description of a release record names neither text, and neither pointer is read for it.
+    if described.diagnostics == DiagnosticsMode::Debug {
+        let (section, source_location) = (field!(section), field!(source_location));
+        // SAFETY: the library filled the record, and its pointers are to static texts.
+        (described.section, described.source_location) =
+            unsafe { (static_text(section), static_text(source_location)) };
+    }
     let mut counted = cpb::device::log::TextLength::default();
     described.describe(&mut counted).map_err(|_| Status::Internal)?;
     let needed = counted.0.checked_add(1).ok_or(Status::Internal)?;

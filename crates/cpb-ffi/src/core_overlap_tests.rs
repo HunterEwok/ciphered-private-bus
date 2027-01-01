@@ -229,6 +229,34 @@ fn no_output_of_a_call_lies_in_the_memory_of_its_core() {
     assert_eq!(taken_in_room(calls_with_an_output()), []);
 }
 
+/// The calls of `calls` that are not refused, or that write, when the structure they fill states fewer bytes
+/// than it has: each with the size stated and its status.
+fn taken_too_small(calls: Vec<InRoom>) -> Vec<(&'static str, usize, Status)> {
+    /// The size a structure never filled in states.
+    const NO_SIZE: usize = 0;
+    let suites = suite_values();
+    let (_memory, handle) = make_core(&own_config(&suites));
+    let mut taken = Vec::new();
+    for case in calls.into_iter().filter(|case| case.stated_size != 0) {
+        for stated in [case.stated_size.checked_sub(1).unwrap(), NO_SIZE] {
+            let mut structure = Memory::new(case.stated_size);
+            // SAFETY: the structure is aligned and starts with a `uint32_t`.
+            unsafe { structure.start().cast::<u32>().write(u32::try_from(stated).unwrap()) };
+            let before = structure.bytes().to_vec();
+            let status = status_of((case.call)(handle, structure.start()));
+            if status != Status::InvalidArgument || structure.bytes() != before {
+                taken.push((case.name, stated, status));
+            }
+        }
+    }
+    taken
+}
+
+#[test]
+fn no_structure_that_states_too_small_a_size_is_written() {
+    assert_eq!(taken_too_small(calls_with_an_output()), []);
+}
+
 /// A call on a core with its pointers in memory given twice.
 type CallTwice = fn(*mut CoreHandle, &mut Shared) -> u32;
 
@@ -330,7 +358,6 @@ fn no_output_of_a_call_on_a_core_lies_over_another_pointer_of_the_call() {
     assert_eq!(taken_twice(calls_given_memory_twice()), []);
 }
 
-#[cfg(feature = "host")]
 pub(super) mod of_a_host {
     use core::ptr::null;
 
@@ -447,20 +474,30 @@ pub(super) mod of_a_host {
         ]
     }
 
+    #[cfg(feature = "host")]
     #[test]
     fn no_output_of_a_call_of_a_host_lies_in_the_memory_of_its_core() {
         assert_eq!(taken_in_room(calls_with_an_output()), []);
     }
 
+    #[cfg(feature = "host")]
+    #[test]
+    fn no_structure_of_a_host_that_states_too_small_a_size_is_written() {
+        assert_eq!(taken_too_small(calls_with_an_output()), []);
+    }
+
     /// The pointers of a call that issues a code, in the order of the header after the time it is
     /// valid: the device, the code, its room, its length and its number.
+    #[cfg(feature = "host")]
     type Issued = (*const KeyReferenceFields, *mut u8, usize, *mut usize, *mut u32);
 
     /// Issues a code with the pointers given.
+    #[cfg(feature = "host")]
     fn issue(core: *mut CoreHandle, (device, to, room, length, number): Issued) -> u32 {
         call!(cpb_core_issue_bootstrapping_code(core, START_TIME, VALID_SECONDS, device, to, room, length, number))
     }
 
+    #[cfg(feature = "host")]
     fn calls_given_memory_twice() -> Vec<Twice> {
         vec![
             Twice {
@@ -564,6 +601,7 @@ pub(super) mod of_a_host {
         ]
     }
 
+    #[cfg(feature = "host")]
     #[test]
     fn no_output_of_a_call_of_a_host_lies_over_another_pointer_of_the_call() {
         assert_eq!(taken_twice(calls_given_memory_twice()), []);

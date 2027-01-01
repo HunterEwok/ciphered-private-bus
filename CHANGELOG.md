@@ -25,6 +25,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   wait for room.
 - `cpb_core_send_data` returns `CPB_STATUS_NOT_READY` before any refusal for the transfer on a device that may not
   send yet, and the transfer commands return `CPB_STATUS_WRONG_STATE` while records are given back to the core.
+- A device without a session is not ready, a host included: `ready` of the state snapshot is false, and
+  `cpb_core_open_transfer` and `cpb_core_send_data` return `CPB_STATUS_NOT_READY` for every receiver.
 - `cpb_core_poll_deadline` gives the present time while a packet of a transfer can be given.
 - In suite 0x0005 a `ShortCodeDeviceConfirmation` with a bad signature ends only the attempt of the new device that
   sends from the same transport address. From any other address it is discarded and counts against no code.

@@ -1900,7 +1900,8 @@ typedef struct cpb_core_state {
     uint32_t boot_count;
     /**
      * A group member holds a group state certificate of the group state it holds, taken in this
-     * session; the host holds the last one it issued (goal 9). False once the core has stopped.
+     * session; the host holds the last one it issued and has a session (goal 9). False on a device
+     * without a session (api.md 4.2) and once the core has stopped.
      */
     bool ready;
     /**

@@ -810,7 +810,7 @@ fields = [
   { name = "group_state_number", type = "uint32_t", description = "The number of the group state the core holds." },
   { name = "host_number", type = "uint32_t", description = "The host number of the group state certificate it holds, for the host the last one it issued; for a group member 0 until it has taken one in the epoch it is in." },
   { name = "boot_count", type = "uint32_t", description = "The boot count of the current session, or after a start and until the next session begins that of the last one; 0 before the first." },
-  { name = "ready", type = "bool", description = "A group member holds a group state certificate of the group state it holds, taken in this session; the host holds the last one it issued (goal 9). False once the core has stopped." },
+  { name = "ready", type = "bool", description = "A group member holds a group state certificate of the group state it holds, taken in this session; the host holds the last one it issued and has a session (goal 9). False on a device without a session (api.md 4.2) and once the core has stopped." },
   { name = "suspended", type = "bool", description = "The host suspended this device's outgoing transfers (goal 9)." },
   { name = "waits_for_owner_key_updates", type = "bool", description = "The host reported that it no longer keeps the owner key updates this device needs to reach the current epoch; the core waits for them (goal 10, format 9.8)." },
   { name = "device", type = "cpb_key_reference", description = "This device." },

@@ -374,6 +374,6 @@ growth_limit_percent = 1
 # reason = "what the instructions are for"
 
 [[speed.accepted_growth]]
-operations = ["new group state, suite 0x0001"]
-percent = 30
-reason = "every group state carries the confirmation of the owner key of its epoch, a second signature of the group owner that each device verifies"
+operations = ["new session, suite 0x0001", "new group state, suite 0x0001"]
+percent = 8
+reason = "display names travel in packets of their own: the host sends them after each certificate packet, and each device sends its name to the others"

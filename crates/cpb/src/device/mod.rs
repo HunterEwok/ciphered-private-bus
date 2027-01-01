@@ -2379,7 +2379,15 @@ impl<'m> Core<'m> {
     /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record; `CPB_STATUS_INTERNAL` if a
     /// record cannot be written, a defect.
     pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
-        let result = self.check_serves().map(|()| self.advance_and_log()).and_then(|()| self.next_store_part());
+        let result = self
+            .check_serves()
+            .map(|()| {
+                // The call before took every step there was, but for those that what was polled since left open.
+                if self.progress.output_taken {
+                    self.advance_and_log();
+                }
+            })
+            .and_then(|()| self.next_store_part());
         match self.finish(result)? {
             None => Ok(None),
             Some((slot, start, end)) => {
@@ -2807,6 +2815,7 @@ impl<'m> Core<'m> {
         self.finish(result)?;
         self.advance_after_messages();
         let polled = self.events.pop(self.event_table);
+        self.progress.output_taken |= polled.is_some();
         self.polled_code_number = match polled {
             Some((
                 Event::Bootstrapped { code_number, .. }

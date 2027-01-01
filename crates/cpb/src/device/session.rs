@@ -240,6 +240,9 @@ pub(super) struct Progress {
     /// Whether a function polled after the messages took a step since [`Core::poll_transmit`] last had none
     /// to give: one may wait since.
     pub(super) message_may_wait: bool,
+    /// Whether the application took something out of a queue since the core last had no step to take: the
+    /// room it left may open one.
+    pub(super) output_taken: bool,
 }
 
 /// The most passes over its steps the core makes in one call. A pass takes every step that is open and a few
@@ -524,7 +527,11 @@ impl Core<'_> {
             let advanced = self.advance_once();
             let failed = advanced.is_err();
             self.log_failed_advance(advanced);
-            if failed || self.progress.count == count_before || matches!(self.phase, Phase::Stopped(_)) {
+            if failed || matches!(self.phase, Phase::Stopped(_)) {
+                return;
+            }
+            if self.progress.count == count_before {
+                self.progress.output_taken = false;
                 return;
             }
         }
@@ -584,6 +591,7 @@ impl Core<'_> {
         let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
+        self.progress.output_taken = true;
         let (signing_key, public_key, suite) = match self.owner_request_key(request_id) {
             Some(owner) => owner,
             None => (

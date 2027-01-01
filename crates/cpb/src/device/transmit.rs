@@ -183,6 +183,7 @@ impl Core<'_> {
             self.progress.message_may_wait = false;
             return Ok(None);
         };
+        self.progress.output_taken = true;
         let part = if lent.put_together {
             lent.end.checked_sub(lent.start).and_then(|length| self.areas.message_part.get(..length))
         } else {

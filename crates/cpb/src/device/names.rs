@@ -659,7 +659,7 @@ impl RecordKind {
     ];
 
     /// Whether only a device that hosts a group, or is to host it, keeps the record: a build without the
-    /// host part takes none of them (`api.md` 2.7, Appendix A.4).
+    /// host part takes none of them (`api.md` 2.7, Appendix A.3).
     #[must_use]
     pub const fn is_kept_by_host(self) -> bool {
         matches!(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The records of the core and their forms (`api.md` 5.2 and Appendix A.4).
+//! The records of the core and their forms (`api.md` 5.2 and Appendix A.3).
 //!
 //! The interface names each record and its meaning, and says that it begins with its kind and the
 //! version of its form; the rest of its bytes is the library's own. Every number is unsigned and

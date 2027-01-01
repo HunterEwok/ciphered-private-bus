@@ -24,6 +24,7 @@ use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::*;
+use super::unit_take_copy::{copy_of, give_copy};
 use crate::codec::{FIRST_EPOCH, LineIndex, MIN_PBKDF_ITERATIONS, MessageKind, Number, read_message_header};
 use crate::status::Status;
 
@@ -306,6 +307,7 @@ fn calls_that_change(core: &mut Core<'_>, keys: &OwnerKeys) -> Vec<(&'static str
     let suite = u32::from(first_suite().value());
     let length = u64::try_from(NOT_READ.len()).unwrap();
     let mut out = [0; CODE_ROOM];
+    let other = vec![0; first_suite().lengths().hash];
     let key = core.device_public_key().is_some().then(|| ("generate_device_key", core.generate_device_key(suite)));
     let others = [
         ("create_group", core.create_group(suite, keys.public(0), keys.public(1))),
@@ -316,6 +318,9 @@ fn calls_that_change(core: &mut Core<'_>, keys: &OwnerKeys) -> Vec<(&'static str
         ("open_short_code_window", core.open_short_code_window(START, WINDOW_SECONDS, &NOT_READ)),
         ("draft_begin", core.draft_begin()),
         ("approve_draft", core.approve_draft(START, keys.public(2))),
+        ("cancel_transfer", core.cancel_transfer(START, &other, Number::FIRST)),
+        ("forget_transfers", core.forget_transfers(&other, Number::FIRST.get())),
+        ("forget_packets", core.forget_packets(&other, Number::FIRST, Number::FIRST.get())),
         ("update_owner_key", core.update_owner_key(START, keys.public(1), keys.public(2))),
     ];
     key.into_iter().chain(others).collect()
@@ -401,14 +406,26 @@ fn a_call_that_changes_the_device_between_its_records_is_refused_and_changes_not
 fn a_host_without_a_group_state_shows_its_epoch_once_it_is_told_the_time() {
     let keys = OwnerKeys::new();
     let config = managing_config();
-    let [_, (storage, role), ..] = stored_devices(&keys);
+    // A new device that took the group copy and changed the owner key: its epoch is none of the first two.
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let copy = copy_of(&storages[HOST]);
+    let mut memory = Memory::new(&config, 0);
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new.core, &copy, keys.next(0), copy.len()).unwrap();
+    storage.store_all(&mut new);
+    update(&mut new, &keys, 0);
+    storage.store_all(&mut new);
+    let role = Role::HostWithoutGroupState;
+    assert_eq!((new.core.state().role, new.core.state().epoch), (role, NEXT_EPOCH));
     let mut memory = Memory::new(&config, 0);
     let mut core = memory.core(config);
     storage.load_into(&mut core);
     assert!(has_nothing_queued(&mut core));
-    assert_eq!((core.state().role, core.state().epoch), (role, 0));
-    core.handle_timeout(START).unwrap();
     assert_eq!((core.state().role, core.state().epoch), (role, FIRST_EPOCH));
+    core.handle_timeout(START).unwrap();
+    assert_eq!((core.state().role, core.state().epoch), (role, NEXT_EPOCH));
     // From then on it takes no record more.
     let record = storage.kept()[0];
     assert_eq!(give_back(&mut core, &storage, record), Err(Status::WrongState));

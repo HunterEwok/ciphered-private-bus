@@ -127,6 +127,22 @@ impl Default for LogRecord {
     }
 }
 
+/// What a command of the application names, for the log record of its refusal (`api.md` 9.2).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CommandSubject {
+    /// The other device; [`KeyReference::NONE`] if the command names none.
+    pub(super) device: KeyReference,
+    /// The transfer.
+    pub(super) transfer_number: Option<Number>,
+    /// The packet.
+    pub(super) packet_number: Option<Number>,
+}
+
+impl CommandSubject {
+    /// Nothing named.
+    pub(super) const NONE: Self = Self { device: KeyReference::NONE, transfer_number: None, packet_number: None };
+}
+
 impl LogRecord {
     /// The record of `failure`, at `level`, made at `time` in `diagnostics` mode.
     #[must_use]

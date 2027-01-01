@@ -142,7 +142,7 @@ impl From<Discard> for Refusal {
     }
 }
 
-/// The check of A.6 for a rule of format 3.5 a message breaks.
+/// The check of `api.md` A.5 for a rule of format 3.5 a message breaks.
 pub(super) const fn rule_of(error: &DecodeError) -> Rule {
     match error.check {
         Check::MajorVersion => Rule::MajorVersion,

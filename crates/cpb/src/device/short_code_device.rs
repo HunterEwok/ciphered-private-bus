@@ -847,7 +847,7 @@ impl Core<'_> {
     }
 
     // ---------------------------------------------------------------------------------------
-    // The records (`api.md` 5.2, A.4).
+    // The records (`api.md` 5.2, A.3).
 
     /// Writes the record of `content`, one of the short code, into the area of records lent; returns the
     /// content as written and its length.

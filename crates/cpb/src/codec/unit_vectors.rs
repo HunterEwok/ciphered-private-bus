@@ -53,7 +53,7 @@ fn snake(camel: &str) -> String {
     name
 }
 
-/// `Malformed` to `CPB_CHECK_MALFORMED` (`api.md` A.6).
+/// `Malformed` to `CPB_CHECK_MALFORMED` (`api.md` A.5).
 fn check_name(check: Check) -> String {
     format!("CPB_CHECK_{}", snake(&format!("{check:?}")).to_ascii_uppercase())
 }

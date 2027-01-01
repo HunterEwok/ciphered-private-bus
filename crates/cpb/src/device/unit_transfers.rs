@@ -334,6 +334,80 @@ fn the_application_gives_data_packets_only_as_the_text_allows() {
 }
 
 #[test]
+fn a_device_not_ready_says_so_before_it_says_that_it_holds_no_transfer() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, transfer_config());
+    assert_eq!(settle(&mut nodes), []);
+    // Without a group state certificate of the session a member sends to the host alone.
+    let given =
+        |nodes: &mut [Node<'_>], to| send(nodes, (FIRST, to, FIRST_TRANSFER), FIRST_PACKET.get(), false, PAYLOAD);
+    assert_eq!(given(&mut nodes, SECOND), Err(Status::NotReady));
+    assert_eq!(given(&mut nodes, HOST), Err(Status::UnknownTransfer));
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST);
+    assert_eq!(given(&mut nodes, SECOND), Err(Status::UnknownTransfer));
+}
+
+#[test]
+fn the_log_record_of_a_refused_command_names_its_transfer() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let second = nodes[SECOND].device();
+    let core = &mut nodes[FIRST].core;
+    let named = |core: &Core<'_>, status| {
+        let record = core.last_error().unwrap();
+        assert_eq!(record.status, status);
+        (record.device, record.transfer_number, record.packet_number)
+    };
+    let unknown = Status::UnknownTransfer;
+    let (transfer, packet) = (Some(FIRST_TRANSFER), Some(FIRST_PACKET));
+    core.open_transfer(MESSAGE_TIME, second.as_bytes(), NO_PACKETS, PROTOCOL).unwrap_err();
+    assert_eq!(named(core, Status::InvalidArgument), (second, None, None));
+    core.send_data(MESSAGE_TIME, second.as_bytes(), FIRST_TRANSFER, FIRST_PACKET, false, PAYLOAD).unwrap_err();
+    assert_eq!(named(core, unknown), (second, transfer, packet));
+    core.cancel_transfer(MESSAGE_TIME, second.as_bytes(), FIRST_TRANSFER).unwrap_err();
+    assert_eq!(named(core, unknown), (second, transfer, None));
+    core.forget_packets(second.as_bytes(), FIRST_TRANSFER, FIRST_PACKET.get()).unwrap_err();
+    assert_eq!(named(core, unknown), (second, transfer, None));
+    // A device whose session is not held, and bytes that are no key reference.
+    let own = core.state().device;
+    core.forget_transfers(own.as_bytes(), FIRST_TRANSFER.get()).unwrap_err();
+    assert_eq!(named(core, Status::NoPeerSession), (own, None, None));
+    core.cancel_transfer(MESSAGE_TIME, PAYLOAD, FIRST_TRANSFER).unwrap_err();
+    assert_eq!(named(core, Status::InvalidArgument), (KeyReference::NONE, transfer, None));
+}
+
+#[test]
+fn the_deadline_is_the_present_time_while_a_packet_can_be_given() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = ready(&mut memories);
+    let deadline = |nodes: &mut [Node<'_>]| {
+        events_of(nodes, FIRST);
+        nodes[FIRST].core.poll_deadline().unwrap().unwrap()
+    };
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+    // The setup packet waits, and then a data packet.
+    let number = open(&mut nodes, FIRST, SECOND).unwrap();
+    assert_eq!(deadline(&mut nodes), MESSAGE_TIME);
+    assert!(poll_message(&mut nodes[FIRST].core).is_some());
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+    send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET.get(), false, PAYLOAD).unwrap();
+    assert_eq!(deadline(&mut nodes), MESSAGE_TIME);
+    // While the host suspends the device the packet waits for a certificate, not for the application.
+    let mut suspending = CertificateFields::of(&group, FIRST_HOST_NUMBER.plus(1));
+    suspending.suspended = vec![FIRST_LINE];
+    certify(&mut nodes, &group, &suspending, FIRST);
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER.plus(2)), FIRST);
+    assert_eq!(deadline(&mut nodes), MESSAGE_TIME);
+    assert!(poll_message(&mut nodes[FIRST].core).is_some());
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(deadline(&mut nodes) > MESSAGE_TIME);
+}
+
+#[test]
 fn a_transfer_is_opened_only_as_the_text_allows() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, group) = started_group(&mut memories, transfer_config());
@@ -1246,7 +1320,7 @@ fn every_call_with_a_time_past_the_lifetime_of_the_session_ends_the_session_firs
             |node, now, device| {
                 node.core.send_data(now, device.as_bytes(), FIRST_TRANSFER, FIRST_PACKET, true, PAYLOAD)
             },
-            Status::UnknownTransfer,
+            Status::NotReady,
         ),
         (
             |node, now, device| node.core.cancel_transfer(now, device.as_bytes(), FIRST_TRANSFER),

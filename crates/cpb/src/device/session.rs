@@ -902,7 +902,8 @@ impl Core<'_> {
                 || StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other)).is_some()
                 || !self.events.is_empty()
                 || self.transmit.is_some()
-                || self.progress.message_may_wait)
+                || self.progress.message_may_wait
+                || self.has_transfer_packet_to_give())
     }
 
     /// Takes the time when a deadline has come (`cpb_core_handle_timeout`): at the end of the

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The record of an admission request (format 8.5; api A.4).
+//! The record of an admission request (format 8.5; api A.3).
 
 #![cfg(any(
     feature = "suite-0x0001",

@@ -272,7 +272,7 @@ use self::failure::{
 use self::group::NEXT_INDEX;
 use self::group::{ApplicationDataHash, HeldGroup};
 use self::host_part::HostPart;
-use self::log::{KeyReference, LogQueue, LogRecord};
+use self::log::{CommandSubject, KeyReference, LogQueue, LogRecord};
 use self::manage_records::ManagedRecord;
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
 use self::peers::{AddressSlot, PeerSlot};
@@ -838,7 +838,7 @@ enum Phase {
     Started,
     /// Stopped in its group (`api.md` 3.3).
     Stopped(StopReason),
-    /// A record given back was refused: the core cannot go on with this object (`api.md` A.5,
+    /// A record given back was refused: the core cannot go on with this object (`api.md` A.4,
     /// class of `CPB_STATUS_INVALID_RECORD` and `CPB_STATUS_RECORD_TOO_NEW`).
     RecordRefused,
     /// Wiped (`api.md` 3.4): every call gives `CPB_STATUS_WRONG_STATE`.
@@ -1240,9 +1240,20 @@ impl<'m> Core<'m> {
 
     /// Returns the status of `result`, and queues the log record of a failure.
     fn finish<T>(&mut self, result: Result<T, Failure>) -> Result<T, Status> {
+        self.finish_about(result, CommandSubject::NONE)
+    }
+
+    /// As [`Self::finish`], for a command that names `subject`, which the log record then shows.
+    fn finish_about<T>(&mut self, result: Result<T, Failure>, subject: CommandSubject) -> Result<T, Status> {
         result.map_err(|failure| {
             if self.phase != Phase::Wiped {
-                let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
+                let CommandSubject { device, transfer_number, packet_number } = subject;
+                let record = LogRecord {
+                    device,
+                    transfer_number,
+                    packet_number,
+                    ..LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics())
+                };
                 self.last_error = Some(record);
                 self.log.push(self.log_table, record);
             }
@@ -1297,7 +1308,7 @@ impl<'m> Core<'m> {
     }
 
     /// Whether the core serves its application: one that was wiped or refused a record does nothing more
-    /// (`api.md` 3.4; A.3, `cpb_core_load_record`).
+    /// (`api.md` 3.4; A.1, `cpb_core_load_record`).
     pub(crate) const fn serves(&self) -> bool {
         !matches!(self.phase, Phase::RecordRefused | Phase::Wiped)
     }
@@ -1844,7 +1855,7 @@ impl<'m> Core<'m> {
     }
 
     /// Checks the Group and the group state given back against each other once both are, the last of them the
-    /// record of `kind` and `index` (`api.md` A.4): a device has records of one group. Only the group state
+    /// record of `kind` and `index` (`api.md` A.3): a device has records of one group. Only the group state
     /// under the first index is checked: one under the second may be left of a bootstrapping that ended before
     /// the group was held, in another group. That one, and all else, is checked with the whole set when the
     /// first session starts.

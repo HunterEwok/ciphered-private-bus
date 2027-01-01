@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Copied keys (format 7.3, 9.14; `api.md` 5.3 and Appendix A.4).
+//! Copied keys (format 7.3, 9.14; `api.md` 5.3 and Appendix A.3).
 //!
 //! Evidence that the key of a device is copied is two session announcements of that device under
 //! one boot count with different `session_key` fields, each signed with the device key. A group member
@@ -916,7 +916,7 @@ impl Core<'_> {
             return Ok(());
         }
         self.drop_copied_session(device);
-        // The host keeps the evidence while the device is in the group (`api.md` A.4).
+        // The host keeps the evidence while the device is in the group (`api.md` A.3).
         let state = if let Some(line) = self.hosted_line_of(device.as_bytes()) {
             self.revoke_copied_line(line)?;
             for entry in self.peer_table.iter_mut() {

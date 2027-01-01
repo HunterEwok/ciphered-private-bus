@@ -62,7 +62,7 @@ fn a_refusal_tells_whether_waiting_can_help() {
         Refusal::NoRoom,
         Refusal::NotReady,
         Refusal::PeerSuspended,
-        // Until a later group state no longer revokes the key (`api.md` A.4).
+        // Until a later group state no longer revokes the key (`api.md` A.2).
         Refusal::PeerKeyRevoked,
         Refusal::LogicalDeviceBusy,
         Refusal::LogicalDevice(Status::NumberExhausted),

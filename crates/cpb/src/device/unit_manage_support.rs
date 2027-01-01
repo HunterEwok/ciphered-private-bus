@@ -664,8 +664,9 @@ fn held_after_part_of_set(scenario: &Scenario<'_>, set: usize, kept: &[bool], lo
 
 /// Has every part written of each set of several records that wait together in what `act` begins on the
 /// device of `before`, the rest of the set lost by failed writes or by a loss of power, and starts the device
-/// again. The start must pass, and the device is then one of `after_a_record`, what
-/// [`lose_power_at_every_record`] gives. How many records each set has, those of one record too.
+/// again. The start must pass, and the device is then the last of `after_a_record`, what
+/// [`lose_power_at_every_record`] gives, if it went on and wrote again what had failed, and one of them after a
+/// loss of power. How many records each set has, those of one record too.
 pub(super) fn write_every_part_of_every_set(
     config: &Config,
     keys: &OwnerKeys,
@@ -680,10 +681,12 @@ pub(super) fn write_every_part_of_every_set(
         .take_while(|size| *size > 0)
         .collect();
     assert!(sizes.len() < MOST_RECORDS, "the change has no end");
+    let after_all = allowed.last_chunk::<1>().unwrap();
     for (set, size) in sizes.iter().enumerate().filter(|(_, size)| **size > 1) {
         let parts = every_part_of(*size).into_iter().flat_map(|part| WriteLost::ALL.map(|lost| (part.clone(), lost)));
         for (part, lost) in parts {
             let (role, epoch, number, _) = held_after_part_of_set(&scenario, set, &part, lost);
+            let allowed = if lost.goes_on() { after_all } else { &allowed[..] };
             assert!(
                 allowed.contains(&(role, epoch, number)),
                 "set {set} {part:?} {lost:?}: {role:?} {epoch} {number:?}"

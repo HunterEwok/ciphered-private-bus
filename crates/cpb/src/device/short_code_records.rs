@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What the core keeps of a short bootstrapping code (format 8.6; `api.md` 7.3, A.4): the digits as a
+//! What the core keeps of a short bootstrapping code (format 8.6; `api.md` 7.3, A.3): the digits as a
 //! host holds them, the counts of failed attempts, and the two records of a new device.
 //!
 //! | Kind | Index | Form | Fields after `kind` (u16) and `form` (u16) | Length | Secret |

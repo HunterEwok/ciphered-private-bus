@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Unit tests of copied keys (format 7.3, 9.8, 9.14; `api.md` 5.2 and Appendix A.4): evidence made
+//! Unit tests of copied keys (format 7.3, 9.8, 9.14; `api.md` 5.2 and Appendix A.3): evidence made
 //! from two sessions of one device under one boot count, taken from a device or from the host,
 //! and about the own key; the records of each slot, written, failed and given back.
 

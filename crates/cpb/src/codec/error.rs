@@ -5,7 +5,7 @@
 
 /// The rule of the message format that a discarded message breaks (format 3.5), in the order in
 /// which Section 3.5 lists them, and the limit of a tail (format 3.3): a later rule is one that a
-/// reading reaches after the earlier ones. The interface gives the same rules as `cpb_check` (api.md A.6).
+/// reading reaches after the earlier ones. The interface gives the same rules as `cpb_check` (api.md A.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Check {
     /// The major version differs from the receiver's own (format 3.2, 3.6).

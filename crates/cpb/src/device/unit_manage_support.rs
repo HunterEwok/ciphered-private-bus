@@ -14,7 +14,7 @@
     feature = "suite-0x0006"
 ))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::Core;
 use super::config::{Config, Limits};
@@ -157,6 +157,9 @@ pub(super) type Written = (RecordKind, u32, bool);
 pub(super) struct Storage {
     /// The records, under the values of their kinds and their indexes.
     records: BTreeMap<(u32, u32), Vec<u8>>,
+    /// The records whose write or deletion was reported failed: the core may ask for the deletion of one that
+    /// is not there.
+    unsure: BTreeSet<(u32, u32)>,
     /// The group copy saved last.
     pub(super) copy: Option<Vec<u8>>,
 }
@@ -181,10 +184,8 @@ impl Storage {
         let deleted = polled.operation == StoreOperation::Delete;
         let place = (polled.kind.value(), polled.index);
         if deleted {
-            // The record of an end whose write failed may be there or not: the core asks for its deletion.
-            let of_end = matches!(polled.kind, RecordKind::Removed | RecordKind::GroupClosure);
             let was_there = self.records.remove(&place).is_some();
-            assert!(was_there || of_end, "{:?} {} is not there", polled.kind, polled.index);
+            assert!(was_there || self.unsure.contains(&place), "{:?} {} is not there", polled.kind, polled.index);
         } else if polled.kind == RecordKind::GroupCopy {
             self.copy = Some(polled.bytes);
         } else {
@@ -194,19 +195,39 @@ impl Storage {
     }
 
     /// Lets the next record of `core` fail; its kind, or `None` if none waits.
-    pub(super) fn fail_next(core: &mut Core<'_>) -> Option<RecordKind> {
+    pub(super) fn fail_next(&mut self, core: &mut Core<'_>) -> Option<RecordKind> {
         let polled = poll_record(core)?;
-        core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
-        Some(polled.kind)
+        let kind = polled.kind;
+        self.lose(core, polled, WriteLost::Failed);
+        Some(kind)
+    }
+
+    /// Has the record `polled` of `core` lost as `lost` says.
+    pub(super) fn lose(&mut self, core: &mut Core<'_>, polled: Polled, lost: WriteLost) {
+        self.take_part(core, (polled, false), lost);
+    }
+
+    /// Writes or deletes a record of `core` and confirms it, if it is the one kept, or has it lost as `lost`
+    /// says.
+    pub(super) fn take_part(&mut self, core: &mut Core<'_>, (polled, kept): (Polled, bool), lost: WriteLost) {
+        let store_id = polled.store_id;
+        if !kept {
+            self.unsure.insert((polled.kind.value(), polled.index));
+        }
+        if lost.is_done(kept) {
+            self.apply(polled);
+        }
+        if let Some(status) = lost.reported(kept) {
+            core.confirm_store(store_id, status.value(), 0).unwrap();
+        }
     }
 
     /// Writes or deletes the next record of `core`, which is told that it failed all the same: an application
     /// may hold the new record after a failure, as well as the old one (`api.md` 5.2).
     pub(super) fn store_next_as_failed(&mut self, core: &mut Core<'_>) -> Option<Written> {
         let polled = poll_record(core)?;
-        let store_id = polled.store_id;
-        let written = self.apply(polled);
-        core.confirm_store(store_id, Status::StorageFailed.value(), 0).unwrap();
+        let written = (polled.kind, polled.index, polled.operation == StoreOperation::Delete);
+        self.lose(core, polled, WriteLost::FailedButDone);
         Some(written)
     }
 
@@ -216,7 +237,7 @@ impl Storage {
             node.take_events();
             let polled = poll_record(&mut node.core).unwrap();
             if (polled.kind, polled.operation) == (kind, StoreOperation::Delete) {
-                node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+                self.lose(&mut node.core, polled, WriteLost::Failed);
                 return;
             }
             self.confirm(&mut node.core, polled);
@@ -530,13 +551,23 @@ pub(super) fn lose_power_at_every_record(
 }
 
 /// Lets one record fail of what `act` begins on the device of `before`, another one each time, and lets it go
-/// on at a later time; the record that failed, and what the device holds in the end.
+/// on at a later time; the record that failed, and what the device holds in the end. That is the same whether
+/// what the record asked for was done or not, and after one more start.
 pub(super) fn fail_every_record(
     config: &Config,
     keys: &OwnerKeys,
     before: &Storage,
     act: &dyn Fn(&mut Node<'_>),
 ) -> Vec<(RecordKind, Held)> {
+    let scenario = Scenario { config, keys, before, act };
+    let [failed, done] = WriteLost::REPORTED.map(|lost| fail_every_record_as(&scenario, lost));
+    assert_eq!(failed, done, "whether what failed was done or not");
+    failed
+}
+
+/// As [`fail_every_record`], where each record is lost as `lost` says.
+fn fail_every_record_as(scenario: &Scenario<'_>, lost: WriteLost) -> Vec<(RecordKind, Held)> {
+    let Scenario { config, keys, before, act } = *scenario;
     let mut reached = Vec::new();
     for records in 0..MOST_RECORDS {
         let mut storage = before.clone();
@@ -551,13 +582,25 @@ pub(super) fn fail_every_record(
         }
         keys.answer(&mut node.core);
         node.take_events();
-        let Some(failed) = Storage::fail_next(&mut node.core) else { return reached };
+        let Some(polled) = poll_record(&mut node.core) else { return reached };
+        let failed = polled.kind;
+        storage.lose(&mut node.core, polled, lost);
+        // The power may be lost here.
+        let mut memory = Memory::new(config, u8::MAX);
+        if let Err(status) = storage.try_start(&mut memory, *config) {
+            panic!("{failed:?} {lost:?} after {records} records: {status:?}, {:?}", storage.kept());
+        }
         for _ in 0..ROUNDS_AFTER_FAILURE {
             keys.answer(&mut node.core);
             storage.store_all(&mut node);
             node.core.handle_timeout(RETRY_TIME).unwrap();
         }
-        reached.push((failed, held(&node.core, &storage)));
+        let after = held(&node.core, &storage);
+        let mut memory = Memory::new(config, u8::MAX);
+        let mut node = storage.start(&mut memory, *config);
+        storage.store_all(&mut node);
+        assert_eq!(held(&node.core, &storage), after, "{failed:?} {lost:?} after {records} records");
+        reached.push((failed, after));
     }
     panic!("the change has no end")
 }
@@ -601,16 +644,10 @@ fn held_after_part_of_set(scenario: &Scenario<'_>, set: usize, kept: &[bool], lo
     let (mut node, mut storage, waiting) = before_set(scenario, &mut memory, set);
     let kinds: Vec<_> = waiting.iter().map(|polled| polled.kind).collect();
     for (polled, kept) in waiting.into_iter().zip(kept) {
-        if lost == WriteLost::Failed {
-            let status = if *kept { Status::Ok } else { Status::StorageFailed };
-            node.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
-        }
-        if *kept {
-            storage.apply(polled);
-        }
+        storage.take_part(&mut node.core, (polled, *kept), lost);
     }
     for _ in 0..ROUNDS_AFTER_FAILURE {
-        if lost == WriteLost::Failed {
+        if lost.goes_on() {
             keys.answer(&mut node.core);
             storage.store_all(&mut node);
             node.core.handle_timeout(RETRY_TIME).unwrap();

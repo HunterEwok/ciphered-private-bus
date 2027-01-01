@@ -538,6 +538,53 @@ fn the_deletion_of_a_request_waits_until_the_writing_of_its_record_ended() {
     }
 }
 
+/// The code numbers of the admission requests of the host that starts with the records on `disk`.
+fn requests_after_start(disk: &Disk, before: &Node<'_>) -> Vec<Vec<u8>> {
+    let mut memory = Memory::new(&bootstrap_config(), 0);
+    let mut disk = disk.clone();
+    let mut node = disk.restart(&mut memory, before);
+    start_on(&mut node, &mut disk).unwrap();
+    let held = (0..).map_while(|position| node.core.admission_request(position).ok());
+    held.map(|request| request.code_number.to_vec()).collect()
+}
+
+#[test]
+fn a_request_written_or_deleted_though_reported_failed_is_held_once_or_no_more_after_a_start() {
+    for ends_unwritten in [false, true] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        let acknowledgement = acknowledged(&mut nodes);
+        assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement), Ok(()));
+        let (host, disk) = (&mut nodes[HOST], &mut disks[HOST]);
+        let does_as_failed = |host: &mut Node<'_>, disk: &mut Disk, operation| {
+            let polled = poll_record(&mut host.core).unwrap();
+            assert_eq!((polled.operation, polled.kind), (operation, RecordKind::AdmissionRequest));
+            host.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+            disk.apply(polled);
+        };
+        does_as_failed(host, disk, StoreOperation::Write);
+        let held = requests_after_start(disk, host);
+        assert_eq!(held.len(), 1);
+        if ends_unwritten {
+            // The core never heard that the record is there.
+            host.core.delete_admission_requests();
+        } else {
+            host.core.handle_timeout(START).unwrap();
+            store_on(host, disk);
+            assert_eq!(host.core.admission_request(0).unwrap().code_number, held[0]);
+            assert_eq!(requests_after_start(disk, host), held);
+            host.core.drop_admission_request(&held[0]).unwrap();
+        }
+        host.take_events();
+        does_as_failed(host, disk, StoreOperation::Delete);
+        assert!(requests_after_start(disk, host).is_empty());
+        host.core.handle_timeout(START).unwrap();
+        // The core asks again for the deletion, which finds no record.
+        assert!(store_on(host, disk).contains(&RecordKind::AdmissionRequest));
+        assert!(requests_after_start(disk, host).is_empty());
+    }
+}
+
 #[test]
 fn the_host_takes_no_session_of_a_device_that_has_not_answered_it() {
     let mut memories = memories(&bootstrap_config(), PAIR);
@@ -606,15 +653,14 @@ fn new_device_after_part(set: usize, kept: Option<(&[bool], WriteLost)>) -> (usi
     let whole = vec![true; size];
     let (kept, lost) = kept.unwrap_or((&whole, WriteLost::Failed));
     for (polled, kept) in waiting.into_iter().zip(kept) {
-        if lost == WriteLost::Failed {
-            let status = if *kept { Status::Ok } else { Status::StorageFailed };
+        if let Some(status) = lost.reported(*kept) {
             new.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
         }
-        if *kept {
+        if lost.is_done(*kept) {
             disk.apply(polled);
         }
     }
-    if lost == WriteLost::Failed {
+    if lost.goes_on() {
         store_on(new, disk);
     }
     let case = format!("set {set}, written {kept:?}, {lost:?}");

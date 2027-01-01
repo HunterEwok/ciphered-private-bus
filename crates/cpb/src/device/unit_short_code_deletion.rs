@@ -15,14 +15,14 @@
 
 use super::names::{RecordKind, Role, StoreOperation};
 use super::short_code_device::WindowCloseReason;
-use super::short_code_records::ShortCodeFailures;
+use super::short_code_records::{MAX_SHORT_CODE_DIGITS, ShortCodeFailures};
 use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, collect, memories};
 use super::unit_session_support::START;
 use super::unit_short_code_ends::{counts_on, disk_of, end_exchanges, fail_at_the_device};
 use super::unit_short_code_support::*;
 use super::unit_support::{Memory, Polled, poll_record};
-use crate::codec::{CipherSuite, MAX_SHORT_CODE_FAILURES};
+use crate::codec::{CipherSuite, MAX_SHORT_CODE_FAILURES, MIN_PBKDF_ITERATIONS};
 use crate::status::Status;
 
 /// A host and one new device.
@@ -250,8 +250,8 @@ fn a_code_issued_while_the_registration_of_a_spent_one_is_deleted_stays() {
         short_code_events(&mut nodes[NEW]);
         // The deletion is asked for, or only owed, when the application issues the next code.
         let deletion = waits.then(|| record_of(&mut nodes[NEW], RecordKind::ShortCodeRegistration));
-        let mut digits = [0; super::short_code_records::MAX_SHORT_CODE_DIGITS];
-        nodes[NEW].core.issue_short_code(crate::codec::MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        let mut digits = [0; MAX_SHORT_CODE_DIGITS];
+        nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
         if let Some(deletion) = deletion {
             assert_eq!(deletion.operation, StoreOperation::Delete);
             let status = if deleted { Status::Ok } else { Status::StorageFailed };
@@ -287,11 +287,11 @@ fn a_code_issued_after_a_record_of_the_code_before_failed_asks_for_it_again() {
         let (mut nodes, mut disk) = nearly_spent(suite, &mut memories);
         fail_at_the_device(&mut nodes, &mut disk, START);
         short_code_events(&mut nodes[NEW]);
-        let mut digits = [0; super::short_code_records::MAX_SHORT_CODE_DIGITS];
+        let mut digits = [0; MAX_SHORT_CODE_DIGITS];
         for _ in 0..written {
             if disk.holds(RecordKind::ShortCodeRegistration) {
                 store_one(&mut nodes[NEW], &mut disk);
-                nodes[NEW].core.issue_short_code(crate::codec::MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+                nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
             } else {
                 store_one(&mut nodes[NEW], &mut disk);
             }
@@ -300,7 +300,7 @@ fn a_code_issued_after_a_record_of_the_code_before_failed_asks_for_it_again() {
         nodes[NEW].core.confirm_store(refused.store_id, Status::StorageFailed.value(), 0).unwrap();
         assert!(poll_record(&mut nodes[NEW].core).is_none(), "nothing goes on before it is written");
         // No time passes for the core before the person sees the next code and opens its window.
-        nodes[NEW].core.issue_short_code(crate::codec::MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
         store_with_deletions(&mut nodes[NEW], &mut disk, Status::Ok);
         assert_eq!(code_records_on(&disk), CODE_RECORDS);
         assert_eq!(counts_on(&mut disk), ShortCodeFailures::default());
@@ -338,8 +338,8 @@ fn the_counts_of_a_spent_code_never_stand_beside_the_registration_of_the_next_on
         fail_at_the_device(&mut nodes, &mut disk, START);
         short_code_events(&mut nodes[NEW]);
         let spent = disk.bytes_mut(RecordKind::ShortCodeRegistration).clone();
-        let mut digits = [0; super::short_code_records::MAX_SHORT_CODE_DIGITS];
-        nodes[NEW].core.issue_short_code(crate::codec::MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        let mut digits = [0; MAX_SHORT_CODE_DIGITS];
+        nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
         let mut stored = 0_usize;
         while let Some(mut polled) = poll_record(&mut nodes[NEW].core) {
             if matches!(storing, Storing::PowerLostAfter(records) if records == stored) {
@@ -398,7 +398,7 @@ fn an_attempt_with_a_new_code_goes_back_to_no_counts_of_the_code_before() {
         short_code_events(&mut nodes[NEW]);
         store_with_deletions(&mut nodes[NEW], &mut disk, Status::Ok);
         let mut digits = vec![0; suite.lengths().short_code_digits.unwrap()];
-        nodes[NEW].core.issue_short_code(crate::codec::MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
         // The window opens while the counts that follow the registration are being written.
         let mut registered = false;
         let counts = loop {
@@ -444,6 +444,39 @@ fn a_power_loss_in_the_attempt_that_spends_a_code_leaves_it_spent() {
     assert_eq!(pass(&mut nodes, &waiting), Ok(()));
     settle_all(&mut nodes);
     assert!(nodes[NEW].core.is_bootstrapped());
+}
+
+#[test]
+fn a_record_of_a_short_code_that_is_there_though_reported_failed_is_deleted_with_the_others() {
+    for suite in short_code_suites() {
+        for failing in CODE_RECORDS {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+            let mut disk = disk_of(&mut nodes[NEW]);
+            let mut digits = [0; MAX_SHORT_CODE_DIGITS];
+            nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+            // The application reports each write of the record as failed, and has it all the same.
+            let mut store = |node: &mut Node<'_>| {
+                while let Some(polled) = poll_record(&mut node.core) {
+                    let fails = polled.kind == failing && polled.operation == StoreOperation::Write;
+                    let status = if fails { Status::StorageFailed } else { Status::Ok };
+                    node.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+                    disk.apply(polled);
+                }
+            };
+            store(&mut nodes[NEW]);
+            let (code, _) = issue(&mut nodes[HOST], None);
+            start(&mut nodes[NEW], &code);
+            for _ in 0..MOST_ROUNDS {
+                store_to(&mut nodes[HOST], &mut Disk::default());
+                store(&mut nodes[NEW]);
+                let messages = collect(&mut nodes);
+                deliver_all(&mut nodes, &messages);
+            }
+            assert!(nodes[NEW].core.is_bootstrapped());
+            assert_eq!(code_records_on(&disk), [], "{failing:?}");
+        }
+    }
 }
 
 #[test]

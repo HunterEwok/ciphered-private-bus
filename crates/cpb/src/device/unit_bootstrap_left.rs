@@ -14,6 +14,7 @@
 ))]
 
 use super::names::{RecordKind, Role, StoreOperation};
+use super::store::StoreQueue;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{TestGroup, confirming_key_pair};
 use super::unit_pipes_support::{Node, collect, memories};
@@ -65,12 +66,18 @@ fn shown(nodes: &mut [Node<'_>], disks: &mut [Disk]) {
 /// Writes the records of the group shown on `disk` but the one of `failed`, whose write fails. Those after
 /// the first are polled before the first of them is confirmed.
 fn store_shown_without(node: &mut Node<'_>, disk: &mut Disk, failed: RecordKind) {
+    store_shown_with_failure(node, disk, failed, false);
+}
+
+/// Writes the records of the group shown on `disk` and confirms the one of `failed` as failed, which is on
+/// `disk` all the same if `stays`.
+fn store_shown_with_failure(node: &mut Node<'_>, disk: &mut Disk, failed: RecordKind, stays: bool) {
     for _ in [RecordKind::ShownGroupState, RecordKind::Group] {
         for polled in polled_at_once(node) {
             assert_eq!(polled.operation, StoreOperation::Write);
             let status = if polled.kind == failed { Status::StorageFailed } else { Status::Ok };
             node.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
-            if status == Status::Ok {
+            if status == Status::Ok || stays {
                 disk.apply(polled);
             }
         }
@@ -247,4 +254,91 @@ fn a_deletion_that_failed_is_asked_for_again_before_the_next_group_is_written() 
     settle_on(&mut nodes, &mut disks);
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
     assert!(SHOWN_KINDS.iter().all(|kind| disks[NEW].holds(*kind)));
+}
+
+/// Whether a device with the records on `disk` starts outside any group and has all but its own deleted, or
+/// starts in the group shown if all of its records are there.
+fn starts_well(disk: &Disk, before: &Node<'_>) -> bool {
+    let mut memory = Memory::new(&bootstrap_config(), 0);
+    let mut disk = disk.clone();
+    let mut node = disk.restart(&mut memory, before);
+    let is_whole = SHOWN_KINDS.iter().all(|kind| disk.holds(*kind));
+    let started = start_on(&mut node, &mut disk);
+    let role = node.core.state().role;
+    started == Ok(()) && if is_whole { role == Role::NewDevice } else { role == Role::Outside && is_outside(&disk) }
+}
+
+#[test]
+fn a_bootstrapping_given_up_deletes_the_record_whose_write_was_reported_failed() {
+    let mut wrong = Vec::new();
+    for (failed, with_code) in SHOWN_KINDS.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        shown(&mut nodes, &mut disks);
+        store_shown_with_failure(&mut nodes[NEW], &mut disks[NEW], failed, true);
+        assert!(disks[NEW].holds(failed));
+        if with_code {
+            let (code, _) = issue(&mut nodes[HOST], None);
+            start(&mut nodes[NEW], &code);
+        } else {
+            nodes[NEW].core.start_session(START).unwrap();
+        }
+        // The power may be lost before and after each record written or deleted.
+        let mut starts = starts_well(&disks[NEW], &nodes[NEW]);
+        while StoreQueue::holds(nodes[NEW].core.store_table, |_| true) {
+            write_next(&mut nodes[NEW], &mut disks[NEW]);
+            starts &= starts_well(&disks[NEW], &nodes[NEW]);
+        }
+        if !starts || !is_outside(&disks[NEW]) {
+            wrong.push((failed, with_code, starts));
+        }
+    }
+    assert!(wrong.is_empty(), "the record, whether a code followed, whether each start passed: {wrong:?}");
+}
+
+/// The outcomes of a write or deletion that the application reports.
+const OUTCOMES: usize = 3;
+/// The records of a run whose outcomes differ from run to run; those after them are all written.
+const VARIED_RECORDS: u32 = 8;
+/// From one sequence of outcomes tried to the next: no divisor of their number.
+const SEQUENCE_STRIDE: usize = 37;
+
+#[test]
+fn no_sequence_of_failures_in_a_bootstrapping_given_up_leaves_a_device_that_does_not_start() {
+    for sequence in (0..OUTCOMES.pow(VARIED_RECORDS)).step_by(SEQUENCE_STRIDE) {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        shown(&mut nodes, &mut disks);
+        let (new, disk) = (&mut nodes[NEW], &mut disks[NEW]);
+        let mut left = sequence;
+        for given_up in [false, true] {
+            if given_up {
+                new.core.start_session(START).unwrap();
+            }
+            // A record that failed is asked for again in the session after it.
+            for _ in 0..VARIED_RECORDS {
+                while let Some(polled) = poll_record(&mut new.core) {
+                    let outcome = left % OUTCOMES;
+                    left /= OUTCOMES;
+                    let (reported, done) =
+                        [(Status::Ok, true), (Status::StorageFailed, true), (Status::StorageFailed, false)][outcome];
+                    new.core.confirm_store(polled.store_id, reported.value(), 0).unwrap();
+                    if done {
+                        disk.apply(polled);
+                    }
+                    // A device that took the group shown is a member of it from here on.
+                    let bootstrapped = new.core.is_bootstrapped();
+                    assert!(bootstrapped || starts_well(disk, new), "sequence {sequence}: {:?}", kinds_on(disk));
+                }
+                if !given_up {
+                    break;
+                }
+                new.core.start_session(START).unwrap();
+            }
+            if new.core.is_bootstrapped() {
+                break;
+            }
+        }
+        assert!(new.core.is_bootstrapped() || is_outside(disk), "sequence {sequence}: {:?}", kinds_on(disk));
+    }
 }

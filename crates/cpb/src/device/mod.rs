@@ -136,6 +136,8 @@ mod unit_data_hash;
 #[cfg(test)]
 mod unit_drafts;
 #[cfg(test)]
+mod unit_dropped_changes;
+#[cfg(test)]
 mod unit_ending;
 #[cfg(test)]
 mod unit_ending_restart;
@@ -2778,9 +2780,8 @@ impl<'m> Core<'m> {
             }
             (StoreContent::IssuedCertificate { .. }, written) => self.issued_record_stored(store_id, written)?,
             (StoreContent::Generation { kind, generation }, written) => {
-                if written {
-                    self.note_member_record(kind, self.next_index(), true);
-                }
+                // The application may hold also one whose write it reported failed (`api.md` 5.2).
+                self.note_member_record(kind, self.next_index(), true);
                 self.generation_record_stored(kind, generation, written);
             }
             (StoreContent::HeldName { kind, generation, .. }, written) => {

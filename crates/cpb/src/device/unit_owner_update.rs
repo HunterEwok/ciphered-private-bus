@@ -1033,11 +1033,11 @@ fn write_but_the_group(node: &mut Node<'_>, storage: &mut Storage, most: usize, 
     while left > 0 {
         node.take_events();
         let Some(polled) = poll_record(&mut node.core) else { return };
-        if polled.kind != RecordKind::Group {
+        if polled.kind == RecordKind::Group {
+            storage.lose(&mut node.core, polled, lost);
+        } else {
             storage.confirm(&mut node.core, polled);
             left = left.saturating_sub(1);
-        } else if lost == WriteLost::Failed {
-            node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
         }
     }
 }
@@ -1120,28 +1120,36 @@ fn a_former_host_starts_as_a_member_with_what_a_core_that_deleted_too_early_left
 }
 
 /// Writes the records `node` asks for into `storage`: of its next generation those that `written` names, the
-/// others lost as `lost` says; the Group of the epoch it hosts is always lost.
-fn write_part_of_generation(node: &mut Node<'_>, storage: &mut Storage, written: &[bool], lost: WriteLost) {
+/// others lost as `lost` says; the Group of the epoch it hosts is not written. Whether the whole of that
+/// generation is in `storage`.
+fn write_part_of_generation(node: &mut Node<'_>, storage: &mut Storage, written: &[bool], lost: WriteLost) -> bool {
     let mut of_generation = written.iter();
+    let mut done = Vec::new();
     while let Some(polled) = poll_record(&mut node.core) {
+        let is_hosted_group = polled.kind == RecordKind::HostedGroup;
         let writes = match polled.kind {
             RecordKind::HostedGroup => false,
-            RecordKind::OwnLine | RecordKind::HostLine | RecordKind::GroupState => *of_generation.next().unwrap(),
+            kind if GENERATION_KINDS.contains(&kind) => *of_generation.next().unwrap(),
             _ => true,
         };
+        let is_of_generation = GENERATION_KINDS.contains(&polled.kind);
+        done.extend((is_of_generation && lost.is_done(writes)).then_some(polled.kind));
         if writes {
             storage.confirm(&mut node.core, polled);
-        } else if lost == WriteLost::Failed {
-            node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+        } else if is_hosted_group && lost.goes_on() {
+            storage.lose(&mut node.core, polled, WriteLost::Failed);
+        } else {
+            storage.lose(&mut node.core, polled, lost);
         }
         node.take_events();
     }
     // After one that failed the core asks for no other of them.
-    assert!(lost == WriteLost::Failed || of_generation.next().is_none(), "every record was asked for");
+    assert!(lost.goes_on() || of_generation.next().is_none(), "every record was asked for");
+    done.len() == GENERATION
 }
 
 /// Starts the host of `storage` again, whose Group of the epoch it hosts was not written, beside what is left of
-/// the records of another host's group state: it is the host and writes that Group, also for the next start.
+/// the records of what came after it: it is the host and writes that Group, also for the next start.
 fn starts_as_host(storage: &mut Storage, epoch: u16, case: &str) {
     for _ in 0..STARTS {
         let config = managing_config();
@@ -1151,8 +1159,17 @@ fn starts_as_host(storage: &mut Storage, epoch: u16, case: &str) {
         storage.store_all(&mut node);
         assert_eq!((node.core.state().role, node.core.state().epoch), (Role::Host, epoch), "{case}");
         assert!(storage.kept().contains(&(RecordKind::HostedGroup, u32::from(epoch))), "{case}");
-        assert!(!storage.has(RecordKind::GroupState) && !storage.has(RecordKind::OwnLine), "{case}");
     }
+}
+
+/// Starts the device of `storage`, which holds the whole group state of another host, again: it is a group
+/// member.
+fn starts_as_member(storage: &Storage, case: &str) {
+    let config = managing_config();
+    let mut memory = Memory::new(&config, u8::MAX);
+    let started = storage.try_start(&mut memory, config);
+    let node = started.unwrap_or_else(|status| panic!("{case}: {status:?}, {:?}", storage.kept()));
+    assert_eq!(node.core.state().role, Role::Member, "{case}: {:?}", storage.kept());
 }
 
 /// The starts of a device in a test: one with what was left, and one with what that one wrote.
@@ -1172,7 +1189,9 @@ fn a_host_whose_hosted_group_is_not_written_starts_beside_part_of_the_records_of
         host_line_with(&line(&next), &[reached.owner_key_update(&next)]),
         reached.owner_key_update(&next),
     ];
-    for (message, lost) in messages.iter().flat_map(|message| WriteLost::ALL.map(|lost| (message, lost))) {
+    for ((order, message), lost) in
+        messages.iter().enumerate().flat_map(|message| WriteLost::ALL.map(|lost| (message, lost)))
+    {
         for written in every_part_of(GENERATION).into_iter().filter(|written| written.contains(&false)) {
             let mut memory = Memory::new(&config, 0);
             let mut storage = storages[HOST].clone();
@@ -1184,13 +1203,24 @@ fn a_host_whose_hosted_group_is_not_written_starts_beside_part_of_the_records_of
             }
             write_part_of_generation(&mut node, &mut storage, &[], lost);
             give(&mut node.core, &anyone(), message).unwrap();
-            write_part_of_generation(&mut node, &mut storage, &written, lost);
-            starts_as_host(&mut storage, NEXT_EPOCH, &format!("{written:?} {lost:?}"));
+            let case = format!("message {order}, {written:?} {lost:?}");
+            let is_whole = write_part_of_generation(&mut node, &mut storage, &written, lost);
+            // Beside the update alone they are those of the group state it hosted, not of another host.
+            if is_whole && order != UPDATE_ALONE {
+                starts_as_member(&storage, &case);
+            } else {
+                starts_as_host(&mut storage, NEXT_EPOCH, &case);
+                assert!(is_whole || !storage.has(RecordKind::GroupState), "{case}: {:?}", storage.kept());
+            }
         }
     }
 }
 
+/// The place of the owner key update alone among the messages of a test.
+const UPDATE_ALONE: usize = 2;
 /// The records of a group state and its lines.
+const GENERATION_KINDS: [RecordKind; GENERATION] = [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState];
+/// How many there are.
 const GENERATION: usize = 3;
 
 #[test]
@@ -1214,9 +1244,12 @@ fn a_new_host_whose_hosted_group_is_not_written_starts_beside_part_of_the_record
         write_part_of_generation(&mut node, &mut storage, &[], lost);
         assert_eq!(node.core.state().role, Role::Host);
         give(&mut node.core, &anyone(), &message).unwrap();
-        write_part_of_generation(&mut node, &mut storage, &written, lost);
-        if written.contains(&false) {
-            starts_as_host(&mut storage, TEST_EPOCH, &format!("{written:?} {lost:?}"));
+        let case = format!("{written:?} {lost:?}");
+        if write_part_of_generation(&mut node, &mut storage, &written, lost) {
+            starts_as_member(&storage, &case);
+        } else {
+            starts_as_host(&mut storage, TEST_EPOCH, &case);
+            assert!(!storage.has(RecordKind::GroupState), "{case}: {:?}", storage.kept());
         }
     }
 }

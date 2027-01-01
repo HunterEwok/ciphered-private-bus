@@ -1675,7 +1675,7 @@ fn devices_with_host_about_to_be_lost<'m>(
             }
         }
         let approved = storages[HOST].store_next(&mut nodes[HOST].core).map(|(kind, ..)| kind);
-        let failed = Storage::fail_next(&mut nodes[HOST].core);
+        let failed = storages[HOST].fail_next(&mut nodes[HOST].core);
         assert_eq!((approved, failed), (Some(RecordKind::ApprovedChange), Some(RecordKind::GroupCopy)));
     }
     let (new_host, storage) = (&mut nodes[FIRST], &mut storages[FIRST]);

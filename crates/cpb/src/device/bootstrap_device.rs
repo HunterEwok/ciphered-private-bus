@@ -608,7 +608,8 @@ impl Core<'_> {
         if !self.shown_record_stored(content, written) {
             return false;
         }
-        if written && let StoreContent::Generation { kind, .. } = content {
+        // The application may hold also a record whose write it reported failed (`api.md` 5.2).
+        if let StoreContent::Generation { kind, .. } = content {
             self.note_member_record(*kind, self.next_index(), true);
         }
         // Its bootstrapping ended while the record was being written.
@@ -621,10 +622,10 @@ impl Core<'_> {
     /// Counts the record `content` for the group state shown.
     fn shown_record_stored(&mut self, content: &StoreContent, written: bool) -> bool {
         let marks = matches!(content, StoreContent::ShownGroupState { .. });
-        if written && marks {
+        if marks {
             self.shown_record = RecordPlace::Held;
         }
-        if written && self.group.is_none() && *content == StoreContent::NextGroup {
+        if self.group.is_none() && *content == StoreContent::NextGroup {
             self.shown_group_record = RecordPlace::Held;
         }
         // A bootstrapped device or a group member writes the others for itself, and none is shown to it.

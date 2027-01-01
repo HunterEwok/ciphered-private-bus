@@ -436,15 +436,14 @@ fn left_of_a_later_state(
     let waiting: Vec<_> = core::iter::from_fn(|| poll_record(&mut node.core)).collect();
     assert_eq!(waiting.iter().map(|polled| polled.kind).collect::<Vec<_>>(), GENERATION);
     for (polled, written) in waiting.into_iter().zip(written) {
-        if lost == WriteLost::Failed {
-            let status = if *written { Status::Ok } else { Status::StorageFailed };
+        if let Some(status) = lost.reported(*written) {
             node.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
         }
-        if *written {
+        if lost.is_done(*written) {
             stored.insert((polled.kind.value(), polled.index), polled.bytes);
         }
     }
-    while lost == WriteLost::Failed && store_one(&mut node.core, &mut stored) {}
+    while lost.goes_on() && store_one(&mut node.core, &mut stored) {}
     [hosting, stored]
 }
 
@@ -480,7 +479,7 @@ fn a_host_starts_with_any_part_of_the_records_of_a_group_state_of_another_host()
         assert_eq!(node.core.start_session(START), Ok(()), "{case}");
         let sent = until_quiet(&mut node, &mut stored);
         let state = node.core.state();
-        if written.iter().all(|written| *written) {
+        if written.iter().all(|written| lost.is_done(*written)) {
             assert_eq!((state.role, state.group_state_number), (Role::Member, Some(LATER)), "{case}");
             continue;
         }
@@ -749,14 +748,10 @@ fn lose_the_group(core: &mut Core<'_>, stored: &mut Stored, lost: WriteLost) {
         let writes_the_group = polled.kind == RecordKind::Group && polled.operation == StoreOperation::Write;
         asked |= writes_the_group;
         let key = (polled.kind.value(), polled.index);
-        let status = match (writes_the_group, lost) {
-            (true, WriteLost::PowerLost) => continue,
-            (true, WriteLost::Failed) => Status::StorageFailed,
-            (false, _) => Status::Ok,
-        };
-        if status == Status::Ok && polled.operation == StoreOperation::Delete {
+        let Some(status) = (if writes_the_group { lost.reported(false) } else { Some(Status::Ok) }) else { continue };
+        if polled.operation == StoreOperation::Delete {
             assert!(stored.remove(&key).is_some(), "{:?} {} was written", polled.kind, polled.index);
-        } else if status == Status::Ok {
+        } else if lost.is_done(!writes_the_group) {
             stored.insert(key, polled.bytes);
         }
         core.confirm_store(polled.store_id, status.value(), 0).unwrap();
@@ -780,7 +775,7 @@ fn write_the_group_first(core: &mut Core<'_>, stored: &mut Stored, reached: &Tes
 
 #[test]
 fn a_former_host_deletes_nothing_until_the_group_it_goes_on_with_is_written() {
-    for lost in WriteLost::ALL {
+    for lost in [WriteLost::Failed, WriteLost::PowerLost] {
         let mut memories = memories(&former_config(), DEVICES);
         let nodes = nodes_in(&mut memories, former_config());
         let (mut stored, [hosted, later]) = records_of_a_long_host(&nodes);
@@ -806,6 +801,25 @@ fn a_former_host_deletes_nothing_until_the_group_it_goes_on_with_is_written() {
         let node = started_from(&mut memory, &mut stored, true);
         assert_eq!((node.core.state().role, node.core.state().epoch), (Role::Member, later.epoch));
     }
+}
+
+#[test]
+fn a_former_host_whose_group_was_written_though_reported_failed_goes_on_from_it() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, former_config());
+    let (mut stored, [hosted, later]) = records_of_a_long_host(&nodes);
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let mut node = started_from(&mut memory, &mut stored, true);
+    host_takes(&mut node, &hosted, &later);
+    let before = of_a_host(&stored);
+    lose_the_group(&mut node.core, &mut stored, WriteLost::FailedButDone);
+    assert_eq!(of_a_host(&stored), before, "the core does not know that the Group is written");
+    // The power is lost here.
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let node = started_from(&mut memory, &mut stored, true);
+    let state = node.core.state();
+    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, later.epoch, Some(LATER)));
+    assert_eq!(of_a_host(&stored), 0);
 }
 
 #[test]

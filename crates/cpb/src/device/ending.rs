@@ -319,7 +319,6 @@ impl Core<'_> {
         self.pending_state.is_some()
             || self.pending_epoch.is_some()
             || self.management.has_begun_taking()
-            || self.management.is_taking() && StoreQueue::holds(self.store_table, StoreContent::is_managed_record)
             || !StoreQueue::has_room(self.store_table, ENDING_RECORDS)
     }
 

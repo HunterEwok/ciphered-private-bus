@@ -353,11 +353,34 @@ pub(super) fn every_part_of(count: usize) -> Vec<Vec<bool>> {
 pub(super) enum WriteLost {
     /// The application reports that the write failed, and the device goes on.
     Failed,
+    /// The application reports the same, and the record is written or deleted all the same (`api.md` 5.2).
+    FailedButDone,
     /// The power is lost before the record is written.
     PowerLost,
 }
 
 impl WriteLost {
-    /// Both.
-    pub(super) const ALL: [Self; 2] = [Self::Failed, Self::PowerLost];
+    /// Each of them.
+    pub(super) const ALL: [Self; 3] = [Self::Failed, Self::FailedButDone, Self::PowerLost];
+    /// Those after which the device goes on.
+    pub(super) const REPORTED: [Self; 2] = [Self::Failed, Self::FailedButDone];
+
+    /// What the application reports of a record, which is lost unless `kept`; `None` if it reports nothing.
+    pub(super) const fn reported(self, kept: bool) -> Option<Status> {
+        match (self, kept) {
+            (Self::PowerLost, _) => None,
+            (_, true) => Some(Status::Ok),
+            (_, false) => Some(Status::StorageFailed),
+        }
+    }
+
+    /// Whether what the record asked for is done, which is lost unless `kept`.
+    pub(super) const fn is_done(self, kept: bool) -> bool {
+        kept || matches!(self, Self::FailedButDone)
+    }
+
+    /// Whether the device goes on after it.
+    pub(super) const fn goes_on(self) -> bool {
+        !matches!(self, Self::PowerLost)
+    }
 }

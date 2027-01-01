@@ -868,9 +868,8 @@ impl Core<'_> {
     /// the counts of the code follows it. A person may have been shown the code already, so a
     /// registration that could not be written stays and is asked for again.
     pub(super) fn registration_stored(&mut self, issued: u32, written: bool) {
-        if written {
-            self.short_code.records.registration = RecordPlace::Held;
-        }
+        // The application may hold also one whose write it reported failed (`api.md` 5.2).
+        self.short_code.records.registration = RecordPlace::Held;
         if issued != self.short_code.issued || self.short_code.registration.is_none() {
             return;
         }
@@ -885,9 +884,10 @@ impl Core<'_> {
     /// are and are written later.
     pub(super) fn short_code_failures_stored(&mut self, version: u32, written: bool) {
         let is_latest = version == self.short_code.version;
+        // The application may hold also one whose write it reported failed (`api.md` 5.2).
+        self.short_code.records.failures = RecordPlace::Held;
         if written {
             self.short_code.stored_version = version;
-            self.short_code.records.failures = RecordPlace::Held;
             self.short_code.written = Some(self.short_code.lent);
         }
         if is_latest {

@@ -46,6 +46,9 @@ fn after_any_part(device: usize, message: &dyn Fn(&TestGroup) -> Vec<u8>) -> ((R
     let take = |node: &mut Node<'_>| give(&mut node.core, &anyone(), &message).unwrap();
     let reached = lose_power_at_every_record(&config, &keys, &storages[device], &take);
     let sets = write_every_part_of_every_set(&config, &keys, &storages[device], &take, &reached);
+    // One record that fails, done or not, changes nothing in the end.
+    let failed = fail_every_record(&config, &keys, &storages[device], &take);
+    assert!(failed.iter().all(|(_, held)| held == reached.last().unwrap()), "{failed:?}");
     let (role, epoch, number, _) = reached.last().unwrap();
     ((*role, *epoch, *number), sets)
 }

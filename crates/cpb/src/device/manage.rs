@@ -139,6 +139,8 @@ pub(super) struct Change {
     /// Bytes of the record of what was approved, of the full group state of a group copy, or of the recovery
     /// key proof of a group created.
     pub(super) length: usize,
+    /// Whether the first of the records of what the core is to hold was asked for.
+    pub(super) begun: bool,
     /// Only a device that hosts a group, or is to host it, changes it.
     _part: HostPart,
 }
@@ -146,7 +148,7 @@ pub(super) struct Change {
 impl Change {
     /// A change that stands at `step`.
     pub(super) const fn at(part: HostPart, subject: Subject, step: Step, length: usize) -> Self {
-        Self { subject, step, signatures: [OwnerSignature::Done; CHANGE_SIGNATURES], length, _part: part }
+        Self { subject, step, signatures: [OwnerSignature::Done; CHANGE_SIGNATURES], length, begun: false, _part: part }
     }
 
     /// A change that waits for its first `count` signatures.
@@ -257,9 +259,10 @@ impl Management {
         self.change.is_some_and(|change| matches!(change.step, Step::Taking(_)))
     }
 
-    /// Whether one of those records is written.
+    /// Whether the application may have one of those records: the first was asked for, and may be written also
+    /// after its write was reported failed (`api.md` 5.2).
     pub(super) fn has_begun_taking(&self) -> bool {
-        self.change.is_some_and(|change| matches!(change.step, Step::Taking(written) if written > 0))
+        self.change.is_some_and(|change| change.begun)
     }
 }
 
@@ -1033,9 +1036,9 @@ impl Core<'_> {
     /// its record deleted. The deletion does not wait for a later time as the group copy of it would, had
     /// that not been saved.
     pub(super) fn drop_approved(&mut self) {
-        // One that is still being written is deleted once it is.
-        let written = |change: Change| matches!(change.step, Step::Copying | Step::Taking(_));
-        self.management.leftovers.add(Leftover::Approved, self.management.change.is_some_and(written));
+        // One that is still being written is deleted after that, and the application may hold also one whose
+        // write it reported failed (`api.md` 5.2).
+        self.management.leftovers.add(Leftover::Approved, self.management.change.is_some_and(Change::is_approved));
         self.drop_change();
         self.management.waits = false;
     }

@@ -20,10 +20,10 @@ use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
 use super::unit_support::built_suites;
 use crate::codec::{
     AnyMessage, BinderInput, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapPacketContent,
-    CODE_SECRET_LENGTH, CipherSuite, Element, Exchange, LineIndex, NewDeviceAnnouncement, Number, OWN_MINOR_VERSION,
-    ProvenLine, Reader,
+    CODE_SECRET_LENGTH, CipherSuite, Element, Exchange, Group, KeyContext, LineIndex, NewDeviceAnnouncement, Number,
+    OWN_MINOR_VERSION, ProvenLine, Reader,
 };
-use crate::crypto::schedule::{PacketKeys, binder};
+use crate::crypto::schedule::{PacketKeyInput, PacketKeys, binder};
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
 use crate::signed::tests::sign_signed;
 
@@ -37,6 +37,9 @@ const SESSION_BYTE: u8 = 0x61;
 const SESSION_REFERENCE_BYTE: u8 = 0x62;
 /// The bytes of an encapsulation.
 const ENCAPSULATION_BYTE: u8 = 0x63;
+/// The bytes of the session reference and of the encapsulation of the new device beside those of the host.
+const DEVICE_SESSION_BYTE: u8 = 0x64;
+const DEVICE_ENCAPSULATION_BYTE: u8 = 0x65;
 /// The bytes of a value changed by a test.
 const OTHER_BYTE: u8 = 0x7F;
 /// The boot count of the new device.
@@ -373,36 +376,105 @@ fn a_bootstrap_packet_proven_for_another_line_count_is_refused() {
     }
 }
 
+/// The keys from `sender` to `receiver` over `group`, derived from the inputs of format 10.2 written out here.
+fn written_out(
+    crypto: &dyn SuiteCrypto,
+    group: Group<'_>,
+    code: &[u8],
+    [sender, receiver]: [&KeyShare<'_>; 2],
+) -> PacketKeys {
+    let context = KeyContext {
+        exchange: Exchange::Bootstrapping,
+        cipher_suite: crypto.suite(),
+        group,
+        sender: sender.side.device,
+        sender_session: sender.side.session,
+        sender_boot_count: sender.side.boot_count,
+        sender_encapsulation: sender.encapsulation,
+        receiver: receiver.side.device,
+        receiver_session: receiver.side.session,
+        receiver_boot_count: receiver.side.boot_count,
+        receiver_encapsulation: receiver.encapsulation,
+    };
+    let input = PacketKeyInput {
+        secret_of_sender: sender.secret,
+        secret_of_receiver: receiver.secret,
+        third_secret: Some(code),
+        context,
+    };
+    PacketKeys::derive(crypto, &input).unwrap()
+}
+
+/// `share` with one of its values changed at a time: the secret into `secret`, each reference into `other`.
+fn changed_in_each_value<'a>(share: KeyShare<'a>, other: &'a [u8], secret: &'a [u8]) -> [KeyShare<'a>; SHARE_VALUES] {
+    let side = share.side;
+    [
+        KeyShare { side: ExchangeSide { device: other, ..side }, ..share },
+        KeyShare { side: ExchangeSide { session: other, ..side }, ..share },
+        KeyShare { side: ExchangeSide { boot_count: side.boot_count.plus(1), ..side }, ..share },
+        KeyShare { encapsulation: other, ..share },
+        KeyShare { secret, ..share },
+    ]
+}
+
+/// The values of a side that its keys depend on.
+const SHARE_VALUES: usize = 5;
+
 #[test]
 fn both_sides_derive_the_same_keys_and_each_value_changes_them() {
     for suite in built_suites() {
         let scene = Scene::new(suite);
         let (lengths, crypto) = (suite.lengths(), scene.crypto());
-        let session = hash_of(suite, SESSION_REFERENCE_BYTE);
-        let encapsulation = hash_of(suite, ENCAPSULATION_BYTE);
-        let secrets = [vec![1; lengths.shared_secret], vec![2; lengths.shared_secret]];
-        let share = |device, boot_count, secret| KeyShare {
-            side: ExchangeSide { device, session: &session, boot_count },
-            encapsulation: &encapsulation,
-            secret,
+        // No two values of the sides are alike: one taken for another changes the keys.
+        let [host_session, device_session] =
+            [SESSION_REFERENCE_BYTE, DEVICE_SESSION_BYTE].map(|one| hash_of(suite, one));
+        let [host_made, device_made] = [ENCAPSULATION_BYTE, DEVICE_ENCAPSULATION_BYTE].map(|one| hash_of(suite, one));
+        let (host_secret, device_secret) = (vec![1; lengths.shared_secret], vec![2; lengths.shared_secret]);
+        let host = KeyShare {
+            side: ExchangeSide { device: &scene.host, session: &host_session, boot_count: HOST_BOOT_COUNT },
+            encapsulation: &host_made,
+            secret: &host_secret,
         };
-        let host = share(&scene.host[..], HOST_BOOT_COUNT, &secrets[0][..]);
-        let device = share(&scene.device[..], BOOT_COUNT, &secrets[1][..]);
-        let derive = |code: &[u8], sender: &KeyShare<'_>, receiver: &KeyShare<'_>| {
-            exchange_keys(crypto, Exchange::Bootstrapping, scene.group.group(), code, sender, receiver).unwrap()
+        let device = KeyShare {
+            side: ExchangeSide { device: &scene.device, session: &device_session, boot_count: BOOT_COUNT },
+            encapsulation: &device_made,
+            secret: &device_secret,
+        };
+        let group = scene.group.group();
+        let derive = |group: Group<'_>, code: &[u8], sender: &KeyShare<'_>, receiver: &KeyShare<'_>| {
+            exchange_keys(crypto, Exchange::Bootstrapping, group, code, sender, receiver).unwrap()
         };
         let same = |left: &PacketKeys, right: &PacketKeys| {
             left.key_pointer() == right.key_pointer() && left.key().unwrap() == right.key().unwrap()
         };
         let code = scene.secret.as_bytes();
-        let sending = derive(code, &host, &device);
-        assert!(same(&sending, &derive(code, &host, &device)));
-        // The other direction, another code, another boot count, another encapsulation: other keys.
-        assert!(!same(&sending, &derive(code, &device, &host)));
-        assert!(!same(&sending, &derive(&[OTHER_BYTE; CODE_SECRET_LENGTH], &host, &device)));
-        assert!(!same(&sending, &derive(code, &share(&scene.host, HOST_BOOT_COUNT.plus(1), &secrets[0]), &device)));
-        let other = hash_of(suite, OTHER_BYTE);
-        assert!(!same(&sending, &derive(code, &KeyShare { encapsulation: &other, ..host }, &device)));
+        for [sender, receiver] in [[&host, &device], [&device, &host]] {
+            let keys = derive(group, code, sender, receiver);
+            assert!(same(&keys, &written_out(crypto, group, code, [sender, receiver])));
+        }
+        let sending = derive(group, code, &host, &device);
+        // The other direction, another code, another group: other keys.
+        assert!(!same(&sending, &derive(group, code, &device, &host)));
+        assert!(!same(&sending, &derive(group, &[OTHER_BYTE; CODE_SECRET_LENGTH], &host, &device)));
+        let (other, other_key) = (hash_of(suite, OTHER_BYTE), vec![OTHER_BYTE; group.confirming_key.len()]);
+        let other_groups = [
+            Group { confirming_key: &other_key, ..group },
+            Group { epoch: group.epoch.checked_add(1).unwrap(), ..group },
+            Group { recovery_key_hash: &other, ..group },
+        ];
+        assert!(other_groups.iter().all(|changed| !same(&sending, &derive(*changed, code, &host, &device))));
+        // Each value of each side.
+        let other_secret = vec![OTHER_BYTE; lengths.shared_secret];
+        assert!(
+            changed_in_each_value(host, &other, &other_secret)
+                .iter()
+                .all(|changed| !same(&sending, &derive(group, code, changed, &device)))
+        );
+        assert!(
+            changed_in_each_value(device, &other, &other_secret)
+                .iter()
+                .all(|changed| !same(&sending, &derive(group, code, &host, changed)))
+        );
         let shown = format!("{host:?}");
         assert!(shown.contains("encapsulation") && !shown.contains("secret"));
     }

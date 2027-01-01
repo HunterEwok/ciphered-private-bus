@@ -293,7 +293,7 @@ fn an_approval_waits_for_the_record_of_the_random_seed_of_this_start() {
         assert!(node.core.poll_signature_request().unwrap().is_none(), "{role:?}");
         // A record of the seed that fails leaves nothing begun either: the next call asks for it again.
         if role == Role::HostWithoutGroupState {
-            assert_eq!(Storage::fail_next(&mut node.core), Some(RecordKind::BootCountAndSeed));
+            assert_eq!(storage.fail_next(&mut node.core), Some(RecordKind::BootCountAndSeed));
             assert!(poll_record(&mut node.core).is_none());
             assert_eq!(node.core.approve_draft(START, &owner), Err(Status::SeedNotStored));
         }
@@ -326,7 +326,7 @@ fn an_approval_without_its_signature_is_undone_and_one_not_written_is_written_la
     assert_eq!(node.core.draft_find_member(node.device().as_bytes()), Ok(LineIndex::FIRST));
     node.core.approve_draft(START, &keys.owner_of(&node.core)).unwrap();
     keys.answer(&mut node.core);
-    assert_eq!(Storage::fail_next(&mut node.core), Some(RecordKind::ApprovedChange));
+    assert_eq!(storage.fail_next(&mut node.core), Some(RecordKind::ApprovedChange));
     assert!(storage.store_all(&mut node).is_empty());
     node.core.handle_timeout(START).unwrap();
     assert!(node.core.poll_signature_request().unwrap().is_none());

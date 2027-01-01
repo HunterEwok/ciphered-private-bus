@@ -239,7 +239,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
     host.core.approve_draft(START, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     assert_eq!(storage.store_next(&mut host.core), Some((RecordKind::ApprovedChange, 0, false)));
-    assert_eq!(Storage::fail_next(&mut host.core), Some(RecordKind::GroupCopy));
+    assert_eq!(storage.fail_next(&mut host.core), Some(RecordKind::GroupCopy));
     assert!(poll_record(&mut host.core).is_none());
     host.core.handle_timeout(RETRY).unwrap();
     // All of it is written but the deletion of what was approved.
@@ -260,7 +260,7 @@ fn a_record_that_failed_waits_for_the_next_time_and_its_change_goes_on() {
     host.core.approve_draft(RETRY, &keys.owner_of(&host.core)).unwrap();
     keys.answer(&mut host.core);
     host.core.handle_timeout(RETRY).unwrap();
-    assert_eq!(Storage::fail_next(&mut host.core), Some(RecordKind::ApprovedChange));
+    assert_eq!(storage.fail_next(&mut host.core), Some(RecordKind::ApprovedChange));
     host.core.handle_timeout(RETRY).unwrap();
     let mut written = Vec::new();
     host.take_events();

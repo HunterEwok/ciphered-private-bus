@@ -233,13 +233,18 @@ impl Core<'_> {
             Step::Salting | Step::Signing => return Ok(()),
             Step::Approving => ManagedRecord::ApprovedChange,
             Step::Copying => ManagedRecord::GroupCopy,
-            Step::Taking(0) if !self.may_begin_taking() || !self.end_bootstrapping_for_change() => return Ok(()),
+            Step::Taking(_) if !change.begun && (!self.may_begin_taking() || !self.end_bootstrapping_for_change()) => {
+                return Ok(());
+            }
             Step::Taking(written) => match self.taken_record(change.subject, written) {
                 Some(record) => record,
                 None => return self.take_change(change),
             },
         };
         self.queue_record(StoreContent::Managed(record))?;
+        if let Some(change) = self.management.change.as_mut().filter(|_| matches!(change.step, Step::Taking(_))) {
+            change.begun = true;
+        }
         Ok(())
     }
 
@@ -397,11 +402,6 @@ impl Core<'_> {
             (ManagedRecord::ApprovedChange, Some(Step::Approving)) => Step::Copying,
             (ManagedRecord::GroupCopy, Some(Step::Copying)) => Step::Taking(0),
             (_, Some(Step::Taking(count))) => Step::Taking(count.saturating_add(1)),
-            // What it was a record of was dropped while it was written.
-            (ManagedRecord::ApprovedChange, _) => {
-                self.management.leftovers.add(Leftover::Approved, true);
-                return;
-            }
             _ => return,
         };
         if let Some(change) = self.management.change.as_mut() {

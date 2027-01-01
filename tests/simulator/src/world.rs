@@ -626,6 +626,8 @@ pub struct World {
     pub seen: Vec<Envelope>,
     /// The packets that `open_transfer` and `send_data` put in flight, by the number of the message.
     pub transfer_packets: BTreeMap<u64, TransferPacket>,
+    /// The messages that the network made as copies, by number, and the message in `seen` that each copies.
+    copied_messages: BTreeMap<u64, u64>,
     /// The messages, by number, that someone was given with other bytes than those put in flight.
     pub changed: BTreeSet<u64>,
     /// Participants the network does not reach: a message for them is not delivered to them,
@@ -733,6 +735,7 @@ impl World {
             heard: BTreeSet::new(),
             unpolled: Vec::new(),
             transfer_packets: BTreeMap::new(),
+            copied_messages: BTreeMap::new(),
             changed: BTreeSet::new(),
             quiet_deliveries: 0,
             captured_devices: None,
@@ -794,6 +797,7 @@ impl World {
         begun.heard.clone_from(&self.heard);
         begun.unpolled.clone_from(&self.unpolled);
         begun.transfer_packets.clone_from(&self.transfer_packets);
+        begun.copied_messages.clone_from(&self.copied_messages);
         begun.changed.clone_from(&self.changed);
         begun.quiet_deliveries = self.quiet_deliveries;
         begun.random = Random::new(self.random.clone().next_u64() ^ seed);
@@ -2153,7 +2157,13 @@ impl World {
     /// filled, which the world knows, and every other packet is longer.
     #[must_use]
     pub fn brings_a_name(&self, envelope: &Envelope) -> bool {
-        Self::is_as_long_as_a_name(envelope) && !self.transfer_packets.contains_key(&envelope.id)
+        Self::is_as_long_as_a_name(envelope) && !self.transfer_packets.contains_key(&self.original_of(envelope.id))
+    }
+
+    /// The number of the message in `seen` that message `id` copies, if the network made it, and `id` otherwise.
+    #[must_use]
+    pub fn original_of(&self, id: u64) -> u64 {
+        self.copied_messages.get(&id).copied().unwrap_or(id)
     }
 
     /// Whether `envelope` is a packet with the length of a display name packet: one, unless the application of a core
@@ -2207,6 +2217,7 @@ impl World {
         }
         if is_repeated {
             if let Some(copy) = self.network.duplicate(id) {
+                self.copied_messages.insert(copy, self.original_of(id));
                 self.log(Participant::Attacker, Happening::Repeated { id: copy, copied: id });
             }
         }
@@ -2829,6 +2840,40 @@ mod tests {
             assert_eq!(!repeated.is_empty(), repeats, "{names:?}");
             let copies = of(|happening| if let Happening::Repeated { id, .. } = happening { Some(*id) } else { None });
             assert!(lost.iter().chain(&repeated).all(|id| sent.contains(id) || copies.contains(id)), "{names:?}");
+        }
+        Ok(())
+    }
+
+    /// A copy of a data packet with the length of a display name packet is no display name packet either, nor is a copy
+    /// of that copy.
+    #[test]
+    fn a_copy_of_a_data_packet_is_no_name() -> Result<(), String> {
+        const NAME_LENGTH: usize = 6;
+        const COPIES: usize = 2;
+        let length = PACKET_BESIDE_ITS_CONTENT.saturating_add(CONTENT_BESIDE_THE_NAME).saturating_add(NAME_LENGTH);
+        let mut bytes = vec![0; length];
+        bytes.splice(
+            super::KIND_OFFSET..=super::KIND_OFFSET,
+            cpb_message_kind::CPB_MESSAGE_PACKET.0.to_le_bytes().into_iter().take(1),
+        );
+        for is_of_a_transfer in [false, true] {
+            let (mut world, sender) = world_with_a_device()?;
+            world.faults.duplicate_one_in = 1;
+            world.put_in_flight(Participant::Attacker, OTHER_ADDRESS, Destination::AllDevices, bytes.clone());
+            let original = world.seen.last().map(|envelope| envelope.id).ok_or("nothing in flight")?;
+            if is_of_a_transfer {
+                let receiver = Vec::new();
+                let packet =
+                    super::TransferPacket { sender, receiver, transfer_number: 1, packet_number: 1, is_last: false };
+                world.transfer_packets.insert(original, packet);
+            }
+            for _ in 0..COPIES {
+                world.step()?;
+                let copy = world.network.in_flight().next().ok_or("the network made no copy")?;
+                assert_ne!(copy.id, original);
+                assert_eq!(world.original_of(copy.id), original);
+                assert_eq!(world.brings_a_name(copy), !is_of_a_transfer);
+            }
         }
         Ok(())
     }

@@ -168,6 +168,27 @@ pub fn turn_of(part: u64, input: u64, turn: u64, count: usize) -> usize {
     usize::try_from(turns % count).unwrap_or(0)
 }
 
+/// The place, among `count` stories, of the one that life number `life` of a run has, where the lives get their cipher
+/// suites in rounds of `round` lives: one story after another, and one further each time both counts have run out
+/// together. So `count` lives in a row, from a multiple of `count` on, have every story, and `count * round` of them
+/// bring every story to every place of a round once, whatever the two numbers are. None without stories.
+#[must_use]
+pub fn story_at(life: u64, round: u64, count: usize) -> Option<usize> {
+    let count = u64::try_from(count).ok().filter(|count| *count != 0)?;
+    let round = round.max(1);
+    let both_run_out = round.checked_div(common_divisor(round, count))?.saturating_mul(count);
+    let further = life.checked_div(both_run_out)?;
+    usize::try_from((life % count).saturating_add(further % count) % count).ok()
+}
+
+/// The greatest common divisor of two numbers, the first if the second is zero.
+const fn common_divisor(first: u64, second: u64) -> u64 {
+    match first.checked_rem(second) {
+        Some(rest) => common_divisor(second, rest),
+        None => first,
+    }
+}
+
 /// One kind of change of an input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
@@ -412,8 +433,11 @@ impl Drop for Watchdog {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
-        Change, Random, SEED_VARIABLE, apply, maximum_of_width, mutate, seed_in, to_repeat, turn_of, write_number,
+        Change, Random, SEED_VARIABLE, apply, maximum_of_width, mutate, seed_in, story_at, to_repeat, turn_of,
+        write_number,
     };
 
     #[test]
@@ -466,6 +490,27 @@ mod tests {
     fn the_input_after_the_last_is_the_number_of_inputs_that_repeats_it() {
         assert_eq!(to_repeat(7, 0), "CPB_FUZZ_SEED=7 CPB_FUZZ_INPUTS=1");
         assert_eq!(to_repeat(7, 41), "CPB_FUZZ_SEED=7 CPB_FUZZ_INPUTS=42");
+    }
+
+    #[test]
+    fn every_story_comes_to_every_place_of_a_round_whatever_their_numbers() {
+        const MOST_STORIES: u64 = 30;
+        const LONGEST_ROUND: u64 = 14;
+        for (stories, round) in (1..=MOST_STORIES).flat_map(|stories| (1..=LONGEST_ROUND).map(move |of| (stories, of)))
+        {
+            let count = usize::try_from(stories).unwrap_or_default();
+            let lives = stories * round;
+            let of = |life: u64| story_at(life, round, count);
+            let met: BTreeSet<_> = (0..lives).map(|life| (life % round, of(life))).collect();
+            assert!(met.iter().all(|(_, story)| story.is_some_and(|story| story < count)));
+            assert_eq!(u64::try_from(met.len()), Ok(lives), "{stories} stories, rounds of {round} lives");
+            for first in (0..lives).step_by(count) {
+                let in_a_row: BTreeSet<_> = (first..first + stories).map(of).collect();
+                assert_eq!(in_a_row.len(), count, "{stories} stories, rounds of {round} lives, from life {first}");
+            }
+        }
+        assert_eq!(story_at(7, 0, 3), Some(0));
+        assert_eq!(story_at(7, 2, 0), None);
     }
 
     #[test]

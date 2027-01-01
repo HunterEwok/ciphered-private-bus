@@ -325,11 +325,12 @@ impl Rarities {
                 Act::Given { id, .. } => (id, false),
                 _ => continue,
             };
+            let original = world.original_of(*id);
             // A display name says nothing of what the two can do.
-            let is_a_name = |id: &u64| {
-                world.seen.iter().rev().find(|sent| sent.id == *id).is_some_and(|sent| world.brings_a_name(sent))
+            let is_a_name = || {
+                world.seen.iter().rev().find(|sent| sent.id == original).is_some_and(|sent| world.brings_a_name(sent))
             };
-            if world.transfer_packets.contains_key(id) || is_a_name(id) {
+            if world.transfer_packets.contains_key(&original) || is_a_name() {
                 continue;
             }
             let Some(message) = steps.messages.get(id).filter(is_a_packet) else { continue };
@@ -427,12 +428,15 @@ fn is_answered(world: &World, steps: &Steps, reference: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use cpb_simulator::interface::Destination;
     use cpb_simulator::storage::RecordName;
-    use cpb_simulator::{Call, World};
+    use cpb_simulator::world::TransferPacket;
+    use cpb_simulator::{Call, Participant, World};
     use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
-    use super::super::steps::{Look, Message};
-    use super::{Event, EventDetail, Memory, Rare, given, is_new, ordered};
+    use super::super::steps::{Act, Look, Message, Step, Steps};
+    use super::{Event, EventDetail, Memory, Rare, Rarities, given, is_new, ordered};
+    use crate::observe::announcement_like;
 
     const SEED: u64 = 1;
     const REQUEST: u32 = 1;
@@ -555,6 +559,46 @@ mod tests {
         let stopped = Look { role: cpb_role::CPB_ROLE_STOPPED, ..Look::default() };
         let of_a_stopped_one = given(&world, &Memory::default(), (DEVICE, Some(&stopped)), None);
         assert_eq!(of_a_stopped_one, [Rare::MessageToAStoppedDevice]);
+    }
+
+    /// A copy that the network makes of a display name packet or of a data packet counts as little as what it copies,
+    /// and the copy of any other packet counts.
+    #[test]
+    fn a_lost_copy_counts_as_what_it_copies() -> Result<(), String> {
+        const SENDER: usize = 1;
+        const LENGTH_OF_A_NAME: usize = 80;
+        const LENGTH_OF_ANOTHER: usize = 300;
+        for (length, is_of_a_transfer, counts) in
+            [(LENGTH_OF_A_NAME, false, false), (LENGTH_OF_A_NAME, true, false), (LENGTH_OF_ANOTHER, false, true)]
+        {
+            let mut world = World::new(SEED);
+            world.faults.duplicate_one_in = 1;
+            let mut bytes = announcement_like(cpb_message_kind::CPB_MESSAGE_PACKET, HOST);
+            bytes.resize(length, 0);
+            let original = world.network.send(Participant::Attacker, b"sender", Destination::Application, bytes, 0);
+            world.seen.extend(world.network.in_flight().cloned());
+            if is_of_a_transfer {
+                let receiver = HOST.to_vec();
+                let packet =
+                    TransferPacket { sender: SENDER, receiver, transfer_number: 1, packet_number: 1, is_last: false };
+                world.transfer_packets.insert(original, packet);
+            }
+            world.step()?;
+            let copy = world.network.in_flight().next().map(|copy| copy.id).ok_or("the network made no copy")?;
+            let look = |reference: &[u8]| Some(Look { reference: reference.to_vec(), ..Look::default() });
+            let mut steps = Steps::default();
+            steps.looks = vec![look(HOST), look(b"member")];
+            let kind = cpb_message_kind::CPB_MESSAGE_PACKET.0;
+            let message =
+                Message { kind, from: Some(SENDER), sender: None, to: Some(HOST.to_vec()), is_an_answer: false };
+            steps.messages.insert(copy, message);
+            let mut rarities = Rarities::default();
+            let lost = Step { acts: vec![Act::Lost { id: copy }], ..Step::default() };
+            rarities.follow_the_packets(&world, &steps, &lost);
+            let has_lost = rarities.packets.get(&(SENDER, DEVICE)).is_some_and(|packets| packets.has_lost);
+            assert_eq!(has_lost, counts, "length {length}, of a transfer {is_of_a_transfer}");
+        }
+        Ok(())
     }
 
     #[test]

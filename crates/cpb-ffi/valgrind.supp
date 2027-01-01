@@ -34,3 +34,14 @@
    Memcheck:Cond
    fun:_RNv*3cpb6device9transfers*4Core13open_transfer
 }
+{
+   cpb-state-none-held-group
+   Memcheck:Cond
+   fun:filter<cpb::device::group::HeldGroup,*cpb::device::*::state::*>
+   fun:_RNv*3cpb6device*4Core5state
+}
+{
+   cpb-state-none-held-group-inlined
+   Memcheck:Cond
+   fun:_RNv*3cpb6device*4Core5state
+}

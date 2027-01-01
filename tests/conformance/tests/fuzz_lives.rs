@@ -98,12 +98,11 @@ fn suite_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<cpb_cipher_suite> 
     suites.get(fuzz::turn_of(0, SEED ^ seed, LIVES_OF_A_SUITE, suites.len())).copied()
 }
 
-/// The story (`Move::STORIES`) that the life with the seed `seed` has for certain: one after another, and with
-/// each round of the `suites` cipher suites one further, so that every suite meets every story.
+/// The story (`Move::STORIES`) that the life with the seed `seed` has for certain: one after another, so that the
+/// lives of every one of the `suites` cipher suites meet every story (`fuzz::story_at`).
 fn story_of(seed: u64, suites: usize) -> Option<Move> {
-    let number = SEED ^ seed;
     let lives_of_a_round = LIVES_OF_A_SUITE.saturating_mul(u64::try_from(suites).unwrap_or(1));
-    Move::STORIES.get(fuzz::turn_of(number, number, lives_of_a_round, Move::STORIES.len())).copied()
+    Move::STORIES.get(fuzz::story_at(SEED ^ seed, lives_of_a_round, Move::STORIES.len())?).copied()
 }
 
 /// Records a finding of a life; gives it.
@@ -291,16 +290,20 @@ mod tests {
         assert_eq!(suite_of(SEED, &[]), None);
     }
 
+    /// Also for a library with a few of the suites.
     #[test]
     fn lives_in_a_row_have_every_story_and_every_suite_meets_each() {
-        let of = |life: u64| story_of(SEED ^ life, SUITES.len());
         let of_all_stories = u64::try_from(Move::STORIES.len()).unwrap_or_default();
-        let stories: BTreeSet<Option<Move>> = (0..of_all_stories).map(of).collect();
-        assert_eq!(stories, Move::STORIES.into_iter().map(Some).collect());
-        let suites = u64::try_from(SUITES.len()).unwrap_or_default();
-        let lives = 0..LIVES_OF_A_SUITE.saturating_mul(suites).saturating_mul(of_all_stories);
-        let met: BTreeSet<_> =
-            lives.map(|life| (suite_of(SEED ^ life, &SUITES).map(|suite| suite.0), of(life))).collect();
-        assert_eq!(met.len(), SUITES.len().saturating_mul(Move::STORIES.len()));
+        for count in 1..=SUITES.len() {
+            let suites = SUITES.get(..count).unwrap_or_default();
+            let of = |life: u64| story_of(SEED ^ life, count);
+            let stories: BTreeSet<Option<Move>> = (0..of_all_stories).map(of).collect();
+            assert_eq!(stories, Move::STORIES.into_iter().map(Some).collect());
+            let in_a_round = LIVES_OF_A_SUITE.saturating_mul(u64::try_from(count).unwrap_or_default());
+            let lives = 0..in_a_round.saturating_mul(of_all_stories);
+            let met: BTreeSet<_> =
+                lives.map(|life| (suite_of(SEED ^ life, suites).map(|suite| suite.0), of(life))).collect();
+            assert_eq!(met.len(), count.saturating_mul(Move::STORIES.len()), "{count} cipher suites");
+        }
     }
 }

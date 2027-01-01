@@ -5,7 +5,8 @@
 //! `recovery_key_hash` names its own `confirming_key`, whatever message brings it (format 6.5). A key store of the
 //! captured devices signs with the right keys what leads to such a Group: the owner key update that reveals a key and
 //! names it again, group states and recovery key proofs of that Group; captured hosts bound to it issue codes
-//! and answer new devices. What the group owner approves on a device is in `owner_signatures.rs`.
+//! and answer new devices. No device starts from a record of such a Group either (api.md 3.1). What the group owner
+//! approves on a device is in `owner_signatures.rs`.
 
 #![deny(
     clippy::unwrap_used,
@@ -18,10 +19,12 @@ use cpb_conformance::captured::{
     Captured, CapturedDevice, OwnerKeys, bootstrap_with_captured_code, bytes_of, owner_held_group_of_a_captured_host,
     owner_held_group_with_a_member, supported_suites,
 };
-use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
+use cpb_conformance::catalog::{
+    SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code, update_owner_key,
+};
 use cpb_conformance::group::{
-    admit_held_devices, begin_member_sessions, epochs_accepted, epochs_changed_to, event_kinds, new_device, reported,
-    settle_network, state_of, step, step_ok,
+    admit_held_devices, begin_member_sessions, bootstrap_with_host_code, epochs_accepted, epochs_changed_to,
+    event_kinds, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::GROUP_COPY_PART;
@@ -30,10 +33,11 @@ use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{GivenCopy, discard_claim, discards_naming, message_kind, refuses_group_copy, snapshot};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Participant, World};
+use cpb_simulator::storage::{Record, RecordName};
+use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
     CPB_FIRST_GROUP_STATE_NUMBER, CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind,
-    cpb_message_kind, cpb_role, cpb_status,
+    cpb_message_kind, cpb_record_kind, cpb_role, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -303,6 +307,119 @@ fn no_group_copy_leads_to_a_group_that_reuses_its_key() -> Result<(), Failure> {
         &format!("(status, role) {taken:?}"),
         taken == [(ok, cpb_role::CPB_ROLE_MEMBER), (ok, cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE)],
     )?;
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The record of its Group that `device` holds.
+fn group_record(world: &World, device: usize) -> Result<(RecordName, Record), Failure> {
+    let holder = world.devices.get(device).ok_or("no such device")?;
+    let found = holder.store.records().find(|(name, _)| name.kind == cpb_record_kind::CPB_RECORD_GROUP.0);
+    let (name, record) = found.ok_or("the device holds no record of its Group")?;
+    Ok((*name, record.clone()))
+}
+
+/// The device loses its power and starts with `record` in its place among its others: the role it then shows, or the
+/// first status that refused a record or the start.
+fn starts_with(
+    world: &mut World,
+    device: usize,
+    (name, record): (RecordName, Record),
+    role: cpb_role,
+) -> Result<Result<cpb_role, cpb_status>, Failure> {
+    world.lose_power(device)?;
+    world.devices.get_mut(device).ok_or("no such device")?.store.put(name, record);
+    let mut call = world.prepare_device(device, Start::default())?;
+    if call.is_ok() {
+        // A host without a group state begins no session: it is told the time (api.md 8.3).
+        call = match role {
+            cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE => world.tell_time(device, world.now)?,
+            _ => world.start_session(device)?,
+        };
+    }
+    if !call.is_ok() {
+        // The core goes no further (api.md A.1), so the run ends without the device.
+        let _ = world.wipe_device(device)?;
+        return Ok(Err(call.status));
+    }
+    Ok(Ok(state_of(world, device)?.role))
+}
+
+/// How the devices came into the epoch whose Group they hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Came {
+    /// Each took the owner key update from the network.
+    ByTheNetwork,
+    /// The update was approved on the host, which waits for the first group state.
+    ByTheHost,
+    /// The same, and the host and the group member hold that group state.
+    WithAGroupState,
+}
+
+/// The host, a group member and, where the update comes from the network, a bootstrapped device follow an owner key
+/// update. Each starts again with its records as they are, and then with the recovery key hash of the epoch before in
+/// the record of its Group: that hash names the key that the update revealed, which is the confirming key of the
+/// Group. With that record none starts.
+///
+/// Requirement: F-047
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn no_device_starts_from_a_group_that_reuses_its_key() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/reused_recovery_keys.rs::no_device_starts_from_a_group_that_reuses_its_key";
+    let mut failed = Vec::new();
+    let ways = [Came::ByTheNetwork, Came::ByTheHost, Came::WithAGroupState];
+    for (suite, came) in
+        supported_suites(TEST, &mut failed).into_iter().flat_map(|suite| ways.map(|came| (suite, came)))
+    {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, owner, member) = owner_held_group_with_a_member(&mut world, TEST, &captured, suite)?;
+        let mut devices = vec![("the host", group.host.device), ("a group member", member.device)];
+        let revealed = bytes_of(&captured.owner_group(&owner)?, "recovery_key_hash")?;
+        if came == Came::ByTheNetwork {
+            let bootstrapped = new_device(&mut world, TEST, "bootstrapped device", suite)?;
+            bootstrap_with_host_code(&mut world, TEST, &group, bootstrapped, PROPOSED_NAME)?;
+            devices.push(("a bootstrapped device", bootstrapped));
+            let honest = update(&captured, &owner, true)?;
+            for (_, device) in &devices {
+                follows(&mut world, TEST, *device, honest.clone())?;
+            }
+        } else {
+            update_owner_key(&mut world, TEST, &group)?;
+        }
+        if came == Came::WithAGroupState {
+            next_group_state(&mut world, TEST, &group)?;
+        }
+        let named = bytes_of(&captured.owner_group(&owner)?, "recovery_key_hash")?;
+        for (who, device) in devices {
+            let (name, right) = group_record(&world, device)?;
+            let at = right.bytes.windows(named.len()).position(|part| part == named);
+            let mut reusing = right.clone();
+            at.and_then(|at| reusing.bytes.get_mut(at..at.saturating_add(named.len())))
+                .ok_or("the record of the Group does not hold its recovery key hash")?
+                .copy_from_slice(&revealed);
+            let role = state_of(&mut world, device)?.role;
+            let as_it_was = starts_with(&mut world, device, (name, right), role)?;
+            settle_network(&mut world, TEST)?;
+            let with_its_key = starts_with(&mut world, device, (name, reusing), role)?;
+            let observed = format!(
+                "{suite:?}, {came:?}, {who}, {role:?}: {as_it_was:?} with its records \
+                 as they were, {with_its_key:?} with the other hash"
+            );
+            let held = as_it_was == Ok(role) && with_its_key == Err(cpb_status::CPB_STATUS_INVALID_RECORD);
+            let claim = required(
+                TEST,
+                &["F-047"],
+                "format 6.5; api.md 3.1, 5.2, A.4",
+                "a device starts in its role with the records it stored; with a Group whose recovery key hash names its \
+                 confirming key, cpb_core_load_record, cpb_core_start_session or cpb_core_handle_timeout returns \
+                 CPB_STATUS_INVALID_RECORD",
+            );
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
     fail_if_any(TEST, SEED, &failed)
 }
 

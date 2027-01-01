@@ -6,6 +6,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2027-01-01
+
 ### Added
 
 - `CPB_EVENT_GROUP_DISPLAY_NAMES`: the display names of the group and of the device, when the host gives them for a

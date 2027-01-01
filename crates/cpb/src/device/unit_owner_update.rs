@@ -75,7 +75,7 @@ fn the_host_moves_the_group_to_the_next_epoch_and_stays_its_host() {
     let state = nodes[HOST].core.state();
     assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Host, NEXT_EPOCH, Some(EARLIER)));
     storages[HOST].store_all(&mut nodes[HOST]);
-    assert_eq!(nodes[HOST].event_kinds(), [EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED]);
+    assert_eq!(nodes[HOST].event_kinds(), [EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_SESSION_STARTED, EVENT_KIND_READY]);
     assert!(!storages[HOST].has(RecordKind::ApprovedChange));
 
     // The copy ends with the update and has the proof of the Group it reaches.

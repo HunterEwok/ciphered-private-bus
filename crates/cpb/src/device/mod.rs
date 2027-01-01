@@ -2963,10 +2963,13 @@ impl<'m> Core<'m> {
     }
 
     /// Whether the core is ready (`cpb_core_state`, `ready`; C.1): a group member with a group state
-    /// certificate taken in its current session; the host once it issued and stored one, also as
-    /// it begins another session; none without a session (`api.md` 4.2) and none once stopped.
+    /// certificate taken in its current session; the host once it issued and stored one and its current
+    /// session has started; none without a session (`api.md` 4.2) and none once stopped.
     pub(super) fn is_ready(&self) -> bool {
-        self.session.is_some() && self.sends_to_any_member() && self.phase == Phase::Started && !self.is_closed()
+        self.session.is_some_and(|session| matches!(session.announcing, Announcing::Made { .. }))
+            && self.sends_to_any_member()
+            && self.phase == Phase::Started
+            && !self.is_closed()
     }
 
     /// Whether the core sends its line and what it queued to devices other than the host: once it holds

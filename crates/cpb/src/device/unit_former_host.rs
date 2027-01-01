@@ -222,15 +222,15 @@ fn a_host_without_a_session_is_not_ready_also_while_it_waits_to_be_the_host_no_l
                 assert_eq!(sent, Err(Status::NotReady), "{loses}");
             }
         }
-        // With room for its record the next session begins by itself, and the host is ready in it: one that is
-        // to be the host no longer until the last record of what it goes on from is written.
+        // With room for its record the next session begins by itself, and the host is ready in it. One that is to
+        // be the host no longer is a group member before that session starts.
         while let Some(polled) = poll_record(&mut host.core) {
             host.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
             host.take_events();
         }
         let kinds = host.event_kinds();
         assert!(host.core.session.is_some());
-        assert_eq!(kinds.iter().filter(|kind| **kind == EVENT_KIND_READY).count(), 1, "{kinds:?}");
+        assert_eq!(kinds.contains(&EVENT_KIND_READY), !loses, "{kinds:?}");
         assert_eq!(kinds.contains(&EVENT_KIND_HOST_LOST), loses, "{kinds:?}");
         assert_eq!(host.core.state().ready, !loses);
     }

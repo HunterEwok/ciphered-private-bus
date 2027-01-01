@@ -16,8 +16,8 @@
 
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, rename_group, short_code_digits};
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, admit_held_devices, begin_member_sessions, group_with_members, hosted_group, new_device,
-    settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, Group, Member, admit_held_devices, begin_member_sessions, group_with_members, hosted_group,
+    new_device, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::manage::update_owner_key_in_flight;
 use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
@@ -50,6 +50,8 @@ const VAIN_STARTS: usize = 2;
 
 const SEED_RECORD: cpb_record_kind = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
 const BOOTSTRAPPED: cpb_event_kind = cpb_event_kind::CPB_EVENT_BOOTSTRAPPED;
+const READY: cpb_event_kind = cpb_event_kind::CPB_EVENT_READY;
+const STARTED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SESSION_STARTED;
 const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
 const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
 
@@ -435,15 +437,42 @@ fn a_new_device_comes_again_once_the_seed_is_confirmed() -> Result<(), Failure> 
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The write that a session waits for fails on the host or on a group member, at a startup or later. Without a
-/// session neither is ready, though the host issued the certificate of its group state itself, and a transfer is
-/// refused for the state of the device (api.md 4.3). Once the session is started again and the record is written, the
-/// device is told once that it is ready.
+/// What a device says of its readiness, and of a transfer that its application asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Readiness {
+    /// `cpb_core_state.ready`.
+    ready: bool,
+    /// How often it reported `CPB_EVENT_READY`.
+    told: usize,
+    /// What `cpb_core_open_transfer` and `cpb_core_send_data` return.
+    given: [cpb_status; 2],
+    /// How many messages it sent.
+    sent: usize,
+}
+
+/// A device that has no session.
+const WITHOUT_A_SESSION: Readiness =
+    Readiness { ready: false, told: 0, given: [cpb_status::CPB_STATUS_NOT_READY; 2], sent: 0 };
+
+/// What `sender` has said of its readiness since `mark`, and says of a transfer to `receiver`.
+fn readiness(world: &mut World, sender: &Member, receiver: &Member, mark: usize) -> Result<Readiness, Failure> {
+    let participant = Participant::Device(sender.device);
+    let ready = state_of(world, sender.device)?.ready;
+    let (opened, transfer) = open_run_transfer(world, sender, receiver, RUN_TRANSFER_LENGTH)?;
+    let given = send_run_packet(world, sender, receiver, transfer, FIRST_DATA_PACKET, false)?;
+    let told = world.events_since(participant, mark).iter().filter(|event| event.kind == READY).count();
+    Ok(Readiness { ready, told, given: [opened, given], sent: world.sent_since(participant, mark).len() })
+}
+
+/// The write that a session waits for is not confirmed yet, and then fails, on the host or on a group member, at a
+/// startup or later. Without a session neither is ready, though the host issued the certificate of its group state
+/// itself, nor is it told so, and a transfer is refused for the state of the device (api.md 4.3). Once the session
+/// is started again and the record is written, the device is told that the session started and then, once, that it
+/// is ready.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_device_without_a_session_is_not_ready() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/waiting_for_a_seed.rs::a_device_without_a_session_is_not_ready";
-    const READY: cpb_event_kind = cpb_event_kind::CPB_EVENT_READY;
     let suite = run_suite(TEST)?;
     let mut failed = Vec::new();
     for (place, failed_at) in [
@@ -460,36 +489,45 @@ fn a_device_without_a_session_is_not_ready() -> Result<(), Failure> {
             None => (group.host.clone(), member_at(&group, RECEIVER)?),
         };
         let participant = Participant::Device(sender.device);
+        if failed_at == FailedAt::AStartup {
+            world.lose_power(sender.device)?;
+            let call = world.prepare_device(sender.device, Start::default())?;
+            step_ok(&world, TEST, "api.md 3.1", call)?;
+        }
+        world.stores_held.push(sender.device);
         let mark = world.mark();
-        seed_not_written(&mut world, TEST, sender.device, failed_at)?;
-        let state = state_of(&mut world, sender.device)?;
-        let (opened, transfer) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
-        let given = send_run_packet(&mut world, &sender, &receiver, transfer, FIRST_DATA_PACKET, false)?;
-        let sent = world.sent_since(participant, mark).len();
-        let not_ready = cpb_status::CPB_STATUS_NOT_READY;
-        let is_refused = !state.ready && sent == 0 && [opened, given] == [not_ready; 2];
+        let call = world.start_session(sender.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        let waiting = readiness(&mut world, &sender, &receiver, mark)?;
+        world.stores_held.clear();
+        world.fails_at_write.push((sender.device, SEED_RECORD));
+        world.answer_held_stores(sender.device)?;
+        world.fails_at_write.clear();
+        let writes = world.writes_since(participant, mark);
+        let failed_write = readiness(&mut world, &sender, &receiver, mark)?;
 
         let mark = world.mark();
         let call = world.start_session(sender.device)?;
         step_ok(&world, TEST, "api.md 3.1, 5.2", call)?;
         settle_network(&mut world, TEST)?;
-        let after = state_of(&mut world, sender.device)?;
-        let told = world.events_since(participant, mark).iter().filter(|event| event.kind == READY).count();
-        let is_right = is_refused && after.ready && told == 1;
+        let after = state_of(&mut world, sender.device)?.ready;
+        let events = world.events_since(participant, mark);
+        let told: Vec<cpb_event_kind> =
+            events.iter().map(|event| event.kind).filter(|kind| [STARTED, READY].contains(kind)).collect();
+        let is_right =
+            [waiting, failed_write] == [WITHOUT_A_SESSION; 2] && writes == [false] && after && told == [STARTED, READY];
         let observed = format!(
-            "{}, {failed_at:?}: ready {}, cpb_core_open_transfer {opened:?}, \
-             cpb_core_send_data {given:?}, messages sent {sent}; in the next session ready {}, CPB_EVENT_READY \
-             {told} times",
-            if place.is_some() { "a group member" } else { "the host" },
-            state.ready,
-            after.ready
+            "{}, {failed_at:?}: while the write waits {waiting:?}; writes {writes:?}, after it {failed_write:?}; in \
+             the next session ready {after}, events {told:?}",
+            if place.is_some() { "a group member" } else { "the host" }
         );
         let claim = required(
             TEST,
             &[],
             "api.md 4.3, 5.2, A.2; format 9.5",
-            "a device whose session waits for a record that was not written is not ready, gives CPB_STATUS_NOT_READY \
-             for a transfer and sends nothing; in the next session it is ready and is told so once",
+            "a device whose session waits for a record that is not written, or whose write failed, is not ready and \
+             not told so, gives CPB_STATUS_NOT_READY for a transfer and sends nothing; in the next session it is told \
+             that the session started and then, once, that it is ready",
         );
         record(&world, claim, &observed, is_right)?;
         failed.extend((!is_right).then_some(observed));

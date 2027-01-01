@@ -22,7 +22,7 @@ use super::events::{
 };
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
-use super::session::SIGNING_KEY_RECOVERY;
+use super::session::{MILLISECONDS_PER_SECOND, SIGNING_KEY_RECOVERY};
 use super::transmit::Destination;
 use super::unit_behind::sent_by;
 use super::unit_bootstrap_support::kind_of;
@@ -312,6 +312,116 @@ fn updates_that_follow_one_another_all_go_to_all_devices_from_a_host_that_keeps_
         }
         let updates = storages[HOST].kept().iter().filter(|(kind, _)| *kind == RecordKind::OwnerKeyUpdate).count();
         assert_eq!(u32::try_from(updates).unwrap(), kept.min(u32::from(last.checked_sub(TEST_EPOCH).unwrap())));
+    }
+}
+
+/// The owner key updates among the messages that go to all devices from `node` now.
+fn updates_sent_by(node: &mut Node<'_>) -> Vec<Vec<u8>> {
+    sent_by(node)
+        .into_iter()
+        .filter(|sent| {
+            sent.destination == Destination::AllDevices && kind_of(&sent.bytes) == MessageKind::OwnerKeyUpdate
+        })
+        .map(|sent| sent.bytes)
+        .collect()
+}
+
+#[test]
+fn a_host_sends_its_updates_to_all_devices_after_a_restart_until_it_hosts_a_group_state_of_its_epoch() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    for updates in [1, 2] {
+        let mut memories = memories(&config, DEVICES);
+        let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+        // The power goes once the Group of the last epoch is written, before any message is polled.
+        for after in 0..updates {
+            update(&mut nodes[HOST], &keys, after);
+            while storages[HOST].store_next(&mut nodes[HOST].core).is_some_and(|(kind, _, _)| kind != RecordKind::Group)
+            {
+            }
+            if after + 1 < updates {
+                storages[HOST].store_all(&mut nodes[HOST]);
+            }
+        }
+        let mut memory = Memory::new(&config, u8::MAX);
+        let mut host = storages[HOST].start(&mut memory, config);
+        storages[HOST].store_all(&mut host);
+        let sent = updates_sent_by(&mut host);
+        assert_eq!(sent.len(), updates, "every one from the epoch of its group state on");
+        for update in &sent {
+            give(&mut nodes[FIRST].core, &anyone_at(), update).unwrap();
+            storages[FIRST].store_all(&mut nodes[FIRST]);
+        }
+        assert_eq!(nodes[FIRST].core.state().epoch, host.core.state().epoch);
+        approve_state(&mut host, &mut storages[HOST], &keys);
+        let mut memory = Memory::new(&config, u8::MAX);
+        let mut host = storages[HOST].start(&mut memory, config);
+        storages[HOST].store_all(&mut host);
+        assert!(updates_sent_by(&mut host).is_empty(), "the group state of its epoch brings the updates");
+    }
+}
+
+/// What begins a new session of a device between two parts of a message it sends.
+const SESSIONS_BEGUN: [fn(&mut Node<'_>); 2] = [
+    |node| node.core.start_session(START).unwrap(),
+    |node| {
+        let lifetime = u64::from(node.core.group.unwrap().max_session_lifetime);
+        node.core.handle_timeout(START + lifetime * MILLISECONDS_PER_SECOND).unwrap();
+    },
+];
+
+/// The rest of the message whose first part is in `sent`, which `node` gives to its end.
+fn rest_of(node: &mut Node<'_>, mut sent: Sent) -> Sent {
+    loop {
+        let part = node.core.poll_transmit().unwrap().unwrap();
+        assert_eq!((part.destination, part.offset), (sent.destination, u64::try_from(sent.bytes.len()).unwrap()));
+        sent.bytes.extend_from_slice(part.part);
+        if u64::try_from(sent.bytes.len()).unwrap() == part.message_length {
+            return sent;
+        }
+    }
+}
+
+/// The first part of the next message of `node`, which is longer than one part.
+fn first_part(node: &mut Node<'_>) -> Sent {
+    let part = node.core.poll_transmit().unwrap().unwrap();
+    assert!(part.offset == 0 && part.message_length > u64::try_from(part.part.len()).unwrap());
+    Sent { destination: part.destination, bytes: part.part.to_vec() }
+}
+
+#[test]
+fn a_message_the_group_owner_had_made_is_given_to_its_end_whatever_session_begins_between_its_parts() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    for begins_session in SESSIONS_BEGUN {
+        let mut memories = memories(&config, DEVICES);
+        let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+        let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+        host.core.sign_group_closure(keys.next(0)).unwrap();
+        keys.answer(&mut host.core);
+        let begun = first_part(host);
+        begins_session(host);
+        let closure = rest_of(host, begun);
+        assert_eq!(
+            (closure.destination, kind_of(&closure.bytes)),
+            (Destination::Application, MessageKind::GroupClosure)
+        );
+        storage.store_all(host);
+        // The next update, which begins a session too, does not cut short the one before it.
+        update(host, &keys, 0);
+        storage.store_all(host);
+        let begun = first_part(host);
+        begins_session(host);
+        update(host, &keys, 1);
+        storage.store_all(host);
+        let mut made = vec![rest_of(host, begun).bytes];
+        made.extend(updates_sent_by(host));
+        assert_eq!(made.len(), 2);
+        for update in &made {
+            give(&mut nodes[FIRST].core, &anyone_at(), update).unwrap();
+            storages[FIRST].store_all(&mut nodes[FIRST]);
+        }
+        assert_eq!(nodes[FIRST].core.state().epoch, nodes[HOST].core.state().epoch);
     }
 }
 

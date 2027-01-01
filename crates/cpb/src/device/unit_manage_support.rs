@@ -181,7 +181,10 @@ impl Storage {
         let deleted = polled.operation == StoreOperation::Delete;
         let place = (polled.kind.value(), polled.index);
         if deleted {
-            assert!(self.records.remove(&place).is_some(), "{:?} {} is not there", polled.kind, polled.index);
+            // The record of an end whose write failed may be there or not: the core asks for its deletion.
+            let of_end = matches!(polled.kind, RecordKind::Removed | RecordKind::GroupClosure);
+            let was_there = self.records.remove(&place).is_some();
+            assert!(was_there || of_end, "{:?} {} is not there", polled.kind, polled.index);
         } else if polled.kind == RecordKind::GroupCopy {
             self.copy = Some(polled.bytes);
         } else {
@@ -195,6 +198,16 @@ impl Storage {
         let polled = poll_record(core)?;
         core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
         Some(polled.kind)
+    }
+
+    /// Writes or deletes the next record of `core`, which is told that it failed all the same: an application
+    /// may hold the new record after a failure, as well as the old one (`api.md` 5.2).
+    pub(super) fn store_next_as_failed(&mut self, core: &mut Core<'_>) -> Option<Written> {
+        let polled = poll_record(core)?;
+        let store_id = polled.store_id;
+        let written = self.apply(polled);
+        core.confirm_store(store_id, Status::StorageFailed.value(), 0).unwrap();
+        Some(written)
     }
 
     /// Writes the records of `node` until the deletion of the record of `kind` waits, and lets that one fail.

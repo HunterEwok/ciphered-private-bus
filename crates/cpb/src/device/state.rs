@@ -27,7 +27,7 @@
 
 use super::Core;
 use super::approved::ApprovedChange;
-use super::ending::Ending;
+use super::ending::{Ending, Removal};
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
@@ -434,10 +434,9 @@ impl Core<'_> {
             let discard = Discard::new(rule, SECTION_STORE, here!());
             device.map_or(discard, |device| discard.of(device))
         })?;
-        let group_state_number = group_state.group_state_number;
-        let of_this_epoch = self.group.is_some_and(|held| held.epoch == group_state.group().epoch);
-        let removed_by = of_this_epoch.then_some(group_state_number);
-        self.begin_ending(Ending::Removed { group_state_number }, removed_by, SECTION_HOST_LINE)
+        let removal =
+            Removal { epoch: Some(group_state.group().epoch), group_state_number: group_state.group_state_number };
+        self.begin_ending(Ending::Removed(removal), SECTION_HOST_LINE)
     }
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it

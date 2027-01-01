@@ -38,8 +38,8 @@ const FIRST_PART: usize = 20;
 const CALL_TIME: u64 = START + 7;
 /// The time at which records that failed are tried again.
 const RETRY: u64 = CALL_TIME + 1;
-/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
-const REMOVED_LENGTH: usize = 8;
+/// Bytes of `CPB_RECORD_REMOVED`: its header, an epoch and a number.
+const REMOVED_LENGTH: usize = 10;
 /// A boot count with others after it.
 const FIRST_COUNT: Number = Number::FIRST;
 /// The longest transfer a test opens.
@@ -104,9 +104,8 @@ fn a_group_is_created_only_on_a_device_without_one_and_without_a_record_half_giv
     assert_eq!(begin_copy(&mut node.core, &copy, keys.next(0)), Err(Status::WrongState));
     let mut memory = Memory::new(&config, 0);
     let (mut node, _) = new_device(&mut memory, config, NEW_DEVICE);
-    let mut removed = [0; REMOVED_LENGTH];
-    let length = super::records::encode_removed(REMOVED_BY, &mut removed).unwrap();
-    load_at(&mut node.core, RecordKind::Removed, 0, &removed[..length], length).unwrap();
+    let removed = removal_record(Some(TEST_EPOCH), REMOVED_BY);
+    load_at(&mut node.core, RecordKind::Removed, 0, &removed, removed.len()).unwrap();
     assert_eq!(create(&mut node.core), Err(Status::WrongState));
     assert_eq!(begin_copy(&mut node.core, &copy, keys.next(0)), Err(Status::WrongState));
 }

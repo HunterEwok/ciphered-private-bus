@@ -23,7 +23,7 @@ use super::events::{
 };
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
-use super::records::{ONLY_INDEX, encode_removed};
+use super::records::ONLY_INDEX;
 use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_behind::{KEPT, load_kept, sent_by};
@@ -45,8 +45,6 @@ use super::unit_support::*;
 use crate::codec::{AnyMessage, LineIndex, Number};
 use crate::status::Status;
 
-/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
-const REMOVED_LENGTH: usize = 8;
 /// The line of the second member, which becomes the host.
 const NEW_HOST_LINE: LineIndex = LineIndex::of(1);
 /// The owner key updates between the first epoch of the tests and the last.
@@ -941,9 +939,7 @@ pub(super) fn records_of_a_removed_host(links: usize) -> Stored {
     let nodes = nodes_in(&mut memories, former_config());
     let groups = epochs(&nodes, links);
     let hosted = groups.last().unwrap();
-    let mut removed = vec![0; REMOVED_LENGTH];
-    let length = encode_removed(REMOVING, &mut removed).unwrap();
-    removed.truncate(length);
+    let removed = removal_record(Some(hosted.epoch), REMOVING);
     let mut records = hosted.host_records();
     records.push(certificate_record(&nodes[HOST], hosted));
     records.push((RecordKind::RecoveryKeyProof, hosted.recovery_key_proof_record()));

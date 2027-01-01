@@ -21,7 +21,7 @@ use super::approved::{ApprovedChange, decode_approved_change, decode_recovery_ke
 use super::epoch::{follow_link, names_its_confirming_key};
 use super::failure::{Failure, here};
 use super::former_host::FormerHost;
-use super::group::{HeldGroup, refused_set, state_group};
+use super::group::{HeldGroup, decode_group_state, refused_set};
 use super::host::decode_full_group_state;
 use super::host_part::HostPart;
 use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
@@ -29,7 +29,7 @@ use super::manage_records::Leftover;
 use super::names::{Rule, StopReason};
 use super::store::RecordPlace;
 use super::{Core, DeviceKey, Phase};
-use crate::codec::{CipherSuite, Group, GroupState, split_signature};
+use crate::codec::{CipherSuite, Group, GroupState, Number, split_signature};
 use crate::crypto::suite_crypto;
 use crate::signed::verify_group_state;
 use crate::status::Status;
@@ -192,10 +192,10 @@ impl Core<'_> {
         }
     }
 
-    /// The epoch of the latest group state whose records as a group member holds it are all given back, under
+    /// The epoch and the number of the latest group state whose records as a group member holds it are all given back, under
     /// either index: the one the device holds is under the second as often as under the first. What is left of
     /// a set that was not all written says nothing: the device did not come to hold that group state.
-    fn given_state_epoch(&self) -> Result<Option<u16>, Failure> {
+    pub(super) fn given_member_state(&self) -> Result<Option<(u16, Number)>, Failure> {
         let (lengths, areas) = (self.group_records, &self.areas);
         let sets = [
             (
@@ -210,10 +210,17 @@ impl Core<'_> {
         let mut latest = None;
         for (lengths, areas) in sets {
             if super::whole_generation(&self.config, lengths, areas)?.is_some() {
-                latest = latest.max(Some(state_group(areas.0, lengths.0, &self.config)?.epoch));
+                let record = lengths.0.and_then(|length| areas.0.get(..length)).ok_or_else(|| internal(here!()))?;
+                let state = decode_group_state(record, &self.config).map_err(|_| internal(here!()))?.state;
+                latest = latest.max(Some((state.group().epoch, state.group_state_number)));
             }
         }
         Ok(latest)
+    }
+
+    /// Its epoch.
+    fn given_state_epoch(&self) -> Result<Option<u16>, Failure> {
+        Ok(self.given_member_state()?.map(|(epoch, _)| epoch))
     }
 
     /// What the records of the group given back make of the device.
@@ -257,7 +264,7 @@ impl Core<'_> {
     pub(super) fn is_given_without_state(&self) -> bool {
         self.phase == Phase::Loading
             && self.loading.is_none()
-            && self.removed_by.is_none()
+            && self.given_removal().is_none()
             && !self.group_taken.taken
             && self.given_role().is_ok_and(|role| role == GivenRole::WithoutState)
     }
@@ -270,7 +277,7 @@ impl Core<'_> {
     /// looks like the records of a new device is taken with the first session alone.
     pub(super) fn take_records_without_state(&mut self) -> Result<(), Failure> {
         let waits = self.phase == Phase::Loading && self.loading.is_none() && !self.group_taken.taken;
-        let Some(key) = self.device_key.filter(|_| waits && self.removed_by.is_none()) else { return Ok(()) };
+        let Some(key) = self.device_key.filter(|_| waits && self.given_removal().is_none()) else { return Ok(()) };
         if self.given_role()? != GivenRole::WithoutState {
             return Ok(());
         }
@@ -394,6 +401,9 @@ impl Core<'_> {
             && (has_proof || on_the_way)
             && !self.former_host.deletes();
         if hosts {
+            // Of a host in a later epoch than that of its group state nobody else may have the updates between
+            // them: whether it sent them before is not known, and a device takes each once.
+            self.management.update_to_send = Some(held.state_epoch).filter(|left| *left < held.epoch);
             if has_proof || on_the_way {
                 self.take_given_proof()?;
             } else {

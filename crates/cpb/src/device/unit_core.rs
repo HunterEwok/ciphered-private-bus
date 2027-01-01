@@ -572,9 +572,7 @@ fn a_device_that_made_or_was_named_its_key_is_given_no_record() {
             let public = vec![ENTROPY_BYTE; first_suite().lengths().device_key];
             core.set_external_device_key(number, &public).unwrap();
         }
-        let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
-        let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
-        removed.truncate(length);
+        let removed = removal_record(None, REMOVING_STATE);
         let state = core.state();
         for (kind, record) in
             [(RecordKind::Removed, &removed), (RecordKind::BootCountAndSeed, &first_seed_record().bytes)]
@@ -590,9 +588,7 @@ fn a_device_that_made_or_was_named_its_key_is_given_no_record() {
 #[test]
 fn a_device_given_other_records_and_no_device_key_makes_no_key() {
     let seed = first_seed_record();
-    let mut removed = vec![0; size_of::<u64>() + RECORD_HEADER_LENGTH];
-    let length = super::records::encode_removed(REMOVING_STATE, &mut removed).unwrap();
-    removed.truncate(length);
+    let removed = removal_record(None, REMOVING_STATE);
     for location in [KeyLocation::InLibrary, KeyLocation::External] {
         let config = config_with(test_limits(), location);
         let mut memory = Memory::new(&config, FILL_BYTE);

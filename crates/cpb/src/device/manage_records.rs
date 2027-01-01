@@ -113,6 +113,10 @@ pub(super) type MemberRecords = [bool; MEMBER_RECORD_COUNT];
 /// Records the core no longer needs, in the order it deletes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Leftover {
+    /// The removal of the device that a later group state or epoch outdated, or the group closure.
+    Removal,
+    /// The group closure of an epoch that the group left.
+    GroupClosure,
     /// The records of a group member, on a device that is none any longer.
     Member,
     /// The Group of a group shown to a new device that did not come to hold it, and the record that the
@@ -129,10 +133,12 @@ pub(super) enum Leftover {
 }
 
 /// How many kinds of [`Leftover`] there are.
-const LEFTOVER_COUNT: usize = 6;
+const LEFTOVER_COUNT: usize = 8;
 
 /// All of them.
 const LEFTOVERS: [Leftover; LEFTOVER_COUNT] = [
+    Leftover::Removal,
+    Leftover::GroupClosure,
     Leftover::Member,
     Leftover::Shown,
     Leftover::FullGroupState,
@@ -157,7 +163,7 @@ impl Leftovers {
     }
 
     /// Notes that `leftover` is deleted.
-    fn remove(&mut self, leftover: Leftover) {
+    pub(super) fn remove(&mut self, leftover: Leftover) {
         self.set(leftover, false);
     }
 
@@ -283,6 +289,8 @@ impl Core<'_> {
         // Each kind that has no record left makes way for the next.
         while let Some(first) = self.management.leftovers.first() {
             match first {
+                Leftover::Removal => return delete(RecordKind::Removed, ONLY_INDEX),
+                Leftover::GroupClosure => return delete(RecordKind::GroupClosure, ONLY_INDEX),
                 Leftover::Member => {
                     let written = &self.management.member_records;
                     let next = MEMBER_RECORDS.iter().zip(written).find(|(_, written)| **written);
@@ -405,6 +413,8 @@ impl Core<'_> {
     fn leftover_deleted(&mut self, kind: RecordKind, index: u32) {
         let leftovers = &mut self.management.leftovers;
         match kind {
+            RecordKind::Removed => leftovers.remove(Leftover::Removal),
+            RecordKind::GroupClosure => leftovers.remove(Leftover::GroupClosure),
             RecordKind::FullGroupState => leftovers.remove(Leftover::FullGroupState),
             // Without that record it is no leftover any more.
             RecordKind::OldestKeptEpoch => self.oldest_epoch_deleted(),

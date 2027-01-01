@@ -17,7 +17,6 @@ use super::Core;
 use super::approved::{ApprovedChange, decode_approved_change, decode_recovery_key_proof};
 use super::host::decode_full_group_state;
 use super::names::{RecordKind, Role, StopReason};
-use super::records::encode_removed;
 use super::store::StoreQueue;
 use super::unit_copied::reference_record;
 use super::unit_group_support::TEST_EPOCH;
@@ -32,8 +31,6 @@ use crate::status::Status;
 const NEW_DEVICE: usize = 3;
 /// The epoch after the first of the tests.
 const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
-/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
-const REMOVED_LENGTH: usize = 8;
 /// The number of a group state that removed a device.
 const REMOVED_BY: Number = Number::of(4);
 
@@ -136,9 +133,7 @@ fn a_host_without_a_group_state_takes_its_records_once_and_not_if_it_is_removed(
     let taken = start(&storage, &mut memory, true);
     assert_eq!(taken, (Role::HostWithoutGroupState, StopReason::None, Err(Status::WrongState)));
 
-    let mut removed = [0; REMOVED_LENGTH];
-    let length = encode_removed(REMOVED_BY, &mut removed).unwrap();
-    storage.put(RecordKind::Removed, 0, removed[..length].to_vec());
+    storage.put(RecordKind::Removed, 0, removal_record(None, REMOVED_BY));
     let mut memory = Memory::new(&config, 0);
     let mut core = memory.core(config);
     storage.load_into(&mut core);

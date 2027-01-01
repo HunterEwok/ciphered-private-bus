@@ -497,7 +497,7 @@ impl Core<'_> {
     fn check_outside_group(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
         let given = self.phase == Phase::Loading && self.group_records.group.is_some();
         let held = self.group.is_some() || self.management.without_state.is_some() || self.management.has_change();
-        if held || given || self.removed_by.is_some() || self.loading.is_some() {
+        if held || given || self.given_removal().is_some() || self.loading.is_some() {
             return Err(Failure::new(Status::WrongState, section, here!()));
         }
         Ok(())

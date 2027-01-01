@@ -179,7 +179,7 @@ impl Core<'_> {
             return Err(refuse(Status::WrongState, here!()));
         };
         // A device the group owner removed returns only with a new device key (goal 2).
-        if self.removed_by.is_some() {
+        if self.given_removal().is_some() {
             return Err(refuse(Status::WrongState, here!()));
         }
         let group = if self.phase == Phase::Loading { self.take_given_group(key)? } else { self.group };

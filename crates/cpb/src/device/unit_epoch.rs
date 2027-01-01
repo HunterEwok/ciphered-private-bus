@@ -20,7 +20,7 @@ use super::epoch::follow_link;
 use super::events::{
     EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_STOPPED, Event,
 };
-use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::records::ONLY_INDEX;
 use super::transfers::EndReason;
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
@@ -190,7 +190,7 @@ fn the_group_of_the_next_epoch_that_failed_is_asked_for_again_with_the_same_byte
 }
 
 #[test]
-fn a_group_closure_takes_the_place_of_a_change_whose_record_failed() {
+fn a_group_closure_takes_the_place_of_a_group_state_whose_record_failed() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, earlier, next) = ready_nodes(&mut memories);
     let of_later_state = host_line_message(&numbered(earlier.clone(), LATER), SECOND_LINE);
@@ -203,7 +203,16 @@ fn a_group_closure_takes_the_place_of_a_change_whose_record_failed() {
         assert_eq!(give(core, &anyone(), &earlier.group_closure()), Err(Status::Discarded));
         assert_eq!(discarded_by(core), Rule::Capacity);
         fail_record(core, failing);
-        give(core, &anyone(), &earlier.group_closure()).unwrap();
+        let given = give(core, &anyone(), &earlier.group_closure());
+        if failing == RecordKind::Group {
+            // The application may hold the Group of the next epoch, in which that closure closes nothing.
+            assert_eq!((given, discarded_by(core)), (Err(Status::Discarded), Rule::Capacity));
+            core.handle_timeout(MESSAGE_TIME).unwrap();
+            confirm_with(core, Status::Ok);
+            assert_eq!((core.state().role, core.state().epoch), (Role::Member, NEXT_EPOCH));
+            continue;
+        }
+        given.unwrap();
         assert_eq!(confirm_with(core, Status::Ok), [(RecordKind::GroupClosure, ONLY_INDEX)]);
         assert_eq!(core.state().stop_reason, StopReason::GroupClosed);
     }
@@ -221,7 +230,15 @@ fn an_end_whose_record_failed_is_dropped_only_once_the_group_of_the_next_epoch_i
     assert_eq!(confirm_with(core, Status::StorageFailed), [(RecordKind::Group, ONLY_INDEX)]);
     assert!(core.pending_ending.is_some(), "the next epoch is not held yet");
     core.handle_timeout(MESSAGE_TIME).unwrap();
-    assert!(!asked_for_closure(&confirm_with(core, Status::Ok)));
+    // The record of the end is deleted: the application may hold it though its write failed.
+    let asked: Vec<_> = core::iter::from_fn(|| {
+        let polled = poll_record(core)?;
+        core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+        Some((polled.kind, polled.operation))
+    })
+    .filter(|(kind, _)| *kind == RecordKind::GroupClosure)
+    .collect();
+    assert_eq!(asked, [(RecordKind::GroupClosure, StoreOperation::Delete)]);
     assert_eq!(core.state().epoch, NEXT_EPOCH);
     core.handle_timeout(MESSAGE_TIME).unwrap();
     assert!(!asked_for_closure(&confirm_with(core, Status::Ok)));

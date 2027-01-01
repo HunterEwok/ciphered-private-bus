@@ -138,6 +138,8 @@ mod unit_drafts;
 #[cfg(test)]
 mod unit_ending;
 #[cfg(test)]
+mod unit_ending_restart;
+#[cfg(test)]
 mod unit_epoch;
 #[cfg(test)]
 mod unit_failure;
@@ -259,7 +261,7 @@ use self::bootstrap_codes::{CodeSlot, OpenCodes};
 use self::bootstrap_exchange::ExchangeSlot;
 use self::config::{Config, MemoryPlan};
 use self::copied::CopiedSlot;
-use self::ending::Ending;
+use self::ending::{Ending, Removal};
 use self::events::{Event, EventQueue, EventSlot};
 use self::failure::{
     Failure, SECTION_DIAGNOSTICS, SECTION_END, SECTION_NUMBERS, SECTION_PARTS, SECTION_RANDOMNESS, SECTION_RECORDS,
@@ -1011,9 +1013,8 @@ pub struct Core<'m> {
     /// The boot count and the session reference of the last session announced since the start.
     announced_session: Option<(Number, KeyReference)>,
     boot_record_loaded: bool,
-    /// The number of the group state that removed the device, from its record given back
-    /// (format 7.6).
-    removed_by: Option<Number>,
+    /// The group state that removed the device, from its record given back (format 7.6).
+    removed_by: Option<Removal>,
     /// The code number the event polled last names, which it lends ([`Self::event_code_number`]).
     polled_code_number: KeyReference,
     /// The number of the group state it was shown in bootstrapping, from its record given back, until
@@ -1633,14 +1634,12 @@ impl<'m> Core<'m> {
                 self.boot_record_loaded = true;
                 Ok(())
             }
-            RecordKind::Removed | RecordKind::ShownGroupState => {
-                let (read, held) = match kind {
-                    RecordKind::Removed => (records::decode_removed(bytes), &mut self.removed_by),
-                    _ => (records::decode_shown_group_state(bytes), &mut self.shown_group_state),
-                };
-                *held = Some(read.map_err(|refusal| record_failure(refusal, here!()))?);
-                Ok(())
-            }
+            RecordKind::Removed => records::decode_removed(bytes)
+                .map(|removal| self.removed_by = Some(removal))
+                .map_err(|refusal| record_failure(refusal, here!())),
+            RecordKind::ShownGroupState => records::decode_shown_group_state(bytes)
+                .map(|shown| self.shown_group_state = Some(shown))
+                .map_err(|refusal| record_failure(refusal, here!())),
             RecordKind::CopiedKeyReference => {
                 let mut copy = [0; copied::LONGEST_REFERENCE_RECORD];
                 let kept =
@@ -1714,6 +1713,7 @@ impl<'m> Core<'m> {
     /// (`api.md` 5.2; format 6.1, 6.2, 6.7). A set that is refused makes the core unusable, as a
     /// refused record does.
     fn take_group_records(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
+        self.drop_outdated_given_ends();
         let taken =
             self.check_closure_has_group().and_then(|()| self.take_owner_records(key)).and_then(|without_state| {
                 if without_state {
@@ -2210,11 +2210,11 @@ impl<'m> Core<'m> {
         };
         // A device the group owner removed takes no further step in the group, also after a
         // restart (format 7.6; `api.md` 7.4); one that was the host deletes its records first.
-        if let Some(group_state_number) = self.removed_by {
+        if let Some(removal) = self.given_removal() {
             if self.take_records_of_a_removed_host() {
                 self.group_taken = TakenGroup::holding(None);
                 self.phase = Phase::Started;
-                self.end_after_deletions(Ending::Removed { group_state_number });
+                self.end_after_deletions(Ending::Removed(removal));
             } else {
                 self.stop(StopReason::Removed)?;
             }
@@ -2276,7 +2276,7 @@ impl<'m> Core<'m> {
         // The session that was on ends here, once nothing can fail (format 7.1).
         self.end_own_session();
         self.retry_failed_records();
-        self.transmit = None;
+        self.cut_message_of_session();
         self.boot_count = Some(boot_count);
         self.group = group;
         if self.phase == Phase::Loading {
@@ -2604,7 +2604,7 @@ impl<'m> Core<'m> {
             StoreContent::Ending(ending) => {
                 let out = &mut *self.areas.record_out;
                 let length = match ending {
-                    Ending::Removed { group_state_number } => records::encode_removed(group_state_number, out)?,
+                    Ending::Removed(removal) => records::encode_removed(removal, out)?,
                     Ending::GroupClosed => {
                         // Made when the group closure was taken.
                         let length = self.group_records.group_closure.ok_or(Status::Internal)?;

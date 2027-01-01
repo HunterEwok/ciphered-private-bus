@@ -20,16 +20,17 @@ use super::bootstrap_codes::CodeSlot;
 use super::bootstrap_exchange::ExchangeSlot;
 use super::config::{Config, Limits, MIN_KEPT_OWNER_KEY_UPDATES};
 use super::copied::CopiedSlot;
+use super::ending::Removal;
 use super::events::EventSlot;
 use super::log::LogRecord;
 use super::names::{KeyLocation, RecordKind, StoreOperation};
 use super::peers::{AddressSlot, PeerSlot};
-use super::records::RECORD_HEADER_LENGTH;
+use super::records::{RECORD_HEADER_LENGTH, encode_removed};
 use super::store::StoreSlot;
 use super::taken_sessions::TakenSessionSlot;
 use super::transfers::{QueueSlot, TransferSlot};
 use super::{Core, ONLY_INDEX, Tables};
-use crate::codec::{CipherSuite, REGISTERED_SUITES};
+use crate::codec::{CipherSuite, Number, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -62,6 +63,18 @@ pub(super) const TEST_PEERS: u32 = 4;
 pub(super) const TEST_HOSTED_MEMBERS: u32 = 8;
 /// The owner key updates a core of the tests keeps: the fewest of a host.
 pub(super) const TEST_KEPT_UPDATES: u32 = MIN_KEPT_OWNER_KEY_UPDATES;
+
+/// Room for a record of the removal.
+const REMOVAL_ROOM: usize = 64;
+
+/// The record of the removal by the group state numbered `group_state_number` of `epoch`; in the form without
+/// an epoch for `None`.
+pub(super) fn removal_record(epoch: Option<u16>, group_state_number: Number) -> Vec<u8> {
+    let mut record = vec![0; REMOVAL_ROOM];
+    let length = encode_removed(Removal { epoch, group_state_number }, &mut record).unwrap();
+    record.truncate(length);
+    record
+}
 
 /// The suites of this build.
 pub(super) fn built_suites() -> Vec<CipherSuite> {

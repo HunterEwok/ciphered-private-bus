@@ -148,7 +148,7 @@ impl Core<'_> {
             if let Some(length) = length {
                 let length = length.ok_or_else(|| internal(here!()))?;
                 self.step(SECTION_HOST_CLOSURE, here!());
-                return Ok(Some(Lending::whole((Destination::Device { device, address }, length))));
+                return Ok(Some(Lending::outliving_session((Destination::Device { device, address }, length))));
             }
         }
         // The certificate a host owes each pipe it makes has no place after the group closure; a session

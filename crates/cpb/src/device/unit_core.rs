@@ -372,6 +372,39 @@ fn a_failed_write_leaves_nothing_that_depended_on_it() {
     assert_eq!(boot_count_of(&store_next(&mut core)), 1, "nothing was sent under the count that was not written");
 }
 
+/// The record of the second seed of a new device and that of its device key. The device is given `later` while its
+/// first seed waits, and the write of that seed fails.
+fn second_seed_and_key(later: &[u8]) -> (Polled, Polled) {
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    let suite = u32::from(first_suite().value());
+    core.add_entropy(&entropy(ENTROPY_BYTE)).unwrap();
+    assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+    let first = poll_record(&mut core).unwrap();
+    core.add_entropy(later).unwrap();
+    core.confirm_store(first.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
+    assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+    let second = store_next(&mut core);
+    core.generate_device_key(suite).unwrap();
+    (second, store_next(&mut core))
+}
+
+#[test]
+fn bytes_given_while_a_seed_waits_are_in_the_next_seed_when_its_write_fails() {
+    let (without, key_without) = second_seed_and_key(&[]);
+    // Fewer bytes than a seed is made from, as many, and more.
+    for length in [ONE, MIN_ENTROPY_LENGTH, MIN_ENTROPY_LENGTH + ONE] {
+        let [first, other] = [ENTROPY_BYTE, OTHER_ENTROPY_BYTE].map(|byte| second_seed_and_key(&vec![byte; length]));
+        for (seed, key) in [&first, &other] {
+            assert_ne!(seed.bytes, without.bytes, "{length} bytes");
+            assert_ne!(key.bytes, key_without.bytes, "{length} bytes");
+        }
+        assert_ne!(first.0.bytes, other.0.bytes, "{length} bytes");
+        assert_ne!(first.1.bytes, other.1.bytes, "{length} bytes");
+    }
+}
+
 #[test]
 fn confirmations_name_a_record_polled_whole() {
     let config = test_config();

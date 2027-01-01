@@ -19,7 +19,9 @@
 //! - The **seed of this startup** is [`MIN_ENTROPY_LENGTH`] bytes of the persistent generator, the
 //!   entropy input of the **generator of this startup**, from which the core takes every key and
 //!   random value. Later bytes of the application go to it as the additional input of a
-//!   `Generate` that returns no bits.
+//!   `Generate` that returns no bits. Until its record is confirmed they wait in the pool too: if
+//!   the record cannot be written, this generator is erased with all it took, and the next seed is
+//!   made with those bytes.
 //! - The core queues the new working state of the persistent generator as the record, and the
 //!   generator of this startup gives nothing before the application confirms a record that holds
 //!   it (SP 800-90C, Section 4.3.1, item 9): until then a value asked of it gives
@@ -170,8 +172,11 @@ impl RandomSource {
     ///
     /// [`NotReady::Exhausted`] if a generator has served its last request.
     pub(crate) fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), NotReady> {
-        if let Startup::Made { generator, .. } | Startup::Stored(generator) = &mut self.startup {
-            return take_in(generator, bytes);
+        match &mut self.startup {
+            Startup::Stored(generator) => return take_in(generator, bytes),
+            // The bytes wait for the next seed too: this one is not stored yet, and may never be.
+            Startup::Made { generator, .. } => take_in(generator, bytes)?,
+            Startup::None => {}
         }
         if let Pool::Generator(pool) = &mut self.pool {
             return take_in(pool, bytes);
@@ -227,27 +232,34 @@ impl RandomSource {
         persistent
             .generate(seed.as_mut_slice(), additional.get(..additional_length).unwrap_or(&[]))
             .map_err(exhausted)?;
-        self.pool = Pool::Gathering;
-        self.gathered.zeroize();
-        self.gathered_length = 0;
+        self.erase_waiting_bytes();
         self.startup = Startup::Made { generator: HmacDrbg::instantiate(seed.as_slice(), &[], &[]), seed_number };
         self.made_seeds = seed_number;
         Ok(seed_number)
     }
 
     /// The record that holds the working state after the seed numbered `seed_number` is stored:
-    /// that generator of this startup gives values from now on.
+    /// that generator of this startup gives values from now on. It took the bytes that wait too, and no
+    /// other seed of this startup follows: they are erased.
     pub(crate) fn seed_stored(&mut self, seed_number: u32) {
         if matches!(&self.startup, Startup::Made { seed_number: made, .. } if *made == seed_number)
             && let Startup::Made { generator, .. } = core::mem::replace(&mut self.startup, Startup::None)
         {
             self.startup = Startup::Stored(generator);
+            self.erase_waiting_bytes();
         }
+    }
+
+    /// Erases the bytes of the application that wait for a seed.
+    fn erase_waiting_bytes(&mut self) {
+        self.pool = Pool::Gathering;
+        self.gathered.zeroize();
+        self.gathered_length = 0;
     }
 
     /// The record of the seed numbered `seed_number` could not be written: if that seed is not yet
     /// stored, the generator made from it is erased and gives nothing, and the next need makes a
-    /// new seed (`api.md` 5.2).
+    /// new seed (`api.md` 5.2), with the bytes the application gave meanwhile.
     pub(crate) fn seed_not_stored(&mut self, seed_number: u32) {
         if matches!(&self.startup, Startup::Made { seed_number: made, .. } if *made == seed_number) {
             self.startup = Startup::None;

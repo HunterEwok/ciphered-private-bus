@@ -810,15 +810,16 @@ impl Core<'_> {
         let side = self.own_exchange_side(&own).ok_or_else(|| discard(Rule::ShortCode, here!()))?;
         check_addressee(&side, confirmation.addressee, confirmation.addressee_session)
             .map_err(|refused| refusal(refused, SECTION_SHORT_CODE, here!()))?;
+        // One whose tag was taken comes again, also while the answer to it waits for a signature.
+        if let Some(taken) = self.exchange(OWN_EXCHANGE).filter(|exchange| exchange.keys.is_some()) {
+            return Err(Discard::new(Rule::Once, SECTION_SHORT_CODE, here!()).of(taken.device).into());
+        }
         let exchange = self
             .exchange_mut(OWN_EXCHANGE)
             .filter(|exchange| matches!(exchange.answer, OwnAnswer::Signed { .. }))
             .ok_or_else(|| discard(Rule::ShortCode, here!()))?;
         let device = exchange.device;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SHORT_CODE, location).of(device));
-        if exchange.keys.is_some() {
-            return Err(discard(Rule::Once, here!()));
-        }
         let short = exchange.short.as_mut().ok_or_else(|| internal(here!()))?;
         let mut keys: ShortCodeKeys = short.keys.take().ok_or_else(|| internal(here!()))?;
         let Ok(shared_key) = keys.check_host_tag(confirmation.confirm_p) else {

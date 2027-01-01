@@ -350,7 +350,7 @@ impl Core<'_> {
         };
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         // 2. What only the host knows.
-        self.check_takes_new_device(device, SECTION_NEW_DEVICE)?;
+        self.check_takes_new_device(device, Some(slot), SECTION_NEW_DEVICE)?;
         // 3. A bootstrapping begun with the code: the same announcement again, or one of a later session
         // of the same device.
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key)?;
@@ -369,6 +369,7 @@ impl Core<'_> {
                 .map_err(|refused| refusal(refused, SECTION_NEW_DEVICE, here!()))?;
         }
         self.forget_unrequested_peer(slot);
+        self.end_abandoned_exchanges(slot);
         let other = OtherSide {
             device,
             device_key: announcement.device_key,
@@ -386,26 +387,29 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Checks what only the host knows of the new device `device`, whose announcement `section` describes.
+    /// Checks what only the host knows of the new device `device`, whose announcement `section` describes and
+    /// whose exchange takes slot `taken` if that is known.
     ///
     /// # Errors
     ///
     /// - `CPB_CHECK_EPOCH` after an owner key update and before the first group state of the epoch: the host
     ///   has nothing to show a new device, since the group state of the epoch before is not signed over the
     ///   Group of its answer (format 9.9). The code stays open.
-    /// - `CPB_CHECK_CAPACITY` if it holds as many admission requests as its build allows.
+    /// - `CPB_CHECK_CAPACITY` if its admission requests, with those the exchanges that go on may lead to, are
+    ///   as many as its build allows.
     /// - `CPB_CHECK_COPIED_KEY` if it keeps the key as copied.
     /// - `CPB_CHECK_BOOTSTRAPPING_CODE` if its group state names the key, whose device is no new one.
     pub(super) fn check_takes_new_device(
         &self,
         device: KeyReference,
+        taken: Option<usize>,
         section: &'static core::ffi::CStr,
     ) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         if self.group.is_some_and(|held| held.state_epoch != held.epoch) {
             return Err(discard(Rule::Epoch, section, here!()));
         }
-        if !self.has_room_for_request() {
+        if !self.has_room_for_request(device, taken) {
             return Err(discard(Rule::Capacity, SECTION_REQUESTS, here!()));
         }
         if self.is_copied(device) {

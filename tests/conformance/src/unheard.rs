@@ -149,7 +149,8 @@ impl Heard {
         }
         let was_host =
             self.is_host.get_mut(side).is_some_and(|is_host| std::mem::replace(is_host, is_full) && !is_full);
-        let is_of_a_name = self.was_given_a_name.get(side) == Some(&true);
+        // No message has to come before the group owner approves a group state on the host.
+        let is_of_a_name = !is_full && self.was_given_a_name.get(side) == Some(&true);
         if let Some(asked) = self.asked.get_mut(side) {
             if asked.iter().all(|waiting| waiting.record != record) {
                 asked.push(Asked { record, place, was_host, is_of_a_name });
@@ -615,6 +616,22 @@ mod tests {
             told.take_group_state(SECOND);
             assert!(!told.may_lack_keys(), "{names}");
         }
+    }
+
+    /// A group member whose last message was a display name packet becomes the host, and the group owner approves a group
+    /// state on it: the record of that is not one of the name, and what was lost before is no reason any more.
+    #[test]
+    fn a_group_state_of_a_host_is_none_of_the_name_that_came_before() {
+        let mut told = Told::new();
+        let _lost = told.answer();
+        let name = told.send_a_name();
+        told.give(name, None);
+        assert!(told.may_lack_keys());
+        told.ask_to_write(SECOND, OF_THE_HOST);
+        told.report(SECOND, ACCEPTED);
+        assert!(!told.may_lack_keys());
+        let _lost = told.answer();
+        assert!(told.may_lack_keys());
     }
 
     #[test]

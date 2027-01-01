@@ -363,7 +363,8 @@ The core takes the records given back with the first `cpb_core_start_session`, o
 the device a host without a group state, with the next `cpb_core_handle_timeout`. From the first
 record given back until then, more records may come whatever is polled in between, and a call that
 changes the device, its group, its codes or its records gives `CPB_STATUS_WRONG_STATE`, changes
-nothing and queues nothing. A new device that was given back its records therefore starts its
+nothing and queues nothing. `cpb_core_set_session_lifetime` and `cpb_core_set_receive_limit` change
+none of these: the core takes them then too. A new device that was given back its records therefore starts its
 session before it issues a code or begins its bootstrapping. The application calls
 `cpb_core_handle_timeout` only after it has given back the last record: the core cannot tell a host
 without a group state from a device whose other records are still to come, and a record that comes
@@ -528,7 +529,9 @@ gives no time for it: the application calls `cpb_core_handle_timeout` with the t
 write again. A host without a group state has no session, so only that call and a restart bring the
 request again. A raised count of failed attempts with a short bootstrapping code is not asked for
 again: the core makes no attempt whose count could not be written (Section 7.3), and the count is
-what it was before. A request that a later change of the group has made needless, such as a later
+what it was before. A device key whose write failed is not asked for again either: the core erases
+it, and the application gives the command again, which makes another key in a core that holds the
+key itself. A request that a later change of the group has made needless, such as a later
 group state or the next epoch, is not asked for again either, and a core that has stopped asks for
 nothing.
 
@@ -540,7 +543,8 @@ stored before the core acts on them or passes them on, and the count of failed a
 bootstrapping code before each attempt (Section 7.3). After a failed write, or a restart before the
 confirmation, the application gives back the record it holds, old or new; both are whole, and the
 core continues from either without sending anything twice under one number. A failed write of the
-boot count and the random seed leaves the session unannounced and the core without random values.
+boot count and the random seed leaves the session unannounced, and the core without random values
+unless the random seed of this startup was stored before (Section 2.5).
 The session stays unannounced until the application calls `cpb_core_start_session` or the core takes
 an announcement under its own key with a higher boot count; `cpb_core_handle_timeout` does not ask
 again for the write that a session waits for. Until then a host answers no new device: it discards
@@ -688,16 +692,18 @@ data packets and its application protocol ([GOALS], goals 3 and 4); it gives the
 The application sends the data packets with `cpb_core_send_data`, choosing each packet number, so
 that it can send a lost packet again; the core refuses a number beyond the declared length. The
 packet marked last has a number above every one sent and ends the transfer for the sender: once the
-core has sent it, it refuses every further packet of the transfer with `CPB_STATUS_TRANSFER_LIMIT`,
-whatever its number, the last packet itself included, so the application repeats a lost packet
-before it.
+application has given it, the core refuses every further packet of the transfer with
+`CPB_STATUS_TRANSFER_LIMIT`, whatever its number, the last packet itself included, so the
+application repeats a lost packet before it gives the last one.
 
 The core holds at most `max_queued_packets` outgoing data packets that the application has not
 polled. When the queue is full, `cpb_core_send_data` gives `CPB_STATUS_BLOCKED`. The core reports
 `CPB_EVENT_TRANSFER_WRITABLE` when a transfer is opened and whenever the queue has room again after
 `CPB_STATUS_BLOCKED`, with the number of packets it takes now and the lowest packet number not yet
-given. So the application gives data only as fast as the transport takes it, as a QUIC sender is
-limited by the flow control of its peer [RFC9000], and never holds more than the queue in memory.
+given. The core remembers the numbers given only within `receive_window` of the highest one: a
+number at least that far below it counts as given. So the application gives data only as fast as
+the transport takes it, as a QUIC sender is limited by the flow control of its peer [RFC9000], and
+never holds more than the queue in memory.
 
 A transfer ends before its last packet when the group state changes or either side restarts; the
 core reports `CPB_EVENT_TRANSFER_ENDED` with the reason, and the application starts the transfer
@@ -1489,7 +1495,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_SUSPENDED` | 11 | `CPB_ERROR_CLASS_RETRY_LATER` | The host has suspended the outgoing transfers of this device (goal 9). |
 | `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no group state certificate in this session yet, or, on the host, no group state of the epoch of the receiver yet, and sends no transfer (goal 9, format 9.5). |
 | `CPB_STATUS_NO_PEER_SESSION` | 13 | `CPB_ERROR_CLASS_RETRY_LATER` | The core holds no session of the named device. |
-| `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
+| `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the application already gave the last packet of the transfer (goal 4). |
 | `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer). |
 | `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
 | `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. Also when a bootstrapping code or a message in a group copy has a tail longer than the format allows (format 3.3). |

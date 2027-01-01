@@ -278,7 +278,7 @@ values = [
   { name = "CPB_STATUS_SUSPENDED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 11, description = "The host has suspended the outgoing transfers of this device (goal 9)." },
   { name = "CPB_STATUS_NOT_READY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 12, description = "The device holds no group state certificate in this session yet, or, on the host, no group state of the epoch of the receiver yet, and sends no transfer (goal 9, format 9.5)." },
   { name = "CPB_STATUS_NO_PEER_SESSION", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 13, description = "The core holds no session of the named device." },
-  { name = "CPB_STATUS_TRANSFER_LIMIT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 14, description = "The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4)." },
+  { name = "CPB_STATUS_TRANSFER_LIMIT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 14, description = "The packet number is beyond the declared transfer length, or the application already gave the last packet of the transfer (goal 4)." },
   { name = "CPB_STATUS_UNKNOWN_TRANSFER", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 15, description = "The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer)." },
   { name = "CPB_STATUS_NUMBER_EXHAUSTED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 16, description = "A number reached its largest value and does not wrap (format 13.2)." },
   { name = "CPB_STATUS_CAPACITY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 17, description = "A table of the core is full: the limits given to memory_size are reached. Also when a bootstrapping code or a message in a group copy has a tail longer than the format allows (format 3.3)." },
@@ -877,7 +877,7 @@ description = "Detail of CPB_EVENT_TRANSFER_WRITABLE."
 fields = [
   { name = "transfer", type = "cpb_transfer", description = "The outgoing transfer." },
   { name = "writable_packets", type = "uint32_t", description = "Data packets the core takes now without CPB_STATUS_BLOCKED; the length of the transfer does not limit it." },
-  { name = "next_packet_number", type = "uint32_t", description = "The lowest packet number the application has not yet given, from 1." },
+  { name = "next_packet_number", type = "uint32_t", description = "The lowest packet number the application has not yet given, from 1; a number at least receive_window below the highest one given counts as given." },
 ]
 
 [[struct]]

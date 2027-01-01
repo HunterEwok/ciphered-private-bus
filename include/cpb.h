@@ -282,8 +282,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_NO_PEER_SESSION = 13,
     /**
-     * The packet number is beyond the declared transfer length, or the transfer already sent its
-     * last packet (goal 4).
+     * The packet number is beyond the declared transfer length, or the application already gave the
+     * last packet of the transfer (goal 4).
      */
     CPB_STATUS_TRANSFER_LIMIT = 14,
     /**
@@ -2059,7 +2059,8 @@ typedef struct cpb_event_transfer_writable {
      */
     uint32_t writable_packets;
     /**
-     * The lowest packet number the application has not yet given, from 1.
+     * The lowest packet number the application has not yet given, from 1; a number at least
+     * receive_window below the highest one given counts as given.
      */
     uint32_t next_packet_number;
 } cpb_event_transfer_writable;

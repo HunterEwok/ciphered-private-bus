@@ -19,7 +19,6 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, approve_first_state, event_kinds, group_with_members, hosted_group, new_device, state_of,
     step_ok,
 };
-use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
     asks_to_store, holds_record, milliseconds, reported_kind, require_suites, required, run_for, sent_kinds,
     step_until_new_session, supported_suites,
@@ -345,8 +344,7 @@ fn short_code_window_closes_at_its_end() -> Result<(), Failure> {
     Ok(())
 }
 
-/// Issues a code on `host`, optionally closes the group, and checks that the code closes at its time
-/// with `CPB_CODE_TIME_PASSED`.
+/// Issues a code on a host in `state` and checks that the code closes at its time with `CPB_CODE_TIME_PASSED`.
 fn code_closes(test: &str, suite: cpb_cipher_suite, state: DeviceState) -> Result<(), Failure> {
     let mut world = World::new(SEED);
     let group = if state == HostWithoutCertificate {
@@ -358,9 +356,6 @@ fn code_closes(test: &str, suite: cpb_cipher_suite, state: DeviceState) -> Resul
     let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
     step_ok(&world, test, "api.md 7.2", call)?;
     let latest = world.now.saturating_add(milliseconds(CODE_VALID_SECONDS));
-    if state == HostAfterClosure {
-        close_group(&mut world, test, &group)?;
-    }
     let mark = world.mark();
     run_for(&mut world, CODE_VALID_SECONDS.saturating_mul(WATCHED_LENGTHS))?;
     let closed_at = world.time_of_event(Participant::Device(host), mark, |event| {
@@ -381,8 +376,8 @@ fn code_closes(test: &str, suite: cpb_cipher_suite, state: DeviceState) -> Resul
     )
 }
 
-/// The host, a host without a group state certificate and the host after the group closure each
-/// close a code when its time passes.
+/// The host and a host without a group state certificate each close a code when its time passes. The host after the
+/// group closure has no open code: `closure_ends_admission.rs`.
 ///
 /// Requirement: T-088
 #[test]
@@ -392,7 +387,7 @@ fn hosts_close_codes_at_their_time() -> Result<(), Failure> {
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
-        for state in [Host, HostWithoutCertificate, HostAfterClosure] {
+        for state in [Host, HostWithoutCertificate] {
             code_closes(TEST, suite, state)?;
         }
     }
@@ -458,7 +453,7 @@ fn keeps_no_code_or_window(
     let mark = world.mark();
     run_for(&mut world, QUIET_HORIZON_SECONDS)?;
     let window = reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED);
-    let host = matches!(state, HostWithoutCertificate | Host | HostAfterClosure);
+    let host = matches!(state, HostWithoutCertificate | Host);
     let code = !host && reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED);
     let rows: &[&str] = match state {
         HostWithoutGroupState => &["T-117"],

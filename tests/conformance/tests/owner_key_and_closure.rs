@@ -13,7 +13,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, OwnerKeys, owner_held_group};
+use cpb_conformance::captured::{Captured, OwnerKeys, flip, owner_held_group};
 use cpb_conformance::catalog::{rename_group, restart};
 use cpb_conformance::group::{
     Group, epochs_changed_to, event_kinds, group_with_members, next_group_state, settle_network, state_of, step_ok,
@@ -26,7 +26,7 @@ use cpb_conformance::observe::{
     CERTIFICATE, asked_to_write, group_states_taken, names_kind, require_suites, required, sent_kinds, supported_suites,
 };
 use cpb_conformance::runs::{RUN_TRANSFER_LENGTH, member_at, open_run_transfer, transfer_goes_through};
-use cpb_conformance::states::{DeviceState, Subject, discards, message_kind, reach, snapshot};
+use cpb_conformance::states::{DeviceState, Subject, discards, discards_naming, message_kind, reach, snapshot};
 use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
@@ -34,8 +34,8 @@ use cpb_simulator::storage::AfterPowerLoss;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
-    CPB_FIRST_GROUP_STATE_NUMBER, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
-    cpb_signing_key, cpb_status,
+    CPB_FIRST_GROUP_STATE_NUMBER, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_role, cpb_signing_key, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -148,6 +148,13 @@ impl Waiting {
     const ALL: [Self; 3] = [Self::ApprovedChange, Self::GroupCopy, Self::GroupCopyAfterRestart];
 }
 
+/// The signature of the update that the network brings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Signature {
+    Right,
+    Broken,
+}
+
 /// The group owner has approved an owner key update on the host, and the same update comes from the
 /// network before the group copy is saved: the host discards it and takes the update in the order of its
 /// approval, once the copy is saved, and stays the host (format 11.4).
@@ -162,21 +169,46 @@ fn an_update_being_made_is_not_taken_from_the_network() -> Result<(), Failure> {
     require_suites(TEST, &suites)?;
     let mut failed = Vec::new();
     for (suite, waiting) in suites.into_iter().flat_map(|suite| Waiting::ALL.map(|waiting| (suite, waiting))) {
-        if let Some(observed) = update_from_the_network(TEST, suite, waiting)? {
+        if let Some(observed) = update_from_the_network(TEST, suite, (waiting, Signature::Right))? {
             failed.push(observed);
         }
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// One case of the test above; gives what was observed if it failed.
-fn update_from_the_network(test: &str, suite: cpb_cipher_suite, waiting: Waiting) -> Result<Option<String>, Failure> {
+/// As above, and the update from the network has every field of the approved one but its signature, which does not
+/// verify: the host discards it for its signature.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_update_being_made_is_refused_under_a_wrong_signature() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/owner_key_and_closure.rs::an_update_being_made_is_refused_under_a_wrong_signature";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for (suite, waiting) in suites.into_iter().flat_map(|suite| Waiting::ALL.map(|waiting| (suite, waiting))) {
+        if let Some(observed) = update_from_the_network(TEST, suite, (waiting, Signature::Broken))? {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// One case of the two tests above; gives what was observed if it failed.
+fn update_from_the_network(
+    test: &str,
+    suite: cpb_cipher_suite,
+    (waiting, signature): (Waiting, Signature),
+) -> Result<Option<String>, Failure> {
     let mut world = World::new(SEED);
     let captured = Captured::attach(&mut world)?;
     let (group, owner) = owner_held_group(&mut world, test, &captured, suite)?;
     let host = group.host.device;
     let (next, after_next) = recovery_keys(&mut world, &group)?;
-    let update = captured.owner_message(&owner, "owner_key_update", [("after", json::hex(&after_next))])?;
+    let broken =
+        (signature == Signature::Broken).then(|| ("signed_changes", json::object([("owner_signature", flip())])));
+    let arguments = [("after", json::hex(&after_next))].into_iter().chain(broken);
+    let update = captured.owner_message(&owner, "owner_key_update", arguments)?;
     let before = state_of(&mut world, host)?;
     let mark = world.mark();
     world.store_policy.hold = true;
@@ -198,14 +230,20 @@ fn update_from_the_network(test: &str, suite: cpb_cipher_suite, waiting: Waiting
         Waiting::GroupCopy | Waiting::GroupCopyAfterRestart => GROUP_COPY,
     };
     let waits = asked_to_write(&world, host, awaited).is_some();
-    let claim = required(
-        test,
-        &["R-075"],
-        "format 11.4",
-        "the host discards the owner key update being made on it when it comes from the network before the group copy \
-         is saved, and changes nothing",
-    );
-    let discarded = discards(&mut world, claim, host, FOREIGN_ADDRESS, update)?;
+    let discarded = match signature {
+        Signature::Right => {
+            let expected = "the host discards the owner key update being made on it when it comes from the network \
+                            before the group copy is saved, and changes nothing";
+            let claim = required(test, &["R-075"], "format 11.4", expected);
+            discards(&mut world, claim, host, FOREIGN_ADDRESS, update)?
+        }
+        Signature::Broken => {
+            let expected = "the host discards the owner key update being made on it, given with a signature that does \
+                            not verify, with CPB_CHECK_SIGNATURE, and changes nothing";
+            let claim = required(test, &[], "format 6.5, 11.4; api.md A.5", expected);
+            discards_naming(&mut world, claim, host, FOREIGN_ADDRESS, update, cpb_check::CPB_CHECK_SIGNATURE)?
+        }
+    };
     world.store_policy.hold = false;
     world.left_unconfirmed.clear();
     world.answer_held_stores(host)?;
@@ -215,7 +253,7 @@ fn update_from_the_network(test: &str, suite: cpb_cipher_suite, waiting: Waiting
     let epochs = epochs_changed_to(&world, Participant::Device(host), mark);
     let sent = sent_kinds(&world, host, mark).iter().filter(|kind| **kind == OWNER_KEY_UPDATE).count();
     let observed = format!(
-        "{suite:?}, waiting for {waiting:?} (reached {waits}): the update from the network discarded {discarded}; then \
+        "{suite:?}, waiting for {waiting:?} (reached {waits}): the update, its signature {signature:?}, from the network discarded {discarded}; then \
          epochs {epochs:?} after {}, role {:?}, owner key updates sent {sent}",
         before.epoch, after.role
     );

@@ -116,6 +116,10 @@ enum Startup {
     ToldTheTime,
 }
 
+/// The events of the admission of new devices, which a host that took the group closure has ended (format 6.6, 8.1).
+const ADMITTING: [cpb_event_kind; 2] =
+    [cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD];
+
 /// The events of a step of a device: in the model each is a step of the bus the device takes.
 const TAKING: [cpb_event_kind; 9] = [
     cpb_event_kind::CPB_EVENT_SESSION_STARTED,
@@ -204,6 +208,10 @@ struct View {
     /// The epoch and number of the last group state an event told, which `state_epoch` and `accepted_number` leave
     /// behind where a snapshot shows a later one first.
     told_state: (u16, u32),
+    /// Its role as its events tell it: that of the group state it reported last, or of a snapshot while no event waits in
+    /// the core. An event that its application takes late came about in this role and not in that of the last snapshot.
+    /// None from a loss of power to the next snapshot.
+    told_role: Option<cpb_role>,
     /// Whether its application left events in the core at the last step: what is in force is then what the snapshots show,
     /// and the events follow later.
     events: Events,
@@ -213,6 +221,18 @@ struct View {
     held_state: HeldState,
     /// The host of the group states it held in each epoch, by its own snapshots.
     host_of_epoch: BTreeMap<u16, Vec<u8>>,
+}
+
+impl View {
+    /// The device gives the snapshot `state`, which shows its group.
+    fn shows(&mut self, state: cpb_core_state) {
+        if self.events == Events::Taken || self.told_role.is_none() {
+            self.told_role = Some(state.role);
+        }
+        self.last = Some(state);
+        self.snapshot_state_epoch = self.state_epoch;
+        self.startup = Startup::Done;
+    }
 }
 
 /// What a device showed of the keys of other devices when it was polled last and the time before.
@@ -375,6 +395,7 @@ impl Oracle {
                     view.startup = Startup::Loading;
                     view.held_state = HeldState::MayBeLater;
                     view.snapshot_given = false;
+                    view.told_role = None;
                     view.host = None;
                     view.sending = Sending::Allowed;
                     view.ready = false;
@@ -535,7 +556,10 @@ impl Oracle {
                 view.standing = Standing::Stopped;
                 view.host_records = HostRecords::Settled;
             }
-            cpb_event_kind::CPB_EVENT_HOST_LOST => view.host_records = HostRecords::Deleting,
+            cpb_event_kind::CPB_EVENT_HOST_LOST => {
+                view.host_records = HostRecords::Deleting;
+                view.told_role = Some(cpb_role::CPB_ROLE_MEMBER);
+            }
             cpb_event_kind::CPB_EVENT_GROUP_CLOSED => view.standing = Standing::Closing,
             cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
                 // The numbers of transfers begin again with a new group state (format 9.5), and
@@ -545,7 +569,7 @@ impl Oracle {
                 // A group member is ready again only with a certificate of the new group state
                 // (format 9.5; the bus model's `take_state`); a host that stays the host stays as it
                 // was.
-                let was_host = view.last.as_ref().is_some_and(|state| state.role == cpb_role::CPB_ROLE_HOST);
+                let was_host = view.told_role == Some(cpb_role::CPB_ROLE_HOST);
                 view.suspended.clear();
                 view.revoked.clear();
                 view.host = None;
@@ -554,6 +578,7 @@ impl Oracle {
                     if !was_host || *role != cpb_role::CPB_ROLE_HOST.0 {
                         view.ready = false;
                     }
+                    view.told_role = Some(cpb_role(*role));
                     // An owner key update ends the memory of the sessions of others also where it comes with a group
                     // state of the host, and also in a device whose own session had ended before (format 7.1, 7.5).
                     if view.last.as_ref().is_some_and(|last| *epoch > last.epoch) {
@@ -719,9 +744,7 @@ impl Oracle {
                 peer_boot_counts(view, device, shown_sessions, &mut broken);
             }
             if !shows_no_group_yet(view, &state) {
-                view.last = Some(state);
-                view.snapshot_state_epoch = view.state_epoch;
-                view.startup = Startup::Done;
+                view.shows(state);
             }
         }
         Ok(broken)
@@ -883,6 +906,14 @@ fn standing(view: &View, device: usize, kind: cpb_event_kind, broken: &mut Vec<B
             observed: format!("device {device} reported {kind:?} after it took the group closure"),
         });
     }
+    if view.standing == Standing::Closing && ADMITTING.contains(&kind) {
+        broken.push(Broken {
+            property: "group_closure_ends_the_admission_of_devices",
+            expected: "a host closes its open bootstrapping codes before it reports the group closure, and bootstraps no \
+                       device later",
+            observed: format!("device {device} reported {kind:?} after the group closure"),
+        });
+    }
 }
 
 /// A group state a device reports accepting: newer than the one it held, approved by the group
@@ -998,9 +1029,13 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
         });
         return;
     };
-    let own_role_host = view.last.as_ref().is_some_and(|state| state.role == cpb_role::CPB_ROLE_HOST);
-    // Between a restart or a new group state and the next snapshot the host is not known.
-    if !view.ready && !own_role_host && view.host.as_deref().is_some_and(|host| host != peer) {
+    let own_role_host = view.told_role == Some(cpb_role::CPB_ROLE_HOST);
+    // Between a restart or a new group state and the next snapshot the host is not known. An event taken late may be of
+    // the group state before, with the host of that one.
+    let was_its_host = view.events == Events::Left
+        && view.host_of_epoch.get(&view.told_state.0).is_some_and(|host| host.as_slice() == peer);
+    let is_from_another_member = !was_its_host && view.host.as_deref().is_some_and(|host| host != peer);
+    if !view.ready && !own_role_host && is_from_another_member {
         broken.push(Broken {
             property: "no_exchange_between_members_before_the_certificate",
             expected: "a group member accepts no packet of another group member before it holds a group state certificate in its session",
@@ -1406,6 +1441,15 @@ mod tests {
         Happening::Event(Event { kind, state_version: 0, detail })
     }
 
+    #[test]
+    fn a_code_closes_before_the_group_does() {
+        let of = |kind| event(kind, EventDetail::None);
+        let code = || of(cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED);
+        let group = || of(cpb_event_kind::CPB_EVENT_GROUP_CLOSED);
+        assert_eq!(broken_by(&mut oracle(), [code(), group()]), Vec::<&str>::new());
+        assert_eq!(broken_by(&mut oracle(), [group(), code()]), ["group_closure_ends_the_admission_of_devices"]);
+    }
+
     fn session_of(peer: &[u8]) -> Happening {
         let detail = EventDetail::Device { device: peer.to_vec(), display_name: Vec::new(), suspended: false };
         event(cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED, detail)
@@ -1474,6 +1518,40 @@ mod tests {
             let mut oracle = oracle();
             oracle.view(DEVICE).ready = false;
             assert_eq!(broken_by(&mut oracle, [session_of(peer), opened(peer)]), broken);
+        }
+    }
+
+    /// The application takes the events late: the snapshots show a group state of the next epoch with another host.
+    #[test]
+    fn a_setup_packet_told_late_is_judged_by_what_the_device_was_when_it_came() {
+        const NEXT_HOST: &[u8] = b"next host";
+        const BEFORE: &[&str] = &["no_exchange_between_members_before_the_certificate"];
+        let setups = [
+            (cpb_role::CPB_ROLE_HOST, OTHER_MEMBER, &[][..]),
+            (cpb_role::CPB_ROLE_MEMBER, CAPTURED_HOST, &[][..]),
+            (cpb_role::CPB_ROLE_MEMBER, OTHER_MEMBER, BEFORE),
+        ];
+        for (role_then, peer, broken) in setups {
+            let mut oracle = oracle();
+            oracle.approved.insert(IN_NEXT_EPOCH);
+            let view = oracle.view(DEVICE);
+            view.ready = false;
+            view.host_of_epoch.insert(IN_FIRST_EPOCH.epoch, CAPTURED_HOST.to_vec());
+            view.shows(cpb_core_state { role: role_then, ..Default::default() });
+            view.events = Events::Left;
+            view.host = Some(NEXT_HOST.to_vec());
+            view.shows(cpb_core_state {
+                role: cpb_role::CPB_ROLE_MEMBER,
+                epoch: IN_NEXT_EPOCH.epoch,
+                group_state_number: GROUP_STATE,
+                ..Default::default()
+            });
+            let told = [session_of(peer), opened(peer), accepted_state(IN_NEXT_EPOCH.epoch)];
+            assert_eq!(broken_by(&mut oracle, told), broken);
+            // In the group state accepted since, every one of them is another member.
+            let view = oracle.view(DEVICE);
+            view.host = Some(NEXT_HOST.to_vec());
+            assert_eq!(broken_by(&mut oracle, [session_of(peer), opened(peer)]), BEFORE);
         }
     }
 

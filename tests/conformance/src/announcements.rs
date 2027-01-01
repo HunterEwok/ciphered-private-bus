@@ -2,14 +2,15 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The session announcements of a captured device (format 7.1, 7.2, 7.5): those it sent, one of an
-//! earlier session made again, those held back from the network, and what a core holds of its session.
+//! earlier session made again, those held back from the network, and what a core holds of its session. And the
+//! second device that starts from a copy of the records of a core.
 
-use cpb_simulator::{Envelope, Participant, World};
+use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::cpb_message_kind;
 
 use crate::Failure;
 use crate::captured::{Captured, CapturedDevice, bytes_change, bytes_of};
-use crate::group::settle_network;
+use crate::group::{Group, settle_network, state_of, step_ok};
 use crate::json::{self, Value};
 use crate::observe::deliver_holding;
 use crate::states::message_kind;
@@ -103,6 +104,25 @@ pub fn announced_again(
     Ok(bytes_of(&answer, "bytes")?)
 }
 
+/// Starts a second device from a copy of the records of `device`, as a thief who copied its
+/// memory would (format 7.3, 12): it holds the same device key and begins a session with a boot
+/// count one above the one it copied. Gives its position and that boot count.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn start_copy(world: &mut World, test: &str, device: usize) -> Result<(usize, u32), Failure> {
+    let holder = world.devices.get(device).ok_or("no such device")?;
+    let config = holder.config.clone();
+    let records = holder.store.clone();
+    let copy = world.add_device("copy of a device", config);
+    world.restore_records(copy, &records)?;
+    let call = world.start_device(copy, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    let boot_count = state_of(world, copy)?.boot_count;
+    Ok((copy, boot_count))
+}
+
 /// Whether `envelope` carries a session announcement, addressed or not, with a line beside it or alone.
 #[must_use]
 pub fn is_announcement(envelope: &Envelope) -> bool {
@@ -132,6 +152,28 @@ pub fn release(world: &mut World, test: &str, held: &[Envelope]) -> Result<(), F
         }
     }
     settle_network(world, test)
+}
+
+/// A session announcement under the key of `device`, with the boot count of its session and another session public
+/// key, as a second holder of the key makes it.
+///
+/// # Errors
+///
+/// A device broke a rule of the interface, or the captured devices failed.
+pub fn announced_by_a_second_holder(
+    world: &mut World,
+    captured: &Captured,
+    (group, device): (&Group, usize),
+    holder: &CapturedDevice,
+) -> Result<Vec<u8>, Failure> {
+    let binding = captured.group_of(world, group)?;
+    captured.command(world, holder, "bind_group", [("group", binding)])?;
+    captured.quietly(world, holder, "start_session", [])?;
+    let boot_count = i128::from(state_of(world, device)?.boot_count);
+    let changes = json::object([("boot_count", Value::Number(boot_count))]);
+    let fields = [("changes", changes), ("fresh_session_key", Value::Bool(true))];
+    let answer = captured.command(world, holder, "announcement", fields)?;
+    alone(world, captured, holder, bytes_of(&answer, "bytes")?)
 }
 
 /// The boot count of the session of the device `reference` that the core `device` holds, if it holds one

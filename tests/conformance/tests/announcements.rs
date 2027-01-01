@@ -14,6 +14,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::announcements::start_copy;
 use cpb_conformance::catalog::{restart, update_owner_key};
 use cpb_conformance::group::{
     Group, approve_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
@@ -69,21 +70,6 @@ const fn announcement_row(state: DeviceState) -> &'static str {
         HostAfterClosure => "T-020",
         _ => "T-018",
     }
-}
-
-/// Starts a second device from a copy of the records of `device`, as a thief who copied its
-/// memory would (format 7.3, 12): it holds the same device key and begins a session with a boot
-/// count one above the one it copied. Gives its position and that boot count.
-fn start_copy(world: &mut World, test: &str, device: usize) -> Result<(usize, u32), Failure> {
-    let holder = world.devices.get(device).ok_or("no such device")?;
-    let config = holder.config.clone();
-    let records = holder.store.clone();
-    let copy = world.add_device("copy of a device", config);
-    world.restore_records(copy, &records)?;
-    let call = world.start_device(copy, Start::default())?;
-    step_ok(world, test, "api.md 3.1", call)?;
-    let boot_count = state_of(world, copy)?.boot_count;
-    Ok((copy, boot_count))
 }
 
 /// An announcement anyone on the network can make of one a device sent: the same bytes, with a boot

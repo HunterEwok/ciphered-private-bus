@@ -435,7 +435,8 @@ impl Standing {
                 (self.of_a_host(Place::Due, Place::Open, Place::Leftover), "format 11.6, 13.3")
             }
             cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST => {
-                (self.of_a_host(Place::Open, Place::Leftover, Place::Leftover), "format 8.5, 11.6")
+                let place = if self.role == HOST { Place::Open } else { Place::Leftover };
+                (place, "format 6.6, 8.5, 11.6")
             }
             cpb_record_kind::CPB_RECORD_RECOVERY_KEY_PROOF => {
                 (self.of_a_host(Place::Due, Place::Due, copied), "format 6.9, 11.2, 11.5, 11.6")
@@ -1063,6 +1064,14 @@ mod tests {
             host.compare_the_epochs(KEPT_UPDATES, HOSTED_EPOCHS);
             assert_eq!(host.found.len(), expected, "{:?}", host.found);
         }
+    }
+
+    #[test]
+    fn no_admission_request_outlives_the_group_closure() {
+        let request = cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST;
+        let place_in = |role| standing(role, GroupCopy::None).place_of(request).0;
+        assert_eq!(place_in(cpb_role::CPB_ROLE_HOST), Place::Open);
+        assert_eq!(place_in(cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE), Place::Leftover);
     }
 
     #[test]

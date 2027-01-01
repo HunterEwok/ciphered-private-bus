@@ -114,7 +114,8 @@ impl Incoming {
 /// The transfers of a device in its current session, as far as the history tells them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Transfers {
-    outgoing: BTreeSet<(Vec<u8>, u32)>,
+    /// How many of each name: the end of one may be reported after the next one of its name was opened.
+    outgoing: BTreeMap<(Vec<u8>, u32), usize>,
     incoming: BTreeMap<(Vec<u8>, u32), Incoming>,
     /// Calls that opened a transfer, and the setup packets seen of them.
     opened: usize,
@@ -149,9 +150,16 @@ impl Transfers {
         let name = (packet.receiver.clone(), packet.transfer_number);
         if packet.packet_number == SETUP_PACKET_NUMBER {
             self.setups = self.setups.saturating_add(1);
-            self.outgoing.insert(name);
+            let count = self.outgoing.entry(name).or_default();
+            *count = count.saturating_add(1);
         } else if packet.is_last {
-            self.outgoing.remove(&name);
+            self.outgoing_ends(&name);
+        }
+    }
+
+    fn outgoing_ends(&mut self, name: &(Vec<u8>, u32)) {
+        if let Some(count) = self.outgoing.get_mut(name) {
+            *count = count.saturating_sub(1);
         }
     }
 
@@ -175,7 +183,7 @@ impl Transfers {
             cpb_event_kind::CPB_EVENT_TRANSFER_ENDED
                 if *direction == cpb_transfer_direction::CPB_TRANSFER_OUTGOING.0 =>
             {
-                self.outgoing.remove(&name);
+                self.outgoing_ends(&name);
             }
             cpb_event_kind::CPB_EVENT_TRANSFER_ENDED => {
                 self.incoming.remove(&name);
@@ -188,7 +196,7 @@ impl Transfers {
     fn places_taken(&self) -> usize {
         let unseen = self.opened.saturating_sub(self.setups);
         let incoming = self.incoming.values().filter(|transfer| !transfer.is_whole()).count();
-        self.outgoing.len().saturating_add(incoming).saturating_add(unseen)
+        self.outgoing.values().sum::<usize>().saturating_add(incoming).saturating_add(unseen)
     }
 }
 

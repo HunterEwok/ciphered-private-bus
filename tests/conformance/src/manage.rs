@@ -115,7 +115,8 @@ fn hex_change(bytes: &[u8]) -> Value {
 }
 
 /// `changes` as `Owner.next_group_state` of `tools/cpb_device/owner.py` takes them.
-fn draft_changes(changes: &[Change<'_>]) -> Vec<(&'static str, Value)> {
+#[must_use]
+pub fn draft_changes(changes: &[Change<'_>]) -> Vec<(&'static str, Value)> {
     let mut members = Vec::new();
     let (mut removed, mut permissions) = (Vec::new(), Vec::new());
     for change in changes {
@@ -185,6 +186,8 @@ enum Fate {
 fn fate_of(world: &World, given: &GivenUpdate) -> Fate {
     let mut asked = BTreeSet::new();
     let mut fate = Fate::Waits;
+    // The application holds it, though the core was told that the write failed: a restart gives it back.
+    let mut is_held = false;
     let entries = world.history.get(given.place..).unwrap_or_default();
     for entry in entries.iter().filter(|entry| entry.participant == Participant::Device(given.device)) {
         match &entry.happening {
@@ -194,7 +197,9 @@ fn fate_of(world: &World, given: &GivenUpdate) -> Fate {
                 }
             }
             _ if fate == Fate::IsLost => return fate,
+            Happening::PowerLost if is_held => return Fate::IsStored,
             Happening::PowerLost => fate = Fate::IsLost,
+            Happening::CarriedOutYetFailed { store_id } => is_held |= asked.contains(store_id),
             Happening::StoreAsked { store_id, name, record: Some(_) }
                 if name.kind == cpb_record_kind::CPB_RECORD_APPROVED_CHANGE.0 =>
             {
@@ -763,6 +768,7 @@ mod tests {
         };
         let change = || ask(cpb_record_kind::CPB_RECORD_APPROVED_CHANGE);
         let answered = |written| Happening::Stored { store_id: STORE, written };
+        let held = || Happening::CarriedOutYetFailed { store_id: STORE };
         let left = |left| Happening::StoreAfterPowerLoss { store_id: STORE, left };
         for (happenings, fate) in [
             (vec![], Fate::Waits),
@@ -774,6 +780,8 @@ mod tests {
             (vec![change(), Happening::PowerLost, left(AfterPowerLoss::New)], Fate::IsStored),
             (vec![change(), Happening::PowerLost, left(AfterPowerLoss::Old)], Fate::IsLost),
             (vec![Happening::PowerLost, change(), answered(true)], Fate::IsLost),
+            (vec![change(), held(), answered(false)], Fate::Waits),
+            (vec![change(), held(), answered(false), Happening::PowerLost], Fate::IsStored),
             (vec![change(), answered(true), Happening::PowerLost], Fate::IsStored),
         ] {
             let mut world = World::new(0);

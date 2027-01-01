@@ -6,8 +6,9 @@
 //! The core asks for a record to be written or deleted; the application writes it whole and
 //! atomically and then confirms it. Between the request and the confirmation the power may fail:
 //! the application then gives back the record it holds, the old one or the new one, both whole.
-//! A write may also fail, and is then confirmed with `CPB_STATUS_STORAGE_FAILED`. The store holds
-//! the records as opaque bytes: their contents are the implementation's (format 15 and api.md 5.2
+//! A write or a deletion may also fail, and is then confirmed with `CPB_STATUS_STORAGE_FAILED`: the application
+//! holds the old record after it, or the new one, when storage failed once it had carried the request out. The
+//! store holds the records as opaque bytes: their contents are the implementation's (format 15 and api.md 5.2
 //! give only that a record begins with its kind and the version of its form). The group copy is the
 //! one record that leaves the device: its bytes are the `GroupCopy` message itself, with no kind and
 //! no version before it (format 11.5), and the application keeps it outside, and never gives it back
@@ -164,7 +165,8 @@ impl RecordStore {
     }
 
     /// Writes the request `store_id` whole, as an atomic write does, and forgets it; the caller then
-    /// confirms it to the core. Returns false if no such request waits.
+    /// confirms it to the core, with `CPB_STATUS_STORAGE_FAILED` if storage reports a failure all the same. Returns
+    /// false if no such request waits.
     pub fn commit(&mut self, store_id: u32) -> bool {
         let Some(position) = self.pending.iter().position(|pending| pending.store_id == store_id) else {
             return false;

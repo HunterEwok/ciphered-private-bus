@@ -729,15 +729,17 @@ fn member_of(world: &mut World, device: usize, name: &[u8]) -> Result<Member, Fa
     Ok(Member { device, key, reference, line: 0, name: name.to_vec() })
 }
 
-/// The power of `device` fails and it starts again from its records (api.md 3.1).
+/// The power of `device` fails and it starts again from its records. Given them back it shows whether it is a host
+/// without a group state, which begins no session (api.md 3.1): the records may say more than the core knew.
 fn starts_again(world: &mut World, device: usize) -> Result<(), Failure> {
-    let role = state_of(world, device)?.role;
     world.lose_power(device)?;
-    if role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
-        world.prepare_device(device, Start::default())?;
+    if !world.prepare_device(device, Start::default())?.is_ok() {
+        return Ok(());
+    }
+    if state_of(world, device)?.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
         world.tell_time(device, world.now)?;
     } else {
-        world.start_device(device, Start::default())?;
+        world.start_session(device)?;
     }
     Ok(())
 }

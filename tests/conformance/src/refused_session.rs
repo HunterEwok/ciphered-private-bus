@@ -4,8 +4,9 @@
 //! A session that a core cannot begin yet: the record of a new session needs a place in the table of
 //! `max_queued_outputs` places, and `cpb_core_start_session` returns `CPB_STATUS_CAPACITY` while the application
 //! has answered too few of the store requests, or has taken too few of the events, that hold them (api.md 5.2, 10).
-//! So does `cpb_core_handle_timeout` when it tells the core that the session lifetime has ended (api.md 4.2). The
-//! refusal changes nothing, and once the application has answered the same call begins the session.
+//! The refusal changes nothing, and once the application has answered the same call begins the session. No other call
+//! is refused so: `cpb_core_handle_timeout` ends a session at its time, and the next one begins when there is a place
+//! (api.md 4.2, `crate::without_room`).
 
 use cpb_simulator::device::Call;
 use cpb_simulator::storage::RecordName;
@@ -13,12 +14,12 @@ use cpb_simulator::world::{Entry, Happening};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_core_state, cpb_status};
 
-const BEGIN_A_SESSION: [&str; 2] = ["cpb_core_start_session", "cpb_core_handle_timeout"];
+const BEGINS_A_SESSION: &str = "cpb_core_start_session";
 
 /// Whether `call` refused a session for want of room.
 #[must_use]
 pub fn is_refused_session(call: &Call) -> bool {
-    BEGIN_A_SESSION.contains(&call.function) && call.status == cpb_status::CPB_STATUS_CAPACITY
+    call.function == BEGINS_A_SESSION && call.status == cpb_status::CPB_STATUS_CAPACITY
 }
 
 /// The call with which the application answers a store request.
@@ -135,19 +136,20 @@ mod tests {
     use cpb_simulator::{Participant, World};
     use cpb_sys::{cpb_record_kind, cpb_status};
 
-    use super::{BEGIN_A_SESSION, CONFIRM_STORE, had_no_place_left, is_refused_session};
+    use super::{BEGINS_A_SESSION, CONFIRM_STORE, had_no_place_left, is_refused_session};
     use crate::life_cycle_suite;
+
+    const TELL_TIME: &str = "cpb_core_handle_timeout";
 
     #[test]
     fn a_session_is_refused_for_want_of_room_only_while_every_place_is_taken() {
         const SEED: u64 = 1;
         const MARK: RecordMark = RecordMark { length: 1, hash: 1 };
         const PLACES: u32 = 3;
-        for function in BEGIN_A_SESSION {
-            let refusal = Call { function, status: cpb_status::CPB_STATUS_CAPACITY };
-            assert!(is_refused_session(&refusal));
-            assert!(!is_refused_session(&Call { status: cpb_status::CPB_STATUS_OK, ..refusal }));
-        }
+        let refusal = Call { function: BEGINS_A_SESSION, status: cpb_status::CPB_STATUS_CAPACITY };
+        assert!(is_refused_session(&refusal));
+        assert!(!is_refused_session(&Call { status: cpb_status::CPB_STATUS_OK, ..refusal }));
+        assert!(!is_refused_session(&Call { function: TELL_TIME, ..refusal }));
         for (asked, answered, has_no_place) in [(PLACES, 0, true), (PLACES, 1, false), (PLACES - 1, 0, false)] {
             let mut world = World::new(SEED);
             let mut config = DeviceConfig::new(life_cycle_suite());
@@ -183,8 +185,7 @@ mod tests {
         let seed = of(cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED);
         let asked = |store_id, name| Happening::StoreAsked { store_id, name, record: Some(MARK) };
         let call = |function, status| Happening::Call(Call { function, status });
-        let [begin, tell_time] = BEGIN_A_SESSION;
-        let taken = || call(begin, cpb_status::CPB_STATUS_OK);
+        let taken = || call(BEGINS_A_SESSION, cpb_status::CPB_STATUS_OK);
         let answered =
             || [Happening::Stored { store_id: FIRST, written: true }, call(CONFIRM_STORE, cpb_status::CPB_STATUS_OK)];
         let is_right = |input: Option<Happening>, later: Vec<Happening>| {
@@ -195,7 +196,7 @@ mod tests {
                 [Happening::Places(PLACES), asked(FIRST, seed), asked(SECOND, of(cpb_record_kind::CPB_RECORD_GROUP))];
             world.history.extend(waiting.into_iter().chain(input).map(note));
             let place = world.mark();
-            world.history.extend([call(tell_time, cpb_status::CPB_STATUS_CAPACITY)].into_iter().chain(later).map(note));
+            world.history.extend([call(TELL_TIME, cpb_status::CPB_STATUS_CAPACITY)].into_iter().chain(later).map(note));
             had_no_place_left(&world, place, device)
         };
         let comes_out = || answered().into_iter().chain([asked(AGAIN, seed)]).collect::<Vec<_>>();

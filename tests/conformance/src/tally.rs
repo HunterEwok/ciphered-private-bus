@@ -236,6 +236,9 @@ impl Watch {
                 Happening::Stored { store_id, written } => {
                     answered(&mut self.asked, *store_id, if *written { "carried_out" } else { "failed" });
                 }
+                Happening::CarriedOutYetFailed { store_id } => {
+                    answered(&mut self.asked, *store_id, "carried_out_yet_failed");
+                }
                 Happening::StoreAfterPowerLoss { store_id, left } => {
                     let is_carried_out = matches!(left, AfterPowerLoss::New);
                     let fate = if is_carried_out { "carried_out_at_a_power_loss" } else { "lost" };

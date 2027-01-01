@@ -5,12 +5,12 @@
 //! and the first write or deletion that a device asks for on the way fails, then in another run the second, and
 //! so on to the last; and at each of them the device loses its power: before the request is carried out,
 //! after, before the core learns of it, or before it while those that wait with it are carried out; or the request
-//! fails and the power is lost later, after one more request or when the device asks for none (api.md 5.2). Of
-//! requests that a device makes at once any may be carried out when the power fails: each choice among them has a
-//! run too. Each time the act comes about after it is done again. A device that lost a write and went on may hold
-//! other records than its state asks for until it starts again: then every device does, the group is still where
-//! the act led, and only then are the records looked at. At rest every device holds those of its state and takes
-//! its full load.
+//! fails and the power is lost later, after one more request or when the device asks for none (api.md 5.2); in some
+//! runs it fails so and is carried out all the same. Of requests that a device makes at once any may be carried out
+//! when the power fails: each choice among them has a run too. Each time the act comes about after it is done again.
+//! A device that lost a write and went on may hold other records than its state asks for until it starts again: then
+//! every device does, the group is still where the act led, and only then are the records looked at. At rest every
+//! device holds those of its state and takes its full load.
 //!
 //! The tests whose names begin with `long_store_faults_` take every request of the act of one scene each, in one
 //! cipher suite, so that they run side by side. The fuzzer takes one in each of its runs, of `INPUTS_OF_A_RUN`
@@ -369,6 +369,11 @@ fn long_store_faults_new_host_owner_key_update_not_saved_new_host() -> Result<()
     )
 }
 
+/// The ways in which the request of a run goes wrong.
+fn every_way() -> Vec<StoreFault> {
+    StoreFault::WAYS.into_iter().chain(StoreFault::CARRIED_OUT).collect()
+}
+
 /// What the run with the seed `seed` is about: the scenes one after another, each time around in the next suite of
 /// `suites` and in the next way to go wrong.
 fn subject_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<(cpb_cipher_suite, Scene, StoreFault)> {
@@ -378,9 +383,8 @@ fn subject_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<(cpb_cipher_suit
     let scene = Scene::STORING.get(fuzz::turn_of(number, 0, scenes, Scene::STORING.len())).copied()?;
     let in_every_suite = scenes.saturating_mul(u64::try_from(suites.len()).unwrap_or(u64::MAX));
     let rounds = number.checked_div(in_every_suite).unwrap_or(0);
-    let fault = StoreFault::WAYS
-        .get(fuzz::turn_of(number.saturating_add(rounds), number, scenes, StoreFault::WAYS.len()))
-        .copied()?;
+    let ways = every_way();
+    let fault = ways.get(fuzz::turn_of(number.saturating_add(rounds), number, scenes, ways.len())).copied()?;
     Some((suite, scene, fault))
 }
 
@@ -484,13 +488,13 @@ fn live_a_cycle(world: &mut World, test: &str, course: &mut Course, tally: &mut 
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{PlannedFault, SEED, Scene, StoreFault, Subject, subject_of, test_of};
+    use super::{PlannedFault, SEED, Scene, Subject, every_way, subject_of, test_of};
     use cpb_conformance::SUITES;
 
     #[test]
     fn a_run_is_found_by_its_name() {
         const REQUEST: u64 = 24;
-        for (scene, fault) in Scene::STORING.into_iter().zip(StoreFault::WAYS.into_iter().cycle()) {
+        for (scene, fault) in Scene::STORING.into_iter().zip(every_way().into_iter().cycle()) {
             for suite in SUITES {
                 let subject = Subject { suite, scene, planned: Some(PlannedFault { request: REQUEST, fault }) };
                 assert_eq!(Subject::named(&subject.to_string()), Some(subject), "{subject}");
@@ -515,7 +519,7 @@ mod tests {
     #[test]
     fn the_runs_in_a_row_meet_every_scene_in_every_suite_and_way() {
         let suites = SUITES.len();
-        let all = Scene::STORING.len().saturating_mul(suites).saturating_mul(StoreFault::WAYS.len());
+        let all = Scene::STORING.len().saturating_mul(suites).saturating_mul(every_way().len());
         let runs = u64::try_from(all).unwrap_or_default();
         let subjects = |runs: u64| -> BTreeSet<_> {
             let of = |run| subject_of(SEED ^ run, &SUITES);

@@ -6,7 +6,9 @@
 //! any record, as chance has it: most are carried out at once, some fail with `CPB_STATUS_STORAGE_FAILED`, some
 //! wait until a later step, and now and then all of a step fail. The power of a device fails at any moment,
 //! also while requests wait, each of which is then lost or carried out (api.md 5.2), and after a request that
-//! failed and before the core makes it again. Requests for one record are carried out in the order in which the
+//! failed and before the core makes it again. Half of the requests that fail are carried out all the same, so that the
+//! device starts again from a record of which its core was told that it is not written, or without one that it was
+//! told is not deleted. Requests for one record are carried out in the order in which the
 //! core made them; those for different records, in any order.
 //!
 //! The oracle of the bus model checks its properties after every step, and every call returns a status the text
@@ -59,7 +61,8 @@ use cpb_conformance::schedules::{
 use cpb_conformance::tally::{Stage, Tally, Weight};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
-use cpb_simulator::world::StorePolicy;
+use cpb_simulator::storage::RecordName;
+use cpb_simulator::world::{Entry, Happening, StorePolicy};
 use cpb_simulator::{Faults, NamePackets, Participant, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status};
 
@@ -83,6 +86,8 @@ const DUPLICATE_ONE_IN: u64 = 20;
 const FAILURE_ONE_IN: u64 = 8;
 /// One store request in this many waits for a later step.
 const WAIT_ONE_IN: u64 = 8;
+/// One in this many of those that fail is carried out all the same.
+const CARRIED_OUT_ONE_IN: u64 = 2;
 /// In one step in this many every store request that is answered fails.
 const STEP_OF_FAILURES_ONE_IN: u64 = 16;
 /// `StorePolicy::failure_one_in` under which every request fails.
@@ -248,16 +253,22 @@ fn all_devices(group: &Group, new: &NewDevices) -> Vec<(usize, Vec<u8>)> {
     members.iter().cloned().chain(arrived).collect()
 }
 
-/// The power of `device` fails and it starts again from the records it holds; a device that holds the record of
-/// its removal by the group owner starts as the stopped device it was (api.md 3.3, 7.4).
+/// The power of `device` fails and it starts again from the records it holds. One that had stopped starts stopped,
+/// and one that holds the record of its removal by the group owner may: the oracle says whether that is still in
+/// force (api.md 3.3, 7.4).
 fn starts_again(world: &mut World, device: usize) -> Result<(), String> {
+    let had_stopped = powered(world, device) && role_at(world, device)? == cpb_role::CPB_ROLE_STOPPED;
     world.lose_power(device)?;
     world.kept_at_deletion.retain(|(kept_by, _)| *kept_by != device);
     let records = world.devices.get(device).map(|holder| holder.store.names()).unwrap_or_default();
     let call = world.start_device(device, Start::default())?;
     let is_removed = records.iter().any(|name| name.kind == cpb_record_kind::CPB_RECORD_REMOVED.0);
-    let expected = if is_removed { cpb_status::CPB_STATUS_STOPPED } else { cpb_status::CPB_STATUS_OK };
-    if call.status == expected {
+    let is_lawful = match call.status {
+        cpb_status::CPB_STATUS_OK => !had_stopped,
+        cpb_status::CPB_STATUS_STOPPED => had_stopped || is_removed,
+        _ => false,
+    };
+    if is_lawful {
         return Ok(());
     }
     let named: Vec<String> = records.iter().map(|name| format!("kind {} index {}", name.kind, name.index)).collect();
@@ -422,10 +433,14 @@ fn decide(world: &mut World, random: &mut Random, group: &Group, new: &mut NewDe
     ))
 }
 
+fn role_at(world: &mut World, device: usize) -> Result<cpb_role, String> {
+    Ok(world.devices.get_mut(device).ok_or("no such device")?.state()?.role)
+}
+
 /// Whether `device` has power and is a group member or the host.
 fn is_in_a_group(world: &mut World, device: usize) -> Result<bool, String> {
     const ROLES: [cpb_role; 2] = [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST];
-    Ok(powered(world, device) && ROLES.contains(&world.devices.get_mut(device).ok_or("no such device")?.state()?.role))
+    Ok(powered(world, device) && ROLES.contains(&role_at(world, device)?))
 }
 
 /// The group owner approves a next group state while `device` hears of nobody; it then begins a new session, and the
@@ -515,9 +530,19 @@ fn requests_reported(world: &World, host: usize, since: usize) -> BTreeSet<Vec<u
         .collect()
 }
 
-/// After every device started again: the host holds the admission requests that it reported and nobody decided,
-/// and none of a device that its group state names; the group owner admits all of them. The new devices that
-/// the group state names are group members from here on.
+/// Where the host started from its records last.
+fn last_start_of(world: &World, host: usize) -> usize {
+    let is_a_start = |entry: &Entry| {
+        entry.participant == Participant::Device(host) && matches!(entry.happening, Happening::RecordsHeld(_))
+    };
+    world.history.iter().rposition(is_a_start).unwrap_or(0)
+}
+
+/// After every device started again: the host holds an admission request for each record of one that its application
+/// has, also of a device that the group owner refused before its record was deleted, and has reported each of them
+/// since; it holds none of a device that its group state names, and has lost none that it reported before and nobody
+/// decided. The group owner admits all of them. The new devices that the group state names are group members from here
+/// on.
 fn admits_all_that_wait(world: &mut World, test: &str, group: &mut Group, new: &NewDevices) -> Result<(), Failure> {
     let host = group.host.device;
     let begun = world.draft_begin(host)?;
@@ -533,24 +558,29 @@ fn admits_all_that_wait(world: &mut World, test: &str, group: &mut Group, new: &
     let is_named = |reference: &[u8]| named.iter().any(|member| member.reference == reference);
     let held: Vec<&[u8]> = requests.iter().map(|request| request.device.as_slice()).collect();
     let of_members = held.iter().filter(|reference| is_named(reference)).count();
-    let lost = requests_reported(world, host, new.host_since)
-        .iter()
-        .filter(|reference| !new.refused.contains(*reference) && !is_named(reference))
-        .filter(|reference| !held.contains(&reference.as_slice()))
-        .count();
+    let is_lost = |reference: &&Vec<u8>| {
+        !new.refused.contains(*reference) && !is_named(reference) && !held.contains(&reference.as_slice())
+    };
+    let lost = requests_reported(world, host, new.host_since).iter().filter(is_lost).count();
+    let told = requests_reported(world, host, last_start_of(world, host));
+    let untold = held.iter().filter(|reference| !told.contains(**reference)).count();
+    let records = world.devices.get(host).map_or(0, |holder| {
+        let is_a_request = |name: &RecordName| name.kind == cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST.0;
+        holder.store.records().filter(|(name, _)| is_a_request(name)).count()
+    });
     step(
         world,
         test,
-        "api.md 5.2, 8.3; format 8.5, 11.3",
-        "a host that starts from its records holds every admission request it reported with \
-         CPB_EVENT_ADMISSION_REQUEST_HELD that the group owner has not decided on, and none of a device that its \
-         group state names",
+        "api.md 5.2, 7.2, 8.3; format 8.5, 11.3",
+        "a host that starts from its records holds an admission request for each record of one, and reports each with \
+         CPB_EVENT_ADMISSION_REQUEST_HELD; among them is every one it reported before that the group owner has not \
+         decided on, and none is of a device that its group state names",
         &format!(
-            "{} requests held; of devices that the group state names {of_members}; reported, not decided and not \
-             held {lost}",
+            "{} requests held, {records} records of requests; of devices that the group state names {of_members}; not \
+             reported since the start {untold}; reported before, not decided and not held {lost}",
             held.len()
         ),
-        of_members == 0 && lost == 0,
+        (of_members, lost, untold, records) == (0, 0, 0, held.len()),
     )?;
     group.members.extend(named);
     if !requests.is_empty() {
@@ -605,6 +635,7 @@ fn play(
     let names = NamePackets::chosen(&mut random);
     world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true, names };
     world.store_policy.wait_one_in = WAIT_ONE_IN;
+    world.store_policy.carried_out_one_in = CARRIED_OUT_ONE_IN;
     let mark = world.mark();
     let mut new = NewDevices { host_since: mark, ..NewDevices::default() };
     let mut steps = Vec::new();

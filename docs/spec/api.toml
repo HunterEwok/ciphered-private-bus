@@ -262,7 +262,7 @@ description = "The largest value of every enumeration, so that every enumeration
 name = "cpb_status"
 group = "common"
 class_enum = "cpb_error_class"
-description = "The result of every function. A function that returns anything other than CPB_STATUS_OK or CPB_STATUS_EMPTY also queues a log record that tells the cause. The class of every status (cpb_status_class) is fixed in this description."
+description = "The result of every function. A function that returns anything other than CPB_STATUS_OK or CPB_STATUS_EMPTY also queues a log record that tells the cause; a call that cannot change a core gives its error only as its status, and CPB_STATUS_BLOCKED queues none (api.md 9.2). The class of every status (cpb_status_class) is fixed in this description."
 values = [
   { name = "CPB_STATUS_OK", class = "CPB_ERROR_CLASS_NONE", value = 0, description = "Done." },
   { name = "CPB_STATUS_EMPTY", class = "CPB_ERROR_CLASS_NONE", value = 1, description = "A poll function has nothing to give now. Not an error." },
@@ -744,7 +744,7 @@ fields = [
 [[struct]]
 name = "cpb_log_record"
 group = "common"
-description = "What happened and why. Every error a function returns, and every message the core discards, has one."
+description = "What happened and why. Every error a function returns from a call that can change a core, and every message the core discards, has one (api.md 9.2). The two texts it points to are static text of the library, valid in the run of the program that made the record."
 fields = [
   { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_log_record), set by the caller." },
   { name = "level", type = "cpb_log_level", description = "The weight of the record." },
@@ -1085,9 +1085,9 @@ name = "cpb_describe_log_record"
 group = "common"
 thread_safe = true
 returns = "cpb_status"
-description = "Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code."
+description = "Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code. The record is one that cpb_core_poll_log or cpb_core_last_error filled in the same run of the program, unchanged: the call reads the texts that section and source_location point to (api.md 9.3)."
 parameters = [
-  { name = "record", type = "const cpb_log_record *", description = "The record." },
+  { name = "record", type = "const cpb_log_record *", description = "The record, as the library filled it." },
   { name = "text", type = "char *", description = "The buffer for the text." },
   { name = "capacity", type = "size_t", description = "The size of the buffer in bytes." },
   { name = "length", type = "size_t *", description = "Receives the length of the text without the NUL, or the size needed if the buffer is too small." },

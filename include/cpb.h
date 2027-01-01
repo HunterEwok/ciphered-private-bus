@@ -212,8 +212,9 @@ extern "C" {
 
 /**
  * The result of every function. A function that returns anything other than CPB_STATUS_OK or
- * CPB_STATUS_EMPTY also queues a log record that tells the cause. The class of every status
- * (cpb_status_class) is fixed in this description.
+ * CPB_STATUS_EMPTY also queues a log record that tells the cause; a call that cannot change a core
+ * gives its error only as its status, and CPB_STATUS_BLOCKED queues none (api.md 9.2). The class of
+ * every status (cpb_status_class) is fixed in this description.
  */
 typedef enum cpb_status {
     /**
@@ -1681,8 +1682,9 @@ typedef struct cpb_store {
 } cpb_store;
 
 /**
- * What happened and why. Every error a function returns, and every message the core discards, has
- * one.
+ * What happened and why. Every error a function returns from a call that can change a core, and
+ * every message the core discards, has one (api.md 9.2). The two texts it points to are static text
+ * of the library, valid in the run of the program that made the record.
  */
 typedef struct cpb_log_record {
     /**
@@ -2463,9 +2465,11 @@ const char *cpb_status_text(cpb_status status);
 /**
  * Writes a description of a log record for people, NUL-terminated. In release mode it is the short
  * message of the status; in debug mode the cause follows under it: status, check, section and
- * underlying code. Thread-safe: may be called from any thread at any time.
+ * underlying code. The record is one that cpb_core_poll_log or cpb_core_last_error filled in the
+ * same run of the program, unchanged: the call reads the texts that section and source_location
+ * point to (api.md 9.3). Thread-safe: may be called from any thread at any time.
  *
- * @param record The record.
+ * @param record The record, as the library filled it.
  * @param text The buffer for the text.
  * @param capacity The size of the buffer in bytes.
  * @param length Receives the length of the text without the NUL, or the size needed if the buffer

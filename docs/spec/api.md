@@ -183,7 +183,9 @@ made on. An output is a buffer over the whole capacity stated for it, the place 
 or a number, or a structure the call fills. A call that breaks this returns
 `CPB_STATUS_INVALID_ARGUMENT` and writes nothing. The library compares the addresses as the call
 states them, so a capacity stated larger than the buffer is may reach another pointer of the call;
-a pointer to no bytes overlaps nothing.
+a pointer to no bytes overlaps nothing. A structure the call fills counts with the size it has in
+the version of the library, which is all the library writes, also when its `struct_size` states
+more (Section 2.3).
 
 With any other status than `CPB_STATUS_OK`, the bytes in the output buffers of a call have no
 meaning, and a length it gives back has one only with `CPB_STATUS_BUFFER_TOO_SMALL`.
@@ -1172,7 +1174,11 @@ failure is never reported as a bare general error: its record always names the c
 
 ### 9.3. Debug and Release
 
-`cpb_describe_log_record` writes a description of a log record for people.
+`cpb_describe_log_record` writes a description of a log record for people. It takes a record that
+`cpb_core_poll_log` or `cpb_core_last_error` filled in the same run of the program, unchanged: the
+fields `section` and `source_location` of a record point to static text of the library, which the
+call reads, so a record kept as bytes is not described in a later run or by another program. An
+application that keeps log records stores the two texts, not the pointers.
 
 - **Release mode.** The description is the short message of the status. The cause is only in the
   log record, which the application writes to its log.
@@ -1391,7 +1397,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_get_suite_lengths` | Common definitions | any | Copies the lengths of a cipher suite this build supports; CPB_STATUS_UNSUPPORTED_CIPHER_SUITE for another. |
 | `cpb_status_class` | Common definitions | any | What the application can do about a status. The class of a status never changes within a major version of the interface. For a number that is no status it is CPB_ERROR_CLASS_UNRECOVERABLE. |
 | `cpb_status_text` | Common definitions | any | A short polite message for a status, as static English text, for people; "Unknown status." for a number that is no status. |
-| `cpb_describe_log_record` | Common definitions | any | Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code. |
+| `cpb_describe_log_record` | Common definitions | any | Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code. The record is one that cpb_core_poll_log or cpb_core_last_error filled in the same run of the program, unchanged: the call reads the texts that section and source_location point to (api.md 9.3). |
 | `cpb_make_owner_key_pair` | Common definitions | any | Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key as bytes: an owner key, a recovery key or the confirming key of epoch 0. The library keeps neither key and wipes its working memory before it returns. The private key is in the form of the library and begins with the version of that form, as a record does; cpb_sign_with_owner_key takes it. A buffer that is too small gives CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |
 | `cpb_make_owner_key_pair_from_seed` | Common definitions | any | Makes the owner key pair that a seed determines (api.md 8.1), for a group owner who keeps the seed in place of the private key. The same seed gives the same key pair in every version and every build of the library. The library keeps neither the seed nor a key and wipes its working memory before it returns; the form of the keys and a buffer that is too small are as for cpb_make_owner_key_pair. CPB_STATUS_INVALID_ARGUMENT for a seed of another length than the cipher suite sets, or one that is outside the range of its private keys: the application takes another seed. The seed comes from a random source suited for keys and is kept as a private key is (FIPS 204, 3.6.3); FIPS 204 and FIPS 205 leave making a key pair from a given seed to testing, so a build that needs validation against them leaves this function out, with its part of the library (CPB_BUILD_FEATURE_KEY_IN_LIBRARY). |
 | `cpb_sign_with_owner_key` | Common definitions | any | Signs the content of a signature request with a private key of the group owner that the application gives as bytes. The key is in the memory of the library only during the call, and the library wipes its working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. |

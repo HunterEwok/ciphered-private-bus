@@ -10,8 +10,8 @@
 
 use std::collections::BTreeMap;
 
-use cpb_simulator::Participant;
 use cpb_simulator::world::{Entry, Happening};
+use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_event_kind, cpb_record_kind};
 
 use crate::owed::Finding;
@@ -36,8 +36,16 @@ pub struct ReadyTold {
 }
 
 impl ReadyTold {
+    /// Looks at the `entries` of a step of `world`.
+    pub fn sees_from(&mut self, world: &World, entries: &[Entry]) {
+        for (device, _) in world.devices.iter().enumerate().filter(|(_, holder)| holder.leaves_events) {
+            self.leaves_events(device);
+        }
+        self.sees(entries);
+    }
+
     /// Looks at the `entries` of a step.
-    pub fn sees(&mut self, entries: &[Entry]) {
+    fn sees(&mut self, entries: &[Entry]) {
         for entry in entries {
             let Participant::Device(position) = entry.participant else { continue };
             let told = self.devices.entry(position).or_default();
@@ -76,6 +84,14 @@ impl ReadyTold {
         let told = self.devices.entry(device).or_default();
         if *told == Told::Unknown {
             *told = Told::All;
+        }
+    }
+
+    /// The application of a device leaves its events in the core: one that any call makes may wait there.
+    fn leaves_events(&mut self, device: usize) {
+        let told = self.devices.entry(device).or_default();
+        if *told == Told::All {
+            *told = Told::Unknown;
         }
     }
 
@@ -148,5 +164,10 @@ mod tests {
         told.rests(DEVICE);
         told.sees(&[asks_for_a_session(), event(ready)]);
         assert!(told.finding().is_some(), "every event was taken before the request");
+        told.sees(&[event(started)]);
+        told.rests(DEVICE);
+        told.leaves_events(DEVICE);
+        told.sees(&[asks_for_a_session(), event(ready)]);
+        assert!(told.finding().is_none(), "the application had left its events before the request");
     }
 }

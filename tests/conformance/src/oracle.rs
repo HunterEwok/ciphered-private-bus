@@ -368,7 +368,7 @@ impl Oracle {
         self.stops.sees(&entries);
         self.requests_told.sees(&entries);
         self.ends_told.sees(&entries);
-        self.ready_told.sees(&entries);
+        self.ready_told.sees_from(world, &entries);
         self.position = world.history.len();
         for (place, entry) in entries.iter().enumerate() {
             if let Participant::Device(device) = entry.participant {

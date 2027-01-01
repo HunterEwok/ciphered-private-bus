@@ -2275,6 +2275,17 @@ impl World {
         deadline <= self.now && self.devices.get(position).is_some_and(Device::leaves_outputs)
     }
 
+    /// The deadlines that devices can be told, each with its device. One without power has none, nor has one whose
+    /// application leaves outputs in the core.
+    fn deadlines_to_tell(&self) -> impl Iterator<Item = (u64, usize)> + '_ {
+        let given = self.deadlines.iter().enumerate();
+        let given = given.filter_map(|(position, deadline)| deadline.map(|time| (time, position)));
+        given.filter(|(time, position)| {
+            self.devices.get(*position).is_some_and(Device::is_powered)
+                && !self.waits_for_its_application(*position, *time)
+        })
+    }
+
     /// Moves the time to the earliest deadline of a device and tells that device; false if no
     /// device has one. A device whose application leaves outputs in the core has none.
     ///
@@ -2282,13 +2293,7 @@ impl World {
     ///
     /// The device broke a rule of the interface.
     pub fn advance_to_next_deadline(&mut self) -> Result<bool, String> {
-        let next = self
-            .deadlines
-            .iter()
-            .enumerate()
-            .filter_map(|(position, deadline)| deadline.map(|time| (time, position)))
-            .filter(|(time, position)| !self.waits_for_its_application(*position, *time))
-            .min();
+        let next = self.deadlines_to_tell().min();
         let Some((time, position)) = next else {
             return Ok(false);
         };
@@ -2298,6 +2303,13 @@ impl World {
         self.called(Participant::Device(position), call);
         self.settle(Participant::Device(position))?;
         Ok(true)
+    }
+
+    /// Whether the deadline of a device has come that was not told so: `advance_to_next_deadline` tells one device at a
+    /// time, and others may have the same deadline.
+    #[must_use]
+    pub fn has_a_due_deadline(&self) -> bool {
+        self.deadlines_to_tell().any(|(time, _)| time <= self.now)
     }
 
     /// Tells one device the time `time` with `cpb_core_handle_timeout`, whether or not it asked for

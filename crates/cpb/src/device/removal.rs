@@ -122,7 +122,8 @@ impl Core<'_> {
     /// Host: the answer to a session announcement from `from` of a device that no line of the
     /// group state it hosts names: a `KeyNotInGroup`, once for that session of the key in this session
     /// (format 7.6, item 1). The host cannot check `announcement`: it has no key to check it with. One of a
-    /// session before one it took in its own session gets no answer (format 7.5).
+    /// session before one it took in its own session gets no answer (format 7.5), nor does one of an epoch from
+    /// which the host does not hold every owner key update.
     pub(super) fn answer_not_in_group(
         &mut self,
         from: &TransportAddress,
@@ -134,13 +135,15 @@ impl Core<'_> {
         if self.hosted.is_none() {
             return Err(discard(Rule::LineNotHeld, here!()));
         }
-        if self.served_groups().group(announcement.epoch())?.is_none()
-            || !self.can_show_absence_in(announcement.epoch())
-        {
+        // The next message of such a device fails the same check.
+        if !self.can_bring_from(announcement.epoch()) {
             return Err(discard(Rule::Epoch, here!()));
         }
         if self.is_before_session_taken(device, announcement.boot_count()) {
             return Err(discard(Rule::Session, here!()));
+        }
+        if !self.can_show_absence_in(announcement.epoch()) {
+            return Err(discard(Rule::Epoch, here!()));
         }
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
         self.check_answer_owed(device, session, Step::NotInGroup).map_err(|rule| discard(rule, here!()))?;

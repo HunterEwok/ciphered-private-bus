@@ -59,7 +59,7 @@ use super::names::{RecordKind, Rule, StopReason};
 use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, MemberKey, Refusal};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal};
-use super::session::{Announcing, held_group};
+use super::session::{AnnouncementSignature, Announcing, held_group};
 use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::transmit::Destination;
@@ -164,6 +164,9 @@ enum CopiedState {
         boot_count: Number,
         /// The bytes of the record written.
         written: usize,
+        /// Whether the evidence asks by itself for the signature of the `SessionAnnouncement` of a session that
+        /// was announced before the device held a group: once, if the application cancels that request.
+        asks: bool,
     },
     /// The evidence about the own key is whole, `length` bytes in the place of the slot, and its record
     /// is to be asked for: as the table of records has room, or once more after it failed.
@@ -430,13 +433,14 @@ impl Core<'_> {
         let own_boot_count = self.session.map_or(self.boot_count, |session| Some(session.boot_count));
         match Some(boot_count).cmp(&own_boot_count) {
             core::cmp::Ordering::Less => return Err(discard(Rule::Session, here!())),
-            // The own announcement come back, or one of a session that has ended.
-            core::cmp::Ordering::Equal if self.session.is_none_or(|session| received == session.reference) => {
+            // The own announcement come back, or that of the last session, which has ended.
+            core::cmp::Ordering::Equal if self.may_have_announced(boot_count, received) => {
                 return Err(discard(Rule::Session, here!()));
             }
             _ => {}
         }
-        if self.session.is_none() && self.awaited_boot_count().is_some() {
+        let is_higher = Some(boot_count) > own_boot_count;
+        if is_higher && self.session.is_none() && self.awaited_boot_count().is_some() {
             // The evidence is held, and the boot count it waits for could not be written: once more.
             return if self.begin_session_if_possible()? { Ok(()) } else { Err(discard(Rule::Capacity, here!())) };
         }
@@ -447,10 +451,11 @@ impl Core<'_> {
         let slot = self.own_copied_slot();
         let written = self.write_own_evidence_start(slot, announcement)?;
         let entry = self.copied_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
-        *entry = CopiedSlot { device: own, state: CopiedState::AwaitingOwn { boot_count, written } };
+        *entry = CopiedSlot { device: own, state: CopiedState::AwaitingOwn { boot_count, written, asks: true } };
         // The boot count is raised to that of the announcement, and a session announced with it (format
-        // 7.3): the next session takes the boot count the evidence waits for.
-        if Some(boot_count) > own_boot_count {
+        // 7.3): the next session takes the boot count the evidence waits for. Without a session, one with the
+        // own boot count waits for the next session, which no message begins (`api.md` 5.2).
+        if is_higher {
             match self.begin_session_if_possible() {
                 Ok(true) => {}
                 begun => {
@@ -463,28 +468,50 @@ impl Core<'_> {
         Ok(self.complete_own_evidence()?)
     }
 
-    /// The boot count of the own session that evidence about the own key waits for, if no session was
-    /// announced with it yet: the next session takes it too, so that the evidence is made whichever
-    /// session is the first to be announced.
+    /// Whether the session with `boot_count` and the session reference `received` may be one this device
+    /// announced. Without a session that is the last one announced since the start, and any session with the
+    /// boot count given back at the start: no record says with which key it was announced, if it was.
+    fn may_have_announced(&self, boot_count: Number, received: KeyReference) -> bool {
+        match self.session {
+            Some(session) => received == session.reference,
+            None => {
+                self.loaded_boot_count == Some(boot_count) || self.announced_session == Some((boot_count, received))
+            }
+        }
+    }
+
+    /// The boot count of the own session that evidence about the own key waits for, if no `SessionAnnouncement`
+    /// was signed with it yet: the next session takes it too, so that the evidence is made whichever session is
+    /// the first to have it. That of a session announced as that of a new device alone is not signed.
     pub(super) fn awaited_boot_count(&self) -> Option<Number> {
         let CopiedState::AwaitingOwn { boot_count, .. } = self.copied_table.get(self.own_copied_slot())?.state else {
             return None;
         };
         let announced = self.session.is_some_and(|session| {
-            session.boot_count == boot_count && matches!(session.announcing, Announcing::Made { .. })
+            session.boot_count == boot_count
+                && matches!(session.announcing, Announcing::Made { .. })
+                && session.signature == AnnouncementSignature::Session
         });
         (!announced).then_some(boot_count)
     }
 
-    /// The own session ends: evidence about the own key that waits for its `SessionAnnouncement` goes if
-    /// the session was announced as that of a new device alone, since no other session takes its boot count.
-    pub(super) fn end_awaited_session(&mut self) {
-        let awaits = self
-            .copied_table
+    /// Whether evidence about the own key asks for the signature of the `SessionAnnouncement` of the own
+    /// session, which completes it.
+    pub(super) fn evidence_asks_for_announcement(&self) -> bool {
+        self.copied_table
             .get(self.own_copied_slot())
-            .is_some_and(|slot| matches!(slot.state, CopiedState::AwaitingOwn { .. }));
-        if awaits && self.awaited_boot_count().is_none() {
-            self.free_own_slot();
+            .is_some_and(|slot| matches!(slot.state, CopiedState::AwaitingOwn { asks: true, .. }))
+            && self.awaited_boot_count() == self.session.map(|session| session.boot_count)
+    }
+
+    /// The application cancelled the signature of that announcement: the evidence waits for the next message
+    /// that needs it, or for the next session.
+    pub(super) fn stop_asking_for_announcement(&mut self) {
+        let slot = self.own_copied_slot();
+        if let Some(CopiedState::AwaitingOwn { asks, .. }) =
+            self.copied_table.get_mut(slot).map(|entry| &mut entry.state)
+        {
+            *asks = false;
         }
     }
 
@@ -998,7 +1025,8 @@ impl Core<'_> {
     /// table of records has room.
     pub(super) fn complete_own_evidence(&mut self) -> Result<(), Failure> {
         let slot = self.own_copied_slot();
-        let Some(CopiedState::AwaitingOwn { boot_count, written }) = self.copied_table.get(slot).map(|slot| slot.state)
+        let Some(CopiedState::AwaitingOwn { boot_count, written, .. }) =
+            self.copied_table.get(slot).map(|slot| slot.state)
         else {
             return Ok(());
         };

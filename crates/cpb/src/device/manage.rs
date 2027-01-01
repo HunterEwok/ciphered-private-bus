@@ -18,8 +18,8 @@
 //!
 //! The creation of a group and a group copy taken on this device ([`super::take_copy`]) have no copy
 //! to give: they go from the signature, or from the checks, to the last stage. The record of what was
-//! approved is deleted last. A failed write of it undoes the approval; every later record is written
-//! again at the next `cpb_core_handle_timeout`, when a session begins, or after a restart.
+//! approved is deleted last. A record of these whose write failed is written again, with the same bytes,
+//! at the next `cpb_core_handle_timeout`, when a session begins, or after a restart.
 
 use super::approved::{
     ApprovedChange, ApprovedUpdate, decode_approved_change, decode_recovery_key_proof, encode_recovery_key_proof,
@@ -255,6 +255,11 @@ impl Management {
     /// Whether the records of what the core is to hold are being written.
     pub(super) fn is_taking(&self) -> bool {
         self.change.is_some_and(|change| matches!(change.step, Step::Taking(_)))
+    }
+
+    /// Whether one of those records is written.
+    pub(super) fn has_begun_taking(&self) -> bool {
+        self.change.is_some_and(|change| matches!(change.step, Step::Taking(written) if written > 0))
     }
 }
 

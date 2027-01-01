@@ -20,8 +20,9 @@ use super::records::ONLY_INDEX;
 use super::unit_chain::{FIRST_LINE, ready_nodes_with};
 use super::unit_group_support::{TEST_EPOCH, TestGroup, confirming_key_pair};
 use super::unit_pipes_support::*;
+use super::unit_removal::{REMOVING, absence_host_line, without_first};
 use super::unit_session_support::{SESSION_LOAD_PART, START, keyed_core};
-use super::unit_state::{EARLIER, LATER, anyone, confirm_with, state_config};
+use super::unit_state::{EARLIER, LATER, anyone, confirm_with, host_line_message, numbered, state_config};
 use super::unit_support::*;
 use crate::codec::{MAX_TAIL_LENGTH, OWN_MINOR_VERSION};
 use crate::crypto::suite_crypto;
@@ -129,6 +130,32 @@ fn an_end_whose_record_fails_is_asked_for_again_as_time_passes_or_its_message_co
     assert_goes_on(&mut nodes[FIRST]);
     nodes[FIRST].core.handle_timeout(MESSAGE_TIME).unwrap();
     assert_ends(&mut nodes[FIRST], RecordKind::GroupClosure, StopReason::GroupClosed);
+}
+
+#[test]
+fn a_group_closure_whose_record_failed_stays_when_a_later_group_state_or_a_removal_is_taken() {
+    for removed in [false, true] {
+        let mut memories = memories(&state_config(), DEVICES);
+        let (mut nodes, group) = ready_nodes(&mut memories);
+        give(&mut nodes[FIRST].core, &anyone(), &group.group_closure()).unwrap();
+        confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
+        let change = if removed {
+            let removing = without_first(&nodes, REMOVING).naming_recovery_key();
+            absence_host_line(&removing, &removing.absence_positions(&nodes[FIRST].public))
+        } else {
+            host_line_message(&numbered(group, LATER), FIRST_LINE)
+        };
+        let member = &mut nodes[FIRST];
+        give(&mut member.core, &anyone(), &change).unwrap();
+        if !removed {
+            confirm_with(&mut member.core, Status::Ok);
+            assert_eq!(member.core.state().group_state_number, Some(LATER));
+            member.core.handle_timeout(MESSAGE_TIME).unwrap();
+        }
+        let asked = confirm_with(&mut member.core, Status::Ok);
+        assert_eq!(asked, [(RecordKind::GroupClosure, ONLY_INDEX)], "{removed}");
+        assert_eq!(member.core.state().stop_reason, StopReason::GroupClosed);
+    }
 }
 
 #[test]

@@ -33,8 +33,8 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    AnyMessage, LineIndex, MAX_EPOCH, MESSAGE_HEADER_LENGTH, MessageKind, Number, PacketContent, SetupPacketContent,
-    split_signature,
+    AnyMessage, LineIndex, MAX_EPOCH, MESSAGE_HEADER_LENGTH, MessageKind, Number, PacketContent, SessionAnnouncement,
+    SetupPacketContent, split_signature,
 };
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -207,6 +207,50 @@ fn a_group_closure_takes_the_place_of_a_change_whose_record_failed() {
         assert_eq!(confirm_with(core, Status::Ok), [(RecordKind::GroupClosure, ONLY_INDEX)]);
         assert_eq!(core.state().stop_reason, StopReason::GroupClosed);
     }
+}
+
+#[test]
+fn an_end_whose_record_failed_is_dropped_only_once_the_group_of_the_next_epoch_is_held() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, earlier, next) = ready_nodes(&mut memories);
+    let core = &mut nodes[FIRST].core;
+    let asked_for_closure = |asked: &[(RecordKind, u32)]| asked.contains(&(RecordKind::GroupClosure, ONLY_INDEX));
+    give(core, &anyone(), &earlier.group_closure()).unwrap();
+    assert!(asked_for_closure(&confirm_with(core, Status::StorageFailed)));
+    give(core, &anyone(), &earlier.owner_key_update(&next)).unwrap();
+    assert_eq!(confirm_with(core, Status::StorageFailed), [(RecordKind::Group, ONLY_INDEX)]);
+    assert!(core.pending_ending.is_some(), "the next epoch is not held yet");
+    core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert!(!asked_for_closure(&confirm_with(core, Status::Ok)));
+    assert_eq!(core.state().epoch, NEXT_EPOCH);
+    core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert!(!asked_for_closure(&confirm_with(core, Status::Ok)));
+    assert_eq!((core.state().role, core.pending_ending), (Role::Member, None));
+}
+
+#[test]
+fn a_copy_announced_in_the_next_epoch_stops_a_device_whose_boot_count_there_was_not_written() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, earlier, next) = ready_nodes(&mut memories);
+    let core = &mut nodes[FIRST].core;
+    core.start_session(MESSAGE_TIME).unwrap();
+    confirm_with(core, Status::Ok);
+    let own = poll_message(core).unwrap().bytes;
+    give(core, &anyone(), &earlier.owner_key_update(&next)).unwrap();
+    fail_record(core, RecordKind::BootCountAndSeed);
+    assert_eq!((core.state().epoch, core.session.is_none()), (NEXT_EPOCH, true));
+    // Its copy moved into that epoch too, and its session there was announced.
+    let boot_count = session_in(&own).boot_count.plus(1);
+    let copy = SessionAnnouncement { epoch: NEXT_EPOCH, boot_count, ..session_in(&own) };
+    let copy = signed_again(&nodes[FIRST], &next, &copy);
+    let node = &mut nodes[FIRST];
+    give(&mut node.core, &anyone(), &copy).unwrap();
+    // It announces its own session with that boot count, writes the evidence and stops.
+    assert_eq!(confirm_with(&mut node.core, Status::Ok)[0], (RecordKind::BootCountAndSeed, ONLY_INDEX));
+    assert_eq!(session_in(&poll_message(&mut node.core).unwrap().bytes).boot_count, boot_count);
+    confirm_with(&mut node.core, Status::Ok);
+    node.take_events();
+    assert_eq!(node.core.state().stop_reason, StopReason::OwnKeyCopied);
 }
 
 #[test]

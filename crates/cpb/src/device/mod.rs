@@ -1004,6 +1004,10 @@ pub struct Core<'m> {
     boot_count: Option<Number>,
     /// The highest boot count known to be in nonvolatile memory, if any is.
     stored_boot_count: Option<Number>,
+    /// The boot count given back at the start: the core may have announced a session with it before.
+    loaded_boot_count: Option<Number>,
+    /// The boot count and the session reference of the last session announced since the start.
+    announced_session: Option<(Number, KeyReference)>,
     boot_record_loaded: bool,
     /// The number of the group state that removed the device, from its record given back
     /// (format 7.6).
@@ -1148,6 +1152,8 @@ impl<'m> Core<'m> {
             device_key: None,
             boot_count: None,
             stored_boot_count: None,
+            loaded_boot_count: None,
+            announced_session: None,
             boot_record_loaded: false,
             removed_by: None,
             polled_code_number: KeyReference::default(),
@@ -1598,8 +1604,8 @@ impl<'m> Core<'m> {
                 let (boot_count, persistent) =
                     records::decode_boot_count_and_seed(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
                 self.random.load(persistent);
-                self.boot_count = boot_count;
-                self.stored_boot_count = boot_count;
+                (self.boot_count, self.stored_boot_count) = (boot_count, boot_count);
+                self.loaded_boot_count = boot_count;
                 self.boot_record_loaded = true;
                 Ok(())
             }
@@ -2275,11 +2281,11 @@ impl<'m> Core<'m> {
         self.retry_managed_records();
         self.retry_kept_records();
         self.retry_certificate_records();
+        self.retry_ending();
         self.next_records_wait = false;
         self.retry_evidence_records();
         self.group_record.retry();
         self.name_records.retry();
-        self.retry_ending();
         self.retry_admission_requests();
         self.retry_shown_records();
         self.short_code.retry_records();
@@ -2924,6 +2930,8 @@ impl<'m> Core<'m> {
         self.device_key = None;
         self.boot_count = None;
         self.stored_boot_count = None;
+        self.loaded_boot_count = None;
+        self.announced_session = None;
         self.boot_record_loaded = false;
         self.removed_by = None;
         self.polled_code_number = KeyReference::default();

@@ -251,7 +251,6 @@ impl Core<'_> {
         self.areas.session_public.zeroize();
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
-        self.end_awaited_session();
         self.session = None;
         self.end_session_of_certificates();
         // A certificate that waits for its group state to be written is not taken yet, and ends with
@@ -445,6 +444,7 @@ impl Core<'_> {
             AnnouncementSignature::NewDevice
         });
         self.set_announcing(Announcing::Made { queued: true });
+        self.announced_session = self.session.map(|session| (session.boot_count, session.reference));
         self.report(Event::SessionStarted)?;
         self.step(SECTION_SESSION, here!());
         self.complete_own_evidence()
@@ -611,11 +611,13 @@ impl Core<'_> {
     }
 
     /// Asks for the signature of the `SessionAnnouncement` of a session announced before the device
-    /// held a group, once a message that carries it waits to be sent: the number of the request and
-    /// the length of its content.
+    /// held a group, once a message that carries it waits to be sent or evidence about the own key waits for
+    /// it: the number of the request and the length of its content.
     fn next_group_announcement_request(&mut self) -> Result<Option<(u32, usize)>, Failure> {
         let Some(session) = self.session_signed_as_new_device() else { return Ok(None) };
-        let waited_for = session.announcing == (Announcing::Made { queued: true }) || self.owes_state_shown();
+        let waited_for = session.announcing == (Announcing::Made { queued: true })
+            || self.owes_state_shown()
+            || self.evidence_asks_for_announcement();
         if !waited_for {
             return Ok(None);
         }
@@ -751,6 +753,7 @@ impl Core<'_> {
         self.set_announcement_signature(AnnouncementSignature::NewDevice);
         self.set_announcing(Announcing::Made { queued: false });
         self.drop_state_shown();
+        self.stop_asking_for_announcement();
         self.log_cancelled_announcement();
         Some(())
     }

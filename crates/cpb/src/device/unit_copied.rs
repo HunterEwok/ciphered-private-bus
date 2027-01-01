@@ -18,7 +18,7 @@ use super::config::{Config, Limits};
 use super::copied::{EVIDENCE_FORM, REFERENCE_FORM, reference_record_length};
 use super::events::Event;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
-use super::records::RECORD_HEADER_LENGTH;
+use super::records::{ONLY_INDEX, RECORD_HEADER_LENGTH};
 use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, EPOCH_STEP, TestGroup, key_pair_from};
@@ -26,6 +26,7 @@ use super::unit_manage_support::*;
 use super::unit_packets_support::{CERTIFICATE_PACKETS, device_private, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
+use super::unit_state::confirm_with;
 use super::unit_support::*;
 use super::{AddressSlot, CopiedSlot, EventSlot, KeyReference, LogRecord, QueueSlot, StoreSlot, TakenSessionSlot};
 use crate::codec::{
@@ -988,6 +989,95 @@ fn an_earlier_announcement_of_its_own_is_no_evidence() {
     assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Session);
     assert!(poll_record(&mut nodes[SECOND].core).is_none());
     assert_eq!(nodes[SECOND].core.state().role, Role::Member);
+}
+
+/// Fails the record of the session that `core` begins next: it holds no session then, and the boot count of
+/// the record written before.
+fn next_session_not_written(core: &mut super::Core<'_>) {
+    core.start_session(MESSAGE_TIME).unwrap();
+    assert_eq!(confirm_with(core, Status::StorageFailed), [(RecordKind::BootCountAndSeed, ONLY_INDEX)]);
+    assert_eq!(core.session.map(|session| session.boot_count), None);
+}
+
+/// Checks that `node` of `group`, which holds no session, takes `copy` as the first half of evidence about its
+/// key: it begins no session for it, and stops once it announces its next one, with the boot count of `copy`.
+fn assert_stops_at_its_next_session(node: &mut Node<'_>, from: &TransportAddress, group: &TestGroup, copy: &[u8]) {
+    let boot_count = session_in(copy).boot_count;
+    assert_eq!(give(&mut node.core, from, copy), Ok(()));
+    // The same once more changes nothing: one half is held.
+    assert_eq!(give(&mut node.core, from, copy), Err(Status::Discarded));
+    assert_eq!(discarded_by(&node.core), Rule::CopiedKey);
+    node.core.handle_timeout(MESSAGE_TIME).unwrap();
+    assert!(poll_record(&mut node.core).is_none());
+    assert!(poll_message(&mut node.core).is_none());
+    assert_eq!(node.core.state().stop_reason, StopReason::None);
+    node.core.start_session(MESSAGE_TIME).unwrap();
+    let (mut announced, mut evidence) = (None, None);
+    for _ in 0..MOST_OUTPUTS {
+        if let Some(record) = poll_record(&mut node.core) {
+            written(node, &record);
+            evidence = evidence.or((record.kind == RecordKind::CopiedKeyEvidence).then_some(record));
+        }
+        announced = announced.or(poll_message(&mut node.core));
+        node.take_events();
+    }
+    let announced = announced.unwrap();
+    assert_eq!(session_in(&announced.bytes).boot_count, boot_count);
+    let expected = evidence_of(group, &node.public, copy, &announced.bytes);
+    assert_evidence_record(&evidence.unwrap(), OWN_SLOT, &expected);
+    assert_eq!(node.core.state().stop_reason, StopReason::OwnKeyCopied);
+}
+
+#[test]
+fn a_copy_with_the_boot_count_of_a_session_never_announced_stops_the_device_at_its_next_session() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let from = nodes[FIRST].address;
+    let second = &mut nodes[SECOND];
+    // The record of one session is written only after the next session began, and the record of that one
+    // fails.
+    second.core.start_session(MESSAGE_TIME).unwrap();
+    let unannounced = poll_record(&mut second.core).unwrap();
+    second.core.start_session(MESSAGE_TIME).unwrap();
+    written(second, &unannounced);
+    confirm_with(&mut second.core, Status::StorageFailed);
+    let boot_count = session_in(&own).boot_count.plus(1);
+    assert_eq!((second.core.boot_count, second.core.session.is_none()), (Some(boot_count), true));
+    let copy = with_boot_count(second, &group, &own, boot_count);
+    assert_stops_at_its_next_session(second, &from, &group, &copy);
+}
+
+#[test]
+fn without_a_session_the_last_announcement_come_back_is_no_evidence_and_one_under_another_key_is() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let from = nodes[FIRST].address;
+    let second = &mut nodes[SECOND];
+    next_session_not_written(&mut second.core);
+    assert_eq!(second.core.boot_count, Some(session_in(&own).boot_count));
+    assert_eq!(give(&mut second.core, &from, &own), Err(Status::Discarded));
+    assert_eq!(discarded_by(&second.core), Rule::Session);
+    let copy = second_session(second, &group, &own);
+    assert_stops_at_its_next_session(second, &from, &group, &copy);
+}
+
+#[test]
+fn an_announcement_with_the_boot_count_given_back_at_the_start_is_no_evidence_without_a_session() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    let boot = store_next(&mut nodes[SECOND].core);
+    let announced = with_boot_count(&nodes[SECOND], &group, &own, session_in(&own).boot_count.plus(1));
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let mut core = second_restarted(&mut memory, &group, &boot);
+    confirm_with(&mut core, Status::StorageFailed);
+    assert!(core.session.is_none());
+    // The core cannot tell whether it announced a session with it before the restart.
+    assert_eq!(give(&mut core, &nodes[FIRST].address, &announced), Err(Status::Discarded));
+    assert_eq!(discarded_by(&core), Rule::Session);
 }
 
 #[test]

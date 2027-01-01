@@ -251,7 +251,8 @@ fn a_host_discards_an_announcement_whose_values_or_signature_are_not_right() {
 fn a_new_device_discards_an_answer_whose_group_names_its_own_confirming_key_as_its_recovery_key() {
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
-        let (mut nodes, _) = host_and_new_with(suite, &mut memories, TestGroup::naming_confirming_key);
+        let (mut nodes, group) = host_and_new_of(suite, &mut memories);
+        put_in_place(&mut nodes[HOST].core, &group.naming_confirming_key());
         let mut disk = Disk::default();
         let digits = issue_short(&mut nodes[NEW], &mut disk);
         type_code(&mut nodes[HOST], &digits);

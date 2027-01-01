@@ -14,6 +14,8 @@
 ))]
 
 use super::Core;
+use super::approved::{ApprovedChange, decode_approved_change, decode_recovery_key_proof};
+use super::host::decode_full_group_state;
 use super::names::{RecordKind, Role, StopReason};
 use super::records::encode_removed;
 use super::store::StoreQueue;
@@ -23,7 +25,7 @@ use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::*;
-use crate::codec::{FIRST_EPOCH, MIN_PBKDF_ITERATIONS, MessageKind, Number, read_message_header};
+use crate::codec::{FIRST_EPOCH, LineIndex, MIN_PBKDF_ITERATIONS, MessageKind, Number, read_message_header};
 use crate::status::Status;
 
 /// The position of a new device in a test.
@@ -448,6 +450,7 @@ fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
         assert_eq!(core.start_session(START), Err(Status::NeedsEntropy), "{position}");
         let state = core.state();
         assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, None), "{position}");
+        assert!(has_nothing_queued(&mut core), "{position}");
         core.add_entropy(&entropy(1)).unwrap();
         core.start_session(START).unwrap();
         assert_eq!(core.state().role, *role, "{position}");
@@ -461,6 +464,147 @@ fn a_start_that_fails_leaves_the_device_outside_any_group_in_its_snapshot() {
         assert_eq!(core.start_session(START), Err(Status::InvalidRecord), "{position}");
         let state = core.state();
         assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Outside, 0, None), "{position}");
+        assert_eq!(core.poll_store().map(|part| part.is_some()), Err(Status::WrongState), "{position}");
+        assert_eq!(core.poll_event().map(|event| event.is_some()), Err(Status::WrongState), "{position}");
+    }
+}
+
+/// The status of the first call of a start that refuses the records of `storage`, if one does: that which tells
+/// the time takes those of a host without a group state, and the start of a session all others.
+fn refusal_of(storage: &Storage) -> Option<Status> {
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut core = memory.core(config);
+    storage.load_into(&mut core);
+    let started = core.handle_timeout(START).and_then(|()| match core.state().role {
+        Role::HostWithoutGroupState => Ok(()),
+        _ => core.start_session(START),
+    });
+    started.err()
+}
+
+/// A bit flipped in a signature.
+const FLIPPED_BIT: u8 = 1;
+
+/// `storage` with the record of `kind` in which a bit of the last byte of `part` is flipped.
+fn with_flipped_end(storage: &Storage, kind: RecordKind, part: &[u8]) -> Storage {
+    let mut bytes = storage.bytes_of(kind, 0);
+    let from = bytes.windows(part.len()).position(|window| window == part).unwrap();
+    let end = from.checked_add(part.len()).unwrap().checked_sub(1).unwrap();
+    bytes[end] ^= FLIPPED_BIT;
+    let mut changed = storage.clone();
+    changed.put(kind, 0, bytes);
+    changed
+}
+
+/// The bytes of the group state in the record of `kind` of `storage`, which holds a full group state.
+fn group_state_in(storage: &Storage, kind: RecordKind) -> Vec<u8> {
+    let bytes = storage.bytes_of(kind, 0);
+    decode_full_group_state(&bytes, &managing_config()).unwrap().2.to_vec()
+}
+
+/// What is stored on a host, and then on the same device as a host without a group state, each with an owner
+/// key update approved that is not taken yet.
+fn with_approved_update(keys: &OwnerKeys) -> [Storage; 2] {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    approve_state(host, storage, keys);
+    [0, 1].map(|after| {
+        update(host, keys, after);
+        assert_eq!(storage.store_next(&mut host.core), Some((RecordKind::ApprovedChange, 0, false)));
+        let approved = storage.clone();
+        storage.store_all(host);
+        approved
+    })
+}
+
+#[test]
+fn a_change_not_signed_by_the_group_owner_is_refused_at_a_start() {
+    let keys = OwnerKeys::new();
+    let kind = RecordKind::ApprovedChange;
+    let [working, _] = working_host(&keys);
+    assert_eq!(refusal_of(&working), None);
+    let changed = with_flipped_end(&working, kind, &group_state_in(&working, kind));
+    assert_eq!(refusal_of(&changed), Some(Status::InvalidRecord));
+    for storage in with_approved_update(&keys) {
+        assert_eq!(refusal_of(&storage), None);
+        let bytes = storage.bytes_of(kind, 0);
+        let (_, change) = decode_approved_change(&bytes, &managing_config()).unwrap();
+        let ApprovedChange::OwnerKeyUpdate(update) = change else { panic!("an owner key update is approved") };
+        let changed = with_flipped_end(&storage, kind, update.message);
+        assert_eq!(refusal_of(&changed), Some(Status::InvalidRecord));
+        // The proof is of the Group held, not of the one the update reaches.
+        let proof = storage.bytes_of(RecordKind::RecoveryKeyProof, 0);
+        let proof = decode_recovery_key_proof(&proof, &managing_config()).unwrap().message.to_vec();
+        let start = bytes.len().checked_sub(update.proof_message.len()).unwrap();
+        let mut changed = storage.clone();
+        changed.put(kind, 0, [&bytes[..start], &proof[..]].concat());
+        assert_eq!(refusal_of(&changed), Some(Status::InvalidRecord));
+    }
+}
+
+#[test]
+fn a_group_state_approved_before_the_one_a_host_holds_is_refused_at_a_start() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    host.core.draft_begin().unwrap();
+    approve_signed(host, &keys);
+    assert_eq!(storage.store_next(&mut host.core), Some((RecordKind::ApprovedChange, 0, false)));
+    let earlier = storage.bytes_of(RecordKind::ApprovedChange, 0);
+    storage.store_all(host);
+    // The one it holds itself is only deleted.
+    storage.put(RecordKind::ApprovedChange, 0, earlier.clone());
+    assert_eq!(refusal_of(storage), None);
+    approve_state(host, storage, &keys);
+    storage.put(RecordKind::ApprovedChange, 0, earlier);
+    assert_eq!(refusal_of(storage), Some(Status::InvalidRecord));
+}
+
+#[test]
+fn a_full_group_state_not_signed_by_the_group_owner_is_refused_at_the_start_of_a_host_without_a_group_state() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    bring_up(&mut nodes, &mut storages);
+    let copy = storages[HOST].copy.clone().unwrap();
+    let (member, storage) = (&mut nodes[FIRST], &mut storages[FIRST]);
+    let length = u64::try_from(copy.len()).unwrap();
+    member.core.take_group_copy(START, length, 0, &copy, keys.next(0)).unwrap();
+    storage.store_all(member);
+    let kind = RecordKind::FullGroupState;
+    let with_copy = with_flipped_end(storage, kind, &group_state_in(storage, kind));
+    update(member, &keys, 0);
+    storage.store_all(member);
+    assert_eq!(member.core.state().role, Role::HostWithoutGroupState);
+    let without_state = with_flipped_end(storage, kind, &group_state_in(storage, kind));
+    assert_eq!(refusal_of(storage), None);
+    for changed in [without_state, with_copy] {
+        assert_eq!(refusal_of(&changed), Some(Status::InvalidRecord));
+    }
+}
+
+#[test]
+fn a_group_that_names_its_own_confirming_key_as_its_recovery_key_is_refused_at_a_start() {
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, group) = managed_group(&mut memories, config);
+    let reused = group.clone().naming_confirming_key();
+    for (group, refused) in [(group, None), (reused, Some(Status::InvalidRecord))] {
+        for (device, records) in [(FIRST, group.member_records(LineIndex::FIRST)), (HOST, group.host_records())] {
+            let mut storage = storages[device].clone();
+            for (kind, bytes) in records {
+                let index = index_of(kind, &bytes, &config);
+                storage.put(kind, index, bytes);
+            }
+            assert_eq!(refusal_of(&storage), refused, "{device}");
+        }
     }
 }
 

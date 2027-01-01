@@ -17,7 +17,6 @@ use super::host::decode_full_group_state;
 use super::kept::Epochs;
 use super::manage::{Change, Manager, Subject};
 use crate::codec::{Group, MESSAGE_HEADER_LENGTH, MessageKind, message_header_bytes};
-use crate::limits::next_epoch;
 use crate::status::Status;
 
 /// The section of the group copy.
@@ -187,16 +186,11 @@ impl Core<'_> {
         decode_recovery_key_proof(record, &self.config).map(|kept| kept.proof.group).map_err(|_| internal(here!()))
     }
 
-    /// Whether `update` reaches the Group that the owner key update approved on this device reaches from
-    /// the same one: it is the same update, which the core takes only in its order (format 11.4).
-    pub(super) fn is_approved_update(&self, update: &crate::codec::OwnerKeyUpdate<'_>) -> bool {
+    /// Whether the owner key update `message` is the one approved on this device, which the core takes only in
+    /// its order (format 11.4). One that differs in any byte, as in its signature, is another.
+    pub(super) fn is_approved_update(&self, message: &[u8]) -> bool {
         let approved =
             self.management.change.filter(|change| change.is_approved()).and_then(|_| self.approved_update().ok());
-        approved.is_some_and(|approved| {
-            approved.update.group == update.group
-                && approved.update.confirming_key.public_key == update.confirming_key.public_key
-                && approved.update.recovery_key_hash == update.recovery_key_hash
-                && next_epoch(update.group.epoch).ok() == Some(approved.proof.group.epoch)
-        })
+        approved.is_some_and(|approved| approved.message == message)
     }
 }

@@ -13,7 +13,7 @@
     feature = "suite-0x0006"
 ))]
 
-use super::bootstrap_codes::CodeSlot;
+use super::bootstrap_codes::{CodeCloseReason, CodeSlot};
 use super::bootstrap_exchange::{OWN_EXCHANGE, OwnPacket};
 use super::bootstrap_requests::{
     AdmissionRequest, decode_admission_request, encode_admission_request, longest_admission_request_record,
@@ -349,6 +349,63 @@ fn a_host_that_takes_the_group_closure_ends_a_request_it_has_not_reported() {
     assert_eq!(peers_of(&nodes[HOST].core, new), 0);
     let to_new = |sent: &Passed| matches!(sent.destination, Destination::Device { device, .. } if device == new);
     assert!(!collect(&mut nodes[..=HOST]).iter().any(to_new));
+}
+
+#[test]
+fn a_host_that_takes_the_group_closure_deletes_its_requests_and_closes_its_codes_first() {
+    for table_is_full in [false, true] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _, group) = pair_on_disks(&mut memories, SHOWN);
+        let new = nodes[NEW].device();
+        bootstrap(&mut nodes, NEW);
+        assert!(nodes[HOST].core.holds_requests());
+        let (_, code_id) = issue(&mut nodes[HOST], None);
+        nodes[HOST].take_events();
+        nodes[HOST].events.clear();
+        assert_eq!(deliver(&mut nodes, HOST, NEW, &group.group_closure()), Ok(()));
+        if table_is_full {
+            fill_events(&mut nodes[HOST].core);
+        }
+        let mut stored = store_all(&mut nodes[HOST]);
+        nodes[HOST].take_events();
+        stored.extend(store_all(&mut nodes[HOST]));
+        nodes[HOST].take_events();
+        assert_eq!(nodes[HOST].core.state().role, Role::HostAfterClosure);
+        let ends: Vec<_> = nodes[HOST]
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::BootstrappingCodeClosed { code_id, reason, .. } => Some(Some((*code_id, *reason))),
+                Event::GroupClosed => Some(None),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends, [Some((code_id, CodeCloseReason::Revoked)), None], "{table_is_full}");
+        assert!(nodes[HOST].core.code_table.iter().all(CodeSlot::is_free) && !nodes[HOST].core.holds_requests());
+        let deleted = stored.iter().filter(|polled| polled.kind == RecordKind::AdmissionRequest);
+        assert_eq!(deleted.map(|polled| polled.operation).collect::<Vec<_>>(), [StoreOperation::Delete]);
+        assert_eq!(peers_of(&nodes[HOST].core, new), 0);
+    }
+}
+
+#[test]
+fn a_host_that_starts_after_the_group_closure_deletes_the_requests_given_back() {
+    let config = bootstrap_config();
+    let mut memories = memories(&config, PAIR);
+    let mut again = Memory::new(&config, 0);
+    let (nodes, disks, group) = pair_on_disks(&mut memories, SHOWN);
+    let mut disk = disks[HOST].clone();
+    let closure = group.group_closure_record(&group.group_closure());
+    disk.put(
+        vec![(RecordKind::AdmissionRequest, request_record(first_suite(), 0)), (RecordKind::GroupClosure, closure)],
+        &config,
+    );
+    let mut node = disk.restart(&mut again, &nodes[HOST]);
+    node.core.start_session(START).unwrap();
+    assert!(!node.core.holds_requests());
+    let records = store_all(&mut node);
+    let deleted = records.iter().filter(|polled| polled.kind == RecordKind::AdmissionRequest);
+    assert_eq!(deleted.map(|polled| polled.operation).collect::<Vec<_>>(), [StoreOperation::Delete]);
 }
 
 #[test]

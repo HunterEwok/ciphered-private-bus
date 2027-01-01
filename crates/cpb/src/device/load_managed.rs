@@ -18,6 +18,7 @@
 //!   they are deleted.
 
 use super::approved::{ApprovedChange, decode_approved_change, decode_recovery_key_proof};
+use super::epoch::{follow_link, names_its_confirming_key};
 use super::failure::{Failure, here};
 use super::former_host::FormerHost;
 use super::group::{HeldGroup, refused_set, state_group};
@@ -28,7 +29,9 @@ use super::manage_records::Leftover;
 use super::names::{Rule, StopReason};
 use super::store::RecordPlace;
 use super::{Core, DeviceKey, Phase};
-use crate::codec::{CipherSuite, Group};
+use crate::codec::{CipherSuite, Group, GroupState, split_signature};
+use crate::crypto::suite_crypto;
+use crate::signed::verify_group_state;
 use crate::status::Status;
 
 /// The section of the records given back.
@@ -114,9 +117,9 @@ impl Core<'_> {
         Ok(update.update.group == self.given_group()? && self.given_proof()?.is_some_and(reaches))
     }
 
-    /// The message of the full group state given back and its Group. A former host holds none: what it held
+    /// The message of the full group state given back and its group state. A former host holds none: what it held
     /// of the group state it hosted is erased, and the record is deleted with its other records of a host.
-    fn given_full_state(&self) -> Result<Option<(&[u8], Group<'_>)>, Failure> {
+    fn given_full_state(&self) -> Result<Option<(&[u8], GroupState<'_>)>, Failure> {
         if self.former_host.deletes() {
             return Ok(None);
         }
@@ -126,7 +129,7 @@ impl Core<'_> {
         let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
         let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
         let message = record.get(super::group::with_header(0)..).ok_or_else(|| internal(here!()))?;
-        Ok(Some((message, full.group_state.group())))
+        Ok(Some((message, full.group_state)))
     }
 
     /// How the approved change given back stands to what the other records say; `None` for one of another
@@ -149,6 +152,42 @@ impl Core<'_> {
                 (update.proof.group == group).then_some(GivenChange::Taken(Subject::OwnerKeyUpdate))
             }
         })
+    }
+
+    /// Checks the Group given back and the approved change that stands to it. No device takes a Group that names
+    /// its own confirming key as its recovery key (format 6.5). The change is signed by the group owner (format
+    /// 6.1, 6.5), an owner key update reaches the Group its recovery key proof is of, and an approved group state
+    /// is later than the one held. The signature of the proof is not checked: no record holds the key it
+    /// verifies with (format 6.9).
+    fn check_given_change(&self) -> Result<(), Failure> {
+        let Some(length) = self.group_records.group else { return Ok(()) };
+        let record = self.areas.group.get(..length).ok_or_else(|| internal(here!()))?;
+        let (suite, group) = super::group::decode_group(record, &self.config).map_err(|_| internal(here!()))?;
+        let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
+        if names_its_confirming_key(crypto, &group)? {
+            return Err(refused_set(Rule::RecoveryKey, here!()));
+        }
+        let stands = self.given_change_stands()?;
+        match self.given_change()?.filter(|_| stands.is_some()) {
+            // One held already has the bytes of the full group state.
+            Some(ApprovedChange::GroupState { full, state, .. })
+                if stands == Some(GivenChange::Follows(Subject::GroupState)) =>
+            {
+                let held = self.given_full_state()?.map(|(_, held)| held.group_state_number);
+                if held.is_some_and(|held| full.group_state.group_state_number <= held) {
+                    return Err(refused_set(Rule::GroupStateNumber, here!()));
+                }
+                verify_group_state(crypto, &full.group_state, state).map_err(|_| refused_set(Rule::Signature, here!()))
+            }
+            Some(ApprovedChange::OwnerKeyUpdate(approved)) => {
+                let (to_be_signed, _) = split_signature(approved.message, crypto.suite().lengths().owner_signature)
+                    .map_err(|_| internal(here!()))?;
+                let reached = follow_link(crypto, &approved.update.group, &approved.update, to_be_signed)
+                    .map_err(|rule| refused_set(rule, here!()))?;
+                if reached == approved.proof.group { Ok(()) } else { Err(refused_set(Rule::RecoveryKey, here!())) }
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The epoch of the latest group state whose records as a group member holds it are all given back, under
@@ -257,6 +296,7 @@ impl Core<'_> {
     pub(super) fn take_owner_records(&mut self, key: DeviceKey) -> Result<bool, Failure> {
         self.note_given_member_records();
         self.place_group_aside()?;
+        self.check_given_change()?;
         match self.given_role()? {
             GivenRole::NewDevice => {
                 self.drop_given_copy();
@@ -313,11 +353,11 @@ impl Core<'_> {
     }
 
     /// Checks that the full group state given back is of the suite and of a Group the kept owner key
-    /// updates lead from, as far as they are kept.
+    /// updates lead from, as far as they are kept, and is signed by the group owner.
     fn check_given_full_state(&self, suite: CipherSuite) -> Result<(), Failure> {
         let Some(length) = self.group_records.full_group_state else { return Ok(()) };
         let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
-        let (given, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
+        let (given, full, state) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
         let named = full.group_state.group();
         if given != suite {
             return Err(refused_set(Rule::CipherSuite, here!()));
@@ -329,7 +369,11 @@ impl Core<'_> {
             named.epoch < held.epoch
                 && self.kept_updates().update(named.epoch).is_none_or(|kept| kept.update.group == named)
         };
-        if agrees { Ok(()) } else { Err(refused_set(Rule::Epoch, here!())) }
+        if !agrees {
+            return Err(refused_set(Rule::Epoch, here!()));
+        }
+        let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
+        verify_group_state(crypto, &full.group_state, state).map_err(|_| refused_set(Rule::Signature, here!()))
     }
 
     /// Takes with `held`, the group state of the records given back, what the group owner had made on the

@@ -144,7 +144,7 @@ impl Core<'_> {
         };
         // The update approved on this device fails no check: the core takes it in its order, from what
         // was approved on it, and the same one from the network changes nothing (format 11.4).
-        if self.is_approved_update(link) {
+        if self.is_approved_update(message) {
             return Err(discard(Rule::None, SECTION_APPROVED_UPDATE, here!()));
         }
         if self.changes_group() || !has_room {
@@ -160,7 +160,6 @@ impl Core<'_> {
         // An update made on the device does not come this way: a host that takes one from others is
         // the host no longer (format 6.5, 11.6).
         let member_records = if held.is_host() { self.write_member_records()? } else { RecordsLeft::default() };
-        self.drop_failed_ending();
         let reported = epoch.saturating_sub(1);
         self.pending_epoch =
             Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false, reported });
@@ -270,6 +269,7 @@ impl Core<'_> {
         // Its record is written, unless a group state brought it.
         self.group_record = OwedRecord::None;
         self.drop_next_group();
+        self.drop_outdated_ending();
     }
 
     /// A group member or a bootstrapped device moves into `epoch`, the last one of a group copy taken,

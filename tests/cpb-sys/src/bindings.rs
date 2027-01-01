@@ -1847,6 +1847,7 @@ pub struct cpb_group_state {
     pub application_data_hash: cpb_application_data_hash,
     pub group_name: cpb_bytes,
     pub line_count: u16,
+    pub max_session_lifetime: u32,
 }
 
 impl Default for cpb_group_state {
@@ -1868,6 +1869,23 @@ pub struct cpb_group_state_line {
 }
 
 impl Default for cpb_group_state_line {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_permission_run` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_permission_run {
+    pub struct_size: u32,
+    pub allowed: bool,
+    pub receiver_count: u16,
+}
+
+impl Default for cpb_permission_run {
     fn default() -> Self {
         // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
         // all-zero bytes are a valid value: 0, false and NULL.

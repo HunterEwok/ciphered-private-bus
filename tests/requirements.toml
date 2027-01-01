@@ -921,7 +921,7 @@ tests = ["tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_on
 [[receiver_check]]
 id = "R-045"
 section = "8.6"
-phrase = "The host takes ShortCodeDeviceConfirmation only if its signature and MAC_B verify, and a signature that fails is a failed check of MAC_B."
+phrase = "The host takes ShortCodeDeviceConfirmation only if its signature and MAC_B verify. The message names no device: it is of the exchange whose new device signed it. A signature that no such device made is a failed check of MAC_B in the exchange that awaits the message and whose new device sends from the transport address it came from, and in no other exchange; from any other address the host discards it and counts nothing."
 tests = ["tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_failed_signature_counts_against_the_code"]
 
 [[receiver_check]]

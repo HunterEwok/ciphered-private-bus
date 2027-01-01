@@ -1384,7 +1384,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_PACKET_ACCEPTED = 7,
     /**
-     * A transfer ended before its last packet; the application starts it again (goal 3).
+     * A transfer ended before its last packet; the application starts it again (goal 3). It comes
+     * before another transfer gets the number and before CPB_EVENT_STOPPED.
      */
     CPB_EVENT_TRANSFER_ENDED = 8,
     /**
@@ -1401,7 +1402,8 @@ typedef enum cpb_event_kind {
     CPB_EVENT_COPIED_KEY_EVIDENCE = 10,
     /**
      * The core takes no further step in this group; the reason says why, among them that the group
-     * owner removed it (goals 2, 8 and 10).
+     * owner removed it (goals 2, 8 and 10). It is the last event of the core; the ends of the
+     * transfers that were not finished come before it.
      */
     CPB_EVENT_STOPPED = 11,
     /**
@@ -1422,7 +1424,7 @@ typedef enum cpb_event_kind {
     CPB_EVENT_BOOTSTRAPPED = 13,
     /**
      * Host: a new device was bootstrapped and its admission request waits for the decision of the
-     * group owner (format 8.5).
+     * group owner (format 8.5). After each start it comes again for every request the host holds.
      */
     CPB_EVENT_ADMISSION_REQUEST_HELD = 14,
     /**
@@ -2718,9 +2720,10 @@ cpb_status cpb_core_get_device_key(
  * the session once the application confirms the record (format 15). Called at every start, and when
  * the application ends a session early. On a host without a group state it gives
  * CPB_STATUS_WRONG_STATE: that core begins its first session when it takes a group state as its
- * host (format 11.2). While the table of records is full it gives CPB_STATUS_CAPACITY and changes
- * nothing: the session before goes on, and the application calls again once records are confirmed.
- * Not thread-safe: call it for one object from one thread at a time.
+ * host (format 11.2). While the table of records is full it gives CPB_STATUS_CAPACITY and begins
+ * none: the session before goes on until its lifetime ends (api.md 4.2), and the application calls
+ * again once records are confirmed. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2764,7 +2767,9 @@ cpb_status cpb_core_receive(
 
 /**
  * Tells the core the time, when the deadline it gave has come: a session lifetime ends, a
- * bootstrapping code closes. Not thread-safe: call it for one object from one thread at a time.
+ * bootstrapping code closes. A session ends at its lifetime also when the next one has no room yet;
+ * the call gives CPB_STATUS_OK then, and the next session begins by itself once there is room
+ * (api.md 4.2). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2933,8 +2938,9 @@ cpb_status cpb_core_get_peer_address(
  * ready and not suspended; to the host a group member that is not ready may open one too (format
  * 9.5). The transfer takes a place among max_open_transfers until it ends, its last packet is sent,
  * or the application cancels it (cpb_core_cancel_transfer); with no place free it returns
- * CPB_STATUS_CAPACITY. A length of 0 gives CPB_STATUS_INVALID_ARGUMENT. When the session has no
- * transfer number left, the call gives CPB_STATUS_NUMBER_EXHAUSTED and the core begins a new
+ * CPB_STATUS_CAPACITY, and so it does while the end of the transfer that had the number before is
+ * not reported yet (api.md 6.1). A length of 0 gives CPB_STATUS_INVALID_ARGUMENT. When the session
+ * has no transfer number left, the call gives CPB_STATUS_NUMBER_EXHAUSTED and the core begins a new
  * session (format 13.2). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
@@ -3338,10 +3344,12 @@ cpb_status cpb_core_get_admission_request(
 /**
  * Host: the group owner refuses a new device; the core deletes its admission request (format 8.5)
  * and, if the draft has a line for the device, first removes that line as
- * cpb_core_draft_remove_member does. CPB_STATUS_INVALID_ARGUMENT if the core holds no request with
- * this code number. CPB_STATUS_WRONG_STATE, with nothing changed, for a device named by a group
- * state that the group owner approved and the core has not yet taken. Not thread-safe: call it for
- * one object from one thread at a time.
+ * cpb_core_draft_remove_member does. The request is given no more from this call on; its code
+ * number stays taken until the deletion of its record is confirmed (api.md 7.2).
+ * CPB_STATUS_INVALID_ARGUMENT if the core holds no request with this code number.
+ * CPB_STATUS_WRONG_STATE, with nothing changed, for a device named by a group state that the group
+ * owner approved and the core has not yet taken. Not thread-safe: call it for one object from one
+ * thread at a time.
  *
  * @param core The core.
  * @param code_number The code number of the request, Nh bytes.
@@ -3437,10 +3445,11 @@ cpb_status cpb_core_get_group_state_line(
 /**
  * Tells whether a group member may send transfers to a line of the group state the application
  * chooses, and how many lines from that one on have the same answer, and changes nothing. The line
- * after the run is the first receiver of the next call, up to line_count of cpb_group_state. The
- * line of the host gives false, since the host sends to every group member without a permission
- * (format 6.2). CPB_STATUS_EMPTY for a line past the last; CPB_STATUS_WRONG_STATE as for
- * cpb_core_get_group_state. Not thread-safe: call it for one object from one thread at a time.
+ * after the run is the first receiver of the next call, up to line_count of cpb_group_state. With
+ * the line of the host as the sender every answer is false, since the host sends to every group
+ * member without a permission (format 6.2). CPB_STATUS_EMPTY for a line past the last;
+ * CPB_STATUS_WRONG_STATE as for cpb_core_get_group_state. Not thread-safe: call it for one object
+ * from one thread at a time.
  *
  * @param core The core.
  * @param source Which group state.

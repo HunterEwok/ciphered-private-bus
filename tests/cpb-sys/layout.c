@@ -214,12 +214,18 @@ int main(void) {
     OFFSET(cpb_group_state, application_data_hash);
     OFFSET(cpb_group_state, group_name);
     OFFSET(cpb_group_state, line_count);
+    OFFSET(cpb_group_state, max_session_lifetime);
     SIZE(cpb_group_state_line);
     ALIGN(cpb_group_state_line);
     OFFSET(cpb_group_state_line, struct_size);
     OFFSET(cpb_group_state_line, device);
     OFFSET(cpb_group_state_line, display_name);
     OFFSET(cpb_group_state_line, is_host);
+    SIZE(cpb_permission_run);
+    ALIGN(cpb_permission_run);
+    OFFSET(cpb_permission_run, struct_size);
+    OFFSET(cpb_permission_run, allowed);
+    OFFSET(cpb_permission_run, receiver_count);
     SIZE(cpb_signature_request);
     ALIGN(cpb_signature_request);
     OFFSET(cpb_signature_request, struct_size);

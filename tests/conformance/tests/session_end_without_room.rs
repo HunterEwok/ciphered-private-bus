@@ -2,11 +2,11 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The session lifetime of a group member ends while its application has not answered the store requests that hold
-//! every place of `max_queued_outputs`, so that the record of the next session has none (api.md 5.2, 10). The end of
-//! the session lifetime begins the next session all the same (format 7.1, C.3), at the latest when the core is told
-//! the time after a place is free, and the application calls no `cpb_core_start_session`: until then the core gives a
-//! deadline, by which the application knows when to tell it the time (api.md 4.2), returns `CPB_STATUS_CAPACITY` when
-//! it is told, and stays in the session it is in.
+//! every place of `max_queued_outputs`, so that the record of the next session has none (api.md 5.2, 10). The session
+//! ends at its time all the same: `cpb_core_handle_timeout` returns `CPB_STATUS_OK`, and nothing is sent or taken
+//! under the keys of that session any more (api.md 4.2). The next session begins (format 7.1, C.3) in the first call
+//! in which there is a place, at the latest when the core is told the time after that, and the application calls no
+//! `cpb_core_start_session`: while there is none, that call returns `CPB_STATUS_CAPACITY`.
 
 #![deny(
     clippy::unwrap_used,
@@ -15,14 +15,14 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{group_with_members, settle_network, state_of, step};
+use cpb_conformance::group::{Member, group_with_members, settle_network, state_of, step};
 use cpb_conformance::manage::{Change, approve_in_flight};
 use cpb_conformance::observe::{require_suites, required, supported_suites};
-use cpb_conformance::runs::{member_at, send_transfer};
+use cpb_conformance::runs::{FIRST_DATA_PACKET, RUN_TRANSFER_LENGTH, member_at, open_run_transfer, send_run_packet};
 use cpb_conformance::waiting::FEWEST_QUEUED_OUTPUTS;
 use cpb_conformance::without_room::{EndedSession, deadline_of, has_no_place_left, start_with_places};
 use cpb_conformance::{Failure, check};
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::cpb_status;
 
 /// The seed of every run in this file.
@@ -33,8 +33,54 @@ const MEMBERS: usize = 2;
 const LATER_GROUP_NAME: &[u8] = b"later name";
 const SECTION: &str = "format 7.1, C.3; api.md 4.2, 5.2";
 
+/// The packets of a transfer that `sender` opens to `receiver`, which have not reached it.
+fn packets_held_back(
+    world: &mut World,
+    test: &str,
+    sender: &Member,
+    receiver: &Member,
+) -> Result<Vec<Envelope>, Failure> {
+    let (opened, transfer) = open_run_transfer(world, sender, receiver, RUN_TRANSFER_LENGTH)?;
+    let sent = send_run_packet(world, sender, receiver, transfer, FIRST_DATA_PACKET, false)?;
+    let is_sent = [opened, sent].iter().all(|status| *status == cpb_status::CPB_STATUS_OK);
+    step(world, test, "api.md 6.1", "another member sends a transfer", &format!("{opened:?}, {sent:?}"), is_sent)?;
+    Ok(world.take_in_flight())
+}
+
+/// The member, whose session is over, takes none of the `packets` and opens no transfer.
+fn nothing_passes_under_its_keys(
+    world: &mut World,
+    test: &str,
+    [member, other]: [&Member; 2],
+    packets: &[Envelope],
+) -> Result<(), Failure> {
+    let participant = Participant::Device(member.device);
+    let mark = world.mark();
+    let mut given = Vec::new();
+    for packet in packets {
+        given.push(world.deliver_to(packet, participant)?.status);
+    }
+    let (opened, _) = open_run_transfer(world, member, other, RUN_TRANSFER_LENGTH)?;
+    let taken = world.events_since(participant, mark).len();
+    let sent = world.sent_since(participant, mark).len();
+    let held = taken == 0
+        && sent == 0
+        && given.iter().all(|status| *status == cpb_status::CPB_STATUS_DISCARDED)
+        && opened != cpb_status::CPB_STATUS_OK;
+    let claim = required(
+        test,
+        &[],
+        "api.md 4.2, 6.1, 6.2; format 7.1",
+        "a device whose session lifetime has ended, and whose next session has not begun, discards the packets of \
+         that session and opens no transfer",
+    );
+    let observed =
+        format!("packets given {given:?}, events {taken}; cpb_core_open_transfer {opened:?}, messages sent {sent}");
+    check(world, claim, &observed, held)
+}
+
 /// A group member takes a group state, whose three records take every place its core has, and its session lifetime
-/// ends before the application has answered one of them. Once it has, and has told the time where the core asks for
+/// ends before the application has answered one of them: the session is over, and it begins none yet. Once it has, and has told the time where the core asks for
 /// it, the member is in its next session and becomes ready again.
 ///
 /// Requirement: T-084
@@ -52,6 +98,7 @@ fn a_session_that_ends_without_room_is_followed_by_another() -> Result<(), Failu
         start_with_places(&mut world, member, FEWEST_QUEUED_OUTPUTS)?;
         settle_network(&mut world, TEST)?;
 
+        let packets = packets_held_back(&mut world, TEST, &member_at(&group, 1)?, &member_at(&group, 0)?)?;
         world.stores_held.push(member);
         approve_in_flight(&mut world, TEST, &group, &[Change::GroupName(LATER_GROUP_NAME)])?;
         settle_network(&mut world, TEST)?;
@@ -67,22 +114,26 @@ fn a_session_that_ends_without_room_is_followed_by_another() -> Result<(), Failu
             is_full && deadline.is_some(),
         )?;
         let ended = EndedSession::at_the_deadline(&mut world, member)?.ok_or("the session has no deadline")?;
-        let (observed, held) = ended.goes_on(&mut world)?;
-        let expected = "a core that is told that the session lifetime has ended, and has no place for the record of \
-                        the next session, returns CPB_STATUS_CAPACITY and stays in the session, with the same deadline";
-        step(&world, TEST, "api.md 4.2, 5.2, 10", expected, &observed, held)?;
-        // The others hold the later group state by now and discard its packets; that it sends them shows its session.
-        let mark = world.mark();
-        let opened = send_transfer(&mut world, TEST, &member_at(&group, 0)?, &member_at(&group, 1)?)?;
-        let sent = world.sent_since(Participant::Device(member), mark).len();
-        step(
-            &world,
+        let (observed, held) = ended.is_over(&mut world)?;
+        let claim = required(
             TEST,
-            "api.md 4.2, 6.1",
-            "the session goes on: the core opens a transfer in it and sends its packets",
-            &format!("cpb_core_open_transfer {opened:?}, messages sent {sent}"),
-            opened == cpb_status::CPB_STATUS_OK && sent > 0,
-        )?;
+            &["T-084"],
+            SECTION,
+            "a core that is told that the session lifetime has ended, and has no place for the record of the next \
+             session, returns CPB_STATUS_OK, is not ready and sends nothing",
+        );
+        check(&world, claim, &observed, held)?;
+        nothing_passes_under_its_keys(&mut world, TEST, [&member_at(&group, 0)?, &member_at(&group, 1)?], &packets)?;
+        let call = world.start_session(member)?;
+        let (seen, is_still_over) = ended.is_over(&mut world)?;
+        let claim = required(
+            TEST,
+            &[],
+            "api.md 3.1, 5.2, 10",
+            "cpb_core_start_session returns CPB_STATUS_CAPACITY while there is no place for the record of the session",
+        );
+        let held = call.status == cpb_status::CPB_STATUS_CAPACITY && is_still_over;
+        check(&world, claim, &format!("{:?}; {seen}", call.status), held)?;
 
         world.stores_held.clear();
         world.answer_held_stores(member)?;

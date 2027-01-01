@@ -18,7 +18,7 @@ use cpb_sys::{
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
 use crate::flow::MOST_BYTES_BEFORE_QUIET;
-use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
+use crate::interface::{Destination, Event, Lent, LogRecord, SignatureRequest, Violation};
 use crate::network::{Envelope, Network, Participant};
 use crate::owner::{GivenUpdate, GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
 use crate::random::{Choices, Random};
@@ -142,6 +142,11 @@ pub enum Happening {
         /// Whether it was carried out.
         left: AfterPowerLoss,
     },
+    /// A store request was carried out, and the core is told that it failed.
+    CarriedOutYetFailed {
+        /// The request.
+        store_id: u32,
+    },
     /// A core began with so many places for its outputs.
     Places(u32),
     /// The records the application holds at a startup and gives back.
@@ -216,6 +221,9 @@ impl RecordMark {
 pub struct StorePolicy {
     /// One write in this many fails; 0 for none.
     pub failure_one_in: u64,
+    /// One in this many of the requests that fail is carried out all the same: the application holds the new record,
+    /// or the one to delete no more, and the core is told that the request failed (api.md 5.2); 0 for none.
+    pub carried_out_one_in: u64,
     /// The code of the platform a failed write is confirmed with.
     pub underlying_code: i32,
     /// Whether requests wait for the test to answer them, so that the power can fail between a
@@ -227,7 +235,13 @@ pub struct StorePolicy {
 
 impl Default for StorePolicy {
     fn default() -> Self {
-        Self { failure_one_in: 0, underlying_code: DEFAULT_STORAGE_FAILURE_CODE, hold: false, wait_one_in: 0 }
+        Self {
+            failure_one_in: 0,
+            carried_out_one_in: 0,
+            underlying_code: DEFAULT_STORAGE_FAILURE_CODE,
+            hold: false,
+            wait_one_in: 0,
+        }
     }
 }
 
@@ -250,6 +264,14 @@ pub enum StoreFault {
         /// How many requests it still makes.
         after: u64,
     },
+    /// It is carried out and yet confirmed with `CPB_STATUS_STORAGE_FAILED`: the application holds the new record, or
+    /// the one to delete no more.
+    FailsYetIsCarriedOut,
+    /// The same, and the power of the device fails as with `FailsAndPowerIsLost`.
+    FailsYetIsCarriedOutAndPowerIsLost {
+        /// How many requests it still makes.
+        after: u64,
+    },
     /// The power of the device fails once some of the requests that wait with it, and it if that is one of them,
     /// are carried out: the application may take them in any order. The device starts again from its records.
     PowerLostWith {
@@ -264,8 +286,18 @@ impl std::fmt::Display for StoreFault {
         match self {
             Self::FailsAndPowerIsLost { after: u64::MAX } => formatter.write_str("FailsAndPowerIsLostAtRest"),
             Self::FailsAndPowerIsLost { after } => write!(formatter, "FailsAndPowerIsLostAfter{after}"),
+            Self::FailsYetIsCarriedOutAndPowerIsLost { after: u64::MAX } => {
+                formatter.write_str("FailsYetIsCarriedOutAndPowerIsLostAtRest")
+            }
+            Self::FailsYetIsCarriedOutAndPowerIsLost { after } => {
+                write!(formatter, "FailsYetIsCarriedOutAndPowerIsLostAfter{after}")
+            }
             Self::PowerLostWith { carried_out } => write!(formatter, "PowerLostWith{carried_out:#b}"),
-            Self::Fails | Self::PowerLostBefore | Self::PowerLostAfter | Self::PowerLostBeforeItAlone => {
+            Self::Fails
+            | Self::FailsYetIsCarriedOut
+            | Self::PowerLostBefore
+            | Self::PowerLostAfter
+            | Self::PowerLostBeforeItAlone => {
                 write!(formatter, "{self:?}")
             }
         }
@@ -277,22 +309,38 @@ impl StoreFault {
     #[must_use]
     pub fn named(name: &str) -> Option<Self> {
         let with_others = (0..=u8::MAX).map(|carried_out| Self::PowerLostWith { carried_out });
-        Self::EACH_REQUEST.into_iter().chain(with_others).find(|fault| fault.to_string() == name)
+        Self::EACH_REQUEST
+            .into_iter()
+            .chain(Self::CARRIED_OUT)
+            .chain(with_others)
+            .find(|fault| fault.to_string() == name)
     }
 
     /// The ways in which any one store request goes wrong. After one that failed the device goes on with those it
     /// does not need it for, so that its power may fail when some of them are done; it asks for none before
     /// `u64::MAX` of them.
-    pub const EACH_REQUEST: [Self; 6] = [
+    pub const EACH_REQUEST: [Self; 8] = [
         Self::Fails,
         Self::PowerLostBefore,
         Self::PowerLostAfter,
         Self::PowerLostBeforeItAlone,
         Self::FailsAndPowerIsLost { after: 1 },
         Self::FailsAndPowerIsLost { after: u64::MAX },
+        Self::FailsYetIsCarriedOutAndPowerIsLost { after: 1 },
+        Self::FailsYetIsCarriedOutAndPowerIsLost { after: u64::MAX },
     ];
 
-    /// Those, and the ones in which one of the next three requests alone is carried out.
+    /// The ways in which a request fails and is carried out all the same. Without a loss of power the core asks for
+    /// it again, unless the group has changed since.
+    pub const CARRIED_OUT: [Self; 3] = [
+        Self::FailsYetIsCarriedOut,
+        Self::FailsYetIsCarriedOutAndPowerIsLost { after: 1 },
+        Self::FailsYetIsCarriedOutAndPowerIsLost { after: u64::MAX },
+    ];
+
+    /// The ways in which a request that fails is not carried out and the power takes requests that wait, and the ones
+    /// in which one of the next three requests alone is carried out. A step of a written life gives the number of its
+    /// place: a new one goes elsewhere.
     pub const WAYS: [Self; 9] = [
         Self::Fails,
         Self::PowerLostBefore,
@@ -329,9 +377,22 @@ impl StoreFault {
             Self::PowerLostAfter => after == 0,
             Self::PowerLostBeforeItAlone => after != 0,
             Self::PowerLostWith { carried_out } => carried_out.checked_shr(after).unwrap_or(0) & 1 == 1,
-            Self::Fails | Self::FailsAndPowerIsLost { .. } => return None,
+            Self::Fails
+            | Self::FailsAndPowerIsLost { .. }
+            | Self::FailsYetIsCarriedOut
+            | Self::FailsYetIsCarriedOutAndPowerIsLost { .. } => return None,
         };
         Some(if is_carried_out { AfterPowerLoss::New } else { AfterPowerLoss::Old })
+    }
+
+    /// Whether the core is told that the request failed though it was carried out.
+    const fn is_carried_out_all_the_same(self) -> bool {
+        matches!(self, Self::FailsYetIsCarriedOut | Self::FailsYetIsCarriedOutAndPowerIsLost { .. })
+    }
+
+    /// Whether the core is told that the request failed.
+    const fn is_told(self) -> bool {
+        matches!(self, Self::Fails | Self::FailsAndPowerIsLost { .. }) || self.is_carried_out_all_the_same()
     }
 }
 
@@ -1630,7 +1691,7 @@ impl World {
         let is_named = |(device, kind): &(usize, cpb_record_kind)| {
             Participant::Device(*device) == participant && kind.0 == store.name.kind
         };
-        let has_failed = matches!(fault, Some(StoreFault::Fails | StoreFault::FailsAndPowerIsLost { .. }))
+        let has_failed = fault.is_some_and(StoreFault::is_told)
             || (matches!(store.operation, Operation::Write(_)) && self.fails_at_write.iter().any(is_named));
         let policy = self.store_policy;
         let is_kept = matches!(store.operation, Operation::Delete) && self.kept_at_deletion.iter().any(is_named);
@@ -1652,11 +1713,14 @@ impl World {
                 ));
             }
         }
+        let carried_out_one_in = if is_kept || fault.is_some() { 0 } else { policy.carried_out_one_in };
+        let is_carried_out = fault.is_some_and(StoreFault::is_carried_out_all_the_same)
+            || (!written && carried_out_one_in > 0 && self.random.chance(1, carried_out_one_in));
         let code = if written { NO_PLATFORM_CODE } else { policy.underlying_code };
         let call = match participant {
             Participant::Device(position) => {
                 let device = self.device(position)?;
-                if written {
+                if written || is_carried_out {
                     device.store.commit(store.store_id)
                 } else {
                     device.store.fail(store.store_id)
@@ -1665,6 +1729,9 @@ impl World {
             }
             Participant::Attacker | Participant::Owner(_) | Participant::Captured(_) => return Ok(()),
         };
+        if is_carried_out {
+            self.log(participant, Happening::CarriedOutYetFailed { store_id: store.store_id });
+        }
         self.log(participant, Happening::Stored { store_id: store.store_id, written });
         if self.called(participant, call).is_ok() {
             if let (Participant::Device(position), None) = (participant, fault) {
@@ -1694,7 +1761,9 @@ impl World {
         let fault = by_number.or_else(by_record)?;
         self.met_fault = Some(MetFault { device, name: store.name, is_deletion });
         self.met_fault_at = self.history.len();
-        if let StoreFault::FailsAndPowerIsLost { after } = fault {
+        if let StoreFault::FailsAndPowerIsLost { after } | StoreFault::FailsYetIsCarriedOutAndPowerIsLost { after } =
+            fault
+        {
             self.power_cut_due = Some(PowerCutDue { device, after });
         }
         Some(fault)
@@ -1802,6 +1871,61 @@ impl World {
             }
             if !self.answer_in_order(Participant::Device(position), &stores)? {
                 return Ok(());
+            }
+        }
+    }
+
+    /// Gives the signer the signature requests of a device, until it has none, and polls nothing else of it: its
+    /// messages and events stay in the core while it is in `unpolled`.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or a signature request broke a rule of the interface.
+    pub fn answer_signatures_alone(&mut self, position: usize) -> Result<(), String> {
+        loop {
+            let requests = self.device(position)?.poll_signature_requests()?;
+            if requests.is_empty() {
+                return Ok(());
+            }
+            for request in requests {
+                self.ask_signer(Participant::Device(position), request)?;
+            }
+        }
+    }
+
+    /// Takes one event of a device and polls nothing else of it; false if it has none.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or the event broke a rule of the interface.
+    pub fn take_event_alone(&mut self, position: usize) -> Result<bool, String> {
+        let Some(event) = self.device(position)?.poll_event_alone()? else { return Ok(false) };
+        self.log(Participant::Device(position), Happening::Event(event));
+        Ok(true)
+    }
+
+    /// Sends what a device has to send, one part after another, and polls nothing else of it, until it lends the first
+    /// part of a message that `is_wanted` chooses by that part and that goes on; false if it lends none.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or a part broke a rule of the interface.
+    pub fn send_until_a_first_part(
+        &mut self,
+        position: usize,
+        is_wanted: impl Fn(&[u8]) -> bool,
+    ) -> Result<bool, String> {
+        let mut is_first = true;
+        loop {
+            match self.device(position)?.poll_transmit_part()? {
+                Lent::Nothing => return Ok(false),
+                Lent::Part if is_first && is_wanted(self.device(position)?.sent_in_part()) => return Ok(true),
+                Lent::Part => is_first = false,
+                Lent::Whole(transmit) => {
+                    is_first = true;
+                    let _ = self
+                        .take_device_outputs(position, Outputs { transmits: vec![transmit], ..Outputs::default() })?;
+                }
             }
         }
     }
@@ -2630,7 +2754,7 @@ mod tests {
 
     #[test]
     fn a_store_fault_is_found_by_its_name() {
-        for fault in StoreFault::WAYS {
+        for fault in StoreFault::WAYS.into_iter().chain(StoreFault::CARRIED_OUT) {
             assert_eq!(StoreFault::named(&fault.to_string()), Some(fault), "{fault}");
         }
         assert_eq!(StoreFault::named("Never"), None);

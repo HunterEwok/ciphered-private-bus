@@ -14,7 +14,7 @@ use cpb_sys::{
 
 use crate::flow::Flow;
 use crate::interface::{
-    Destination, Event, EventDetail, LogRecord, Part, Parts, SignatureRequest, Transmit, UNWRITTEN, Violation,
+    Destination, Event, EventDetail, Lent, LogRecord, Part, Parts, SignatureRequest, Transmit, UNWRITTEN, Violation,
     address_bytes, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, transport_address,
     written_text,
 };
@@ -666,6 +666,9 @@ impl Device {
         }
         // SAFETY: the core is live.
         let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_start_session(core, now) });
+        if let Some(powered) = self.powered.as_mut() {
+            powered.transmit_parts.may_begin_again();
+        }
         Ok(self.heeded(call("cpb_core_start_session", status)))
     }
 
@@ -909,7 +912,7 @@ impl Device {
         }))
     }
 
-    fn poll_signature_requests(&mut self) -> Result<Vec<SignatureRequest>, String> {
+    pub(crate) fn poll_signature_requests(&mut self) -> Result<Vec<SignatureRequest>, String> {
         let mut requests = Vec::new();
         while let Some(request) = self.poll_one(
             "cpb_core_poll_signature_request",
@@ -1056,6 +1059,15 @@ impl Device {
     }
 
     /// The next event, copied, and given to the layer above the core before the next call.
+    /// One event, and what it says of the state after it; nothing else is polled.
+    pub(crate) fn poll_event_alone(&mut self) -> Result<Option<Event>, String> {
+        let event = self.poll_event()?;
+        if let Some(event) = &event {
+            self.follow_event_version(event)?;
+        }
+        Ok(event)
+    }
+
     fn poll_event(&mut self) -> Result<Option<Event>, String> {
         const FUNCTION: &str = "cpb_core_poll_event";
         let (core, now) = (self.core()?, self.now);
@@ -1149,41 +1161,59 @@ impl Device {
     }
 
     fn poll_transmit(&mut self) -> Result<Option<Transmit>, String> {
-        const FUNCTION: &str = "cpb_core_poll_transmit";
         loop {
-            let core = self.core()?;
-            let mut transmit = cpb_transmit { struct_size: struct_size::<cpb_transmit>(), ..Default::default() };
-            // SAFETY: the core is live and the structure is valid for writing.
-            let status =
-                crate::times::of_library(|| unsafe { cpb_sys::cpb_core_poll_transmit(core, &raw mut transmit) });
-            match status {
-                cpb_status::CPB_STATUS_EMPTY => {
-                    self.nothing_unfinished(FUNCTION, |powered| &powered.transmit_parts, "CPB_STATUS_EMPTY")?;
-                    return Ok(None);
-                }
-                cpb_status::CPB_STATUS_OK => {}
-                other if self.goes_no_further(other) => return Ok(None),
-                other => return Err(self.unexpected(FUNCTION, other)),
-            }
-            self.count_output(FUNCTION, transmit.part.length)?;
-            let destination = Destination::from_interface(FUNCTION, &transmit.destination)
-                .map_err(|violation| self.record(violation))?;
-            // SAFETY: lent by the call that just returned.
-            let part = unsafe { copy_bytes(FUNCTION, &transmit.part) }.map_err(|violation| self.record(violation))?;
-            let lent = Part {
-                whole_length: transmit.message_length,
-                offset: transmit.offset,
-                bytes: &part,
-                fields: format!("destination {destination:?}"),
-                largest: self.config.limits.max_message_part,
-            };
-            let powered = self.powered.as_mut().ok_or("no power")?;
-            match powered.transmit_parts.add(FUNCTION, &lent) {
-                Ok(Some(bytes)) => return Ok(Some(Transmit { destination, bytes })),
-                Ok(None) => {}
-                Err(violation) => return Err(self.record(violation)),
+            match self.poll_transmit_part()? {
+                Lent::Nothing => return Ok(None),
+                Lent::Part => {}
+                Lent::Whole(transmit) => return Ok(Some(transmit)),
             }
         }
+    }
+
+    /// One call of `cpb_core_poll_transmit`, which lends a part of a message or the last one of it (api.md 2.6, 5.1).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or the part broke a rule of the interface.
+    pub fn poll_transmit_part(&mut self) -> Result<Lent, String> {
+        const FUNCTION: &str = "cpb_core_poll_transmit";
+        let core = self.core()?;
+        let mut transmit = cpb_transmit { struct_size: struct_size::<cpb_transmit>(), ..Default::default() };
+        // SAFETY: the core is live and the structure is valid for writing.
+        let status = crate::times::of_library(|| unsafe { cpb_sys::cpb_core_poll_transmit(core, &raw mut transmit) });
+        match status {
+            cpb_status::CPB_STATUS_EMPTY => {
+                self.nothing_unfinished(FUNCTION, |powered| &powered.transmit_parts, "CPB_STATUS_EMPTY")?;
+                return Ok(Lent::Nothing);
+            }
+            cpb_status::CPB_STATUS_OK => {}
+            other if self.goes_no_further(other) => return Ok(Lent::Nothing),
+            other => return Err(self.unexpected(FUNCTION, other)),
+        }
+        self.count_output(FUNCTION, transmit.part.length)?;
+        let destination =
+            Destination::from_interface(FUNCTION, &transmit.destination).map_err(|violation| self.record(violation))?;
+        // SAFETY: lent by the call that just returned.
+        let part = unsafe { copy_bytes(FUNCTION, &transmit.part) }.map_err(|violation| self.record(violation))?;
+        let lent = Part {
+            whole_length: transmit.message_length,
+            offset: transmit.offset,
+            bytes: &part,
+            fields: format!("destination {destination:?}"),
+            largest: self.config.limits.max_message_part,
+        };
+        let powered = self.powered.as_mut().ok_or("no power")?;
+        match powered.transmit_parts.add(FUNCTION, &lent) {
+            Ok(Some(bytes)) => Ok(Lent::Whole(Transmit { destination, bytes })),
+            Ok(None) => Ok(Lent::Part),
+            Err(violation) => Err(self.record(violation)),
+        }
+    }
+
+    /// The parts lent so far of a message to send whose last part has not come.
+    #[must_use]
+    pub fn sent_in_part(&self) -> &[u8] {
+        self.powered.as_ref().map_or(&[], |powered| powered.transmit_parts.so_far())
     }
 
     fn poll_deadline(&mut self) -> Result<Option<u64>, String> {

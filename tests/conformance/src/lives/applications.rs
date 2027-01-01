@@ -131,6 +131,8 @@ impl Life {
         if is_followed && (is_of_a_group_state || random.chance(1, 3)) {
             self.next_group_state(world, test, random)?;
         }
+        // At times the request is carried out all the same: a restart then gives back what the core does not count on.
+        let fault = one_of(random, &StoreFault::CARRIED_OUT).filter(|_| random.chance(1, 4)).unwrap_or(fault);
         let due = if let Some((role, kind, is_deletion)) = chosen {
             let devices = (0..world.devices.len()).filter(|device| self.role_or_new(*device) == role).collect();
             Due::OfARecord(RecordFault { devices, kind: cpb_record_kind(kind), is_deletion, fault })

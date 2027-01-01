@@ -79,6 +79,9 @@ fn line_of(world: &World, devices: &[NamedDevice], entry: &Entry) -> Option<Stri
             Some(format!("store request {store_id}: delete {}", name_of_record(*name)))
         }
         Happening::StoreWaits { store_id } => Some(format!("store request {store_id} waits")),
+        Happening::CarriedOutYetFailed { store_id } => {
+            Some(format!("store request {store_id} is carried out, and reported as failed"))
+        }
         Happening::Stored { store_id, written: true } => Some(format!("store request {store_id} is carried out")),
         Happening::Stored { store_id, written: false } => Some(format!("store request {store_id} fails")),
         Happening::StoreAfterPowerLoss { store_id, left } => Some(match left {

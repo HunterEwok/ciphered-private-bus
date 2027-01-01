@@ -157,7 +157,8 @@ around them comes from one seed: the network, which delivers, delays, repeats, r
 changes or adds messages; the time; the random bytes of the platform; the key store outside the
 library, with the device keys, the owner keys and the recovery keys; and the nonvolatile memory. A store request waits for its confirmation as long as a test
 wants, and the power can fail at any point between the two: the memory then gives back the old
-record or the new one, whole, as Section 5.2 of the interface says, and a write can also fail. Each
+record or the new one, whole, as Section 5.2 of the interface says. A write or a deletion can also fail, and
+the memory may have carried it out all the same: a failure that is reported says nothing of what is kept. Each
 call, output and fault goes into the history of the run, which a failed test prints with its seed;
 the same seed repeats the run.
 
@@ -373,7 +374,8 @@ sessions, power failures, the next deadline, suspensions, next group states, own
 copies and changes of the host, with the oracle of the bus model after every step.
 `fuzz_failing_storage.rs` plays such schedules while the applications carry out, fail or delay each write
 and deletion that a core asks for and the power fails at any moment, also between a request and its
-answer: every device has to start again from the records it holds. Requests for one record are carried out in
+answer; a request that is reported as failed may have been carried out. Every device has to start again from the
+records it holds, in the state in which it worked before. Requests for one record are carried out in
 the order in which the core made them, those for different records in any order. One of its two fuzzers also
 bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
 record of a decided request fail, brings another new device and restarts the host, and the run says in how
@@ -384,7 +386,8 @@ a `HostLine`, so that it stores the display names when they come, while requests
 wrong in each of its runs: a group goes through one act, such as an admission or a new host, some of them also
 after an owner key update, another new host or an approval whose group copy was not saved, and that write or deletion fails, or the device loses its power
 right before it, right after it, or before it while the requests that wait with it are carried out; or the
-request fails and the power is lost later, after the next request or once the device asks for none. Of requests
+request fails, carried out all the same or not, and the power is lost later, after the next request or once
+the device asks for none. Of requests
 that a device makes at once any may have been carried out when its power fails. The act has to come about once it
 is done again, and a device that lost a write and went on is started again before its records are looked at. The tests whose names begin with
 `long_store_faults_`, one for each act and what went before it, take every request of the act, one run for

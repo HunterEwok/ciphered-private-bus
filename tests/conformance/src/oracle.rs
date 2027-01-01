@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::owner::GroupStateOrder;
 use cpb_simulator::world::{Ending, Entry, Happening, KeyShown, Observer};
-use cpb_simulator::{Envelope, Participant, World};
+use cpb_simulator::{Device, Envelope, Participant, World};
 use cpb_sys::{
     cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
     cpb_transfer_direction,
@@ -30,7 +30,9 @@ use crate::conflicts::Conflicts;
 use crate::deliveries::Deliveries;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown, what_followed};
+use crate::requests_told::RequestsTold;
 use crate::states::message_kind;
+use crate::stops::Stops;
 use crate::told_names::ToldNames;
 use crate::{Claim, Strength, record};
 
@@ -290,6 +292,13 @@ pub struct Oracle {
     conflicts: Conflicts,
     /// The group states that devices reported without display names, and the names that followed.
     told_names: ToldNames,
+    /// Why each device may have stopped when it starts again.
+    stops: Stops,
+    requests_told: RequestsTold,
+    /// What a device does otherwise than that says.
+    stopped_otherwise: Option<Finding>,
+    /// A host that did not report a request it holds after a start.
+    requests_untold: Option<Finding>,
 }
 
 impl Oracle {
@@ -308,6 +317,10 @@ impl Oracle {
             deliveries: Deliveries::default(),
             conflicts: Conflicts::default(),
             told_names: ToldNames::default(),
+            stops: Stops::default(),
+            requests_told: RequestsTold::default(),
+            stopped_otherwise: None,
+            requests_untold: None,
         }
     }
 
@@ -335,6 +348,8 @@ impl Oracle {
     fn read_history(&mut self, world: &World) -> Vec<Broken> {
         let mut broken = Vec::new();
         let entries = world.history.get(self.position..).unwrap_or_default().to_vec();
+        self.stops.sees(&entries);
+        self.requests_told.sees(&entries);
         self.position = world.history.len();
         for (place, entry) in entries.iter().enumerate() {
             if let Participant::Device(device) = entry.participant {
@@ -354,6 +369,8 @@ impl Oracle {
                 }
                 (Participant::Device(device), Happening::Call(call)) if call.function == WIPE && call.is_ok() => {
                     *self.view(device) = View::default();
+                    self.stops.forgets(device);
+                    self.requests_told.forgets(device);
                 }
                 (Participant::Device(device), Happening::Call(call)) if SENDING.contains(&call.function) => {
                     if call.is_ok() && self.honest(device) && self.view(device).sending == Sending::Suspended {
@@ -673,13 +690,9 @@ impl Oracle {
                 continue;
             }
             let mut shown = shown_state(&state);
-            shown.is_held_up = state.suspended
-                || !holder.store.pending().is_empty()
-                || holder.layer.is_some()
-                || holder.leaves_events
-                || holder.leaves_transmits
-                || holder.leaves_signature_requests
-                || world.unpolled.contains(&Participant::Device(device));
+            let is_quiet = holder.store.pending().is_empty() && !holder.leaves_events;
+            shown.is_held_up =
+                state.suspended || is_held_up(holder) || world.unpolled.contains(&Participant::Device(device));
             shown.places = usize::try_from(holder.config.limits.max_open_transfers).unwrap_or(0);
             shown.window = u64::from(holder.config.limits.receive_window);
             shown.deadline = world.deadlines.get(device).copied().flatten();
@@ -743,12 +756,37 @@ impl Oracle {
                 copied_has_no_session(device, &shown_copied, &mut broken);
                 peer_boot_counts(view, device, shown_sessions, &mut broken);
             }
-            if !shows_no_group_yet(view, &state) {
+            let shows_its_group = !shows_no_group_yet(view, &state);
+            if shows_its_group {
                 view.shows(state);
+            }
+            if honest && shows_its_group {
+                self.goes_on(world, device, &state, is_quiet);
             }
         }
         Ok(broken)
     }
+
+    /// Notes what a device does not go on with after a start as it must; `is_quiet` says whether its application has
+    /// answered all it asked and taken every event.
+    fn goes_on(&mut self, world: &mut World, device: usize, state: &cpb_core_state, is_quiet: bool) {
+        let finding = self.stops.shows(device, state, is_quiet);
+        self.stopped_otherwise = self.stopped_otherwise.take().or(finding);
+        let is_host = state.role == cpb_role::CPB_ROLE_HOST && is_quiet;
+        if let Some(host) = world.devices.get_mut(device).filter(|_| is_host) {
+            let finding = self.requests_told.shows(device, host);
+            self.requests_untold = self.requests_untold.take().or(finding);
+        }
+    }
+}
+
+/// Whether the application of a device leaves something in its core or unanswered that what it sends may wait for.
+fn is_held_up(holder: &Device) -> bool {
+    !holder.store.pending().is_empty()
+        || holder.layer.is_some()
+        || holder.leaves_events
+        || holder.leaves_transmits
+        || holder.leaves_signature_requests
 }
 
 /// Whether one of the happenings ends the revocation of the key `peer`: the event that says so, or one with which
@@ -1346,7 +1384,10 @@ impl Observer for Oracle {
         let is_sound = |device: usize| self.views.get(&device).is_some_and(|view| !view.captured);
         let finding = self.deliveries.after_step(world, entries, self.owed.snapshots(), is_sound).or(not_taken);
         let finding = finding.or(self.conflicts.after_step(entries));
-        let finding = finding.or(self.told_names.after_step(entries));
+        let finding = finding
+            .or(self.told_names.after_step(entries))
+            .or(self.stopped_otherwise.take())
+            .or(self.requests_untold.take());
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };

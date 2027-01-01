@@ -9,7 +9,7 @@ use cpb_sys::{
     cpb_key_reference, cpb_status,
 };
 
-use crate::device::{Call, struct_size};
+use crate::device::{Call, Device, struct_size};
 use crate::interface::{
     UNWRITTEN, Violation, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, written_bytes,
 };
@@ -78,6 +78,39 @@ pub struct IssuedCode {
 
 fn reference(bytes: &[u8]) -> Result<cpb_key_reference, String> {
     key_reference(bytes).ok_or_else(|| format!("a key reference of {} bytes does not fit", bytes.len()))
+}
+
+impl Device {
+    /// As `World::admission_request`, without a trace in the history: for an observer of the run.
+    pub(crate) fn admission_request(
+        &mut self,
+        place: u32,
+    ) -> Result<(Call, Result<Option<AdmissionRequest>, Violation>), String> {
+        const FUNCTION: &str = "cpb_core_get_admission_request";
+        let core = self.core()?;
+        let mut request =
+            cpb_admission_request { struct_size: struct_size::<cpb_admission_request>(), ..Default::default() };
+        // SAFETY: the core is live; the structure is valid for writing.
+        let status = crate::times::of_library(|| unsafe {
+            cpb_sys::cpb_core_get_admission_request(core, place, &raw mut request)
+        });
+        let call = Call { function: FUNCTION, status };
+        // What the core lends is copied before any other call into it.
+        // SAFETY: filled by the call that just returned.
+        let copied = call.is_ok().then(|| unsafe { AdmissionRequest::from_interface(FUNCTION, &request) }).transpose();
+        Ok((call, copied))
+    }
+
+    /// The code numbers of the admission requests that the core holds; none if it does not show them.
+    #[must_use]
+    pub fn admission_numbers(&mut self) -> Vec<Vec<u8>> {
+        let mut numbers = Vec::new();
+        while let Ok((_, Ok(Some(request)))) = self.admission_request(u32::try_from(numbers.len()).unwrap_or(u32::MAX))
+        {
+            numbers.push(request.code_number);
+        }
+        numbers
+    }
 }
 
 impl World {
@@ -655,19 +688,9 @@ impl World {
         position: usize,
         place: u32,
     ) -> Result<(Call, Option<AdmissionRequest>), String> {
-        const FUNCTION: &str = "cpb_core_get_admission_request";
         let participant = Participant::Device(position);
-        let core = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?.core()?;
-        let mut request =
-            cpb_admission_request { struct_size: struct_size::<cpb_admission_request>(), ..Default::default() };
-        // SAFETY: the core is live; the structure is valid for writing.
-        let status = crate::times::of_library(|| unsafe {
-            cpb_sys::cpb_core_get_admission_request(core, place, &raw mut request)
-        });
-        let call = Call { function: FUNCTION, status };
-        // What the core lends is copied before any other call into it.
-        // SAFETY: filled by the call that just returned.
-        let copied = call.is_ok().then(|| unsafe { AdmissionRequest::from_interface(FUNCTION, &request) }).transpose();
+        let device = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?;
+        let (call, copied) = device.admission_request(place)?;
         self.record_call(participant, call);
         let copied = copied.map_err(|violation| self.broken(participant, violation))?;
         self.settle(participant)?;

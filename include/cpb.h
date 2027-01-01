@@ -1807,7 +1807,7 @@ typedef struct cpb_core_limits {
      */
     uint32_t max_copied_keys;
     /**
-     * The longest part of a message or record the core lends at once.
+     * The longest part of a message or record the core lends at once, at least 1 byte.
      */
     uint32_t max_message_part;
     /**
@@ -1892,7 +1892,8 @@ typedef struct cpb_core_state {
      */
     uint32_t host_number;
     /**
-     * The boot count of the current session; 0 before the first.
+     * The boot count of the current session, or after a start and until the next session begins
+     * that of the last one; 0 before the first.
      */
     uint32_t boot_count;
     /**
@@ -3465,8 +3466,9 @@ cpb_status cpb_core_get_permissions(
     cpb_permission_run *run);
 
 /**
- * Gives the line index of a device in the draft. Not thread-safe: call it for one object from one
- * thread at a time.
+ * Gives the line index of a device in the draft, and changes nothing. CPB_STATUS_INVALID_ARGUMENT
+ * if the draft has no line of the device. Not thread-safe: call it for one object from one thread
+ * at a time.
  *
  * @param core The core.
  * @param device The device.

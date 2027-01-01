@@ -778,7 +778,7 @@ fields = [
   { name = "max_admission_requests", type = "uint32_t", description = "Host: admission requests it holds until the group owner decides on them (format 8.5)." },
   { name = "max_bootstrapping_codes", type = "uint32_t", description = "Bootstrapping codes open at once." },
   { name = "max_copied_keys", type = "uint32_t", description = "Copied key evidence or references the core holds about other devices; evidence about the own key of the device needs no place here." },
-  { name = "max_message_part", type = "uint32_t", description = "The longest part of a message or record the core lends at once." },
+  { name = "max_message_part", type = "uint32_t", description = "The longest part of a message or record the core lends at once, at least 1 byte." },
   { name = "max_queued_outputs", type = "uint32_t", description = "Messages, records and events waiting to be polled, at least 3: the core queues the three records of a group state it takes at once. A smaller value gives CPB_STATUS_INVALID_ARGUMENT from cpb_core_memory_size and cpb_core_init." },
   { name = "max_log_records", type = "uint32_t", description = "Log records waiting to be polled; the oldest are dropped first, and the next record says how many." },
   { name = "max_addresses_per_peer", type = "uint32_t", description = "Transport addresses the core remembers per device, most recent first; at least 1." },
@@ -809,7 +809,7 @@ fields = [
   { name = "epoch", type = "uint16_t", description = "The epoch the core holds." },
   { name = "group_state_number", type = "uint32_t", description = "The number of the group state the core holds." },
   { name = "host_number", type = "uint32_t", description = "The host number of the group state certificate it holds, for the host the last one it issued; for a group member 0 until it has taken one in the epoch it is in." },
-  { name = "boot_count", type = "uint32_t", description = "The boot count of the current session; 0 before the first." },
+  { name = "boot_count", type = "uint32_t", description = "The boot count of the current session, or after a start and until the next session begins that of the last one; 0 before the first." },
   { name = "ready", type = "bool", description = "A group member holds a group state certificate of the group state it holds, taken in this session; the host holds the last one it issued (goal 9). False once the core has stopped." },
   { name = "suspended", type = "bool", description = "The host suspended this device's outgoing transfers (goal 9)." },
   { name = "waits_for_owner_key_updates", type = "bool", description = "The host reported that it no longer keeps the owner key updates this device needs to reach the current epoch; the core waits for them (goal 10, format 9.8)." },
@@ -1783,7 +1783,7 @@ parameters = [
 name = "cpb_core_draft_find_member"
 group = "core"
 returns = "cpb_status"
-description = "Gives the line index of a device in the draft."
+description = "Gives the line index of a device in the draft, and changes nothing. CPB_STATUS_INVALID_ARGUMENT if the draft has no line of the device."
 parameters = [
   { name = "core", type = "const cpb_core *", description = "The core." },
   { name = "device", type = "const cpb_key_reference *", description = "The device." },

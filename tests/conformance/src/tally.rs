@@ -569,6 +569,8 @@ impl Drop for Tally {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error;
+    use std::io::Read;
     use std::path::Path;
     use std::rc::Rc;
 
@@ -662,6 +664,26 @@ mod tests {
         tally.life_ends(None, false);
         assert_eq!(tally.counts.borrow().lives, 0);
         assert!(tally.counts.borrow().faults.is_empty() && Rc::strong_count(&tally.counts) == 1);
+    }
+
+    #[test]
+    fn whoever_reads_the_counts_while_they_are_written_anew_reads_those_before() -> Result<(), Box<dyn Error>> {
+        let path = std::env::temp_dir().join(format!("cpb-tally-{}.json", std::process::id()));
+        let mut tally = Tally::silent("a test");
+        tally.path = Some(path.clone());
+        tally.write();
+        let before = std::fs::read_to_string(&path)?;
+        let mut reader = std::fs::File::open(&path)?;
+        tally.counts.borrow_mut().lives = 1;
+        tally.write();
+        let mut read = String::new();
+        reader.read_to_string(&mut read)?;
+        let after = std::fs::read_to_string(&path)?;
+        tally.path = None;
+        std::fs::remove_file(&path)?;
+        assert_eq!(read, before);
+        assert_ne!(after, before);
+        Ok(())
     }
 
     #[test]

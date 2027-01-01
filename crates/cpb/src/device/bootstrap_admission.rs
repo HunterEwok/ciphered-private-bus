@@ -325,6 +325,10 @@ impl Core<'_> {
     pub(super) fn advance_admission_requests(&mut self) -> Result<(), Failure> {
         for slot in self.request_slots() {
             let Some(entry) = self.request_table.get(slot).copied() else { continue };
+            let write_owed = entry.request.is_some_and(|request| request.stage == RequestStage::WriteOwed);
+            if entry.deletion != Deletion::Owed && !write_owed {
+                continue;
+            }
             if !StoreQueue::has_room(self.store_table, 1) {
                 break;
             }
@@ -334,7 +338,7 @@ impl Core<'_> {
                 }
                 self.queue_record(StoreContent::DeleteAdmissionRequest { slot })?;
                 self.set_deletion(slot, Deletion::Writing);
-            } else if entry.request.is_some_and(|request| request.stage == RequestStage::WriteOwed) {
+            } else {
                 self.queue_record(StoreContent::AdmissionRequest { slot })?;
                 if let Some(request) = self.held_request_mut(slot) {
                     request.stage = RequestStage::Writing;

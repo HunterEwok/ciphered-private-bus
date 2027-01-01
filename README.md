@@ -31,7 +31,7 @@ The text above is quoted from the [goals](docs/spec/goals.md) of the bus.
 
 ## Status
 
-Version 1.0.0 is not released yet. It is prepared in release candidates, of which `1.0.0-rc.2` is the
+Version 1.0.0 is not released yet. It is prepared in release candidates, of which `1.0.0-rc.3` is the
 latest; a candidate may change anything from the one before it
 ([Versions and Compatibility](docs/versioning.md), [Releases](docs/releases.md)). The documents are drafts of
 specification version 1.0.0:

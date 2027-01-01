@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "ciphered-private-bus"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "aes-gcm",
  "chacha20",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "ciphered-private-bus-lowmem"
-version = "1.0.0-rc.2"
+version = "1.0.0-rc.3"
 dependencies = [
  "cc",
 ]

@@ -318,7 +318,12 @@ fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work
     // It fails no check: the core takes it in its order, from what was approved on it (format 11.4).
     assert_eq!(discarded_by(&host.core), Rule::None);
     assert_eq!(host.core.last_error().unwrap().section, SECTION_OF_UPDATE);
-    // One with the same fields that the group owner did not sign is checked like any other.
+    // The group owner made it on another host too, which signed the same fields again: the same update, by
+    // which neither of the two hosts gives way to the other.
+    let again = update_signed_again(&keys, &same);
+    assert_eq!(give(&mut host.core, &anyone_at(), &again), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::None);
+    // One with the same fields that the group owner did not sign is not.
     let mut forged = same.clone();
     *forged.last_mut().unwrap() ^= FLIPPED_BIT;
     assert_eq!(give(&mut host.core, &anyone_at(), &forged), Err(Status::Discarded));

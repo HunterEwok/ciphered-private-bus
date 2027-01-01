@@ -26,7 +26,7 @@ use super::unit_pipes_support::{Node, Passed, memories, session_in, signed_with}
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{START, external_core, poll_message};
 use super::unit_state::{AskedAgain, decoded, fail_record, host_line_message, numbered, update_with};
-use super::unit_support::{Memory, Polled, built_suites, first_suite};
+use super::unit_support::{Memory, Polled, built_suites, first_suite, poll_record};
 use crate::codec::{
     Announcement, AnyMessage, CipherSuite, Element, KeyNotInGroup, LineIndex, MessageKind, Number, OWN_MINOR_VERSION,
     SessionAnnouncement, SliceWriter,
@@ -597,9 +597,12 @@ fn a_copy_of_the_session_announced_as_a_new_device_stops_a_bootstrapped_device()
             (request_id, signature) = announcement_request(new, &private);
         }
         new.core.supply_signature(request_id, &signature).unwrap();
+        // The application asks for records first, and not again before its next call gives the core something
+        // (`api.md` 3.2): the record waits for it already.
+        let evidence = poll_record(&mut new.core).unwrap();
+        assert_eq!(evidence.kind, RecordKind::CopiedKeyEvidence, "{asked:?}");
+        new.core.confirm_store(evidence.store_id, Status::Ok.value(), 0).unwrap();
         poll_message(&mut new.core);
-        let evidence = store_all(new);
-        assert_eq!(evidence.last().unwrap().kind, RecordKind::CopiedKeyEvidence, "{asked:?}");
         new.event_kinds();
         assert_eq!(new.core.state().stop_reason, StopReason::OwnKeyCopied, "{asked:?}");
     }

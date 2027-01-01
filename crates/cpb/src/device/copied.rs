@@ -1021,7 +1021,8 @@ impl Core<'_> {
     }
 
     /// Completes the evidence about the own key that waits for the own announcement, if that is signed
-    /// now: from then on it needs neither the session nor the Group held. Its record is asked for as the
+    /// now: from then on it needs neither the session nor the Group held. Its record is asked for in the same
+    /// call, so that the application finds it when it next asks for records (`api.md` 3.2), or as soon as the
     /// table of records has room.
     pub(super) fn complete_own_evidence(&mut self) -> Result<(), Failure> {
         let slot = self.own_copied_slot();
@@ -1037,6 +1038,7 @@ impl Core<'_> {
         if let Some(entry) = self.copied_table.get_mut(slot) {
             entry.state = CopiedState::OwnWhole { length, waits: false };
         }
+        self.ask_for_evidence_record(slot, CopiedState::StoringOwn { length });
         self.step(SECTION_EVIDENCE, here!());
         Ok(())
     }

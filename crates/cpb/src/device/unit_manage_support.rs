@@ -26,8 +26,9 @@ use super::unit_pipes_support::{HOST, Node, collect, discarded_by, give, group_o
 use super::unit_session_support::{SESSION_LOAD_PART, START};
 use super::unit_state::{EARLIER, numbered, state_limits};
 use super::unit_support::*;
-use crate::codec::{LineIndex, MessageKind, Number};
+use crate::codec::{AnyMessage, LineIndex, MessageKind, Number, split_signature};
 use crate::crypto::{Signer, suite_crypto};
+use crate::signed::tests::sign_signed;
 use crate::status::Status;
 
 /// The owner key updates a core of these tests keeps.
@@ -38,6 +39,8 @@ const KEPT_EPOCHS: u32 = 3;
 const OWNER_KEY_COUNT: u16 = 7;
 /// A byte of the randomness of the owner signatures.
 const SIGNING_BYTE: u8 = 0x6B;
+/// The same of a signature made again.
+const OTHER_SIGNING_BYTE: u8 = 0x6C;
 /// The first group member's display name of a group created.
 pub(super) const OWN_NAME: &[u8] = b"first host";
 /// The display name of a group created.
@@ -117,6 +120,23 @@ impl OwnerKeys {
         })
         .collect()
     }
+}
+
+/// The owner key update `message` that leaves the epoch of the first of `keys`, with another signature of the
+/// group owner over the same fields.
+pub(super) fn update_signed_again(keys: &OwnerKeys, message: &[u8]) -> Vec<u8> {
+    let suite = first_suite();
+    let crypto = suite_crypto(suite).unwrap();
+    let Ok(AnyMessage::OwnerKeyUpdate(update)) = AnyMessage::decode(message, suite) else {
+        panic!("an owner key update")
+    };
+    let (to_be_signed, before) = split_signature(message, suite.lengths().owner_signature).unwrap();
+    let (private, _) = keys.confirming.iter().find(|(_, key)| key == update.confirming_key.public_key).unwrap();
+    let randomness = vec![OTHER_SIGNING_BYTE; crypto.private_lengths().signature(Signer::Owner).randomness];
+    let mut signature = vec![0; before.len()];
+    sign_signed(crypto, Signer::Owner, private, &update.group, to_be_signed, &randomness, &mut signature).unwrap();
+    assert_ne!(signature, before);
+    [to_be_signed, &signature[..]].concat()
 }
 
 /// The owner signature of `content` with `private`.

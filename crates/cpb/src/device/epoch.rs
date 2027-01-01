@@ -144,7 +144,7 @@ impl Core<'_> {
         };
         // The update approved on this device fails no check: the core takes it in its order, from what
         // was approved on it, and the same one from the network changes nothing (format 11.4).
-        if self.is_approved_update(message) {
+        if self.is_approved_update(link, message).map_err(|rule| discard(rule, SECTION_EPOCH, here!()))? {
             return Err(discard(Rule::None, SECTION_APPROVED_UPDATE, here!()));
         }
         if self.changes_group() || !has_room {

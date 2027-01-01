@@ -6,7 +6,7 @@
 
 use cpb_sys::{
     cpb_admission_request, cpb_cipher_suite, cpb_core, cpb_group_state, cpb_group_state_line, cpb_group_state_source,
-    cpb_key_reference, cpb_status,
+    cpb_key_reference, cpb_permission_run, cpb_status,
 };
 
 use crate::device::{Call, Device, struct_size};
@@ -53,6 +53,8 @@ pub struct ShownGroupState {
     pub group_name: Vec<u8>,
     /// How many lines it has.
     pub line_count: u16,
+    /// Its maximum session lifetime, in seconds; 0 in a draft that has none yet.
+    pub max_session_lifetime: u32,
 }
 
 /// One line of a group state the core shows, copied out of it (api.md 8.3).
@@ -787,6 +789,26 @@ impl World {
         Ok((call, copied))
     }
 
+    /// `cpb_core_get_permissions`: whether the member of the line `sender_line` of the group state `source` names may
+    /// send transfers to the line `first_receiver_line`, and how many lines from that one on have this answer.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power.
+    pub fn shown_permissions(
+        &mut self,
+        position: usize,
+        source: cpb_group_state_source,
+        (sender_line, first_receiver_line): (u16, u16),
+    ) -> Result<(Call, Option<(bool, u16)>), String> {
+        let mut run = cpb_permission_run { struct_size: struct_size::<cpb_permission_run>(), ..Default::default() };
+        let call = self.core_command(position, "cpb_core_get_permissions", |core| {
+            // SAFETY: the core is live; the structure is valid for writing.
+            unsafe { cpb_sys::cpb_core_get_permissions(core, source, sender_line, first_receiver_line, &raw mut run) }
+        })?;
+        Ok((call, call.is_ok().then_some((run.allowed, run.receiver_count))))
+    }
+
     /// Every line of the group state `source` names, in the order of the line indexes, up to the first call
     /// that does not return `CPB_STATUS_OK`, which it gives too.
     ///
@@ -1015,6 +1037,7 @@ impl ShownGroupState {
             // SAFETY: lent by the call that just returned.
             group_name: unsafe { copy_bytes(function, &state.group_name) }?,
             line_count: state.line_count,
+            max_session_lifetime: state.max_session_lifetime,
         })
     }
 }

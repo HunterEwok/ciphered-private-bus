@@ -171,6 +171,9 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
         world.approve_draft(device, &no_key)?,
         world.shown_group_state(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT)?.0,
         world.shown_line(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT, HOST_LINE)?.0,
+        world
+            .shown_permissions(device, cpb_group_state_source::CPB_GROUP_STATE_SOURCE_DRAFT, (HOST_LINE, HOST_LINE))?
+            .0,
         world.update_owner_key(device, &no_key, &no_key)?,
         world.sign_group_closure(device, &no_key)?,
     ])

@@ -3,7 +3,9 @@
 
 //! Messages that cannot be read, and notifications (application-protocols.md 3.2, 3.8).
 
-use cpb_application_protocols_sys::{cpb_notifications_taken, cpb_protocols_log_cause, cpb_protocols_status};
+use cpb_application_protocols_sys::{
+    cpb_notifications_taken, cpb_protocol_form, cpb_protocols_log_cause, cpb_protocols_status,
+};
 use cpb_application_protocols_tests::messages::{
     DEVICE_DESCRIPTION, ECHO, EXCHANGE_HEADER_LENGTH, ExchangeId, MAX_PAYLOAD_LENGTH, Message, Request,
     TRANSFER_RECEIPT, packets,
@@ -385,5 +387,57 @@ fn unfinished_messages_of_one_sender_leave_room_for_others() -> Result<(), Failu
         &format!("executed {executed} times, {}", told(&answers)),
         executed == 1 && answers.len() == 1,
     )?;
+    stand.finish()
+}
+
+/// The application defines a protocol as one whose transfers it reads itself and back while a request comes in: the
+/// packet between went to the application, so the request is not whole and is not given to it. The next one is.
+///
+/// Requirement: P-005
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn a_request_whose_packet_went_to_the_application_is_not_whole() -> Result<(), Failure> {
+    /// The packets of the request, of which the second goes to the application.
+    const PACKETS: u32 = 3;
+    const SECOND: u32 = 2;
+    let test = test_name!("a_request_whose_packet_went_to_the_application_is_not_whole");
+    let mut stand = Stand::plain_asker(test, SEED, everything())?;
+    let read_by_the_protocols = Definition { longest_request: PACKETS, ..lamp() };
+    let read_by_the_application = Definition {
+        form: cpb_protocol_form::CPB_PROTOCOL_FORM_OTHER,
+        longest_request: 0,
+        longest_response: 0,
+        notifications: cpb_notifications_taken::CPB_NOTIFICATIONS_TAKEN_NONE,
+        longest_notification: 0,
+        longest_transfer: PACKETS,
+        ..lamp()
+    };
+    let rest = vec![b'x'; MAX_PAYLOAD_LENGTH.saturating_mul(2)];
+    let request = Message::Request(stand.lamp_request(AT_MOST_ONCE, 1, &rest)?).write();
+    let payloads = packets(&request);
+    let protocols = stand.protocols(ANSWERER)?;
+    let mut defined = vec![protocols.define_protocol(&read_by_the_protocols)];
+    let transfer = stand.plain_open(ASKER, ANSWERER, LAMP, PACKETS)?;
+    for (number, payload) in (1..=PACKETS).zip(&payloads) {
+        let definition = if number == SECOND { &read_by_the_application } else { &read_by_the_protocols };
+        defined.push(protocols.define_protocol(definition));
+        stand.plain_packet((ASKER, ANSWERER), transfer, number, number == PACKETS, payload)?;
+        stand.settle()?;
+    }
+    let is_defined = defined.iter().all(|status| *status == OK);
+    stand.check(&[], "1", "a protocol is defined anew", &format!("{defined:?}"), is_defined)?;
+    let logs = stand.logs(ANSWERER)?;
+    let given = stand.requests(ANSWERER)?;
+    stand.check(
+        &["P-005"],
+        "3.2",
+        "a request of which the application took a packet itself is discarded",
+        &format!("{} packets sent, {} requests given; {logs:?}", payloads.len(), given.len()),
+        given.is_empty() && logs.iter().any(|log| log.cause == Cause::CPB_PROTOCOLS_LOG_PROTOCOL_NOT_TAKEN),
+    )?;
+    let whole = Message::Request(stand.lamp_request(AT_MOST_ONCE, 2, b"on")?);
+    stand.plain_message(ASKER, ANSWERER, LAMP, &whole)?;
+    let given = stand.requests(ANSWERER)?;
+    stand.check(&[], "3.2", "the next request is given", &format!("{}", given.len()), given.len() == 1)?;
     stand.finish()
 }

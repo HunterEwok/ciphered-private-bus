@@ -38,6 +38,8 @@ const RANDOM_RUNS: [&str; 2] = ["::fuzz_", "::long_"];
 const MOST_TRANSFERS: usize = 64;
 /// The most codes opened at once, whatever the limits.
 const MOST_CODES: usize = 16;
+/// The most deadlines that have come, told one after the other: a core that always has one more does not stop a run.
+const MOST_DUE_DEADLINES: usize = 64;
 /// The transfers opened at once to see whether two devices have common keys.
 const ONE_TRANSFER: usize = 1;
 /// How often each table is filled within one session: what the first load left behind shows in the second.
@@ -114,7 +116,8 @@ impl Incoming {
 /// The transfers of a device in its current session, as far as the history tells them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Transfers {
-    outgoing: BTreeSet<(Vec<u8>, u32)>,
+    /// How many of each name: the end of one may be reported after the next one of its name was opened.
+    outgoing: BTreeMap<(Vec<u8>, u32), usize>,
     incoming: BTreeMap<(Vec<u8>, u32), Incoming>,
     /// Calls that opened a transfer, and the setup packets seen of them.
     opened: usize,
@@ -149,9 +152,16 @@ impl Transfers {
         let name = (packet.receiver.clone(), packet.transfer_number);
         if packet.packet_number == SETUP_PACKET_NUMBER {
             self.setups = self.setups.saturating_add(1);
-            self.outgoing.insert(name);
+            let count = self.outgoing.entry(name).or_default();
+            *count = count.saturating_add(1);
         } else if packet.is_last {
-            self.outgoing.remove(&name);
+            self.outgoing_ends(&name);
+        }
+    }
+
+    fn outgoing_ends(&mut self, name: &(Vec<u8>, u32)) {
+        if let Some(count) = self.outgoing.get_mut(name) {
+            *count = count.saturating_sub(1);
         }
     }
 
@@ -175,7 +185,7 @@ impl Transfers {
             cpb_event_kind::CPB_EVENT_TRANSFER_ENDED
                 if *direction == cpb_transfer_direction::CPB_TRANSFER_OUTGOING.0 =>
             {
-                self.outgoing.remove(&name);
+                self.outgoing_ends(&name);
             }
             cpb_event_kind::CPB_EVENT_TRANSFER_ENDED => {
                 self.incoming.remove(&name);
@@ -188,7 +198,7 @@ impl Transfers {
     fn places_taken(&self) -> usize {
         let unseen = self.opened.saturating_sub(self.setups);
         let incoming = self.incoming.values().filter(|transfer| !transfer.is_whole()).count();
-        self.outgoing.len().saturating_add(incoming).saturating_add(unseen)
+        self.outgoing.values().sum::<usize>().saturating_add(incoming).saturating_add(unseen)
     }
 }
 
@@ -332,6 +342,18 @@ fn boot_counts(world: &mut World, devices: [&Loaded; 2]) -> Result<Vec<Option<u3
     devices.into_iter().map(of).collect()
 }
 
+/// Tells every device whose deadline has come so: a session that ends now would end in the middle of a check.
+fn tell_the_due(world: &mut World, test: &str) -> Result<(), Failure> {
+    for _ in 0..MOST_DUE_DEADLINES {
+        if !world.has_a_due_deadline() {
+            break;
+        }
+        world.advance_to_next_deadline()?;
+        settle_network(world, test)?;
+    }
+    Ok(())
+}
+
 /// Every two devices ready in one group state that permits it, each with the session of the other and none held
 /// back, open the packets of each other without a new session, once whatever they announced since they are in that
 /// group state has arrived. Gives how many ways between two devices were tried.
@@ -340,6 +362,7 @@ fn boot_counts(world: &mut World, devices: [&Loaded; 2]) -> Result<Vec<Option<u3
 ///
 /// Two devices did not, or a device broke a rule of the interface.
 pub fn check_common_keys(world: &mut World, test: &str) -> Result<usize, Failure> {
+    tell_the_due(world, test)?;
     let devices = sound_devices(world)?;
     check_common_keys_among(world, test, &devices)
 }
@@ -350,6 +373,7 @@ pub fn check_common_keys(world: &mut World, test: &str) -> Result<usize, Failure
 ///
 /// The two did not, or a device broke a rule of the interface.
 pub fn check_common_keys_of(world: &mut World, test: &str, pair: [usize; 2]) -> Result<usize, Failure> {
+    tell_the_due(world, test)?;
     let mut devices = sound_devices(world)?;
     devices.retain(|loaded| pair.contains(&loaded.device));
     check_common_keys_among(world, test, &devices)

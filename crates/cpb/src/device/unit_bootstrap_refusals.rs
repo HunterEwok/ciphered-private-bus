@@ -18,7 +18,7 @@ use super::bootstrap_exchange::own_code_length;
 use super::copied::REFERENCE_FORM;
 use super::events::{EVENT_KIND_ADMISSION_REQUEST_HELD, EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED, Event};
 use super::log::KeyReference;
-use super::names::{LogLevel, RecordKind, Role, Rule, StopReason};
+use super::names::{LogLevel, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::receive::rule_of;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{Bytes, TestGroup};
@@ -277,6 +277,34 @@ fn a_host_with_as_many_admission_requests_as_it_holds_bootstraps_no_further_devi
     assert_eq!(deliver(&mut nodes, HOST, last, &message.bytes), Err(Rule::Capacity), "its record is not deleted yet");
     store_all(&mut nodes[HOST]);
     assert_eq!(deliver(&mut nodes, HOST, last, &message.bytes), Ok(()));
+}
+
+#[test]
+fn a_host_answers_a_new_device_only_with_a_place_left_beside_the_exchanges_that_go_on() {
+    let count = usize::try_from(TEST_REQUESTS).unwrap();
+    let mut memories = memories(&bootstrap_config(), count + PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    for new in NEW..count {
+        bootstrap(&mut nodes, new);
+    }
+    // One place is left, and two devices come with a code each.
+    let [first, second] = [count, count + 1].map(|new| {
+        let (code, code_id) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[new], &code);
+        (message_of_bootstrapping(&mut nodes[..=new], new, MessageKind::NewDeviceAnnouncement), code_id)
+    });
+    for again in [false, true] {
+        assert_eq!(deliver(&mut nodes, HOST, count, &first.0.bytes), Ok(()), "again: {again}");
+        store_all(&mut nodes[HOST]);
+        collect(&mut nodes);
+        assert_eq!(deliver(&mut nodes, HOST, count + 1, &second.0.bytes), Err(Rule::Capacity), "again: {again}");
+    }
+    // The exchange of the first ends with its code, and the second is answered and bootstrapped.
+    nodes[HOST].core.revoke_bootstrapping_code(START, first.1).unwrap();
+    assert_eq!(deliver(&mut nodes, HOST, count + 1, &second.0.bytes), Ok(()));
+    settle_all(&mut nodes);
+    assert_eq!(nodes[count + 1].core.state().role, Role::NewDevice);
+    assert_eq!(nodes[HOST].core.admission_request(TEST_REQUESTS - 1).unwrap().device, nodes[count + 1].device());
 }
 
 /// The host of a group of its own that keeps the key of `copied` as copied, from its record.
@@ -540,8 +568,26 @@ fn a_code_of_a_new_device_with_the_code_number_of_an_admission_request_held_is_n
         assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, code), Err(Status::InvalidArgument));
         assert_eq!(host.last_error().unwrap().rule, Rule::Once);
     }
-    // Once the group owner has refused the device, the number is that of no request.
+    // The group owner refuses the device: the number is free once the record of the request is deleted.
     host.drop_admission_request(&number).unwrap();
+    assert_eq!(host.admission_request(0), Err(Status::Empty));
+    let deletion = poll_record(host).unwrap();
+    assert_eq!((deletion.kind, deletion.operation), (RecordKind::AdmissionRequest, StoreOperation::Delete));
+    for status in [Status::StorageFailed, Status::Ok] {
+        assert_eq!(
+            host.accept_bootstrapping_code(START, VALID_SECONDS, &of_other.0),
+            Err(Status::InvalidArgument),
+            "{status:?}"
+        );
+        assert_eq!(host.last_error().unwrap().rule, Rule::Once);
+        let deletion = if status == Status::Ok {
+            host.handle_timeout(START).unwrap();
+            poll_record(host).unwrap()
+        } else {
+            deletion.clone()
+        };
+        host.confirm_store(deletion.store_id, status.value(), 0).unwrap();
+    }
     assert!(host.accept_bootstrapping_code(START, VALID_SECONDS, &of_other.0).is_ok());
 }
 

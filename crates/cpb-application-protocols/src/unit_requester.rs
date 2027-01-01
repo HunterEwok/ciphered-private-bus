@@ -62,7 +62,7 @@ fn a_refusal_tells_whether_waiting_can_help() {
         Refusal::NoRoom,
         Refusal::NotReady,
         Refusal::PeerSuspended,
-        // Until a later group state no longer revokes the key (`api.md` A.4).
+        // Until a later group state no longer revokes the key (`api.md` A.2).
         Refusal::PeerKeyRevoked,
         Refusal::LogicalDeviceBusy,
         Refusal::LogicalDevice(Status::NumberExhausted),
@@ -433,7 +433,7 @@ fn a_wipe_erases_every_message() {
     assert_eq!(bench.seen(), []);
     let tables = &bench.protocols.tables;
     for area in [&*tables.requests, &*tables.outgoing_messages, &*tables.incoming_messages] {
-        assert!(area.iter().all(|byte| *byte == 0));
+        assert!(area.iter().all(|byte| matches!(*byte, 0 | UNWRITTEN)));
     }
     assert_eq!(ask(&mut bench), Err(Refusal::SessionBeganBefore));
 }

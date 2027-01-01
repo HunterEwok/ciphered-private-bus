@@ -6,6 +6,65 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ## [Unreleased]
 
+### Added
+
+- `cpb_core_get_permissions` and the field `max_session_lifetime` of `cpb_group_state`: the group owner can read the
+  permissions of each line and the longest session lifetime of a group state, of a group copy and of a draft, and so
+  sees all that an approval signs before it is made.
+
+### Changed
+
+- A session ends at its lifetime in every call that is given the time, also when a table of the device has no room
+  for the next session. The device is then without a session, sends nothing, and begins the next session by itself
+  once there is room. Before, such a session went on past its lifetime.
+- After each start the host reports `CPB_EVENT_ADMISSION_REQUEST_HELD` for every admission request it holds. A
+  refusal of a new device is in force once the record of its request is deleted; until then its code number stays
+  taken.
+- A device that stops for good reports `CPB_EVENT_TRANSFER_ENDED` for each transfer that was not finished and then
+  `CPB_EVENT_STOPPED`, its last event. It stops at once also when the table of events is full, and only the events
+  wait for room.
+- `cpb_core_send_data` returns `CPB_STATUS_NOT_READY` before any refusal for the transfer on a device that may not
+  send yet, and the transfer commands return `CPB_STATUS_WRONG_STATE` while records are given back to the core.
+- A device without a session is not ready, a host included: `ready` of the state snapshot is false, and
+  `cpb_core_open_transfer` and `cpb_core_send_data` return `CPB_STATUS_NOT_READY` for every receiver. A host
+  reports `CPB_EVENT_READY` after the `CPB_EVENT_SESSION_STARTED` of its session, not before.
+- `cpb_core_poll_deadline` gives the present time while a packet of a transfer can be given.
+- In suite 0x0005 a `ShortCodeDeviceConfirmation` with a bad signature ends only the attempt of the new device that
+  sends from the same transport address. From any other address it is discarded and counts against no code.
+- The host answers a new device only while a place for its admission request is left beside the exchanges that go
+  on. An exchange with a short bootstrapping code whose device has been silent for a minute keeps none.
+- The record that a device was removed names the epoch. A record of an earlier version is still read.
+- Sending and receiving a packet takes fewer processor instructions: about 45 % fewer with suite 0x0001, 18 % with
+  0x0003 and 22 % with 0x0004.
+- The application protocols write into the memory for messages only the messages themselves.
+  `ApplicationProtocols::new` neither reads nor writes that memory, and the place of a message is erased as far as
+  it was written. Memory that the system provides at the first write is therefore in use only as far as messages
+  need it. Before, all of it was filled with zeros at the start. `cpb_protocols_init` of the C interface writes its
+  memory as before.
+
+### Fixed
+
+- A device starts with any mix of earlier and later records that failed writes and deletions can leave. Before, a
+  record whose write was reported as failed and that storage kept all the same could stop a device at its next start
+  or make it refuse all its records: after a group closure or a removal that a later change had overtaken, and on a
+  new device that gave up a bootstrapping.
+- A host no longer holds two admission requests with one code number after a restart, a refusal whose deletion was
+  lost no longer returns unnoticed, and a request stored just before a loss of power is reported.
+- A host sends its own owner key updates again after a restart.
+- A long message made on the device, such as an owner key update, is given to its last part also through a new
+  session.
+- The end of a transfer is reported before its number is used again.
+- `cpb_describe_log_record` reads no text pointer of a record made in release mode, so such a record can be kept as
+  bytes and described later. Before, the call followed both pointers of any record.
+- Random bytes that the application gives while the record of a new random seed waits are mixed into the next seed
+  too if that record cannot be written. Before, they were lost with the seed.
+- The log record of a refused transfer command names the device and the numbers of the transfer and of the packet.
+- The application protocols discard a message some of whose packets went to the application because its protocol
+  was defined again while the transfer was open. Before, the message was given to the application with zeros in
+  place of those packets.
+- The application protocols use a table of exchanges or of messages only as far as the limits give places for the
+  bytes. Before, an entry beyond them could be taken for an exchange that had no place.
+
 ## [1.0.0-rc.3] - 2027-01-01
 
 ### Added

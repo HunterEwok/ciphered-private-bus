@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The records of the core and their forms (`api.md` 5.2 and Appendix A.4).
+//! The records of the core and their forms (`api.md` 5.2 and Appendix A.3).
 //!
 //! The interface names each record and its meaning, and says that it begins with its kind and the
 //! version of its form; the rest of its bytes is the library's own. Every number is unsigned and
@@ -25,7 +25,7 @@
 //! | `CPB_RECORD_ADMISSION_REQUEST` (19) | the slot | 1 | as [`super::bootstrap_requests`] says | see [`super::bootstrap_requests`] | no |
 //! | `CPB_RECORD_RECOVERY_KEY_PROOF` (31), `CPB_RECORD_APPROVED_CHANGE` (32) | 0 | 1 | as [`super::approved`] says | see [`super::approved`] | no |
 //! | `CPB_RECORD_SHORT_CODE_REGISTRATION` (27), `CPB_RECORD_SHORT_CODE_FAILURES` (28) | 0 | 1 | as [`super::short_code_records`] says | see [`super::short_code_records`] | the first |
-//! | `CPB_RECORD_REMOVED` (26) | 0 | 1 | `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7) | 8 | no |
+//! | `CPB_RECORD_REMOVED` (26) | 0 | 2 | `epoch` (u16) and `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7); form 1 has no `epoch` | 10; 8 in form 1 | no |
 //!
 //! `CPB_RECORD_GROUP_COPY` (33) has no kind and form before it: its bytes are the `GroupCopy` message of
 //! format 11.5, which another device takes, and the core gives 0 as its version.
@@ -45,6 +45,7 @@ use crate::crypto::drbg::{HmacDrbg, OUTPUT_LENGTH, RESEED_INTERVAL};
 use crate::status::Status;
 
 use super::config::{Config, device_candidate_length};
+use super::ending::Removal;
 use super::group;
 use super::host;
 use super::names::{KeyLocation, RecordKind};
@@ -60,7 +61,9 @@ pub(crate) const DEVICE_KEY_FORM: u16 = 1;
 pub(crate) const BOOT_COUNT_AND_SEED_FORM: u16 = 1;
 
 /// The form of `CPB_RECORD_REMOVED` that this library writes.
-pub(crate) const REMOVED_FORM: u16 = 1;
+pub(crate) const REMOVED_FORM: u16 = 2;
+/// The earlier form of `CPB_RECORD_REMOVED`, which does not hold the epoch of the group state.
+pub(crate) const REMOVED_FORM_WITHOUT_EPOCH: u16 = 1;
 
 /// The form of `CPB_RECORD_SHOWN_GROUP_STATE` that this library writes.
 pub(crate) const SHOWN_GROUP_STATE_FORM: u16 = 1;
@@ -264,15 +267,26 @@ const fn seed_place(field: &'static str) -> Place {
     Place::new(BOOT_COUNT_AND_SEED_RECORD, field, RECORDS_SECTION)
 }
 
-/// Reads a record of the removal whose header is checked: the number of the group state that
-/// removed the device.
+/// Reads a record of the removal whose header is checked: the group state that removed the device, without its
+/// epoch if the record is of the form that does not hold it.
 ///
 /// # Errors
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
 #[doc(hidden)]
-pub fn decode_removed(bytes: &[u8]) -> Result<Number, RecordRefusal> {
-    read_group_state_number(bytes, REMOVED_RECORD)
+pub fn decode_removed(bytes: &[u8]) -> Result<Removal, RecordRefusal> {
+    let place = |field| Place::new(REMOVED_RECORD, field, RECORDS_SECTION);
+    let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
+    let form = RecordHeader::read(bytes).ok_or(RecordRefusal::invalid("header"))?.form;
+    let mut reader = Reader::new(bytes);
+    reader.bytes(RECORD_HEADER_LENGTH, place("header")).map_err(refused)?;
+    let epoch =
+        (form != REMOVED_FORM_WITHOUT_EPOCH).then(|| reader.u16(place("epoch")).map_err(refused)).transpose()?;
+    let group_state_number = reader.number(place("group_state_number")).map_err(refused)?;
+    if !reader.is_empty() {
+        return Err(RecordRefusal::invalid("end"));
+    }
+    Ok(Removal { epoch, group_state_number })
 }
 
 /// Reads a record of the group state a new device was shown whose header is checked: its number.
@@ -282,12 +296,7 @@ pub fn decode_removed(bytes: &[u8]) -> Result<Number, RecordRefusal> {
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
 #[doc(hidden)]
 pub fn decode_shown_group_state(bytes: &[u8]) -> Result<Number, RecordRefusal> {
-    read_group_state_number(bytes, SHOWN_GROUP_STATE_RECORD)
-}
-
-/// Reads the record `record`, whose header is checked and which holds a group state number alone.
-fn read_group_state_number(bytes: &[u8], record: &'static str) -> Result<Number, RecordRefusal> {
-    let place = |field| Place::new(record, field, RECORDS_SECTION);
+    let place = |field| Place::new(SHOWN_GROUP_STATE_RECORD, field, RECORDS_SECTION);
     let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
     let mut reader = Reader::new(bytes);
     reader.bytes(RECORD_HEADER_LENGTH, place("header")).map_err(refused)?;
@@ -298,14 +307,15 @@ fn read_group_state_number(bytes: &[u8], record: &'static str) -> Result<Number,
     Ok(number)
 }
 
-/// Writes a record of the removal by the group state numbered `group_state_number` in its current
-/// form into the start of `out`, and returns its length.
+/// Writes a record of `removal` into the start of `out`, in its current form if it has the epoch, and returns
+/// its length.
 ///
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub(crate) fn encode_removed(group_state_number: Number, out: &mut [u8]) -> Result<usize, Status> {
-    write_group_state_number(RecordKind::Removed, REMOVED_FORM, REMOVED_RECORD, group_state_number, out)
+pub(crate) fn encode_removed(removal: Removal, out: &mut [u8]) -> Result<usize, Status> {
+    let form = if removal.epoch.is_some() { REMOVED_FORM } else { REMOVED_FORM_WITHOUT_EPOCH };
+    write_group_state_number(RecordKind::Removed, form, REMOVED_RECORD, removal, out)
 }
 
 /// Writes a record of the number `group_state_number` of the group state a new device was shown in
@@ -316,22 +326,26 @@ pub(crate) fn encode_removed(group_state_number: Number, out: &mut [u8]) -> Resu
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
 pub(crate) fn encode_shown_group_state(group_state_number: Number, out: &mut [u8]) -> Result<usize, Status> {
     let (kind, form) = (RecordKind::ShownGroupState, SHOWN_GROUP_STATE_FORM);
-    write_group_state_number(kind, form, SHOWN_GROUP_STATE_RECORD, group_state_number, out)
+    let shown = Removal { epoch: None, group_state_number };
+    write_group_state_number(kind, form, SHOWN_GROUP_STATE_RECORD, shown, out)
 }
 
-/// Writes the record `record` of `kind` in `form`, which holds a group state number alone.
+/// Writes the record `record` of `kind` in `form`, which holds the number of a group state, after its epoch if
+/// it is given.
 fn write_group_state_number(
     kind: RecordKind,
     form: u16,
     record: &'static str,
-    group_state_number: Number,
+    Removal { epoch, group_state_number }: Removal,
     out: &mut [u8],
 ) -> Result<usize, Status> {
     let kind = u16::try_from(kind.value()).map_err(|_| Status::Internal)?;
     let mut writer = SliceWriter::new(out);
-    let parts: [(&[u8], &'static str); 3] = [
+    let epoch = epoch.map(u16::to_be_bytes);
+    let parts: [(&[u8], &'static str); 4] = [
         (&kind.to_be_bytes(), "kind"),
         (&form.to_be_bytes(), "form"),
+        (epoch.as_ref().map_or(&[], |epoch| epoch.as_slice()), "epoch"),
         (&group_state_number.get().to_be_bytes(), "group_state_number"),
     ];
     for (bytes, field) in parts {

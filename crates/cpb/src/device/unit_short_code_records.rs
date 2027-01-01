@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The digits of a short bootstrapping code, the counts of its failed attempts, and the records of both
-//! (format 8.6; `api.md` 5.2, A.4).
+//! (format 8.6; `api.md` 5.2, A.3).
 
 #![cfg(any(
     feature = "suite-0x0001",

@@ -20,7 +20,7 @@ use super::events::Event;
 use super::failure::{Failure, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
 use super::group::{self, OWN_TAIL, with_tails};
 use super::log::{KeyReference, LogRecord};
-use super::names::{KeyLocation, LogLevel};
+use super::names::{KeyLocation, LogLevel, StopReason};
 use super::peers::Answer;
 use super::pipes::AnswerStage;
 use super::{Core, Phase};
@@ -225,13 +225,6 @@ pub(super) fn sign_in_library(
     made.map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
 }
 
-/// The event a step reports before it begins a new session: that of the group state, the epoch, the
-/// change or the group closure it took.
-const EVENT_BEFORE_SESSION: usize = 1;
-/// The events of such a step in the session with the largest boot count: the one before and
-/// `CPB_EVENT_STOPPED` (format 13.2).
-pub(super) const LAST_SESSION_EVENTS: usize = 2;
-
 /// What the core did of late.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Progress {
@@ -243,6 +236,10 @@ pub(super) struct Progress {
     /// Whether the application took something out of a queue since the core last had no step to take: the
     /// room it left may open one.
     pub(super) output_taken: bool,
+    /// Whether the session ended without room for the next one, which begins once there is room.
+    pub(super) session_owed: bool,
+    /// Why the core stopped, until the application is told of it, which is after the end of every transfer.
+    pub(super) stop_to_report: Option<StopReason>,
 }
 
 /// The most passes over its steps the core makes in one call. A pass takes every step that is open and a few
@@ -270,6 +267,7 @@ impl Core<'_> {
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
         self.session = None;
+        self.progress.session_owed = false;
         self.end_session_of_certificates();
         // A certificate that waits for its group state to be written is not taken yet, and ends with
         // the session (format 9.5, 9.6).
@@ -501,25 +499,19 @@ impl Core<'_> {
         self.session.is_some_and(|session| session.answer_outlived_pipe)
     }
 
-    /// Whether the session held is the one with the largest boot count, which has no session after it:
-    /// a step that would begin a new session stops the core instead (format 13.2).
-    pub(super) const fn is_last_session(&self) -> bool {
-        crate::limits::next_boot_count(self.boot_count).is_err()
-    }
-
-    /// The events a step needs room for that reports one event and then begins a new session: in the
-    /// last session `CPB_EVENT_STOPPED` as well.
-    pub(super) const fn events_before_session(&self) -> usize {
-        if self.is_last_session() { LAST_SESSION_EVENTS } else { EVENT_BEFORE_SESSION }
-    }
-
     /// Takes every step the core can take without a further input, those that one of them opens too: the
     /// application polls each queue once after an input (`api.md` 3.2). A failure of a step is logged: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
-        // A stopped core takes no further step (format 9.8), and one that has not taken the records given back
-        // takes none on them: they may not be whole, and say nothing of the device yet (`api.md` 3.1).
-        if matches!(self.phase, Phase::Stopped(_)) || self.holds_records_not_taken() {
+        // A stopped core takes no further step (format 9.8): it only tells the application of its stop.
+        if matches!(self.phase, Phase::Stopped(_)) {
+            let reported = self.report_stop();
+            self.log_failed_advance(reported);
+            return;
+        }
+        // One that has not taken the records given back takes none on them: they may not be whole, and say
+        // nothing of the device yet (`api.md` 3.1).
+        if self.holds_records_not_taken() {
             return;
         }
         for _ in 0..MOST_PASSES {
@@ -548,7 +540,8 @@ impl Core<'_> {
 
     /// One pass over the steps the core can take by itself.
     fn advance_once(&mut self) -> Result<(), Failure> {
-        self.advance_own_session()
+        self.begin_owed_session()
+            .and_then(|()| self.advance_own_session())
             .and_then(|()| self.advance_certificate())
             .and_then(|()| self.record_certificate_number())
             .and_then(|()| self.report_certificate_and_names())
@@ -837,13 +830,42 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// The time at which the own session ends, if a session of a group is on.
+    /// The time at which the own session ends, if a session of a group is on: at the latest the last time there
+    /// is. No time comes after that one, so a session that begins at it reaches no end.
     fn session_deadline(&self) -> Option<u64> {
-        let session = self.session?;
+        let session = self.session.filter(|session| session.began < u64::MAX)?;
         let group = self.group?;
         let seconds =
             self.session_lifetime.map_or(group.max_session_lifetime, |own| own.min(group.max_session_lifetime));
         Some(session.began.saturating_add(u64::from(seconds).saturating_mul(MILLISECONDS_PER_SECOND)))
+    }
+
+    /// Whether the session is on past its lifetime at the time held.
+    pub(super) fn session_is_over(&self) -> bool {
+        self.session_deadline().is_some_and(|deadline| deadline <= self.time)
+    }
+
+    /// Ends the session that is on if its lifetime is over at the time held, and begins a new one
+    /// (format 7.1; C.3, `session_lifetime_end`).
+    pub(super) fn end_session_at_its_lifetime(&mut self) -> Result<(), Failure> {
+        if !self.session_is_over() {
+            return Ok(());
+        }
+        self.step(SECTION_TIME, here!());
+        self.renew_session()
+    }
+
+    /// Takes the time of a call: a session whose lifetime is over ends before the call does anything. That
+    /// the core stops after the last session is what the call itself finds.
+    pub(super) fn take_time(&mut self, now: u64) {
+        if self.phase == Phase::Wiped {
+            return;
+        }
+        self.time = now;
+        let ended = self.end_session_at_its_lifetime();
+        if !ended.as_ref().is_err_and(|failure| failure.status == Status::Stopped) {
+            self.log_failed_advance(ended);
+        }
     }
 
     /// The time at which the application calls [`Core::handle_timeout`] (`cpb_core_poll_deadline`),
@@ -870,7 +892,8 @@ impl Core<'_> {
                 || StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other)).is_some()
                 || !self.events.is_empty()
                 || self.transmit.is_some()
-                || self.progress.message_may_wait)
+                || self.progress.message_may_wait
+                || self.has_transfer_packet_to_give())
     }
 
     /// Takes the time when a deadline has come (`cpb_core_handle_timeout`): at the end of the
@@ -880,9 +903,9 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
-    /// [`Core::wipe`] or a refused record, and the errors of [`Core::start_session`]
-    /// when the new session cannot begin: the old one goes on then, its deadline stays, and the next call
-    /// tries again.
+    /// [`Core::wipe`] or a refused record. Without room for the record of the new session the old one ends
+    /// all the same: the device is without a session until there is room, and the new one begins then by
+    /// itself.
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
             self.time = now;
@@ -890,14 +913,7 @@ impl Core<'_> {
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();
-            match self.session_deadline() {
-                Some(deadline) if deadline <= now => {
-                    self.step(SECTION_TIME, here!());
-                    // It ends the session that is on once nothing keeps the new one from beginning.
-                    self.begin_session()
-                }
-                _ => Ok(()),
-            }
+            self.end_session_at_its_lifetime()
         });
         self.finish_and_advance(result)
     }

@@ -204,6 +204,17 @@ pub struct Transmit {
     pub bytes: Vec<u8>,
 }
 
+/// What one call of `cpb_core_poll_transmit` gave (api.md 2.6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lent {
+    /// The core has nothing to send.
+    Nothing,
+    /// A part of a message that goes on.
+    Part,
+    /// The last part: the message is whole.
+    Whole(Transmit),
+}
+
 /// A signature the core asks of a key it does not hold: an owner key, or a device key held outside
 /// the library (api.md 5.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -574,6 +585,7 @@ pub(crate) struct Parts {
     bytes: Vec<u8>,
     open: bool,
     fields: String,
+    begins_again: bool,
 }
 
 /// One part as a poll function lends it (api.md 2.6).
@@ -609,7 +621,17 @@ impl Parts {
         })
     }
 
+    /// A new session began: a whole not yet complete may go on, or come again from its first byte.
+    pub(crate) const fn may_begin_again(&mut self) {
+        self.begins_again = self.open;
+    }
+
     /// The bytes of a whole whose last part has not come.
+    pub(crate) fn so_far(&self) -> &[u8] {
+        if self.open { &self.bytes } else { &[] }
+    }
+
+    /// How many bytes came of a whole whose last part has not come.
     pub(crate) fn unfinished(&self) -> usize {
         if self.open { self.bytes.len() } else { 0 }
     }
@@ -617,6 +639,7 @@ impl Parts {
     /// Adds a part; gives the whole once its last part has come.
     pub(crate) fn add(&mut self, function: &'static str, part: &Part<'_>) -> Result<Option<Vec<u8>>, Violation> {
         let Part { whole_length, offset, bytes, ref fields, largest } = *part;
+        let begins_again = std::mem::take(&mut self.begins_again);
         let part_length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if part_length > u64::from(largest) {
             return Err(Violation {
@@ -631,7 +654,7 @@ impl Parts {
             });
         }
         if offset == 0 {
-            if self.open {
+            if self.open && !begins_again {
                 return Err(Violation {
                     function,
                     detail: "a new message began before the last part of the one before".into(),
@@ -711,6 +734,18 @@ mod tests {
         assert!(parts.add("test", &part(5, 2, &[], FIELDS)).is_err());
         assert_eq!(parts.add("test", &part(5, 2, &[3, 4, 5], FIELDS)), Ok(Some(vec![1, 2, 3, 4, 5])));
         assert_eq!(parts.unfinished_before("test", "nothing more"), Ok(()));
+    }
+
+    #[test]
+    fn a_whole_begins_again_only_after_a_new_session() {
+        let mut parts = Parts::default();
+        assert_eq!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)), Ok(None));
+        assert!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)).is_err());
+        parts.may_begin_again();
+        assert_eq!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)), Ok(None));
+        assert_eq!(parts.so_far(), &[1, 2]);
+        assert_eq!(parts.add("test", &part(5, 2, &[3, 4, 5], FIELDS)), Ok(Some(vec![1, 2, 3, 4, 5])));
+        assert!(parts.so_far().is_empty());
     }
 
     #[test]

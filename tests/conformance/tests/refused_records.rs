@@ -148,6 +148,7 @@ fn call_all(
         world.admission_request(device, FIRST_POSITION)?.0,
         world.shown_group_state(device, source)?.0,
         world.shown_line(device, source, FIRST_LINE)?.0,
+        world.shown_permissions(device, source, (FIRST_LINE, FIRST_LINE))?.0,
         world.draft_find_member(device, &given.peer)?.0,
     ];
     calls.extend(of_the_host.map(|call| (call.function, call.status)));

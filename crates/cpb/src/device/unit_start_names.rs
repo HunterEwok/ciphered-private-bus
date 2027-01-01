@@ -16,7 +16,7 @@
 use super::Core;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_STOPPED, Event};
 use super::names::{RecordKind, Role};
-use super::records::{ONLY_INDEX, encode_removed};
+use super::records::ONLY_INDEX;
 use super::store::StoreQueue;
 use super::unit_group_support::{FIRST_GENERATION, TestGroup};
 use super::unit_pipes_support::*;
@@ -28,8 +28,6 @@ use crate::status::Status;
 
 /// The line of the first group member.
 const FIRST_LINE: LineIndex = LineIndex::FIRST;
-/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
-const REMOVED_LENGTH: usize = 8;
 
 /// The display names one event gives: the epoch and the number of their group state, the role of the device, its
 /// own name, that of the group and the application data hash.
@@ -161,8 +159,7 @@ fn a_device_that_stops_at_its_start_reports_no_names() {
     let mut nodes = nodes_in(&mut memories, state_config());
     let group = group_of(&nodes, HOST_LINE);
     give_records(&mut nodes, &group);
-    let mut removed = [0; REMOVED_LENGTH];
-    encode_removed(group.group_state_number.plus(1), &mut removed).unwrap();
+    let removed = removal_record(Some(group.epoch), group.group_state_number.plus(1));
     let core = &mut nodes[FIRST].core;
     load_at(core, RecordKind::Removed, ONLY_INDEX, &removed, SESSION_LOAD_PART).unwrap();
     assert_eq!(core.start_session(START), Err(Status::Stopped));

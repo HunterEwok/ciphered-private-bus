@@ -24,7 +24,8 @@ use super::messages::{addressed_announcement_length, session_announcement_length
 use super::name_packets::{NameHash, NamesOwed};
 use super::transmit::TransportAddress;
 use crate::codec::{CipherSuite, LineIndex, MAX_DISPLAY_NAME_LENGTH, Number, PacketKind};
-use crate::crypto::schedule::PacketKeys;
+use crate::crypto::SuiteCrypto;
+use crate::crypto::schedule::{PacketKeyInput, PacketKeys, ScheduleError};
 use crate::limits::{FailedOpenCounter, SealCounter};
 use crate::status::Status;
 
@@ -228,6 +229,35 @@ pub(super) struct PipeKeys {
     pub(super) sealed: SealCounter,
     /// From the other device to this one, until it reaches Nfail and is dropped (format 9.10).
     pub(super) receive: Option<ReceiveKey>,
+}
+
+impl PipeKeys {
+    /// The place of the keys of a pipe of `suite`, in which each direction is then derived: what is moved
+    /// leaves a copy behind that nothing erases (format 7.2).
+    pub(super) const fn underived(suite: CipherSuite) -> Self {
+        Self { send: PacketKeys::underived(suite), sealed: SealCounter::new(suite), receive: None }
+    }
+
+    /// Derives the keys of both directions: to the other device with `sending`, from it with `receiving`.
+    ///
+    /// # Errors
+    ///
+    /// As [`PacketKeys::derive_in_place`].
+    pub(super) fn derive_in_place(
+        &mut self,
+        crypto: &dyn SuiteCrypto,
+        sending: &PacketKeyInput<'_>,
+        receiving: &PacketKeyInput<'_>,
+    ) -> Result<(), ScheduleError> {
+        self.send.derive_in_place(crypto, sending)?;
+        let suite = crypto.suite();
+        let receive = self.receive.insert(ReceiveKey {
+            keys: PacketKeys::underived(suite),
+            failed: FailedOpenCounter::new(suite),
+            taken: [None; ONCE_KINDS.len()],
+        });
+        receive.keys.derive_in_place(crypto, receiving)
+    }
 }
 
 /// The pipe between the own session and the session held of a peer (format 7.2).

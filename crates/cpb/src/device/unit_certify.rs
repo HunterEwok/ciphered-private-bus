@@ -17,10 +17,13 @@
 
 use super::Core;
 use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
-use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
+use super::events::{
+    EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_SESSION_STARTED, EVENT_KIND_TRANSFER_OPENED, Event,
+};
 use super::host;
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use super::session::MILLISECONDS_PER_SECOND;
 use super::store::StoreQueue;
 use super::unit_group_support::*;
 use super::unit_packets_support::{CERTIFICATE_PACKETS, CertificateFields, device_private, issued_record, sealed_by};
@@ -163,15 +166,15 @@ fn the_host_issues_its_first_certificate_at_once_and_sends_it_once_written() {
     assert_eq!(settle(&mut nodes), []);
     assert!(!members_ready(&nodes, FIRST_HOST_NUMBER), "nothing is sent before the record is written");
 
-    assert!(!nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
+    assert!(!nodes[HOST].event_kinds().contains(&EVENT_KIND_READY));
     nodes[HOST].core.confirm_store(issued.store_id, Status::Ok.value(), 0).unwrap();
     let state = nodes[HOST].core.state();
     assert_eq!((state.ready, state.host_number), (true, Some(FIRST_HOST_NUMBER)));
     assert_eq!(settle(&mut nodes), []);
-    assert!(nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
+    assert!(nodes[HOST].event_kinds().contains(&EVENT_KIND_READY));
     assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
     for member in [FIRST, SECOND] {
-        assert!(nodes[member].event_kinds().contains(&super::events::EVENT_KIND_READY));
+        assert!(nodes[member].event_kinds().contains(&EVENT_KIND_READY));
     }
 }
 
@@ -363,7 +366,7 @@ fn a_suspension_whose_certificate_is_not_written_is_not_in_force_nor_certified_a
 }
 
 #[test]
-fn a_spent_key_without_room_for_the_record_of_a_new_session_leaves_the_packets_of_the_host_owed() {
+fn a_spent_key_of_the_host_ends_its_session_also_without_room_for_the_record_of_the_next_one() {
     for update in [false, true] {
         let mut memories = memories(&host_config(), DEVICES);
         let (mut nodes, _) = hosted_nodes(&mut memories);
@@ -377,12 +380,14 @@ fn a_spent_key_without_room_for_the_record_of_a_new_session_leaves_the_packets_o
             peer.certificate_owed = true;
         }
         spend_key(&mut nodes, HOST, FIRST);
+        let boot_count = nodes[HOST].core.state().boot_count.unwrap();
         fill_records(&mut nodes[HOST].core);
-        let core = &mut nodes[HOST].core;
-        assert_eq!(core.poll_transmit().map(|part| part.is_some()), Err(Status::Capacity));
-        let peer = core.peer_table[slot].peer.as_ref().unwrap();
-        assert_eq!((peer.certificate_owed, peer.update_owed.is_some()), (!update, update), "still owed");
-        assert_eq!(peer.evidence_from, None);
+        assert!(is_without_session(&mut nodes[HOST].core));
+        // The new session begins once the records are written, and the member is ready in it.
+        confirm_records(&mut nodes[HOST].core);
+        settle(&mut nodes);
+        assert_eq!(nodes[HOST].core.state().boot_count, Some(boot_count.plus(1)));
+        assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
     }
 }
 
@@ -667,6 +672,96 @@ fn a_revocation_is_certified_when_the_record_before_it_is_not_written() {
 }
 
 #[test]
+fn a_host_without_a_certificate_or_a_session_is_ready_only_with_both() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = host_with_record_waiting(&mut memories);
+    let first = nodes[FIRST].device();
+    let host = &mut nodes[HOST];
+    while poll_message(&mut host.core).is_some() {}
+    host.event_kinds();
+    let boot_count = host.core.state().boot_count.unwrap();
+    let deadline = host.core.session.unwrap().began + u64::from(TEST_SESSION_LIFETIME) * MILLISECONDS_PER_SECOND;
+    fill_records(&mut host.core);
+    assert_eq!(host.core.handle_timeout(deadline), Ok(()));
+    assert!(is_without_session(&mut host.core));
+    let state = host.core.state();
+    assert_eq!((state.role, state.ready, state.boot_count), (Role::Host, false, Some(boot_count)));
+    assert!(host.event_kinds().is_empty());
+    let opened = host.core.open_transfer(deadline, first.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened, Err(Status::NotReady));
+    // The record of the certificate is written, and its place is that of the next session.
+    records_with(&mut host.core, Status::Ok);
+    let state = host.core.state();
+    assert_eq!((state.ready, state.boot_count), (true, Some(boot_count.plus(1))));
+    assert_eq!(host.event_kinds().iter().filter(|kind| **kind == EVENT_KIND_READY).count(), 1);
+}
+
+/// Confirms the records that wait in `host` with `written` for that of the boot count, and checks after each that
+/// the host is not ready and says nothing of it, until its session starts.
+fn confirm_until_started(host: &mut Node<'_>, other: KeyReference, written: Status) -> Vec<u32> {
+    let mut kinds = Vec::new();
+    loop {
+        kinds.extend(host.event_kinds());
+        if !kinds.contains(&EVENT_KIND_SESSION_STARTED) {
+            assert!(!host.core.state().ready && !kinds.contains(&EVENT_KIND_READY), "{kinds:?}");
+            let opened = host.core.open_transfer(LATER, other.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+            assert_eq!(opened, Err(Status::NotReady));
+            let sent =
+                host.core.send_data(LATER, other.as_bytes(), MIN_PACKET_NUMBER, MIN_PACKET_NUMBER, true, PAYLOAD);
+            assert_eq!(sent, Err(Status::NotReady));
+        }
+        let Some(polled) = poll_record(&mut host.core) else { return kinds };
+        let status = if polled.kind == RecordKind::BootCountAndSeed { written } else { Status::Ok };
+        host.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+    }
+}
+
+#[test]
+fn a_host_is_ready_once_in_a_session_and_not_before_the_session_starts() {
+    for issued in [false, true] {
+        let mut memories = memories(&host_config(), DEVICES);
+        let (mut nodes, _) = host_with_record_waiting(&mut memories);
+        let first = nodes[FIRST].device();
+        let host = &mut nodes[HOST];
+        if issued {
+            records_with(&mut host.core, Status::Ok);
+        }
+        host.event_kinds();
+        host.core.start_session(LATER).unwrap();
+        assert!(confirm_until_started(host, first, Status::StorageFailed).is_empty(), "issued before: {issued}");
+        host.core.start_session(LATER).unwrap();
+        let kinds = confirm_until_started(host, first, Status::Ok);
+        assert_eq!(kinds, [EVENT_KIND_SESSION_STARTED, EVENT_KIND_READY], "issued before: {issued}");
+        assert!(host.core.state().ready);
+    }
+}
+
+#[test]
+fn a_host_with_a_key_outside_is_ready_once_the_announcement_of_its_session_is_signed() {
+    for cancelled in [false, true] {
+        let mut memory = Memory::new(&external_host_config(), 0);
+        let (mut core, private, _, group) = external_host(&mut memory);
+        records_with(&mut core, Status::Ok);
+        assert!(core.state().ready);
+        event_kinds_of(&mut core);
+        core.start_session(LATER).unwrap();
+        confirm_records(&mut core);
+        let request = core.poll_signature_request().unwrap().unwrap();
+        assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
+        let (id, content) = (request.request_id, request.signed_content.to_vec());
+        assert!(!core.state().ready && event_kinds_of(&mut core).is_empty());
+        if cancelled {
+            core.cancel_signature_request(id).unwrap();
+            assert!(!core.state().ready && event_kinds_of(&mut core).is_empty());
+        } else {
+            core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+            assert!(core.state().ready);
+            assert_eq!(event_kinds_of(&mut core), [EVENT_KIND_SESSION_STARTED, EVENT_KIND_READY]);
+        }
+    }
+}
+
+#[test]
 fn a_host_opens_no_transfer_before_it_issues_a_certificate() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = host_with_record_waiting(&mut memories);
@@ -710,7 +805,7 @@ fn a_host_takes_a_transfer_and_answers_no_state_request_before_it_issues_a_certi
 }
 
 #[test]
-fn a_host_reports_ready_once_in_each_session_it_begins_and_stays_ready() {
+fn a_host_reports_ready_once_in_each_session_it_begins() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = hosted_nodes(&mut memories);
     assert_eq!(settle(&mut nodes), []);
@@ -719,7 +814,7 @@ fn a_host_reports_ready_once_in_each_session_it_begins_and_stays_ready() {
     while host.poll_event().unwrap().is_some() {}
     for _ in 0..DEVICES {
         host.start_session(LATER).unwrap();
-        assert!(host.state().ready);
+        assert!(!host.state().ready);
         records_with(host, Status::Ok);
         assert!(host.state().ready);
         let mut ready = 0;

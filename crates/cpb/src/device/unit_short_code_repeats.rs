@@ -34,6 +34,7 @@ use super::unit_short_code_support::*;
 use super::unit_support::Memory;
 use crate::codec::{CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::crypto::{Signer, suite_crypto};
+use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
@@ -605,7 +606,7 @@ fn an_announcement_that_comes_again_after_the_packet_of_the_device_is_not_answer
 }
 
 #[test]
-fn a_confirmation_that_no_device_signed_ends_the_attempt_of_the_address_it_came_from() {
+fn a_confirmation_that_no_device_signed_ends_the_attempt_of_the_address_it_came_from_alone() {
     let Some(suite) = sespake() else { return };
     let mut memories = memories(&bootstrap_config(), THREE);
     let (mut nodes, digits) = several(suite, &mut memories);
@@ -624,8 +625,84 @@ fn a_confirmation_that_no_device_signed_ends_the_attempt_of_the_address_it_came_
         assert_eq!(kind_of(&confirmation.bytes), MessageKind::ShortCodeDeviceConfirmation);
         confirmation
     });
-    assert_eq!(give(&mut nodes, &changed_at_end(&of_other), HOST, START), Err(Rule::Signature));
+    // From the address of no device that tries a code it ends no attempt.
+    let forged = changed_at_end(&of_other);
+    let elsewhere = TransportAddress::new(b"elsewhere").unwrap();
+    let length = u64::try_from(forged.bytes.len()).unwrap();
+    let host = &mut nodes[HOST].core;
+    assert_eq!(host.receive(START, &elsewhere, length, 0, &forged.bytes), Err(Status::Discarded));
+    assert_eq!(super::unit_pipes_support::discarded_by(host), Rule::Signature);
+    let trying = |core: &super::Core<'_>| core.exchange_slots().filter(|slot| core.exchange(*slot).is_some()).count();
+    assert_eq!(trying(host), digits.len());
+    assert_eq!(give(&mut nodes, &forged, HOST, START), Err(Rule::Signature));
+    assert_eq!(trying(&nodes[HOST].core), digits.len() - 1);
     // The attempt of the other device goes on, and no exchange waits for the confirmation of this one.
     assert_eq!(give(&mut nodes, &of_new, HOST, START), Ok(()));
     assert_eq!(give(&mut nodes, &of_other, HOST, START), Err(Rule::BootstrappingCode));
+}
+
+#[test]
+fn a_device_silent_since_it_tried_a_short_code_gives_its_place_for_a_request_to_another() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), THREE);
+        let (mut nodes, digits) = several(suite, &mut memories);
+        type_code(&mut nodes[HOST], &digits[0]);
+        // One place for a request is left.
+        nodes[HOST].core.request_table = core::mem::take(&mut nodes[HOST].core.request_table).split_at_mut(1).0;
+        let first = announcement_of(&mut nodes, NEW, START);
+        assert_eq!(give(&mut nodes, &first, HOST, START), Ok(()));
+        next_of(&mut nodes, HOST);
+        let second = announcement_of(&mut nodes, OTHER, START);
+        // The only code is in an exchange; another code would lead to a request that has no place.
+        assert_eq!(give(&mut nodes, &second, HOST, START), Err(Rule::Once), "{suite:?}");
+        type_code(&mut nodes[HOST], &digits[1]);
+        assert_eq!(give(&mut nodes, &second, HOST, START + ABANDONED_AFTER - 1), Err(Rule::Capacity), "{suite:?}");
+        let later = START + ABANDONED_AFTER;
+        assert_eq!(give(&mut nodes, &second, HOST, later), Ok(()), "{suite:?}");
+        let core = &nodes[HOST].core;
+        let devices: Vec<_> =
+            core.exchange_slots().filter_map(|slot| core.exchange(slot)).map(|exchange| exchange.device).collect();
+        assert_eq!(devices, [nodes[OTHER].device()], "{suite:?}: the exchange of the silent one has ended");
+        assert_eq!(give(&mut nodes, &first, HOST, later), Err(Rule::Capacity), "{suite:?}");
+    }
+}
+
+#[test]
+fn a_confirmation_that_comes_again_while_the_answer_to_it_waits_for_a_signature_is_one_taken_before() {
+    let Some(suite) = sespake() else { return };
+    let crypto = suite_crypto(suite).unwrap();
+    let (private, public) = key_pair_from(crypto, Signer::Device, FIRST_KEY_BYTES[NEW]);
+    for cancelled in [false, true] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut outside = Memory::new(&external_bootstrap_config(), 0);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        nodes[NEW].core = external_core_of(suite, &mut outside, external_bootstrap_config(), &public);
+        nodes[NEW].public.clone_from(&public);
+        let digits = issue_short(&mut nodes[NEW], &mut Disk::default());
+        type_code(&mut nodes[HOST], &digits);
+        open_window(&mut nodes[NEW]);
+        let mut confirmation = None;
+        for _ in 0..MOST_ROUNDS {
+            store_all(&mut nodes[HOST]);
+            store_all(&mut nodes[NEW]);
+            sign_requests(&mut nodes[NEW], &private);
+            let messages = sent(&mut nodes);
+            deliver_all(&mut nodes, &messages);
+            confirmation =
+                messages.into_iter().find(|message| kind_of(&message.bytes) == MessageKind::ShortCodeConfirmation);
+            if confirmation.is_some() {
+                break;
+            }
+        }
+        let confirmation = confirmation.unwrap();
+        assert_eq!(give(&mut nodes, &confirmation, NEW, START), Err(Rule::Once), "its signature is not asked for yet");
+        store_all(&mut nodes[NEW]);
+        let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
+        assert_eq!(request.message_kind, MessageKind::ShortCodeDeviceConfirmation);
+        let request_id = request.request_id;
+        if cancelled {
+            nodes[NEW].core.cancel_signature_request(request_id).unwrap();
+        }
+        assert_eq!(give(&mut nodes, &confirmation, NEW, START), Err(Rule::Once), "cancelled: {cancelled}");
+    }
 }

@@ -132,6 +132,9 @@ pub(super) struct Lending {
     /// What puts its parts together, for one with owner key updates; without it the area of
     /// messages lent holds the message whole.
     chain: Option<SendingChain>,
+    /// Whether it is given to its end though the own session ends between two of its parts: nothing in it is of
+    /// that session, and the core owes it once.
+    outlives_session: bool,
 }
 
 impl Lending {
@@ -142,7 +145,13 @@ impl Lending {
 
     /// The same, whose owner key updates `chain` puts in, if there are any.
     pub(super) const fn with_chain((destination, length): (Destination, usize), chain: Option<SendingChain>) -> Self {
-        Self { destination, length, offset: 0, chain }
+        Self { destination, length, offset: 0, chain, outlives_session: false }
+    }
+
+    /// The message of `length` bytes to `destination` that the area of messages lent holds whole, which the end
+    /// of the own session does not cut short.
+    pub(super) fn outliving_session(message: (Destination, usize)) -> Self {
+        Self { outlives_session: true, ..Self::with_chain(message, None) }
     }
 
     /// Whether it goes to `device`.
@@ -227,6 +236,11 @@ impl Core<'_> {
         Ok(Some(part))
     }
 
+    /// The own session ends: no further part of a message of it is given.
+    pub(super) fn cut_message_of_session(&mut self) {
+        self.transmit = self.transmit.take().filter(|lending| lending.outlives_session);
+    }
+
     /// Writes the next message waiting into the area of messages lent.
     fn write_next_message(&mut self) -> Result<Option<Lending>, Failure> {
         if !matches!(self.phase, Phase::Started) {
@@ -234,10 +248,10 @@ impl Core<'_> {
         }
         // What the group owner had made needs no session of the device.
         if let Some(length) = self.write_made_closure()? {
-            return Ok(Some(Lending::whole((Destination::Application, length))));
+            return Ok(Some(Lending::outliving_session((Destination::Application, length))));
         }
         if let Some(length) = self.write_made_update()? {
-            return Ok(Some(Lending::whole((Destination::AllDevices, length))));
+            return Ok(Some(Lending::outliving_session((Destination::AllDevices, length))));
         }
         let Some(session) = self.session.filter(|session| matches!(session.announcing, Announcing::Made { .. })) else {
             return Ok(None);

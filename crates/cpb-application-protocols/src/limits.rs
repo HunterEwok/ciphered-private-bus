@@ -88,7 +88,7 @@ pub struct Exception {
 }
 
 /// The memory of the protocols, each table with at least as many entries as [`Plan`] says and every
-/// entry `None`.
+/// entry `None`. The bytes of the messages and windows may have any value.
 #[derive(Debug)]
 #[allow(missing_docs, reason = "each field is described by the field of the same table in `Plan`")]
 pub struct Tables<'m> {
@@ -159,9 +159,19 @@ impl Tables<'_> {
             && self.windows.len() >= plan.window_bytes
     }
 
-    /// Empties every table but the definitions and exceptions of the application, and erases the
-    /// messages.
-    pub(crate) fn erase(&mut self) {
+    /// Leaves as many entries for messages as `plan` has places for their bytes.
+    pub(crate) fn cut_to(self, plan: &Plan) -> Self {
+        Self {
+            exchanges: first_entries(self.exchanges, plan.exchanges),
+            outgoing: first_entries(self.outgoing, plan.outgoing),
+            incoming: first_entries(self.incoming, plan.incoming),
+            ..self
+        }
+    }
+
+    /// Empties every table but the definitions and exceptions of the application. The bytes of the
+    /// messages stay as they are.
+    pub(crate) fn empty(&mut self) {
         self.exchanges.fill_with(|| None);
         self.outgoing.fill_with(|| None);
         self.incoming.fill_with(|| None);
@@ -170,10 +180,12 @@ impl Tables<'_> {
         self.transfers.fill(None);
         self.log.fill(None);
         self.windows.fill(0);
-        cpb::device::erase(self.requests);
-        cpb::device::erase(self.outgoing_messages);
-        cpb::device::erase(self.incoming_messages);
     }
+}
+
+/// The first `length` entries of `table`, which has at least as many.
+fn first_entries<T>(table: &mut [T], length: usize) -> &mut [T] {
+    table.get_mut(..length).unwrap_or(&mut [])
 }
 
 /// The place of the first free entry of `table`.

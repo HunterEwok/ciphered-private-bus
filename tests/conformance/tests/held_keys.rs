@@ -14,16 +14,17 @@
 
 use cpb_conformance::captured::{Captured, device_with_held_key, owner_held_group};
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, admit_held_devices, bootstrap_with_host_code, hosted_group, settle_network, state_of, step_ok,
+    CODE_VALID_SECONDS, Group, HOST_NAME, Member, admit_held_devices, approve_first_state, bootstrap_with_host_code,
+    hosted_group, new_device, settle_network, state_of, step_ok,
 };
 use cpb_conformance::manage::approve_draft;
 use cpb_conformance::observe::{holds_record, required};
-use cpb_conformance::runs::run_suite;
+use cpb_conformance::runs::{RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::SignatureRequest;
 use cpb_simulator::world::HoldingSigner;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_record_kind, cpb_signing_key, cpb_status};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_signing_key, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4845_4c44_4b45_5953;
@@ -215,5 +216,94 @@ fn a_group_member_whose_key_is_held_outside_starts_again() -> Result<(), Failure
             && started == cpb_status::CPB_STATUS_OK
             && is_same
             && is_ready,
+    )
+}
+
+/// A group of one group member, whose host has its device key outside the library.
+fn group_of_a_host_with_a_held_key(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+) -> Result<Group, Failure> {
+    let (device, holder) = device_with_held_key(world, test, captured, "host", suite)?;
+    let owner = world.add_owner("group owner", suite);
+    let (confirming_key, recovery_key) = (world.confirming_key(owner, 0)?, world.confirming_key(owner, 1)?);
+    let call = world.create_group(device, suite, &confirming_key, &recovery_key)?;
+    step_ok(world, test, "api.md 8.2, format 11.2", call)?;
+    settle_network(world, test)?;
+    let reference = world.key_reference_of(device)?;
+    let host = Member { device, key: holder.key, reference, line: 0, name: HOST_NAME.to_vec() };
+    let mut group =
+        Group { suite, owner, store: None, host, members: Vec::new(), captured: Vec::new(), captured_host: None };
+    approve_first_state(world, test, &group)?;
+    let member = new_device(world, test, "member", suite)?;
+    bootstrap_with_host_code(world, test, &group, member, PROPOSED_NAME)?;
+    admit_held_devices(world, test, &mut group)?;
+    Ok(group)
+}
+
+/// A host whose device key is held outside the library begins a session: until the signature of its announcement is
+/// there the session has not started, and the host is not ready. The application cancels the request: the host stays
+/// so until `cpb_core_start_session`, and is ready once that session started.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_is_ready_once_its_announcement_is_signed() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/held_keys.rs::a_host_is_ready_once_its_announcement_is_signed";
+    const STARTED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SESSION_STARTED;
+    const READY: cpb_event_kind = cpb_event_kind::CPB_EVENT_READY;
+    let suite = run_suite(TEST)?;
+    let mut world = World::new(SEED);
+    let captured = Captured::attach(&mut world)?;
+    let group = group_of_a_host_with_a_held_key(&mut world, TEST, &captured, suite)?;
+    let (host, member) = (group.host.clone(), member_at(&group, 0)?);
+    let participant = Participant::Device(host.device);
+    let told = |world: &World, mark| -> Vec<cpb_event_kind> {
+        let events = world.events_since(participant, mark);
+        events.iter().map(|event| event.kind).filter(|kind| [STARTED, READY].contains(kind)).collect()
+    };
+    let usual_signer = std::mem::replace(&mut world.signer, Box::new(HoldingSigner));
+    let mark = world.mark();
+    let call = world.start_session(host.device)?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
+    let request = held_of(&world, participant).first().cloned().ok_or("the host asked for no signature")?;
+    let waits = state_of(&mut world, host.device)?.ready;
+    let (while_it_waits, _) = open_run_transfer(&mut world, &host, &member, RUN_TRANSFER_LENGTH)?;
+    let (cancelled, _, sent) = cancel(&mut world, participant, &request, mark)?;
+    let after = state_of(&mut world, host.device)?.ready;
+    let (once_cancelled, _) = open_run_transfer(&mut world, &host, &member, RUN_TRANSFER_LENGTH)?;
+    let unsigned = told(&world, mark);
+
+    world.signer = usual_signer;
+    let mark = world.mark();
+    let call = world.start_session(host.device)?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
+    settle_network(&mut world, TEST)?;
+    let is_ready = state_of(&mut world, host.device)?.ready;
+    let signed = told(&world, mark);
+    let not_ready = cpb_status::CPB_STATUS_NOT_READY;
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "api.md 3.1, 4.3, 5.4, A.2",
+            "a host whose announcement waits for the signature of its device key, or for which the signature was \
+             cancelled, is not ready and not told so, sends nothing and gives CPB_STATUS_NOT_READY for a transfer; in \
+             the next session it is told that the session started and then that it is ready",
+        ),
+        &format!(
+            "while it waits ready {waits}, cpb_core_open_transfer {while_it_waits:?}; cancel {cancelled:?}, then ready \
+             {after}, cpb_core_open_transfer {once_cancelled:?}, messages sent {sent}, events {unsigned:?}; in the next \
+             session ready {is_ready}, events {signed:?}"
+        ),
+        !waits
+            && !after
+            && [while_it_waits, once_cancelled] == [not_ready; 2]
+            && cancelled == Some(cpb_status::CPB_STATUS_OK)
+            && sent == 0
+            && unsigned.is_empty()
+            && is_ready
+            && signed == [STARTED, READY],
     )
 }

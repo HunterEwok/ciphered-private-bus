@@ -19,7 +19,7 @@ use super::bootstrap_requests::{AdmissionRequest, encode_admission_request, long
 use super::events::Event;
 use super::group::NEXT_INDEX;
 use super::names::{RecordKind, Role, Rule, StopReason};
-use super::records::{ONLY_INDEX, REMOVED_FORM};
+use super::records::{ONLY_INDEX, REMOVED_FORM, REMOVED_FORM_WITHOUT_EPOCH};
 use super::removal::ClearReply;
 use super::transmit::Destination;
 use super::unit_bootstrap_managed::config as managed_config;
@@ -44,8 +44,8 @@ use crate::status::Status;
 pub(super) const REMOVING: Number = LATER.plus(1);
 /// The number of a group state later than the one the host serves.
 const AFTER_REMOVING: u32 = REMOVING.plus(1).get();
-/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
-const REMOVED_LENGTH: usize = 8;
+/// Bytes of `CPB_RECORD_REMOVED`: its header, an epoch and a number.
+const REMOVED_LENGTH: usize = 10;
 /// The line of the host in a group state of the second group member and the host.
 const HOST_LINE_WITHOUT_FIRST: LineIndex = LineIndex::of(1);
 
@@ -275,10 +275,19 @@ fn a_removal_whose_record_failed_stays_after_an_update_packet_of_the_group_state
 #[test]
 fn a_record_of_the_removal_is_read_as_strictly_as_a_message() {
     let kind = u16::try_from(RecordKind::Removed.value()).unwrap();
-    let removal = [&kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.get().to_be_bytes()].concat();
-    let longer = [removal.as_slice(), &[EXTRA_BYTE]].concat();
+    let number = REMOVING.get().to_be_bytes();
+    let without_epoch = [&kind.to_be_bytes()[..], &REMOVED_FORM_WITHOUT_EPOCH.to_be_bytes(), &number].concat();
+    let removal = [&kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &TEST_EPOCH.to_be_bytes(), &number].concat();
+    for removal in [without_epoch, removal] {
+        assert_removal_read_strictly(&removal);
+    }
+}
+
+/// Checks that the record `removal` is taken once, in its one length and under its one index.
+fn assert_removal_read_strictly(removal: &[u8]) {
+    let longer = [removal, &[EXTRA_BYTE]].concat();
     for (bytes, index) in
-        [(&removal[..removal.len() - 1], ONLY_INDEX), (&longer[..], ONLY_INDEX), (&removal[..], ONLY_INDEX + 1)]
+        [(removal.split_last().unwrap().1, ONLY_INDEX), (&longer[..], ONLY_INDEX), (removal, ONLY_INDEX + 1)]
     {
         let mut memory = Memory::new(&host_config(), SESSION_FILL_BYTE_OF_RESTART);
         let (mut core, _) = keyed_core(&mut memory, host_config());
@@ -289,8 +298,8 @@ fn a_record_of_the_removal_is_read_as_strictly_as_a_message() {
     }
     let mut memory = Memory::new(&host_config(), SESSION_FILL_BYTE_OF_RESTART);
     let (mut core, _) = keyed_core(&mut memory, host_config());
-    load(&mut core, RecordKind::Removed, &removal, SESSION_LOAD_PART).unwrap();
-    assert_eq!(load(&mut core, RecordKind::Removed, &removal, SESSION_LOAD_PART), Err(Status::InvalidRecord));
+    load(&mut core, RecordKind::Removed, removal, SESSION_LOAD_PART).unwrap();
+    assert_eq!(load(&mut core, RecordKind::Removed, removal, SESSION_LOAD_PART), Err(Status::InvalidRecord));
 }
 
 #[test]

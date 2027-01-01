@@ -38,13 +38,13 @@ impl Life {
         let is_without_room = lives(world, device) && has_no_place_left(world, device);
         let ended = if is_without_room { EndedSession::at_the_deadline(world, device)? } else { None };
         if let Some(ended) = ended.as_ref().filter(|_| lives(world, device)) {
-            let (observed, held) = ended.goes_on(world)?;
+            let (observed, held) = ended.is_over(world)?;
             step(
                 world,
                 test,
                 "api.md 4.2, 5.2, 10",
                 "a group member whose session lifetime ends while its core has no place for the record of the next \
-                 session returns CPB_STATUS_CAPACITY and stays in the session, with the same deadline",
+                 session returns CPB_STATUS_OK, is not ready and sends nothing",
                 &observed,
                 held,
             )?;

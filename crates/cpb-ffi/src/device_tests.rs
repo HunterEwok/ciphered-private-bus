@@ -89,6 +89,8 @@ struct Block([u8; MEMORY_ALIGNMENT]);
 pub(crate) struct Device {
     _memory: Vec<Block>,
     pub(crate) core: *mut CoreHandle,
+    /// Room for a key reference in the memory of the core, past what the core needs.
+    pub(crate) spare: *mut KeyReferenceFields,
     pub(crate) address: TransportAddressFields,
     pub(crate) reference: KeyReferenceFields,
 }
@@ -156,17 +158,22 @@ pub(crate) fn fresh_device(suite: CipherSuite, device: usize, location: KeyLocat
     let mut size = 0;
     // SAFETY: both pointers are to values of the test.
     assert_eq!(status(unsafe { cpb_core_memory_size(&raw const config, &raw mut size) }), Status::Ok);
+    let needed = size.next_multiple_of(MEMORY_ALIGNMENT);
+    let size = needed.checked_add(size_of::<KeyReferenceFields>()).unwrap();
     let mut memory = vec![Block([0; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)];
+    let start = memory.as_mut_ptr().cast::<c_void>();
     let mut core = null_mut();
     // SAFETY: the memory is aligned, has `size` bytes and lives as long as the device.
-    let made = unsafe { cpb_core_init(&raw mut core, memory.as_mut_ptr().cast::<c_void>(), size, &raw const config) };
+    let made = unsafe { cpb_core_init(&raw mut core, start, size, &raw const config) };
     assert_eq!(status(made), Status::Ok);
     let entropy = [ENTROPY_BYTES[device]; ENTROPY_LENGTH];
     // SAFETY: the core is live and the bytes are the test's.
     assert_eq!(status(unsafe { cpb_core_add_entropy(core, entropy.as_ptr(), entropy.len()) }), Status::Ok);
     let mut address = TransportAddressFields { length: ADDRESS_LENGTH, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
     address.bytes[..usize::from(ADDRESS_LENGTH)].fill(u8::try_from(device).unwrap());
-    Device { _memory: memory, core, address, reference: state_of(core).device }
+    // SAFETY: inside the memory.
+    let spare = unsafe { start.byte_add(needed) }.cast();
+    Device { _memory: memory, core, spare, address, reference: state_of(core).device }
 }
 
 /// A device outside any group, with `limits` and a device key made in the library.

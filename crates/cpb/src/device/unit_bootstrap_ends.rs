@@ -538,6 +538,53 @@ fn the_deletion_of_a_request_waits_until_the_writing_of_its_record_ended() {
     }
 }
 
+/// The code numbers of the admission requests of the host that starts with the records on `disk`.
+fn requests_after_start(disk: &Disk, before: &Node<'_>) -> Vec<Vec<u8>> {
+    let mut memory = Memory::new(&bootstrap_config(), 0);
+    let mut disk = disk.clone();
+    let mut node = disk.restart(&mut memory, before);
+    start_on(&mut node, &mut disk).unwrap();
+    let held = (0..).map_while(|position| node.core.admission_request(position).ok());
+    held.map(|request| request.code_number.to_vec()).collect()
+}
+
+#[test]
+fn a_request_written_or_deleted_though_reported_failed_is_held_once_or_no_more_after_a_start() {
+    for ends_unwritten in [false, true] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        let acknowledgement = acknowledged(&mut nodes);
+        assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement), Ok(()));
+        let (host, disk) = (&mut nodes[HOST], &mut disks[HOST]);
+        let does_as_failed = |host: &mut Node<'_>, disk: &mut Disk, operation| {
+            let polled = poll_record(&mut host.core).unwrap();
+            assert_eq!((polled.operation, polled.kind), (operation, RecordKind::AdmissionRequest));
+            host.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+            disk.apply(polled);
+        };
+        does_as_failed(host, disk, StoreOperation::Write);
+        let held = requests_after_start(disk, host);
+        assert_eq!(held.len(), 1);
+        if ends_unwritten {
+            // The core never heard that the record is there.
+            host.core.delete_admission_requests();
+        } else {
+            host.core.handle_timeout(START).unwrap();
+            store_on(host, disk);
+            assert_eq!(host.core.admission_request(0).unwrap().code_number, held[0]);
+            assert_eq!(requests_after_start(disk, host), held);
+            host.core.drop_admission_request(&held[0]).unwrap();
+        }
+        host.take_events();
+        does_as_failed(host, disk, StoreOperation::Delete);
+        assert!(requests_after_start(disk, host).is_empty());
+        host.core.handle_timeout(START).unwrap();
+        // The core asks again for the deletion, which finds no record.
+        assert!(store_on(host, disk).contains(&RecordKind::AdmissionRequest));
+        assert!(requests_after_start(disk, host).is_empty());
+    }
+}
+
 #[test]
 fn the_host_takes_no_session_of_a_device_that_has_not_answered_it() {
     let mut memories = memories(&bootstrap_config(), PAIR);
@@ -606,15 +653,14 @@ fn new_device_after_part(set: usize, kept: Option<(&[bool], WriteLost)>) -> (usi
     let whole = vec![true; size];
     let (kept, lost) = kept.unwrap_or((&whole, WriteLost::Failed));
     for (polled, kept) in waiting.into_iter().zip(kept) {
-        if lost == WriteLost::Failed {
-            let status = if *kept { Status::Ok } else { Status::StorageFailed };
+        if let Some(status) = lost.reported(*kept) {
             new.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
         }
-        if *kept {
+        if lost.is_done(*kept) {
             disk.apply(polled);
         }
     }
-    if lost == WriteLost::Failed {
+    if lost.goes_on() {
         store_on(new, disk);
     }
     let case = format!("set {set}, written {kept:?}, {lost:?}");
@@ -854,9 +900,87 @@ fn a_host_given_back_the_last_place_in_the_order_takes_no_request_after_it() {
     nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
     start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
     settle_on(&mut nodes, &mut disks);
-    let acknowledgement = acknowledged(&mut nodes);
-    assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement), Err(Rule::Capacity));
+    // No device is answered whose request could not be made.
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let (announcement, _) = sent_announcement(&mut nodes);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement), Err(Rule::Capacity));
     assert_eq!(orders_on(&disks[HOST]), [u32::MAX]);
+}
+
+/// The announcement the new device sends, and how many messages went beside it.
+fn sent_announcement(nodes: &mut [Node<'_>]) -> (Vec<u8>, usize) {
+    let (message, others) = round_with(nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    (message.bytes, others.len())
+}
+
+/// The events of an admission request held that `node` reported since this was last asked: the code numbers.
+fn requests_told(node: &mut Node<'_>) -> Vec<KeyReference> {
+    node.take_events();
+    let told = |event: Event| match event {
+        Event::AdmissionRequestHeld { code_number, .. } => Some(code_number),
+        _ => None,
+    };
+    node.events.drain(..).filter_map(told).collect()
+}
+
+#[test]
+fn every_start_tells_of_each_request_given_back_once() {
+    let suite = first_suite();
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    // Under the indexes the other way round than in the order.
+    let records = [1, 0].map(|order| request_record(suite, order));
+    for (index, record) in (0..).zip(&records) {
+        disks[HOST].records.push((RecordKind::AdmissionRequest, index, record.clone()));
+    }
+    nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+    fill_events(&mut nodes[HOST].core);
+    start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+    let in_order: Vec<KeyReference> = records
+        .iter()
+        .rev()
+        .map(|record| decode_admission_request(record, &bootstrap_config()).unwrap().code_number)
+        .map(|number| KeyReference::new(number).unwrap())
+        .collect();
+    assert_eq!(requests_told(&mut nodes[HOST]), in_order);
+    start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+    assert_eq!(requests_told(&mut nodes[HOST]), [], "not for another session");
+}
+
+#[test]
+fn of_requests_given_back_with_one_code_number_the_latest_stays_alone() {
+    let suite = first_suite();
+    for (orders, stays) in [([0, 1], Some(1)), ([1, 0], Some(0)), ([1, 1], None)] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        let records = [0, 1].map(|device| request_record(suite, device));
+        let number = decode_admission_request(&records[0], &bootstrap_config()).unwrap().code_number.to_vec();
+        for ((index, record), order) in (0..).zip(&records).zip(orders) {
+            let config = bootstrap_config();
+            let read = decode_admission_request(record, &config).unwrap();
+            let request = AdmissionRequest { order, code_number: &number, ..read };
+            let mut numbered = vec![0; longest_admission_request_record(suite)];
+            let length = encode_admission_request(&request, &mut numbered).unwrap();
+            numbered.truncate(length);
+            disks[HOST].records.push((RecordKind::AdmissionRequest, index, numbered));
+        }
+        nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+        start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+        let told = requests_told(&mut nodes[HOST]);
+        assert_eq!(told.len(), usize::from(stays.is_some()), "{orders:?}");
+        store_on(&mut nodes[HOST], &mut disks[HOST]);
+        let host = &nodes[HOST].core;
+        let held = host.admission_request(0).ok().map(|request| request.device_key.to_vec());
+        let latest = stays.map(|index: usize| {
+            decode_admission_request(&records[index], &bootstrap_config()).unwrap().device_key.to_vec()
+        });
+        assert_eq!(held, latest, "{orders:?}");
+        assert_eq!(host.admission_request(1), Err(Status::Empty));
+        assert_eq!(orders_on(&disks[HOST]).len(), usize::from(stays.is_some()), "{orders:?}");
+    }
 }
 
 #[test]
@@ -875,6 +999,7 @@ fn a_request_refused_whose_record_stayed_is_a_request_again_after_a_restart() {
         nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
         start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
         assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, nodes[NEW].device(), "{lost:?}");
+        assert_eq!(requests_told(&mut nodes[HOST]).len(), 1, "{lost:?}: the group owner is asked again");
         nodes[HOST].core.drop_admission_request(&number).unwrap();
         store_on(&mut nodes[HOST], &mut disks[HOST]);
         assert!(!disks[HOST].holds(RecordKind::AdmissionRequest), "{lost:?}");

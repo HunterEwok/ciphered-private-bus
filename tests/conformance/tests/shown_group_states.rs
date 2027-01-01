@@ -46,6 +46,8 @@ const HASH_BYTE: u8 = 0x5a;
 const NO_DATA_BYTE: u8 = 0;
 /// The group state number of a draft, which has none yet.
 const NUMBER_OF_A_DRAFT: u32 = 0;
+/// The maximum session lifetime that a draft shows until the application sets one.
+const NO_LIFETIME_YET: u32 = 0;
 /// The group members of the group whose group states are shown.
 const MEMBERS: usize = 2;
 
@@ -93,6 +95,7 @@ impl Shown {
             application_data_hash: application_data_hash_of(state),
             group_name: group_name.to_vec(),
             line_count: count_of(&lines)?,
+            max_session_lifetime: GROUP_SESSION_LIFETIME_SECONDS,
         };
         Ok(Self { whole, lines })
     }
@@ -373,8 +376,8 @@ fn a_device_shows_the_group_state_of_its_copy_until_it_is_the_host() -> Result<(
 }
 
 /// The draft of the first group state is shown empty, then with what the group owner gives it: the device
-/// itself, the display name and the application data hash. It has number 0, the epoch of the core and, until the
-/// application sets one, a hash of zero bytes. Approved, it is the group state the host shows, and no draft is
+/// itself, the maximum session lifetime, the display name and the application data hash. It has number 0, the epoch
+/// of the core and, until the application sets them, no maximum session lifetime and a hash of zero bytes. Approved, it is the group state the host shows, and no draft is
 /// left.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -397,6 +400,7 @@ fn the_first_draft_is_shown_as_it_is_filled() -> Result<(), Failure> {
             application_data_hash: hash_of(suite, NO_DATA_BYTE)?,
             group_name: Vec::new(),
             line_count: 0,
+            max_session_lifetime: NO_LIFETIME_YET,
         };
         let mut draft = Shown { whole: empty, lines: Vec::new() };
         failed.extend(shows(&mut world, TEST, (host, DRAFT), &draft, "empty")?);
@@ -415,6 +419,7 @@ fn the_first_draft_is_shown_as_it_is_filled() -> Result<(), Failure> {
         for call in given {
             step_ok(&world, TEST, "api.md 8.2", call)?;
         }
+        draft.whole.max_session_lifetime = GROUP_SESSION_LIFETIME_SECONDS;
         draft.whole.group_name = GROUP_NAME.to_vec();
         draft.whole.application_data_hash = hash;
         failed.extend(shows(&mut world, TEST, (host, DRAFT), &draft, "with a name and a hash")?);

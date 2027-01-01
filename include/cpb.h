@@ -212,8 +212,9 @@ extern "C" {
 
 /**
  * The result of every function. A function that returns anything other than CPB_STATUS_OK or
- * CPB_STATUS_EMPTY also queues a log record that tells the cause. The class of every status
- * (cpb_status_class) is fixed in this description.
+ * CPB_STATUS_EMPTY also queues a log record that tells the cause; a call that cannot change a core
+ * gives its error only as its status, and CPB_STATUS_BLOCKED queues none (api.md 9.2). The class of
+ * every status (cpb_status_class) is fixed in this description.
  */
 typedef enum cpb_status {
     /**
@@ -282,8 +283,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_NO_PEER_SESSION = 13,
     /**
-     * The packet number is beyond the declared transfer length, or the transfer already sent its
-     * last packet (goal 4).
+     * The packet number is beyond the declared transfer length, or the application already gave the
+     * last packet of the transfer (goal 4).
      */
     CPB_STATUS_TRANSFER_LIMIT = 14,
     /**
@@ -1384,7 +1385,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_PACKET_ACCEPTED = 7,
     /**
-     * A transfer ended before its last packet; the application starts it again (goal 3).
+     * A transfer ended before its last packet; the application starts it again (goal 3). It comes
+     * before another transfer gets the number and before CPB_EVENT_STOPPED.
      */
     CPB_EVENT_TRANSFER_ENDED = 8,
     /**
@@ -1401,7 +1403,8 @@ typedef enum cpb_event_kind {
     CPB_EVENT_COPIED_KEY_EVIDENCE = 10,
     /**
      * The core takes no further step in this group; the reason says why, among them that the group
-     * owner removed it (goals 2, 8 and 10).
+     * owner removed it (goals 2, 8 and 10). It is the last event of the core; the ends of the
+     * transfers that were not finished come before it.
      */
     CPB_EVENT_STOPPED = 11,
     /**
@@ -1422,7 +1425,7 @@ typedef enum cpb_event_kind {
     CPB_EVENT_BOOTSTRAPPED = 13,
     /**
      * Host: a new device was bootstrapped and its admission request waits for the decision of the
-     * group owner (format 8.5).
+     * group owner (format 8.5). After each start it comes again for every request the host holds.
      */
     CPB_EVENT_ADMISSION_REQUEST_HELD = 14,
     /**
@@ -1679,8 +1682,9 @@ typedef struct cpb_store {
 } cpb_store;
 
 /**
- * What happened and why. Every error a function returns, and every message the core discards, has
- * one.
+ * What happened and why. Every error a function returns from a call that can change a core, and
+ * every message the core discards, has one (api.md 9.2). The two texts it points to are static text
+ * of the library, valid in the run of the program that made the record.
  */
 typedef struct cpb_log_record {
     /**
@@ -1805,7 +1809,7 @@ typedef struct cpb_core_limits {
      */
     uint32_t max_copied_keys;
     /**
-     * The longest part of a message or record the core lends at once.
+     * The longest part of a message or record the core lends at once, at least 1 byte.
      */
     uint32_t max_message_part;
     /**
@@ -1890,12 +1894,14 @@ typedef struct cpb_core_state {
      */
     uint32_t host_number;
     /**
-     * The boot count of the current session; 0 before the first.
+     * The boot count of the current session, or after a start and until the next session begins
+     * that of the last one; 0 before the first.
      */
     uint32_t boot_count;
     /**
      * A group member holds a group state certificate of the group state it holds, taken in this
-     * session; the host holds the last one it issued (goal 9). False once the core has stopped.
+     * session; the host holds the last one it issued and has a session (goal 9). False on a device
+     * without a session (api.md 4.2) and once the core has stopped.
      */
     bool ready;
     /**
@@ -2059,7 +2065,8 @@ typedef struct cpb_event_transfer_writable {
      */
     uint32_t writable_packets;
     /**
-     * The lowest packet number the application has not yet given, from 1.
+     * The lowest packet number the application has not yet given, from 1; a number at least
+     * receive_window below the highest one given counts as given.
      */
     uint32_t next_packet_number;
 } cpb_event_transfer_writable;
@@ -2315,6 +2322,10 @@ typedef struct cpb_group_state {
      * The number of its lines, one for each group member.
      */
     uint16_t line_count;
+    /**
+     * Its maximum session lifetime, in seconds (format 6.1); 0 in a draft that has none yet.
+     */
+    uint32_t max_session_lifetime;
 } cpb_group_state;
 
 /**
@@ -2339,6 +2350,26 @@ typedef struct cpb_group_state_line {
      */
     bool is_host;
 } cpb_group_state_line;
+
+/**
+ * Lines one after another that a group member may all send transfers to, or none of them (format
+ * 6.2).
+ */
+typedef struct cpb_permission_run {
+    /**
+     * sizeof(cpb_permission_run), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * The sender may send transfers to these lines.
+     */
+    bool allowed;
+    /**
+     * The number of lines from the first receiver on with the same answer, at least 1. The line of
+     * the sender itself is counted to the lines beside it, and alone gives false.
+     */
+    uint16_t receiver_count;
+} cpb_permission_run;
 
 /**
  * A signature the core needs from a key it does not hold: a key of the group owner, or the device
@@ -2435,9 +2466,12 @@ const char *cpb_status_text(cpb_status status);
 /**
  * Writes a description of a log record for people, NUL-terminated. In release mode it is the short
  * message of the status; in debug mode the cause follows under it: status, check, section and
- * underlying code. Thread-safe: may be called from any thread at any time.
+ * underlying code. A record made in debug mode is one that cpb_core_poll_log or cpb_core_last_error
+ * filled in the same run of the program, unchanged: for it the call reads the texts that section
+ * and source_location point to; for a record made in release mode it reads neither (api.md 9.3).
+ * Thread-safe: may be called from any thread at any time.
  *
- * @param record The record.
+ * @param record The record, as the library filled it.
  * @param text The buffer for the text.
  * @param capacity The size of the buffer in bytes.
  * @param length Receives the length of the text without the NUL, or the size needed if the buffer
@@ -2693,9 +2727,10 @@ cpb_status cpb_core_get_device_key(
  * the session once the application confirms the record (format 15). Called at every start, and when
  * the application ends a session early. On a host without a group state it gives
  * CPB_STATUS_WRONG_STATE: that core begins its first session when it takes a group state as its
- * host (format 11.2). While the table of records is full it gives CPB_STATUS_CAPACITY and changes
- * nothing: the session before goes on, and the application calls again once records are confirmed.
- * Not thread-safe: call it for one object from one thread at a time.
+ * host (format 11.2). While the table of records is full it gives CPB_STATUS_CAPACITY and begins
+ * none: the session before goes on until its lifetime ends (api.md 4.2), and the application calls
+ * again once records are confirmed. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2739,7 +2774,9 @@ cpb_status cpb_core_receive(
 
 /**
  * Tells the core the time, when the deadline it gave has come: a session lifetime ends, a
- * bootstrapping code closes. Not thread-safe: call it for one object from one thread at a time.
+ * bootstrapping code closes. A session ends at its lifetime also when the next one has no room yet;
+ * the call gives CPB_STATUS_OK then, and the next session begins by itself once there is room
+ * (api.md 4.2). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2908,8 +2945,9 @@ cpb_status cpb_core_get_peer_address(
  * ready and not suspended; to the host a group member that is not ready may open one too (format
  * 9.5). The transfer takes a place among max_open_transfers until it ends, its last packet is sent,
  * or the application cancels it (cpb_core_cancel_transfer); with no place free it returns
- * CPB_STATUS_CAPACITY. A length of 0 gives CPB_STATUS_INVALID_ARGUMENT. When the session has no
- * transfer number left, the call gives CPB_STATUS_NUMBER_EXHAUSTED and the core begins a new
+ * CPB_STATUS_CAPACITY, and so it does while the end of the transfer that had the number before is
+ * not reported yet (api.md 6.1). A length of 0 gives CPB_STATUS_INVALID_ARGUMENT. When the session
+ * has no transfer number left, the call gives CPB_STATUS_NUMBER_EXHAUSTED and the core begins a new
  * session (format 13.2). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
@@ -3313,10 +3351,12 @@ cpb_status cpb_core_get_admission_request(
 /**
  * Host: the group owner refuses a new device; the core deletes its admission request (format 8.5)
  * and, if the draft has a line for the device, first removes that line as
- * cpb_core_draft_remove_member does. CPB_STATUS_INVALID_ARGUMENT if the core holds no request with
- * this code number. CPB_STATUS_WRONG_STATE, with nothing changed, for a device named by a group
- * state that the group owner approved and the core has not yet taken. Not thread-safe: call it for
- * one object from one thread at a time.
+ * cpb_core_draft_remove_member does. The request is given no more from this call on; its code
+ * number stays taken until the deletion of its record is confirmed (api.md 7.2).
+ * CPB_STATUS_INVALID_ARGUMENT if the core holds no request with this code number.
+ * CPB_STATUS_WRONG_STATE, with nothing changed, for a device named by a group state that the group
+ * owner approved and the core has not yet taken. Not thread-safe: call it for one object from one
+ * thread at a time.
  *
  * @param core The core.
  * @param code_number The code number of the request, Nh bytes.
@@ -3410,8 +3450,31 @@ cpb_status cpb_core_get_group_state_line(
     cpb_group_state_line *line);
 
 /**
- * Gives the line index of a device in the draft. Not thread-safe: call it for one object from one
- * thread at a time.
+ * Tells whether a group member may send transfers to a line of the group state the application
+ * chooses, and how many lines from that one on have the same answer, and changes nothing. The line
+ * after the run is the first receiver of the next call, up to line_count of cpb_group_state. With
+ * the line of the host as the sender every answer is false, since the host sends to every group
+ * member without a permission (format 6.2). CPB_STATUS_EMPTY for a line past the last;
+ * CPB_STATUS_WRONG_STATE as for cpb_core_get_group_state. Not thread-safe: call it for one object
+ * from one thread at a time.
+ *
+ * @param core The core.
+ * @param source Which group state.
+ * @param sender_line The line index of the sender.
+ * @param first_receiver_line The line index of the first receiver.
+ * @param run Receives the answer and the number of lines that have it.
+ */
+cpb_status cpb_core_get_permissions(
+    const cpb_core *core,
+    cpb_group_state_source source,
+    uint16_t sender_line,
+    uint16_t first_receiver_line,
+    cpb_permission_run *run);
+
+/**
+ * Gives the line index of a device in the draft, and changes nothing. CPB_STATUS_INVALID_ARGUMENT
+ * if the draft has no line of the device. Not thread-safe: call it for one object from one thread
+ * at a time.
  *
  * @param core The core.
  * @param device The device.

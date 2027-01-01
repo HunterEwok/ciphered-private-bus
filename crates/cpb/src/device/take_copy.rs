@@ -267,7 +267,7 @@ impl Core<'_> {
     fn check_takes_copy(&mut self) -> Result<CipherSuite, Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_COPY, location);
         self.check_going(SECTION_COPY)?;
-        let key = self.device_key.filter(|_| self.loading.is_none() && self.removed_by.is_none());
+        let key = self.device_key.filter(|_| self.loading.is_none() && self.given_removal().is_none());
         let key = key.ok_or_else(|| refuse(Status::WrongState, here!()))?;
         // The records of a group are taken with the first session.
         let given = self.phase == Phase::Loading && self.group_records.group.is_some();

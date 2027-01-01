@@ -382,6 +382,10 @@ cpb_status cpb_core_get_group_state_line(const cpb_core * core, cpb_group_state_
     (void)core; (void)source; (void)line_index; (void)line; return CPB_STATUS_NOT_BUILT;
 }
 
+cpb_status cpb_core_get_permissions(const cpb_core * core, cpb_group_state_source source, uint16_t sender_line, uint16_t first_receiver_line, cpb_permission_run * run) {
+    (void)core; (void)source; (void)sender_line; (void)first_receiver_line; (void)run; return CPB_STATUS_NOT_BUILT;
+}
+
 cpb_status cpb_core_draft_find_member(const cpb_core * core, const cpb_key_reference * device, uint16_t * line_index) {
     (void)core; (void)device; (void)line_index; return CPB_STATUS_NOT_BUILT;
 }

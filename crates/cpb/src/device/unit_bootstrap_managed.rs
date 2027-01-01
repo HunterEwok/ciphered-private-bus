@@ -628,7 +628,7 @@ fn an_owner_key_update_that_is_undone_or_waits_leaves_the_codes_open() {
             let written = storages[HOST].store_next(&mut nodes[HOST].core);
             assert_eq!(written.map(|(kind, ..)| kind), Some(RecordKind::ApprovedChange));
         }
-        assert_eq!(Storage::fail_next(&mut nodes[HOST].core), Some(failing));
+        assert_eq!(storages[HOST].fail_next(&mut nodes[HOST].core), Some(failing));
         settle(&mut nodes, &mut storages);
     }
     assert_eq!(nodes[HOST].core.state().epoch, FIRST_EPOCH);
@@ -806,7 +806,7 @@ fn an_update_made_on_the_host_ends_what_was_approved_on_a_bootstrapped_device_wh
     nodes[NEW].core.update_owner_key(START, keys.next(0), keys.next(2)).unwrap();
     keys.answer(&mut nodes[NEW].core);
     assert_eq!(storages[NEW].store_next(&mut nodes[NEW].core).map(|(kind, ..)| kind), Some(RecordKind::ApprovedChange));
-    assert_eq!(Storage::fail_next(&mut nodes[NEW].core), Some(RecordKind::GroupCopy));
+    assert_eq!(storages[NEW].fail_next(&mut nodes[NEW].core), Some(RecordKind::GroupCopy));
     update(&mut nodes[HOST], &keys, 0);
     settle(&mut nodes, &mut storages);
     assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, Some(FIRST_GROUP_STATE_NUMBER)));
@@ -1060,7 +1060,7 @@ fn create_after_some_of_the_group_shown(keys: &OwnerKeys, written: usize, fails:
     let (mut nodes, mut storages) = created_group(&mut memories, keys);
     write_some_of_the_group_shown(&mut nodes, &mut storages, written);
     if fails {
-        assert_eq!(Storage::fail_next(&mut nodes[NEW].core), Some(SHOWN_KINDS[written]));
+        assert_eq!(storages[NEW].fail_next(&mut nodes[NEW].core), Some(SHOWN_KINDS[written]));
     }
     let suite = u32::from(first_suite().value());
     nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)).unwrap();

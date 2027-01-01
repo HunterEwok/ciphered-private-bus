@@ -25,13 +25,13 @@ use core::ffi::CStr;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::Core;
-use super::bootstrap_checks::{ExchangeSide, KeyShare, exchange_keys};
+use super::bootstrap_checks::{ExchangeSide, KeyShare, exchange_key_input};
 use super::failure::{Failure, SECTION_SIGNATURES, here};
 use super::group::{OWN_TAIL, group_length, group_state_length, longest_line, longest_proof, with_tails};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::messages::packet_length;
 use super::names::{KeyLocation, LogLevel, Rule};
-use super::peers::{MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PipeKeys, ReceiveKey};
+use super::peers::{MAX_SHARED_SECRET_LENGTH, PipeKeys};
 use super::pipes::LONGEST_ENCAPSULATION;
 use super::session::{Announcing, MAX_DRAWN_BYTES, OwnSession, held_group, sign_in_library, write_signature_content};
 use super::short_code_exchange::{self, ShortCodeExchange};
@@ -43,7 +43,6 @@ use crate::codec::{
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::{Signer, SuiteCrypto};
-use crate::limits::{FailedOpenCounter, SealCounter};
 use crate::status::Status;
 
 /// The section of the bootstrapping messages.
@@ -628,10 +627,34 @@ impl Core<'_> {
     /// Derives the keys of the exchange of slot `slot` from the secrets of both sides and `third_secret`, the
     /// secret of the code or the shared key a short code gave (format 10.2): both secrets are erased then.
     pub(super) fn derive_exchange_keys(&mut self, slot: usize, third_secret: &[u8]) -> Result<(), Failure> {
+        let (suite, _) = self.group_crypto()?;
+        // The keys are derived in their slot, while the core beside the table gives what they are derived from.
+        let table = core::mem::take(&mut self.exchange_table);
+        let derived = table
+            .get_mut(slot)
+            .and_then(|entry| entry.exchange.as_mut())
+            .ok_or_else(|| internal(here!()))
+            .and_then(|exchange| self.derive_keys_of(slot, exchange, third_secret));
+        self.exchange_table = table;
+        derived?;
+        if let Some(bytes) = exchange_bytes(self.areas.exchange_bytes, suite, slot) {
+            bytes.own_secret.zeroize();
+            bytes.their_secret.zeroize();
+        }
+        self.step(SECTION_KEYS, here!());
+        Ok(())
+    }
+
+    /// Derives the keys of `exchange`, of slot `slot`, into it.
+    fn derive_keys_of(
+        &self,
+        slot: usize,
+        exchange: &mut BootstrapExchange,
+        third_secret: &[u8],
+    ) -> Result<(), Failure> {
         let (suite, crypto) = self.group_crypto()?;
         let device = self.device_reference().ok_or_else(|| internal(here!()))?;
         let session = self.session.ok_or_else(|| internal(here!()))?;
-        let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
         let bytes = exchange_view(self.areas.exchange_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
         let own = KeyShare {
             side: ExchangeSide {
@@ -653,25 +676,10 @@ impl Core<'_> {
         };
         let kind = if exchange.short.is_some() { Exchange::ShortCode } else { Exchange::Bootstrapping };
         let group = self.exchange_group()?;
-        let failed = |_| Failure::new(Status::Internal, SECTION_KEYS, here!());
-        let send = exchange_keys(crypto, kind, group, third_secret, &own, &theirs).map_err(failed)?;
-        let receive = exchange_keys(crypto, kind, group, third_secret, &theirs, &own).map_err(failed)?;
-        let keys = PipeKeys {
-            send,
-            sealed: SealCounter::new(suite),
-            receive: Some(ReceiveKey {
-                keys: receive,
-                failed: FailedOpenCounter::new(suite),
-                taken: [None; ONCE_KINDS.len()],
-            }),
-        };
-        if let Some(bytes) = exchange_bytes(self.areas.exchange_bytes, suite, slot) {
-            bytes.own_secret.zeroize();
-            bytes.their_secret.zeroize();
-        }
-        self.exchange_mut(slot).ok_or_else(|| internal(here!()))?.keys = Some(keys);
-        self.step(SECTION_KEYS, here!());
-        Ok(())
+        let input = |sender, receiver| exchange_key_input(suite, kind, group, third_secret, sender, receiver);
+        let keys = exchange.keys.insert(PipeKeys::underived(suite));
+        keys.derive_in_place(crypto, &input(&own, &theirs), &input(&theirs, &own))
+            .map_err(|_| Failure::new(Status::Internal, SECTION_KEYS, here!()))
     }
 
     // ---------------------------------------------------------------------------------------

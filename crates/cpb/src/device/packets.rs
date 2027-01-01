@@ -602,15 +602,12 @@ impl Core<'_> {
         section: &'static core::ffi::CStr,
     ) -> Result<Option<(Destination, usize)>, Failure> {
         let Some(length) = length else {
-            // The new session ends the one whose key this is, once nothing can fail; without room
-            // for its record nothing changes, and the packet waits. A device whose session was under
-            // the largest boot count stops instead, and a stopped core has nothing to send (format
-            // 13.2; `api.md` 3.3).
+            // The session whose key this is ends, also without room for the record of the next one. A device
+            // whose session was under the largest boot count stops instead, and a stopped core has nothing to
+            // send (format 13.2; `api.md` 3.3).
             self.step(SECTION_SEQUENCE, here!());
-            match self.begin_session() {
-                Err(failure) if failure.status != Status::Stopped => return Err(failure),
-                _ => return Ok(None),
-            }
+            self.renew_session_or_stop()?;
+            return Ok(None);
         };
         self.step(section, here!());
         Ok(Some((Destination::Device { device, address }, length)))

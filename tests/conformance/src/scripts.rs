@@ -142,11 +142,16 @@ pub enum Act {
     /// means the same when a library asks for its records in another order. Its choices are the way in
     /// `StoreFault::WAYS`, the role in `Role::ALL`, the kind in `cpb_record_kind::ALL`, and 1 for a deletion.
     RecordFault,
+    /// One of the next store requests is carried out, and its device is told that it failed: as `StoreFault`, in one
+    /// of the ways of `StoreFault::CARRIED_OUT`.
+    StoreCarriedOut,
+    /// The same for the next request for a record: as `RecordFault`, in one of those ways.
+    RecordCarriedOut,
 }
 
 impl Act {
     /// The number and the name of each: a number, once given, is of that step for good.
-    const NUMBERED: [(u8, &'static str, Self); 34] = [
+    const NUMBERED: [(u8, &'static str, Self); 36] = [
         (1, "deliver-some", Self::Move(Move::Deliver)),
         (2, "rest", Self::Move(Move::Rest)),
         (3, "transfer", Self::Move(Move::Transfer)),
@@ -181,12 +186,26 @@ impl Act {
         (32, "new-device-without-a-seed", Self::Move(Move::NewDeviceWithoutASeed)),
         (33, "line-learnt-late", Self::Move(Move::LineLearntLate)),
         (34, "second-holder-of-a-new-key", Self::Move(Move::SecondHolderOfANewKey)),
+        (35, "store-carried-out", Self::StoreCarriedOut),
+        (36, "record-carried-out", Self::RecordCarriedOut),
     ];
 
-    /// The steps of random scripts. `RecordFault` is none: most roles and kinds of record that it can name go with no
+    /// The steps of random scripts. `RecordFault` and `RecordCarriedOut` are none: most roles and kinds of record that it can name go with no
     /// store request, and `Move::FailingRecord` chooses among those that do.
     fn random() -> Vec<Self> {
-        Self::NUMBERED.iter().map(|(_, _, act)| *act).filter(|act| *act != Self::RecordFault).collect()
+        Self::NUMBERED
+            .iter()
+            .map(|(_, _, act)| *act)
+            .filter(|act| !matches!(act, Self::RecordFault | Self::RecordCarriedOut))
+            .collect()
+    }
+
+    /// The ways in which a store request of the step goes wrong.
+    const fn ways(self) -> &'static [StoreFault] {
+        match self {
+            Self::StoreCarriedOut | Self::RecordCarriedOut => &StoreFault::CARRIED_OUT,
+            _ => &StoreFault::WAYS,
+        }
     }
 
     fn name(self) -> &'static str {
@@ -197,7 +216,7 @@ impl Act {
     const fn weight(self) -> Weight {
         match self {
             Self::Move(step) => step.weight(),
-            Self::DeliverMessage | Self::LoseMessage | Self::StoreFault | Self::RecordFault => Weight::Delivers,
+            _ => Weight::Delivers,
         }
     }
 }
@@ -817,14 +836,16 @@ impl Run {
                     self.world.network.take(id);
                 }
             }
-            Act::StoreFault => {
+            Act::StoreFault | Act::StoreCarriedOut => {
                 let request = choices.below(NEXT_REQUESTS);
-                if let Some(fault) = StoreFault::WAYS.get(pick(choices, StoreFault::WAYS.len())).copied() {
+                let ways = act.ways();
+                if let Some(fault) = ways.get(pick(choices, ways.len())).copied() {
                     self.life.storage.plan(Due::Numbered(PlannedFault { request, fault }));
                 }
             }
-            Act::RecordFault => {
-                let fault = StoreFault::WAYS.get(pick(choices, StoreFault::WAYS.len())).copied();
+            Act::RecordFault | Act::RecordCarriedOut => {
+                let ways = act.ways();
+                let fault = ways.get(pick(choices, ways.len())).copied();
                 let role = Role::ALL.get(pick(choices, Role::ALL.len())).map(|(role, _)| *role);
                 let kind = cpb_record_kind::ALL.get(pick(choices, cpb_record_kind::ALL.len())).copied();
                 let is_deletion = choices.chance(1, 2);

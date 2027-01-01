@@ -285,11 +285,12 @@ fn a_device_that_never_hosts_keeps_nothing_and_takes_none_of_these_records() {
     give(core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
     let kinds: Vec<_> = write_records(core).into_iter().map(|(kind, _)| kind).collect();
     assert_eq!(kinds, [RecordKind::Group, RecordKind::BootCountAndSeed]);
-    let mut memory = Memory::new(nodes[FIRST].core.config(), 0);
-    let mut node = device_core(&mut memory, *nodes[FIRST].core.config(), FIRST);
+    // After a record refused a core takes no other.
     for (kind, index, bytes) in kept_records(&groups) {
+        let mut memory = Memory::new(nodes[FIRST].core.config(), 0);
+        let mut node = device_core(&mut memory, *nodes[FIRST].core.config(), FIRST);
         let taken = load_at(&mut node.core, kind, index, &bytes, SESSION_LOAD_PART);
-        assert!(taken.is_err(), "{kind:?}");
+        assert_eq!(taken, Err(Status::InvalidRecord), "{kind:?}");
     }
 }
 

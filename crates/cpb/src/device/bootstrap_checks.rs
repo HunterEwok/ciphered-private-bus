@@ -20,7 +20,7 @@ use crate::codec::{
     EncodeError, Exchange, Group, KeyContext, MessageKind, NewDeviceAnnouncement, NewDeviceContentNamed,
     NewDeviceContentUnnamed, Number, ProvenLine, RefHashInput, RefHashValue, Sink, label, split_signature,
 };
-use crate::crypto::schedule::{PacketKeyInput, PacketKeys, ScheduleError, binder, ref_hash};
+use crate::crypto::schedule::{PacketKeyInput, binder, ref_hash};
 use crate::crypto::{Signer, SuiteCrypto, equal_in_constant_time};
 use crate::signed::{verify_group_state, verify_signed};
 use crate::status::Status;
@@ -339,24 +339,20 @@ impl core::fmt::Debug for KeyShare<'_> {
     }
 }
 
-/// The keys of the direction from `sender` to `receiver` of a bootstrapping exchange over `group`
+/// What gives the keys of the direction from `sender` to `receiver` of a bootstrapping exchange over `group`
 /// of the kind `exchange`, with `third_secret`: the code secret, or the shared key of a short code (format
 /// 10.2).
-///
-/// # Errors
-///
-/// A length is not that of the suite, a defect.
-pub(crate) fn exchange_keys(
-    crypto: &dyn SuiteCrypto,
+pub(crate) const fn exchange_key_input<'a>(
+    suite: CipherSuite,
     exchange: Exchange,
-    group: Group<'_>,
-    third_secret: &[u8],
-    sender: &KeyShare<'_>,
-    receiver: &KeyShare<'_>,
-) -> Result<PacketKeys, ScheduleError> {
+    group: Group<'a>,
+    third_secret: &'a [u8],
+    sender: &KeyShare<'a>,
+    receiver: &KeyShare<'a>,
+) -> PacketKeyInput<'a> {
     let context = KeyContext {
         exchange,
-        cipher_suite: crypto.suite(),
+        cipher_suite: suite,
         group,
         sender: sender.side.device,
         sender_session: sender.side.session,
@@ -367,11 +363,10 @@ pub(crate) fn exchange_keys(
         receiver_boot_count: receiver.side.boot_count,
         receiver_encapsulation: receiver.encapsulation,
     };
-    let input = PacketKeyInput {
+    PacketKeyInput {
         secret_of_sender: sender.secret,
         secret_of_receiver: receiver.secret,
         third_secret: Some(third_secret),
         context,
-    };
-    PacketKeys::derive(crypto, &input)
+    }
 }

@@ -283,6 +283,13 @@ mod linked {
             line_index: u16,
             line: *mut cpb_group_state_line,
         ) -> cpb_status;
+        pub fn cpb_core_get_permissions(
+            core: *const cpb_core,
+            source: cpb_group_state_source,
+            sender_line: u16,
+            first_receiver_line: u16,
+            run: *mut cpb_permission_run,
+        ) -> cpb_status;
         pub fn cpb_core_draft_find_member(
             core: *const cpb_core,
             device: *const cpb_key_reference,
@@ -588,6 +595,13 @@ pub struct Functions {
         line_index: u16,
         line: *mut cpb_group_state_line,
     ) -> cpb_status,
+    pub(crate) cpb_core_get_permissions: unsafe extern "C" fn(
+        core: *const cpb_core,
+        source: cpb_group_state_source,
+        sender_line: u16,
+        first_receiver_line: u16,
+        run: *mut cpb_permission_run,
+    ) -> cpb_status,
     pub(crate) cpb_core_draft_find_member: unsafe extern "C" fn(
         core: *const cpb_core,
         device: *const cpb_key_reference,
@@ -689,6 +703,7 @@ impl Functions {
         cpb_core_draft_remove_member: linked::cpb_core_draft_remove_member,
         cpb_core_get_group_state: linked::cpb_core_get_group_state,
         cpb_core_get_group_state_line: linked::cpb_core_get_group_state_line,
+        cpb_core_get_permissions: linked::cpb_core_get_permissions,
         cpb_core_draft_find_member: linked::cpb_core_draft_find_member,
         cpb_core_draft_set_permissions: linked::cpb_core_draft_set_permissions,
         cpb_core_draft_set_session_lifetime: linked::cpb_core_draft_set_session_lifetime,
@@ -885,6 +900,9 @@ impl Functions {
                 ),
                 cpb_core_get_group_state_line: core::mem::transmute(
                     find(c"cpb_core_get_group_state_line").ok_or(c"cpb_core_get_group_state_line")?.as_ptr(),
+                ),
+                cpb_core_get_permissions: core::mem::transmute(
+                    find(c"cpb_core_get_permissions").ok_or(c"cpb_core_get_permissions")?.as_ptr(),
                 ),
                 cpb_core_draft_find_member: core::mem::transmute(
                     find(c"cpb_core_draft_find_member").ok_or(c"cpb_core_draft_find_member")?.as_ptr(),
@@ -1548,6 +1566,17 @@ pub unsafe extern "C" fn cpb_core_get_group_state_line(
 ) -> cpb_status {
     // SAFETY: the caller keeps to the header, as with the function called here.
     unsafe { (of_object(core).cpb_core_get_group_state_line)(core, source, line_index, line) }
+}
+
+pub unsafe extern "C" fn cpb_core_get_permissions(
+    core: *const cpb_core,
+    source: cpb_group_state_source,
+    sender_line: u16,
+    first_receiver_line: u16,
+    run: *mut cpb_permission_run,
+) -> cpb_status {
+    // SAFETY: the caller keeps to the header, as with the function called here.
+    unsafe { (of_object(core).cpb_core_get_permissions)(core, source, sender_line, first_receiver_line, run) }
 }
 
 pub unsafe extern "C" fn cpb_core_draft_find_member(

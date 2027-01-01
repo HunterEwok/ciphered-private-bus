@@ -27,7 +27,7 @@
 
 use super::Core;
 use super::approved::ApprovedChange;
-use super::ending::Ending;
+use super::ending::{Ending, Removal};
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
@@ -68,8 +68,8 @@ const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
 
 /// How many records of a group state and its lines are written together.
 pub(super) const GENERATION_RECORDS: usize = 3;
-/// Events the commit of a new group state reports at once: its acceptance. The transfers it ends
-/// are reported as the table of events has room.
+/// Events the commit of a new group state reports at once: its acceptance. The transfers it ends, and
+/// what the group state certificate that came with it changes, are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
 
 /// The most records a group state that begins a new session asks to write once it is held: the boot count
@@ -434,10 +434,9 @@ impl Core<'_> {
             let discard = Discard::new(rule, SECTION_STORE, here!());
             device.map_or(discard, |device| discard.of(device))
         })?;
-        let group_state_number = group_state.group_state_number;
-        let of_this_epoch = self.group.is_some_and(|held| held.epoch == group_state.group().epoch);
-        let removed_by = of_this_epoch.then_some(group_state_number);
-        self.begin_ending(Ending::Removed { group_state_number }, removed_by, SECTION_HOST_LINE)
+        let removal =
+            Removal { epoch: Some(group_state.group().epoch), group_state_number: group_state.group_state_number };
+        self.begin_ending(Ending::Removed(removal), SECTION_HOST_LINE)
     }
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it
@@ -825,7 +824,7 @@ impl Core<'_> {
             return Ok(());
         };
         let begins_session = self.begins_session(pending);
-        let events = self.events_of_a_lost_host().saturating_add(self.commit_events(pending));
+        let events = self.events_of_a_lost_host().saturating_add(ACCEPTANCE_EVENTS);
         if self.events.room(self.event_table) < events
             || (begins_session && !StoreQueue::has_room(self.store_table, EPOCH_RECORDS))
         {
@@ -833,17 +832,6 @@ impl Core<'_> {
         }
         self.stop_hosting()?;
         self.commit_group_state(pending)
-    }
-
-    /// The events the commit of `pending` reports at once. What the group state certificate that came with
-    /// it changes is reported as the table of events has room.
-    fn commit_events(&self, pending: PendingState) -> usize {
-        if self.begins_session(pending) {
-            // The largest boot count has no session after it (format 13.2).
-            self.events_before_session()
-        } else {
-            ACCEPTANCE_EVENTS
-        }
     }
 
     /// Whether a new session begins with `pending`: with a group state of a later epoch, and with a later
@@ -1021,9 +1009,9 @@ impl Core<'_> {
         // One taken from a `HostLine` came without a certificate (format 9.11).
         self.state_request_owed = pending.certificate.is_none();
         self.step(SECTION_UPDATE, here!());
-        match self.begin_session() {
+        match self.renew_session() {
             Err(failure) if failure.status == Status::Stopped => return Ok(()),
-            begun => begun?,
+            renewed => renewed?,
         }
         // A start of a group member needs neither record: that of the group state carries its Group, and the
         // host gives its certificate again. A former host deletes nothing before its Group is written.

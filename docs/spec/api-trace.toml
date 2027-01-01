@@ -26,7 +26,7 @@
 
 [[bus_step]]
 step = "owner_decide"
-elements = ["cpb_core_draft_begin", "cpb_core_draft_add_member", "cpb_core_draft_remove_member", "cpb_core_draft_find_member", "cpb_core_get_group_state", "cpb_core_get_group_state_line", "cpb_core_draft_set_permissions", "cpb_core_draft_set_session_lifetime", "cpb_core_draft_set_group_name", "cpb_core_draft_set_application_data_hash", "cpb_core_approve_draft", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY"]
+elements = ["cpb_core_draft_begin", "cpb_core_draft_add_member", "cpb_core_draft_remove_member", "cpb_core_draft_find_member", "cpb_core_get_group_state", "cpb_core_get_group_state_line", "cpb_core_get_permissions", "cpb_core_draft_set_permissions", "cpb_core_draft_set_session_lifetime", "cpb_core_draft_set_group_name", "cpb_core_draft_set_application_data_hash", "cpb_core_approve_draft", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY"]
 
 [[bus_step]]
 step = "owner_close"
@@ -1146,7 +1146,7 @@ elements = ["cpb_make_owner_key_pair_from_seed", "cpb_suite_lengths.owner_key_se
 [[interface_rule]]
 rule = "The application shows a group state with all its lines, before any signature too: the one the host holds, that of a group copy taken, or the draft."
 section = "8.3. Drafts and Their Approval"
-elements = ["cpb_core_get_group_state", "cpb_core_get_group_state_line", "CPB_GROUP_STATE_SOURCE_HOSTED", "CPB_GROUP_STATE_SOURCE_COPY", "CPB_GROUP_STATE_SOURCE_DRAFT"]
+elements = ["cpb_core_get_group_state", "cpb_core_get_group_state_line", "cpb_core_get_permissions", "CPB_GROUP_STATE_SOURCE_HOSTED", "CPB_GROUP_STATE_SOURCE_COPY", "CPB_GROUP_STATE_SOURCE_DRAFT"]
 
 [[interface_rule]]
 rule = "The group copy alone leaves the device: the application saves it and gives it to a new host, and the core does not load it."

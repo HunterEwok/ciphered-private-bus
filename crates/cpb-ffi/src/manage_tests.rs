@@ -41,6 +41,9 @@ fn empty_request() -> AdmissionRequestFields {
     }
 }
 
+/// The functions that read a group state.
+const READINGS: usize = 3;
+
 /// An empty `cpb_group_state` of the first minor version.
 fn empty_group_state() -> GroupStateFields {
     GroupStateFields {
@@ -50,6 +53,16 @@ fn empty_group_state() -> GroupStateFields {
         application_data_hash: ApplicationDataHashFields { length: 0, bytes: [0; MAX_HASH_LENGTH] },
         group_name: LentBytes { bytes: null(), length: 0 },
         line_count: 0,
+        max_session_lifetime: 0,
+    }
+}
+
+/// An empty `cpb_permission_run` of the first minor version.
+fn empty_run() -> PermissionRunFields {
+    PermissionRunFields {
+        struct_size: u32::try_from(size_of::<PermissionRunFields>()).unwrap(),
+        allowed: false,
+        receiver_count: 0,
     }
 }
 
@@ -63,14 +76,15 @@ fn empty_line() -> GroupStateLineFields {
     }
 }
 
-/// What the two functions that read a group state answer on `core` for `source`.
-fn reading(core: *const CoreHandle, source: u32) -> [Status; 2] {
-    let (mut state, mut line) = (empty_group_state(), empty_line());
+/// What the functions that read a group state answer on `core` for `source`.
+fn reading(core: *const CoreHandle, source: u32) -> [Status; READINGS] {
+    let (mut state, mut line, mut run) = (empty_group_state(), empty_line(), empty_run());
     // SAFETY: a core of the test or null, and structures of the test of the sizes they state.
     let answers = unsafe {
         [
             cpb_core_get_group_state(core, source, &raw mut state),
             cpb_core_get_group_state_line(core, source, 0, &raw mut line),
+            cpb_core_get_permissions(core, source, 0, 0, &raw mut run),
         ]
     };
     answers.map(|value| Status::from_value(value).unwrap())
@@ -173,7 +187,7 @@ fn each_function_refuses_a_null_core_a_null_argument_and_a_device_that_does_not_
 fn reading_a_group_state_refuses_what_it_cannot_take_and_a_core_that_holds_none() {
     let sources = GroupStateSource::ALL.map(GroupStateSource::value);
     for source in sources {
-        assert_eq!(reading(null(), source), [built(Status::InvalidArgument); 2]);
+        assert_eq!(reading(null(), source), [built(Status::InvalidArgument); READINGS]);
     }
     let suites = suite_values();
     let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
@@ -184,22 +198,25 @@ fn reading_a_group_state_refuses_what_it_cannot_take_and_a_core_that_holds_none(
     store_all(handle);
     // A device outside any group holds no group state, whichever one is asked for.
     for source in sources {
-        assert_eq!(reading(handle, source), [built(Status::WrongState); 2]);
+        assert_eq!(reading(handle, source), [built(Status::WrongState); READINGS]);
     }
     let hosted = GroupStateSource::Hosted.value();
     for unknown in [NO_SOURCE, AFTER_THE_SOURCES, u32::MAX] {
-        assert_eq!(reading(handle, unknown), [built(Status::InvalidArgument); 2]);
+        assert_eq!(reading(handle, unknown), [built(Status::InvalidArgument); READINGS]);
     }
-    let (mut state, mut line) = (empty_group_state(), empty_line());
+    let (mut state, mut line, mut run) = (empty_group_state(), empty_line(), empty_run());
     state.struct_size -= 1;
     line.struct_size -= 1;
+    run.struct_size -= 1;
     // SAFETY: a live core, and pointers that are null or to structures of the test.
     let refused = unsafe {
         [
             cpb_core_get_group_state(handle, hosted, null_mut()),
             cpb_core_get_group_state_line(handle, hosted, 0, null_mut()),
+            cpb_core_get_permissions(handle, hosted, 0, 0, null_mut()),
             cpb_core_get_group_state(handle, hosted, &raw mut state),
             cpb_core_get_group_state_line(handle, hosted, 0, &raw mut line),
+            cpb_core_get_permissions(handle, hosted, 0, 0, &raw mut run),
         ]
     };
     assert_all(&refused.map(|value| Status::from_value(value).unwrap()), built(Status::InvalidArgument));
@@ -387,6 +404,14 @@ pub(crate) mod life {
         // SAFETY: as above.
         let past = unsafe { cpb_core_get_group_state_line(core, source, state.line_count, &raw mut line) };
         assert_eq!(past, Status::Empty.value());
+        assert_eq!(state.max_session_lifetime, LIFETIME);
+        // No device of these groups may send to another: each line has one answer for all of them.
+        for sender in 0..state.line_count {
+            let mut run = empty_run();
+            // SAFETY: as above.
+            ok(unsafe { cpb_core_get_permissions(core, source, sender, 0, &raw mut run) });
+            assert_eq!((run.allowed, run.receiver_count), (false, state.line_count));
+        }
         (state.epoch, state.group_state_number, hash, name, lines)
     }
 
@@ -505,7 +530,7 @@ pub(crate) mod life {
         let first_line = (device_of(first), b"first".to_vec(), true);
         let hosted = (0, 1, data_hash.clone(), b"first".to_vec(), vec![first_line.clone()]);
         assert_eq!(shown(first, GroupStateSource::Hosted), hosted);
-        assert_eq!(reading(first, GroupStateSource::Copy.value()), [Status::WrongState; 2]);
+        assert_eq!(reading(first, GroupStateSource::Copy.value()), [Status::WrongState; READINGS]);
 
         // The other device takes the copy in parts.
         let (other_memory, second) = device(ENTROPY[1]);
@@ -523,7 +548,7 @@ pub(crate) mod life {
         assert_eq!(state_of(second), (Role::HostWithoutGroupState, 0, 0));
         // It shows the group state of the copy, in which the first device is the host.
         assert_eq!(shown(second, GroupStateSource::Copy), hosted);
-        assert_eq!(reading(second, GroupStateSource::Hosted.value()), [Status::WrongState; 2]);
+        assert_eq!(reading(second, GroupStateSource::Hosted.value()), [Status::WrongState; READINGS]);
         let (from, to) = ((next.as_ptr(), next.len()), (after.as_ptr(), after.len()));
         // SAFETY: as above.
         ok(unsafe { cpb_core_update_owner_key(second, START_TIME, from.0, from.1, to.0, to.1) });
@@ -540,7 +565,7 @@ pub(crate) mod life {
         assert_eq!(state_of(second), (Role::Host, 1, 1));
         let lines = vec![drafted.4[0].clone(), (device_of(second), b"second".to_vec(), true)];
         assert_eq!(shown(second, GroupStateSource::Hosted), (1, 1, data_hash.clone(), b"second".to_vec(), lines));
-        assert_eq!(reading(second, GroupStateSource::Copy.value()), [Status::WrongState; 2]);
+        assert_eq!(reading(second, GroupStateSource::Copy.value()), [Status::WrongState; READINGS]);
         // The copy carried the application data hash to the draft of the new host.
         assert_eq!([data_hash_of(second), accepted_data_hash(second)], [data_hash.clone(), data_hash]);
 

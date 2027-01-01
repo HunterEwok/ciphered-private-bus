@@ -6,15 +6,15 @@
 
 use cpb_sys::{
     cpb_admission_request, cpb_cipher_suite, cpb_core, cpb_group_state, cpb_group_state_line, cpb_group_state_source,
-    cpb_key_reference, cpb_status,
+    cpb_key_reference, cpb_permission_run, cpb_status,
 };
 
-use crate::device::{Call, struct_size};
+use crate::device::{Call, Device, struct_size};
 use crate::interface::{
     UNWRITTEN, Violation, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, written_bytes,
 };
 use crate::network::Participant;
-use crate::world::{SETUP_PACKET_NUMBER, TransferPacket, World};
+use crate::world::{Happening, SETUP_PACKET_NUMBER, TransferPacket, TransferStep, World};
 
 /// The room given for a bootstrapping code written by the core: far above the largest code of any
 /// cipher suite (format 8.1), so that a call never fails for want of room.
@@ -53,6 +53,8 @@ pub struct ShownGroupState {
     pub group_name: Vec<u8>,
     /// How many lines it has.
     pub line_count: u16,
+    /// Its maximum session lifetime, in seconds; 0 in a draft that has none yet.
+    pub max_session_lifetime: u32,
 }
 
 /// One line of a group state the core shows, copied out of it (api.md 8.3).
@@ -78,6 +80,39 @@ pub struct IssuedCode {
 
 fn reference(bytes: &[u8]) -> Result<cpb_key_reference, String> {
     key_reference(bytes).ok_or_else(|| format!("a key reference of {} bytes does not fit", bytes.len()))
+}
+
+impl Device {
+    /// As `World::admission_request`, without a trace in the history: for an observer of the run.
+    pub(crate) fn admission_request(
+        &mut self,
+        place: u32,
+    ) -> Result<(Call, Result<Option<AdmissionRequest>, Violation>), String> {
+        const FUNCTION: &str = "cpb_core_get_admission_request";
+        let core = self.core()?;
+        let mut request =
+            cpb_admission_request { struct_size: struct_size::<cpb_admission_request>(), ..Default::default() };
+        // SAFETY: the core is live; the structure is valid for writing.
+        let status = crate::times::of_library(|| unsafe {
+            cpb_sys::cpb_core_get_admission_request(core, place, &raw mut request)
+        });
+        let call = Call { function: FUNCTION, status };
+        // What the core lends is copied before any other call into it.
+        // SAFETY: filled by the call that just returned.
+        let copied = call.is_ok().then(|| unsafe { AdmissionRequest::from_interface(FUNCTION, &request) }).transpose();
+        Ok((call, copied))
+    }
+
+    /// The code numbers of the admission requests that the core holds; none if it does not show them.
+    #[must_use]
+    pub fn admission_numbers(&mut self) -> Vec<Vec<u8>> {
+        let mut numbers = Vec::new();
+        while let Ok((_, Ok(Some(request)))) = self.admission_request(u32::try_from(numbers.len()).unwrap_or(u32::MAX))
+        {
+            numbers.push(request.code_number);
+        }
+        numbers
+    }
 }
 
 impl World {
@@ -181,6 +216,7 @@ impl World {
                 packet_number: SETUP_PACKET_NUMBER,
                 is_last: false,
             };
+            self.note_transfer_step(position, &packet.receiver, transfer_number, TransferStep::Opened);
             self.note_transfer_packet(mark, packet);
         }
         Ok((call, transfer_number))
@@ -227,6 +263,9 @@ impl World {
                 packet_number,
                 is_last: end_of_transfer,
             };
+            if end_of_transfer {
+                self.note_transfer_step(position, &packet.receiver, transfer_number, TransferStep::LastPacketSent);
+            }
             self.note_transfer_packet(mark, packet);
         }
         Ok(call)
@@ -238,12 +277,22 @@ impl World {
     ///
     /// As `core_command`, or the receiver's reference does not fit.
     pub fn cancel_transfer(&mut self, position: usize, receiver: &[u8], transfer_number: u32) -> Result<Call, String> {
+        let key_reference = receiver;
         let receiver = reference(receiver)?;
         let now = self.now;
-        self.core_command(position, "cpb_core_cancel_transfer", |core| {
+        let call = self.core_command(position, "cpb_core_cancel_transfer", |core| {
             // SAFETY: the core is live; the reference is valid for the call.
             unsafe { cpb_sys::cpb_core_cancel_transfer(core, now, &raw const receiver, transfer_number) }
-        })
+        })?;
+        if call.is_ok() {
+            self.note_transfer_step(position, key_reference, transfer_number, TransferStep::Cancelled);
+        }
+        Ok(call)
+    }
+
+    fn note_transfer_step(&mut self, position: usize, receiver: &[u8], number: u32, step: TransferStep) {
+        let happening = Happening::OutgoingTransfer { receiver: receiver.to_vec(), number, step };
+        self.log(Participant::Device(position), happening);
     }
 
     /// `cpb_core_set_receive_limit`.
@@ -655,19 +704,9 @@ impl World {
         position: usize,
         place: u32,
     ) -> Result<(Call, Option<AdmissionRequest>), String> {
-        const FUNCTION: &str = "cpb_core_get_admission_request";
         let participant = Participant::Device(position);
-        let core = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?.core()?;
-        let mut request =
-            cpb_admission_request { struct_size: struct_size::<cpb_admission_request>(), ..Default::default() };
-        // SAFETY: the core is live; the structure is valid for writing.
-        let status = crate::times::of_library(|| unsafe {
-            cpb_sys::cpb_core_get_admission_request(core, place, &raw mut request)
-        });
-        let call = Call { function: FUNCTION, status };
-        // What the core lends is copied before any other call into it.
-        // SAFETY: filled by the call that just returned.
-        let copied = call.is_ok().then(|| unsafe { AdmissionRequest::from_interface(FUNCTION, &request) }).transpose();
+        let device = self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))?;
+        let (call, copied) = device.admission_request(place)?;
         self.record_call(participant, call);
         let copied = copied.map_err(|violation| self.broken(participant, violation))?;
         self.settle(participant)?;
@@ -748,6 +787,26 @@ impl World {
         let copied = copied.map_err(|violation| self.broken(participant, violation))?;
         self.settle(participant)?;
         Ok((call, copied))
+    }
+
+    /// `cpb_core_get_permissions`: whether the member of the line `sender_line` of the group state `source` names may
+    /// send transfers to the line `first_receiver_line`, and how many lines from that one on have this answer.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power.
+    pub fn shown_permissions(
+        &mut self,
+        position: usize,
+        source: cpb_group_state_source,
+        (sender_line, first_receiver_line): (u16, u16),
+    ) -> Result<(Call, Option<(bool, u16)>), String> {
+        let mut run = cpb_permission_run { struct_size: struct_size::<cpb_permission_run>(), ..Default::default() };
+        let call = self.core_command(position, "cpb_core_get_permissions", |core| {
+            // SAFETY: the core is live; the structure is valid for writing.
+            unsafe { cpb_sys::cpb_core_get_permissions(core, source, sender_line, first_receiver_line, &raw mut run) }
+        })?;
+        Ok((call, call.is_ok().then_some((run.allowed, run.receiver_count))))
     }
 
     /// Every line of the group state `source` names, in the order of the line indexes, up to the first call
@@ -978,6 +1037,7 @@ impl ShownGroupState {
             // SAFETY: lent by the call that just returned.
             group_name: unsafe { copy_bytes(function, &state.group_name) }?,
             line_count: state.line_count,
+            max_session_lifetime: state.max_session_lifetime,
         })
     }
 }

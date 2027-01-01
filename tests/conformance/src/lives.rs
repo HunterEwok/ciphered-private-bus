@@ -45,7 +45,7 @@ use crate::open_codes::may_have_no_place_left;
 use crate::owed::{reason_of_a_stop, what_followed};
 use crate::reached::Role;
 use crate::refused_session::{had_no_place_left, is_refused_session, session_shown};
-use crate::schedules::{give_last_copy, pick, send_a_transfer, suspend_or_cancel};
+use crate::schedules::{begin_a_transfer, give_last_copy, pick, send_a_transfer, suspend_or_cancel};
 use crate::states::message_kind;
 use crate::tally::Weight;
 use store_faults::StoreFaults;
@@ -77,6 +77,10 @@ const REST_STEPS: usize = 2000;
 pub const FAULT_ONE_IN: u64 = 20;
 /// The new messages among which the attacker looks for one to give again, half of the time.
 const RECENT_MESSAGES: usize = 60;
+/// One in so many of the transfers that devices open at random goes on: its sender gives the first data packet alone.
+const LEFT_OPEN_ONE_IN: u64 = 4;
+/// The situation that one of them is.
+const LEFT_OPEN: &str = "transfers left open";
 /// The names the group owner gives the group in turns.
 const NAMES: [&[u8]; 3] = [b"group", b"renamed group", b"group renamed again"];
 
@@ -685,8 +689,8 @@ impl Life {
         Err(Failure::from(format!("the network does not come to rest in {REST_STEPS} messages")))
     }
 
-    /// The sender is a ready device, if there is one: another is refused.
-    fn transfer(&self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
+    /// The sender is a ready device, if there is one: another is refused. Some of the transfers go on.
+    fn transfer(&mut self, world: &mut World, random: &mut dyn Choices) -> Result<(), Failure> {
         // One that no group state names yet is refused every receiver.
         let is_new = !self.arriving.is_empty() && random.chance(1, 4);
         let living = if is_new { self.arriving.clone() } else { self.living(world) };
@@ -705,7 +709,11 @@ impl Life {
         receivers.extend(self.holders.iter().map(|holder| holder.reference.clone()));
         receivers.retain(|reference| *reference != sender.reference);
         if let Some(receiver) = one_of(random, &receivers) {
-            send_a_transfer(world, sender.device, &receiver)?;
+            if !random.chance(1, LEFT_OPEN_ONE_IN) {
+                send_a_transfer(world, sender.device, &receiver)?;
+            } else if begin_a_transfer(world, sender.device, &receiver)? {
+                self.meet(LEFT_OPEN);
+            }
         }
         Ok(())
     }
@@ -1394,6 +1402,15 @@ impl Life {
         self.link_all(world, test)?;
         settle_network(world, test)?;
         self.begin_sessions(world, test)?;
+        let living = self.living(world).into_iter();
+        let members: Vec<Member> =
+            living.filter(|member| state_of(world, member.device).is_ok_and(|state| state.ready)).collect();
+        for (sender, receiver) in members.iter().zip(members.iter().cycle().skip(1)) {
+            if sender.device != receiver.device && begin_a_transfer(world, sender.device, &receiver.reference)? {
+                self.meet(LEFT_OPEN);
+            }
+        }
+        settle_network(world, test)?;
         close_group_in_flight(world, test, &self.group)?;
         settle_network(world, test)?;
         for member in self.group.members.iter().filter(|member| !self.is_copied(member)) {

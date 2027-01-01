@@ -27,9 +27,10 @@
 
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, here};
-use super::log::KeyReference;
+use super::log::{CommandSubject, KeyReference};
 use super::names::Rule;
 use super::packets::seal_into;
+use super::peers::Peer;
 use super::receive::{Discard, Refusal};
 use super::transmit::Destination;
 use super::window::{Mark, Window, bits_length};
@@ -283,11 +284,9 @@ impl Core<'_> {
         max_transfer_length: u32,
         application_protocol: u16,
     ) -> Result<Number, Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.open_transfer_checked(receiver, max_transfer_length, application_protocol);
-        let result = self.finish(result);
+        let result = self.finish_about(result, self.transfer_subject(receiver, None, None));
         self.advance_and_log();
         result
     }
@@ -299,6 +298,22 @@ impl Core<'_> {
         KeyReference::new(bytes).filter(|_| hash_length.is_none_or(|length| bytes.len() == length))
     }
 
+    /// What a command about a transfer names, for the log record of its refusal (`api.md` 9.2).
+    fn transfer_subject(
+        &self,
+        device: &[u8],
+        transfer_number: Option<Number>,
+        packet_number: Option<Number>,
+    ) -> CommandSubject {
+        let device = self.reference_given(device).unwrap_or(KeyReference::NONE);
+        CommandSubject { device, transfer_number, packet_number }
+    }
+
+    /// The peer whose session is held as that of `device`.
+    fn peer_held(&self, device: &KeyReference) -> Option<&Peer> {
+        self.peer_table.get(self.peer_slot(device.as_bytes())?)?.peer.as_ref()
+    }
+
     /// Whether `device` is the host of the group state held, by the host's line a member holds.
     fn names_the_host(&self, device: KeyReference) -> Result<bool, Failure> {
         let Some(bytes) = self.group_records.host_line.and_then(|length| self.areas.host_line.get(..length)) else {
@@ -308,6 +323,25 @@ impl Core<'_> {
             .map_err(|_| Failure::new(Status::Internal, SECTION_SENDING, here!()))?
             .line;
         Ok(self.reference(crate::codec::label::KEY_REFERENCE, host.line.line.member_key)? == device)
+    }
+
+    /// Refuses a transfer to `device`, whose session is `peer`'s if one is held, until this device may send it.
+    fn check_ready_to_send_to(&self, device: KeyReference, peer: Option<&Peer>) -> Result<(), Failure> {
+        // A transfer is under a group state of the epoch of the pipe (format 9.5): none begins with a
+        // group member between two epochs, nor for the host with one of another epoch than that of
+        // its group state.
+        if self.group.is_some_and(|held| peer.map_or(held.epoch, |peer| peer.epoch) != held.state_epoch) {
+            return Err(Failure::new(Status::NotReady, SECTION_SENDING, here!()));
+        }
+        // Before a group state certificate is taken in the session, a member sends only to the
+        // host (format 9.5; goal 9); the host is known by its line before its session is. The host
+        // sends once it issued one.
+        let may_send = self.is_ready()
+            || match peer {
+                Some(peer) => peer.link.is_host,
+                None => self.names_the_host(device)?,
+            };
+        if may_send { Ok(()) } else { Err(Failure::new(Status::NotReady, SECTION_SENDING, here!())) }
     }
 
     fn open_transfer_checked(
@@ -322,54 +356,38 @@ impl Core<'_> {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
-        let peer = self
-            .peer_slot(device.as_bytes())
-            .and_then(|slot| self.peer_table.get(slot))
-            .and_then(|entry| entry.peer.as_ref());
+        let peer = self.peer_held(&device);
         self.check_own_state()?;
         // A device whose key the core keeps as copied is refused for good, with or without a
         // session held (`api.md` 5.3).
         if self.is_copied(device) || peer.is_some_and(|peer| peer.marks.key_copied) {
             return Err(refuse(Status::PeerKeyCopied, here!()));
         }
-        // Before a group state certificate is taken in the session, a member sends only to the
-        // host (format 9.5; goal 9); the host is known by its line before its session is. The host
-        // sends once it issued one.
-        // A transfer is under a group state of the epoch of the pipe (format 9.5): none begins with a
-        // group member between two epochs, nor for the host with one of another epoch than that of
-        // its group state.
-        if self.group.is_some_and(|held| peer.map_or(held.epoch, |peer| peer.epoch) != held.state_epoch) {
-            return Err(refuse(Status::NotReady, here!()));
+        if peer.is_some_and(|peer| peer.marks.key_revoked) {
+            return Err(refuse(Status::PeerKeyRevoked, here!()));
         }
-        if !self.is_ready() {
-            let to_host = match peer {
-                Some(peer) => peer.link.is_host,
-                None => self.names_the_host(device)?,
-            };
-            if !to_host {
-                return Err(refuse(Status::NotReady, here!()));
-            }
-        }
+        self.check_ready_to_send_to(device, peer)?;
         // After a new group state, nothing goes to a device before its line in it is taken
         // (format 9.13).
         if peer.is_some_and(|peer| peer.place_unknown) {
             return Err(refuse(Status::NotReady, here!()));
         }
+        let Ok(transfer_number) = next_transfer_number(self.transfers.last_number) else {
+            // Every transfer number of the session is used: a new session begins, whether or not this transfer
+            // could be opened otherwise (format 13.2).
+            self.begin_session_if_possible()?;
+            return Err(refuse(Status::NumberExhausted, here!()));
+        };
         let peer =
             peer.filter(|peer| peer.pipe.keys.is_some()).ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
-        if peer.marks.key_revoked {
-            return Err(refuse(Status::PeerKeyRevoked, here!()));
-        }
         if !peer.link.may_send_to {
             return Err(refuse(Status::NotPermitted, here!()));
         }
-        let Some(place) = self.find_place().filter(|_| self.events.has_room(self.event_table)) else {
+        // The numbers begin again with a group state and with a session: the end of a transfer is reported
+        // before another takes its number.
+        let ends_reported = self.report_ended_transfers()?;
+        let Some(place) = self.find_place().filter(|_| ends_reported && self.events.has_room(self.event_table)) else {
             return Err(refuse(Status::Capacity, here!()));
-        };
-        let Ok(transfer_number) = next_transfer_number(self.transfers.last_number) else {
-            // Every transfer number of the session is used: a new session begins (format 13.2).
-            self.begin_session_if_possible()?;
-            return Err(refuse(Status::NumberExhausted, here!()));
         };
         self.make_place(place);
         let id = TransferId { device, direction: Direction::Outgoing, transfer_number };
@@ -406,7 +424,9 @@ impl Core<'_> {
     /// number of 0, a payload longer than `CPB_MAX_PAYLOAD_LENGTH` or a last packet not above every
     /// number given; `CPB_STATUS_UNKNOWN_TRANSFER` for a transfer the core does not hold;
     /// `CPB_STATUS_TRANSFER_LIMIT` beyond the declared length or after the packet marked last;
-    /// `CPB_STATUS_SUSPENDED` while the group state certificate the device holds suspends it.
+    /// `CPB_STATUS_SUSPENDED` while the group state certificate the device holds suspends it;
+    /// `CPB_STATUS_NOT_READY` instead of `CPB_STATUS_UNKNOWN_TRANSFER` while this device may send no transfer
+    /// to `receiver` yet, as [`Self::open_transfer`] says.
     pub fn send_data(
         &mut self,
         now: u64,
@@ -417,15 +437,14 @@ impl Core<'_> {
         payload: &[u8],
     ) -> Result<(), Status> {
         let numbers = (transfer_number.try_into().ok(), packet_number.try_into().ok());
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        let subject = self.transfer_subject(receiver, numbers.0, numbers.1);
+        self.take_time(now);
         let result = self.send_data_checked(receiver, numbers, end_of_transfer, payload);
         let result = match result {
             Ok(true) => Ok(()),
             // A full queue is no error of the transfer (`api.md` 6.1).
             Ok(false) => Err(Status::Blocked),
-            Err(failure) => self.finish(Err(failure)),
+            Err(failure) => self.finish_about(Err(failure), subject),
         };
         self.advance_and_log();
         result
@@ -446,9 +465,11 @@ impl Core<'_> {
             .ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
         let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
         self.check_own_state()?;
-        let slot = self
-            .find_transfer(&device, Direction::Outgoing, transfer_number)
-            .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
+        let Some(slot) = self.find_transfer(&device, Direction::Outgoing, transfer_number) else {
+            // That this device may not send yet comes first (`api.md` 4.3).
+            self.check_ready_to_send_to(device, self.peer_held(&device))?;
+            return Err(refuse(Status::UnknownTransfer, here!()));
+        };
         let transfer = self
             .transfer_table
             .get_mut(slot)
@@ -511,7 +532,7 @@ impl Core<'_> {
     /// `CPB_STATUS_UNKNOWN_TRANSFER` for a transfer the core does not hold;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
-    /// [`Self::wipe`] or a refused record.
+    /// [`Self::wipe`] or a refused record, and while records are given back to the core.
     pub fn cancel_transfer(
         &mut self,
         now: u64,
@@ -519,10 +540,9 @@ impl Core<'_> {
         transfer_number: impl TryInto<Number>,
     ) -> Result<(), Status> {
         let transfer_number = transfer_number.try_into().ok();
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
-        let result = self.check_not_ended(SECTION_SENDING).and_then(|()| {
+        let subject = self.transfer_subject(receiver, transfer_number, None);
+        self.take_time(now);
+        let result = self.check_going(SECTION_SENDING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
             let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
@@ -537,7 +557,7 @@ impl Core<'_> {
             self.step(SECTION_SENDING, here!());
             Ok(())
         });
-        let result = self.finish(result);
+        let result = self.finish_about(result, subject);
         self.advance_and_log();
         result
     }
@@ -582,9 +602,9 @@ impl Core<'_> {
     /// `CPB_STATUS_NO_PEER_SESSION` if the core holds no session of `sender`;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
-    /// [`Self::wipe`] or a refused record.
+    /// [`Self::wipe`] or a refused record, and while records are given back to the core.
     pub fn forget_transfers(&mut self, sender: &[u8], threshold: u32) -> Result<(), Status> {
-        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let takes_transfers = self.group.is_some() && !self.is_bootstrapped() && !self.is_closed();
@@ -618,7 +638,7 @@ impl Core<'_> {
             self.step(SECTION_RECEIVING, here!());
             Ok(())
         });
-        let result = self.finish(result);
+        let result = self.finish_about(result, self.transfer_subject(sender, None, None));
         self.advance_and_log();
         result
     }
@@ -631,7 +651,7 @@ impl Core<'_> {
     /// `CPB_STATUS_UNKNOWN_TRANSFER` for a transfer the core does not hold;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
-    /// [`Self::wipe`] or a refused record.
+    /// [`Self::wipe`] or a refused record, and while records are given back to the core.
     pub fn forget_packets(
         &mut self,
         sender: &[u8],
@@ -639,7 +659,7 @@ impl Core<'_> {
         threshold: u32,
     ) -> Result<(), Status> {
         let transfer_number = transfer_number.try_into().ok();
-        let result = self.check_not_ended(SECTION_RECEIVING).and_then(|()| {
+        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
@@ -657,7 +677,7 @@ impl Core<'_> {
             self.step(SECTION_RECEIVING, here!());
             Ok(())
         });
-        let result = self.finish(result);
+        let result = self.finish_about(result, self.transfer_subject(sender, transfer_number, None));
         self.advance_and_log();
         result
     }
@@ -719,7 +739,9 @@ impl Core<'_> {
         if self.holds_transfer(&device, Direction::Incoming, number) {
             return Err(discard(Rule::Once, SECTION_TRANSFERS, here!()));
         }
-        let Some(place) = self.find_place().filter(|_| self.events.has_room(self.event_table)) else {
+        // The end of a transfer is reported before another takes its number.
+        let ends_reported = self.report_ended_transfers()?;
+        let Some(place) = self.find_place().filter(|_| ends_reported && self.events.has_room(self.event_table)) else {
             return Err(discard(Rule::Capacity, SECTION_TABLES, here!()));
         };
         self.make_place(place);
@@ -932,6 +954,13 @@ impl Core<'_> {
         self.sent_or_renewed(sealed, device, address, SECTION_TRANSFERS)
     }
 
+    /// Whether a packet of a transfer can be given now: [`Self::write_next_transfer_packet`] finds one.
+    pub(super) fn has_transfer_packet_to_give(&self) -> bool {
+        self.phase == Phase::Started
+            && !self.sends_suspended()
+            && (self.next_setup().is_some() || self.next_queued().is_some())
+    }
+
     /// The first outgoing transfer whose setup packet waits, with the slot of its receiver,
     /// whose pipe has keys and whose key is not revoked.
     fn next_setup(&self) -> Option<(usize, usize)> {
@@ -1081,18 +1110,6 @@ impl Core<'_> {
         }
     }
 
-    /// Forgets every transfer and queued packet at once, with nothing reported: the core stops
-    /// or is wiped.
-    pub(super) fn clear_transfers(&mut self) {
-        for entry in self.transfer_table.iter_mut() {
-            entry.transfer = None;
-        }
-        self.queue_table.fill(QueueSlot::default());
-        self.areas.windows.fill(0);
-        self.areas.queued_payloads.fill(0);
-        self.transfers.last_number = None;
-    }
-
     /// Puts `transfer` at place `slot`, its window empty.
     fn place_transfer(&mut self, slot: usize, transfer: Transfer) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSFERS, location);
@@ -1200,10 +1217,10 @@ impl Core<'_> {
 
     /// Refuses a command of sending for the state of this device, before what the other device or the transfer
     /// refuses (`api.md` 4.3): one that no group state names yet, or that holds none of its epoch, sends no
-    /// transfer (format 6.5, 9.5), nor does one that the host suspends.
+    /// transfer (format 6.5, 9.5), nor does one without a session (`api.md` 4.2) or one that the host suspends.
     fn check_own_state(&self) -> Result<(), Failure> {
         let between_epochs = |held: super::HeldGroup| !held.is_host() && held.epoch != held.state_epoch;
-        if self.is_bootstrapped() || self.group.is_some_and(between_epochs) {
+        if self.session.is_none() || self.is_bootstrapped() || self.group.is_some_and(between_epochs) {
             return Err(Failure::new(Status::NotReady, SECTION_SENDING, here!()));
         }
         if self.sends_suspended() {

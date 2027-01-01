@@ -196,6 +196,20 @@ unit = "seconds"
 says = "The longest time a new device takes a short bootstrapping code."
 origin = "15 minutes, [MATTER-SDK], `MaxCommissioningTimeout`."
 
+[numbers.short_code_exchange_silence]
+value = 60
+unit = "seconds"
+schema = false
+says = "The silence of a new device after which the host takes its attempt with a short bootstrapping code as abandoned."
+origin = "The largest retransmission timer of [RFC9147], Section 5.8.2."
+
+[numbers.min_short_code_announcement_interval]
+value = 1
+unit = "seconds"
+schema = false
+says = "The least time between the last message of a new device and another ShortCodeAnnouncement of its session that the host answers."
+origin = "The initial retransmission timer of [RFC9147], Section 5.8.2."
+
 [numbers.min_label_length]
 value = 1
 unit = "bytes"

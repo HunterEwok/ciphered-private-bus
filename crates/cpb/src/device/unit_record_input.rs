@@ -16,7 +16,6 @@
 
 use super::config::{Config, Limits};
 use super::names::{KeyLocation, RecordKind};
-use super::records::REMOVED_FORM;
 use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
 use super::unit_kept::kept_records;
 use super::unit_session_support::{SESSION_ENTROPY_BYTE, START, external_core};
@@ -235,9 +234,7 @@ fn no_record_given_back_makes_the_core_panic() {
     host_records.extend(copied_records(&host_group, &copied_private, &copied_public));
     // The record of the removal of the member stops it before its session.
     let mut removed_records = member_group.member_records(OWN_LINE);
-    let removed_kind = u16::try_from(RecordKind::Removed.value()).unwrap();
-    let removed =
-        [&removed_kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.get().to_be_bytes()].concat();
+    let removed = removal_record(Some(member_group.epoch), REMOVING);
     removed_records.push((RecordKind::Removed, removed));
     // A host that kept the updates of two epochs before, and was the host in one before those.
     let mut epochs = vec![host_group.naming_recovery_key()];

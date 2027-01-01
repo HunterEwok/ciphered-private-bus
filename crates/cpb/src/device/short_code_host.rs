@@ -23,11 +23,12 @@
 //! counts are at a limit so closes with the next `ShortCodeDeviceAnnouncement`, before another `MAC_A` is made
 //! (RFC 8133, Section 4.3, Step 2).
 
+use super::Core;
 use super::bootstrap_checks::{ExchangeSide, key_reference};
 use super::bootstrap_codes::{CodeCloseReason, CodeForm, NewCode, OpenCodes, OpenSecret, code_number};
 use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
 use super::bootstrap_exchange::{AnnouncementHash, OtherSide, OwnAnswer, OwnPacket, exchange_view, internal};
-use super::bootstrap_host::{Repeated, code_failure, refusal};
+use super::bootstrap_host::{Repeated, SECTION_REQUESTS, code_failure, refusal};
 use super::failure::{Failure, SECTION_ARGUMENTS, here};
 use super::log::KeyReference;
 use super::names::Rule;
@@ -39,7 +40,6 @@ use super::short_code_exchange::{
 };
 use super::short_code_records::{ShortCodeDigits, ShortCodeFailures, counts_in_a_row};
 use super::transmit::{Destination, Lending, TransportAddress};
-use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, OWN_MINOR_VERSION, ShortCodeAnnouncement, ShortCodeConfirmation, ShortCodeContext,
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, SliceWriter, label,
@@ -99,9 +99,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_INVALID_ARGUMENT` for no time, digits that are no code of the suite, or a code open
     ///   already.
     pub fn enter_short_code(&mut self, now: u64, valid_seconds: u32, typed: &[u8]) -> Result<u32, Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.keep_short_code(valid_seconds, typed);
         let result = self.finish(result);
         self.advance_and_log();
@@ -154,10 +152,13 @@ impl Core<'_> {
         }
         let device = key_reference(crypto, announcement.device_key)?;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SHORT_CODE, location).of(device));
-        self.check_takes_new_device(device, SECTION_SHORT_CODE)?;
+        self.check_takes_new_device(device, None, SECTION_SHORT_CODE)?;
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key)?;
         let hash = AnnouncementHash::of(crypto, message)?;
         let found = self.find_short_code(device, session, announcement).map_err(|rule| discard(rule, here!()))?;
+        if !self.has_room_for_request(device, Some(found.slot)) {
+            return Err(Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device).into());
+        }
         if found.answered {
             if !self.is_answered(found.slot, &hash) {
                 return Err(discard(Rule::Once, here!()));
@@ -188,6 +189,7 @@ impl Core<'_> {
         };
         let short = self.short_code_exchange_of(found.slot, device, announcement)?;
         self.forget_unrequested_peer(found.slot);
+        self.end_abandoned_exchanges(found.slot);
         if !self.begin_exchange(found.slot, &other)? {
             return Err(Self::session_key_refused(device));
         }
@@ -253,18 +255,21 @@ impl Core<'_> {
     /// The slot of the short code to try next: of those that no device is trying, and that of slot `own`,
     /// the one with the fewest failed attempts, then the first typed.
     fn free_short_code(&self, own: Option<usize>) -> Option<usize> {
-        let free = |slot: usize| {
-            self.exchange(slot).is_none_or(|exchange| {
-                let quiet_since = |short: &ShortCodeExchange| self.time.saturating_sub(short.last_taken);
-                let abandoned = exchange.short.as_ref().is_none_or(|short| quiet_since(short) >= ABANDONED_AFTER);
-                // One that showed that it knows the code is the device of the code, whatever comes later.
-                abandoned && exchange.keys.is_none()
-            })
-        };
+        let free = |slot: usize| self.exchange(slot).is_none() || self.is_abandoned(slot);
         OpenCodes::short_codes(self.code_table)
             .filter(|(slot, _, _)| own == Some(*slot) || free(*slot))
             .min_by_key(|(_, code, counts)| (counts.failures, code.code_id()))
             .map(|(slot, _, _)| slot)
+    }
+
+    /// Whether the exchange of slot `slot` is one with a short code whose new device has been silent for
+    /// [`ABANDONED_AFTER`]. One that showed that it knows the code is the device of the code, however long it
+    /// is silent.
+    pub(super) fn is_abandoned(&self, slot: usize) -> bool {
+        let exchange = self.exchange(slot).filter(|exchange| exchange.keys.is_none());
+        exchange
+            .and_then(|exchange| exchange.short.as_ref())
+            .is_some_and(|short| self.time.saturating_sub(short.last_taken) >= ABANDONED_AFTER)
     }
 
     /// Answers the short code announcement of slot `slot` that came again with the same bytes.
@@ -568,8 +573,8 @@ impl Core<'_> {
 
     /// Takes a short code device confirmation from `from`, whose whole message is `message` (C.3, host,
     /// `short_code_device_confirmation`). It names no device: it is of the exchange whose device signed it.
-    /// A signature that no device made is a failed check, of the exchange whose device sends from the same
-    /// address, or else of the first that waits.
+    /// A signature that none of these made is a failed check of the exchange whose device sends from the same
+    /// address, and of no other: anyone can send such a message.
     pub(super) fn take_short_code_device_confirmation(
         &mut self,
         from: &TransportAddress,
@@ -605,13 +610,12 @@ impl Core<'_> {
         let Some(slot) = signer else {
             let waits = |slot: &usize| self.short_code_step(*slot) == Some(ShortCodeStep::DeviceConfirmation);
             let sent = |slot: &usize| self.exchange(*slot).is_some_and(|exchange| exchange.address == *from);
-            let failed = self
-                .exchange_slots()
-                .filter(waits)
-                .find(sent)
-                .or_else(|| self.exchange_slots().find(waits))
-                .ok_or_else(|| discard(Rule::BootstrappingCode, here!()))?;
-            self.end_failed_attempt(failed);
+            if !self.exchange_slots().any(|slot| waits(&slot)) {
+                return Err(discard(Rule::BootstrappingCode, here!()));
+            }
+            if let Some(failed) = self.exchange_slots().filter(waits).find(sent) {
+                self.end_failed_attempt(failed);
+            }
             return Err(discard(Rule::Signature, here!()));
         };
         let device = self.exchange(slot).map_or(KeyReference::NONE, |exchange| exchange.device);

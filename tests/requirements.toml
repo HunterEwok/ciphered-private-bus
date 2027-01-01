@@ -921,7 +921,7 @@ tests = ["tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_on
 [[receiver_check]]
 id = "R-045"
 section = "8.6"
-phrase = "The host takes ShortCodeDeviceConfirmation only if its signature and MAC_B verify, and a signature that fails is a failed check of MAC_B."
+phrase = "The host takes ShortCodeDeviceConfirmation only if its signature and MAC_B verify. The message names no device: it is of the exchange whose new device signed it. A signature that no such device made is a failed check of MAC_B in the exchange that awaits the message and whose new device sends from the transport address it came from, and in no other exchange; from any other address the host discards it and counts nothing."
 tests = ["tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_failed_signature_counts_against_the_code"]
 
 [[receiver_check]]
@@ -1649,13 +1649,13 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 id = "T-083"
 state = "Bootstrapped, Host without a group state certificate, Host, Host after the group closure"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/session_end_without_room.rs::the_session_of_a_former_host_ends_without_room", "tests/conformance/tests/session_end_without_room.rs::the_session_of_a_host_ends_without_room"]
 
 [[transition]]
 id = "T-084"
 state = "Group member without a group state certificate, Group member"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/session_end_without_room.rs::a_session_that_ends_without_room_is_followed_by_another", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/session_end_without_room.rs::a_session_that_ends_without_room_is_followed_by_another", "tests/conformance/tests/session_end_without_room.rs::the_session_of_a_former_host_ends_without_room", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
 
 [[transition]]
 id = "T-085"

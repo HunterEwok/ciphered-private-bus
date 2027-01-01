@@ -168,15 +168,14 @@ pub fn update_owner_key(world: &mut World, test: &str, group: &Group) -> Result<
 ///
 /// A step did not give what the text says.
 pub fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
-    let role = state_of(world, device)?.role;
     world.lose_power(device)?;
-    if role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
-        let call = world.prepare_device(device, Start::default())?;
-        step_ok(world, test, "api.md 3.1, 8.3", call)?;
+    let call = world.prepare_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    if state_of(world, device)?.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
         let call = world.tell_time(device, world.now)?;
         step_ok(world, test, "api.md 4.2, 8.3", call)?;
     } else {
-        let call = world.start_device(device, Start::default())?;
+        let call = world.start_session(device)?;
         step_ok(world, test, "api.md 3.1", call)?;
     }
     settle_network(world, test)

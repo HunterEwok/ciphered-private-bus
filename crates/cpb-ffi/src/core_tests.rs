@@ -638,6 +638,7 @@ fn answers_of_the_host_functions(core: &mut cpb::device::Core<'_>) -> Vec<Status
         core.draft_set_application_data_hash(&key).unwrap_err(),
         core.whole_group_state(GroupStateSource::Draft).unwrap_err(),
         core.whole_group_state_line(GroupStateSource::Copy, 0).unwrap_err(),
+        core.permission_run(GroupStateSource::Copy, 0, 0).unwrap_err(),
         core.approve_draft(START_TIME, &key).unwrap_err(),
         core.admission_request(0).unwrap_err(),
         core.drop_admission_request(&key).unwrap_err(),
@@ -727,6 +728,20 @@ fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
     assert!(described.starts_with(&release));
     assert!(described.contains("CPB_STATUS_INVALID_ARGUMENT"), "{described}");
 
+    // A record that states fewer bytes than it has is refused, and neither output is written.
+    for stated in [record.struct_size.checked_sub(1).unwrap(), 0] {
+        let mut small = record;
+        small.struct_size = stated;
+        let (mut untouched, mut needed) = ([c_char::MAX; DESCRIPTION_CAPACITY], usize::MAX);
+        // SAFETY: a record of the test and a buffer of the test.
+        let status = unsafe {
+            cpb_describe_log_record(&raw const small, untouched.as_mut_ptr(), untouched.len(), &raw mut needed)
+        };
+        assert_eq!(status, Status::InvalidArgument.value(), "{stated} bytes stated");
+        assert!(needed == usize::MAX && untouched.iter().all(|byte| *byte == c_char::MAX), "{stated} bytes stated");
+        assert_eq!(small.struct_size, stated);
+    }
+
     let mut length = 0;
     let mut short = [c_char::default(); 1];
     // SAFETY: a record the library filled and a buffer of one byte.
@@ -737,6 +752,31 @@ fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
 
     // SAFETY: a live core; a null structure is refused and logged.
     assert_eq!(unsafe { cpb_core_poll_log(handle, null_mut()) }, Status::InvalidArgument.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+/// Each static text a record of release diagnostics points to stays unread: its description names neither.
+#[test]
+fn the_description_of_a_release_record_reads_no_text_the_record_points_to() {
+    use cpb::device::names::DiagnosticsMode;
+    /// An address where no text lies.
+    const NO_TEXT: usize = 1;
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    // SAFETY: a live core.
+    let set = unsafe { cpb_core_set_diagnostics_mode(handle, DiagnosticsMode::Release.value()) };
+    assert_eq!(set, Status::Ok.value());
+    // SAFETY: a live core; the store names no record.
+    let status = unsafe { cpb_core_confirm_store(handle, NO_SUCH_STORE, Status::Ok.value(), 0) };
+    assert_eq!(status, Status::InvalidArgument.value());
+    let mut record = last_error(handle);
+    let described = describe(&record);
+    assert!(!described.is_empty());
+    record.section = core::ptr::without_provenance(NO_TEXT);
+    record.source_location = core::ptr::without_provenance(NO_TEXT);
+    assert_eq!(describe(&record), described);
     // SAFETY: a live core.
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);

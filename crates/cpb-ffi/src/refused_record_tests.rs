@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What every function of the interface answers on a core that refused a record: such a core goes no
-//! further (`api.md` A.3, `cpb_core_load_record`).
+//! What every function of the interface answers on a core that goes no further: one that refused a record
+//! (`api.md` A.1, `cpb_core_load_record`), and one that was wiped (`api.md` 3.4).
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -23,7 +23,8 @@ use crate::core_api::*;
 use crate::core_input_tests::Reads;
 use crate::core_overlap_tests::{InRoom, ROOM, call, own_config};
 use crate::core_tests::{
-    Memory, NO_SUCH_STORE, PolledRecord, START_TIME, load, make_core, set_external_key, store_all, suite_values,
+    Memory, NO_SUCH_STORE, PolledRecord, START_TIME, add_entropy, load, make_core, set_external_key, store_all,
+    suite_values,
 };
 use crate::overlap_tests::status_of;
 use crate::session_api::{cpb_core_cancel_signature_request, cpb_core_handle_timeout, cpb_core_set_session_lifetime};
@@ -47,14 +48,16 @@ const NO_RECORD: [u8; 16] = [0xEE; 16];
 /// A call with nothing but numbers beside the core.
 type Plain = (&'static str, fn(*mut CoreHandle) -> u32);
 
-/// Every call of every build with nothing but numbers beside the core.
+/// The function of the part with a device key held in the library.
+const GENERATE_DEVICE_KEY: &str = "cpb_core_generate_device_key";
+
+/// Every call with nothing but numbers beside the core, but those of a host.
 fn plain_calls() -> Vec<Plain> {
     vec![
         ("cpb_core_set_diagnostics_mode", |core| {
             call!(cpb_core_set_diagnostics_mode(core, DiagnosticsMode::Debug.value()))
         }),
-        #[cfg(feature = "key-in-library")]
-        ("cpb_core_generate_device_key", |core| {
+        (GENERATE_DEVICE_KEY, |core| {
             let [suite] = suite_values();
             call!(cpb_core_generate_device_key(core, suite))
         }),
@@ -70,7 +73,6 @@ fn plain_calls() -> Vec<Plain> {
     ]
 }
 
-#[cfg(feature = "host")]
 mod of_a_host {
     use super::*;
     use crate::bootstrap_api::cpb_core_revoke_bootstrapping_code;
@@ -120,24 +122,25 @@ struct Calls {
 }
 
 impl Calls {
-    fn of_this_build() -> Self {
-        #[allow(unused_mut, reason = "a build of the host has more calls")]
-        let mut calls = Self {
-            plain: plain_calls(),
-            reading: core_input_tests::calls_that_read(),
-            writing: core_overlap_tests::calls_with_an_output(),
-        };
-        #[cfg(feature = "host")]
-        {
-            calls.plain.extend(of_a_host::plain_calls());
-            calls.reading.extend(core_input_tests::of_a_host::calls_that_read());
-            calls.writing.extend(core_overlap_tests::of_a_host::calls_with_an_output());
+    /// Every call, also of the parts this build left out.
+    fn all() -> Self {
+        let Self { mut plain, mut reading, mut writing } = Self::of_a_host();
+        plain.extend(plain_calls());
+        reading.extend(core_input_tests::calls_that_read());
+        writing.extend(core_overlap_tests::calls_with_an_output());
+        Self { plain, reading, writing }
+    }
+
+    /// The calls of the host part.
+    fn of_a_host() -> Self {
+        Self {
+            plain: of_a_host::plain_calls(),
+            reading: core_input_tests::of_a_host::calls_that_read(),
+            writing: core_overlap_tests::of_a_host::calls_with_an_output(),
         }
-        calls
     }
 
     /// The names of the functions called.
-    #[cfg(all(feature = "host", feature = "key-in-library"))]
     fn functions(&self) -> impl Iterator<Item = &'static str> {
         let plain = self.plain.iter().map(|(name, _)| *name);
         let reading = self.reading.iter().map(|(name, _)| *name);
@@ -176,15 +179,33 @@ fn function_of(name: &'static str) -> &'static str {
     name.split(',').next().unwrap()
 }
 
+/// The functions of the parts this build left out.
+fn left_out() -> Vec<&'static str> {
+    let mut functions = Vec::new();
+    if !cfg!(feature = "host") {
+        functions.extend(Calls::of_a_host().functions());
+    }
+    if !cfg!(feature = "key-in-library") {
+        functions.push(GENERATE_DEVICE_KEY);
+    }
+    functions
+}
+
+/// The answers other than that of a core that goes no further: `CPB_STATUS_WRONG_STATE`, and
+/// `CPB_STATUS_NOT_BUILT` of a function of a part this build left out.
+fn answers_of_a_core_that_goes_on<'a>(answers: &'a [(&'static str, Status)]) -> Vec<&'a (&'static str, Status)> {
+    let left_out = left_out();
+    let expected = |name| if left_out.contains(&function_of(name)) { Status::NotBuilt } else { Status::WrongState };
+    answers.iter().filter(|(name, status)| *status != expected(name)).collect()
+}
+
 #[test]
 fn after_a_refused_record_every_call_but_the_four_named_answers_wrong_state() {
     let (_memory, core) = refusing_core();
-    let answers = answers(Calls::of_this_build(), core);
-    let otherwise: Vec<_> = answers
-        .iter()
-        .filter(|(name, status)| !SERVED.contains(&function_of(name)) && *status != Status::WrongState)
-        .collect();
-    assert_eq!(otherwise, Vec::<&(&str, Status)>::new());
+    let answers = answers(Calls::all(), core);
+    let otherwise = answers_of_a_core_that_goes_on(&answers);
+    let unexpected: Vec<_> = otherwise.into_iter().filter(|(name, _)| !SERVED.contains(&function_of(name))).collect();
+    assert_eq!(unexpected, Vec::<&(&str, Status)>::new());
     // And the snapshot, the log and the last error are there.
     for name in ["cpb_core_get_state", "cpb_core_poll_log", "cpb_core_last_error"] {
         assert!(answers.iter().any(|(case, status)| (*case, *status) == (name, Status::Ok)), "{name}");
@@ -192,10 +213,22 @@ fn after_a_refused_record_every_call_but_the_four_named_answers_wrong_state() {
     assert_eq!(status_of(call!(cpb_core_wipe(core))), Status::Ok);
 }
 
-/// A function that comes to the interface comes to the test above too.
-#[cfg(all(feature = "host", feature = "key-in-library"))]
 #[test]
-fn the_calls_of_the_test_are_those_of_the_header() {
+fn after_a_wipe_every_call_answers_wrong_state() {
+    let (_memory, core) = make_core(&own_config(&suite_values()));
+    add_entropy(core);
+    set_external_key(core);
+    assert_eq!(status_of(call!(cpb_core_start_session(core, START_TIME))), Status::Ok);
+    store_all(core);
+    assert_eq!(status_of(call!(cpb_core_wipe(core))), Status::Ok);
+    let mut answers = answers(Calls::all(), core);
+    answers.push(("cpb_core_wipe", status_of(call!(cpb_core_wipe(core)))));
+    assert_eq!(answers_of_a_core_that_goes_on(&answers), Vec::<&(&str, Status)>::new());
+}
+
+/// A function that comes to the interface comes to the tests above too.
+#[test]
+fn the_calls_of_the_tests_are_those_of_the_header() {
     use std::collections::BTreeSet;
 
     let of_the_header: BTreeSet<&str> = crate::tests::HEADER
@@ -207,7 +240,7 @@ fn the_calls_of_the_test_are_those_of_the_header() {
             matches!(first, "cpb_core *core" | "const cpb_core *core" | "cpb_core **core").then_some(name)
         })
         .collect();
-    let mut called: BTreeSet<&str> = Calls::of_this_build().functions().collect();
+    let mut called: BTreeSet<&str> = Calls::all().functions().collect();
     called.extend(SERVED);
     assert_eq!(called, of_the_header);
 }

@@ -128,6 +128,7 @@ rules = [
   { says = "A device checks the first three bytes with the major version first, then the form of the message, which is its kind, cipher suite, length, lists, numbers and tail, then what depends on the state the device holds, and last the signature and the encapsulation, unless the rules of a kind give another order." },
   { says = "Which check a message fails first makes no difference outside the device." },
   { check = "CPB_CHECK_CAPACITY", says = "A device that has no room for an event it has to report or for a record it has to store, or that still records an earlier change of its group, discards an input that needs them and changes nothing." },
+  { says = "One such input is discarded with another check: a group state that conflicts with the one the device holds is discarded as `host_line` says whether or not its event has room, and a device that had no room reports the conflict when such a group state comes again.", see = ["host_line"] },
   { says = "Every value of a `uint16` application protocol number is allowed: the bus does not interpret it.", see = ["group"] },
   { id = "R-008", says = "The bus has no error messages: a device that discards a message sends nothing in answer, and the sender learns of the discard only through its application, if at all ([GOALS], Outside the Bus)." },
   { says = "Only in the cases that `copied_key_evidence`, `announcement_with_line`, `removal_notice`, `bootstrap` and `state_request` name does a device send something for a message it does not take." },
@@ -288,6 +289,7 @@ rules = [
   { id = "R-013", check = "CPB_CHECK_MALFORMED", says = "`max_session_lifetime` is the longest session lifetime in the group ([GOALS], goal 8), in seconds, at least `min_session_lifetime`; a GroupState with a smaller value is malformed.", see = ["reading_a_message"] },
   { says = "A group state verifies over a Group if its `owner_key_confirmation` verifies over that Group and `owner_signature` verifies with `owner_key_confirmation.owner_key`.", see = ["owner_key_confirmation"] },
   { says = "An epoch has one owner key: the group owner confirms no second one.", why = "[GOALS], Assumptions, 1." },
+  { says = "A confirmation made in an approval that ended before anything of it was stored counts as not made.", see = ["approval"] },
   { says = "The first group state of an epoch that a device takes, or that the group owner approves on it, gives it the owner key of that epoch." },
   { says = "Once a device has the owner key of an epoch, it takes no group state of that epoch with another `owner_key`." },
   { says = "For that a device compares the owner keys, not the confirmations." },
@@ -383,7 +385,8 @@ rules = [
   { id = "R-017", says = "A device of an earlier epoch first passes the epochs it missed by the owner key updates, which it takes from the host or from anyone, and discards a group closure of a later epoch until then.", see = ["owner_key_update"] },
   { says = "A group member that waits for owner key updates the host no longer keeps does not learn from the bus that the group is closed.", see = ["update_unavailable"] },
   { says = "Anyone may deliver the group closure and the owner key updates that lead to it." },
-  { says = "A device that takes the group closure stops ([GOALS], goal 10), whether it is a group member or a device that has been bootstrapped: it records in nonvolatile memory that it took the group closure, ends its session at once, erases its session private key and the keys of its pipes, and takes no further step of the bus in that group, also after a restart." },
+  { says = "A device that takes the group closure stops ([GOALS], goal 10), whether it is a group member or a device that has been bootstrapped: it records in nonvolatile memory that it took the group closure and, as soon as that is stored, ends its session, erases its session private key and the keys of its pipes, and takes no further step of the bus in that group, also after a restart." },
+  { says = "Until the record is stored the device goes on as before, and after a write that failed it has the record stored again." },
   { says = "The host is the one exception: it too records in nonvolatile memory that it took the group closure and ends its session, but does not stop." },
   { says = "After the group closure, also after a restart, the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.", why = "[GOALS], goal 10." },
   { says = "The host then announces sessions and answers the session announcements of group members." },
@@ -475,6 +478,7 @@ section = "7.1"
 says = "The session of a device, from its first announcement to its end."
 rules = [
   { says = "A device ends each session at the latest when `max_session_lifetime` of the group state it holds has passed since the session began, and then begins a new one.", why = "[GOALS], goal 8." },
+  { says = "A device that has no room for what the new session needs ends the session all the same: it is without a session, sends nothing under the keys it erased, and begins the new session once there is room.", why = "A key that outlives the session lifetime would break [GOALS], goal 8, for want of memory." },
   { says = "The application may end a session sooner." },
   { says = "A session also ends:", any = ["When the device restarts.", "At an owner key update.", "When a key of the session reaches its limit.", "When the device raises its boot count.", "When the device begins a new session for lack of room for one more device.", "When a group member takes the next group state after a pipe for which it has made an addressed session announcement in the session has ended because no permission links the two devices any more.", "When the device stops.", "When the host takes the group closure, which does not stop it."] },
   { id = "F-014", level = "MUST", says = "When its session ends, a device MUST erase its session private key and the keys of its pipes; it keeps the session key pair only in volatile memory.", see = ["addressed_session_announcement"] },
@@ -528,7 +532,7 @@ rules = [
   { check = "CPB_CHECK_CAPACITY", says = "While another answer in the clear still waits to be sent, a device sends no announcement back." },
   { id = "F-018", level = "MUST", says = "A device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies with its own device key and whose `boot_count` is above its own MUST raise its boot count in nonvolatile memory to that value and announce a session with it." },
   { says = "The two announcements with that boot count are then the evidence, as are its own announcement and one under its own key with the same `boot_count` and another `session_key`, which needs no higher boot count." },
-  { says = "A device that holds evidence that its own key is copied keeps it in nonvolatile memory and stops: it ends its session at once, erases its session private key and the keys of its pipes, and takes no further step of the bus in that group, also after a restart." },
+  { says = "A device that holds evidence that its own key is copied keeps it in nonvolatile memory and stops: as soon as the evidence is stored it ends its session, erases its session private key and the keys of its pipes, and takes no further step of the bus in that group, also after a restart." },
   { says = "A device that stopped for a copied key returns only by bootstrapping with a new device key ([GOALS], goal 8).", why = "The device acts as a monitor of Certificate Transparency does ([RFC9162], Section 8.2), with its own key as the entry of interest." },
   { says = "A device takes an announcement that makes such evidence, and has room for evidence about its own key at all times." },
   { says = "A group member takes copied key evidence only about the key of a line it holds: its own, that of the host, or that of a device whose session it holds." },
@@ -775,7 +779,7 @@ checks = [
   { check = "CPB_CHECK_BOOTSTRAPPING_CODE", says = "`code_number` is that of an open bootstrapping code of the host.", see = ["bootstrapping_code"] },
   { id = "F-019", level = "MUST", check = "CPB_CHECK_BOOTSTRAPPING_CODE", says = "The host MUST answer only if `binder` is right and, for a code that names the new device, `RefHash(\"CPB key reference\", device_key)` equals the code's `new_device`.", see = ["key_schedule"] },
   { check = "CPB_CHECK_EPOCH", says = "The host holds a group state of its epoch." },
-  { check = "CPB_CHECK_CAPACITY", says = "The host holds fewer admission requests than its build allows.", see = ["admission_request"] },
+  { check = "CPB_CHECK_CAPACITY", says = "The admission requests the host holds and the bootstrapping exchanges that go on with other devices leave a place for one more.", see = ["admission_request"] },
   { check = "CPB_CHECK_COPIED_KEY", says = "The host does not keep the key of the new device as copied.", see = ["copied_key_evidence"] },
   { check = "CPB_CHECK_BOOTSTRAPPING_CODE", says = "The host's group state does not name the key of the new device." },
   { check = "CPB_CHECK_SIGNATURE", says = "The signature verifies with `device_key`." },
@@ -840,9 +844,12 @@ rules = [
   { says = "An admission request is what the host holds about that device: its code number, its public key and the display name it proposes in the bootstrap acknowledgement.", see = ["bootstrap"] },
   { says = "An admission request is no message and does not leave the host." },
   { says = "The host holds it in nonvolatile memory until the group owner decides: until the host takes a group state that names the key, or the group owner refuses the device.", see = ["approval"] },
+  { says = "After each start the host shows the application every admission request it holds again." },
+  { says = "A refusal is in force once the admission request is deleted from nonvolatile memory: from the refusal on the host shows the request no more, and until the deletion its code number stays taken, and a host that starts before it holds the request again." },
+  { says = "The host holds no two admission requests with one code number: it discards the bootstrap acknowledgement that would make the second, and of two that it finds in nonvolatile memory at a start it deletes the earlier one.", see = ["bootstrap"] },
   { says = "An owner key update does not change it." },
   { id = "F-042", level = "MAY", says = "The host holds no admission request for a key that its group state already names: it discards the bootstrap acknowledgement of a bootstrapping exchange with that key, begun before the group state named it, and MAY end the exchange earlier." },
-  { says = "How many admission requests a host holds is a build parameter of the implementation, at most `max_members`; a host that holds that many answers no new device announcement and no short code announcement until the group owner has decided on one of them." },
+  { says = "How many admission requests a host holds is a build parameter of the implementation, at most `max_members`; a host that holds that many answers no new device announcement and no short code announcement until the group owner has decided on one of them. Each bootstrapping exchange that goes on keeps a place for its admission request, so the host answers a new device only while one more place is left; an abandoned exchange with a short code keeps none.", see = ["short_code"] },
   { says = "The code number is that of the bootstrapping code; after a short bootstrapping code, which has no code number, it is `RefHash(\"CPB code number\", pbkdf_salt)` over the salt of the new device's ShortCodeAnnouncement, which differs for each code the device issues.", see = ["new_device_announcement", "short_code"] },
   { says = "The proposed display name decides nothing: the display name in force is the one the group owner approves with the group state.", see = ["display_names"] },
 ]
@@ -868,11 +875,12 @@ rules = [
   { says = "`pbkdf_salt` is random and `pbkdf_iterations` is from `min_pbkdf_iterations` to `max_pbkdf_iterations`.", why = "PBKDF2 is the function that every cipher suite has; the count of failed attempts, not the cost of the function, is what bounds online guessing." },
   { says = "The new device sends nothing under the keys of the exchange before it has checked confirmP.", why = "[RFC9383], Section 3.3, asks this of the Verifier." },
   { id = "R-044", check = [
-    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeHostAnnouncement: no window is open." },
+    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeHostAnnouncement: no window is open, or the session is not announced yet." },
     { name = "CPB_CHECK_ONCE", when = "ShortCodeHostAnnouncement: an attempt is in progress." },
+    { name = "CPB_CHECK_CAPACITY", when = "ShortCodeHostAnnouncement: the attempt that failed before is not reported yet." },
+    { name = "CPB_CHECK_ADDRESSEE", when = "ShortCodeHostAnnouncement: `addressee` or `addressee_session` is another." },
     { name = "CPB_CHECK_CIPHER_SUITE", when = "ShortCodeHostAnnouncement: the cipher suite is another." },
     { name = "CPB_CHECK_RECOVERY_KEY", when = "ShortCodeHostAnnouncement: the Group names its confirming key as its recovery key." },
-    { name = "CPB_CHECK_ADDRESSEE", when = "ShortCodeHostAnnouncement: `addressee` or `addressee_session` is another." },
     { name = "CPB_CHECK_SIGNATURE", when = "ShortCodeHostAnnouncement: the signature does not verify." },
     { name = "CPB_CHECK_DECAPSULATION", when = "ShortCodeHostAnnouncement: `Decap` rejects the encapsulation." },
     { name = "CPB_CHECK_BOOTSTRAPPING_CODE", when = "ShortCodeDeviceAnnouncement: it does not answer the host." },
@@ -892,6 +900,8 @@ rules = [
   ], says = "Each side takes the other's message only if its `addressee` and `addressee_session` name it and its session, `device`, `session_key` and `boot_count` of a ShortCodeDeviceAnnouncement repeat those of the ShortCodeAnnouncement, and its signature, where it has one, verifies; and it checks every element it receives as [RFC9383], Section 6, says." },
   { says = "Each side ends the attempt too if Z or V is the identity element." },
   { check = "CPB_CHECK_ONCE", says = "The host does not answer a ShortCodeAnnouncement while its code is in an exchange with another device that is not abandoned, one that the same device repeats too soon, or one whose salt gives the code number of an admission request that the host holds; to the same announcement, byte for byte, it sends the same answer again.", see = ["admission_request"] },
+  { says = "An exchange with a short code is abandoned once its new device, whose key confirmation has not verified yet, has sent the host nothing for `short_code_exchange_silence` seconds; an abandoned exchange keeps neither the code nor a place for an admission request from another device.", see = ["admission_request"] },
+  { says = "A new device repeats its ShortCodeAnnouncement too soon if the host took its last message less than `min_short_code_announcement_interval` seconds before, and less than `short_code_exchange_silence` seconds before if the announcement has another salt or the key confirmation of the device has verified; the first announcement of a later session is never too soon unless its salt is another." },
   { check = "CPB_CHECK_ONCE", says = "If a ShortCodeDeviceAnnouncement of the same exchange comes again and its signature verifies, the host discards it and counts nothing; if its encapsulation is the same and the bootstrap acknowledgement has not come yet, the host sends its ShortCodeConfirmation again and after it the bootstrap packet, if it has sent one.", see = ["bootstrap"] },
 ]
 
@@ -938,7 +948,11 @@ rules = [
   { says = "`pbkdf_salt` is not all zero.", why = "`salt` is in {1, ..., 2^128 - 1}." },
   { says = "The new device makes `Q_PW` when it issues the code." },
   { says = "U_1 travels as `share_p` in ShortCodeHostAnnouncement, u_2 as `share_v` in ShortCodeDeviceAnnouncement, whose `confirm_v` is empty, MAC_A as `confirm_p` in ShortCodeConfirmation, and MAC_B as `confirm_b` in ShortCodeDeviceConfirmation, whose signature covers the `SignatureContent` of the Group of the host announcement, as that of ShortCodeDeviceAnnouncement does." },
-  { id = "R-045", says = "The host takes ShortCodeDeviceConfirmation only if its signature and MAC_B verify, and a signature that fails is a failed check of MAC_B." },
+  { id = "R-045", check = [
+    { name = "CPB_CHECK_BOOTSTRAPPING_CODE", when = "ShortCodeDeviceConfirmation: no exchange awaits one." },
+    { name = "CPB_CHECK_SIGNATURE", when = "ShortCodeDeviceConfirmation: no device of an exchange that awaits one signed it." },
+    { name = "CPB_CHECK_SHORT_CODE", when = "ShortCodeDeviceConfirmation: MAC_B does not verify." },
+  ], says = "The host takes ShortCodeDeviceConfirmation only if its signature and MAC_B verify. The message names no device: it is of the exchange whose new device signed it. A signature that no such device made is a failed check of MAC_B in the exchange that awaits the message and whose new device sends from the transport address it came from, and in no other exchange; from any other address the host discards it and counts nothing.", why = "Anyone can send a message whose signature fails, so it says nothing about who sent it; only the address ties it to an attempt." },
   { says = "The new device sends ShortCodeDeviceConfirmation only after MAC_A has verified, in the order of Steps 20 to 28 of [RFC8133], Section 4.3." },
   { says = "A point is BYTES of [RFC8133], Section 3, the x and y coordinates each little-endian, uncompressed as its Note 7 recommends; each side quits on a point that is not on the curve and on the case z = 1 of the small-order point, as Steps 10 to 29 say." },
   { says = "The host sends nothing under the keys of the exchange before MAC_B has verified, and the new device nothing before MAC_A has." },
@@ -1029,7 +1043,7 @@ rules = [
   { says = "The setup packet carries no payload." },
   { id = "R-048", check = "CPB_CHECK_MALFORMED", says = "`end_of_transfer` is 1 on the last packet of a transfer; any value other than 0 or 1 makes the packet malformed." },
   { says = "The `packet_number` of the last packet is above every one the sender has sent in the transfer." },
-  { says = "Once the sender has sent the last packet, it sends no further packet of the transfer, not even a repeated one." },
+  { says = "Once the application of the sender has given the last packet to send, the sender takes no further packet of the transfer from it, not even a repeated one, so that none follows the last." },
   { says = "The receiver does not tell the sender its own limit for a transfer ([GOALS], goal 4), and the bus does not tell the sender that a packet beyond it was not accepted." },
   { id = "F-025", level = "MUST NOT", check = "CPB_CHECK_CERTIFICATE_FIRST", says = "A group member MUST NOT send any packet to a device other than the host, and MUST discard a setup packet from such a device, while it holds no group state certificate of the group state it holds taken in its current session: after its start, after it takes a new group state, and in the new session it begins when the session lifetime runs out ([GOALS], goal 9).", see = ["certificate", "session_announcement"] },
   { says = "A group member takes a line packet from such a device even then.", why = "It checks the line against the root of a group state the group owner approved and sends nothing in answer." },
@@ -1067,7 +1081,7 @@ checks = [
     { name = "CPB_CHECK_THRESHOLD", when = "The receiver holds no such transfer, and its number is at or below the threshold for that sender." },
     { name = "CPB_CHECK_NONE", when = "The receiver holds no such transfer, and its number is above that threshold." },
     { name = "CPB_CHECK_TRANSFER_LENGTH", when = "`packet_number` is above `max_transfer_length`, the limit of the receiver or the number of the last packet, or a last packet has a number below that of one already taken." },
-    { name = "CPB_CHECK_CAPACITY", when = "The receiver has no room to remember one more packet number." },
+    { name = "CPB_CHECK_CAPACITY", when = "The receiver has no room for the event of the packet." },
     { name = "CPB_CHECK_ONCE", when = "The receiver has taken that `packet_number` already." },
     { name = "CPB_CHECK_THRESHOLD", when = "`packet_number` is at or below the threshold for that transfer." },
   ], says = "A receiver takes a data packet only after the setup packet of its transfer, at most once for each `packet_number`, only if `packet_number` is not above `max_transfer_length` of that setup packet or the receiver's own limit for the transfer, and not if it is at or below the threshold the receiver keeps for that transfer ([GOALS], goals 4 and 7)." },
@@ -1075,6 +1089,7 @@ checks = [
 rules = [
   { says = "A receiver takes no data packet with a number above that of the packet it took with `end_of_transfer` 1, and no packet with `end_of_transfer` 1 whose number is below that of a data packet of the transfer it has already taken." },
   { says = "The transport may reorder packets, so a receiver still takes the packets below the last one after it." },
+  { says = "A receiver remembers only as many packet numbers above the threshold of a transfer as its memory holds: it takes a packet whose number lies beyond them and raises the threshold as far as it needs, and the numbers it then leaves at or below the threshold are as taken." },
 ]
 
 [topics.certificate]
@@ -1167,10 +1182,10 @@ rules = [
   { says = "The host then sends the new device its first group state that names it in a group state update packet, as to any group member but without a state request." },
   { id = "R-089", says = "Until the host has taken a packet from that device, it does not know whether the device holds that group state, and sends the group state update packet again beside each certificate packet; the device takes the one it can use and discards the other." },
   { says = "The keys of a bootstrapping exchange belong to the two sessions, so a new session of the host ends an exchange that has not ended yet.", see = ["key_schedule"] },
-  { says = "The code stays open, unless an owner key update closes it, and the new device begins the bootstrapping again when its application says so.", see = ["bootstrapping_code"] },
+  { says = "The code stays open, unless an owner key update closes it, and a new device that holds no group state it was shown begins the bootstrapping again when its application says so.", see = ["bootstrapping_code"] },
   { id = "R-090", says = "If the new device's answer comes to the host again, the host discards it and sends the bootstrap packet again; a new device that has taken the bootstrap packet takes nothing from another one of the same exchange but sends its acknowledgement again, since the first one may have been lost." },
   { check = "CPB_CHECK_ONCE", says = "The host sends the bootstrap packet again only if that answer passes every other check, has the same encapsulation and the acknowledgement has not come yet." },
-  { says = "If the new device restarts before the host has taken the acknowledgement, the exchange is over, the host holds no admission request, and the device, which holds the group state it was shown, waits for a group state that names it." },
+  { says = "If the new device restarts before the host has taken the acknowledgement, or the exchange ends on the host before that, as with a new session of the host or when the code closes, the exchange is over, the host holds no admission request, and the device, which holds the group state it was shown, waits for a group state that names it." },
   { says = "The application of such a new device then erases what the device holds, with its device key and boot count ([GOALS], Assumptions, 4), and begins the bootstrapping again as that of a new device." },
 ]
 
@@ -1331,7 +1346,7 @@ rules = [
   { says = "The device drops what was approved, a group state or an owner key update, only when it moves to another epoch by an owner key update that was not made on it, stops being the host, takes the group closure or stops.", see = ["change_of_the_host"] },
   { says = "A device that has stopped being the host approves group states again only after an owner key update on it, in an epoch with numbers of its own.", see = ["change_of_the_host"] },
   { says = "The group owner has approved a group state once the device has stored it as approved, and a device never asks for the approval of a second group state with that number, also after a loss of power.", why = "[GOALS], Assumptions, 1." },
-  { says = "A loss of power before that leaves nothing behind: a signature that was made has left the device in no message, and the next draft that the group owner approves gets the same number and, in the first approval of an epoch, the same owner key." },
+  { says = "A loss of power before that leaves nothing behind: a signature that was made has left the device in no message, and the next draft that the group owner approves gets the same number. In the first approval of an epoch the group owner may then name another owner key: the confirmation of the first one has left the device in no message and is as one not made." },
   { says = "If the group owner has lost the owner key of an epoch, they update the owner key again and confirm a new one in the epoch that begins.", see = ["making_an_owner_key_update"] },
   { says = "No group member learns of a change before the application has a copy that holds it." },
 ]
@@ -1349,6 +1364,7 @@ rules = [
   { says = "The application gives the device the public recovery key, which the update reveals, and the public key of the new recovery key." },
   { says = "If the new recovery key is the one that the update reveals, the device refuses the update and asks for no signature.", see = ["owner_key_update"] },
   { says = "After a restart it goes on as `approval` says, and as long as it holds the approved update it asks for no other.", see = ["approval"] },
+  { says = "A host sends the owner key updates made on it in the clear to all devices again after each start, until it holds a group state of its epoch.", why = "A host that lost power before it sent the update would otherwise leave the group in the epoch before." },
   { says = "If it has dropped an update without taking it and the group is still in the epoch of that Group, the group owner names the same new recovery key again, on whichever device the next update is made: it is then the same owner key update, and the group has one from this Group ([GOALS], Assumptions, 1).", see = ["approval", "change_of_the_host"] },
   { id = "R-075", check = "CPB_CHECK_NONE", says = "If the same update comes from the network before the copy is saved, the device discards it and takes the update in this order." },
   { says = "The update changes only the owner key: the group owner confirms the new one with the approval of the first group state of the new epoch.", see = ["approval"] },
@@ -1404,6 +1420,7 @@ rules = [
   { says = "A device that held a Group drops what it holds of the copy, and what the group owner approved on it and it has not yet taken, when it moves to another epoch by an owner key update that was not made on it, or stops.", see = ["making_an_owner_key_update"] },
   { says = "A later group state of the same epoch changes nothing of them." },
   { says = "A later copy replaces the one before; while the device holds something approved and not yet taken, it takes none." },
+  { says = "The device deletes the copy it held before it stores the later one, so a loss of power between the two leaves it with neither, and the application gives the later copy again." },
 ]
 
 [topics.change_of_the_host]
@@ -2125,11 +2142,11 @@ check = "CPB_CHECK_GROUP_STATE_NUMBER"
 see = ["host_line"]
 
 [reactions.new_device_not_answered]
-when = "Its group state is not of its epoch or names the key of the new device, or it holds as many admission requests as its build allows, or it keeps that key as copied."
+when = "Its group state is not of its epoch or names the key of the new device, or the admission requests it holds and the exchanges that go on leave no place for one more, or it keeps that key as copied."
 does = ["Discards it."]
 check = [
   { name = "CPB_CHECK_EPOCH", when = "It holds no group state of its epoch." },
-  { name = "CPB_CHECK_CAPACITY", when = "It holds as many admission requests as its build allows." },
+  { name = "CPB_CHECK_CAPACITY", when = "The admission requests it holds and the exchanges that go on leave no place for one more." },
   { name = "CPB_CHECK_COPIED_KEY", when = "It keeps the key as copied." },
   { name = "CPB_CHECK_BOOTSTRAPPING_CODE", when = "Its group state names the key." },
 ]
@@ -3184,8 +3201,8 @@ does = ["Lowers its counts.", "Sends the bootstrap packet."]
 sends = ["bootstrap"]
 
 [[outcomes.cases]]
-when = "The suite is 0x0005 and the host awaits it."
-does = ["Discards it.", "Leaves the failed check of the signature or of MAC_B counted, and closes the code after `max_short_code_failures` failed checks or `max_short_code_failures_in_a_row` in a row, and then reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`."]
+when = "The suite is 0x0005, and either the device of an exchange that awaits it signed it and MAC_B does not verify, or no such device signed it and it comes from the transport address of an exchange that awaits it."
+does = ["Discards it.", "Ends the attempt of that exchange.", "Leaves the failed check of the signature or of MAC_B counted, and closes the code after `max_short_code_failures` failed checks or `max_short_code_failures_in_a_row` in a row, and then reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`."]
 events = ["CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED"]
 
 [[outcomes.cases]]
@@ -3777,6 +3794,9 @@ does = ["Discards it."]
 check = [
   { name = "CPB_CHECK_PACKET_KIND_FOR_KEY", when = "It comes under the key of a pipe." },
   { name = "CPB_CHECK_ONCE", when = "It comes again in its exchange." },
+  { name = "CPB_CHECK_COPIED_KEY", when = "The host keeps the key of the new device as copied." },
+  { name = "CPB_CHECK_ONCE", when = "The host holds an admission request with the code number of the exchange; the code stays open." },
+  { name = "CPB_CHECK_CAPACITY", when = "The host has no room for the admission request or for its event; the code stays open." },
 ]
 
 [[outcomes]]
@@ -3861,7 +3881,9 @@ reaction = "largest_boot_count"
 
 [[outcomes.cases]]
 first = ["write_a_new_random_seed", "lose_volatile_memory"]
-does = ["Keeps the FullGroupState and the last group state certificate it issued.", "Loses its draft and its open bootstrapping codes.", "If it holds no group state certificate of the group state it hosts, issues the first one at once."]
+does = ["Keeps the FullGroupState and the last group state certificate it issued.", "Loses its draft and its open bootstrapping codes.", "If it holds no group state certificate of the group state it hosts, issues the first one at once.", "Reports `CPB_EVENT_ADMISSION_REQUEST_HELD` for every admission request it holds.", "If its group state is not of its epoch, sends the owner key updates made on it since that group state in the clear to all devices again."]
+events = ["CPB_EVENT_ADMISSION_REQUEST_HELD"]
+sends = ["owner_key_update"]
 then = ["begin_a_session", "give_the_group_copy_again"]
 
 [[outcomes]]
@@ -4327,7 +4349,7 @@ when = "A group state approved and not yet taken names the device."
 does = ["Keeps the admission request.", "Refuses the command."]
 
 [[outcomes.cases]]
-does = ["Deletes the admission request.", "Removes the line of the device from its draft, if the draft has one.", "Forgets the session of the device."]
+does = ["Shows the admission request no more and deletes it from nonvolatile memory; its code number stays taken until it is deleted.", "Removes the line of the device from its draft, if the draft has one.", "Forgets the session of the device."]
 
 [[outcomes]]
 id = "T-131"
@@ -4579,7 +4601,7 @@ when = "The line of the device is suspended."
 does = ["Refuses the command."]
 
 [[outcomes.cases]]
-when = "The transfer is one the device opened, the packet is not beyond its declared length, and the device has not sent the packet marked last."
+when = "The transfer is one the device opened, the packet is not beyond its declared length, and the application has not given the packet marked last."
 does = ["Sends the data packet."]
 sends = ["data"]
 

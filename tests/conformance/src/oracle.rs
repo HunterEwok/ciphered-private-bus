@@ -31,6 +31,7 @@ use crate::deliveries::Deliveries;
 use crate::ends_told::EndsTold;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown, what_followed};
+use crate::ready_told::ReadyTold;
 use crate::requests_told::RequestsTold;
 use crate::states::message_kind;
 use crate::stops::Stops;
@@ -300,6 +301,8 @@ pub struct Oracle {
     stopped_otherwise: Option<Finding>,
     /// The transfers that each device has open, until their ends are told.
     ends_told: EndsTold,
+    /// The sessions of each device, until their start is told.
+    ready_told: ReadyTold,
     /// A host that did not report a request it holds after a start.
     requests_untold: Option<Finding>,
 }
@@ -325,6 +328,7 @@ impl Oracle {
             stopped_otherwise: None,
             requests_untold: None,
             ends_told: EndsTold::default(),
+            ready_told: ReadyTold::default(),
         }
     }
 
@@ -355,6 +359,7 @@ impl Oracle {
         self.stops.forgets(device);
         self.requests_told.forgets(device);
         self.ends_told.forgets(device);
+        self.ready_told.forgets(device);
     }
 
     fn read_history(&mut self, world: &World) -> Vec<Broken> {
@@ -363,6 +368,7 @@ impl Oracle {
         self.stops.sees(&entries);
         self.requests_told.sees(&entries);
         self.ends_told.sees(&entries);
+        self.ready_told.sees(&entries);
         self.position = world.history.len();
         for (place, entry) in entries.iter().enumerate() {
             if let Participant::Device(device) = entry.participant {
@@ -785,6 +791,7 @@ impl Oracle {
         self.stopped_otherwise = self.stopped_otherwise.take().or(finding);
         if is_quiet && !world.unpolled.contains(&Participant::Device(device)) {
             self.ends_told.rests(device);
+            self.ready_told.rests(device);
         }
         let is_host = state.role == cpb_role::CPB_ROLE_HOST && is_quiet;
         if let Some(host) = world.devices.get_mut(device).filter(|_| is_host) {
@@ -1402,7 +1409,8 @@ impl Observer for Oracle {
             .or(self.told_names.after_step(entries))
             .or(self.stopped_otherwise.take())
             .or(self.requests_untold.take())
-            .or(self.ends_told.finding());
+            .or(self.ends_told.finding())
+            .or(self.ready_told.finding());
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };

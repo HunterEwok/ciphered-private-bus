@@ -36,6 +36,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - The record that a device was removed names the epoch. A record of an earlier version is still read.
 - Sending and receiving a packet takes fewer processor instructions: about 45 % fewer with suite 0x0001, 18 % with
   0x0003 and 22 % with 0x0004.
+- The application protocols write into the memory for messages only the messages themselves.
+  `ApplicationProtocols::new` neither reads nor writes that memory, and the place of a message is erased as far as
+  it was written. Memory that the system provides at the first write is therefore in use only as far as messages
+  need it. Before, all of it was filled with zeros at the start. `cpb_protocols_init` of the C interface writes its
+  memory as before.
 
 ### Fixed
 
@@ -54,6 +59,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Random bytes that the application gives while the record of a new random seed waits are mixed into the next seed
   too if that record cannot be written. Before, they were lost with the seed.
 - The log record of a refused transfer command names the device and the numbers of the transfer and of the packet.
+- The application protocols discard a message some of whose packets went to the application because its protocol
+  was defined again while the transfer was open. Before, the message was given to the application with zeros in
+  place of those packets.
+- The application protocols use a table of exchanges or of messages only as far as the limits give places for the
+  bytes. Before, an entry beyond them could be taken for an exchange that had no place.
 
 ## [1.0.0-rc.3] - 2027-01-01
 

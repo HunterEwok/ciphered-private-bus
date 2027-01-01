@@ -9,8 +9,12 @@
 //! that were open when it had taken every event have to end before the next session, while none can be opened after a
 //! stop. A transfer whose last packet was sent or came may end without a word, and so may one that comes in once every
 //! packet up to the limit of the receiver came.
+//!
+//! A layer above the core, such as the application protocols, opens transfers of its own with calls that the history
+//! does not hold. So of a device with one, a transfer that it sends may end though none was seen to open, but each
+//! number once in a session.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::Participant;
 use cpb_simulator::interface::{Event, EventDetail};
@@ -74,6 +78,10 @@ impl Named {
 struct Device {
     transfers: BTreeMap<Name, Named>,
     has_stopped: bool,
+    /// A layer above the core opens transfers too.
+    has_a_layer: bool,
+    /// The transfers that it sent in this session and whose end was told.
+    ended: BTreeSet<Name>,
 }
 
 impl Device {
@@ -87,6 +95,7 @@ impl Device {
         }
         match event.kind {
             cpb_event_kind::CPB_EVENT_SESSION_STARTED => {
+                self.ended.clear();
                 let untold: usize = self.transfers.values().map(|named| named.due).sum();
                 (untold > 0).then(|| {
                     (
@@ -115,7 +124,12 @@ impl Device {
         let EventDetail::Transfer { peer, direction, transfer_number, numbers, .. } = &event.detail else {
             return None;
         };
-        let named = self.transfers.entry((peer.clone(), *direction, *transfer_number)).or_default();
+        let name = (peer.clone(), *direction, *transfer_number);
+        let is_of_the_layer = event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_ENDED
+            && *direction == cpb_transfer_direction::CPB_TRANSFER_OUTGOING.0
+            && self.ended.insert(name.clone())
+            && self.has_a_layer;
+        let named = self.transfers.entry(name).or_default();
         let number = |place: usize| numbers.get(place).copied().unwrap_or_default();
         match event.kind {
             cpb_event_kind::CPB_EVENT_TRANSFER_OPENED => {
@@ -128,7 +142,7 @@ impl Device {
                     named.comes_to_its_last_packet();
                 }
             }
-            cpb_event_kind::CPB_EVENT_TRANSFER_ENDED if !named.ends() => {
+            cpb_event_kind::CPB_EVENT_TRANSFER_ENDED if !named.ends() && !is_of_the_layer => {
                 return Some((
                     "a device reports CPB_EVENT_TRANSFER_ENDED once, and only of a transfer that was open",
                     format!("the end of transfer {transfer_number}, direction {direction}, which is not open"),
@@ -169,6 +183,11 @@ impl EndsTold {
                     self.devices.insert(position, Device::default());
                 }
                 Happening::PowerLost => self.forgets(position),
+                Happening::Layer(_) => {
+                    if let Some(device) = self.devices.get_mut(&position) {
+                        device.has_a_layer = true;
+                    }
+                }
                 Happening::Event(event) => {
                     let wrong = self.devices.get_mut(&position).and_then(|device| device.reports(event));
                     if let (None, Some((expected, observed))) = (&self.first, wrong) {
@@ -266,6 +285,16 @@ mod tests {
         assert!(!is_right(&[step(TransferStep::Opened), ended(), ended()], 1));
         assert!(!is_right(&[step(TransferStep::Opened), stopped(), ended()], 1));
         assert!(!is_right(&[stopped(), plain(cpb_event_kind::CPB_EVENT_READY)], 1));
+    }
+
+    #[test]
+    fn a_transfer_of_the_layer_above_ends_once_in_a_session() {
+        let layer = || entry(Happening::Layer(String::new()));
+        let started = || plain(cpb_event_kind::CPB_EVENT_SESSION_STARTED);
+        assert!(!is_right(&[ended()], 0), "no layer and no transfer");
+        assert!(is_right(&[layer(), ended(), started(), ended()], 1), "one in each session");
+        assert!(!is_right(&[layer(), ended(), ended()], 1), "told twice");
+        assert!(!is_right(&[layer(), step(TransferStep::Opened), ended(), ended()], 1), "one of the application");
     }
 
     #[test]

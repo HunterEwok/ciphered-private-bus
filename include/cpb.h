@@ -2465,9 +2465,10 @@ const char *cpb_status_text(cpb_status status);
 /**
  * Writes a description of a log record for people, NUL-terminated. In release mode it is the short
  * message of the status; in debug mode the cause follows under it: status, check, section and
- * underlying code. The record is one that cpb_core_poll_log or cpb_core_last_error filled in the
- * same run of the program, unchanged: the call reads the texts that section and source_location
- * point to (api.md 9.3). Thread-safe: may be called from any thread at any time.
+ * underlying code. A record made in debug mode is one that cpb_core_poll_log or cpb_core_last_error
+ * filled in the same run of the program, unchanged: for it the call reads the texts that section
+ * and source_location point to; for a record made in release mode it reads neither (api.md 9.3).
+ * Thread-safe: may be called from any thread at any time.
  *
  * @param record The record, as the library filled it.
  * @param text The buffer for the text.

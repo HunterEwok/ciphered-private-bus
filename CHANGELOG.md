@@ -46,6 +46,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - A long message made on the device, such as an owner key update, is given to its last part also through a new
   session.
 - The end of a transfer is reported before its number is used again.
+- `cpb_describe_log_record` reads no text pointer of a record made in release mode, so such a record can be kept as
+  bytes and described later. Before, the call followed both pointers of any record.
+- Random bytes that the application gives while the record of a new random seed waits are mixed into the next seed
+  too if that record cannot be written. Before, they were lost with the seed.
 - The log record of a refused transfer command names the device and the numbers of the transfer and of the packet.
 
 ## [1.0.0-rc.3] - 2027-01-01

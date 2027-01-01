@@ -13,8 +13,9 @@
 use cpb_conformance::catalog::{bootstrap_with_registered_code, short_code_suites, skip_without_short_code};
 use cpb_conformance::group::{bootstrap_with_host_code, hosted_group, new_device, state_of, step, step_ok};
 use cpb_conformance::observe::holds_record;
-use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
-use cpb_simulator::storage::{AfterPowerLoss, RecordName, RecordStore};
+use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, life_cycle_suite, record};
+use cpb_simulator::device::{Device, StoreRequest};
+use cpb_simulator::storage::{AfterPowerLoss, Operation, RecordName, RecordStore};
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{
     CPB_MIN_ENTROPY_LENGTH, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_key_location, cpb_record_kind, cpb_status,
@@ -466,4 +467,104 @@ fn a_new_device_with_a_printed_code_gets_its_key_and_is_bootstrapped() -> Result
         }
     }
     Ok(())
+}
+
+/// When a device asks to write its random seed.
+#[derive(Clone, Copy, Debug)]
+enum SeedWrite {
+    /// The first of a new device, for its device key.
+    TheFirst,
+    /// That of a startup that holds the seed of the one before.
+    OfAStartup,
+}
+
+/// The number that the platform of these tests gives for a write that failed.
+const WRITE_FAILED: i32 = 5;
+
+/// The record of the boot count and the random seed that the core asks to write now, with the number of the
+/// request; no other request may wait.
+fn seed_to_write(world: &mut World, device: usize) -> Result<(u32, Vec<u8>), Failure> {
+    let stores = world.devices.get_mut(device).ok_or("the device was not added")?.poll_stores()?;
+    match stores.as_slice() {
+        [StoreRequest { store_id, name, operation: Operation::Write(record) }]
+            if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
+        {
+            Ok((*store_id, record.bytes.clone()))
+        }
+        _ => Err(Failure::from(format!("the core asked to store {} records, not its seed alone", stores.len()))),
+    }
+}
+
+/// The seeds that a device asks to write before and after the first write fails, where its application gives
+/// `while_it_waits` between the request and its answer. Two runs differ in those bytes alone.
+fn seeds_around_a_failed_write(
+    test: &str,
+    write: SeedWrite,
+    while_it_waits: &[u8],
+) -> Result<(World, [Vec<u8>; 2]), Failure> {
+    let suite = life_cycle_suite();
+    let mut world = World::new(SEED);
+    let device = world.add_device("device whose seed is not written", DeviceConfig::new(suite));
+    if matches!(write, SeedWrite::OfAStartup) {
+        let call = world.start_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
+        step_ok(&world, test, "api.md 3.1", call)?;
+        world.lose_power(device)?;
+    }
+    let call = world.prepare_device(device, Start::default())?;
+    step_ok(&world, test, "api.md 3.1", call)?;
+    let now = world.now;
+    let needs_the_seed = |core: &mut Device| match write {
+        SeedWrite::TheFirst => core.generate_device_key(suite),
+        SeedWrite::OfAStartup => core.start_session(now),
+    };
+    let core = world.devices.get_mut(device).ok_or("the device was not added")?;
+    needs_the_seed(core)?;
+    let (store_id, first) = seed_to_write(&mut world, device)?;
+    let core = world.devices.get_mut(device).ok_or("the device was not added")?;
+    let given = core.add_entropy(while_it_waits)?;
+    core.store.fail(store_id);
+    let told = core.confirm_store(store_id, false, WRITE_FAILED)?;
+    needs_the_seed(core)?;
+    step_ok(&world, test, "api.md 2.5", given)?;
+    step_ok(&world, test, "api.md 5.2", told)?;
+    let (_, second) = seed_to_write(&mut world, device)?;
+    Ok((world, [first, second]))
+}
+
+/// The random bytes that the application gives while the record of a random seed waits are not lost when that
+/// write fails: the seed that the core then asks to write is made with them too, since every byte that the
+/// application has given goes into the seed. Of two devices alike in everything else, the second seeds differ with
+/// those bytes, and are the same with the same bytes.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn random_bytes_given_while_a_seed_waits_go_into_the_next_one() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/seed.rs::random_bytes_given_while_a_seed_waits_go_into_the_next_one";
+    const BYTES: [u8; CPB_MIN_ENTROPY_LENGTH as usize] = [0xA5; CPB_MIN_ENTROPY_LENGTH as usize];
+    const OTHER_BYTES: [u8; CPB_MIN_ENTROPY_LENGTH as usize] = [0x5A; CPB_MIN_ENTROPY_LENGTH as usize];
+    let mut failed = Vec::new();
+    for write in [SeedWrite::TheFirst, SeedWrite::OfAStartup] {
+        let (_, [first, second]) = seeds_around_a_failed_write(TEST, write, &BYTES)?;
+        let (_, [same_first, same_second]) = seeds_around_a_failed_write(TEST, write, &BYTES)?;
+        let (world, [other_first, other_second]) = seeds_around_a_failed_write(TEST, write, &OTHER_BYTES)?;
+        let is_alike = first == same_first && first == other_first && second == same_second;
+        let is_mixed_in = second != other_second && second != first;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 2.5, 5.2",
+            expected: "random bytes given while the record of the random seed waits, and whose write then fails, go \
+                       into the random seed that the core asks to write next; devices given the same ask for the \
+                       same records",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "{write:?}: devices given the same bytes ask for the same records {is_alike}; with other bytes the \
+             seed after the failed write is another one {}; it is another than the failed one {}",
+            second != other_second,
+            second != first
+        );
+        record(&world, claim, &observed, is_alike && is_mixed_in)?;
+        failed.extend((!is_alike || !is_mixed_in).then_some(observed));
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

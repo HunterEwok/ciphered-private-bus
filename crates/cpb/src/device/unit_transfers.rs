@@ -1286,6 +1286,12 @@ fn a_spent_key_ends_the_session_also_without_room_for_the_record_of_the_next_one
         assert!(is_without_session(&mut nodes[FIRST].core));
         assert_eq!(nodes[FIRST].core.state().boot_count, Some(boot_count));
         assert!(!nodes[FIRST].core.state().ready);
+        // A device without a session sends to no device, the host included.
+        for other in [HOST, SECOND] {
+            assert_eq!(open(&mut nodes, FIRST, other), Err(Status::NotReady));
+            let sent = send(&mut nodes, (FIRST, other, to_host), FIRST_PACKET.get(), false, PAYLOAD);
+            assert_eq!(sent, Err(Status::NotReady));
+        }
         let (events, _) = events_of(&mut nodes, FIRST);
         let transfer = TransferId { device: host, direction: Direction::Outgoing, transfer_number: to_host };
         assert!(events.contains(&Event::TransferEnded { transfer, reason: EndReason::SessionEnded }));

@@ -17,10 +17,11 @@
 
 use super::Core;
 use super::config::{Config, Limits, MIN_QUEUED_OUTPUTS};
-use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
+use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_TRANSFER_OPENED, Event};
 use super::host;
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use super::session::MILLISECONDS_PER_SECOND;
 use super::store::StoreQueue;
 use super::unit_group_support::*;
 use super::unit_packets_support::{CERTIFICATE_PACKETS, CertificateFields, device_private, issued_record, sealed_by};
@@ -163,15 +164,15 @@ fn the_host_issues_its_first_certificate_at_once_and_sends_it_once_written() {
     assert_eq!(settle(&mut nodes), []);
     assert!(!members_ready(&nodes, FIRST_HOST_NUMBER), "nothing is sent before the record is written");
 
-    assert!(!nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
+    assert!(!nodes[HOST].event_kinds().contains(&EVENT_KIND_READY));
     nodes[HOST].core.confirm_store(issued.store_id, Status::Ok.value(), 0).unwrap();
     let state = nodes[HOST].core.state();
     assert_eq!((state.ready, state.host_number), (true, Some(FIRST_HOST_NUMBER)));
     assert_eq!(settle(&mut nodes), []);
-    assert!(nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
+    assert!(nodes[HOST].event_kinds().contains(&EVENT_KIND_READY));
     assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
     for member in [FIRST, SECOND] {
-        assert!(nodes[member].event_kinds().contains(&super::events::EVENT_KIND_READY));
+        assert!(nodes[member].event_kinds().contains(&EVENT_KIND_READY));
     }
 }
 
@@ -666,6 +667,31 @@ fn a_revocation_is_certified_when_the_record_before_it_is_not_written() {
     core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
     let issued = issued_now(&mut core, &private, &public, &group);
     assert_eq!(issued, [(THIRD_HOST_NUMBER, vec![], vec![FIRST_LINE])]);
+}
+
+#[test]
+fn a_host_without_a_certificate_or_a_session_is_ready_only_with_both() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = host_with_record_waiting(&mut memories);
+    let first = nodes[FIRST].device();
+    let host = &mut nodes[HOST];
+    while poll_message(&mut host.core).is_some() {}
+    host.event_kinds();
+    let boot_count = host.core.state().boot_count.unwrap();
+    let deadline = host.core.session.unwrap().began + u64::from(TEST_SESSION_LIFETIME) * MILLISECONDS_PER_SECOND;
+    fill_records(&mut host.core);
+    assert_eq!(host.core.handle_timeout(deadline), Ok(()));
+    assert!(is_without_session(&mut host.core));
+    let state = host.core.state();
+    assert_eq!((state.role, state.ready, state.boot_count), (Role::Host, false, Some(boot_count)));
+    assert!(host.event_kinds().is_empty());
+    let opened = host.core.open_transfer(deadline, first.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened, Err(Status::NotReady));
+    // The record of the certificate is written, and its place is that of the next session.
+    records_with(&mut host.core, Status::Ok);
+    let state = host.core.state();
+    assert_eq!((state.ready, state.boot_count), (true, Some(boot_count.plus(1))));
+    assert_eq!(host.event_kinds().iter().filter(|kind| **kind == EVENT_KIND_READY).count(), 1);
 }
 
 #[test]

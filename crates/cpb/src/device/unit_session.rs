@@ -40,6 +40,8 @@ const MEMBER_INDEX: LineIndex = LineIndex::FIRST;
 const HOST_INDEX: LineIndex = LineIndex::of(2);
 /// A session lifetime shorter than that of the test group, in seconds.
 const SHORT_LIFETIME: u32 = 60;
+/// How often a test tells a core the same time.
+const REPEATED_CALLS: usize = 3;
 /// A byte of the random input of the signatures the tests make.
 const RANDOMNESS_BYTE: u8 = 0x17;
 
@@ -411,6 +413,43 @@ fn the_session_ends_at_its_lifetime_and_a_new_one_is_announced() {
     assert_announces(&new, &group, &public, first_boot_count.unwrap().plus(1));
     assert_ne!(old.session_key, new.session_key, "a new session has a new key pair");
     assert_eq!(core.poll_deadline(), Ok(Some(START + short + short)));
+}
+
+#[test]
+fn a_session_ends_once_at_the_last_time_there_is_and_the_next_one_goes_on() {
+    // A session that began long before, and one whose lifetime goes past the last time.
+    for began in [START, u64::MAX - 1] {
+        let config = test_config();
+        let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
+        let (mut core, public) = keyed_core(&mut memory, config);
+        join(&mut core, &group_with(&public, MEMBER_INDEX), MEMBER_INDEX);
+        core.start_session(began).unwrap();
+        let settle = |core: &mut super::Core<'_>| {
+            confirm_records(core);
+            while poll_message(core).is_some() {}
+            event_kinds(core);
+        };
+        settle(&mut core);
+        let boot_count = core.state().boot_count.unwrap();
+        let lifetime = u64::from(TEST_SESSION_LIFETIME) * MILLISECONDS_PER_SECOND;
+        assert_eq!(core.poll_deadline(), Ok(Some(began.saturating_add(lifetime))));
+        core.handle_timeout(u64::MAX).unwrap();
+        settle(&mut core);
+        let next = Some(boot_count.plus(1));
+        assert_eq!(core.state().boot_count, next, "the session ends, began at {began}");
+        // No time comes after this one: the new session is on in every later call, and no deadline is given.
+        for _ in 0..REPEATED_CALLS {
+            assert_eq!(core.poll_deadline(), Ok(None));
+            core.handle_timeout(u64::MAX).unwrap();
+            assert!(poll_record(&mut core).is_none(), "no other session begins, began at {began}");
+            assert!(core.session.is_some() && core.state().boot_count == next);
+        }
+        // The application may begin one.
+        core.start_session(u64::MAX).unwrap();
+        settle(&mut core);
+        assert_eq!(core.state().boot_count, Some(boot_count.plus(2)));
+        assert_eq!(core.poll_deadline(), Ok(None));
+    }
 }
 
 #[test]

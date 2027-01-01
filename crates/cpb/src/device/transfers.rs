@@ -1217,10 +1217,10 @@ impl Core<'_> {
 
     /// Refuses a command of sending for the state of this device, before what the other device or the transfer
     /// refuses (`api.md` 4.3): one that no group state names yet, or that holds none of its epoch, sends no
-    /// transfer (format 6.5, 9.5), nor does one that the host suspends.
+    /// transfer (format 6.5, 9.5), nor does one without a session (`api.md` 4.2) or one that the host suspends.
     fn check_own_state(&self) -> Result<(), Failure> {
         let between_epochs = |held: super::HeldGroup| !held.is_host() && held.epoch != held.state_epoch;
-        if self.is_bootstrapped() || self.group.is_some_and(between_epochs) {
+        if self.session.is_none() || self.is_bootstrapped() || self.group.is_some_and(between_epochs) {
             return Err(Failure::new(Status::NotReady, SECTION_SENDING, here!()));
         }
         if self.sends_suspended() {

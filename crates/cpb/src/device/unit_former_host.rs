@@ -19,18 +19,19 @@ use super::Core;
 use super::config::{Config, Limits};
 use super::events::{
     EVENT_KIND_CONFLICTING_GROUP_STATE, EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_GROUP_DISPLAY_NAMES,
-    EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event,
+    EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST, EVENT_KIND_READY, EVENT_KIND_STOPPED, Event,
 };
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::records::ONLY_INDEX;
+use super::session::MILLISECONDS_PER_SECOND;
 use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_behind::{KEPT, load_kept, sent_by};
 use super::unit_bootstrap_support::TEST_REQUESTS;
 use super::unit_chain::{epochs, host_line_with, links_of, write_records};
 use super::unit_copied::{FIRST_SLOT, TEST_COPIED_KEYS, evidence_of, second_session, settle_first_round, written};
-use super::unit_group_support::{FIRST_GENERATION, TEST_EPOCH, TestGroup};
+use super::unit_group_support::{FIRST_GENERATION, TEST_EPOCH, TEST_SESSION_LIFETIME, TestGroup};
 use super::unit_host::alone_naming;
 use super::unit_kept::{confirm_all, index, kept_records, load_records};
 use super::unit_new_host::{load_all, records_of_both};
@@ -47,6 +48,9 @@ use crate::status::Status;
 
 /// The line of the second member, which becomes the host.
 const NEW_HOST_LINE: LineIndex = LineIndex::of(1);
+/// The transfer a host tries to open: its length in packets, which is also the number of a packet, and its protocol.
+const LENGTH: u32 = 4;
+const PROTOCOL: u16 = 1;
 /// The owner key updates between the first epoch of the tests and the last.
 const LINKS: usize = 3;
 /// The generation of the records of a group member that a host still has.
@@ -186,6 +190,50 @@ fn a_host_that_takes_a_group_state_of_another_host_is_a_member_once_it_is_writte
     assert_holds_nothing_of_a_host(&host.core);
     assert_eq!(deletions_of(&mut host.core), last_deletions(0));
     assert!(poll_record(&mut host.core).is_none());
+}
+
+#[test]
+fn a_host_without_a_session_is_not_ready_also_while_it_waits_to_be_the_host_no_longer() {
+    for loses in [false, true] {
+        let mut memories = memories(&former_config(), DEVICES);
+        let (mut nodes, group, _) = settled(&mut memories, former_config());
+        let later = later_group(&nodes);
+        let others = [nodes[FIRST].device(), nodes[SECOND].device()];
+        let host = &mut nodes[HOST];
+        if loses {
+            host_takes(host, &group, &later);
+        }
+        while poll_message(&mut host.core).is_some() {}
+        host.take_events();
+        host.events.clear();
+        let boot_count = host.core.state().boot_count.unwrap();
+        let deadline = host.core.session.unwrap().began + u64::from(TEST_SESSION_LIFETIME) * MILLISECONDS_PER_SECOND;
+        fill_records(&mut host.core);
+        for _ in 0..2 {
+            assert_eq!(host.core.handle_timeout(deadline), Ok(()));
+            assert!(is_without_session(&mut host.core));
+            let state = host.core.state();
+            assert_eq!((state.role, state.ready, state.boot_count), (Role::Host, false, Some(boot_count)), "{loses}");
+            assert!(host.event_kinds().is_empty(), "{loses}");
+            for other in others {
+                let opened = host.core.open_transfer(deadline, other.as_bytes(), LENGTH, PROTOCOL);
+                assert_eq!(opened, Err(Status::NotReady), "{loses}");
+                let sent = host.core.send_data(deadline, other.as_bytes(), LENGTH, LENGTH, true, &[]);
+                assert_eq!(sent, Err(Status::NotReady), "{loses}");
+            }
+        }
+        // With room for its record the next session begins by itself, and the host is ready in it: one that is
+        // to be the host no longer until the last record of what it goes on from is written.
+        while let Some(polled) = poll_record(&mut host.core) {
+            host.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+            host.take_events();
+        }
+        let kinds = host.event_kinds();
+        assert!(host.core.session.is_some());
+        assert_eq!(kinds.iter().filter(|kind| **kind == EVENT_KIND_READY).count(), 1, "{kinds:?}");
+        assert_eq!(kinds.contains(&EVENT_KIND_HOST_LOST), loses, "{kinds:?}");
+        assert_eq!(host.core.state().ready, !loses);
+    }
 }
 
 /// Checks that nothing of what a host holds stays in the memory of `core`.

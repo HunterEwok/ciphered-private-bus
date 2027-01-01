@@ -283,9 +283,7 @@ impl Core<'_> {
         max_transfer_length: u32,
         application_protocol: u16,
     ) -> Result<Number, Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.open_transfer_checked(receiver, max_transfer_length, application_protocol);
         let result = self.finish(result);
         self.advance_and_log();
@@ -332,6 +330,9 @@ impl Core<'_> {
         if self.is_copied(device) || peer.is_some_and(|peer| peer.marks.key_copied) {
             return Err(refuse(Status::PeerKeyCopied, here!()));
         }
+        if peer.is_some_and(|peer| peer.marks.key_revoked) {
+            return Err(refuse(Status::PeerKeyRevoked, here!()));
+        }
         // Before a group state certificate is taken in the session, a member sends only to the
         // host (format 9.5; goal 9); the host is known by its line before its session is. The host
         // sends once it issued one.
@@ -355,21 +356,22 @@ impl Core<'_> {
         if peer.is_some_and(|peer| peer.place_unknown) {
             return Err(refuse(Status::NotReady, here!()));
         }
+        let Ok(transfer_number) = next_transfer_number(self.transfers.last_number) else {
+            // Every transfer number of the session is used: a new session begins, whether or not this transfer
+            // could be opened otherwise (format 13.2).
+            self.begin_session_if_possible()?;
+            return Err(refuse(Status::NumberExhausted, here!()));
+        };
         let peer =
             peer.filter(|peer| peer.pipe.keys.is_some()).ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
-        if peer.marks.key_revoked {
-            return Err(refuse(Status::PeerKeyRevoked, here!()));
-        }
         if !peer.link.may_send_to {
             return Err(refuse(Status::NotPermitted, here!()));
         }
-        let Some(place) = self.find_place().filter(|_| self.events.has_room(self.event_table)) else {
+        // The numbers begin again with a group state and with a session: the end of a transfer is reported
+        // before another takes its number.
+        let ends_reported = self.report_ended_transfers()?;
+        let Some(place) = self.find_place().filter(|_| ends_reported && self.events.has_room(self.event_table)) else {
             return Err(refuse(Status::Capacity, here!()));
-        };
-        let Ok(transfer_number) = next_transfer_number(self.transfers.last_number) else {
-            // Every transfer number of the session is used: a new session begins (format 13.2).
-            self.begin_session_if_possible()?;
-            return Err(refuse(Status::NumberExhausted, here!()));
         };
         self.make_place(place);
         let id = TransferId { device, direction: Direction::Outgoing, transfer_number };
@@ -417,9 +419,7 @@ impl Core<'_> {
         payload: &[u8],
     ) -> Result<(), Status> {
         let numbers = (transfer_number.try_into().ok(), packet_number.try_into().ok());
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.send_data_checked(receiver, numbers, end_of_transfer, payload);
         let result = match result {
             Ok(true) => Ok(()),
@@ -519,9 +519,7 @@ impl Core<'_> {
         transfer_number: impl TryInto<Number>,
     ) -> Result<(), Status> {
         let transfer_number = transfer_number.try_into().ok();
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.check_not_ended(SECTION_SENDING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
             let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
@@ -719,7 +717,9 @@ impl Core<'_> {
         if self.holds_transfer(&device, Direction::Incoming, number) {
             return Err(discard(Rule::Once, SECTION_TRANSFERS, here!()));
         }
-        let Some(place) = self.find_place().filter(|_| self.events.has_room(self.event_table)) else {
+        // The end of a transfer is reported before another takes its number.
+        let ends_reported = self.report_ended_transfers()?;
+        let Some(place) = self.find_place().filter(|_| ends_reported && self.events.has_room(self.event_table)) else {
             return Err(discard(Rule::Capacity, SECTION_TABLES, here!()));
         };
         self.make_place(place);

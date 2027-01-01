@@ -246,9 +246,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_CAPACITY` for a code of a later minor version whose tail is longer than any may be.
     /// - The errors of [`Self::start_session`].
     pub fn start_bootstrapping(&mut self, now: u64, code: &[u8], name: &[u8]) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.begin_bootstrapping(code, name);
         let result = self.finish(result);
         self.advance_and_log();

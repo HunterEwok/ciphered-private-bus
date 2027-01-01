@@ -403,9 +403,6 @@ impl Core<'_> {
         self.go_on_as_member(held);
         self.state_request_owed = false;
         self.step(SECTION_EPOCH, here!());
-        match self.begin_session() {
-            Err(failure) if failure.status == Status::Stopped => Ok(()),
-            begun => begun,
-        }
+        self.renew_session_or_stop()
     }
 }

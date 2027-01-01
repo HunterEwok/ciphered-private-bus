@@ -710,13 +710,6 @@ impl Core<'_> {
         Ok(crypto)
     }
 
-    /// Takes the time of a call.
-    pub(super) const fn take_time(&mut self, now: u64) {
-        if !matches!(self.phase, Phase::Wiped) {
-            self.time = now;
-        }
-    }
-
     /// Ends a call of the group owner: what it began goes on at once.
     pub(super) fn finish_management<T>(&mut self, result: Result<T, Failure>) -> Result<T, Status> {
         let result = self.finish(result);

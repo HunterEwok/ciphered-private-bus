@@ -210,9 +210,7 @@ impl Core<'_> {
         offset: u64,
         part: &[u8],
     ) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.check_serves().and_then(|()| self.take_part(from, message_length, offset, part));
         match result {
             Ok(None) => {

@@ -363,7 +363,7 @@ fn a_suspension_whose_certificate_is_not_written_is_not_in_force_nor_certified_a
 }
 
 #[test]
-fn a_spent_key_without_room_for_the_record_of_a_new_session_leaves_the_packets_of_the_host_owed() {
+fn a_spent_key_of_the_host_ends_its_session_also_without_room_for_the_record_of_the_next_one() {
     for update in [false, true] {
         let mut memories = memories(&host_config(), DEVICES);
         let (mut nodes, _) = hosted_nodes(&mut memories);
@@ -377,12 +377,14 @@ fn a_spent_key_without_room_for_the_record_of_a_new_session_leaves_the_packets_o
             peer.certificate_owed = true;
         }
         spend_key(&mut nodes, HOST, FIRST);
+        let boot_count = nodes[HOST].core.state().boot_count.unwrap();
         fill_records(&mut nodes[HOST].core);
-        let core = &mut nodes[HOST].core;
-        assert_eq!(core.poll_transmit().map(|part| part.is_some()), Err(Status::Capacity));
-        let peer = core.peer_table[slot].peer.as_ref().unwrap();
-        assert_eq!((peer.certificate_owed, peer.update_owed.is_some()), (!update, update), "still owed");
-        assert_eq!(peer.evidence_from, None);
+        assert!(is_without_session(&mut nodes[HOST].core));
+        // The new session begins once the records are written, and the member is ready in it.
+        confirm_records(&mut nodes[HOST].core);
+        settle(&mut nodes);
+        assert_eq!(nodes[HOST].core.state().boot_count, Some(boot_count.plus(1)));
+        assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
     }
 }
 

@@ -18,10 +18,9 @@
 use super::events::{EVENT_KIND_GROUP_DISPLAY_NAMES, EVENT_KIND_SESSION_STARTED, Event};
 use super::names::{KeyLocation, LogLevel, Role, Rule, StopReason};
 use super::session::{MILLISECONDS_PER_SECOND, PURPOSE_SESSION_ANNOUNCEMENT, SIGNING_KEY_DEVICE};
-use super::store::{StoreContent, StoreQueue};
 use super::transmit::Destination;
 use super::unit_group_support::*;
-use super::unit_pipes_support::fill_events;
+use super::unit_pipes_support::{fill_events, fill_records, is_without_session};
 use super::unit_session_support::*;
 use super::unit_support::*;
 use crate::codec::{
@@ -301,37 +300,61 @@ fn a_session_of_the_largest_boot_count_that_reaches_its_lifetime_stops_the_devic
 }
 
 #[test]
-fn a_session_at_its_lifetime_lives_until_a_new_one_has_room_for_its_record() {
+fn a_session_ends_at_its_lifetime_also_without_room_for_the_record_of_the_next_one() {
+    for asked in [false, true] {
+        let config = test_config();
+        let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
+        let (mut core, public) = keyed_core(&mut memory, config);
+        let group = group_with(&public, MEMBER_INDEX);
+        join(&mut core, &group, MEMBER_INDEX);
+        while poll_message(&mut core).is_some() {}
+        event_kinds(&mut core);
+        let boot_count = core.state().boot_count.unwrap();
+        let deadline = core.poll_deadline().unwrap().unwrap();
+        fill_records(&mut core);
+        if asked {
+            assert_eq!(core.start_session(deadline), Err(Status::Capacity), "the session asked for cannot begin");
+        } else {
+            assert_eq!(core.handle_timeout(deadline), Ok(()));
+        }
+        assert!(is_without_session(&mut core));
+        assert!(event_kinds(&mut core).is_empty());
+        // The records wait to be taken, which the deadline says.
+        assert_eq!(core.poll_deadline(), Ok(Some(deadline)));
+        assert_eq!(core.start_session(deadline), Err(Status::Capacity));
+        // The first place free in the table of records takes the record of the new session.
+        let written = poll_record(&mut core).unwrap();
+        assert_eq!(core.state().boot_count, Some(boot_count));
+        core.confirm_store(written.store_id, Status::Ok.value(), 0).unwrap();
+        assert_eq!(core.state().boot_count, Some(boot_count.plus(1)));
+        while let Some(record) = poll_record(&mut core) {
+            core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
+        }
+        assert_eq!(event_kinds(&mut core), [EVENT_KIND_SESSION_STARTED]);
+        assert!(poll_message(&mut core).is_some(), "the new session is announced");
+        let lifetime = u64::from(TEST_SESSION_LIFETIME) * MILLISECONDS_PER_SECOND;
+        assert_eq!(core.poll_deadline(), Ok(Some(deadline + lifetime)), "asked: {asked}");
+    }
+}
+
+#[test]
+fn a_session_asked_for_before_the_lifetime_without_room_for_its_record_leaves_the_one_that_is_on() {
     let config = test_config();
     let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
     let (mut core, public) = keyed_core(&mut memory, config);
     let group = group_with(&public, MEMBER_INDEX);
     join(&mut core, &group, MEMBER_INDEX);
+    let deadline = core.poll_deadline().unwrap();
     while poll_message(&mut core).is_some() {}
-    event_kinds(&mut core);
+    fill_records(&mut core);
     let state = core.state();
-    let deadline = core.poll_deadline().unwrap().unwrap();
-    while StoreQueue::has_room(core.store_table, 1) {
-        core.store.queue(core.store_table, StoreContent::DeviceKey).unwrap();
-    }
-    for now in [deadline, deadline + MILLISECONDS_PER_SECOND] {
-        assert_eq!(core.handle_timeout(now), Err(Status::Capacity));
-        assert_eq!((core.state(), core.poll_deadline()), (state, Ok(Some(deadline))), "the session goes on");
-        assert!(core.areas.session_private.iter().any(|byte| *byte != 0));
-    }
-    let written = poll_record(&mut core).unwrap();
-    core.confirm_store(written.store_id, Status::Ok.value(), 0).unwrap();
-    core.handle_timeout(deadline).unwrap();
-    assert!(core.areas.session_private.iter().all(|byte| *byte == 0), "the session has ended");
-    while let Some(record) = poll_record(&mut core) {
-        core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
-    }
-    assert_eq!(core.state().boot_count, state.boot_count.map(|number| number.plus(1)));
-    assert!(poll_message(&mut core).is_some(), "the new session is announced");
+    assert_eq!(core.start_session(START), Err(Status::Capacity));
+    assert_eq!(core.state(), state);
+    assert!(core.session.is_some() && deadline.is_some());
 }
 
 #[test]
-fn a_session_of_the_largest_boot_count_lives_until_the_stop_after_it_can_be_reported() {
+fn the_last_session_ends_at_its_lifetime_and_the_stop_after_it_is_reported_once_it_can_be() {
     let config = test_config();
     let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
     let (mut core, public) = keyed_core(&mut memory, config);
@@ -342,12 +365,12 @@ fn a_session_of_the_largest_boot_count_lives_until_the_stop_after_it_can_be_repo
     core.boot_count = Some(Number::LAST);
     let deadline = core.poll_deadline().unwrap().unwrap();
     fill_events(&mut core);
-    let state = core.state();
-    assert_eq!(core.handle_timeout(deadline), Err(Status::Capacity));
-    assert_eq!((core.state(), core.poll_deadline()), (state, Ok(Some(deadline))), "the session goes on");
+    assert_eq!(core.handle_timeout(deadline), Ok(()));
+    assert!(is_without_session(&mut core));
+    assert_eq!(core.state().stop_reason, StopReason::None);
     event_kinds(&mut core);
-    assert_eq!(core.handle_timeout(deadline), Err(Status::Stopped));
     assert_eq!(core.state().stop_reason, StopReason::BootCountExhausted);
+    assert_eq!(core.handle_timeout(deadline), Err(Status::Stopped));
 }
 
 #[test]

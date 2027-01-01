@@ -408,9 +408,6 @@ impl Core<'_> {
     /// Begins the session that a change of the group calls for; at the largest boot count the core stops.
     fn begin_session_of_change(&mut self) -> Result<(), Failure> {
         self.phase = Phase::Started;
-        match self.begin_session() {
-            Err(failure) if failure.status == Status::Stopped => Ok(()),
-            begun => begun,
-        }
+        self.renew_session_or_stop()
     }
 }

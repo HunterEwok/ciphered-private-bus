@@ -243,6 +243,8 @@ pub(super) struct Progress {
     /// Whether the application took something out of a queue since the core last had no step to take: the
     /// room it left may open one.
     pub(super) output_taken: bool,
+    /// Whether the session ended without room for the next one, which begins once there is room.
+    pub(super) session_owed: bool,
 }
 
 /// The most passes over its steps the core makes in one call. A pass takes every step that is open and a few
@@ -270,6 +272,7 @@ impl Core<'_> {
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
         self.session = None;
+        self.progress.session_owed = false;
         self.end_session_of_certificates();
         // A certificate that waits for its group state to be written is not taken yet, and ends with
         // the session (format 9.5, 9.6).
@@ -548,7 +551,8 @@ impl Core<'_> {
 
     /// One pass over the steps the core can take by itself.
     fn advance_once(&mut self) -> Result<(), Failure> {
-        self.advance_own_session()
+        self.begin_owed_session()
+            .and_then(|()| self.advance_own_session())
             .and_then(|()| self.advance_certificate())
             .and_then(|()| self.record_certificate_number())
             .and_then(|()| self.report_certificate_and_names())
@@ -846,6 +850,34 @@ impl Core<'_> {
         Some(session.began.saturating_add(u64::from(seconds).saturating_mul(MILLISECONDS_PER_SECOND)))
     }
 
+    /// Whether the session is on past its lifetime at the time held.
+    pub(super) fn session_is_over(&self) -> bool {
+        self.session_deadline().is_some_and(|deadline| deadline <= self.time)
+    }
+
+    /// Ends the session that is on if its lifetime is over at the time held, and begins a new one
+    /// (format 7.1; C.3, `session_lifetime_end`).
+    pub(super) fn end_session_at_its_lifetime(&mut self) -> Result<(), Failure> {
+        if !self.session_is_over() {
+            return Ok(());
+        }
+        self.step(SECTION_TIME, here!());
+        self.renew_session()
+    }
+
+    /// Takes the time of a call: a session whose lifetime is over ends before the call does anything. That
+    /// the core stops after the last session is what the call itself finds.
+    pub(super) fn take_time(&mut self, now: u64) {
+        if self.phase == Phase::Wiped {
+            return;
+        }
+        self.time = now;
+        let ended = self.end_session_at_its_lifetime();
+        if !ended.as_ref().is_err_and(|failure| failure.status == Status::Stopped) {
+            self.log_failed_advance(ended);
+        }
+    }
+
     /// The time at which the application calls [`Core::handle_timeout`] (`cpb_core_poll_deadline`),
     /// or `None`.
     ///
@@ -880,9 +912,9 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
-    /// [`Core::wipe`] or a refused record, and the errors of [`Core::start_session`]
-    /// when the new session cannot begin: the old one goes on then, its deadline stays, and the next call
-    /// tries again.
+    /// [`Core::wipe`] or a refused record. Without room for the record of the new session the old one ends
+    /// all the same: the device is without a session until there is room, and the new one begins then by
+    /// itself.
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
             self.time = now;
@@ -890,14 +922,7 @@ impl Core<'_> {
             self.take_records_without_state()?;
             self.advance_and_log();
             self.bootstrapping_timeout();
-            match self.session_deadline() {
-                Some(deadline) if deadline <= now => {
-                    self.step(SECTION_TIME, here!());
-                    // It ends the session that is on once nothing keeps the new one from beginning.
-                    self.begin_session()
-                }
-                _ => Ok(()),
-            }
+            self.end_session_at_its_lifetime()
         });
         self.finish_and_advance(result)
     }

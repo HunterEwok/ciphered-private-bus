@@ -32,6 +32,7 @@
 
 use zeroize::{Zeroize, Zeroizing};
 
+use super::Core;
 use super::bootstrap_checks::ExchangeSide;
 use super::bootstrap_codes::code_number;
 use super::bootstrap_device::Bootstrapping;
@@ -55,7 +56,6 @@ use super::short_code_records::{
 };
 use super::store::{OwedRecord, RecordPlace, StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
-use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, CipherSuite, Element, MAX_DISPLAY_NAME_LENGTH, MAX_SHORT_CODE_WINDOW_SECONDS, MessageKind,
     OWN_MINOR_VERSION, ShortCodeAnnouncement, ShortCodeConfirmation, ShortCodeHostAnnouncement, SliceWriter, label,
@@ -347,9 +347,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_CAPACITY` while the end of the window before waits for room in the table of events.
     /// - The errors of [`Self::start_session`].
     pub fn open_short_code_window(&mut self, now: u64, window_seconds: u32, name: &[u8]) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.begin_window(window_seconds, name);
         let result = self.finish(result);
         self.advance_and_log();
@@ -414,9 +412,7 @@ impl Core<'_> {
     /// `CPB_STATUS_NOT_IN_SUITE` in a suite without short codes; `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED` if no
     /// window is open; `CPB_STATUS_STOPPED` or `CPB_STATUS_WRONG_STATE` on a core that takes no step.
     pub fn close_short_code_window(&mut self, now: u64) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.check_going(SECTION_SHORT_CODE_FUNCTIONS).and_then(|()| {
             if let Some(key) = self.device_key {
                 short_code_digits(key.suite)?;

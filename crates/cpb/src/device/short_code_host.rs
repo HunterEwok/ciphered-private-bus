@@ -23,6 +23,7 @@
 //! counts are at a limit so closes with the next `ShortCodeDeviceAnnouncement`, before another `MAC_A` is made
 //! (RFC 8133, Section 4.3, Step 2).
 
+use super::Core;
 use super::bootstrap_checks::{ExchangeSide, key_reference};
 use super::bootstrap_codes::{CodeCloseReason, CodeForm, NewCode, OpenCodes, OpenSecret, code_number};
 use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
@@ -39,7 +40,6 @@ use super::short_code_exchange::{
 };
 use super::short_code_records::{ShortCodeDigits, ShortCodeFailures, counts_in_a_row};
 use super::transmit::{Destination, Lending, TransportAddress};
-use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, OWN_MINOR_VERSION, ShortCodeAnnouncement, ShortCodeConfirmation, ShortCodeContext,
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, SliceWriter, label,
@@ -99,9 +99,7 @@ impl Core<'_> {
     /// - `CPB_STATUS_INVALID_ARGUMENT` for no time, digits that are no code of the suite, or a code open
     ///   already.
     pub fn enter_short_code(&mut self, now: u64, valid_seconds: u32, typed: &[u8]) -> Result<u32, Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.keep_short_code(valid_seconds, typed);
         let result = self.finish(result);
         self.advance_and_log();

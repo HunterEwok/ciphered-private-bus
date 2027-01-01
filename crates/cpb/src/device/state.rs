@@ -1020,9 +1020,9 @@ impl Core<'_> {
         // One taken from a `HostLine` came without a certificate (format 9.11).
         self.state_request_owed = pending.certificate.is_none();
         self.step(SECTION_UPDATE, here!());
-        match self.begin_session() {
+        match self.renew_session() {
             Err(failure) if failure.status == Status::Stopped => return Ok(()),
-            begun => begun?,
+            renewed => renewed?,
         }
         // A start of a group member needs neither record: that of the group state carries its Group, and the
         // host gives its certificate again. A former host deletes nothing before its Group is written.

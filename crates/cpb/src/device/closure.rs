@@ -97,10 +97,7 @@ impl Core<'_> {
             }
         }
         self.step(SECTION_HOST_CLOSURE, here!());
-        match self.begin_session() {
-            Err(failure) if failure.status == Status::Stopped => Ok(true),
-            begun => begun.map(|()| true),
-        }
+        self.renew_session_or_stop().map(|()| true)
     }
 
     /// The epoch from which a session of `epoch` is sent the owner key updates and the group closure

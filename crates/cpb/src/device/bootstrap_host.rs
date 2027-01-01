@@ -133,9 +133,7 @@ impl Core<'_> {
         new_device: Option<&[u8]>,
         out: &mut [u8],
     ) -> Result<(usize, u32), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.make_code(valid_seconds, new_device, out);
         let result = self.finish(result);
         self.advance_and_log();
@@ -217,9 +215,7 @@ impl Core<'_> {
     /// already, or for one whose code number an admission request held has; `CPB_STATUS_CAPACITY` also for a
     /// code of a later minor version whose tail is longer than any may be.
     pub fn accept_bootstrapping_code(&mut self, now: u64, valid_seconds: u32, code: &[u8]) -> Result<u32, Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.keep_code(valid_seconds, code);
         let result = self.finish(result);
         self.advance_and_log();
@@ -264,9 +260,7 @@ impl Core<'_> {
     ///
     /// As [`Self::issue_bootstrapping_code`]; `CPB_STATUS_INVALID_ARGUMENT` for a code that is not open.
     pub fn revoke_bootstrapping_code(&mut self, now: u64, code_id: u32) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
+        self.take_time(now);
         let result = self.check_bootstraps().and_then(|_| {
             self.close_passed_codes();
             let slot = OpenCodes::by_id(self.code_table, code_id)

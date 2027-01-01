@@ -1271,10 +1271,12 @@ impl<'m> Core<'m> {
     /// its functions that take the time, so the record holds the time of the call (`api.md` 4.2,
     /// 9.2).
     pub fn refuse_at(&mut self, now: u64, failure: Failure) -> Status {
-        if self.phase != Phase::Wiped {
-            self.time = now;
+        self.take_time(now);
+        let refused = self.refuse(failure);
+        if self.serves() {
+            self.advance_and_log();
         }
-        self.refuse(failure)
+        refused
     }
 
     /// Queues a record of a step at `CPB_LOG_DEBUG`, in debug mode only (`api.md` 9.3).
@@ -2182,8 +2184,53 @@ impl<'m> Core<'m> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.begin_session();
+        let mut result = self.begin_session();
+        if result.is_err() && self.session_is_over() {
+            // The session that is on ends at its lifetime also when this one cannot begin.
+            result = self.end_session_at_its_lifetime().and(result);
+        }
         self.finish_and_advance(result)
+    }
+
+    /// Ends the session, whose lifetime or keys have come to their end, and begins a new one. Without room for
+    /// the record of the new session, or for the event of the stop after the last one, the device is without a
+    /// session until there is room (format 7.1).
+    fn renew_session(&mut self) -> Result<(), Failure> {
+        match self.begin_session() {
+            Err(failure) if failure.status == Status::Capacity => {
+                self.forget_session();
+                self.progress.session_owed = true;
+                self.step(SECTION_START, here!());
+                Ok(())
+            }
+            begun => begun,
+        }
+    }
+
+    /// As [`Self::renew_session`], in a step that goes on by itself: the stop after the last session is no
+    /// failure of it.
+    fn renew_session_or_stop(&mut self) -> Result<(), Failure> {
+        match self.renew_session() {
+            Err(failure) if failure.status == Status::Stopped => Ok(()),
+            renewed => renewed,
+        }
+    }
+
+    /// Begins the session that had no room when the one before it ended, once there is room.
+    fn begin_owed_session(&mut self) -> Result<(), Failure> {
+        if !self.progress.session_owed {
+            return Ok(());
+        }
+        self.begin_session_if_possible().map(|_| ())
+    }
+
+    /// Ends the session, with what belongs to it alone: the message being given, the sessions answered and the
+    /// message waiting.
+    fn forget_session(&mut self) {
+        self.end_own_session();
+        self.cut_message_of_session();
+        self.clear_reply = None;
+        self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
     }
 
     /// Begins a new session that a message or a command being refused calls for. That it cannot begin, for
@@ -2274,9 +2321,8 @@ impl<'m> Core<'m> {
             self.make_startup_seed(Some(boot_count))?
         };
         // The session that was on ends here, once nothing can fail (format 7.1).
-        self.end_own_session();
+        self.forget_session();
         self.retry_failed_records();
-        self.cut_message_of_session();
         self.boot_count = Some(boot_count);
         self.group = group;
         if self.phase == Phase::Loading {
@@ -2285,9 +2331,6 @@ impl<'m> Core<'m> {
         }
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.missing_updates = self.missing_updates.in_new_session();
-        // The sessions answered and the message waiting belong to the session that ended.
-        self.clear_reply = None;
-        self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.phase = Phase::Started;
         self.step(SECTION_START, here!());
         Ok(())

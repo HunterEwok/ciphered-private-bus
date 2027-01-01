@@ -174,6 +174,16 @@ pub enum Happening {
         /// Its length.
         length: usize,
     },
+    /// What a successful command of the application did to a transfer that goes out; it follows what the core gave
+    /// after the command.
+    OutgoingTransfer {
+        /// The key reference of the receiver.
+        receiver: Vec<u8>,
+        /// The transfer number.
+        number: u32,
+        /// What the command did.
+        step: TransferStep,
+    },
     /// The power failed.
     PowerLost,
     /// The device was given an older copy of its records, or the records of another device: its
@@ -185,6 +195,17 @@ pub enum Happening {
         /// Its epoch and number.
         order: GroupStateOrder,
     },
+}
+
+/// What a command of the application does to a transfer that it sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferStep {
+    /// `cpb_core_open_transfer`.
+    Opened,
+    /// `cpb_core_send_data` of the packet marked last.
+    LastPacketSent,
+    /// `cpb_core_cancel_transfer`.
+    Cancelled,
 }
 
 /// One entry of the history.
@@ -983,7 +1004,7 @@ impl World {
         &mut self.random
     }
 
-    fn log(&mut self, participant: Participant, happening: Happening) {
+    pub(crate) fn log(&mut self, participant: Participant, happening: Happening) {
         self.history.push(Entry { time: self.now, participant, happening });
     }
 

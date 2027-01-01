@@ -405,7 +405,8 @@ the runs. A finding names the events of its run and comes again when its test is
 number, so in `near_the_limits.rs` a captured host begins a group just below them, and the group is put to the
 same rest at each. `fuzz_lives.rs` plays the lives of a group among the
 devices of an attacker: the host is a core device or a captured one and two more captured devices are group
-members; the group owner admits and removes devices and closes the group; a captured host revokes keys and
+members; the group owner admits and removes devices and closes the group; some of the transfers go on until the
+session ends, a group state changes or the device stops, and each end is told once; a captured host revokes keys and
 takes the revocations back, a captured device passes on in its own session what the host signed, and the
 attacker gives earlier messages again, to their receiver or to another device, brings an owner key update
 alone, cuts a device off and starts a copy of one. In a part of the lives the network treats the display name packets in a

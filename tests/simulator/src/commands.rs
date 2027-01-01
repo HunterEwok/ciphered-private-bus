@@ -14,7 +14,7 @@ use crate::interface::{
     UNWRITTEN, Violation, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, written_bytes,
 };
 use crate::network::Participant;
-use crate::world::{SETUP_PACKET_NUMBER, TransferPacket, World};
+use crate::world::{Happening, SETUP_PACKET_NUMBER, TransferPacket, TransferStep, World};
 
 /// The room given for a bootstrapping code written by the core: far above the largest code of any
 /// cipher suite (format 8.1), so that a call never fails for want of room.
@@ -214,6 +214,7 @@ impl World {
                 packet_number: SETUP_PACKET_NUMBER,
                 is_last: false,
             };
+            self.note_transfer_step(position, &packet.receiver, transfer_number, TransferStep::Opened);
             self.note_transfer_packet(mark, packet);
         }
         Ok((call, transfer_number))
@@ -260,6 +261,9 @@ impl World {
                 packet_number,
                 is_last: end_of_transfer,
             };
+            if end_of_transfer {
+                self.note_transfer_step(position, &packet.receiver, transfer_number, TransferStep::LastPacketSent);
+            }
             self.note_transfer_packet(mark, packet);
         }
         Ok(call)
@@ -271,12 +275,22 @@ impl World {
     ///
     /// As `core_command`, or the receiver's reference does not fit.
     pub fn cancel_transfer(&mut self, position: usize, receiver: &[u8], transfer_number: u32) -> Result<Call, String> {
+        let key_reference = receiver;
         let receiver = reference(receiver)?;
         let now = self.now;
-        self.core_command(position, "cpb_core_cancel_transfer", |core| {
+        let call = self.core_command(position, "cpb_core_cancel_transfer", |core| {
             // SAFETY: the core is live; the reference is valid for the call.
             unsafe { cpb_sys::cpb_core_cancel_transfer(core, now, &raw const receiver, transfer_number) }
-        })
+        })?;
+        if call.is_ok() {
+            self.note_transfer_step(position, key_reference, transfer_number, TransferStep::Cancelled);
+        }
+        Ok(call)
+    }
+
+    fn note_transfer_step(&mut self, position: usize, receiver: &[u8], number: u32, step: TransferStep) {
+        let happening = Happening::OutgoingTransfer { receiver: receiver.to_vec(), number, step };
+        self.log(Participant::Device(position), happening);
     }
 
     /// `cpb_core_set_receive_limit`.

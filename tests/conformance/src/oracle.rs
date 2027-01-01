@@ -28,6 +28,7 @@ use cpb_sys::{
 use crate::at_rest::end_at_rest;
 use crate::conflicts::Conflicts;
 use crate::deliveries::Deliveries;
+use crate::ends_told::EndsTold;
 use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::owed::{Finding, Owed, PeerShown, Shown, what_followed};
 use crate::requests_told::RequestsTold;
@@ -297,6 +298,8 @@ pub struct Oracle {
     requests_told: RequestsTold,
     /// What a device does otherwise than that says.
     stopped_otherwise: Option<Finding>,
+    /// The transfers that each device has open, until their ends are told.
+    ends_told: EndsTold,
     /// A host that did not report a request it holds after a start.
     requests_untold: Option<Finding>,
 }
@@ -321,6 +324,7 @@ impl Oracle {
             requests_told: RequestsTold::default(),
             stopped_otherwise: None,
             requests_untold: None,
+            ends_told: EndsTold::default(),
         }
     }
 
@@ -345,11 +349,20 @@ impl Oracle {
         self.views.get(&device).is_some_and(|view| !view.captured && !self.captured_keys.contains(&view.reference))
     }
 
+    /// A device whose core was erased begins anew.
+    fn forgets(&mut self, device: usize) {
+        *self.view(device) = View::default();
+        self.stops.forgets(device);
+        self.requests_told.forgets(device);
+        self.ends_told.forgets(device);
+    }
+
     fn read_history(&mut self, world: &World) -> Vec<Broken> {
         let mut broken = Vec::new();
         let entries = world.history.get(self.position..).unwrap_or_default().to_vec();
         self.stops.sees(&entries);
         self.requests_told.sees(&entries);
+        self.ends_told.sees(&entries);
         self.position = world.history.len();
         for (place, entry) in entries.iter().enumerate() {
             if let Participant::Device(device) = entry.participant {
@@ -368,9 +381,7 @@ impl Oracle {
                     }
                 }
                 (Participant::Device(device), Happening::Call(call)) if call.function == WIPE && call.is_ok() => {
-                    *self.view(device) = View::default();
-                    self.stops.forgets(device);
-                    self.requests_told.forgets(device);
+                    self.forgets(device);
                 }
                 (Participant::Device(device), Happening::Call(call)) if SENDING.contains(&call.function) => {
                     if call.is_ok() && self.honest(device) && self.view(device).sending == Sending::Suspended {
@@ -772,6 +783,9 @@ impl Oracle {
     fn goes_on(&mut self, world: &mut World, device: usize, state: &cpb_core_state, is_quiet: bool) {
         let finding = self.stops.shows(device, state, is_quiet);
         self.stopped_otherwise = self.stopped_otherwise.take().or(finding);
+        if is_quiet && !world.unpolled.contains(&Participant::Device(device)) {
+            self.ends_told.rests(device);
+        }
         let is_host = state.role == cpb_role::CPB_ROLE_HOST && is_quiet;
         if let Some(host) = world.devices.get_mut(device).filter(|_| is_host) {
             let finding = self.requests_told.shows(device, host);
@@ -1387,7 +1401,8 @@ impl Observer for Oracle {
         let finding = finding
             .or(self.told_names.after_step(entries))
             .or(self.stopped_otherwise.take())
-            .or(self.requests_untold.take());
+            .or(self.requests_untold.take())
+            .or(self.ends_told.finding());
         let Some(first) = broken.into_iter().next() else {
             return finding.map_or(Ok(()), |finding| self.dealt_otherwise(world, &finding));
         };

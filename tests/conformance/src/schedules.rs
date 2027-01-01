@@ -85,6 +85,20 @@ pub fn send_a_transfer(world: &mut World, device: usize, receiver: &[u8]) -> Res
     Ok(())
 }
 
+/// A device opens a transfer to another and, if it could, sends its first data packet: the transfer goes on. Whether
+/// the device could.
+///
+/// # Errors
+///
+/// The device broke a rule of the interface.
+pub fn begin_a_transfer(world: &mut World, device: usize, receiver: &[u8]) -> Result<bool, String> {
+    let (call, transfer) = world.open_transfer(device, receiver, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+    if call.is_ok() {
+        world.send_data(device, receiver, transfer, FIRST_DATA_PACKET, false, PAYLOAD)?;
+    }
+    Ok(call.is_ok())
+}
+
 /// The host suspends a group member or cancels its suspension.
 ///
 /// # Errors

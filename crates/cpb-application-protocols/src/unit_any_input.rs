@@ -223,8 +223,7 @@ fn change_host(host: &mut HostBench, random: &mut Random) {
     let member = device(random.one_of(&[FIRST, SECOND, THIRD]));
     match random.below(10) {
         0..=3 if !host.bench.device.host.codes.is_empty() => {
-            let number = device(u8::try_from(random.below(8)).unwrap());
-            host.close(random.one_of(&CodeCloseReason::ALL), number);
+            host.close(random.one_of(&CodeCloseReason::ALL));
         }
         4 => host.bench.device.host.waiting.clear(),
         5 => {
@@ -267,6 +266,8 @@ fn no_input_makes_the_host_lose_or_leak_a_code() {
             let open: BTreeSet<_> = host.bench.device.host.codes.iter().map(|(code_id, _)| *code_id).collect();
             assert_eq!(host.host.open_codes(), open);
             assert!(open.len() <= members().len());
+            // Of every new device it is known who brought its code.
+            assert!(host.bench.device.host.waiting.iter().all(|waiting| waiting.note.is_some()));
             codes += open.len();
         }
         let _ = host.notices();

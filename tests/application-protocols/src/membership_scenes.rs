@@ -15,6 +15,7 @@ use cpb_simulator::device::Device;
 use cpb_sys::{CPB_MAX_SHORT_CODE_FAILURES, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_event_kind};
 
 use crate::membership::{MEMBERSHIP_REQUEST, MembershipBody, form};
+use crate::membership_calls::read_code_note;
 use crate::messages::{ExchangeId, Message, Request};
 use crate::protocols::{Ended, HostSetup, MembershipSetup, Setup};
 use crate::scenes::{ANSWERER, ASKER, THIRD, told};
@@ -425,13 +426,12 @@ impl Scene {
         Ok((device, self.shows(device, kind)?))
     }
 
-    /// A new device begins with a code, and the network settles: whether it was bootstrapped.
+    /// A new device begins with a code, and the network settles.
     ///
     /// # Errors
     ///
     /// The core of the new device refused the code.
-    pub fn bootstraps(&mut self, device: usize, code: &NewCode) -> Result<bool, Failure> {
-        let mark = self.stand.world.mark();
+    pub fn begins(&mut self, device: usize, code: &NewCode) -> Result<(), Failure> {
         let call = match code {
             NewCode::Whole(code) => self.stand.world.start_bootstrapping(device, code, NEW_NAME)?,
             NewCode::Digits(_) => {
@@ -439,7 +439,17 @@ impl Scene {
             }
         };
         step_ok(&self.stand.world, &self.test, "api.md 7.2, 7.3", call)?;
-        self.stand.settle()?;
+        self.stand.settle()
+    }
+
+    /// As `begins`: whether the new device was bootstrapped.
+    ///
+    /// # Errors
+    ///
+    /// The core of the new device refused the code.
+    pub fn bootstraps(&mut self, device: usize, code: &NewCode) -> Result<bool, Failure> {
+        let mark = self.stand.world.mark();
+        self.begins(device, code)?;
         let bootstrapped =
             reported(&self.stand.world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
         if !bootstrapped && matches!(code, NewCode::Digits(_)) {
@@ -583,8 +593,8 @@ impl Scene {
         self.stand.settle()
     }
 
-    /// What the host says of who brought the code of a new device: the group member and the means, or none if it does not
-    /// know.
+    /// What the admission request of a new device says of who brought its code: the group member and the means, or none
+    /// if its note names nobody.
     ///
     /// # Errors
     ///
@@ -592,11 +602,31 @@ impl Scene {
     pub fn origin_of(&mut self, device: usize) -> Result<Option<(Vec<u8>, cpb_code_means)>, Failure> {
         type Status = cpb_protocols_status;
         let request = self.admission_request_of(device)?;
-        match self.stand.membership_host(HOST)?.origin(&request.code_number)? {
+        match read_code_note(&request.code_note)? {
             (OK, member, means) => Ok(Some((member, means))),
             (Status::CPB_PROTOCOLS_STATUS_EMPTY, ..) => Ok(None),
-            (other, ..) => Err(Failure::from(format!("cpb_membership_host_get_origin returned {other:?}"))),
+            (other, ..) => Err(Failure::from(format!("cpb_read_code_note returned {other:?}"))),
         }
+    }
+
+    /// A person enters the code of a new device on the host, whose application keeps `note` with it.
+    ///
+    /// # Errors
+    ///
+    /// The core refused.
+    pub fn a_person_enters(&mut self, code: &NewCode, note: &[u8]) -> Result<(), Failure> {
+        let host = self.stand.group.host.device;
+        let world = &mut self.stand.world;
+        let (call, opened) = match code {
+            NewCode::Whole(code) => world.accept_bootstrapping_code(host, CODE_SECONDS, code)?,
+            NewCode::Digits(digits) => world.enter_short_code(host, CODE_SECONDS, digits)?,
+        };
+        step_ok(world, &self.test, "api.md 7.2, 7.3", call)?;
+        if !note.is_empty() {
+            let call = world.set_code_note(host, opened.code_id, note)?;
+            step_ok(world, &self.test, "api.md 7.2", call)?;
+        }
+        Ok(())
     }
 
     /// A person closes the code that the host opened last.

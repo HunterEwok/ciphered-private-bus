@@ -11,7 +11,7 @@ use cpb::codec::{CipherSuite, Number};
 use cpb::device::config::{Config, Limits as CoreLimits};
 use cpb::device::events::Event;
 use cpb::device::log::KeyReference;
-use cpb::device::names::KeyLocation;
+use cpb::device::names::{KeyLocation, RecordKind, StoreOperation};
 use cpb::device::transmit::{Destination, TransportAddress};
 use cpb::device::{Core, Tables as CoreTables};
 use cpb::status::Status;
@@ -276,6 +276,15 @@ pub(crate) struct Device {
     pub(crate) protocols: ApplicationProtocols<'static>,
     /// The events of the core that are for the application.
     pub(crate) for_application: Vec<Event>,
+    /// What was done to its storage, in order.
+    storage: Vec<StorageChange>,
+}
+
+/// A record that a device wrote, or `None` in place of one that it deleted.
+struct StorageChange {
+    kind: u32,
+    index: u32,
+    record: Option<Vec<u8>>,
 }
 
 fn new_core(limits: CoreLimits) -> Core<'static> {
@@ -301,9 +310,19 @@ fn new_core(limits: CoreLimits) -> Core<'static> {
     Core::new(config, tables).unwrap()
 }
 
-fn write_records(core: &mut Core<'_>) {
+fn write_records(core: &mut Core<'_>, storage: &mut Vec<StorageChange>) {
+    let mut record = Vec::new();
     while let Some(part) = core.poll_store().unwrap() {
+        record.extend_from_slice(part.part);
         let whole = is_last_part(part.offset, part.part, part.record_length);
+        if whole {
+            let written = core::mem::take(&mut record);
+            storage.push(StorageChange {
+                kind: part.record_kind.value(),
+                index: part.record_index,
+                record: (part.operation == StoreOperation::Write).then_some(written),
+            });
+        }
         let store_id = part.store_id;
         if whole {
             core.confirm_store(store_id, 0, 0).unwrap();
@@ -322,10 +341,7 @@ fn number(bytes: &[u8]) -> u32 {
 
 impl Device {
     fn start(device: usize, limits: Limits, core_limits: CoreLimits) -> Self {
-        let mut core = new_core(core_limits);
-        let mut protocols = protocols_with(limits, &core);
-        define_all(&mut protocols, &mut core);
-        core.add_entropy(&[address_of(device); 64]).unwrap();
+        let mut storage = Vec::new();
         let mut rest = GROUP;
         while !rest.is_empty() {
             let (header, after) = rest.split_at(ENTRY_HEADER);
@@ -333,13 +349,35 @@ impl Device {
             let (record, after) = after.split_at(usize::try_from(length).unwrap());
             if usize::from(header[0]) == device {
                 let (kind, index) = (number(&header[2..4]), number(&header[4..8]));
-                core.load_record(kind, index, u64::from(length), 0, record).unwrap();
+                storage.push(StorageChange { kind, index, record: Some(record.to_vec()) });
             }
             rest = after;
         }
-        write_records(&mut core);
-        core.start_session(START).unwrap();
-        Self { core, protocols, for_application: Vec::new() }
+        Self::start_with(device, storage, START, limits, core_limits)
+    }
+
+    /// Starts `device` with what is in its storage.
+    fn start_with(
+        device: usize,
+        mut storage: Vec<StorageChange>,
+        now: u64,
+        limits: Limits,
+        core_limits: CoreLimits,
+    ) -> Self {
+        let mut core = new_core(core_limits);
+        let mut protocols = protocols_with(limits, &core);
+        define_all(&mut protocols, &mut core);
+        core.add_entropy(&[address_of(device); 64]).unwrap();
+        for (place, change) in storage.iter().enumerate() {
+            let is_replaced = |later: &StorageChange| (later.kind, later.index) == (change.kind, change.index);
+            if let (Some(record), false) = (&change.record, storage.iter().skip(place).skip(1).any(is_replaced)) {
+                let length = u64::try_from(record.len()).unwrap();
+                core.load_record(change.kind, change.index, length, 0, record).unwrap();
+            }
+        }
+        write_records(&mut core, &mut storage);
+        core.start_session(now).unwrap();
+        Self { core, protocols, for_application: Vec::new(), storage }
     }
 
     pub(crate) fn reference(&self) -> KeyReference {
@@ -348,7 +386,7 @@ impl Device {
 
     /// Gives the events of the core to the protocols.
     pub(crate) fn take_events(&mut self, now: u64) {
-        write_records(&mut self.core);
+        write_records(&mut self.core, &mut self.storage);
         while let Some((event, version)) = self.core.poll_event().unwrap() {
             if self.protocols.handle_event(&mut self.core, now, &event, version) == Handled::ForApplication {
                 self.for_application.push(event);
@@ -410,8 +448,8 @@ impl Network {
     /// Takes the messages that `from` has to send now.
     pub(crate) fn messages_of(&mut self, from: usize) -> Vec<Message> {
         let references: Vec<_> = self.devices.iter().map(Device::reference).collect();
-        let core = &mut self.devices[from].core;
-        write_records(core);
+        let Device { core, storage, .. } = &mut self.devices[from];
+        write_records(core, storage);
         let mut messages = Vec::new();
         let mut bytes = Vec::new();
         while let Some(part) = core.poll_transmit().unwrap() {
@@ -468,15 +506,16 @@ impl Network {
     pub(crate) fn add_new_device(&mut self) -> usize {
         let place = self.devices.len();
         let mut core = new_core(core_limits());
+        let mut storage = Vec::new();
         let protocols = protocols_with(limits(), &core);
         core.add_entropy(&[address_of(place); 64]).unwrap();
         let suite = CipherSuite::P256ChaCha20Poly1305Sha256.value().into();
         // The record of the random seed is written before a key is made of it.
         assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
-        write_records(&mut core);
+        write_records(&mut core, &mut storage);
         core.generate_device_key(suite).unwrap();
-        write_records(&mut core);
-        self.devices.push(Device { core, protocols, for_application: Vec::new() });
+        write_records(&mut core, &mut storage);
+        self.devices.push(Device { core, protocols, for_application: Vec::new(), storage });
         place
     }
 
@@ -495,6 +534,17 @@ impl Network {
         self.now = now;
         self.devices[device].core.start_session(now).unwrap();
         self.run();
+    }
+
+    /// The power of `device` failed right after it stored its last record of `kind`: it starts with what its storage
+    /// held then.
+    pub(crate) fn restart_after_record(&mut self, device: usize, kind: RecordKind) {
+        let is_last = |change: &StorageChange| change.kind == kind.value() && change.record.is_some();
+        let mut storage = core::mem::take(&mut self.devices[device].storage);
+        let last = storage.iter().rposition(is_last).unwrap();
+        storage.truncate(last.checked_add(1).unwrap());
+        self.now = self.now.checked_add(1).unwrap();
+        self.devices[device] = Device::start_with(device, storage, self.now, limits(), core_limits());
     }
 
     /// Sends a request to the lock.

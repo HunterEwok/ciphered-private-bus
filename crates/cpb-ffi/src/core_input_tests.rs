@@ -172,7 +172,9 @@ fn a_core_reads_what_lies_in_the_memory_of_another_core() {
 
 pub(super) mod of_a_host {
     use super::*;
-    use crate::bootstrap_api::{cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code};
+    use crate::bootstrap_api::{
+        cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code, cpb_core_set_code_note,
+    };
     use crate::host_api::{cpb_core_cancel_suspension, cpb_core_suspend_member};
     use crate::manage_api::*;
     use crate::short_code_api::cpb_core_enter_short_code;
@@ -204,6 +206,7 @@ pub(super) mod of_a_host {
                     cpb_core_accept_bootstrapping_code(core, START_TIME, VALID_SECONDS, code, GIVEN, &raw mut number,)
                 )
             }),
+            ("cpb_core_set_code_note", |core, place| call!(cpb_core_set_code_note(core, 1, place.cast(), GIVEN))),
             ("cpb_core_enter_short_code", |core, place| {
                 let (digits, mut number) = (place.cast(), 0);
                 call!(cpb_core_enter_short_code(core, START_TIME, VALID_SECONDS, digits, GIVEN, &raw mut number))

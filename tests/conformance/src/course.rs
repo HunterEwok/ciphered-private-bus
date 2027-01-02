@@ -14,8 +14,8 @@ use cpb_sys::{cpb_cipher_suite, cpb_record_kind, cpb_role, cpb_status, cpb_stop_
 use crate::Failure;
 use crate::builds::can_host;
 use crate::group::{
-    CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, group_with_members, new_device,
-    one_for_each_device, settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, group_with_members, has_the_notes,
+    new_device, one_for_each_device, settle_network, state_of, step, step_ok,
 };
 use crate::manage::{GROUP_COPY_PART, approve_draft, last_group_copy, owner_goes_back_to, recovery_keys};
 use crate::runs::{FIRST_DATA_PACKET, transfers_taken};
@@ -492,6 +492,9 @@ impl Course {
             let newcomer = found.ok_or("no new device")?;
             let (issued, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
             if issued.is_ok() {
+                // The note of each code is the name that its new device proposes.
+                let call = world.set_code_note(host, code.code_id, &newcomer.name)?;
+                step_ok(world, test, "api.md 7.2", call)?;
                 world.start_bootstrapping(newcomer.device, &code.code, &newcomer.name)?;
                 settle_network(world, test)?;
             }
@@ -500,6 +503,7 @@ impl Course {
         if requests.is_empty() {
             return Ok(());
         }
+        has_the_notes(world, test, &requests)?;
         self.approve(world, host, Drafted::With(&requests))
     }
 

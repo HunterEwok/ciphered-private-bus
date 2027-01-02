@@ -484,7 +484,7 @@ description = "One object that this device reads, in order and one range at a ti
 [[opaque]]
 name = "cpb_membership_host"
 group = "membership"
-description = "The host of Membership Request. It executes the requests of the group members, opens and closes their codes in the core, and remembers who brought which new device and who is leaving. It lies in memory the application gives and is used from one thread at a time, together with its protocols and its core. The application makes it before cpb_core_start_session, gives it the records of an earlier run (cpb_membership_host_load_record) and says who may bring new devices (cpb_membership_host_allow). From then on it passes every event of the core to cpb_membership_host_handle_event, which takes the place of cpb_protocols_handle_event, and every CPB_PROTOCOLS_EVENT_REQUEST of the protocol to cpb_membership_host_take_request. After each of these it stores the records of cpb_membership_host_poll_record, says so with cpb_membership_host_record_stored, and takes the notices of cpb_membership_host_poll_notice, all before it gives the core the next message of the network."
+description = "The host of Membership Request. It executes the requests of the group members, opens and closes their codes in the core, keeps a note of who brought each with the code there (cpb_core_set_code_note), and remembers who is leaving. It lies in memory the application gives and is used from one thread at a time, together with its protocols and its core. The application makes it before cpb_core_start_session, gives it the records of an earlier run (cpb_membership_host_load_record) and says who may bring new devices (cpb_membership_host_allow). From then on it passes every event of the core to cpb_membership_host_handle_event, which takes the place of cpb_protocols_handle_event, and every CPB_PROTOCOLS_EVENT_REQUEST of the protocol to cpb_membership_host_take_request. After each of these it stores the records of cpb_membership_host_poll_record, says so with cpb_membership_host_record_stored, and takes the notices of cpb_membership_host_poll_notice. With each new device that waits for the group owner it shows who brought its code, which cpb_read_code_note reads."
 
 [[callback]]
 name = "cpb_mode_of_request"
@@ -801,7 +801,7 @@ fields = [
 [[constant]]
 name = "CPB_MAX_MEMBERSHIP_RECORD_LENGTH"
 group = "membership"
-value = 140
+value = 2
 description = "The longest record of cpb_membership_host_poll_record, in bytes."
 
 [[struct]]
@@ -1741,6 +1741,18 @@ parameters = [
 ]
 
 [[function]]
+name = "cpb_read_code_note"
+group = "membership"
+returns = "cpb_protocols_status"
+thread_safe = true
+description = "Reads from an admission request who brought the bootstrapping code of the new device. The application shows it with the new device (membership-request.md 4.3). The cpb_membership_host keeps the note with every code that a group member brings, and the core stores it in one record with the new device, so it is there after a restart too. CPB_PROTOCOLS_STATUS_EMPTY for an empty note and for one that no cpb_membership_host of this version wrote: no group member is known to have brought the code. The application then says that it does not know how the code came to the host, unless it knows that from a note that it kept itself with a code that it entered or issued there."
+parameters = [
+  { name = "note", type = "const uint8_t *", description = "code_note of the cpb_admission_request; may be NULL with a length of 0." },
+  { name = "length", type = "size_t", description = "Its length in bytes." },
+  { name = "origin", type = "cpb_code_origin *", description = "Receives who brought the code." },
+]
+
+[[function]]
 name = "cpb_protocols_send_leave"
 group = "membership"
 returns = "cpb_protocols_status"
@@ -1817,7 +1829,7 @@ parameters = [
 name = "cpb_membership_host_take_request"
 group = "membership"
 returns = "cpb_protocols_status"
-description = "Executes a request of Membership Request and answers it, at once or when its record is stored. Every error it answers with is in the log of the protocols. The application calls it once it has taken every event of the core: until the event that tells how the earlier code of this group member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY. A device that is leaving is answered so if other devices have every place of max_members. A short code that is open already, from another group member or from a person at the host, is answered so too, and if this group member has a short code open, that one is closed first: the host keeps no digits, so it cannot tell whether the open code is the earlier one of this member. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol."
+description = "Executes a request of Membership Request and answers it, at once or, for one to leave, when its record is stored. Every error it answers with is in the log of the protocols. The application calls it once it has taken every event of the core: until the event that tells how the earlier code of this group member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY. A device that is leaving is answered so if other devices have every place of max_members. A short code that is open already, from another group member or from a person at the host, is answered so too, and if this group member has a short code open, that one is closed first: the host keeps no digits, so it cannot tell whether the open code is the earlier one of this member. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol."
 parameters = [
   { name = "host", type = "cpb_membership_host *", description = "The host." },
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
@@ -1830,7 +1842,7 @@ parameters = [
 name = "cpb_membership_host_poll_record"
 group = "membership"
 returns = "cpb_protocols_status"
-description = "Gives the next record to store in nonvolatile memory under the key reference of its group member, or CPB_PROTOCOLS_STATUS_EMPTY. Until cpb_membership_host_record_stored it gives no other record of this group member. What a record belongs to is answered only once it is stored. If the power fails after the core has stored a new device that came with a short code, and before this record is stored, who brought the code is not known after the restart."
+description = "Gives the next record to store in nonvolatile memory under the key reference of its group member, or CPB_PROTOCOLS_STATUS_EMPTY. Until cpb_membership_host_record_stored it gives no other record of this group member. A record says that the group member is leaving, and its request is answered only once the record is stored."
 parameters = [
   { name = "host", type = "cpb_membership_host *", description = "The host." },
   { name = "member", type = "cpb_key_reference *", description = "Receives the group member." },
@@ -1851,18 +1863,6 @@ parameters = [
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
   { name = "member", type = "const cpb_key_reference *", description = "The group member." },
   { name = "stored", type = "bool", description = "Whether it is stored." },
-]
-
-[[function]]
-name = "cpb_membership_host_get_origin"
-group = "membership"
-returns = "cpb_protocols_status"
-description = "Says who brought the bootstrapping code of a new device that waits for the decision of the group owner. The application shows it with the new device (membership-request.md 4.3), and asks once it has taken every event of the core. CPB_PROTOCOLS_STATUS_EMPTY if no group member is known to have brought it: the application then says that it does not know how the code came to the host. It says that the code was entered on the host only if it remembers this number of a code that it entered or issued there itself."
-parameters = [
-  { name = "host", type = "const cpb_membership_host *", description = "The host." },
-  { name = "code_number", type = "const uint8_t *", description = "code_number of the cpb_admission_request." },
-  { name = "length", type = "size_t", description = "Its length in bytes." },
-  { name = "origin", type = "cpb_code_origin *", description = "Receives who brought the code." },
 ]
 
 [[function]]

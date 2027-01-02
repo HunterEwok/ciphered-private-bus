@@ -104,6 +104,8 @@ mod unit_bootstrap_losses;
 #[cfg(test)]
 mod unit_bootstrap_managed;
 #[cfg(test)]
+mod unit_bootstrap_notes;
+#[cfg(test)]
 mod unit_bootstrap_refusals;
 #[cfg(test)]
 mod unit_bootstrap_repeats;

@@ -76,6 +76,7 @@ FUNCTIONS_OF_A_PART = {
     "cpb_core_issue_bootstrapping_code": FEATURE_HOST,
     "cpb_core_accept_bootstrapping_code": FEATURE_HOST,
     "cpb_core_revoke_bootstrapping_code": FEATURE_HOST,
+    "cpb_core_set_code_note": FEATURE_HOST,
     "cpb_core_enter_short_code": FEATURE_HOST,
     "cpb_core_generate_device_key": FEATURE_KEY_IN_LIBRARY,
     "cpb_make_owner_key_pair": FEATURE_KEY_IN_LIBRARY,

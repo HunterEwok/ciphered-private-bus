@@ -236,7 +236,7 @@ fn group_structures() -> Vec<Rust> {
     vec![
         rust!(
             "cpb_admission_request",
-            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
+            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number, code_note }
         ),
         rust!(
             "cpb_group_state",

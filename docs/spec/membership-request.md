@@ -351,7 +351,9 @@ The group owner decides on a new device knowing who brought its code.
   show with it which group member conveyed the code or obtained it.
 - The host MUST know this for as long as it holds the admission request, also after a restart. It
   holds an admission request in nonvolatile memory ([FORMAT], Section 8.5), and the requester has to
-  last as long.
+  last as long. A host of this bus keeps the requester as a note with the open code, which the core
+  writes in the record of the admission request itself ([API], Section 7.2), so that no loss of power
+  leaves the one without the other.
 - If the host holds an admission request and does not know how its code came to it, the application
   MUST show that it does not know. It MUST NOT show such a device as one whose code was entered on
   the host.
@@ -598,6 +600,7 @@ of [FORMAT], Section 16.4 and Appendix A.4.
 
 ### 10.2. Informative References
 
+- [API] "Ciphered Private Bus: C Interface", [api.md](api.md).
 - [DBUS] "D-Bus Specification", version 0.43, section Message Bus Specification, Message Bus
   Interface: org.freedesktop.DBus, <https://dbus.freedesktop.org/doc/dbus-specification.html>.
 - [MLS-EXTENSIONS] Robert, R., "The Messaging Layer Security (MLS) Extensions", Work in Progress,

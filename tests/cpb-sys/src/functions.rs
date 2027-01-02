@@ -234,6 +234,7 @@ mod linked {
             code_id: *mut u32,
         ) -> cpb_status;
         pub fn cpb_core_revoke_bootstrapping_code(core: *mut cpb_core, now: u64, code_id: u32) -> cpb_status;
+        pub fn cpb_core_set_code_note(core: *mut cpb_core, code_id: u32, note: *const u8, length: usize) -> cpb_status;
         pub fn cpb_core_create_group(
             core: *mut cpb_core,
             cipher_suite: cpb_cipher_suite,
@@ -551,6 +552,8 @@ pub struct Functions {
     ) -> cpb_status,
     pub(crate) cpb_core_revoke_bootstrapping_code:
         unsafe extern "C" fn(core: *mut cpb_core, now: u64, code_id: u32) -> cpb_status,
+    pub(crate) cpb_core_set_code_note:
+        unsafe extern "C" fn(core: *mut cpb_core, code_id: u32, note: *const u8, length: usize) -> cpb_status,
     pub(crate) cpb_core_create_group: unsafe extern "C" fn(
         core: *mut cpb_core,
         cipher_suite: cpb_cipher_suite,
@@ -694,6 +697,7 @@ impl Functions {
         cpb_core_close_short_code_window: linked::cpb_core_close_short_code_window,
         cpb_core_enter_short_code: linked::cpb_core_enter_short_code,
         cpb_core_revoke_bootstrapping_code: linked::cpb_core_revoke_bootstrapping_code,
+        cpb_core_set_code_note: linked::cpb_core_set_code_note,
         cpb_core_create_group: linked::cpb_core_create_group,
         cpb_core_take_group_copy: linked::cpb_core_take_group_copy,
         cpb_core_get_admission_request: linked::cpb_core_get_admission_request,
@@ -873,6 +877,9 @@ impl Functions {
                 ),
                 cpb_core_revoke_bootstrapping_code: core::mem::transmute(
                     find(c"cpb_core_revoke_bootstrapping_code").ok_or(c"cpb_core_revoke_bootstrapping_code")?.as_ptr(),
+                ),
+                cpb_core_set_code_note: core::mem::transmute(
+                    find(c"cpb_core_set_code_note").ok_or(c"cpb_core_set_code_note")?.as_ptr(),
                 ),
                 cpb_core_create_group: core::mem::transmute(
                     find(c"cpb_core_create_group").ok_or(c"cpb_core_create_group")?.as_ptr(),
@@ -1449,6 +1456,16 @@ pub unsafe extern "C" fn cpb_core_enter_short_code(
 pub unsafe extern "C" fn cpb_core_revoke_bootstrapping_code(core: *mut cpb_core, now: u64, code_id: u32) -> cpb_status {
     // SAFETY: the caller keeps to the header, as with the function called here.
     unsafe { (of_object(core).cpb_core_revoke_bootstrapping_code)(core, now, code_id) }
+}
+
+pub unsafe extern "C" fn cpb_core_set_code_note(
+    core: *mut cpb_core,
+    code_id: u32,
+    note: *const u8,
+    length: usize,
+) -> cpb_status {
+    // SAFETY: the caller keeps to the header, as with the function called here.
+    unsafe { (of_object(core).cpb_core_set_code_note)(core, code_id, note, length) }
 }
 
 pub unsafe extern "C" fn cpb_core_create_group(

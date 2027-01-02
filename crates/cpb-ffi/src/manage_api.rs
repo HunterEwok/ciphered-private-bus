@@ -35,6 +35,8 @@ pub struct AdmissionRequestFields {
     pub proposed_display_name: LentBytes,
     /// `code_number`.
     pub code_number: LentBytes,
+    /// `code_note`.
+    pub code_note: LentBytes,
 }
 
 /// `cpb_group_state`.
@@ -210,6 +212,7 @@ pub unsafe extern "C" fn cpb_core_get_admission_request(
                     device_key: lent(held.device_key),
                     proposed_display_name: lent(held.proposed_display_name),
                     code_number: lent(held.code_number),
+                    code_note: lent(held.code_note),
                 }
             );
             Ok(())

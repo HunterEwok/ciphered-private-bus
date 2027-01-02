@@ -38,6 +38,7 @@ fn empty_request() -> AdmissionRequestFields {
         device_key: none,
         proposed_display_name: none,
         code_number: none,
+        code_note: none,
     }
 }
 

@@ -384,6 +384,10 @@ cpb_protocols_status cpb_read_code_state(const uint8_t * body, size_t length, cp
     (void)body; (void)length; (void)state; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
 }
 
+cpb_protocols_status cpb_read_code_note(const uint8_t * note, size_t length, cpb_code_origin * origin) {
+    (void)note; (void)length; (void)origin; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
 cpb_protocols_status cpb_protocols_send_leave(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * host, cpb_exchange_id * exchange) {
     (void)protocols; (void)core; (void)now; (void)host; (void)exchange; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
 }
@@ -418,10 +422,6 @@ cpb_protocols_status cpb_membership_host_poll_record(cpb_membership_host * host,
 
 cpb_protocols_status cpb_membership_host_record_stored(cpb_membership_host * host, cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * member, bool stored) {
     (void)host; (void)protocols; (void)core; (void)now; (void)member; (void)stored; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
-}
-
-cpb_protocols_status cpb_membership_host_get_origin(const cpb_membership_host * host, const uint8_t * code_number, size_t length, cpb_code_origin * origin) {
-    (void)host; (void)code_number; (void)length; (void)origin; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
 }
 
 cpb_protocols_status cpb_membership_host_poll_notice(cpb_membership_host * host, cpb_membership_notice * notice) {

@@ -383,8 +383,19 @@ fn devices_refuse_commands_their_state_does_not_take() -> Result<(), Failure> {
 
 /// What a device refuses of a command that no row of C.3 names, by the text of the header: the
 /// status the text names, and the reason. None where the text leaves the answer open.
-const fn refusal_beside_the_table(command: Command) -> Option<(Refusal, &'static str)> {
+fn refusal_beside_the_table(state: DeviceState, command: Command) -> Option<(Refusal, &'static str)> {
     match command {
+        Command::SetCodeNote => match state {
+            Stopped => Some((Refusal::Status(cpb_status::CPB_STATUS_STOPPED), "it is stopped")),
+            HostWithoutCertificate | Host => Some((
+                Refusal::Status(cpb_status::CPB_STATUS_INVALID_ARGUMENT),
+                "the host holds no open code of that number",
+            )),
+            _ => {
+                let refused = host_only("", state, "only the host keeps notes with bootstrapping codes");
+                refused.map(|(_, refusal, reason)| (refusal, reason))
+            }
+        },
         Command::GenerateDeviceKey | Command::SetExternalDeviceKey => {
             Some((Refusal::AnyRefusal, "the device has a device key, which stays for its life"))
         }
@@ -433,7 +444,7 @@ fn a_bootstrapped_device_opens_no_transfer_to_any_receiver() -> Result<(), Failu
 }
 
 /// The commands that no row of C.3 names change nothing in any state where what they are about is
-/// not there: a signature never asked for, a device key where the device has one.
+/// not there: a signature never asked for, a device key where the device has one, a code that is not open.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn commands_about_what_is_not_there_change_nothing() -> Result<(), Failure> {
@@ -448,7 +459,7 @@ fn commands_about_what_is_not_there_change_nothing() -> Result<(), Failure> {
             let subject = reach(&mut world, TEST, state, suite)?;
             let given = arguments(&mut world, &subject, &codes)?;
             for command in Command::BESIDE_THE_TABLE {
-                let Some((refusal, reason)) = refusal_beside_the_table(command) else {
+                let Some((refusal, reason)) = refusal_beside_the_table(state, command) else {
                     continue;
                 };
                 let expected = format!(

@@ -397,11 +397,11 @@ impl Life {
         world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = random.chance(1, 2);
         self.captured()?.command(world, &device, "start_session", [])?;
         self.pass_time(world, random)?;
-        let Some(code) = self.code_of_the_host(world, test)? else {
+        let name = b"admitted again";
+        let Some(code) = self.code_of_the_host(world, test, name)? else {
             world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = false;
             return world.settle(Participant::Device(host)).map_err(Into::into);
         };
-        let name = b"admitted again";
         let accepted = [("code", json::hex(&code)), ("proposed_name", json::hex(name))];
         self.captured()?.command(world, &device, "accept_code", accepted)?;
         world.devices.get_mut(host).ok_or("no such device")?.leaves_transmits = false;

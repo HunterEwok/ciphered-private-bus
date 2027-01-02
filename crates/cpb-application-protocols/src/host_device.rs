@@ -10,6 +10,7 @@ use cpb::device::names::{GroupStateSource, Rule};
 use cpb::status::Status;
 
 use crate::logical_device::LogicalDevice;
+use crate::membership_note::CodeNote;
 
 /// Why a logical device did not open a bootstrapping code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +59,8 @@ impl CodeNotOpened {
 pub struct WaitingDevice {
     /// The new device.
     pub device: KeyReference,
-    /// The number of the bootstrapping code it came with.
-    pub code_number: KeyReference,
+    /// What [`CodeNote::read`] reads from the note that was kept with its bootstrapping code.
+    pub note: Option<CodeNote>,
 }
 
 /// The CPB logical device of a host as [`crate::MembershipHost`] uses it (`api.md` 7). [`Core`] is one; a
@@ -86,6 +87,14 @@ pub trait HostDevice: LogicalDevice {
     ///
     /// Why it did not.
     fn enter_short_code(&mut self, now: u64, valid_seconds: u32, digits: &[u8]) -> Result<u32, CodeNotOpened>;
+
+    /// Keeps `note` with an open code: [`Self::waiting_device`] gives it back with the new device that comes with
+    /// the code, also after a restart. It is written in one record with that device (`cpb_core_set_code_note`).
+    ///
+    /// # Errors
+    ///
+    /// The status of the logical device.
+    fn set_code_note(&mut self, code_id: u32, note: &[u8]) -> Result<(), Status>;
 
     /// Closes an open code.
     ///
@@ -154,16 +163,17 @@ impl HostDevice for Core<'_> {
         Core::enter_short_code(self, now, valid_seconds, digits).map_err(|status| not_opened(self, status))
     }
 
+    fn set_code_note(&mut self, code_id: u32, note: &[u8]) -> Result<(), Status> {
+        Core::set_code_note(self, code_id, note)
+    }
+
     fn revoke_code(&mut self, now: u64, code_id: u32) -> Result<(), Status> {
         self.revoke_bootstrapping_code(now, code_id)
     }
 
     fn waiting_device(&self, position: u32) -> Result<Option<WaitingDevice>, Status> {
         let request = at_position(self.admission_request(position))?;
-        Ok(request.and_then(|request| {
-            let code_number = KeyReference::new(request.code_number)?;
-            Some(WaitingDevice { device: request.device, code_number })
-        }))
+        Ok(request.map(|request| WaitingDevice { device: request.device, note: CodeNote::read(request.code_note) }))
     }
 
     fn max_waiting_devices(&self) -> u32 {

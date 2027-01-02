@@ -23,7 +23,9 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::{recovery_keys, update_owner_key_in_flight};
 use cpb_conformance::observe::{asks_to_store, first_of_kind, names_kind, relay, required, run_for};
-use cpb_conformance::open_codes::{MOST_CODES, closed_codes, fill_with_issued_codes};
+use cpb_conformance::open_codes::{
+    CodeSource, MOST_CODES, OpenCode, PROPOSED_NAME, closed_codes, code_sources, fill_with_issued_codes,
+};
 use cpb_conformance::runs::run_suite;
 use cpb_conformance::short_codes::short_code_events;
 use cpb_conformance::states::{DeviceState, discard_claim, discards_naming_one_of, message_kind, reach};
@@ -48,8 +50,6 @@ const WATCHED_LENGTHS: u32 = 2;
 const FEW_OUTPUTS: u32 = 32;
 /// The owner key updates made one after the other on a host full of codes.
 const OWNER_KEY_UPDATES: u32 = 2;
-/// The display name the new device proposes when it opens its window.
-const PROPOSED_NAME: &[u8] = b"new device";
 
 /// The host revokes a bootstrapping code it issued: `cpb_core_revoke_bootstrapping_code` returns
 /// `CPB_STATUS_OK` and the host reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` once, naming the code
@@ -107,80 +107,6 @@ enum CodeStands {
     /// The host answered the new device announcement and waits for the bootstrap device
     /// announcement, which the network holds.
     MidBootstrapping,
-}
-
-/// Where a code the host holds open comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CodeSource {
-    /// The host issued it (`cpb_core_issue_bootstrapping_code`).
-    Host,
-    /// The host issued it for one new device, which it names (`cpb_core_issue_bootstrapping_code`).
-    HostForOneDevice,
-    /// The new device issued it and the host took it (`cpb_core_accept_bootstrapping_code`).
-    NewDevice,
-    /// A short code of the new device that a person typed on the host (`cpb_core_enter_short_code`).
-    Typed,
-}
-
-impl CodeSource {
-    /// Whether the host issued the code, which then names the Group of one epoch (format 8.1).
-    const fn is_the_host(self) -> bool {
-        matches!(self, Self::Host | Self::HostForOneDevice)
-    }
-}
-
-/// A code the host holds open: its number there, and the code the new device begins with, none for
-/// a short code, whose registration the new device holds.
-struct OpenCode {
-    code_id: u32,
-    code: Option<Vec<u8>>,
-}
-
-impl OpenCode {
-    /// Opens a code of `source` on `host` for `device`.
-    fn of(world: &mut World, test: &str, source: CodeSource, host: usize, device: usize) -> Result<Self, Failure> {
-        let (call, issued, code) = match source {
-            CodeSource::Host | CodeSource::HostForOneDevice => {
-                let named = world.key_reference_of(device)?;
-                let named = (source == CodeSource::HostForOneDevice).then_some(named.as_slice());
-                let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, named)?;
-                let code = issued.code.clone();
-                (call, issued, Some(code))
-            }
-            CodeSource::NewDevice => {
-                let (call, own_code) = world.issue_device_bootstrapping_code(device)?;
-                step_ok(world, test, "api.md 7.2", call)?;
-                let (call, issued) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &own_code)?;
-                (call, issued, Some(own_code))
-            }
-            CodeSource::Typed => {
-                let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
-                step_ok(world, test, "api.md 7.3", call)?;
-                let (call, issued) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
-                (call, issued, None)
-            }
-        };
-        step_ok(world, test, "api.md 7.2, 7.3", call)?;
-        Ok(Self { code_id: issued.code_id, code })
-    }
-
-    /// `device` begins bootstrapping with the code.
-    fn begin(&self, world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
-        let call = match &self.code {
-            Some(code) => world.start_bootstrapping(device, code, PROPOSED_NAME)?,
-            None => world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?,
-        };
-        step_ok(world, test, "api.md 7.2, 7.3", call)
-    }
-
-    /// The message of the new device that the host waits for once it has answered the first one
-    /// (format 8.4, 8.6).
-    const fn awaited(&self) -> cpb_message_kind {
-        match self.code {
-            Some(_) => cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
-            None => cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
-        }
-    }
 }
 
 /// The host revokes a code, one it issued, one a new device issued or a short code typed on it,
@@ -256,15 +182,6 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
         }
     }
     fail_if_any(TEST, SEED, &failed)
-}
-
-/// A code of each source, with a cipher suite that has it.
-fn code_sources(test: &str) -> Result<Vec<(cpb_cipher_suite, CodeSource)>, Failure> {
-    let suite = run_suite(test)?;
-    let mut sources =
-        [CodeSource::Host, CodeSource::HostForOneDevice, CodeSource::NewDevice].map(|source| (suite, source)).to_vec();
-    sources.extend(short_code_suites().first().map(|suite| (*suite, CodeSource::Typed)));
-    Ok(sources)
 }
 
 /// What came of a bootstrapping with a code: whether the new device was bootstrapped, how many admission

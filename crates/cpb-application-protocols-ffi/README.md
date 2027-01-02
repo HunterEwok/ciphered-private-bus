@@ -48,7 +48,8 @@ The host of a group that answers Membership Request has one more object, `cpb_me
 memory of the size that `cpb_membership_host_size` gives (`cpb_membership_host_init`). It then passes
 each event of the core to `cpb_membership_host_handle_event` in place of `cpb_protocols_handle_event`,
 which that function calls itself: both need the bytes that the event lends. Its configuration repeats
-`max_admission_requests` of the core, because no function of `include/cpb.h` tells it.
+`max_admission_requests` of the core, because no function of `include/cpb.h` tells it. Who brought the
+code of a new device is in the note of its admission request, which `cpb_read_code_note` reads.
 
 What the protocols do, what they leave to the application and what a receiver remembers is in the
 README of the crate `cpb-application-protocols`.

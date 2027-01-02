@@ -9,9 +9,7 @@ use cpb_application_protocols_sys::{
 };
 use cpb_application_protocols_tests::membership::MembershipBody;
 use cpb_application_protocols_tests::membership_calls::{Given, MembershipHost, Storing, config_of};
-use cpb_application_protocols_tests::membership_scenes::{
-    CodeKind, HOST, OTHER, REQUESTER, Scene, as_host, roomy_host,
-};
+use cpb_application_protocols_tests::membership_scenes::{HOST, OTHER, REQUESTER, Scene, as_host, roomy_host};
 use cpb_application_protocols_tests::messages::{Message, code};
 use cpb_application_protocols_tests::protocols::{AT_MOST_ONCE, HostSetup, Offered};
 use cpb_application_protocols_tests::scenes::{code_of, lamp_body, told};
@@ -37,13 +35,16 @@ fn gives(scene: &Scene, call: &str, status: Status, expected: Status) -> Result<
     scene.stand.check_membership(&[], "interface", &expected_text, &format!("{status:?}"), status == expected)
 }
 
-/// The records of two group members: one that is leaving and one that brought the code of a new device.
+/// The longest record of a host that kept in it who brought a code.
+const LONGEST_EARLIER_RECORD: usize = 140;
+
+/// The records of two group members that are leaving.
 fn two_records(scene: &mut Scene) -> Result<Vec<Given>, Failure> {
     scene.is_taken((&["MS-017"], "3.4"), OTHER, &MembershipBody::Leave)?;
-    scene.brings(REQUESTER, CodeKind::Device)?;
+    scene.is_taken((&["MS-017"], "3.4"), REQUESTER, &MembershipBody::Leave)?;
     let records: Vec<Given> = scene.stand.membership_host(HOST)?.records().into_iter().collect();
     let observed = format!("{} records", records.len());
-    scene.stand.check_membership(&["MP-012", "MS-026"], "4.3, 5.2", "two records", &observed, records.len() == 2)?;
+    scene.stand.check_membership(&["MP-012"], "5.2", "two records", &observed, records.len() == 2)?;
     Ok(records)
 }
 
@@ -95,6 +96,12 @@ fn a_host_takes_back_only_its_records() -> Result<(), Failure> {
         ];
         for (what, bytes) in wrong {
             gives(&scene, what, host.load_record(first, &bytes)?, invalid)?;
+        }
+        // Nor one as long as a record that says who brought a code, whatever follows.
+        for length in record.len().saturating_add(1)..=LONGEST_EARLIER_RECORD {
+            let mut bytes = record.clone();
+            bytes.resize(length, 1);
+            gives(&scene, &format!("a record of {length} bytes"), host.load_record(first, &bytes)?, invalid)?;
         }
     }
     gives(&scene, "the first record", host.load_record(first, one)?, OK)?;
@@ -204,7 +211,6 @@ fn a_wiped_host_holds_nothing() -> Result<(), Failure> {
     let mut scene = Scene::plain(test, SEED, roomy_host())?;
     let records = two_records(&mut scene)?;
     let (member, other) = (scene.stand.reference(REQUESTER)?, scene.stand.reference(OTHER)?);
-    let number = scene.admission_requests()?.first().map(|request| request.code_number.clone()).unwrap_or_default();
     let host = scene.stand.membership_host(HOST)?;
     let (status, left) = host.wipe();
     scene.stand.check_membership(
@@ -220,7 +226,6 @@ fn a_wiped_host_holds_nothing() -> Result<(), Failure> {
         ("cpb_membership_host_wipe", again),
         ("cpb_membership_host_allow", host.allow(&member, true, true)?),
         ("cpb_membership_host_load_record", host.load_record(&member, &record)?),
-        ("cpb_membership_host_get_origin", host.origin(&number)?.0),
         ("cpb_membership_host_record_stored", scene.stand.says_stored(HOST, &member, true)?),
         ("cpb_membership_host_keep_member", scene.stand.keep_member(HOST, &other)?),
     ];

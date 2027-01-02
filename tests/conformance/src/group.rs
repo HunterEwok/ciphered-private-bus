@@ -494,6 +494,25 @@ pub fn held_admission_requests(world: &mut World, group: &Group) -> Result<Vec<A
     }
 }
 
+/// Each of `requests`, which a core host gave, has the note kept with its code: in the runs that call this the name that
+/// the new device proposed.
+///
+/// # Errors
+///
+/// A request has another note.
+pub fn has_the_notes(world: &World, test: &str, requests: &[AdmissionRequest]) -> Result<(), Failure> {
+    let other = requests.iter().find(|request| request.code_note != request.proposed_display_name);
+    step(
+        world,
+        test,
+        "api.md 7.2",
+        "cpb_core_get_admission_request gives the note the application kept with the code of the request, also after a \
+         restart",
+        &format!("another note: {other:?}"),
+        other.is_none(),
+    )
+}
+
 /// Of `requests`, the first one of each device key. A host can hold two of one device: it came with two codes, or a
 /// captured host took its bootstrap acknowledgement twice. The group owner admits a key once: no two lines of a
 /// group state have the same `member_key` (format 6.2).
@@ -619,6 +638,7 @@ mod tests {
             device_key: device_key.to_vec(),
             proposed_display_name: code_number.to_vec(),
             code_number: code_number.to_vec(),
+            code_note: Vec::new(),
         }
     }
 

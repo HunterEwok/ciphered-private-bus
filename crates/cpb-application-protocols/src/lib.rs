@@ -42,6 +42,7 @@ mod limits;
 mod log;
 mod logical_device;
 mod membership_host;
+mod membership_note;
 mod membership_record;
 mod membership_request;
 mod message;
@@ -121,8 +122,9 @@ pub use host_device::{CodeNotOpened, HostDevice, WaitingDevice};
 pub use limits::{Exception, Limits, Plan, Tables};
 pub use log::{LogCause, LogRecord};
 pub use logical_device::{DeviceState, GroupData, LogicalDevice, PeerDevice};
-pub use membership_host::{CodeOrigin, HostedMember, MembershipHost, MembershipNotice, MembershipSettings};
-pub use membership_record::{CodeMeans, MAX_MEMBERSHIP_RECORD_LENGTH};
+pub use membership_host::{HostedMember, MembershipHost, MembershipNotice, MembershipSettings};
+pub use membership_note::{CodeMeans, CodeNote, CodeOrigin};
+pub use membership_record::MAX_MEMBERSHIP_RECORD_LENGTH;
 pub use membership_request::{CodeState, MEMBERSHIP_REQUEST};
 pub use message::{
     EXCHANGE_HEADER_LENGTH, ErrorCode, ExchangeId, Execution, MAX_DIAGNOSTIC_LENGTH, MAX_EXCHANGE_NUMBER,

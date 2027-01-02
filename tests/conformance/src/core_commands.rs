@@ -33,6 +33,8 @@ pub const FIRST_DATA_PACKET_NUMBER: u32 = 1;
 pub const IDENTIFIER_NOT_GIVEN: u32 = u32::MAX;
 /// The bytes a command gives as the signature for a request the core never made.
 pub const SIGNATURE_NOT_ASKED_FOR: &[u8] = b"signature nobody asked for";
+/// The note a command gives for a bootstrapping code.
+pub const COMMAND_NOTE: &[u8] = b"who brought the code";
 /// The threshold a command raises a sender's transfer numbers or a transfer's packet numbers to.
 pub const COMMAND_THRESHOLD: u32 = 1;
 /// The payload of a data packet a command sends.
@@ -136,6 +138,8 @@ pub enum Command {
     GenerateDeviceKey,
     /// `cpb_core_set_external_device_key`.
     SetExternalDeviceKey,
+    /// `cpb_core_set_code_note`.
+    SetCodeNote,
     /// `cpb_core_supply_signature`.
     SupplySignature,
     /// `cpb_core_cancel_signature_request`.
@@ -182,8 +186,13 @@ impl Command {
 
     /// The commands of the header that a state of the device may refuse and that no row of C.3
     /// names as an input.
-    pub const BESIDE_THE_TABLE: [Self; 4] =
-        [Self::GenerateDeviceKey, Self::SetExternalDeviceKey, Self::SupplySignature, Self::CancelSignatureRequest];
+    pub const BESIDE_THE_TABLE: [Self; 5] = [
+        Self::GenerateDeviceKey,
+        Self::SetExternalDeviceKey,
+        Self::SetCodeNote,
+        Self::SupplySignature,
+        Self::CancelSignatureRequest,
+    ];
 
     /// The function of `include/cpb.h`.
     #[must_use]
@@ -224,6 +233,7 @@ impl Command {
             Self::CloseShortCodeWindow => "cpb_core_close_short_code_window",
             Self::GenerateDeviceKey => "cpb_core_generate_device_key",
             Self::SetExternalDeviceKey => "cpb_core_set_external_device_key",
+            Self::SetCodeNote => "cpb_core_set_code_note",
             Self::SupplySignature => "cpb_core_supply_signature",
             Self::CancelSignatureRequest => "cpb_core_cancel_signature_request",
         }
@@ -428,6 +438,7 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
         Command::SetExternalDeviceKey => {
             world.set_external_device_key(device, arguments.suite, &arguments.device_key)?
         }
+        Command::SetCodeNote => world.set_code_note(device, IDENTIFIER_NOT_GIVEN, COMMAND_NOTE)?,
         Command::SupplySignature => {
             let signature = SIGNATURE_NOT_ASKED_FOR;
             world.core_command(device, command.function(), |core| {

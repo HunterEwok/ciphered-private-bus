@@ -328,6 +328,10 @@ int cpb_application_protocols_header_test(void)
         const uint8_t *, size_t, cpb_code_state *) =
         cpb_read_code_state;
     (void)cpb_read_code_state_pointer;
+    cpb_protocols_status (*cpb_read_code_note_pointer)(
+        const uint8_t *, size_t, cpb_code_origin *) =
+        cpb_read_code_note;
+    (void)cpb_read_code_note_pointer;
     cpb_protocols_status (*cpb_protocols_send_leave_pointer)(
         cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, cpb_exchange_id *) =
         cpb_protocols_send_leave;
@@ -362,10 +366,6 @@ int cpb_application_protocols_header_test(void)
         cpb_membership_host *, cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, bool) =
         cpb_membership_host_record_stored;
     (void)cpb_membership_host_record_stored_pointer;
-    cpb_protocols_status (*cpb_membership_host_get_origin_pointer)(
-        const cpb_membership_host *, const uint8_t *, size_t, cpb_code_origin *) =
-        cpb_membership_host_get_origin;
-    (void)cpb_membership_host_get_origin_pointer;
     cpb_protocols_status (*cpb_membership_host_poll_notice_pointer)(
         cpb_membership_host *, cpb_membership_notice *) =
         cpb_membership_host_poll_notice;

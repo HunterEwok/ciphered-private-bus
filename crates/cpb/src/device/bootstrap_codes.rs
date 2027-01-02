@@ -18,6 +18,7 @@
 //! | `new_device` | the key reference it names, if it does | no |
 //! | `number` | the code number, `RefHash("CPB code number", code_secret)`; of a short code, that of the `pbkdf_salt` announced last, and none before | no |
 //! | `secret` | `code_secret`, or the digits of a short code and its failed attempts | yes |
+//! | `note` | the note the application keeps with it, for the admission request made with it | no |
 
 use core::fmt;
 
@@ -234,6 +235,46 @@ pub(crate) fn code_number(crypto: &dyn SuiteCrypto, secret: &[u8]) -> Result<Key
     KeyReference::new(number).ok_or(crate::crypto::CryptoError::Length.into())
 }
 
+/// The most bytes of the note of a code (`CPB_MAX_CODE_NOTE_LENGTH`).
+pub const MAX_CODE_NOTE_LENGTH: usize = 80;
+/// The room for the note of a code in this build: only a host keeps one.
+pub(crate) const CODE_NOTE_ROOM: usize = if HostPart::OF_THIS_BUILD.is_some() { MAX_CODE_NOTE_LENGTH } else { 0 };
+
+/// The note the application keeps with a code: bytes that the core does not read and sends to nobody. They are
+/// erased when dropped.
+pub(crate) struct CodeNote {
+    bytes: Zeroizing<[u8; CODE_NOTE_ROOM]>,
+    length: u8,
+}
+
+impl CodeNote {
+    /// No note.
+    fn none() -> Self {
+        Self { bytes: Zeroizing::new([0; CODE_NOTE_ROOM]), length: 0 }
+    }
+
+    /// The note `bytes`; `None` if they are too many.
+    #[must_use]
+    pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
+        let mut note = Self::none();
+        note.bytes.get_mut(..bytes.len())?.copy_from_slice(bytes);
+        note.length = u8::try_from(bytes.len()).ok()?;
+        Some(note)
+    }
+
+    /// Its bytes; none if there is no note.
+    #[must_use]
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        self.bytes.get(..usize::from(self.length)).unwrap_or_default()
+    }
+}
+
+impl fmt::Debug for CodeNote {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("CodeNote").field("length", &self.length).finish_non_exhaustive()
+    }
+}
+
 /// The secret of a code the host keeps open.
 #[derive(Debug)]
 pub(crate) enum OpenSecret {
@@ -263,6 +304,8 @@ pub(crate) struct OpenCode {
     number: KeyReference,
     /// Its secret.
     secret: OpenSecret,
+    /// The note the application keeps with it.
+    note: CodeNote,
     /// Only a host keeps codes open.
     _part: HostPart,
 }
@@ -284,6 +327,12 @@ impl OpenCode {
     #[must_use]
     pub(crate) fn new_device(&self) -> Option<&[u8]> {
         (self.new_device != KeyReference::NONE).then(|| self.new_device.as_bytes())
+    }
+
+    /// The bytes of the note the application keeps with it; none if it keeps no note.
+    #[must_use]
+    pub(crate) fn note(&self) -> &[u8] {
+        self.note.as_bytes()
     }
 
     /// Its code secret; `None` for a short code.
@@ -489,6 +538,7 @@ impl OpenCodes {
             new_device: code.new_device,
             number: code.number,
             secret: code.secret,
+            note: CodeNote::none(),
             _part: code.part,
         });
         self.last_code_id = code_id;
@@ -547,6 +597,16 @@ impl OpenCodes {
     #[must_use]
     pub(crate) fn by_id(table: &[CodeSlot], code_id: u32) -> Option<usize> {
         table.iter().position(|slot| slot.open().is_some_and(|code| code.code_id == code_id))
+    }
+
+    /// Keeps `note` with the open code the host numbered `code_id`, in place of the one kept before; `false` if no
+    /// code of that number is open.
+    pub(crate) fn set_note(table: &mut [CodeSlot], code_id: u32, note: CodeNote) -> bool {
+        let open = table.iter_mut().find_map(|slot| match &mut slot.entry {
+            CodeEntry::Open(code) if code.code_id == code_id => Some(code),
+            CodeEntry::Open(_) | CodeEntry::Free | CodeEntry::Closed(_) => None,
+        });
+        open.map(|code| code.note = note).is_some()
     }
 
     /// The code of slot `slot`, if it is open.

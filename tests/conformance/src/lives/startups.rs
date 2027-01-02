@@ -166,7 +166,11 @@ impl Life {
         }));
         self.storage.set_out(world);
         world.start_device(host, Start::default())?;
-        let (accepted, _) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &code)?;
+        let (accepted, taken) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &code)?;
+        if accepted.is_ok() {
+            let call = world.set_code_note(host, taken.code_id, name.as_bytes())?;
+            step_ok(world, test, "api.md 7.2", call)?;
+        }
         let (key, reference) = (world.device_key(device)?, world.key_reference_of(device)?);
         self.arriving.push(Member { device, key, reference, line: 0, name: name.clone().into_bytes() });
         let mark = world.mark();

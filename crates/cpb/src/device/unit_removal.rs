@@ -518,6 +518,7 @@ fn a_device_admitted_again_is_sent_no_answer_that_its_key_is_not_in_the_group() 
             code_number: &code_number,
             device_key: &nodes[FIRST].public,
             proposed_display_name: DisplayName(ADMITTED_NAME),
+            code_note: &[],
         };
         let mut record = vec![0; longest_admission_request_record(first_suite())];
         let length = encode_admission_request(&request, &mut record).unwrap();

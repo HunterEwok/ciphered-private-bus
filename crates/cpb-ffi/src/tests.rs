@@ -282,6 +282,10 @@ fn constants_of_the_core_are_those_of_the_header() {
         core_api::MAX_TRANSPORT_ADDRESS_LENGTH,
         usize::try_from(defined("CPB_MAX_TRANSPORT_ADDRESS_LENGTH")).unwrap()
     );
+    assert_eq!(
+        cpb::device::bootstrap_codes::MAX_CODE_NOTE_LENGTH,
+        usize::try_from(defined("CPB_MAX_CODE_NOTE_LENGTH")).unwrap()
+    );
     assert_eq!(cpb::device::random::MIN_ENTROPY_LENGTH, usize::try_from(defined("CPB_MIN_ENTROPY_LENGTH")).unwrap());
 }
 

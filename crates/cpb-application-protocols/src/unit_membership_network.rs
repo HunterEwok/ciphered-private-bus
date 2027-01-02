@@ -6,6 +6,7 @@
 
 use cpb::codec::CipherSuite;
 use cpb::device::log::KeyReference;
+use cpb::device::names::RecordKind;
 
 use crate::hash::code_number;
 use crate::membership_request::issued_code_length;
@@ -27,13 +28,17 @@ struct Group {
 impl Group {
     fn new() -> Self {
         let mut network = Network::new();
-        for (device, longest_response) in [(HOST, 0), (PHONE, 1)] {
-            let (core, protocols, _) = network.at(device);
-            protocols.define_protocol(core, ProtocolDefinition::membership_request(longest_response)).unwrap();
-        }
-        let mut host = MembershipHost::new(SETTINGS, entries(1)).unwrap();
-        host.allow(&network.reference(PHONE), true, true).unwrap();
+        define_membership_request(&mut network, PHONE, 1);
+        let host = started_host(&mut network);
         Self { network, host }
+    }
+
+    /// The power of the host failed right after its core stored the new device, and the host starts again with the
+    /// records written before.
+    fn lose_power_after_the_admission_request(&mut self) {
+        self.network.restart_after_record(HOST, RecordKind::AdmissionRequest);
+        self.host = started_host(&mut self.network);
+        self.run();
     }
 
     /// Carries every message, and lets the host take what came of them.
@@ -87,22 +92,45 @@ impl Group {
         CodeState::read(&body).unwrap()
     }
 
-    /// The new device that waits for the decision of the group owner: its key reference and code number.
-    fn waiting(&self) -> (KeyReference, KeyReference) {
+    /// The new device that waits for the decision of the group owner: its key reference, its code number, and the
+    /// note kept with its code.
+    fn waiting(&self) -> (KeyReference, KeyReference, Option<CodeNote>) {
         let request = self.network.devices[HOST].core.admission_request(0).unwrap();
-        (request.device, KeyReference::new(request.code_number).unwrap())
+        (request.device, KeyReference::new(request.code_number).unwrap(), CodeNote::read(request.code_note))
     }
 
-    /// The new device came with the code of `exchange`; the group owner then refuses it.
+    /// The new device came with the code of `exchange`, and a loss of power changes nothing in that; the group owner
+    /// then refuses it.
     fn came_with(&mut self, device: usize, exchange: ExchangeId, means: CodeMeans) {
-        let (waiting, number) = self.waiting();
-        assert_eq!(waiting, self.network.reference(device));
-        let member = self.network.reference(PHONE);
-        assert_eq!(self.host.origin_of(&number), Some(CodeOrigin { member, means }));
-        assert_eq!(self.state(exchange), CodeState::AwaitingDecision);
+        self.waits_with_the_code_of(device, exchange, means);
+        self.lose_power_after_the_admission_request();
+        let number = self.waits_with_the_code_of(device, exchange, means);
         self.network.devices[HOST].core.drop_admission_request(number.as_bytes()).unwrap();
         assert_eq!(self.state(exchange), CodeState::Refused);
     }
+
+    /// Gives the number of the code.
+    fn waits_with_the_code_of(&mut self, device: usize, exchange: ExchangeId, means: CodeMeans) -> KeyReference {
+        let (waiting, number, note) = self.waiting();
+        assert_eq!(waiting, self.network.reference(device));
+        let member = self.network.reference(PHONE);
+        assert_eq!(note, Some(CodeNote { origin: CodeOrigin { member, means }, exchange }));
+        assert_eq!(self.state(exchange), CodeState::AwaitingDecision);
+        number
+    }
+}
+
+fn define_membership_request(network: &mut Network, device: usize, longest_response: u32) {
+    let (core, protocols, _) = network.at(device);
+    protocols.define_protocol(core, ProtocolDefinition::membership_request(longest_response)).unwrap();
+}
+
+/// The host of Membership Request of a device that has just started, which lets the phone bring new devices.
+fn started_host(network: &mut Network) -> MembershipHost<'static> {
+    define_membership_request(network, HOST, 0);
+    let mut host = MembershipHost::new(SETTINGS, entries(1)).unwrap();
+    host.allow(&network.reference(PHONE), true, true).unwrap();
+    host
 }
 
 fn is_empty(body: &[u8]) {
@@ -121,7 +149,7 @@ fn a_code_of_the_new_device_brings_it() {
     let now = group.network.now;
     group.network.devices[door].core.start_bootstrapping(now, &code, NAME).unwrap();
     group.run();
-    // The number that was recorded with the code is the one that the core has for it.
+    // The number by which the host knows the open code of a group member is the one that the core has for it.
     let secret = &code[7..39];
     assert_eq!(Some(group.waiting().1), code_number(CipherSuite::P256ChaCha20Poly1305Sha256, secret));
     group.came_with(door, exchange, CodeMeans::Conveyed);

@@ -34,7 +34,7 @@ pub const CPB_MAX_OBJECT_TEXT_LENGTH: u32 = 255;
 pub const CPB_APPLICATION_DATA_SALT_LENGTH: u32 = 32;
 pub const CPB_MAX_APPLICATION_DATA_ENTRY_NAME_LENGTH: u32 = 255;
 pub const CPB_MAX_APPLICATION_DATA_LENGTH: u32 = 65569;
-pub const CPB_MAX_MEMBERSHIP_RECORD_LENGTH: u32 = 140;
+pub const CPB_MAX_MEMBERSHIP_RECORD_LENGTH: u32 = 2;
 pub const CPB_PROTOCOLS_API_VERSION: u32 = (CPB_PROTOCOLS_API_VERSION_MAJOR << CPB_API_VERSION_MAJOR_SHIFT)
     | (CPB_PROTOCOLS_API_VERSION_MINOR << CPB_API_VERSION_MINOR_SHIFT)
     | CPB_PROTOCOLS_API_VERSION_PATCH;
@@ -2034,6 +2034,7 @@ unsafe extern "C" {
         exchange: *mut cpb_exchange_id,
     ) -> cpb_protocols_status;
     pub fn cpb_read_code_state(body: *const u8, length: usize, state: *mut cpb_code_state) -> cpb_protocols_status;
+    pub fn cpb_read_code_note(note: *const u8, length: usize, origin: *mut cpb_code_origin) -> cpb_protocols_status;
     pub fn cpb_protocols_send_leave(
         protocols: *mut cpb_protocols,
         core: *mut cpb_core,
@@ -2089,12 +2090,6 @@ unsafe extern "C" {
         now: u64,
         member: *const cpb_key_reference,
         stored: bool,
-    ) -> cpb_protocols_status;
-    pub fn cpb_membership_host_get_origin(
-        host: *const cpb_membership_host,
-        code_number: *const u8,
-        length: usize,
-        origin: *mut cpb_code_origin,
     ) -> cpb_protocols_status;
     pub fn cpb_membership_host_poll_notice(
         host: *mut cpb_membership_host,

@@ -219,8 +219,6 @@ fn fuzz_records_of_the_host() -> Result<(), Failure> {
     let total = inputs();
     let mut scene = Scene::plain(test, SEED, roomy_host())?;
     scene.is_taken((&["MS-017"], "3.4"), OTHER, &MembershipBody::Leave)?;
-    scene.brings(REQUESTER, CodeKind::Device)?;
-    let number = scene.admission_requests()?.first().map(|request| request.code_number.clone()).unwrap_or_default();
     let records = scene.stand.membership_host(HOST)?.records();
     let members: Vec<Vec<u8>> = records.keys().cloned().collect();
     let seeds: Vec<Vec<u8>> = records.values().cloned().collect();
@@ -233,7 +231,6 @@ fn fuzz_records_of_the_host() -> Result<(), Failure> {
                     .map_err(|status| Failure::from(format!("no host: {status:?}")))?;
                 let member = one_of(&mut random, &members).cloned().unwrap_or_default();
                 let status = host.load_record(&member, &bytes)?;
-                host.origin(&number)?;
                 while host.poll_notice().map_err(|violation| Failure::from(violation.to_string()))?.is_some() {}
                 let allowed = host.allow(&member, true, true)?;
                 let _ = host.wipe();

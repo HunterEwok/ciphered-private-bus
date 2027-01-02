@@ -19,8 +19,8 @@ use cpb_simulator::interface::EventDetail;
 use cpb_simulator::world::{Happening, SETUP_PACKET_NUMBER};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
-    cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_peer_state, cpb_role, cpb_status,
-    cpb_transfer_direction,
+    CPB_MAX_CODE_NOTE_LENGTH, cpb_core_state, cpb_event_kind, cpb_group_state_source, cpb_peer_state, cpb_role,
+    cpb_status, cpb_transfer_direction,
 };
 
 use crate::at_rest::{said, state_if_any};
@@ -525,7 +525,10 @@ fn codes_open(world: &World, host: usize) -> usize {
     open
 }
 
-/// The host opens as many codes as it has places for, revokes them and does it again. Gives the places.
+/// The longest note an application keeps with a code.
+const LONGEST_NOTE: [u8; CPB_MAX_CODE_NOTE_LENGTH as usize] = [0xFF; CPB_MAX_CODE_NOTE_LENGTH as usize];
+
+/// The host opens as many codes as it has places for, with the longest note each, revokes them and does it again. Gives the places.
 fn load_with_codes(world: &mut World, test: &str, host: usize) -> Result<usize, Failure> {
     let limits = world.devices.get(host).ok_or("no such device")?.config.limits;
     let limit = usize::try_from(limits.max_bootstrapping_codes).unwrap_or(usize::MAX);
@@ -542,6 +545,10 @@ fn load_with_codes(world: &mut World, test: &str, host: usize) -> Result<usize, 
             let (call, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
             if call.is_ok() {
                 issued.push(code.code_id);
+                let noted = world.set_code_note(host, code.code_id, &LONGEST_NOTE)?;
+                if !noted.is_ok() {
+                    found.push(format!("round {round}: the note of code {place} gave {:?}", noted.status));
+                }
             } else {
                 found.push(format!("round {round}: code {place} of {places} gave {:?}", call.status));
             }
@@ -558,8 +565,8 @@ fn load_with_codes(world: &mut World, test: &str, host: usize) -> Result<usize, 
         test,
         requirements: &[],
         section: "format 8.1; api.md 7.2, 10",
-        expected: "at rest a host opens as many bootstrapping codes as max_bootstrapping_codes has places for, and \
-                   again once these are revoked",
+        expected: "at rest a host opens as many bootstrapping codes as max_bootstrapping_codes has places for, with a note \
+                   of CPB_MAX_CODE_NOTE_LENGTH bytes each, and again once these are revoked",
         strength: Strength::Required,
     };
     let is_right = found.is_empty();

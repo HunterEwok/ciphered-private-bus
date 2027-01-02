@@ -345,8 +345,9 @@ stack whole each time, not only in its deepest case. Sealing or opening a packet
 small part that this work uses. The erasing goes as far as a library can: it reaches neither the
 registers of the processor, nor the stack above the call, which is the application's, nor what an
 interrupt or the operating system saved of either. It holds for the build profiles `release` and
-`microcontroller` on the targets whose stack is measured; a build with other optimization, or for
-another processor, may use more stack than is erased.
+`microcontroller` on the targets whose stack is measured; a build with other optimization, with its
+crates compiled in another number of pieces, or for another processor, may use more stack than is
+erased.
 
 ## 3. Life of a Core
 

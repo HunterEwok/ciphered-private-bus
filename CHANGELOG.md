@@ -47,11 +47,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   call of `cpb_core_wipe` and the functions for owner keys kept as bytes do so too. Before, copies of a private
   key, of a private number of a signature and of the state of the random generator could stay on the stack after
   a call, also after `cpb_core_wipe`. The erasing needs no more stack than the build states, but such a call now
-  uses that stack whole each time. Sealing and opening a packet erase 2 to 15 KB, which the time of a packet does
-  not show on a 64-bit x86 processor; a new session and a new group state take up to 3 percent longer there with
-  the cipher suite 0x0001, and up to 9 percent in a build for computers with the cipher suites 0x0003 and 0x0004.
-  The registers of the processor and the stack of the application are not erased, and the promise holds for the
-  build profiles `release` and `microcontroller` on the measured targets (`docs/spec/api.md`, Section 2.7).
+  uses that stack whole each time. On a 64-bit x86 processor a packet takes 1 to 2 percent longer, a new session
+  and a new group state up to 3 percent longer with the cipher suite 0x0001, and up to 8 percent in a build for
+  computers with the cipher suites 0x0003 and 0x0004. The registers of the processor and the stack of the
+  application are not erased. The promise holds for the build profiles `release` and `microcontroller` of this
+  repository on the measured processors: 64-bit x86, 64-bit Arm, Arm Cortex-M4F and 32-bit RISC-V
+  (`docs/spec/api.md`, Section 2.7).
+- The profile `release` compiles each crate in one piece, and the crate `p256` in two, as the library is compiled
+  when its stack is measured: in more pieces a call used more stack than was erased after it. The library for a
+  microcontroller built with `release` is 9 to 10 percent smaller for it. A Rust program that uses the crates
+  directly sets the same `codegen-units` in its own profile (`crates/cpb-ffi/README.md`).
 
 ### Fixed
 

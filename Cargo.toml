@@ -86,14 +86,14 @@ panic = "abort"
 # otherwise and use more of the stack than the library erases (crates/cpb/src/stack.rs).
 codegen-units = 1
 
-# For a microcontroller with little flash (crates/cpb-ffi/README.md, "A smaller library"): the crates
-# of this workspace are optimized for size, and the whole library at once. The dependencies, which are
-# the cryptography, stay optimized for speed. Every check of the release profile stays.
 # In one piece the compiler for x86-64 does not inline the multiplication in the field of P-256, and a new session takes
 # a third more time. In many pieces it takes more stack on a microcontroller. The stack is measured with the two pieces.
 [profile.release.package.p256]
 codegen-units = 2
 
+# For a microcontroller with little flash (crates/cpb-ffi/README.md, "A smaller library"): the crates
+# of this workspace are optimized for size, and the whole library at once. The dependencies, which are
+# the cryptography, stay optimized for speed. Every check of the release profile stays.
 [profile.microcontroller]
 inherits = "release"
 opt-level = "z"
@@ -102,9 +102,9 @@ lto = true
 [profile.microcontroller.package."*"]
 opt-level = 3
 
-# This crate of the workspace is a dependency in all but its place: the C library mldsa-native.
 [profile.microcontroller.package.p256]
 codegen-units = 1
 
+# This crate of the workspace is a dependency in all but its place: the C library mldsa-native.
 [profile.microcontroller.package.ciphered-private-bus-lowmem]
 opt-level = 3

@@ -259,6 +259,9 @@ build. A release build shows only a short phrase, and the option `--error-detail
 there too. In every build each error that is shown goes into the log with its cause. If there is no
 log yet, or it cannot be written, the cause is shown.
 
+What the program only waits for, such as a host that does not listen yet, is told without the word
+`error`; its cause is shown and logged in the same way.
+
 Strangers can make the core refuse as many messages as they like. Of such messages, and of
 connections that fail, the log takes at most 100 of each kind a minute and then says how many it left out. When
 it has 4 MiB, it becomes `log.old` in the place of the one before, and a new one begins.

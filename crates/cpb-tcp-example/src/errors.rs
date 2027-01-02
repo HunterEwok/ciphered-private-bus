@@ -105,8 +105,31 @@ impl Errors {
     /// Shows `failure` on `screen` and logs it. If the log does not take it, the cause is shown in
     /// every build, since it would be lost.
     pub(crate) fn show_on(&mut self, failure: &Failure, screen: &mut dyn Write) -> io::Result<()> {
-        let logged = self.write_log(&format!("error: {}\n{}", failure.phrase, failure.cause));
-        writeln!(screen, "error: {}", failure.phrase)?;
+        self.put_on(failure, ERROR_MARK, ERROR_MARK, screen)
+    }
+
+    /// Tells on the standard error output what the program waits for, which is no error yet: the
+    /// phrase of `failure` says it, and its cause says why.
+    pub(crate) fn tell_wait(&mut self, failure: &Failure) {
+        // As in `show`.
+        let _ = self.tell_wait_on(failure, &mut io::stderr().lock());
+    }
+
+    /// The same on `screen`. The phrase stands there without a mark; the log and the cause are those
+    /// of an error.
+    pub(crate) fn tell_wait_on(&mut self, failure: &Failure, screen: &mut dyn Write) -> io::Result<()> {
+        self.put_on(failure, "", WAIT_MARK, screen)
+    }
+
+    fn put_on(
+        &mut self,
+        failure: &Failure,
+        mark_on_screen: &str,
+        mark_in_log: &str,
+        screen: &mut dyn Write,
+    ) -> io::Result<()> {
+        let logged = self.write_log(&format!("{mark_in_log}{}\n{}", failure.phrase, failure.cause));
+        writeln!(screen, "{mark_on_screen}{}", failure.phrase)?;
         if self.details == Details::Shown || logged.is_err() {
             for line in failure.cause.to_string().lines() {
                 writeln!(screen, "  {line}")?;
@@ -118,6 +141,12 @@ impl Errors {
         Ok(())
     }
 }
+
+/// What stands before the phrase of an error, on the screen and in the log.
+const ERROR_MARK: &str = "error: ";
+
+/// What stands in the log before the phrase of something the program waits for.
+const WAIT_MARK: &str = "waiting: ";
 
 #[cfg(test)]
 #[path = "unit_errors.rs"]

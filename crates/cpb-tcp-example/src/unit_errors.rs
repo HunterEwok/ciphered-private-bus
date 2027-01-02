@@ -55,6 +55,23 @@ fn a_cause_that_no_log_takes_is_shown_in_every_build() {
 }
 
 #[test]
+fn what_the_program_waits_for_is_not_called_an_error_and_its_cause_is_kept() {
+    let directory = TestDirectory::new("wait-told");
+    let mut errors = Errors::new(Details::InLogOnly);
+    errors.open_log(&directory.path().join("log")).unwrap();
+    let mut screen = Vec::new();
+    errors.tell_wait_on(&failure(), &mut screen).unwrap();
+    assert_eq!(String::from_utf8(screen).unwrap(), "The other device does not answer.\n");
+    let log = std::fs::read_to_string(directory.path().join("log")).unwrap();
+    assert!(log.contains("waiting: The other device does not answer.") && log.contains(CAUSE), "{log}");
+
+    let mut errors = Errors::new(Details::Shown);
+    let mut screen = Vec::new();
+    errors.tell_wait_on(&failure(), &mut screen).unwrap();
+    assert_eq!(String::from_utf8(screen).unwrap(), format!("The other device does not answer.\n  {CAUSE}\n"));
+}
+
+#[test]
 fn a_cause_names_the_type_the_code_and_the_text() {
     let status = Cause::LogicalDevice { status: Status::Capacity, record: "a table is full".to_owned() };
     assert_eq!(status.to_string(), "cpb::Status, CPB_STATUS_CAPACITY (17): a table is full");

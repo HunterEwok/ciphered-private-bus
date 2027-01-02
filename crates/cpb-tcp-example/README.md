@@ -11,42 +11,127 @@ choice, and another application may choose differently.
 
 ## Try it
 
-Build the program, on both computers if there are two, with
-`cargo build --release -p cpb-tcp-example`. Cargo puts the program `cpb-tcp-example` into the
-directory `release` of its target directory. In the commands below `192.0.2.1` stands for the
-address of the first computer and `47700` for any free port on it. On one computer, use `127.0.0.1`
-for both devices.
+Two terminals on one computer are enough, and two computers work the same way. Each computer needs
+macOS or Linux and [Rust](https://www.rust-lang.org/tools/install) 1.89 or later. Each of the two
+blocks below is one command: paste it whole.
 
-1. On the first computer, make a group. The device becomes its host.
+### The first device
 
-   ```sh
-   cpb-tcp-example init-host --data server --owner owner --recovery recovery --name Server
-   ```
+The first device makes a group and becomes its host. Paste this into the first terminal:
 
-   Then put the directory `recovery` into a safe place away from this computer: no other command
-   reads it. If the program is stopped before it has made the group, the same command goes on.
+```sh
+cargo install --locked --git https://github.com/HunterEwok/ciphered-private-bus cpb-tcp-example &&
+mkdir -p cpb-try && cd cpb-try &&
+cpb-tcp-example init-host --data server --owner owner --recovery recovery --name Server &&
+cpb-tcp-example issue-code --data server --owner owner --listen 0.0.0.0:47700 &&
+cpb-tcp-example run --data server --listen 0.0.0.0:47700
+```
 
-2. On the first computer, ask for a code for one new device. The program waits for the device.
+| Line | What it does |
+| --- | --- |
+| `cargo install` | Builds the program and puts it into the directory of Cargo for programs, `~/.cargo/bin` |
+| `mkdir`, `cd` | Makes the directory `cpb-try`, in which the program keeps its files, and enters it |
+| `init-host` | Makes a group whose host is this device, with the owner key and the recovery key |
+| `issue-code` | Prints a code for one new device, waits for the device and asks whether to add it |
+| `run` | Connects the devices and takes the commands of the person |
 
-   ```sh
-   cpb-tcp-example issue-code --data server --owner owner --listen 0.0.0.0:47700
-   ```
+The terminal shows the code and waits:
 
-3. On the second computer, join. The program asks for the code; the first computer then shows the
-   new device and asks whether to add it.
+```text
+The group "Example group" is made. Its host is this device, "Server".
+Keep the directory of the owner apart from the devices: whoever has it decides who is in the group.
+Keep the directory of the recovery key apart from both: it is the remedy if the owner key is lost or stolen.
+Listening at 0.0.0.0:47700.
+The code for one new device, to be used within 10 minutes. Whoever has it can ask to join:
+(a long line of hexadecimal digits)
+```
 
-   ```sh
-   cpb-tcp-example join --data laptop --name Laptop --peer 192.0.2.1:47700
-   ```
+### The second device
 
-4. Connect the devices, first the one that listens.
+Paste this into a second terminal of the same computer. On another computer, first put the address
+of the first computer in the place of `127.0.0.1`, twice. Port 47700 of the first computer has to
+be reachable from there.
 
-   ```sh
-   cpb-tcp-example run --data server --listen 0.0.0.0:47700
-   cpb-tcp-example run --data laptop --peer 192.0.2.1:47700
-   ```
+```sh
+cargo install --locked --git https://github.com/HunterEwok/ciphered-private-bus cpb-tcp-example &&
+mkdir -p cpb-try && cd cpb-try &&
+cpb-tcp-example join --data laptop --name Laptop --peer 127.0.0.1:47700 &&
+cpb-tcp-example run --data laptop --peer 127.0.0.1:47700
+```
 
-While `run` is running, the person types commands:
+| Line | What it does |
+| --- | --- |
+| `join` | Asks for the code, makes the key of this device and asks the host to add the device |
+| `run` | Connects to the host and takes the commands of the person |
+
+The program asks for the code. Copy it from the first terminal, paste it and press Enter:
+
+```text
+Please paste the code that the host shows, and press Enter.
+```
+
+The first terminal then shows the new device. Type `yes` there:
+
+```text
+A new device asks to join. It calls itself "Laptop".
+Its key is d2f86c8ed6deb0424ddcdf9354bafd8592562f1aa8867e5012af467023b05f6b.
+Add it to the group? Type yes or no.
+yes
+The device is added. Every other device learns it when this host runs.
+```
+
+Both programs go on by themselves and connect. The second terminal shows:
+
+```text
+This device is in the group. Go on with run.
+Connecting to 127.0.0.1:47700.
+Type help for the commands.
+TCP connection with 127.0.0.1:47700 opened.
+Connected on the bus: "Server".
+```
+
+If it says meanwhile that the address does not answer yet, the first program has not begun to
+listen again; the second one goes on trying.
+
+### Commands
+
+Now either terminal takes commands. These are typed in the second terminal; under each stands the
+answer of the program.
+
+```text
+echo
+"Server": the bytes came back after 0 ms
+describe
+"Server": the device says of itself:
+  manufacturer "Ciphered Private Bus"
+  model "TCP example"
+  software version "1.0.0-rc.3"
+  kind of device computer
+  operating system "ubuntu"
+  operating system version "24.04"
+  protocol 0x0001, Echo
+  protocol 0x0002, Device Description
+  protocol 0x0003, Transfer Receipt
+  protocol 0xf001, "com.example.cpb-tcp.note"
+  protocol 0xf002, "com.example.cpb-tcp.text"
+request Water the plants
+"Server": the note is shown; it is number 1 there
+send hello from the laptop
+The text is on its way. Type receipt to ask whether it arrived.
+receipt
+"Server": the text "hello from the laptop" arrived whole
+```
+
+The first terminal shows what came, and takes commands too:
+
+```text
+Note 1 of "Laptop": "Water the plants"
+"Laptop" sent a text: "hello from the laptop"
+members
+The group "Example group" has 2 devices:
+"Server", key a6d89f6aa12719a4..., the host
+"Laptop", key d2f86c8ed6deb042...
+```
 
 | Command | What it does | Application protocol |
 | --- | --- | --- |
@@ -57,10 +142,37 @@ While `run` is running, the person types commands:
 | `receipt` | Asks whether the last text arrived | Transfer Receipt |
 | `peers`, `use NUMBER` | Lists the connected devices, chooses one | |
 | `members` | Lists all devices of the group, on the host only: another device knows only itself and the devices it has met | |
+| `help` | Lists the commands | |
 | `quit` | Ends the session | |
 
+### Later
+
+The group and both devices stay in the directory `cpb-try`. To connect them again, start only
+`run` in each terminal, first the one that listens:
+
+```sh
+cd cpb-try &&
+cpb-tcp-example run --data server --listen 0.0.0.0:47700
+```
+
+```sh
+cd cpb-try &&
+cpb-tcp-example run --data laptop --peer 127.0.0.1:47700
+```
+
+One more device joins in the same way. Stop `run` on the host and start `issue-code` and then `run`
+there, as in the first block; on the new device start `join` and `run` with a directory and a name
+of its own.
+
+To remove everything, delete the directory `cpb-try` and run `cargo uninstall cpb-tcp-example`.
+For a group that is to be kept, put the directory `recovery` into a safe place away from the
+computer instead: no other command reads it.
+
+### When a program is stopped
+
 Either `run` can be stopped at any time, also with Ctrl-C or by a loss of power, and started
-again: the other one connects again by itself. A code that `issue-code` printed ends with that
+again: the other one connects again by itself. If `init-host` is stopped before it has made the
+group, the same command goes on. A code that `issue-code` printed ends with that
 program. A new device that has used it waits for the decision all the same: started again,
 `issue-code` asks about that device, and `join` goes on without a code. If `issue-code` was stopped
 after the decision, before the group owner had signed it, `run` says so and needs `--owner` once to

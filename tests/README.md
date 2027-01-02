@@ -18,6 +18,7 @@ A second set of tests checks an implementation of the
 | `tests/simulator/` | the group simulator | Rust |
 | `tests/conformance/` | the tests of the bus from the text | Rust |
 | `tests/application-protocols.toml` | every requirement of the application protocols, and the tests that check it | TOML |
+| `tests/object-transfer.toml` | every requirement of the application protocol Object Transfer, and the tests that check it | TOML |
 | `tests/cpb-application-protocols-sys/` | the declarations of `include/cpb_application_protocols.h` and the check of their layout | Rust, written by `tools/make_ffi.py` from `include/cpb_application_protocols.toml` |
 | `tests/application-protocols/` | the tests of the application protocols from the text | Rust |
 | `tests/stub/` | a library of each header that does nothing on the bus | C, written by `tools/make_ffi.py` |
@@ -27,8 +28,8 @@ A second set of tests checks an implementation of the
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
 | `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner with the owner keys, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
-| `tools/cpb_application_protocols.py` | a second reader and writer of the messages of the application protocols | Python |
-| `tools/make_application_protocol_vectors.py`, `vectors/application-protocols/` | the message vectors of the application protocols | Python, JSON, `vectors/application-protocols-schema.json` |
+| `tools/cpb_application_protocols.py`, `tools/cpb_object_transfer.py` | a second reader and writer of the messages of the application protocols, and of those of Object Transfer with application data | Python |
+| `tools/make_application_protocol_vectors.py`, `tools/make_object_transfer_vectors.py`, `vectors/application-protocols/` | the vectors of the application protocols | Python, JSON, `vectors/application-protocols-schema.json`, `vectors/object-transfer-schema.json` |
 | `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
 | `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
 | `tools/extract_source_vectors.py`, `vectors/sources/` | the vectors that the defining texts print, and a few key pairs of the published tests of the NIST ACVP server and of OpenSSL, copied from those texts by a program | Python, JSON |
@@ -205,8 +206,8 @@ cd tests && CPB_PYTHON=/tmp/cpb-crypto/bin/python CPB_LIBRARY_DIR=/tmp/cpb-stub 
 ## Tests of the Application Protocols
 
 `tests/application-protocols/` checks an implementation of the
-[application protocols](../docs/spec/application-protocols.md) through
-`include/cpb_application_protocols.h`, over the core of the same library: one static library has the
+[application protocols](../docs/spec/application-protocols.md), with
+[Object Transfer](../docs/spec/object-transfer.md), through `include/cpb_application_protocols.h`, over the core of the same library: one static library has the
 functions of both headers. The simulator runs the devices, with the network, the time, the
 nonvolatile memory and the power failures of the tests of the bus, and the library of the protocols
 stands on the core of a device as an application puts it there. Beside such a device stands one that
@@ -218,8 +219,10 @@ answer to no request, and it sees each message as it is on the bus.
 with a key word of BCP 14; every other sentence of Sections 2 to 7 that says what a device discards,
 sends or executes; every row of the tables of outcomes (Section 3.5), of the responder (3.6), of
 errors (3.9), of receipts (6.1) and of failures (Appendix B); and every example of Appendix A.
+`tests/object-transfer.toml` has the same rows for Object Transfer, whose tables are those of Sections 3
+to 5, 6.4, 7 and 8 and of Appendix B.
 `outside`, `awaits` and `not_reached` mean what they mean in `tests/requirements.toml`, and
-`.github/scripts/check_protocol_requirements.py` checks the table as described above for the other one.
+`.github/scripts/check_protocol_requirements.py` checks both tables as described above for the other one.
 
 `tests/application-protocols/tests/schedules.rs` plays random schedules of three devices: requests
 of both modes, copies, answers and refusals in any order, notifications, questions about transfers,
@@ -227,7 +230,8 @@ packets lost, repeated and delivered late, new sessions, restarts and new group 
 judge compares what each side reports with what the other did: no request of the mode at most once is
 executed twice, a response is the one its responder gave, an exchange has one outcome, no notification
 is given twice, and no receipt calls a transfer complete whose last packet was never sent. `fuzz_messages.rs` changes the bytes of
-messages, and the second reader of the tests says what a device has to do with each. Both take their
+messages, and `fuzz_objects.rs` those of the requests and responses of Object Transfer and of application
+data, and the second reader of the tests says what a device has to do with each. All of them take their
 number of inputs from `CPB_FUZZ_INPUTS` and their seed from `CPB_FUZZ_SEED`, or a fixed one without it, and
 a finding begins with the variables that repeat it, as one of the fuzzers of the bus does.
 
@@ -236,12 +240,14 @@ first that the library supports. With `--suite application-protocols --cipher-su
 `tools/run_tests.py` runs every test in each suite named there, and the name of the suite stands beside that of
 the test. CI runs them in the quick suites for every pull request and in 0x0002 and 0x0005 every night.
 
-Each vector of `vectors/application-protocols/` is the bytes of one message and what its receiver
+Each vector of `vectors/application-protocols/messages.json` is the bytes of one message and what its receiver
 does: it takes it, with the value it reads, discards it, answers `malformed_request`, or ends the
 exchange with the outcome "response not understood". The examples of Appendix A are read from the
 document; the others are written by hand in `tools/make_application_protocol_vectors.py`, and the reader
 of `tools/cpb_application_protocols.py` must agree with every one before the file is written. The tests
-in Rust have a reader of their own, which has to agree too, and give each vector to the library.
+in Rust have a reader of their own, which has to agree too, and give each vector to the library. The
+vectors of Object Transfer are written and read in the same way by `tools/make_object_transfer_vectors.py`
+and `tools/cpb_object_transfer.py`.
 
 A test that needs a library that works on the bus is marked
 `#[ignore = "needs an implementation of include/cpb_application_protocols.h"]`; the others run on the

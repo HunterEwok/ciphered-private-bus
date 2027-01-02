@@ -34,11 +34,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# The table of the requirements of each suite, and the document a row is of unless it names one.
+# The tables of the requirements of each suite, each with the document a row is of unless it names one.
 CORE_SUITE = "core"
 REQUIREMENTS = {
-    CORE_SUITE: (ROOT / "tests" / "requirements.toml", "format"),
-    "application-protocols": (ROOT / "tests" / "application-protocols.toml", "application-protocols.md"),
+    CORE_SUITE: ((ROOT / "tests" / "requirements.toml", "format"),),
+    "application-protocols": tuple(
+        (ROOT / "tests" / f"{name}.toml", f"{name}.md") for name in ("application-protocols", "object-transfer")
+    ),
 }
 INTERFACE = ROOT / "docs" / "spec" / "api.toml"
 COMMIT_NAME_DIGITS = 40
@@ -239,13 +241,11 @@ def rows_that_say(suite: str, field: str) -> list[list[object]]:
     what: `outside` of those no test can check through the interface, `not_reached` of the part their
     tests do not reach."""
     rows = []
-    path, document = REQUIREMENTS[suite]
-    with path.open("rb") as handle:
-        requirements = tomllib.load(handle)
-    for kind_rows in requirements.values():
-        for row in kind_rows:
-            party = row.get("party", "core")
-            if row.get(field) and party in LIBRARY_PARTIES:
+    for path, document in REQUIREMENTS[suite]:
+        with path.open("rb") as handle:
+            requirements = tomllib.load(handle)
+        for row in (row for kind_rows in requirements.values() for row in kind_rows):
+            if row.get(field) and row.get("party", "core") in LIBRARY_PARTIES:
                 place = f"{row.get('document', document)} {row.get('section', row.get('state', ''))}"
                 rows.append([row["id"], place, row[field]])
     return rows

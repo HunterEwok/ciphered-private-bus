@@ -295,6 +295,15 @@ impl<'a> Reader<'a> {
         self.array().map(u32::from_be_bytes)
     }
 
+    /// A field of eight bytes.
+    ///
+    /// # Errors
+    ///
+    /// Fewer are left.
+    pub fn number_u64(&mut self) -> Result<u64, String> {
+        self.array().map(u64::from_be_bytes)
+    }
+
     /// A byte string with a length of one byte.
     ///
     /// # Errors

@@ -2,7 +2,8 @@
 
 Test vectors for an implementation of Ciphered Private Bus: byte strings and what the
 [message format](../docs/spec/format.md) and the
-[application protocols](../docs/spec/application-protocols.md) say an implementation does with them.
+[application protocols](../docs/spec/application-protocols.md), with
+[Object Transfer](../docs/spec/object-transfer.md), say an implementation does with them.
 Every file is JSON, those of the format one for each cipher suite, and names the section of the text
 behind each case. Byte strings are lowercase hexadecimal.
 
@@ -10,7 +11,7 @@ behind each case. Byte strings are lowercase hexadecimal.
 | --- | --- | --- |
 | `format/` | messages, packet contents and structures, and whether a receiver takes them, with the value it reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.6 | `schema.json` |
 | `crypto/` | what the algorithms of a cipher suite give where the format uses them: the key schedule, references, binders, signatures, key encapsulation, packets and the exchange of the short bootstrapping code; and the owner key pairs that seeds determine ([interface](../docs/spec/api.md), Section 8.1) | `crypto-schema.json` |
-| `application-protocols/` | messages of the application protocols and what their receiver does with them | `application-protocols-schema.json` |
+| `application-protocols/` | messages of the application protocols and what their receiver does with them, application data and object hashes | `application-protocols-schema.json` for `messages.json`, `object-transfer-schema.json` for `object-transfer.json` |
 | `sources/` | the examples that the texts defining the algorithms print (RFCs and drafts), each with the section it comes from, and key pairs from the published tests of the NIST ACVP server and of OpenSSL | none: one file for each text |
 
 A signature or an encapsulation in these files is an input to signature verification or `Decap`.
@@ -83,7 +84,7 @@ encapsulation under the label `"CPB encapsulation reference"`, Nh bytes (Section
 
 ## Vectors of the Application Protocols
 
-A vector of `application-protocols/` is one message: `bytes` is what the data packets of its transfer
+A vector of `application-protocols/messages.json` is one message: `bytes` is what the data packets of its transfer
 carry, one after another, in a transfer of the protocol `application_protocol`. The number 0xF001 stands
 for a protocol for private use that has the form Request and Response and takes every body. `outcome` says
 what the receiver does ([application protocols](../docs/spec/application-protocols.md)):
@@ -101,6 +102,17 @@ yet, of a request the vector fits. The responder can send to the requester and h
 the fields of the message, with the body of a protocol of the document in its own fields; bytes a later
 version may add after the fields (Section 2.3) are not in it. `diagnostic` is `null` where the receiver
 ignores the one it was sent (Section 3.9).
+
+`application-protocols/object-transfer.json` holds the vectors of the application protocol
+[Object Transfer](../docs/spec/object-transfer.md), in three lists. Section numbers here are of that document:
+
+- `messages`: messages of protocol 0x0004, read as those of `messages.json`. `hash_length` is the length
+  of an object hash in the cipher suite the message is for. `answers` names, for a response whose reading
+  needs it, the request it answers. With `outcome` `not_supported` the responder answers the request with
+  this error (Section 8).
+- `application_data`: the bytes of application data (Section 6.1). With `accept` they are well formed and
+  hold `value`; with `malformed` they are not.
+- `object_hashes`: the object hash of `content` (Section 2.3) in `cipher_suite`.
 
 ## Cryptographic Vectors of the Bus
 

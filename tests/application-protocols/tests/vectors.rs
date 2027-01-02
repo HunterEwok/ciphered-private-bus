@@ -4,8 +4,6 @@
 //! The message vectors of `vectors/application-protocols/`: what the second reader and the library do with
 //! each.
 
-use std::path::PathBuf;
-
 use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_notifications_taken, cpb_request_mode};
 use cpb_application_protocols_tests::messages::{
     DEVICE_DESCRIPTION, Description, ECHO, EXCHANGE_HEADER_LENGTH, Entry, ExchangeId, Message, Reader, Request,
@@ -15,7 +13,8 @@ use cpb_application_protocols_tests::protocols::{Definition, Detail, ModeRule, S
 use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, told, told_outcome};
 use cpb_application_protocols_tests::stand::{LAMP, Stand, everything, lamp};
 use cpb_application_protocols_tests::test_name;
-use cpb_conformance::json::{self, Value};
+use cpb_application_protocols_tests::vector_files::{list, number, text, vector_file};
+use cpb_conformance::json::Value;
 use cpb_conformance::{Claim, Failure, Strength, check};
 use cpb_simulator::World;
 
@@ -51,20 +50,6 @@ struct Vector {
     fate: Fate,
     /// The receiver ignores the diagnostic of this error.
     ignores_diagnostic: bool,
-}
-
-fn text(value: &Value, name: &str) -> Result<String, Failure> {
-    let found = value.get(name).and_then(Value::as_text);
-    found.map(str::to_owned).ok_or_else(|| Failure::from(format!("no text {name:?} in a vector")))
-}
-
-fn number<Number: TryFrom<i128>>(value: &Value, name: &str) -> Result<Number, Failure> {
-    let found = value.get(name).and_then(Value::as_number).and_then(|number| Number::try_from(number).ok());
-    found.ok_or_else(|| Failure::from(format!("no number {name:?} in a vector")))
-}
-
-fn list<'a>(value: &'a Value, name: &str) -> Result<&'a [Value], Failure> {
-    value.get(name).and_then(Value::as_array).ok_or_else(|| Failure::from(format!("no list {name:?} in a vector")))
 }
 
 /// The bytes of a body from its fields in the file.
@@ -129,9 +114,7 @@ fn message_of(protocol: u16, value: &Value) -> Result<Message, Failure> {
 
 /// Every vector of the file.
 fn vectors() -> Result<Vec<Vector>, Failure> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/application-protocols/messages.json");
-    let content = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let file = json::parse(&content).map_err(|error| format!("{error:?}"))?;
+    let file = vector_file("messages.json")?;
     let mut read = Vec::new();
     for vector in list(&file, "vectors")? {
         let protocol = number(vector, "application_protocol")?;

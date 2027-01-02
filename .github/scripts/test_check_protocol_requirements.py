@@ -6,6 +6,7 @@
 import copy
 import tomllib
 import unittest
+from typing import Any
 
 import check_protocol_requirements as checker
 
@@ -102,13 +103,48 @@ tests = ["{TEST}"]
 """
 
 
+OBJECTS_DOCUMENT = """# Objects
+
+## 3. Messages
+
+A device answers at once. It waits for nobody.
+
+### 3.1. Offer
+
+| Answer | What it means |
+| --- | --- |
+| `noted` | it took note |
+"""
+OBJECTS_TABLE = f"""
+[[statement]]
+id = "OS-001"
+section = "3"
+phrase = "A device answers at once."
+tests = ["{TEST}"]
+
+[[table_row]]
+id = "OL-001"
+section = "3.1"
+first_cell = "`noted`"
+tests = ["{TEST}"]
+"""
+
+
+def tables(table: dict[str, Any], objects_table: str = OBJECTS_TABLE) -> list[checker.Checked]:
+    """The table of the test and that of another document."""
+    return [
+        checker.Checked(checker.APPLICATION_PROTOCOLS, DOCUMENT, table),
+        checker.Checked(checker.OBJECT_TRANSFER, OBJECTS_DOCUMENT, tomllib.loads(objects_table)),
+    ]
+
+
 class CheckTest(unittest.TestCase):
     def setUp(self) -> None:
         self.table = tomllib.loads(TABLE)
         self.files = copy.copy(FILES)
 
     def result(self) -> checker.Result:
-        return checker.check(self.table, DOCUMENT, self.files)
+        return checker.check(tables(self.table), self.files)
 
     def assert_error(self, part: str) -> None:
         errors = self.result().errors
@@ -123,7 +159,7 @@ class CheckTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 table = tomllib.loads(TABLE)
                 del table[kind]
-                result = checker.check(table, DOCUMENT, {})
+                result = checker.check([checker.Checked(checker.APPLICATION_PROTOCOLS, DOCUMENT, table)], {})
                 self.assertTrue(result.missing)
                 self.assertTrue(all(row.startswith(f"[[{kind}]]") for row in result.missing))
                 self.assertTrue(all(tomllib.loads(row) for row in result.missing))
@@ -178,9 +214,28 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.result().errors, [])
 
     def test_only_rules_state_requirements_without_a_key_word(self) -> None:
-        texts = [requirement.text for requirement in checker.requirements_of(DOCUMENT)]
+        texts = [requirement.text for requirement in checker.requirements_of(checker.APPLICATION_PROTOCOLS, DOCUMENT)]
         self.assertNotIn("A device discards nothing here.", texts)
         self.assertNotIn("This sentence says nothing.", texts)
+
+    def test_each_document_has_its_own_words_tables_and_identifiers(self) -> None:
+        found = checker.requirements_of(checker.OBJECT_TRANSFER, OBJECTS_DOCUMENT)
+        self.assertEqual(
+            [(requirement.kind, requirement.text) for requirement in found],
+            [("statement", "A device answers at once."), ("table_row", "`noted`")],
+        )
+        result = checker.check(tables(self.table, OBJECTS_TABLE.replace("OS-001", "S-001")), self.files)
+        self.assertTrue(any("is not OS-<three digits>" in error for error in result.errors))
+
+    def test_a_section_is_looked_for_in_the_document_it_is_cited_of(self) -> None:
+        self.files[TEST_PATH] += "/// Requirement: OL-001\n// object-transfer.md 3.1, 3\n"
+        self.assertEqual(self.result().errors, [])
+        self.files[TEST_PATH] += "// object-transfer.md 3.5\n"
+        self.assert_error("cites section 3.5, which object-transfer.md does not have")
+
+    def test_the_tables_of_the_repository_have_no_identifier_twice(self) -> None:
+        leads = [specification.lead for specification in checker.SPECIFICATIONS]
+        self.assertEqual(len(leads), len(set(leads)))
 
 
 if __name__ == "__main__":

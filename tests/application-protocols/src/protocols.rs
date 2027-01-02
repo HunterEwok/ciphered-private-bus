@@ -62,6 +62,15 @@ pub struct Definition {
     pub longest_transfer: u32,
 }
 
+/// How a device takes part in Object Transfer.
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectSetup {
+    /// Whether it takes offers, reads and results.
+    pub answers: bool,
+    /// The most data packets of a range it asks for.
+    pub longest_response: u32,
+}
+
 /// How a device takes part in Device Description.
 #[derive(Clone, Copy, Debug)]
 pub struct DescriptionSetup {
@@ -105,6 +114,8 @@ pub struct Setup {
     pub description: Option<DescriptionSetup>,
     /// Transfer Receipt, and whether it answers.
     pub receipt: Option<bool>,
+    /// Object Transfer.
+    pub objects: Option<ObjectSetup>,
     /// The manufacturer, the model and the software version.
     pub texts: [Option<&'static str>; 3],
     /// Its kind and its operating system; without them it is left to state neither.
@@ -540,6 +551,15 @@ impl Protocols {
                 unsafe { sys::cpb_protocols_define_transfer_receipt(object, core, answers) }
             });
             calls.push(("cpb_protocols_define_transfer_receipt", status));
+        }
+        if let Some(objects) = setup.objects {
+            let status = self.call(|object, core| {
+                // SAFETY: the object and its core are live.
+                unsafe {
+                    sys::cpb_protocols_define_object_transfer(object, core, objects.answers, objects.longest_response)
+                }
+            });
+            calls.push(("cpb_protocols_define_object_transfer", status));
         }
         for definition in &setup.definitions {
             calls.push(("cpb_protocols_define_protocol", self.define_protocol(definition)));

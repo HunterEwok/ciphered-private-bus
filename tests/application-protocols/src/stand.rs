@@ -30,6 +30,7 @@ use cpb_sys::{
 };
 
 use crate::messages::{ExchangeId, Message, Request, TransferName, packet_count, packets};
+use crate::objects::OBJECT_TRANSFER;
 use crate::protocols::{
     Cause, Definition, DescriptionSetup, Detail, Ended, ModeRule, Offered, Protocols, ProtocolsEvent, ProtocolsLog,
     Setup, configuration,
@@ -142,6 +143,7 @@ pub fn everything() -> Setup {
             longest_notification: LONGEST_NOTIFICATION,
         }),
         receipt: Some(true),
+        objects: None,
         texts: [Some("Example"), Some("Lamp 2"), None],
         kind: None,
         definitions: vec![lamp(), sensor(), files()],
@@ -182,15 +184,15 @@ pub struct Stand {
 }
 
 /// A call into the protocols: the object, its core and the time of the world.
-type Command<'a> = &'a mut dyn FnMut(*mut cpb_protocols, *mut cpb_core, u64) -> cpb_protocols_status;
+pub(crate) type Command<'a> = &'a mut dyn FnMut(*mut cpb_protocols, *mut cpb_core, u64) -> cpb_protocols_status;
 
 /// A pointer to bytes for the library: NULL for none, as the header asks.
-fn pointer_to<Item>(items: &[Item]) -> *const Item {
+pub(crate) fn pointer_to<Item>(items: &[Item]) -> *const Item {
     if items.is_empty() { std::ptr::null() } else { items.as_ptr() }
 }
 
 /// The device as the library takes its name.
-fn key_reference(bytes: &[u8]) -> Result<cpb_key_reference, Failure> {
+pub(crate) fn key_reference(bytes: &[u8]) -> Result<cpb_key_reference, Failure> {
     let mut reference = cpb_key_reference::default();
     let place = reference.bytes.get_mut(..bytes.len()).ok_or("a key reference that is too long")?;
     place.copy_from_slice(bytes);
@@ -253,7 +255,12 @@ impl Stand {
             made: Vec::new(),
             read: BTreeSet::new(),
         });
-        let forms = [crate::messages::ECHO, crate::messages::DEVICE_DESCRIPTION, crate::messages::TRANSFER_RECEIPT];
+        let forms = [
+            crate::messages::ECHO,
+            crate::messages::DEVICE_DESCRIPTION,
+            crate::messages::TRANSFER_RECEIPT,
+            OBJECT_TRANSFER,
+        ];
         let forms = forms.into_iter().chain([LAMP, SENSOR]).collect();
         let begin = world.mark();
         let mut stand = Self { test: test.to_owned(), parties: parties.collect(), begin, forms, group, world };
@@ -349,7 +356,25 @@ impl Stand {
         observed: &str,
         held: bool,
     ) -> Result<(), Failure> {
-        self.check_as(Strength::Required, (rows, section), expected, observed, held)
+        let section = format!("application-protocols.md {section}");
+        self.check_as(Strength::Required, (rows, &section), expected, observed, held)
+    }
+
+    /// Checks one sentence of docs/spec/object-transfer.md.
+    ///
+    /// # Errors
+    ///
+    /// The library did not do what a required sentence says.
+    pub fn check_object(
+        &self,
+        rows: &[&str],
+        section: &str,
+        expected: &str,
+        observed: &str,
+        held: bool,
+    ) -> Result<(), Failure> {
+        let section = format!("object-transfer.md {section}");
+        self.check_as(Strength::Required, (rows, &section), expected, observed, held)
     }
 
     /// Checks a sentence the document recommends: a miss is a deviation.
@@ -365,7 +390,8 @@ impl Stand {
         observed: &str,
         held: bool,
     ) -> Result<(), Failure> {
-        self.check_as(Strength::Recommended, (rows, section), expected, observed, held)
+        let section = format!("application-protocols.md {section}");
+        self.check_as(Strength::Recommended, (rows, &section), expected, observed, held)
     }
 
     fn check_as(
@@ -376,8 +402,7 @@ impl Stand {
         observed: &str,
         held: bool,
     ) -> Result<(), Failure> {
-        let section = format!("application-protocols.md {section}");
-        let claim = Claim { test: &self.test, requirements, section: &section, expected, strength };
+        let claim = Claim { test: &self.test, requirements, section, expected, strength };
         check(&self.world, claim, observed, held)
     }
 
@@ -392,7 +417,12 @@ impl Stand {
 
     /// Makes a call into the protocols of a member and answers what follows; what the member sends stays
     /// in flight.
-    fn call(&mut self, party: usize, name: &str, command: Command<'_>) -> Result<cpb_protocols_status, Failure> {
+    pub(crate) fn call(
+        &mut self,
+        party: usize,
+        name: &str,
+        command: Command<'_>,
+    ) -> Result<cpb_protocols_status, Failure> {
         let now = self.world.now;
         let status = self.protocols(party)?.call(|object, core| command(object, core, now));
         let position = self.position(party)?;
@@ -401,7 +431,7 @@ impl Stand {
     }
 
     /// As `call`, for a call that makes an identifier: checks that it is new (Section 3.3).
-    fn call_making(
+    pub(crate) fn call_making(
         &mut self,
         party: usize,
         name: &str,

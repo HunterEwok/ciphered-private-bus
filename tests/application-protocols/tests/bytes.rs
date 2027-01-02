@@ -65,15 +65,6 @@ fn device_of_the_examples(with_receipts: bool) -> Setup {
     }
 }
 
-/// Brings a member to the session with `boot_count`.
-fn reach_boot_count(stand: &mut Stand, party: usize, boot_count: u32) -> Result<(), Failure> {
-    while stand.state(party)?.boot_count < boot_count {
-        stand.new_session(party)?;
-    }
-    let reached = stand.state(party)?.boot_count;
-    stand.check(&[], "A", "the device is in the session of the examples", &reached.to_string(), reached == boot_count)
-}
-
 /// Sends the bytes of an example to the library and compares the whole message that comes back.
 fn is_answered(stand: &mut Stand, row: &str, protocol: u16, request: &str, response: &str) -> Result<(), Failure> {
     let (request, response) = (from_hex(request)?, from_hex(response)?);
@@ -95,8 +86,8 @@ fn is_answered(stand: &mut Stand, row: &str, protocol: u16, request: &str, respo
 fn the_library_answers_as_the_examples_do() -> Result<(), Failure> {
     let test = test_name!("the_library_answers_as_the_examples_do");
     let mut stand = Stand::plain_asker(test, SEED, device_of_the_examples(false))?;
-    reach_boot_count(&mut stand, ANSWERER, ANSWERER_BOOT_COUNT)?;
-    reach_boot_count(&mut stand, ASKER, ASKER_BOOT_COUNT)?;
+    stand.reach_boot_count(ANSWERER, ANSWERER_BOOT_COUNT)?;
+    stand.reach_boot_count(ASKER, ASKER_BOOT_COUNT)?;
     is_answered(&mut stand, "E-001", ECHO, ECHO_REQUEST, ECHO_RESPONSE)?;
     is_answered(&mut stand, "E-002", DEVICE_DESCRIPTION, DESCRIPTION_REQUEST, DESCRIPTION_RESPONSE)?;
     stand.plain_bytes(ASKER, ANSWERER, LAMP, &from_hex(LAMP_REQUEST)?)?;
@@ -129,8 +120,8 @@ fn the_library_gives_the_receipt_of_the_example() -> Result<(), Failure> {
     while stand.state(ASKER)?.group_state_number < GROUP_STATE_NUMBER {
         stand.next_group_state(&[cpb_conformance::manage::Change::GroupName(b"group of the examples")])?;
     }
-    reach_boot_count(&mut stand, ANSWERER, ANSWERER_BOOT_COUNT)?;
-    reach_boot_count(&mut stand, ASKER, ASKER_BOOT_COUNT)?;
+    stand.reach_boot_count(ANSWERER, ANSWERER_BOOT_COUNT)?;
+    stand.reach_boot_count(ASKER, ASKER_BOOT_COUNT)?;
     while stand.plain_payloads((ASKER, ANSWERER), FILES, 1, &[b"file".to_vec()])? < TRANSFER_NUMBER {}
     stand.settle()?;
     is_answered(&mut stand, "E-003", TRANSFER_RECEIPT, RECEIPT_REQUEST, RECEIPT_RESPONSE)?;
@@ -169,7 +160,7 @@ fn outcome_of(stand: &mut Stand, protocol: u16, request: &str, response: &str) -
 fn the_library_takes_the_answers_of_the_examples() -> Result<(), Failure> {
     let test = test_name!("the_library_takes_the_answers_of_the_examples");
     let mut stand = Stand::plain_answerer(test, SEED, everything())?;
-    reach_boot_count(&mut stand, ASKER, ASKER_BOOT_COUNT.saturating_add(1))?;
+    stand.reach_boot_count(ASKER, ASKER_BOOT_COUNT.saturating_add(1))?;
     let ended = outcome_of(&mut stand, ECHO, ECHO_REQUEST, ECHO_RESPONSE)?;
     let held = ended.as_ref().is_some_and(|ended| ended.outcome == cpb_exchange_outcome::CPB_EXCHANGE_OUTCOME_ECHO);
     stand.check(&["E-001"], "A.1", "the data came back", &told_outcome(ended.as_ref()), held)?;

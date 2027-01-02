@@ -1,0 +1,486 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/HunterEwok/ciphered-private-bus/vectors/object-transfer-schema.json",
+ "title": "Vectors of the application protocol Object Transfer of Ciphered Private Bus",
+ "description": "The vectors of docs/spec/object-transfer.md: messages and what a receiver does with them, application data and whether they are malformed, and object hashes. Written by tools/make_object_transfer_vectors.py.",
+ "type": "object",
+ "required": [
+  "$schema",
+  "messages",
+  "application_data",
+  "object_hashes"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "$schema": {
+   "const": "../object-transfer-schema.json"
+  },
+  "messages": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "$ref": "#/$defs/message_vector"
+   }
+  },
+  "application_data": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "$ref": "#/$defs/data_vector"
+   }
+  },
+  "object_hashes": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "$ref": "#/$defs/hash_vector"
+   }
+  }
+ },
+ "$defs": {
+  "hex": {
+   "type": "string",
+   "pattern": "^([0-9a-f]{2})*$"
+  },
+  "object": {
+   "description": "ObjectHash (Section 2.3): 32 or 48 bytes.",
+   "type": "string",
+   "pattern": "^([0-9a-f]{64}|[0-9a-f]{96})$"
+  },
+  "exchange": {
+   "description": "ExchangeId of the form.",
+   "type": "object",
+   "required": [
+    "boot_count",
+    "exchange_number"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "boot_count": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    },
+    "exchange_number": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    }
+   }
+  },
+  "offer": {
+   "description": "OfferRequestBody (Section 3.1).",
+   "type": "object",
+   "required": [
+    "operation",
+    "object",
+    "object_length",
+    "name",
+    "media_type"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "operation": {
+     "const": "offer"
+    },
+    "object": {
+     "$ref": "#/$defs/object"
+    },
+    "object_length": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 18446744073709551615
+    },
+    "name": {
+     "type": "string",
+     "maxLength": 255
+    },
+    "media_type": {
+     "type": "string",
+     "maxLength": 255
+    }
+   }
+  },
+  "read": {
+   "description": "ReadRequestBody (Section 3.2).",
+   "type": "object",
+   "required": [
+    "operation",
+    "object",
+    "offset",
+    "length"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "operation": {
+     "const": "read"
+    },
+    "object": {
+     "$ref": "#/$defs/object"
+    },
+    "offset": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 18446744073709551615
+    },
+    "length": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 4294967295
+    }
+   }
+  },
+  "result": {
+   "description": "ResultRequestBody (Section 3.3); a result that is not assigned is read as abandoned.",
+   "type": "object",
+   "required": [
+    "operation",
+    "object",
+    "result"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "operation": {
+     "const": "result"
+    },
+    "object": {
+     "$ref": "#/$defs/object"
+    },
+    "result": {
+     "enum": [
+      "stored",
+      "mismatch",
+      "abandoned"
+     ]
+    }
+   }
+  },
+  "answer": {
+   "description": "OfferResponseBody (Section 3.1); an answer that is not assigned is read as noted.",
+   "type": "object",
+   "required": [
+    "answer"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "answer": {
+     "enum": [
+      "noted",
+      "stored_already",
+      "declined",
+      "too_long"
+     ]
+    }
+   }
+  },
+  "range": {
+   "description": "ReadResponseBody (Section 3.2).",
+   "type": "object",
+   "required": [
+    "object_length",
+    "data"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "object_length": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 18446744073709551615
+    },
+    "data": {
+     "$ref": "#/$defs/hex"
+    }
+   }
+  },
+  "request_body": {
+   "oneOf": [
+    {
+     "$ref": "#/$defs/offer"
+    },
+    {
+     "$ref": "#/$defs/read"
+    },
+    {
+     "$ref": "#/$defs/result"
+    }
+   ]
+  },
+  "value": {
+   "oneOf": [
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "responder_boot_count",
+      "max_response_length",
+      "body"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "request"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "responder_boot_count": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 4294967295
+      },
+      "max_response_length": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 4294967295
+      },
+      "body": {
+       "$ref": "#/$defs/request_body"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "body"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "response"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "body": {
+       "oneOf": [
+        {
+         "$ref": "#/$defs/answer"
+        },
+        {
+         "$ref": "#/$defs/range"
+        },
+        {
+         "description": "The empty body of the response to a result.",
+         "const": ""
+        }
+       ]
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "code",
+      "diagnostic"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "error"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "code": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 65535
+      },
+      "diagnostic": {
+       "type": "string",
+       "maxLength": 255
+      }
+     }
+    }
+   ]
+  },
+  "message_vector": {
+   "type": "object",
+   "required": [
+    "id",
+    "section",
+    "hash_length",
+    "bytes",
+    "outcome"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9.-]+$"
+    },
+    "section": {
+     "description": "The section of docs/spec/object-transfer.md the case follows from.",
+     "type": "string",
+     "pattern": "^([0-9]+|A)(\\.[0-9]+)?$"
+    },
+    "hash_length": {
+     "description": "Nh, the length of the hash of the cipher suite, with which the message is read.",
+     "enum": [
+      32,
+      48
+     ]
+    },
+    "answers": {
+     "description": "The request that a response or an error answers.",
+     "$ref": "#/$defs/request_body"
+    },
+    "bytes": {
+     "$ref": "#/$defs/hex"
+    },
+    "outcome": {
+     "description": "accept: the receiver takes the message and reads value. discard: it discards the message without an answer. not_supported, malformed_request: the responder answers with this error (Section 3). response_not_understood: this is the outcome of the exchange (Section 3.2).",
+     "enum": [
+      "accept",
+      "discard",
+      "not_supported",
+      "malformed_request",
+      "response_not_understood"
+     ]
+    },
+    "value": {
+     "$ref": "#/$defs/value"
+    }
+   },
+   "if": {
+    "properties": {
+     "outcome": {
+      "const": "accept"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "value"
+    ]
+   },
+   "else": {
+    "properties": {
+     "value": false
+    }
+   }
+  },
+  "data_vector": {
+   "type": "object",
+   "required": [
+    "id",
+    "section",
+    "bytes",
+    "outcome"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9.-]+$"
+    },
+    "section": {
+     "description": "The section of docs/spec/object-transfer.md the case follows from.",
+     "type": "string",
+     "pattern": "^([0-9]+|A)(\\.[0-9]+)?$"
+    },
+    "bytes": {
+     "$ref": "#/$defs/hex"
+    },
+    "outcome": {
+     "description": "accept: the data are well formed and have the entries of value. malformed: they are not (Section 6.1).",
+     "enum": [
+      "accept",
+      "malformed"
+     ]
+    },
+    "value": {
+     "description": "ApplicationData (Section 6.1).",
+     "type": "object",
+     "required": [
+      "salt",
+      "entries"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "salt": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{64}$"
+      },
+      "entries": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "required": [
+         "name",
+         "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+         "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.-]{1,255}$"
+         },
+         "value": {
+          "$ref": "#/$defs/hex"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "if": {
+    "properties": {
+     "outcome": {
+      "const": "accept"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "value"
+    ]
+   },
+   "else": {
+    "properties": {
+     "value": false
+    }
+   }
+  },
+  "hash_vector": {
+   "description": "The object hash of a content in a cipher suite (Section 2.3).",
+   "type": "object",
+   "required": [
+    "id",
+    "section",
+    "cipher_suite",
+    "content",
+    "object"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9.-]+$"
+    },
+    "section": {
+     "description": "The section of docs/spec/object-transfer.md the case follows from.",
+     "type": "string",
+     "pattern": "^([0-9]+|A)(\\.[0-9]+)?$"
+    },
+    "cipher_suite": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 65535
+    },
+    "content": {
+     "$ref": "#/$defs/hex"
+    },
+    "object": {
+     "$ref": "#/$defs/object"
+    }
+   }
+  }
+ }
+}

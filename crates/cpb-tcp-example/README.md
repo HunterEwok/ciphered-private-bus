@@ -97,55 +97,80 @@ listen again; the second one goes on trying.
 
 ### Commands
 
-Now either terminal takes commands. These are typed in the second terminal; under each stands the
-answer of the program.
+Now either terminal takes commands. In each block below the first line is what the person types
+in the second terminal, and the lines marked with `>` are the answer. The program itself prints no
+mark.
+
+Ask the other device to send some bytes back:
 
 ```text
 echo
-"Server": the bytes came back after 0 ms
-describe
-"Server": the device says of itself:
-  manufacturer "Ciphered Private Bus"
-  model "TCP example"
-  software version "1.0.0-rc.3"
-  kind of device computer
-  operating system "ubuntu"
-  operating system version "24.04"
-  protocol 0x0001, Echo
-  protocol 0x0002, Device Description
-  protocol 0x0003, Transfer Receipt
-  protocol 0xf001, "com.example.cpb-tcp.note"
-  protocol 0xf002, "com.example.cpb-tcp.text"
-request Water the plants
-"Server": the note is shown; it is number 1 there
-send hello from the laptop
-The text is on its way. Type receipt to ask whether it arrived.
-receipt
-"Server": the text "hello from the laptop" arrived whole
+> "Server": the bytes came back after 0 ms
 ```
 
-The first terminal shows what came, and takes commands too:
+Ask it what it is:
 
 ```text
-Note 1 of "Laptop": "Water the plants"
-"Laptop" sent a text: "hello from the laptop"
-members
-The group "Example group" has 2 devices:
-"Server", key a6d89f6aa12719a4..., the host
-"Laptop", key d2f86c8ed6deb042...
+describe
+> "Server": the device says of itself:
+>   manufacturer "Ciphered Private Bus"
+>   model "TCP example"
+>   software version "1.0.0-rc.3"
+>   kind of device computer
+>   operating system "ubuntu"
+>   operating system version "24.04"
+>   protocol 0x0001, Echo
+>   protocol 0x0002, Device Description
+>   protocol 0x0003, Transfer Receipt
+>   protocol 0xf001, "com.example.cpb-tcp.note"
+>   protocol 0xf002, "com.example.cpb-tcp.text"
 ```
+
+Ask it to show a note. The first terminal shows `Note 1 of "Laptop": "Water the plants"`.
+
+```text
+request Water the plants
+> "Server": the note is shown; it is number 1 there
+```
+
+Send it a text, then ask whether the text arrived. The first terminal shows
+`"Laptop" sent a text: "hello from the laptop"`.
+
+```text
+send hello from the laptop
+> The text is on its way. Type receipt to ask whether it arrived.
+receipt
+> "Server": the text "hello from the laptop" arrived whole
+```
+
+In the first terminal, list the devices of the group:
+
+```text
+members
+> The group "Example group" has 2 devices:
+> "Server", key a6d89f6aa12719a4..., the host
+> "Laptop", key d2f86c8ed6deb042...
+```
+
+All the commands:
 
 | Command | What it does | Application protocol |
 | --- | --- | --- |
 | `echo` | Asks the other device to send some bytes back | Echo |
-| `describe` | Asks it what it is and which operating system it runs | Device Description |
-| `request TEXT` | Asks it to show a note, at most once; it answers with the number of notes it has shown | one of the program, in the form Request and Response |
-| `send TEXT` | Sends it a text without an answer | one of the program, a transfer |
+| `describe` | Asks it what it is and which system it runs | Device Description |
+| `request TEXT` | Asks it to show a note, at most once | Request and Response |
+| `send TEXT` | Sends it a text without an answer | A transfer |
 | `receipt` | Asks whether the last text arrived | Transfer Receipt |
-| `peers`, `use NUMBER` | Lists the connected devices, chooses one | |
-| `members` | Lists all devices of the group, on the host only: another device knows only itself and the devices it has met | |
+| `peers` | Lists the connected devices | |
+| `use NUMBER` | Chooses one of them | |
+| `members` | Lists all devices of the group | |
 | `help` | Lists the commands | |
 | `quit` | Ends the session | |
+
+`request` and `send` use two protocols of the program's own. The first has the form Request and
+Response, and its answer is the number of notes that the other device has shown; the second is a
+transfer. `members` works on the host only: another device knows only itself and the devices it
+has met.
 
 ### Later
 
@@ -166,9 +191,8 @@ One more device joins in the same way. Stop `run` on the host and start `issue-c
 there, as in the first block; on the new device start `join` and `run` with a directory and a name
 of its own.
 
-To remove everything, delete the directory `cpb-try` and run `cargo uninstall cpb-tcp-example`.
 For a group that is to be kept, put the directory `recovery` into a safe place away from the
-computer instead: no other command reads it.
+computer: no other command reads it.
 
 ### When a program is stopped
 
@@ -181,6 +205,17 @@ after the decision, before the group owner had signed it, `run` says so and need
 finish it.
 
 What is typed before `issue-code` has shown the new device does not count as an answer.
+
+### Remove everything
+
+End both programs with `quit`. Then paste this into a terminal that is in the directory `cpb-try`,
+on each computer. It deletes the group with its keys and the devices, and removes the program.
+
+```sh
+cd .. &&
+rm -r cpb-try &&
+cargo uninstall cpb-tcp-example
+```
 
 ## Files
 

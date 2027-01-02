@@ -24,6 +24,8 @@ use crate::memory::ProtocolsHandle;
 use crate::structures::*;
 use crate::tests::{defined, enumerated};
 
+/// The third device that the tests start, by its place in the network.
+const SPEAKER: usize = 2;
 const NO_EXCHANGE: ExchangeIdFields = ExchangeIdFields { boot_count: 0, exchange_number: 0 };
 const NO_DEVICE: KeyReferenceFields = KeyReferenceFields { length: 0, bytes: [0; 64] };
 const CODE_SECONDS: u32 = 600;
@@ -55,13 +57,12 @@ fn numbers(exchange: ExchangeIdFields) -> (u64, u64) {
 }
 
 /// A host in memory of its own.
-fn new_host() -> (Memory, *mut MembershipHostHandle) {
-    let config = host_config();
+fn new_host(config: &MembershipHostConfigFields) -> (Memory, *mut MembershipHostHandle) {
     let size = cpb_membership_host_size(MAX_MEMBERS);
     let mut memory = Memory::new(size);
     let mut host = null_mut();
     // SAFETY: the pointers are to values of this function, and the memory outlives the host.
-    ok(unsafe { cpb_membership_host_init(&raw mut host, memory.start(), size, &raw const config) });
+    ok(unsafe { cpb_membership_host_init(&raw mut host, memory.start(), size, config) });
     (memory, host)
 }
 
@@ -70,6 +71,8 @@ struct Group {
     network: Network,
     _memory: Memory,
     host: *mut MembershipHostHandle,
+    /// The group member that asks the host.
+    asker: usize,
     /// The record stored last.
     record: Vec<u8>,
 }
@@ -82,7 +85,7 @@ type Send<'a> =
 impl Group {
     fn new() -> Self {
         let mut network = Network::new();
-        let (memory, host) = new_host();
+        let (memory, host) = new_host(&host_config());
         for (device, longest_response) in [(LAMP, 0), (PHONE, 1)] {
             let (protocols, core, ..) = network.at(device);
             // SAFETY: the handles are live.
@@ -92,12 +95,12 @@ impl Group {
         // SAFETY: the host is live.
         ok(unsafe { cpb_membership_host_allow(host, &raw const phone, true, true) });
         network.devices[LAMP].host = host;
-        Self { network, _memory: memory, host, record: Vec::new() }
+        Self { network, _memory: memory, host, asker: PHONE, record: Vec::new() }
     }
 
     /// The record the host gives, stored as `stored` says; whether there was one.
     fn store_record(&mut self, stored: bool) -> bool {
-        let (protocols, core, phone, now) = self.network.at(LAMP);
+        let (protocols, core, _, now) = self.network.at(LAMP);
         let (mut member, mut length) = (NO_DEVICE, 0);
         let mut record = [NOT_ZERO; MAX_MEMBERSHIP_RECORD_LENGTH];
         // SAFETY: the handles are live and the pointers are to values of this function.
@@ -110,7 +113,7 @@ impl Group {
             ok(status);
             ok(cpb_membership_host_record_stored(self.host, protocols, core, now, &raw const member, stored));
         }
-        assert!(same_device(&member, &phone));
+        assert!(same_device(&member, &self.network.devices[self.asker].reference));
         assert!(record[length..].iter().all(|byte| *byte == NOT_ZERO), "nothing is written past the record");
         self.record = record[..length].to_vec();
         true
@@ -143,17 +146,17 @@ impl Group {
         }
     }
 
-    /// The phone sends a request, whose name is returned.
+    /// The member that asks sends a request, whose name is returned.
     fn send(&self, send: Send<'_>) -> ExchangeIdFields {
-        let (protocols, core, host, now) = self.network.at(PHONE);
+        let (protocols, core, host, now) = self.network.at(self.asker);
         let mut exchange = NO_EXCHANGE;
         ok(send(protocols, core, now, &raw const host, &raw mut exchange));
         exchange
     }
 
-    /// The response to `exchange` that the phone has.
+    /// The response to `exchange` that this member has.
     fn response(&self, exchange: ExchangeIdFields) -> Vec<u8> {
-        let event = self.network.devices[PHONE].event();
+        let event = self.network.devices[self.asker].event();
         assert_eq!(numbers(event.exchange), numbers(exchange));
         // SAFETY: the kind, which the outcome below comes with, names the member.
         let ended = unsafe { event.detail.exchange_ended };
@@ -161,7 +164,7 @@ impl Group {
         bytes_of(ended.response)
     }
 
-    /// The phone sends a request, and the host answers it.
+    /// The member that asks sends a request, and the host answers it.
     fn ask(&mut self, send: Send<'_>) -> (ExchangeIdFields, Vec<u8>) {
         let exchange = self.send(send);
         self.run();
@@ -222,7 +225,7 @@ impl Group {
         of_the_phone(origin_of(self.host, &number));
         assert!(origin_of(self.host, &NO_CODE).is_none());
         // After a restart the record says it.
-        let (_memory, restarted) = new_host();
+        let (_memory, restarted) = new_host(&host_config());
         // SAFETY: the host is live and the pointers are to values of the test.
         ok(unsafe {
             cpb_membership_host_load_record(restarted, &raw const phone, self.record.as_ptr(), self.record.len())
@@ -263,6 +266,72 @@ fn a_code_of_the_host_brings_the_new_device() {
     group.code_is(exchange, "OPEN");
     group.bootstrap(door, &code);
     group.came_with(door, exchange, "OBTAINED");
+}
+
+/// The application gives each event to both functions, which the header tells it not to do.
+#[test]
+#[cfg_attr(miri, ignore = "the bootstrapping of a device takes many minutes under Miri")]
+fn an_event_given_to_both_functions_is_taken_once() {
+    let mut group = Group::new();
+    group.network.devices[LAMP].gives_events_to_both = true;
+    let door = group.network.add_new_device();
+    let (exchange, code) = group.code_of_the_host();
+    group.bootstrap(door, &code);
+    group.came_with(door, exchange, "OBTAINED");
+    assert!(group.network.devices[LAMP].log().is_empty());
+}
+
+/// The application tells the host of none or of more admission requests than the core holds.
+#[test]
+#[cfg_attr(miri, ignore = "the bootstrapping of a device takes many minutes under Miri")]
+fn another_number_of_admission_requests_loses_no_device_that_waits() {
+    for told in [0, CORE_LIMITS.max_admission_requests + 1] {
+        let mut group = Group::new();
+        let door = group.network.add_new_device();
+        let (exchange, code) = group.code_of_the_host();
+        group.bootstrap(door, &code);
+        let (_memory, host) = new_host(&MembershipHostConfigFields { max_admission_requests: told, ..host_config() });
+        let phone = group.network.devices[PHONE].reference;
+        // SAFETY: the host is live and the pointers are to values of the test.
+        ok(unsafe {
+            cpb_membership_host_load_record(host, &raw const phone, group.record.as_ptr(), group.record.len())
+        });
+        group.host = host;
+        group.network.devices[LAMP].host = host;
+        group.came_with(door, exchange, "OBTAINED");
+    }
+}
+
+/// The application tells the host of more admission requests than the core has room for.
+#[test]
+#[cfg_attr(miri, ignore = "the bootstrapping of a device takes many minutes under Miri")]
+fn a_code_that_the_core_has_no_room_for_waits_for_the_decision_on_another() {
+    let mut group = Group::new();
+    let config =
+        MembershipHostConfigFields { max_admission_requests: CORE_LIMITS.max_admission_requests + 1, ..host_config() };
+    let (_memory, host) = new_host(&config);
+    group.host = host;
+    group.network.devices[LAMP].host = host;
+    let (door, window) = (group.network.add_new_device(), group.network.add_new_device());
+    let speaker = &group.network.devices[SPEAKER];
+    // SAFETY: the handles are live.
+    ok(unsafe { cpb_protocols_define_membership_request(speaker.protocols, speaker.core, 1) });
+    let mut exchanges = Vec::new();
+    for (asker, new_device) in [(PHONE, door), (SPEAKER, window)] {
+        group.asker = asker;
+        let member = group.network.devices[asker].reference;
+        // SAFETY: the host is live and the pointer is to a value of the test.
+        ok(unsafe { cpb_membership_host_allow(host, &raw const member, true, true) });
+        let (exchange, code) = group.code_of_the_host();
+        group.bootstrap(new_device, &code);
+        exchanges.push(exchange);
+    }
+    // The speaker asks: its code is open, and the core holds the door alone.
+    group.code_is(exchanges[1], "OPEN");
+    let number = group.number_of_the_code_of(door);
+    group.asker = PHONE;
+    group.code_is(exchanges[0], "AWAITING_DECISION");
+    assert!(origin_of(group.host, &number).is_some());
 }
 
 #[test]
@@ -476,7 +545,7 @@ fn each_function_of(
 fn a_host_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function() {
     let (_core_memory, core) = new_core(LAMP);
     let (_protocols_memory, protocols) = new_protocols(core);
-    let (_memory, host) = new_host();
+    let (_memory, host) = new_host(&host_config());
     let mut unmade = Memory::new(size_of::<u64>());
     // SAFETY: the host is live.
     ok(unsafe { cpb_membership_host_wipe(host) });
@@ -494,7 +563,7 @@ fn a_host_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function()
 
 #[test]
 fn the_pointers_of_a_host_are_checked() {
-    let (_memory, host) = new_host();
+    let (_memory, host) = new_host(&host_config());
     let (mut member, mut length, mut record) = (NO_DEVICE, 0, [0; MAX_MEMBERSHIP_RECORD_LENGTH]);
     let unreadable = KeyReferenceFields { length: 65, ..SOMEONE };
     let mut origin: CodeOriginFields = empty();

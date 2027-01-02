@@ -401,6 +401,8 @@ fn application_data_are_changed_and_read() {
     let both = changed(&first, LAMP_NAME, Some(&[]), &ANOTHER_SALT).unwrap();
     assert_eq!(changed(&first, CHAT_NAME, Some(b"en"), &ANOTHER_SALT), Err(S::Empty.value()));
     assert_eq!(changed(&first, LAMP_NAME, Some(b"1"), &SALT), Err(S::InvalidArgument.value()));
+    assert_eq!(changed(&first, LAMP_NAME, Some(b"1"), &[0; 32]), Err(S::InvalidArgument.value()));
+    assert_eq!(changed(&[], LAMP_NAME, Some(b"1"), &[0; 32]), Err(S::InvalidArgument.value()));
     assert_eq!(changed(&first[1..], LAMP_NAME, None, &SALT), Err(S::InvalidArgument.value()));
     assert_eq!(changed(&first, LAMP_NAME, Some(&[0; DATA_CAPACITY]), &ANOTHER_SALT), Err(S::BufferTooSmall.value()));
     let without = changed(&both, CHAT_NAME, None, &SALT).unwrap();

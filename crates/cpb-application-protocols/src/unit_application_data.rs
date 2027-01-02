@@ -150,6 +150,11 @@ fn a_change_has_a_new_salt_a_name_and_room() {
     let mut buffer = [0; 256];
     let same_salt = change_application_data(&data, LAMP_NAME, None, &salt(), &mut buffer);
     assert_eq!(same_salt, Err(Refusal::InvalidArgument));
+    let zeros = [0; APPLICATION_DATA_SALT_LENGTH];
+    let no_salt = change_application_data(&data, LAMP_NAME, None, &zeros, &mut buffer);
+    assert_eq!(no_salt, Err(Refusal::InvalidArgument));
+    assert_eq!(ApplicationDataWriter::new(&mut buffer, &zeros).err(), Some(Refusal::InvalidArgument));
+    assert_eq!(buffer, [0; 256], "nothing is written");
     let no_name = change_application_data(&data, "lamp", Some(&[1]), &ANOTHER_SALT, &mut buffer);
     assert_eq!(no_name, Err(Refusal::InvalidArgument));
     let no_room = change_application_data(&data, LAMP_NAME, Some(&[3]), &ANOTHER_SALT, &mut buffer[..40]);

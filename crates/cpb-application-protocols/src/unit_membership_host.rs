@@ -544,6 +544,18 @@ fn the_origin_of_a_waiting_device_outlasts_a_restart() {
     }
 }
 
+/// The two limits disagree only by a mistake of the application, whose C interface states them twice.
+#[test]
+fn a_waiting_device_is_found_beyond_the_most_that_can_wait() {
+    let mut host = HostBench::new();
+    let number = code_number(SUITE, &[READ; 32]).unwrap();
+    host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
+    host.close(CodeCloseReason::Used, number);
+    host.bench.device.host.max_waiting = 0;
+    assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
+    assert_eq!(host.host.origin_of(&number), Some(conveyed_by(FIRST)));
+}
+
 #[test]
 fn a_power_failure_right_after_the_bootstrapping_loses_only_the_origin_of_a_short_code() {
     for (body, number, origin) in [

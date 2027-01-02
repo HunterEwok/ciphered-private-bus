@@ -146,6 +146,15 @@ fn a_reading_goes_on_after_a_restart() {
 }
 
 #[test]
+fn stored_bytes_beyond_the_greatest_length_are_those_of_an_object_that_is_too_long() {
+    let mut reading = reading(LENGTH, None);
+    assert!(matches!(reading.take_stored(&CONTENT[..PART]), Ok(ReadingStep::Part { .. })));
+    let rest = [&CONTENT[PART..], b"!"].concat();
+    assert_eq!(reading.take_stored(&rest), Ok(ReadingStep::TooLong { object_length: LENGTH + 1 }));
+    assert_eq!(reading.take_stored(b""), Err(Refusal::AlreadyDecided));
+}
+
+#[test]
 fn an_empty_object_is_read() {
     let mut bench = requester(FIRST_EXCHANGE);
     let mut reading = ObjectReading::new(&bench.device, hash_of(b""), 0, Some(0)).unwrap();

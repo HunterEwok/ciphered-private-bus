@@ -60,7 +60,9 @@ impl<'a> ApplicationData<'a> {
     pub const EMPTY: Self = Self { salt: &[0; APPLICATION_DATA_SALT_LENGTH], entries: &[] };
 
     /// Reads the bytes of `ApplicationData`; `None` if they are malformed: cut, with bytes behind the entries,
-    /// or with entries that are not in strictly increasing order of their names.
+    /// with entries that are not in strictly increasing order of their names, or with a name that has another
+    /// byte than ASCII letters, digits, hyphens and periods. Whether a name begins with a reversed domain name is
+    /// not checked here: [`ApplicationDataWriter::entry`] refuses one that does not.
     #[must_use]
     pub fn read(bytes: &'a [u8]) -> Option<Self> {
         let mut reader = Reader::new(bytes);
@@ -154,8 +156,12 @@ impl<'b> ApplicationDataWriter<'b> {
     ///
     /// # Errors
     ///
-    /// [`Refusal::TooLong`] if `buffer` has no room for it.
+    /// [`Refusal::InvalidArgument`] for zeros, which are no random bytes; [`Refusal::TooLong`] if `buffer`
+    /// has no room for the salt.
     pub fn new(buffer: &'b mut [u8], salt: &[u8; APPLICATION_DATA_SALT_LENGTH]) -> Result<Self, Refusal> {
+        if *salt == [0; APPLICATION_DATA_SALT_LENGTH] {
+            return Err(Refusal::InvalidArgument);
+        }
         buffer
             .get_mut(..ENTRIES_OFFSET)
             .and_then(|start| start.get_mut(..APPLICATION_DATA_SALT_LENGTH))
@@ -213,8 +219,9 @@ impl<'b> ApplicationDataWriter<'b> {
 ///
 /// # Errors
 ///
-/// [`Refusal::InvalidArgument`] for the salt of `earlier`, since each change has a new one, or for a
-/// name that is none of an application; [`Refusal::TooLong`] for data that do not fit.
+/// [`Refusal::InvalidArgument`] for the salt of `earlier`, since each change has a new one, for a salt of
+/// zeros, or for a name that is none of an application ([`ApplicationDataWriter::entry`]);
+/// [`Refusal::TooLong`] for data that do not fit.
 pub fn change_application_data(
     earlier: &ApplicationData<'_>,
     name: &str,

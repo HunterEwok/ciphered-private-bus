@@ -161,6 +161,33 @@ fn what_is_no_code_is_not_sent() {
     assert_eq!(device.calls, []);
 }
 
+/// Numbers of eight and of eleven digits that are no short code, and the nearest ones that are (format 8.6).
+pub(crate) const NO_SHORT_CODES: [&[u8]; 4] = [b"00000000", b"99999999", b"12345678", b"87654321"];
+pub(crate) const UNUSUAL_SHORT_CODES: [&[u8]; 4] = [b"00000001", b"99999998", b"01234567", b"23456789"];
+const NO_LONG_SHORT_CODES: [&[u8]; 4] = [b"00000000000", b"99999999999", b"12345678901", b"10987654321"];
+const UNUSUAL_LONG_SHORT_CODES: [&[u8]; 4] = [b"00000000001", b"99999999998", b"00012345678", b"01234567890"];
+
+#[test]
+fn a_number_that_is_no_short_code_is_not_sent() {
+    let in_the_suite_with_sespake = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
+    let cases = [
+        (CipherSuite::P256ChaCha20Poly1305Sha256, NO_SHORT_CODES, UNUSUAL_SHORT_CODES),
+        (in_the_suite_with_sespake, NO_LONG_SHORT_CODES, UNUSUAL_LONG_SHORT_CODES),
+    ];
+    for (suite, none, unusual) in cases {
+        for (digits, is_code) in
+            none.map(|digits| (digits, false)).into_iter().chain(unusual.map(|digits| (digits, true)))
+        {
+            let mut bench = member(CONVEY_EXCHANGE);
+            bench.device.group.cipher_suite = Some(suite);
+            let sent = bench.protocols.send_short_code(&mut bench.device, NOW, &device(FIRST), digits);
+            let number = digits.escape_ascii();
+            assert_eq!(sent.err(), (!is_code).then_some(Refusal::InvalidArgument), "{number}");
+            assert_eq!(bench.sent().len(), usize::from(is_code), "{number}");
+        }
+    }
+}
+
 /// Whether the digits of the example lie anywhere in the memory of the requests.
 fn holds_digits(bench: &Bench) -> bool {
     bench.protocols.tables.requests.windows(SHORT_CODE.len()).any(|bytes| bytes == SHORT_CODE)

@@ -1690,7 +1690,7 @@ parameters = [
 name = "cpb_protocols_send_short_code"
 group = "membership"
 returns = "cpb_protocols_status"
-description = "Conveys the short bootstrapping code that a new device shows; for the rest as cpb_protocols_send_device_code. The library erases the digits once the exchange has ended, and cpb_protocols_get_request_message does not give them out. The application does not keep them either: for another request a person enters them again, while cpb_protocols_repeat_request sends another copy of this one (membership-request.md 4.4). CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for anything but the digits that the cipher suite has; CPB_PROTOCOLS_STATUS_CORE_REFUSED with CPB_STATUS_NOT_IN_SUITE in a cipher suite without short codes."
+description = "Conveys the short bootstrapping code that a new device shows; for the rest as cpb_protocols_send_device_code. The library erases the digits once the exchange has ended, and cpb_protocols_get_request_message does not give them out. The application does not keep them either: for another request a person enters them again, while cpb_protocols_repeat_request sends another copy of this one (membership-request.md 4.4). CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for another number of digits than the cipher suite has, and for a number that is no short code, such as one digit repeated (format.md 8.6); CPB_PROTOCOLS_STATUS_CORE_REFUSED with CPB_STATUS_NOT_IN_SUITE in a cipher suite without short codes."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },

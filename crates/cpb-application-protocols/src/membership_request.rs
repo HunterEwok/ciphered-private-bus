@@ -35,6 +35,9 @@ const FORM_DEVICE_CODE: u8 = 0x01;
 const FORM_SHORT_CODE: u8 = 0x02;
 /// What a request begins with that conveys a short code.
 const SHORT_CODE_REQUEST: [u8; 2] = [OPERATION_CONVEY_CODE, FORM_SHORT_CODE];
+/// The numbers whose digits run up or down and that are no short code, of eight and of eleven digits
+/// (format 8.6).
+const RUNNING_DIGITS: [&[u8]; 4] = [b"12345678", b"87654321", b"12345678901", b"10987654321"];
 /// Bytes of the body of a request for a code state.
 const CODE_STATE_REQUEST_LENGTH: usize = size_of::<u8>() + 2 * size_of::<u32>();
 
@@ -199,6 +202,13 @@ impl<'a> MembershipRequest<'a> {
     }
 }
 
+/// Whether `digits`, as many as a cipher suite has, are a short bootstrapping code: neither one digit repeated
+/// nor digits that run up or down (format 8.6).
+fn is_short_code(digits: &[u8]) -> bool {
+    let first = digits.first();
+    digits.iter().any(|digit| Some(digit) != first) && !RUNNING_DIGITS.contains(&digits)
+}
+
 /// The fields of a bootstrapping code of `kind` behind its header, if `message` is one as far as its header
 /// says (format 3.2).
 fn bootstrapping_code_fields(message: &[u8], kind: u8) -> Option<Reader<'_>> {
@@ -291,8 +301,9 @@ impl ApplicationProtocols<'_> {
     ///
     /// # Errors
     ///
-    /// As [`Self::send_device_code`]; [`Refusal::InvalidArgument`] for anything but the digits that the cipher
-    /// suite has; [`Refusal::LogicalDevice`] with [`Status::NotInSuite`] in a cipher suite without short codes.
+    /// As [`Self::send_device_code`]; [`Refusal::InvalidArgument`] for another number of digits than the cipher
+    /// suite has, and for a number that is no short code, such as one digit repeated (format 8.6);
+    /// [`Refusal::LogicalDevice`] with [`Status::NotInSuite`] in a cipher suite without short codes.
     pub fn send_short_code<D: LogicalDevice>(
         &mut self,
         device: &mut D,
@@ -302,7 +313,7 @@ impl ApplicationProtocols<'_> {
     ) -> Result<ExchangeId, Refusal> {
         let suite = device.group().cipher_suite.ok_or(Refusal::NotHost)?;
         let length = suite.lengths().short_code_digits.ok_or(Refusal::LogicalDevice(Status::NotInSuite))?;
-        if digits.len() != length || !digits.iter().all(u8::is_ascii_digit) {
+        if digits.len() != length || !digits.iter().all(u8::is_ascii_digit) || !is_short_code(digits) {
             return Err(Refusal::InvalidArgument);
         }
         self.begin_membership_exchange(device, now, host, ONE_PACKET, [&SHORT_CODE_REQUEST, digits])

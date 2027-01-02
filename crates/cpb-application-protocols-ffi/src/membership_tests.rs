@@ -617,6 +617,11 @@ fn what_the_phone_sends_is_checked() {
         );
         check(cpb_protocols_send_short_code(protocols, core, now, host, null(), 1, place), S::InvalidArgument);
         check(cpb_protocols_send_short_code(protocols, core, now, host, digits, length, place), S::InvalidArgument);
+        let (zeros, count) = (c"00000000", c"00000000".count_bytes());
+        check(
+            cpb_protocols_send_short_code(protocols, core, now, host, zeros.as_ptr(), count, place),
+            S::InvalidArgument,
+        );
         check(cpb_protocols_request_code(protocols, core, now, null(), place), S::InvalidArgument);
         check(cpb_protocols_request_code_state(protocols, core, now, host, null(), place), S::InvalidArgument);
         check(cpb_protocols_send_leave(protocols, core, now, host, null_mut()), S::InvalidArgument);

@@ -3007,7 +3007,8 @@ cpb_protocols_status cpb_protocols_send_device_code(
  * cpb_protocols_get_request_message does not give them out. The application does not keep them
  * either: for another request a person enters them again, while cpb_protocols_repeat_request sends
  * another copy of this one (membership-request.md 4.4). CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for
- * anything but the digits that the cipher suite has; CPB_PROTOCOLS_STATUS_CORE_REFUSED with
+ * another number of digits than the cipher suite has, and for a number that is no short code, such
+ * as one digit repeated (format.md 8.6); CPB_PROTOCOLS_STATUS_CORE_REFUSED with
  * CPB_STATUS_NOT_IN_SUITE in a cipher suite without short codes. Not thread-safe: call it for one
  * object from one thread at a time.
  *

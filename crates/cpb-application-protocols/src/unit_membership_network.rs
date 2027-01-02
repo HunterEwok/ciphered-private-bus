@@ -9,6 +9,7 @@ use cpb::device::log::KeyReference;
 
 use crate::hash::code_number;
 use crate::membership_request::issued_code_length;
+use crate::unit_membership_request::{NO_SHORT_CODES, UNUSUAL_SHORT_CODES};
 use crate::unit_support::*;
 use crate::*;
 
@@ -176,6 +177,31 @@ fn the_core_says_why_it_opens_no_code() {
         HostDevice::accept_code(core, now, seconds, &[&device_code[..], &[0]].concat()),
         Err(CodeNotOpened::Malformed)
     );
+}
+
+#[test]
+fn the_phone_sends_the_short_codes_that_the_core_of_the_host_takes() {
+    const DIGITS: usize = 8;
+    let mut group = Group::new();
+    let host = group.network.reference(HOST);
+    let repeated = b"158".map(|digit| [digit; DIGITS]);
+    let refused = NO_SHORT_CODES.into_iter().chain(repeated.iter().map(<[u8; DIGITS]>::as_slice));
+    let cases = refused.map(|digits| (digits, false)).chain(UNUSUAL_SHORT_CODES.map(|digits| (digits, true)));
+    for (digits, is_code) in cases {
+        let number = digits.escape_ascii();
+        let (core, _, now) = group.network.at(HOST);
+        let opened = HostDevice::enter_short_code(core, now, SETTINGS.code_seconds, digits);
+        assert_eq!(opened.err(), (!is_code).then_some(CodeNotOpened::Malformed), "{number}");
+        if let Ok(code_id) = opened {
+            HostDevice::revoke_code(core, now, code_id).unwrap();
+        }
+        let (core, protocols, now) = group.network.at(PHONE);
+        let sent = protocols.send_short_code(core, now, &host, digits);
+        assert_eq!(sent.err(), (!is_code).then_some(Refusal::InvalidArgument), "{number}");
+        if let Ok(exchange) = sent {
+            protocols.stop_waiting(core, now, exchange).unwrap();
+        }
+    }
 }
 
 #[test]

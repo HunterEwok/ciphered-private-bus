@@ -34,6 +34,12 @@ _Static_assert(sizeof(cpb_transfer_receipt) == sizeof(uint32_t), "cpb_transfer_r
 _Static_assert(sizeof(cpb_exchange_cause_kind) == sizeof(uint32_t), "cpb_exchange_cause_kind is 32 bits");
 _Static_assert(sizeof(cpb_protocols_event_kind) == sizeof(uint32_t), "cpb_protocols_event_kind is 32 bits");
 _Static_assert(sizeof(cpb_protocols_log_cause) == sizeof(uint32_t), "cpb_protocols_log_cause is 32 bits");
+_Static_assert(sizeof(cpb_object_transfer_error) == sizeof(uint32_t), "cpb_object_transfer_error is 32 bits");
+_Static_assert(sizeof(cpb_object_operation) == sizeof(uint32_t), "cpb_object_operation is 32 bits");
+_Static_assert(sizeof(cpb_object_offer_answer) == sizeof(uint32_t), "cpb_object_offer_answer is 32 bits");
+_Static_assert(sizeof(cpb_object_result) == sizeof(uint32_t), "cpb_object_result is 32 bits");
+_Static_assert(sizeof(cpb_object_reading_step_kind) == sizeof(uint32_t), "cpb_object_reading_step_kind is 32 bits");
+_Static_assert(sizeof(cpb_application_data_state) == sizeof(uint32_t), "cpb_application_data_state is 32 bits");
 
 /* Every function is declared with the parameters of cpb_application_protocols.toml. */
 int cpb_application_protocols_header_test(void);
@@ -197,5 +203,103 @@ int cpb_application_protocols_header_test(void)
         cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint32_t) =
         cpb_protocols_discard_transfer;
     (void)cpb_protocols_discard_transfer_pointer;
+    size_t (*cpb_object_hasher_size_pointer)(void) = cpb_object_hasher_size;
+    (void)cpb_object_hasher_size_pointer;
+    cpb_protocols_status (*cpb_object_hasher_init_pointer)(
+        cpb_object_hasher **, void *, size_t, cpb_cipher_suite) =
+        cpb_object_hasher_init;
+    (void)cpb_object_hasher_init_pointer;
+    cpb_protocols_status (*cpb_object_hasher_update_pointer)(
+        cpb_object_hasher *, const uint8_t *, size_t) =
+        cpb_object_hasher_update;
+    (void)cpb_object_hasher_update_pointer;
+    cpb_protocols_status (*cpb_object_hasher_finish_pointer)(
+        cpb_object_hasher *, cpb_object_hash *) =
+        cpb_object_hasher_finish;
+    (void)cpb_object_hasher_finish_pointer;
+    cpb_protocols_status (*cpb_protocols_define_object_transfer_pointer)(
+        cpb_protocols *, cpb_core *, bool, uint32_t) =
+        cpb_protocols_define_object_transfer;
+    (void)cpb_protocols_define_object_transfer_pointer;
+    cpb_protocols_status (*cpb_protocols_send_object_offer_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, const cpb_object_offer *, cpb_exchange_id *) =
+        cpb_protocols_send_object_offer;
+    (void)cpb_protocols_send_object_offer_pointer;
+    cpb_protocols_status (*cpb_read_object_offer_answer_pointer)(
+        const uint8_t *, size_t, cpb_object_offer_answer *) =
+        cpb_read_object_offer_answer;
+    (void)cpb_read_object_offer_answer_pointer;
+    cpb_protocols_status (*cpb_protocols_read_object_request_pointer)(
+        const cpb_protocols *, uint64_t, cpb_object_request *) =
+        cpb_protocols_read_object_request;
+    (void)cpb_protocols_read_object_request_pointer;
+    cpb_protocols_status (*cpb_protocols_answer_object_offer_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, uint64_t, cpb_object_offer_answer) =
+        cpb_protocols_answer_object_offer;
+    (void)cpb_protocols_answer_object_offer_pointer;
+    cpb_protocols_status (*cpb_protocols_send_object_range_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, size_t *, bool *) =
+        cpb_protocols_send_object_range;
+    (void)cpb_protocols_send_object_range_pointer;
+    cpb_protocols_status (*cpb_protocols_take_object_result_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, uint64_t, cpb_object_hash *, cpb_object_result *) =
+        cpb_protocols_take_object_result;
+    (void)cpb_protocols_take_object_result_pointer;
+    cpb_protocols_status (*cpb_protocols_send_object_result_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, const cpb_object_hash *, cpb_object_result, cpb_exchange_id *) =
+        cpb_protocols_send_object_result;
+    (void)cpb_protocols_send_object_result_pointer;
+    uint32_t (*cpb_object_range_length_pointer)(uint32_t) = cpb_object_range_length;
+    (void)cpb_object_range_length_pointer;
+    size_t (*cpb_object_reading_size_pointer)(void) = cpb_object_reading_size;
+    (void)cpb_object_reading_size_pointer;
+    cpb_protocols_status (*cpb_object_reading_init_pointer)(
+        cpb_object_reading **, void *, size_t, cpb_protocols *, cpb_core *, const cpb_object_hash *, uint64_t, const uint64_t *) =
+        cpb_object_reading_init;
+    (void)cpb_object_reading_init_pointer;
+    cpb_protocols_status (*cpb_object_reading_init_application_data_pointer)(
+        cpb_object_reading **, void *, size_t, cpb_protocols *, cpb_core *) =
+        cpb_object_reading_init_application_data;
+    (void)cpb_object_reading_init_application_data_pointer;
+    cpb_protocols_status (*cpb_object_reading_get_state_pointer)(
+        const cpb_object_reading *, cpb_object_reading_state *) =
+        cpb_object_reading_get_state;
+    (void)cpb_object_reading_get_state_pointer;
+    cpb_protocols_status (*cpb_object_reading_take_stored_pointer)(
+        cpb_object_reading *, const uint8_t *, size_t, cpb_object_reading_step *) =
+        cpb_object_reading_take_stored;
+    (void)cpb_object_reading_take_stored_pointer;
+    cpb_protocols_status (*cpb_object_reading_ask_pointer)(
+        cpb_object_reading *, cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint32_t, cpb_exchange_id *) =
+        cpb_object_reading_ask;
+    (void)cpb_object_reading_ask_pointer;
+    cpb_protocols_status (*cpb_object_reading_take_pointer)(
+        cpb_object_reading *, const cpb_protocols_event *, cpb_object_reading_step *) =
+        cpb_object_reading_take;
+    (void)cpb_object_reading_take_pointer;
+    cpb_protocols_status (*cpb_object_reading_wipe_pointer)(
+        cpb_object_reading *) =
+        cpb_object_reading_wipe;
+    (void)cpb_object_reading_wipe_pointer;
+    cpb_protocols_status (*cpb_read_application_data_pointer)(
+        const uint8_t *, size_t, cpb_application_data *) =
+        cpb_read_application_data;
+    (void)cpb_read_application_data_pointer;
+    cpb_protocols_status (*cpb_get_application_data_entry_pointer)(
+        const cpb_application_data *, uint32_t, cpb_application_data_entry *) =
+        cpb_get_application_data_entry;
+    (void)cpb_get_application_data_entry_pointer;
+    cpb_protocols_status (*cpb_find_application_data_entry_pointer)(
+        const cpb_application_data *, const char *, cpb_application_data_entry *) =
+        cpb_find_application_data_entry;
+    (void)cpb_find_application_data_entry_pointer;
+    cpb_protocols_status (*cpb_change_application_data_pointer)(
+        const uint8_t *, size_t, const char *, const cpb_bytes *, const uint8_t *, uint8_t *, size_t, size_t *) =
+        cpb_change_application_data;
+    (void)cpb_change_application_data_pointer;
+    cpb_protocols_status (*cpb_protocols_get_application_data_state_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const uint8_t *, size_t, cpb_application_data_state *, cpb_application_data *) =
+        cpb_protocols_get_application_data_state;
+    (void)cpb_protocols_get_application_data_state_pointer;
     return 0;
 }

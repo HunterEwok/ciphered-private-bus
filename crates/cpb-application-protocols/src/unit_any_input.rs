@@ -19,6 +19,10 @@ const STEPS: usize = 1500;
 /// Few exchange and transfer numbers, so that copies and collisions are frequent.
 const FEW: u32 = 6;
 
+/// The protocols of the messages; number 9 is none that the device has.
+const PROTOCOLS: [u16; 10] =
+    [ECHO, LOCK, LOCK, MIXED, FILES, 9, DEVICE_DESCRIPTION, TRANSFER_RECEIPT, OBJECT_TRANSFER, OBJECT_TRANSFER];
+
 /// The generator of G. Marsaglia, "Xorshift RNGs", Journal of Statistical Software 8 (14), 2003.
 struct Random(u64);
 
@@ -43,7 +47,7 @@ impl Random {
     }
 
     fn message(&mut self, boot: u32) -> Vec<u8> {
-        let length = self.one_of(&[0, 1, 5, 1007]);
+        let length = self.one_of(&[0, 1, 5, 46, 1007]);
         let body: Vec<u8> = (0..length).map(|_| u8::try_from(self.below(4)).unwrap()).collect();
         let responder = self.one_of(&[boot, boot, boot, BOOT]);
         let mut message = request(self.below(FEW), responder, self.below(4), &body);
@@ -62,13 +66,45 @@ impl Random {
     }
 }
 
+/// Answers a request of Object Transfer; gives whether it is one.
+fn answer_object_request(bench: &mut Bench, request: RequestHandle, random: &mut Random) -> bool {
+    let (protocols, device) = (&mut bench.protocols, &mut bench.device);
+    match protocols.object_request(request) {
+        Some(ObjectRequest::Offer(_)) => {
+            let answer = random.one_of(&OfferAnswer::ALL);
+            protocols.answer_object_offer(device, NOW, request, answer).unwrap();
+        }
+        Some(ObjectRequest::Read { .. }) => {
+            let data = vec![0; random.length_below(3000)];
+            let length = random.next();
+            let _ = protocols.send_object_range(device, NOW, request, length, &data);
+        }
+        Some(ObjectRequest::Result { .. }) => {
+            protocols.take_object_result(device, NOW, request).unwrap();
+        }
+        None => return false,
+    }
+    true
+}
+
+/// Asks `source` for a range and declines the offers that wait for an answer.
+fn read_and_decline_offers(bench: &mut Bench, source: u8, random: &mut Random, waiting: &mut Vec<RequestHandle>) {
+    let (protocols, core) = (&mut bench.protocols, &mut bench.device);
+    let object = ObjectHash::new(&[1; 32]).unwrap();
+    let mut reading = ObjectReading::new(core, object, 3000, None).unwrap();
+    let _ = reading.ask(protocols, core, NOW, &device(source), random.below(3000));
+    waiting.retain(|request| !matches!(protocols.object_request(*request), Some(ObjectRequest::Offer(_))));
+    protocols.advance(core, NOW);
+}
+
 #[test]
 fn no_input_stops_the_protocols_or_repeats_an_execution() {
     let mut executions = 0;
     let mut answers = 0;
+    let mut objects = 0;
     for run in 1..=RUNS {
         let mut random = Random(run.wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        let mut bench = Bench::new(limits());
+        let mut bench = unit_object_transfer::bench();
         let mut executing = Vec::new();
         let mut executed = HashSet::new();
         for _ in 0..STEPS {
@@ -83,8 +119,7 @@ fn no_input_stops_the_protocols_or_repeats_an_execution() {
             }
             match random.below(20) {
                 0..=4 => {
-                    let protocol =
-                        random.one_of(&[ECHO, LOCK, LOCK, MIXED, FILES, 9, DEVICE_DESCRIPTION, TRANSFER_RECEIPT]);
+                    let protocol = random.one_of(&PROTOCOLS);
                     let _ = bench.open(sender, number, random.below(4), protocol);
                     if random.below(2) == 0 {
                         let _ = bench.packet(sender, number, 1, true, &random.message(boot));
@@ -127,11 +162,15 @@ fn no_input_stops_the_protocols_or_repeats_an_execution() {
                 18 => {
                     let _ = bench.protocols.send_notification(&mut bench.device, NOW, &device(sender), LOCK, b"on");
                 }
+                19 if random.below(4) == 0 => {
+                    read_and_decline_offers(&mut bench, sender, &mut random, &mut executing);
+                }
                 _ => {
                     if let Some(request) = executing.pop() {
+                        objects += u32::from(answer_object_request(&mut bench, request, &mut random));
                         let body = vec![0; random.length_below(4000)];
                         let answered = bench.protocols.send_response(&mut bench.device, NOW, request, &body);
-                        if answered == Err(Refusal::TooLong) {
+                        if matches!(answered, Err(Refusal::TooLong | Refusal::UnknownProtocol)) {
                             let code = ErrorCode::EXECUTION_FAILED;
                             bench.protocols.send_error(&mut bench.device, NOW, request, code, "").unwrap();
                         }
@@ -159,5 +198,5 @@ fn no_input_stops_the_protocols_or_repeats_an_execution() {
         let held = bench.protocols.tables.incoming.iter().flatten();
         assert!(held.into_iter().all(|message| message.stage == slots::IncomingStage::Assembling));
     }
-    assert!(executions > 500 && answers > 500, "{executions} {answers}");
+    assert!(executions > 500 && answers > 500 && objects > 100, "{executions} {answers} {objects}");
 }

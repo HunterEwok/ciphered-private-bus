@@ -43,9 +43,12 @@ use core::ffi::{CStr, c_char};
 use cpb_application_protocols::ErrorCode;
 use cpb_ffi::{API_VERSION_MAJOR_SHIFT, API_VERSION_MINOR_SHIFT};
 
+mod application_data_api;
+mod caller_memory;
 mod core_device;
 mod exchange_api;
 mod memory;
+mod object_api;
 mod setup_api;
 mod standard_api;
 mod status;
@@ -60,9 +63,14 @@ mod exchange_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod object_tests;
+#[cfg(test)]
 mod tests;
 
 pub use memory::ProtocolsHandle;
+pub use object_api::{
+    ObjectHasherHandle, ObjectReadingHandle, cpb_object_hasher_size, cpb_object_range_length, cpb_object_reading_size,
+};
 pub use status::ProtocolsStatus;
 
 /// `CPB_PROTOCOLS_API_VERSION_MAJOR`.

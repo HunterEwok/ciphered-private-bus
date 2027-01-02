@@ -3,12 +3,15 @@
 
 //! What the protocols need of the CPB logical device below them, and [`Core`] as one.
 
-use cpb::codec::Number;
+use cpb::codec::{CipherSuite, Number};
 use cpb::device::Core;
 use cpb::device::events::PayloadPlace;
 use cpb::device::log::KeyReference;
+use cpb::device::names::Role;
 use cpb::device::peers::{PeerLink, PeerMarks};
 use cpb::status::Status;
+
+use crate::object_hash::ObjectHash;
 
 /// What a logical device says of itself.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,6 +26,17 @@ pub struct DeviceState {
     pub suspended: bool,
     /// The number of the last event this state includes.
     pub state_version: u64,
+}
+
+/// What the group state that a logical device holds says of the group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GroupData {
+    /// The cipher suite of the group; `None` without a group.
+    pub cipher_suite: Option<CipherSuite>,
+    /// The device is the host of this group state.
+    pub is_host: bool,
+    /// The application data hash; empty without a group state.
+    pub application_data_hash: ObjectHash,
 }
 
 /// What a logical device says of another device whose session it holds.
@@ -45,6 +59,9 @@ pub struct PeerDevice {
 pub trait LogicalDevice {
     /// Its state now.
     fn state(&self) -> DeviceState;
+
+    /// What its group state says. Asked only where a protocol needs it.
+    fn group(&self) -> GroupData;
 
     /// What it says of `device`; `None` if it holds no session of it.
     fn peer(&self, device: &KeyReference) -> Option<PeerDevice>;
@@ -119,6 +136,15 @@ impl LogicalDevice for Core<'_> {
             // The certificate of an earlier session does not stop it from sending (format 6.7).
             suspended: state.suspended && state.ready,
             state_version: state.state_version,
+        }
+    }
+
+    fn group(&self) -> GroupData {
+        let state = Core::state(self);
+        GroupData {
+            cipher_suite: state.cipher_suite,
+            is_host: state.role == Role::Host,
+            application_data_hash: ObjectHash::new(state.application_data_hash.as_bytes()).unwrap_or_default(),
         }
     }
 

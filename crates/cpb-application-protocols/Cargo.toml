@@ -3,7 +3,7 @@
 
 [package]
 name = "ciphered-private-bus-protocols"
-description = "The standard application protocols of Ciphered Private Bus: Request and Response, Echo, Device Description, Transfer Receipt."
+description = "The standard application protocols of Ciphered Private Bus: Request and Response, Echo, Device Description, Transfer Receipt, Object Transfer."
 readme = "README.md"
 keywords = ["protocol", "bus", "rpc", "embedded"]
 categories = ["network-programming", "no-std"]
@@ -22,9 +22,24 @@ name = "cpb_application_protocols"
 [lints]
 workspace = true
 
+[features]
+default = ["suite-0x0001", "suite-0x0002", "suite-0x0003", "suite-0x0004"]
+# The cipher suites of the core, as in the `cpb` crate. Each brings the hash of an object in a group with
+# this suite, which is computed here, since the core has no function for it.
+suite-0x0001 = ["cpb/suite-0x0001", "dep:sha2"]
+suite-0x0002 = ["cpb/suite-0x0002", "dep:sha2"]
+suite-0x0003 = ["cpb/suite-0x0003", "dep:sha2"]
+suite-0x0004 = ["cpb/suite-0x0004", "dep:sha2"]
+suite-0x0005 = ["cpb/suite-0x0005", "dep:streebog"]
+suite-0x0006 = ["cpb/suite-0x0006", "dep:sm3"]
+
 [dependencies]
 # The logical device the protocols run over; the program chooses its cipher suites.
 cpb = { workspace = true }
+# The hashes of the cipher suites.
+sha2 = { workspace = true, optional = true }
+streebog = { workspace = true, optional = true }
+sm3 = { workspace = true, optional = true }
 
 [dev-dependencies]
 # The tests run two devices of one group, whose records are in crates/cpb-ffi/testdata.

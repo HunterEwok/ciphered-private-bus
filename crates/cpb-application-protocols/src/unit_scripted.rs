@@ -7,7 +7,7 @@
 use core::cell::Cell;
 use std::collections::VecDeque;
 
-use cpb::codec::MAX_PAYLOAD_LENGTH;
+use cpb::codec::{CipherSuite, MAX_PAYLOAD_LENGTH};
 use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::log::KeyReference;
 use cpb::device::peers::{PeerLink, PeerMarks};
@@ -39,6 +39,7 @@ pub(crate) enum Call {
 
 pub(crate) struct Scripted {
     pub(crate) state: DeviceState,
+    pub(crate) group: GroupData,
     pub(crate) peers: Vec<(KeyReference, PeerDevice)>,
     pub(crate) calls: Vec<Call>,
     /// The next results of `send_data`; `Ok` once there are none.
@@ -63,6 +64,11 @@ impl Scripted {
         };
         Self {
             state: DeviceState { boot_count: BOOT - 1, epoch: 1, group_state_number: 12, ..DeviceState::default() },
+            group: GroupData {
+                cipher_suite: Some(CipherSuite::P256ChaCha20Poly1305Sha256),
+                is_host: false,
+                application_data_hash: ObjectHash::new(&[0; 32]).unwrap(),
+            },
             peers: (1..=peers).map(|number| (device(number), peer)).collect(),
             calls: Vec::new(),
             data_results: VecDeque::new(),
@@ -85,6 +91,11 @@ impl LogicalDevice for Scripted {
     fn state(&self) -> DeviceState {
         self.lent.set(false);
         self.state
+    }
+
+    fn group(&self) -> GroupData {
+        self.lent.set(false);
+        self.group
     }
 
     fn peer(&self, device: &KeyReference) -> Option<PeerDevice> {

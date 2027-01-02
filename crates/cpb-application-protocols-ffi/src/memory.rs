@@ -261,6 +261,11 @@ pub(crate) fn value_of(result: Result<(), Failure>) -> u32 {
     result.map_or_else(Failure::status, |()| ProtocolsStatus::Ok).value()
 }
 
+/// Runs `work` and gives its status as the header's value.
+pub(crate) fn status_of(work: impl FnOnce() -> Result<(), Failure>) -> u32 {
+    value_of(work())
+}
+
 /// Runs `work` on the protocols behind `handle` and gives its status as the header's value.
 ///
 /// # Safety

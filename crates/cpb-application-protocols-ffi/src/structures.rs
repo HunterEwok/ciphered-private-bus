@@ -9,10 +9,12 @@
 use core::ffi::{c_char, c_void};
 use core::num::NonZeroU16;
 
+use cpb::device::log::MAX_HASH_LENGTH;
 use cpb::status::Status;
 use cpb_application_protocols::{
-    Cause, DeviceDescription, ErrorCode, ExchangeId, LogRecord, Outcome, ProtocolEntry, ProtocolEvent, TransferName,
-    Unknown,
+    APPLICATION_DATA_SALT_LENGTH, ApplicationData, ApplicationDataEntry, Cause, DeviceDescription, ErrorCode,
+    ExchangeId, LogRecord, ObjectHash, ObjectOffer, ObjectReading, ObjectRequest, Outcome, ProtocolEntry,
+    ProtocolEvent, ReadingStep, TransferName, Unknown,
 };
 use cpb_ffi::core_api::{KeyReferenceFields, LentBytes};
 
@@ -160,6 +162,68 @@ structures! {
         detail: ProtocolsEventDetail,
     }
 
+    /// `cpb_object_hash`.
+    ObjectHashFields {
+        length: u8,
+        bytes: [u8; MAX_HASH_LENGTH],
+    }
+
+    /// `cpb_object_offer`.
+    ObjectOfferFields {
+        struct_size: u32,
+        object: ObjectHashFields,
+        object_length: u64,
+        name: *const c_char,
+        media_type: *const c_char,
+    }
+
+    /// `cpb_object_request`.
+    ObjectRequestFields {
+        struct_size: u32,
+        operation: u32,
+        object: ObjectHashFields,
+        object_length: u64,
+        name: LentBytes,
+        media_type: LentBytes,
+        offset: u64,
+        longest_data: usize,
+        result: u32,
+    }
+
+    /// `cpb_object_reading_state`.
+    ReadingStateFields {
+        struct_size: u32,
+        object: ObjectHashFields,
+        object_length_known: bool,
+        object_length: u64,
+        offset: u64,
+    }
+
+    /// `cpb_object_reading_step`.
+    ReadingStepFields {
+        struct_size: u32,
+        kind: u32,
+        offset: u64,
+        data: LentBytes,
+        object_length: u64,
+        error_code: u16,
+    }
+
+    /// `cpb_application_data`.
+    ApplicationDataFields {
+        struct_size: u32,
+        salt: [u8; APPLICATION_DATA_SALT_LENGTH],
+        entries: LentBytes,
+        entry_count: u32,
+    }
+
+    /// `cpb_application_data_entry`.
+    ApplicationDataEntryFields {
+        struct_size: u32,
+        name: LentBytes,
+        value: LentBytes,
+    }
+
     /// `cpb_protocols_log_record`.
     ProtocolsLogRecordFields {
         struct_size: u32,
@@ -230,6 +294,16 @@ impl From<TransferNameFields> for TransferName {
     }
 }
 
+impl From<&ObjectHash> for ObjectHashFields {
+    fn from(object: &ObjectHash) -> Self {
+        let mut bytes = [0; MAX_HASH_LENGTH];
+        for (place, byte) in bytes.iter_mut().zip(object.as_bytes()) {
+            *place = *byte;
+        }
+        Self { length: u8::try_from(object.as_bytes().len()).unwrap_or(0), bytes }
+    }
+}
+
 impl From<Option<Cause>> for CauseFields {
     fn from(cause: Option<Cause>) -> Self {
         let end_reason = match cause {
@@ -269,7 +343,9 @@ no_padding! {
     u64 = 8;
     usize = size_of::<*const u8>();
     LentBytes = size_of::<[usize; 2]>();
-    KeyReferenceFields = 1 + cpb::device::log::MAX_HASH_LENGTH;
+    KeyReferenceFields = 1 + MAX_HASH_LENGTH;
+    ObjectHashFields = 1 + MAX_HASH_LENGTH;
+    [u8; APPLICATION_DATA_SALT_LENGTH] = APPLICATION_DATA_SALT_LENGTH;
     ExchangeIdFields = size_of::<[u32; 2]>();
     TransferNameFields = size_of::<[u32; 3]>();
     CauseFields = size_of::<[u32; 3]>();
@@ -337,17 +413,17 @@ unsafe fn write_description(place: *mut DescriptionFields, description: &DeviceD
 }
 
 /// The kinds of `cpb_protocols_event_kind`.
-const EVENT_EXCHANGE_ENDED: u32 = 1;
+pub(crate) const EVENT_EXCHANGE_ENDED: u32 = 1;
 const EVENT_REQUEST: u32 = 2;
 const EVENT_NOTIFICATION: u32 = 3;
 const EVENT_DESCRIPTION: u32 = 4;
 
 /// The outcomes of `cpb_exchange_outcome`.
-const OUTCOME_RESPONSE: u32 = 1;
+pub(crate) const OUTCOME_RESPONSE: u32 = 1;
 const OUTCOME_ECHO: u32 = 2;
 const OUTCOME_DESCRIPTION: u32 = 3;
 const OUTCOME_RECEIPT: u32 = 4;
-const OUTCOME_ERROR: u32 = 5;
+pub(crate) const OUTCOME_ERROR: u32 = 5;
 const OUTCOME_NOT_UNDERSTOOD: u32 = 6;
 
 /// Writes the outcome of an exchange into `place`, which holds zeros.
@@ -509,5 +585,144 @@ pub(crate) unsafe fn write_entry(place: *mut EntryFields, entry: &ProtocolEntry<
             max_transfer_length: entry.max_transfer_length.unwrap_or(0),
             private_name: lent(entry.private_name.as_bytes()),
         });
+    }
+}
+
+/// The values of `cpb_object_operation`.
+pub(crate) const OBJECT_OPERATION_OFFER: u32 = 1;
+pub(crate) const OBJECT_OPERATION_READ: u32 = 2;
+pub(crate) const OBJECT_OPERATION_RESULT: u32 = 3;
+
+/// Writes a request of Object Transfer into `place`.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a whole `cpb_object_request`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_object_request(
+    place: *mut ObjectRequestFields,
+    request: &ObjectRequest<'_>,
+    struct_size: u32,
+) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        clear(place, struct_size);
+        match request {
+            ObjectRequest::Offer(ObjectOffer { object, object_length, name, media_type }) => put_fields!(place, {
+                operation: OBJECT_OPERATION_OFFER,
+                object: ObjectHashFields::from(object),
+                object_length: *object_length,
+                name: lent(name.as_bytes()),
+                media_type: lent(media_type.as_bytes()),
+            }),
+            ObjectRequest::Read { object, offset, longest_data } => put_fields!(place, {
+                operation: OBJECT_OPERATION_READ,
+                object: ObjectHashFields::from(object),
+                offset: *offset,
+                longest_data: *longest_data,
+            }),
+            ObjectRequest::Result { object, result } => put_fields!(place, {
+                operation: OBJECT_OPERATION_RESULT,
+                object: ObjectHashFields::from(object),
+                result: u32::from(result.value()),
+            }),
+        }
+    }
+}
+
+/// Writes what a reading has of its object into `place`.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a whole `cpb_object_reading_state`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_reading_state(place: *mut ReadingStateFields, reading: &ObjectReading, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        clear(place, struct_size);
+        put_fields!(place, {
+            object: ObjectHashFields::from(reading.object()),
+            object_length_known: reading.object_length().is_some(),
+            object_length: reading.object_length().unwrap_or(0),
+            offset: reading.offset(),
+        });
+    }
+}
+
+/// The values of `cpb_object_reading_step_kind`.
+pub(crate) const READING_OTHER_EXCHANGE: u32 = 1;
+pub(crate) const READING_PART: u32 = 2;
+pub(crate) const READING_WHOLE: u32 = 3;
+pub(crate) const READING_MISMATCH: u32 = 4;
+pub(crate) const READING_TOO_LONG: u32 = 5;
+pub(crate) const READING_REFUSED: u32 = 6;
+pub(crate) const READING_NOT_UNDERSTOOD: u32 = 7;
+
+/// Writes what came of a range into `place`.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a whole `cpb_object_reading_step`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_reading_step(place: *mut ReadingStepFields, step: ReadingStep<'_>, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        clear(place, struct_size);
+        match step {
+            ReadingStep::OfAnotherExchange => put_fields!(place, { kind: READING_OTHER_EXCHANGE }),
+            ReadingStep::Part { offset, data } => {
+                put_fields!(place, { kind: READING_PART, offset: offset, data: lent(data) });
+            }
+            ReadingStep::Whole { offset, data } => {
+                put_fields!(place, { kind: READING_WHOLE, offset: offset, data: lent(data) });
+            }
+            ReadingStep::Mismatch => put_fields!(place, { kind: READING_MISMATCH }),
+            ReadingStep::TooLong { object_length } => {
+                put_fields!(place, { kind: READING_TOO_LONG, object_length: object_length });
+            }
+            ReadingStep::Refused(code) => put_fields!(place, { kind: READING_REFUSED, error_code: code.value() }),
+            ReadingStep::NotUnderstood => put_fields!(place, { kind: READING_NOT_UNDERSTOOD }),
+        }
+    }
+}
+
+/// Writes application data into `place`.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a whole `cpb_application_data`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_application_data(
+    place: *mut ApplicationDataFields,
+    data: &ApplicationData<'_>,
+    struct_size: u32,
+) {
+    let entries = data.entries();
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        clear(place, struct_size);
+        put_fields!(place, {
+            salt: *data.salt(),
+            entries: lent(entries.as_bytes()),
+            entry_count: u32::try_from(entries.count()).unwrap_or(u32::MAX),
+        });
+    }
+}
+
+/// Writes an entry of application data into `place`.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a whole `cpb_application_data_entry`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_application_data_entry(
+    place: *mut ApplicationDataEntryFields,
+    entry: &ApplicationDataEntry<'_>,
+    struct_size: u32,
+) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        clear(place, struct_size);
+        put_fields!(place, { name: lent(entry.name.as_bytes()), value: lent(entry.value) });
     }
 }

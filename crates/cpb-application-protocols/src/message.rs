@@ -230,6 +230,11 @@ impl<'a> Reader<'a> {
         self.array().map(u32::from_be_bytes)
     }
 
+    /// A `uint64`.
+    pub(crate) fn u64(&mut self) -> Option<u64> {
+        self.array().map(u64::from_be_bytes)
+    }
+
     /// An `ExchangeId`.
     fn exchange(&mut self) -> Option<ExchangeId> {
         Some(ExchangeId { boot_count: self.u32()?, exchange_number: self.u32()? })
@@ -266,6 +271,11 @@ impl<'b> Writer<'b> {
         self.buffer.get_mut(self.written..end)?.copy_from_slice(bytes);
         self.written = end;
         Some(())
+    }
+
+    /// Writes a `uint64`.
+    pub(crate) fn u64(&mut self, value: u64) -> Option<()> {
+        self.bytes(&value.to_be_bytes())
     }
 
     /// Writes a `uint32`.

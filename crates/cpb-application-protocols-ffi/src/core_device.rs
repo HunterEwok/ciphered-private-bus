@@ -5,7 +5,7 @@
 
 use core::mem::MaybeUninit;
 
-use cpb::codec::{MAX_PAYLOAD_LENGTH, Number};
+use cpb::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, Number};
 use cpb::device::events as kinds;
 use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::log::KeyReference;
@@ -13,7 +13,7 @@ use cpb::device::names::{Role, StopReason};
 use cpb::device::peers::{PeerLink, PeerMarks};
 use cpb::device::transfers::TransferId;
 use cpb::status::Status;
-use cpb_application_protocols::{DeviceState, LogicalDevice, PeerDevice, Refusal};
+use cpb_application_protocols::{DeviceState, GroupData, LogicalDevice, ObjectHash, PeerDevice, Refusal};
 use cpb_ffi::core_api::{
     CoreHandle, CoreStateFields, EventFields, KeyReferenceFields, TransferFields, cpb_core_get_state,
 };
@@ -254,6 +254,21 @@ impl LogicalDevice for CoreDevice<'_> {
                 // The certificate of an earlier session does not stop it from sending (format 6.7).
                 suspended: state.suspended && state.ready,
                 state_version: state.state_version,
+            },
+        )
+    }
+
+    fn group(&self) -> GroupData {
+        self.read_state().map_or_else(
+            |_| GroupData::default(),
+            |state| {
+                let hash = &state.application_data_hash;
+                let hash = hash.bytes.get(..usize::from(hash.length)).and_then(ObjectHash::new);
+                GroupData {
+                    cipher_suite: u16::try_from(state.cipher_suite).ok().and_then(CipherSuite::from_value),
+                    is_host: Role::from_value(state.role) == Some(Role::Host),
+                    application_data_hash: hash.unwrap_or_default(),
+                }
             },
         )
     }

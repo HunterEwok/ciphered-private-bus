@@ -41,6 +41,8 @@ pub enum LogCause {
     PacketNotFull,
     /// The body does not follow the specification of the protocol.
     MalformedBody,
+    /// The request is for an operation that this version of the protocol does not have.
+    OperationNotSupported,
     /// The description of this device is longer than [`crate::Limits::longest_message_sent`], or its
     /// list of protocols is longer than a description can hold.
     DescriptionTooLong,
@@ -70,6 +72,9 @@ pub enum LogCause {
     NotSent,
     /// The logical device did not forget a transfer.
     TransferNotForgotten,
+    /// The application data with the hash of the group state are malformed: they were made so on the
+    /// host. The record names no device.
+    MalformedApplicationData,
 }
 
 impl LogCause {
@@ -92,6 +97,7 @@ impl LogCause {
             Self::PacketNotFull => "data packet before the last is not full",
             Self::DescriptionTooLong => "no memory for the whole description",
             Self::MalformedBody => "body does not follow the specification of the protocol",
+            Self::OperationNotSupported => "operation not supported",
             Self::ResponseTooLong => "response longer than the requester takes",
             Self::ResponseNotKept => "request executed earlier, response not kept",
             Self::OldRequest => "old exchange identifier or request of an earlier session",
@@ -105,6 +111,7 @@ impl LogCause {
             Self::NoRoomForMessage => "no room to put the message together",
             Self::NotSent => "message not sent whole",
             Self::TransferNotForgotten => "transfer not forgotten",
+            Self::MalformedApplicationData => "application data of the group state are malformed",
         }
     }
 }

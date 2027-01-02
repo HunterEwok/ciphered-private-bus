@@ -4,7 +4,8 @@ Implementation of the standard application protocols of **Ciphered Private Bus**
 specified in
 [`docs/spec/application-protocols.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/application-protocols.md).
 It has the form Request and Response, with which an application defines protocols of its own, and
-the protocols Echo, Device Description and Transfer Receipt. The C interface is in the crate
+the protocols Echo, Device Description, Transfer Receipt and Object Transfer. It also reads and
+writes the application data of a group. The C interface is in the crate
 `cpb-application-protocols-ffi`.
 
 The crate stands between the core of the bus, the crate `cpb`, and an application. It is a state
@@ -54,6 +55,40 @@ is `unknown`.
 The text that goes with an error to the other device names the reason only in the diagnostics mode
 `Debug`. In the mode `Release` the reason stays in the log of the device that has it. An error that is
 kept for another copy of its request loses the reason when the mode becomes `Release`.
+
+## Objects
+
+`ProtocolDefinition::object_transfer` defines Object Transfer. The crate keeps no object: it reads and
+writes the messages, and the application holds the bytes.
+
+The device that has an object hashes it with `ObjectHasher` and offers it with `send_object_offer`.
+The requests it gets afterwards come from `poll_event` like those of any protocol, and
+`object_request` reads them: it answers a read with `send_object_range`, or with the error
+`OBJECT_NOT_AVAILABLE`, and takes the result of the other device with `take_object_result`.
+
+The device that gets an offer answers it with `answer_object_offer`. An offer that the application
+polled and did not answer before its next call of `advance` is declined. An application that first asks
+a person therefore answers `Noted` at once, and reads the object or sends the result `Abandoned`
+later. It reads the object with an `ObjectReading`, which asks for one range after another, from any
+device that has the object, and hashes what comes. It gives the bytes of each range to the application,
+which may use none of them before the step `Whole`: only then is the object the one that was asked for.
+
+- **Whether the other device may have the object** is for the application to decide at each read. The
+  error `OBJECT_NOT_AVAILABLE` is the same for an object that the device does not hold and for one that
+  the other device may not have, and the crate sends no text with it.
+- **A reading that must outlive a restart.** The application stores the object hash, the length and the
+  bytes that came. After the restart it makes a new `ObjectReading` and gives it these bytes with
+  `take_stored`, because the state of a hash function is not stored.
+- **The cipher suite** of the group fixes the hash function. A build takes only the suites of its cargo
+  features, and `ObjectHasher::new` refuses another suite with `SuiteNotBuilt`.
+
+## Application data
+
+The application data of a group are an object whose hash the group owner approves in the group state.
+`ApplicationData` reads them, `change_application_data` writes them with another entry of one
+application, and `application_data_state` tells whether the data that the application has stored are
+those of the group state in force. If they are not, `ObjectReading::of_application_data` reads them
+from any member that has them.
 
 ## What the crate leaves to the application
 

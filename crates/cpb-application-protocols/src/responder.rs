@@ -11,7 +11,8 @@ use crate::message::{
     ErrorCode, ExchangeId, MIN_RESPONSE_LENGTH, REQUEST_HEADER_LENGTH, RequestHeader, packets_of, write_error,
     write_response,
 };
-use crate::protocols::{Notifications, RequestMode, RequestModes, is_standard};
+use crate::object_transfer::{self, OBJECT_TRANSFER};
+use crate::protocols::{Notifications, RequestMode, RequestModes, has_own_functions, is_standard};
 use crate::receiving::Next;
 use crate::records::{Progress, Remembered, SourceKind};
 use crate::refusal::Refusal;
@@ -21,6 +22,17 @@ use crate::{
     ApplicationProtocols, DEVICE_DESCRIPTION, DiagnosticsMode, ECHO, EXCHANGE_HEADER_LENGTH, RequestHandle,
     TRANSFER_RECEIPT,
 };
+
+/// Why a whole request of a protocol of this crate does not reach the application. Only the application
+/// knows whether the body of a request of another protocol follows its specification.
+fn refused_request(protocol: u16, body: &[u8], hash_length: usize) -> Option<(ErrorCode, LogCause)> {
+    match protocol {
+        // One of a single packet was answered at once, and the protocol has no other.
+        _ if is_standard(protocol) => Some((ErrorCode::REQUEST_TOO_LONG, LogCause::RequestTooLong)),
+        OBJECT_TRANSFER => object_transfer::refused_request(body, hash_length),
+        _ => None,
+    }
+}
 
 /// What the responder does with a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,7 +261,7 @@ impl ApplicationProtocols<'_> {
     }
 
     /// The diagnostic of an error: the cause in debug mode, nothing in release mode (3.9).
-    fn diagnostic<'t>(&self, cause: &'t str) -> &'t str {
+    pub(crate) fn diagnostic<'t>(&self, cause: &'t str) -> &'t str {
         if self.effective_diagnostics() == DiagnosticsMode::Debug { cause } else { "" }
     }
 
@@ -302,8 +314,13 @@ impl ApplicationProtocols<'_> {
     ) -> bool {
         // What packet 1 was judged by may have changed since. Behind a packet 1 that is not full lies
         // nothing that the requester sent.
-        let length = self.tables.incoming.get(slot).and_then(Option::as_ref).map_or(0, |message| message.first_length);
-        let first_packet = self.incoming_bytes(slot).get(..length).unwrap_or(&[]);
+        let (first_length, whole_length) = self
+            .tables
+            .incoming
+            .get(slot)
+            .and_then(Option::as_ref)
+            .map_or((0, 0), |message| (message.first_length, message.length));
+        let first_packet = self.incoming_bytes(slot).get(..first_length).unwrap_or(&[]);
         let mode = self.mode_of(transfer.protocol, first_packet.get(REQUEST_HEADER_LENGTH..).unwrap_or(&[]));
         let verdict = self.judge(device, transfer, header, mode);
         let Verdict::Execute(mode) = verdict else {
@@ -312,10 +329,14 @@ impl ApplicationProtocols<'_> {
         };
         let once = mode == RequestMode::AtMostOnce;
         // Line 9.
-        if has_short_packet {
-            let refused =
-                Refused { code: ErrorCode::MALFORMED_REQUEST, cause: LogCause::PacketNotFull, remembered: once };
-            self.refuse(device, now, transfer, header.exchange, refused);
+        let body = self.incoming_bytes(slot).get(REQUEST_HEADER_LENGTH..whole_length).unwrap_or(&[]);
+        let refused = if has_short_packet {
+            Some((ErrorCode::MALFORMED_REQUEST, LogCause::PacketNotFull))
+        } else {
+            refused_request(transfer.protocol, body, transfer.sender.as_bytes().len())
+        };
+        if let Some((code, cause)) = refused {
+            self.refuse(device, now, transfer, header.exchange, Refused { code, cause, remembered: once });
             return false;
         }
         // Line 10. The place of the answer is taken now, so that the application can always answer.
@@ -349,7 +370,7 @@ impl ApplicationProtocols<'_> {
     // ---------------------------------------------------------------------------------------
     // Answers of the application.
 
-    fn find_request(&self, request: RequestHandle) -> Option<usize> {
+    pub(crate) fn find_request(&self, request: RequestHandle) -> Option<usize> {
         self.tables.incoming.iter().position(|entry| {
             matches!(entry, Some(Incoming { stage: IncomingStage::Request { handle, polled: true, .. }, .. })
                 if *handle == request.0)
@@ -370,6 +391,8 @@ impl ApplicationProtocols<'_> {
     ///
     /// # Errors
     ///
+    /// [`Refusal::UnknownProtocol`] for a request of a protocol that has functions of its own for its
+    /// responses, such as [`Self::send_object_range`];
     /// [`Refusal::NotHeld`] for a request that has been answered; [`Refusal::TooLong`] for a response
     /// that the requester would take but [`crate::Limits::longest_message_sent`] does not allow; the
     /// request then still waits for its answer.
@@ -382,28 +405,32 @@ impl ApplicationProtocols<'_> {
     ) -> Result<bool, Refusal> {
         self.follow(now, &device.state());
         let slot = self.find_request(request).ok_or(Refusal::NotHeld)?;
-        let Some(Some(Incoming { stage: IncomingStage::Request { max_response_length, .. }, .. })) =
+        let Some(Some(Incoming { protocol, stage: IncomingStage::Request { max_response_length, .. }, .. })) =
             self.tables.incoming.get(slot)
         else {
             return Err(Refusal::NotHeld);
         };
+        if has_own_functions(*protocol) {
+            return Err(Refusal::UnknownProtocol);
+        }
         let length = EXCHANGE_HEADER_LENGTH.saturating_add(body.len());
         if packets_of(length) > *max_response_length {
             let diagnostic = self.diagnostic(LogCause::ResponseTooLong.text());
             self.answer_request(now, slot, Some(ErrorCode::RESPONSE_TOO_LONG), |place, exchange| {
                 write_error(place, exchange, ErrorCode::RESPONSE_TOO_LONG, diagnostic)
             })?;
-            self.advance(device, now);
+            self.go_on(device, now);
             return Ok(false);
         }
         self.answer_request(now, slot, None, |place, exchange| write_response(place, exchange, body))?;
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(true)
     }
 
     /// Answers a request with an error. `cause` goes to the requester in debug mode only
     /// ([`Self::set_diagnostics_mode`]), cut to 255 bytes; the application writes it to a log of its
-    /// own in either mode.
+    /// own in either mode. With [`ErrorCode::OBJECT_NOT_AVAILABLE`] of Object Transfer it never goes to the
+    /// requester, which would learn from it whether this device holds the object.
     ///
     /// # Errors
     ///
@@ -423,14 +450,22 @@ impl ApplicationProtocols<'_> {
             return Err(Refusal::InvalidArgument);
         }
         let slot = self.find_request(request).ok_or(Refusal::NotHeld)?;
-        let diagnostic = self.diagnostic(cause);
+        let protocol = self.tables.incoming.get(slot).and_then(Option::as_ref).map_or(0, |message| message.protocol);
+        let hides_cause = protocol == OBJECT_TRANSFER && code == ErrorCode::OBJECT_NOT_AVAILABLE;
+        let diagnostic = if hides_cause { "" } else { self.diagnostic(cause) };
         self.answer_request(now, slot, Some(code), |place, exchange| write_error(place, exchange, code, diagnostic))?;
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(())
     }
 
+    /// Answers a request of a protocol of this crate with a short response.
+    pub(crate) fn respond(&mut self, now: u64, request: RequestHandle, body: &[u8]) -> Result<(), Refusal> {
+        let slot = self.find_request(request).ok_or(Refusal::NotHeld)?;
+        self.answer_request(now, slot, None, |place, exchange| write_response(place, exchange, body))
+    }
+
     /// Writes the answer of the request at `slot` into the place kept for it, and ends the request.
-    fn answer_request(
+    pub(crate) fn answer_request(
         &mut self,
         now: u64,
         slot: usize,

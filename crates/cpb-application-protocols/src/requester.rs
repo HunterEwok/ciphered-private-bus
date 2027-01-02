@@ -14,7 +14,8 @@ use crate::message::{
     ErrorCode, ExchangeId, FirstPacket, MIN_RESPONSE_LENGTH, REQUEST_HEADER_LENGTH, RequestHeader, packets_of,
     read_first_packet, usable_diagnostic, write_request,
 };
-use crate::protocols::{RequestResponse, is_standard};
+use crate::object_transfer::{self, OBJECT_TRANSFER};
+use crate::protocols::{RequestResponse, has_own_functions};
 use crate::receipt::TransferReceipt;
 use crate::receiving::Next;
 use crate::refusal::Refusal;
@@ -39,7 +40,7 @@ impl ApplicationProtocols<'_> {
         max_response_length: u32,
         body: &[u8],
     ) -> Result<ExchangeId, Refusal> {
-        if is_standard(protocol) {
+        if has_own_functions(protocol) {
             return Err(Refusal::UnknownProtocol);
         }
         self.begin_exchange(device, now, responder, protocol, max_response_length, body)
@@ -90,7 +91,7 @@ impl ApplicationProtocols<'_> {
                 outcome: None,
             },
         );
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(id)
     }
 
@@ -159,7 +160,7 @@ impl ApplicationProtocols<'_> {
         held.transfer = Some(number);
         held.copies = held.copies.saturating_add(1);
         let copies = held.copies;
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(copies)
     }
 
@@ -188,7 +189,7 @@ impl ApplicationProtocols<'_> {
         }
         let unknown = Unknown { copies: held.copies, cause: held.cause };
         self.free_exchange(slot);
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(unknown)
     }
 
@@ -223,7 +224,7 @@ impl ApplicationProtocols<'_> {
     ) -> Result<ExchangeId, Refusal> {
         self.follow(now, &device.state());
         let form = self.form(protocol).ok_or(Refusal::UnknownProtocol)?;
-        let Some(FirstPacket::Request { header, .. }) = read_first_packet(message) else {
+        let Some(FirstPacket::Request { header, body }) = read_first_packet(message) else {
             return Err(Refusal::InvalidArgument);
         };
         // An identifier of this session could be one that another request has or will have.
@@ -232,6 +233,10 @@ impl ApplicationProtocols<'_> {
             return Err(Refusal::InvalidArgument);
         }
         Self::check_response_length(form, header.max_response_length)?;
+        let hash_length = responder.as_bytes().len();
+        if protocol == OBJECT_TRANSFER && object_transfer::refused_request(body, hash_length).is_some() {
+            return Err(Refusal::InvalidArgument);
+        }
         if message.len() > self.lengths.request {
             return Err(Refusal::TooLong);
         }
@@ -261,7 +266,7 @@ impl ApplicationProtocols<'_> {
                 outcome: None,
             },
         );
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(id)
     }
 
@@ -315,10 +320,29 @@ impl ApplicationProtocols<'_> {
             ECHO => return self.read_echo_response(now, slot, body),
             TRANSFER_RECEIPT => return TransferReceipt::read(body).map_or(Decision::NotUnderstood, Decision::Receipt),
             DEVICE_DESCRIPTION if DeviceDescription::read(body).is_none() => return Decision::NotUnderstood,
+            _ if !self.follows_request(slot, body) => return Decision::NotUnderstood,
             _ => {}
         }
         self.keep_in_exchange(slot, body)
             .map_or(Decision::NotUnderstood, |length| Decision::Response(BodyPlace::Exchange { length }))
+    }
+
+    /// Whether `body` can be the response to the request of exchange `slot`, as far as this crate knows the
+    /// protocol. Until the exchange is decided the request lies in its place.
+    fn follows_request(&self, slot: usize, body: &[u8]) -> bool {
+        let Some(Some(exchange)) = self.tables.exchanges.get(slot) else { return false };
+        let hash_length = exchange.device.as_bytes().len();
+        let request = || {
+            let start = slot.checked_mul(self.lengths.request)?;
+            let end = start.checked_add(exchange.length)?;
+            self.tables.requests.get(start.checked_add(REQUEST_HEADER_LENGTH)?..end)
+        };
+        match exchange.protocol {
+            OBJECT_TRANSFER => {
+                request().is_some_and(|request| object_transfer::follows_request(request, body, hash_length))
+            }
+            _ => true,
+        }
     }
 
     /// Copies what came of the answer to exchange `slot` over its request, which is not sent any more;
@@ -350,11 +374,11 @@ impl ApplicationProtocols<'_> {
             self.log_discarded(now, transfer, Some(exchange), LogCause::NoSuchExchange);
             return false;
         };
-        let malformed = || {
-            transfer.protocol == DEVICE_DESCRIPTION
-                && self.incoming_body(place).and_then(DeviceDescription::read).is_none()
+        let follows = |body| match transfer.protocol {
+            DEVICE_DESCRIPTION => DeviceDescription::read(body).is_some(),
+            _ => self.follows_request(slot, body),
         };
-        let understood = !has_short_packet && !malformed();
+        let understood = !has_short_packet && self.incoming_body(place).is_some_and(follows);
         let decision = if understood { Decision::Response(place) } else { Decision::NotUnderstood };
         self.decide(now, transfer, slot, decision);
         understood

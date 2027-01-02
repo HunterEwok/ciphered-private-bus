@@ -35,6 +35,7 @@
 #define REQUEST_TEXT "open"
 #define RESPONSE_TEXT "opened"
 #define FILE_TEXT "file"
+#define OBJECT_NAME "lamp.txt"
 #define MODEL_TEXT "Lamp 3"
 /* The appearance of a desk light. */
 #define LAMP_APPEARANCE 0x0585u
@@ -264,6 +265,8 @@ static int make_protocols(device *made)
     done(cpb_protocols_define_echo(made->protocols, made->core, true), "cpb_protocols_define_echo");
     done(cpb_protocols_define_transfer_receipt(made->protocols, made->core, true),
          "cpb_protocols_define_transfer_receipt");
+    done(cpb_protocols_define_object_transfer(made->protocols, made->core, true, LONGEST_MESSAGE),
+         "cpb_protocols_define_object_transfer");
     done(cpb_protocols_define_device_description(made->protocols, made->core, true, LONGEST_MESSAGE,
                                                  CPB_NOTIFICATIONS_TAKEN_NONE, 0u),
          "cpb_protocols_define_device_description");
@@ -517,6 +520,128 @@ static void check_receipt(device devices[DEVICES])
            "the transfer has arrived whole");
 }
 
+/* The hash of the object of the check, in the memory of a hasher. */
+static cpb_object_hash hash_of_object(void)
+{
+    cpb_object_hash object;
+    cpb_object_hasher *hasher = NULL;
+    void *memory = aligned_memory(cpb_object_hasher_size());
+    memset(&object, 0, sizeof object);
+    if (memory == NULL) {
+        expect(0, "there is memory for the hasher");
+        return object;
+    }
+    done(cpb_object_hasher_init(&hasher, memory, cpb_object_hasher_size(),
+                                CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256), "cpb_object_hasher_init");
+    done(cpb_object_hasher_update(hasher, (const uint8_t *)FILE_TEXT, strlen(FILE_TEXT)), "cpb_object_hasher_update");
+    done(cpb_object_hasher_finish(hasher, &object), "cpb_object_hasher_finish");
+    free_aligned_memory(memory);
+    return object;
+}
+
+/* The asker reads the offered object from the answerer. */
+static void read_object(device devices[DEVICES], const cpb_object_request *offered)
+{
+    device *asker = &devices[ASKER];
+    device *answerer = &devices[ANSWERER];
+    cpb_object_reading *reading = NULL;
+    cpb_object_request range;
+    cpb_object_reading_step step;
+    cpb_protocols_event event;
+    cpb_exchange_id exchange = {0u, 0u};
+    size_t sent = 0u;
+    bool taken = false;
+    void *memory = aligned_memory(cpb_object_reading_size());
+    memset(&range, 0, sizeof range);
+    memset(&step, 0, sizeof step);
+    range.struct_size = (uint32_t)sizeof range;
+    step.struct_size = (uint32_t)sizeof step;
+    if (memory == NULL) {
+        expect(0, "there is memory for the reading");
+        return;
+    }
+    done(cpb_object_reading_init(&reading, memory, cpb_object_reading_size(), asker->protocols, asker->core,
+                                 &offered->object, FILE_CAPACITY, &offered->object_length),
+         "cpb_object_reading_init");
+    done(cpb_object_reading_ask(reading, asker->protocols, asker->core, START_TIME, &answerer->reference,
+                                cpb_object_range_length(LONGEST_MESSAGE), &exchange),
+         "cpb_object_reading_ask");
+    run(devices);
+    event = next_event(answerer, CPB_PROTOCOLS_EVENT_REQUEST);
+    done(cpb_protocols_read_object_request(answerer->protocols, event.detail.request.request, &range),
+         "cpb_protocols_read_object_request");
+    expect(range.operation == CPB_OBJECT_OPERATION_READ && range.offset == 0u, "the read names its offset");
+    done(cpb_protocols_send_object_range(answerer->protocols, answerer->core, START_TIME, event.detail.request.request,
+                                         strlen(FILE_TEXT), (const uint8_t *)FILE_TEXT, strlen(FILE_TEXT), &sent,
+                                         &taken),
+         "cpb_protocols_send_object_range");
+    expect(taken && sent == strlen(FILE_TEXT), "the range holds the whole object");
+    run(devices);
+    event = next_event(asker, CPB_PROTOCOLS_EVENT_EXCHANGE_ENDED);
+    done(cpb_object_reading_take(reading, &event, &step), "cpb_object_reading_take");
+    expect(step.kind == CPB_OBJECT_READING_WHOLE && holds_text(step.data, FILE_TEXT), "the object comes whole");
+    done(cpb_object_reading_wipe(reading), "cpb_object_reading_wipe");
+    free_aligned_memory(memory);
+}
+
+/* The answerer offers an object, the asker reads and stores it. */
+static void check_object(device devices[DEVICES])
+{
+    device *asker = &devices[ASKER];
+    device *answerer = &devices[ANSWERER];
+    cpb_object_offer offer;
+    cpb_object_request offered;
+    cpb_protocols_event event;
+    cpb_protocols_exchange_ended end;
+    cpb_exchange_id exchange = {0u, 0u};
+    cpb_object_offer_answer answer = CPB_OBJECT_OFFER_DECLINED;
+    memset(&offer, 0, sizeof offer);
+    memset(&offered, 0, sizeof offered);
+    offer.struct_size = (uint32_t)sizeof offer;
+    offered.struct_size = (uint32_t)sizeof offered;
+    offer.object = hash_of_object();
+    offer.object_length = strlen(FILE_TEXT);
+    offer.name = OBJECT_NAME;
+    done(cpb_protocols_send_object_offer(answerer->protocols, answerer->core, START_TIME, &asker->reference, &offer,
+                                         &exchange),
+         "cpb_protocols_send_object_offer");
+    run(devices);
+    event = next_event(asker, CPB_PROTOCOLS_EVENT_REQUEST);
+    done(cpb_protocols_read_object_request(asker->protocols, event.detail.request.request, &offered),
+         "cpb_protocols_read_object_request");
+    expect(offered.operation == CPB_OBJECT_OPERATION_OFFER && holds_text(offered.name, OBJECT_NAME),
+           "the offer comes with its name");
+    done(cpb_protocols_answer_object_offer(asker->protocols, asker->core, START_TIME, event.detail.request.request,
+                                           CPB_OBJECT_OFFER_NOTED),
+         "cpb_protocols_answer_object_offer");
+    run(devices);
+    end = ended(answerer, &exchange, CPB_EXCHANGE_OUTCOME_RESPONSE);
+    done(cpb_read_object_offer_answer(end.response.bytes, end.response.length, &answer),
+         "cpb_read_object_offer_answer");
+    expect(answer == CPB_OBJECT_OFFER_NOTED, "the offer is noted");
+    read_object(devices, &offered);
+}
+
+/* An entry of application data is written and found again. */
+static void check_application_data(void)
+{
+    static const uint8_t salt[CPB_APPLICATION_DATA_SALT_LENGTH] = {1u};
+    static uint8_t bytes[FILE_CAPACITY];
+    const cpb_bytes value = {(const uint8_t *)FILE_TEXT, strlen(FILE_TEXT)};
+    size_t length = 0u;
+    cpb_application_data data;
+    cpb_application_data_entry entry;
+    memset(&data, 0, sizeof data);
+    memset(&entry, 0, sizeof entry);
+    data.struct_size = (uint32_t)sizeof data;
+    entry.struct_size = (uint32_t)sizeof entry;
+    done(cpb_change_application_data(NULL, 0u, FILES_NAME, &value, salt, bytes, sizeof bytes, &length),
+         "cpb_change_application_data");
+    done(cpb_read_application_data(bytes, length, &data), "cpb_read_application_data");
+    done(cpb_find_application_data_entry(&data, FILES_NAME, &entry), "cpb_find_application_data_entry");
+    expect(data.entry_count == 1u && holds_text(entry.value, FILE_TEXT), "the entry has its value");
+}
+
 static void check_group(const uint8_t *file, size_t length)
 {
     device devices[DEVICES];
@@ -531,6 +656,8 @@ static void check_group(const uint8_t *file, size_t length)
         check_echo(devices);
         check_description(devices);
         check_receipt(devices);
+        check_object(devices);
+        check_application_data();
     }
     for (unsigned line = 0u; line < DEVICES; line++) {
         if (devices[line].protocols != NULL) {

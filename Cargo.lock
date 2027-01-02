@@ -161,6 +161,9 @@ name = "ciphered-private-bus-protocols"
 version = "1.0.0-rc.3"
 dependencies = [
  "ciphered-private-bus",
+ "sha2",
+ "sm3",
+ "streebog",
 ]
 
 [[package]]

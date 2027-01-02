@@ -39,5 +39,10 @@ point to. It allocates nothing. After `cpb_protocols_wipe` every byte of the mem
 is zero but a four-byte mark at its start, by which every later call returns
 `CPB_PROTOCOLS_STATUS_WRONG_STATE`.
 
+Two objects of Object Transfer have memory of their own, which the application gives: a hash being
+computed (`cpb_object_hasher_init`) and an object being read (`cpb_object_reading_init`). The functions
+`cpb_object_hasher_size` and `cpb_object_reading_size` give their sizes, and `cpb_object_hasher_finish`
+and `cpb_object_reading_wipe` erase them.
+
 What the protocols do, what they leave to the application and what a receiver remembers is in the
 README of the crate `cpb-application-protocols`.

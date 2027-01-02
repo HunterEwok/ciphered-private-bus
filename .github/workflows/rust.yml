@@ -133,6 +133,9 @@ jobs:
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
+      # The cryptography chooses its code by the instruction sets of the processor, and with it the stack it uses.
+      - name: Name the processor and its instruction sets
+        run: lscpu
       # These tests are built only with optimization: an unoptimized build uses more stack than is erased.
       - name: Search the stack after every call, in a library with several cipher suites
         env:

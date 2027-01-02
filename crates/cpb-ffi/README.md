@@ -90,3 +90,9 @@ python3 .github/scripts/measure_library.py stack cortex-m4f without-host-suite-0
 Cargo reads profiles only from the workspace it builds. A Rust program, which uses the crate `cpb`
 directly, sets the same in the profile of its own `Cargo.toml`, with `opt-level = "z"` for the
 packages of this repository it depends on.
+
+How much stack a call erases after its work with a secret
+([`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md),
+Section 2.7) follows the same choice: the crate `cpb` built with `opt-level` `"s"` or `"z"` takes the
+numbers measured with the profile `microcontroller`, and any other build those measured with
+`release`. A program with another profile may use more stack than is erased.

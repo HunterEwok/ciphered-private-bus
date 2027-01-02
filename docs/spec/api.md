@@ -336,6 +336,18 @@ memory; with the default implementation it is a build for computers, whose stack
 no limit. Which implementation a build has changes neither the interface nor the bytes the core
 exchanges.
 
+A call that works with a secret overwrites with zeros the stack that its work used, before it
+returns, as the `zeroize` crate does [ZEROIZE]: no copy of a key, of a private number or of the state
+of the random generator stays below the application's own frames. Every call of `cpb_core_wipe`
+does so, and so do the functions for owner keys kept as bytes, which take no core (Section 8.1). The
+erasing needs no more stack than the build states, but a call that works with a secret now uses that
+stack whole each time, not only in its deepest case. Sealing or opening a packet erases only the
+small part that this work uses. The erasing goes as far as a library can: it reaches neither the
+registers of the processor, nor the stack above the call, which is the application's, nor what an
+interrupt or the operating system saved of either. It holds for the build profiles `release` and
+`microcontroller` on the targets whose stack is measured; a build with other optimization, or for
+another processor, may use more stack than is erased.
+
 ## 3. Life of a Core
 
 ### 3.1. Start
@@ -1288,6 +1300,10 @@ for and does what the core says; this section lists where an application can bre
   has replaced (Section 2.6).
 - **End of a core.** Memory of a core that is freed without `cpb_core_wipe` still holds the keys of
   the device until it is written over (Section 3.4).
+- **Secrets outside the memory of a core.** The library erases the stack that its work with a secret
+  used, and no more (Section 2.7): a register of the processor and a frame that an interrupt or the
+  operating system saved can still hold a part of a secret after a call. A device whose attacker
+  reads its memory needs the protection of its platform as well.
 - **Secret records.** A record with `secret` set holds a private key or a random seed in the clear
   (Section 5.2).
 - **Backups.** A record copied to another device or restored from a backup makes the device's key

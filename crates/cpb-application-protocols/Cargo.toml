@@ -3,7 +3,7 @@
 
 [package]
 name = "ciphered-private-bus-protocols"
-description = "The standard application protocols of Ciphered Private Bus: Request and Response, Echo, Device Description, Transfer Receipt, Object Transfer."
+description = "The standard application protocols of Ciphered Private Bus: Request and Response, Echo, Device Description, Transfer Receipt, Object Transfer, Membership Request."
 readme = "README.md"
 keywords = ["protocol", "bus", "rpc", "embedded"]
 categories = ["network-programming", "no-std"]
@@ -44,3 +44,5 @@ sm3 = { workspace = true, optional = true }
 [dev-dependencies]
 # The tests run two devices of one group, whose records are in crates/cpb-ffi/testdata.
 cpb = { workspace = true, features = ["host", "key-in-library", "suite-0x0001"] }
+# The example takes its random numbers from the operating system.
+getrandom = "0.4"

@@ -247,8 +247,11 @@ fn a_shorter_range_is_followed_by_the_rest() -> Result<(), Failure> {
 }
 
 /// A response that is no answer to the range changes nothing: one without a length, one with more bytes than were asked
-/// for, and one that reaches beyond the length it states. The same range can be asked for again.
+/// for, one that reaches beyond the length it states, one whose length is below the offset, and one without bytes before
+/// the end of the object. Its length is not compared with an earlier one, and the same range can be asked for again.
 ///
+/// Requirement: OP-007
+/// Requirement: OP-017
 /// Requirement: OS-014
 /// Requirement: OL-034
 #[test]
@@ -264,6 +267,10 @@ fn a_range_that_does_not_fit_is_not_understood() -> Result<(), Failure> {
         ("with 11 bytes of the 10", range_body(30, &content_of(11))),
         ("with 1000 bytes of the 10", range_body(u64::MAX, &content_of(1000))),
         ("with 10 bytes of the 9 there are", range_body(19, &content_of(10))),
+        ("with a length below the offset", range_body(9, &[])),
+        ("with a length below the offset and a byte", range_body(9, &[1])),
+        ("without bytes before the end", range_body(30, &[])),
+        ("without bytes before the end of a longer object", range_body(31, &[])),
     ];
     for known in [None, Some(30)] {
         for (what, body) in &bodies {
@@ -283,7 +290,7 @@ fn a_range_that_does_not_fit_is_not_understood() -> Result<(), Failure> {
             let Detail::Ended(ended) = &event.detail else { return Err(Failure::from("no end of an exchange")) };
             let ended = Some(&**ended);
             stand.check_object(
-                &["OS-014", "OL-034"],
+                &["OP-007", "OP-017", "OS-014", "OL-034"],
                 "3.2, 8",
                 &format!("a response {what} is not understood, and the reading has what it had"),
                 &format!("{}; {:?}", told_step(Some(&step)), event.detail),
@@ -299,31 +306,6 @@ fn a_range_that_does_not_fit_is_not_understood() -> Result<(), Failure> {
         }
     }
     Ok(())
-}
-
-/// No bytes for a range that begins before the end of the object break the rule of the source, and do not end the
-/// reading as whole.
-///
-/// Requirement: OP-007
-/// Requirement: OP-017
-#[test]
-#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
-fn a_range_without_bytes_is_no_progress() -> Result<(), Failure> {
-    let test = test_name!("a_range_without_bytes_is_no_progress");
-    let mut stand = Stand::plain_answerer(test, SEED, with_objects())?;
-    let content = content_of(30);
-    let mut reading = begin(&stand, &object_hash(&content)?, 30, None)?;
-    let step =
-        stand.is_given_range(&mut reading, 30, |exchange, _| Message::response(exchange, &range_body(30, &[])))?;
-    stand.check_object(
-        &["OP-007", "OP-017"],
-        "3.2",
-        "a response without bytes brings none and ends nothing as whole",
-        &told_step(step.as_ref()),
-        step.as_ref().is_some_and(|step| step.data.is_empty() && step.kind != StepKind::CPB_OBJECT_READING_WHOLE)
-            && reading.state()?.offset == 0,
-    )?;
-    stand.finish()
 }
 
 /// Checks that a reading has ended: it asks for nothing more and takes no stored bytes.

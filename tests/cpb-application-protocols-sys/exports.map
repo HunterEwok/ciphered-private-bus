@@ -139,6 +139,25 @@
     cpb_find_application_data_entry;
     cpb_change_application_data;
     cpb_protocols_get_application_data_state;
+    cpb_protocols_define_membership_request;
+    cpb_protocols_send_device_code;
+    cpb_protocols_send_short_code;
+    cpb_protocols_request_code;
+    cpb_protocols_request_code_state;
+    cpb_read_code_state;
+    cpb_protocols_send_leave;
+    cpb_membership_host_size;
+    cpb_membership_host_init;
+    cpb_membership_host_load_record;
+    cpb_membership_host_allow;
+    cpb_membership_host_handle_event;
+    cpb_membership_host_take_request;
+    cpb_membership_host_poll_record;
+    cpb_membership_host_record_stored;
+    cpb_membership_host_get_origin;
+    cpb_membership_host_poll_notice;
+    cpb_membership_host_keep_member;
+    cpb_membership_host_wipe;
   local:
     *;
 };

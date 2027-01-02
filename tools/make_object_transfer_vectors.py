@@ -73,6 +73,7 @@ LONGEST_TEXT = 0xFF
 BYTE_VALUES = 0x100
 UINT64_AND_LENGTH = transfer.UINT64.size + form.UINT32.size
 ADDED_FIELD = b"\x00\x01\x02"
+NOT_UTF_8 = b"lamp\xc3"
 UNASSIGNED_OPERATIONS = (0x00, 0x04, 0xFF)
 UNASSIGNED_ANSWERS = (0x00, 0x05, 0xFF)
 UNASSIGNED_RESULTS = (0x00, 0x04, 0xFF)
@@ -206,6 +207,12 @@ class Messages:
             "without-fields": 1,
         }.items():
             yield self.refused_request(f"offer-{name}", "3.1", data[:length], Fate.MALFORMED_REQUEST)
+        fields = data[: 1 + self.length + transfer.UINT64.size]
+        for name, texts in {
+            "with-a-name-not-in-utf-8": form.write_short_string(NOT_UTF_8) + form.write_short_string(b""),
+            "with-a-type-not-in-ascii": form.write_short_string(b"lamp") + form.write_short_string("\u00e9".encode()),
+        }.items():
+            yield self.refused_request(f"offer-{name}", "3.1", fields + texts, Fate.MALFORMED_REQUEST)
         for answer in Answer:
             name = f"offer-answered-{answer.name.lower().replace('_', '-')}"
             yield self.response(name, "3.1", lamp, bytes([answer]), answer)
@@ -246,6 +253,7 @@ class Messages:
             "a-byte-beyond-the-end": (Read(self.content, OFFSET, ONE_PACKET_RANGE), size, CONTENT[OFFSET:] + b"\0"),
             "a-byte-of-an-object-of-no-bytes": (Read(self.nothing, 0, 1), 0, b"\0"),
             "nothing-before-the-end": (whole, size, b""),
+            "a-length-below-its-offset": (some, OFFSET - 1, b""),
         }
         for name, (asked, length, given) in refused.items():
             body = transfer.write_body(Range(length, given))
@@ -309,6 +317,7 @@ def application_data() -> list[DataVector]:
         "with-a-name-before-a-longer-one": (Entry("com.example", b"\1"), LAMP_ENTRY),
         "with-capital-letters-first": (Entry("com.Example.lamp", b"\1"), LAMP_ENTRY),
         "with-a-hyphen-before-a-period": (Entry("com.example-lamp", b"\1"), LAMP_ENTRY),
+        "with-a-name-of-one-letter": (Entry("a", b"\1"),),
         "with-the-longest-name": (Entry("com." + "n" * (LONGEST_TEXT - len("com.")), b"\1"),),
     }
     for name, entries in taken.items():
@@ -326,6 +335,9 @@ def application_data() -> list[DataVector]:
         "with-one-entry-twice": written(LAMP_ENTRY, LAMP_ENTRY),
         "with-a-longer-name-first": written(LAMP_ENTRY, Entry("com.example", b"")),
         "with-an-entry-without-a-name": SALT + bytes.fromhex("0004 00 0001 02"),
+        "with-a-space-in-a-name": written(Entry("com example", b"\2")),
+        "with-an-underscore-in-a-name": written(Entry("com.example_lamp", b"\2")),
+        "with-a-letter-outside-ascii-in-a-name": SALT + bytes.fromhex("0006 02 c3a9 0001 02"),
         "with-an-entry-cut-in-its-name": SALT + bytes.fromhex("0003 04 636f"),
         "with-an-entry-without-a-value-field": SALT + bytes.fromhex("0005 04 612e6263"),
         "with-an-entry-cut-in-its-value": SALT + bytes.fromhex("0008 03 612e62 0003 0102"),

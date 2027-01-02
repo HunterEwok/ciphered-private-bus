@@ -51,7 +51,7 @@ tests = ["tests/application-protocols/tests/object_recipient.rs::a_shorter_range
 id = "OP-007"
 section = "3.2"
 phrase = "If `offset` is below `object_length`, the source MUST return at least one byte, so that every read makes progress."
-tests = ["tests/application-protocols/tests/object_recipient.rs::a_range_without_bytes_is_no_progress", "tests/application-protocols/tests/object_source.rs::a_read_gets_the_bytes_from_its_offset_on", "tests/application-protocols/tests/object_source.rs::a_source_sends_what_the_object_has"]
+tests = ["tests/application-protocols/tests/object_recipient.rs::a_range_that_does_not_fit_is_not_understood", "tests/application-protocols/tests/object_source.rs::a_read_gets_the_bytes_from_its_offset_on", "tests/application-protocols/tests/object_source.rs::a_source_sends_what_the_object_has"]
 
 [[keyword]]
 id = "OP-008"
@@ -121,7 +121,7 @@ tests = ["tests/application-protocols/tests/fuzz_objects.rs::fuzz_responses_abou
 id = "OP-017"
 section = "5.3"
 phrase = "The recipient MUST NOT give the application any part of the content as the object before the hash is found equal."
-tests = ["tests/application-protocols/tests/fuzz_objects.rs::fuzz_responses_about_objects", "tests/application-protocols/tests/object_recipient.rs::a_range_without_bytes_is_no_progress", "tests/application-protocols/tests/object_recipient.rs::false_content_is_a_mismatch_at_the_end"]
+tests = ["tests/application-protocols/tests/fuzz_objects.rs::fuzz_responses_about_objects", "tests/application-protocols/tests/object_recipient.rs::a_range_that_does_not_fit_is_not_understood", "tests/application-protocols/tests/object_recipient.rs::false_content_is_a_mismatch_at_the_end"]
 
 [[keyword]]
 id = "OP-018"

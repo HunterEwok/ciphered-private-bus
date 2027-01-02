@@ -139,6 +139,9 @@ impl Asked {
     fn offer_fields(reader: &mut Reader<'_>, hash_length: usize) -> Result<Self, String> {
         let (object, object_length) = (reader.take(hash_length)?.to_vec(), reader.number_u64()?);
         let (name, media_type) = (reader.short_string()?, reader.short_string()?);
+        if std::str::from_utf8(&name).is_err() || !media_type.is_ascii() {
+            return Err("a name that is not UTF-8 or a type that is not ASCII".to_owned());
+        }
         Ok(Self::Offer { object, object_length, name, media_type })
     }
 
@@ -249,8 +252,8 @@ impl ApplicationData {
             let name = list.short_string()?;
             let value_length = usize::from(list.number_u16()?);
             let value = list.take(value_length)?.to_vec();
-            if name.is_empty() {
-                return Err("an entry without a name".to_owned());
+            if name.is_empty() || !name.iter().all(|byte| byte.is_ascii_alphanumeric() || b"-.".contains(byte)) {
+                return Err("an entry without a name of letters, digits, hyphens and periods".to_owned());
             }
             if entries.last().is_some_and(|(last, _)| *last >= name) {
                 return Err("names that do not increase".to_owned());

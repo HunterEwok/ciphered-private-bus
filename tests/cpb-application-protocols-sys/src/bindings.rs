@@ -34,6 +34,7 @@ pub const CPB_MAX_OBJECT_TEXT_LENGTH: u32 = 255;
 pub const CPB_APPLICATION_DATA_SALT_LENGTH: u32 = 32;
 pub const CPB_MAX_APPLICATION_DATA_ENTRY_NAME_LENGTH: u32 = 255;
 pub const CPB_MAX_APPLICATION_DATA_LENGTH: u32 = 65569;
+pub const CPB_MAX_MEMBERSHIP_RECORD_LENGTH: u32 = 140;
 pub const CPB_PROTOCOLS_API_VERSION: u32 = (CPB_PROTOCOLS_API_VERSION_MAJOR << CPB_API_VERSION_MAJOR_SHIFT)
     | (CPB_PROTOCOLS_API_VERSION_MINOR << CPB_API_VERSION_MINOR_SHIFT)
     | CPB_PROTOCOLS_API_VERSION_PATCH;
@@ -73,9 +74,10 @@ impl cpb_protocols_status {
     pub const CPB_PROTOCOLS_STATUS_CORE_BUSY: Self = Self(24);
     pub const CPB_PROTOCOLS_STATUS_CORE_REFUSED: Self = Self(25);
     pub const CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT: Self = Self(26);
+    pub const CPB_PROTOCOLS_STATUS_NOT_HOST: Self = Self(27);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::CPB_PROTOCOLS_STATUS_OK,
         Self::CPB_PROTOCOLS_STATUS_EMPTY,
         Self::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT,
@@ -103,6 +105,7 @@ impl cpb_protocols_status {
         Self::CPB_PROTOCOLS_STATUS_CORE_BUSY,
         Self::CPB_PROTOCOLS_STATUS_CORE_REFUSED,
         Self::CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT,
+        Self::CPB_PROTOCOLS_STATUS_NOT_HOST,
     ];
 
     /// The name of the value in the header, or None for a value the header does not have.
@@ -136,6 +139,7 @@ impl cpb_protocols_status {
             24 => Some("CPB_PROTOCOLS_STATUS_CORE_BUSY"),
             25 => Some("CPB_PROTOCOLS_STATUS_CORE_REFUSED"),
             26 => Some("CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT"),
+            27 => Some("CPB_PROTOCOLS_STATUS_NOT_HOST"),
             _ => None,
         }
     }
@@ -626,9 +630,17 @@ impl cpb_protocols_log_cause {
     pub const CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN: Self = Self(28);
     pub const CPB_PROTOCOLS_LOG_OPERATION_NOT_SUPPORTED: Self = Self(29);
     pub const CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA: Self = Self(30);
+    pub const CPB_PROTOCOLS_LOG_NOT_HOST: Self = Self(31);
+    pub const CPB_PROTOCOLS_LOG_MEMBERSHIP_NOT_ALLOWED: Self = Self(32);
+    pub const CPB_PROTOCOLS_LOG_CODE_UNDECIDED: Self = Self(33);
+    pub const CPB_PROTOCOLS_LOG_CODE_OPEN_ALREADY: Self = Self(34);
+    pub const CPB_PROTOCOLS_LOG_NO_ROOM_FOR_CODE: Self = Self(35);
+    pub const CPB_PROTOCOLS_LOG_CODE_NOT_OPENED: Self = Self(36);
+    pub const CPB_PROTOCOLS_LOG_RECORD_NOT_STORED: Self = Self(37);
+    pub const CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED: Self = Self(38);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 38] = [
         Self::CPB_PROTOCOLS_LOG_UNREADABLE_MESSAGE,
         Self::CPB_PROTOCOLS_LOG_UNREADABLE_REQUEST,
         Self::CPB_PROTOCOLS_LOG_PROTOCOL_NOT_TAKEN,
@@ -659,6 +671,14 @@ impl cpb_protocols_log_cause {
         Self::CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN,
         Self::CPB_PROTOCOLS_LOG_OPERATION_NOT_SUPPORTED,
         Self::CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA,
+        Self::CPB_PROTOCOLS_LOG_NOT_HOST,
+        Self::CPB_PROTOCOLS_LOG_MEMBERSHIP_NOT_ALLOWED,
+        Self::CPB_PROTOCOLS_LOG_CODE_UNDECIDED,
+        Self::CPB_PROTOCOLS_LOG_CODE_OPEN_ALREADY,
+        Self::CPB_PROTOCOLS_LOG_NO_ROOM_FOR_CODE,
+        Self::CPB_PROTOCOLS_LOG_CODE_NOT_OPENED,
+        Self::CPB_PROTOCOLS_LOG_RECORD_NOT_STORED,
+        Self::CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED,
     ];
 
     /// The name of the value in the header, or None for a value the header does not have.
@@ -695,6 +715,14 @@ impl cpb_protocols_log_cause {
             28 => Some("CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN"),
             29 => Some("CPB_PROTOCOLS_LOG_OPERATION_NOT_SUPPORTED"),
             30 => Some("CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA"),
+            31 => Some("CPB_PROTOCOLS_LOG_NOT_HOST"),
+            32 => Some("CPB_PROTOCOLS_LOG_MEMBERSHIP_NOT_ALLOWED"),
+            33 => Some("CPB_PROTOCOLS_LOG_CODE_UNDECIDED"),
+            34 => Some("CPB_PROTOCOLS_LOG_CODE_OPEN_ALREADY"),
+            35 => Some("CPB_PROTOCOLS_LOG_NO_ROOM_FOR_CODE"),
+            36 => Some("CPB_PROTOCOLS_LOG_CODE_NOT_OPENED"),
+            37 => Some("CPB_PROTOCOLS_LOG_RECORD_NOT_STORED"),
+            38 => Some("CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED"),
             _ => None,
         }
     }
@@ -944,6 +972,123 @@ impl core::fmt::Debug for cpb_application_data_state {
     }
 }
 
+/// `cpb_code_state` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_code_state(pub u32);
+
+impl cpb_code_state {
+    pub const CPB_CODE_STATE_OPEN: Self = Self(1);
+    pub const CPB_CODE_STATE_AWAITING_DECISION: Self = Self(2);
+    pub const CPB_CODE_STATE_ADMITTED: Self = Self(3);
+    pub const CPB_CODE_STATE_REFUSED: Self = Self(4);
+    pub const CPB_CODE_STATE_EXPIRED: Self = Self(5);
+    pub const CPB_CODE_STATE_CHECKS_FAILED: Self = Self(6);
+    pub const CPB_CODE_STATE_REVOKED: Self = Self(7);
+    pub const CPB_CODE_STATE_UNKNOWN: Self = Self(8);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 8] = [
+        Self::CPB_CODE_STATE_OPEN,
+        Self::CPB_CODE_STATE_AWAITING_DECISION,
+        Self::CPB_CODE_STATE_ADMITTED,
+        Self::CPB_CODE_STATE_REFUSED,
+        Self::CPB_CODE_STATE_EXPIRED,
+        Self::CPB_CODE_STATE_CHECKS_FAILED,
+        Self::CPB_CODE_STATE_REVOKED,
+        Self::CPB_CODE_STATE_UNKNOWN,
+    ];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_CODE_STATE_OPEN"),
+            2 => Some("CPB_CODE_STATE_AWAITING_DECISION"),
+            3 => Some("CPB_CODE_STATE_ADMITTED"),
+            4 => Some("CPB_CODE_STATE_REFUSED"),
+            5 => Some("CPB_CODE_STATE_EXPIRED"),
+            6 => Some("CPB_CODE_STATE_CHECKS_FAILED"),
+            7 => Some("CPB_CODE_STATE_REVOKED"),
+            8 => Some("CPB_CODE_STATE_UNKNOWN"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_code_state {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_code_state({})", self.0),
+        }
+    }
+}
+
+/// `cpb_code_means` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_code_means(pub u32);
+
+impl cpb_code_means {
+    pub const CPB_CODE_MEANS_CONVEYED: Self = Self(1);
+    pub const CPB_CODE_MEANS_OBTAINED: Self = Self(2);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_CODE_MEANS_CONVEYED, Self::CPB_CODE_MEANS_OBTAINED];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_CODE_MEANS_CONVEYED"),
+            2 => Some("CPB_CODE_MEANS_OBTAINED"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_code_means {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_code_means({})", self.0),
+        }
+    }
+}
+
+/// `cpb_membership_notice_kind` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_membership_notice_kind(pub u32);
+
+impl cpb_membership_notice_kind {
+    pub const CPB_MEMBERSHIP_NOTICE_LEAVING: Self = Self(1);
+    pub const CPB_MEMBERSHIP_NOTICE_STILL_HERE: Self = Self(2);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_MEMBERSHIP_NOTICE_LEAVING, Self::CPB_MEMBERSHIP_NOTICE_STILL_HERE];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_MEMBERSHIP_NOTICE_LEAVING"),
+            2 => Some("CPB_MEMBERSHIP_NOTICE_STILL_HERE"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_membership_notice_kind {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_membership_notice_kind({})", self.0),
+        }
+    }
+}
+
 // ------------------------------------------------------------------ objects
 
 /// `cpb_protocols` of the header: an object the application never looks into.
@@ -964,6 +1109,13 @@ pub struct cpb_object_hasher {
 #[repr(C)]
 #[derive(Debug)]
 pub struct cpb_object_reading {
+    _private: [u8; 0],
+}
+
+/// `cpb_membership_host` of the header: an object the application never looks into.
+#[repr(C)]
+#[derive(Debug)]
+pub struct cpb_membership_host {
     _private: [u8; 0],
 }
 
@@ -1385,6 +1537,59 @@ impl Default for cpb_application_data_entry {
     }
 }
 
+/// `cpb_membership_host_config` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_membership_host_config {
+    pub struct_size: u32,
+    pub max_members: u32,
+    pub max_admission_requests: u32,
+    pub code_seconds: u32,
+    pub suspend_leaving_members: bool,
+}
+
+impl Default for cpb_membership_host_config {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_code_origin` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_code_origin {
+    pub struct_size: u32,
+    pub member: cpb_key_reference,
+    pub means: cpb_code_means,
+}
+
+impl Default for cpb_code_origin {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_membership_notice` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_membership_notice {
+    pub struct_size: u32,
+    pub kind: cpb_membership_notice_kind,
+    pub member: cpb_key_reference,
+}
+
+impl Default for cpb_membership_notice {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
 /// `cpb_protocols_event_detail` of the header.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1790,4 +1995,117 @@ unsafe extern "C" {
         state: *mut cpb_application_data_state,
         data: *mut cpb_application_data,
     ) -> cpb_protocols_status;
+    pub fn cpb_protocols_define_membership_request(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        longest_response: u32,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_device_code(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        device_code: *const u8,
+        length: usize,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_short_code(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        digits: *const core::ffi::c_char,
+        length: usize,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_request_code(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_request_code_state(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        code_exchange: *const cpb_exchange_id,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_read_code_state(body: *const u8, length: usize, state: *mut cpb_code_state) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_leave(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_size(max_members: u32) -> usize;
+    pub fn cpb_membership_host_init(
+        host: *mut *mut cpb_membership_host,
+        memory: *mut core::ffi::c_void,
+        memory_size: usize,
+        config: *const cpb_membership_host_config,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_load_record(
+        host: *mut cpb_membership_host,
+        member: *const cpb_key_reference,
+        record: *const u8,
+        length: usize,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_allow(
+        host: *mut cpb_membership_host,
+        member: *const cpb_key_reference,
+        may_convey: bool,
+        may_obtain: bool,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_handle_event(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        event: *const cpb_event,
+        taken: *mut bool,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_take_request(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        request: u64,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_poll_record(
+        host: *mut cpb_membership_host,
+        member: *mut cpb_key_reference,
+        record: *mut u8,
+        capacity: usize,
+        length: *mut usize,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_record_stored(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        member: *const cpb_key_reference,
+        stored: bool,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_get_origin(
+        host: *const cpb_membership_host,
+        code_number: *const u8,
+        length: usize,
+        origin: *mut cpb_code_origin,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_poll_notice(
+        host: *mut cpb_membership_host,
+        notice: *mut cpb_membership_notice,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_keep_member(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        member: *const cpb_key_reference,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_wipe(host: *mut cpb_membership_host) -> cpb_protocols_status;
 }

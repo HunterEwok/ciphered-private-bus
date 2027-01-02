@@ -159,6 +159,7 @@ PROTOCOLS = Header(
         "cpb_object_hasher_size": "return sizeof(stub_object);",
         "cpb_object_reading_size": "return sizeof(stub_object);",
         "cpb_object_range_length": "(void)data_packets; return 0u;",
+        "cpb_membership_host_size": "(void)max_members; return sizeof(stub_object);",
     },
     base=BUS,
     api=load(PROTOCOLS_DESCRIPTION),

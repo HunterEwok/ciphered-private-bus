@@ -176,6 +176,23 @@ int main(void) {
     OFFSET(cpb_application_data_entry, struct_size);
     OFFSET(cpb_application_data_entry, name);
     OFFSET(cpb_application_data_entry, value);
+    SIZE(cpb_membership_host_config);
+    ALIGN(cpb_membership_host_config);
+    OFFSET(cpb_membership_host_config, struct_size);
+    OFFSET(cpb_membership_host_config, max_members);
+    OFFSET(cpb_membership_host_config, max_admission_requests);
+    OFFSET(cpb_membership_host_config, code_seconds);
+    OFFSET(cpb_membership_host_config, suspend_leaving_members);
+    SIZE(cpb_code_origin);
+    ALIGN(cpb_code_origin);
+    OFFSET(cpb_code_origin, struct_size);
+    OFFSET(cpb_code_origin, member);
+    OFFSET(cpb_code_origin, means);
+    SIZE(cpb_membership_notice);
+    ALIGN(cpb_membership_notice);
+    OFFSET(cpb_membership_notice, struct_size);
+    OFFSET(cpb_membership_notice, kind);
+    OFFSET(cpb_membership_notice, member);
     SIZE(cpb_protocols_event_detail);
     ALIGN(cpb_protocols_event_detail);
     OFFSET(cpb_protocols_event_detail, exchange_ended);
@@ -200,6 +217,9 @@ int main(void) {
     SIZE(cpb_object_result);
     SIZE(cpb_object_reading_step_kind);
     SIZE(cpb_application_data_state);
+    SIZE(cpb_code_state);
+    SIZE(cpb_code_means);
+    SIZE(cpb_membership_notice_kind);
     SIZE(cpb_mode_of_request);
     return 0;
 }

@@ -8,7 +8,7 @@ use cpb_application_protocols_sys::{
     cpb_exchange_outcome, cpb_object_offer_answer, cpb_object_operation, cpb_object_result, cpb_protocols_log_cause,
     cpb_protocols_status,
 };
-use cpb_application_protocols_tests::messages::{ExchangeId, Message, Request, code};
+use cpb_application_protocols_tests::messages::{ExchangeId, Message, Request, code, hex};
 use cpb_application_protocols_tests::object_calls::{Offer, hash_length, object_hash, read_offer_answer};
 use cpb_application_protocols_tests::object_scenes::{Held, Shelf, content_of, with_objects};
 use cpb_application_protocols_tests::objects::{
@@ -192,7 +192,7 @@ fn an_object_not_held_looks_as_one_not_given() -> Result<(), Failure> {
     Ok(())
 }
 
-/// Every cut of each request, and a read of no bytes, get `malformed_request`, whatever the source would say of the
+/// Every cut of each request, a read of no bytes, and an offer whose name is not UTF-8 or whose type is not ASCII, get `malformed_request`, whatever the source would say of the
 /// object, and the application is not asked.
 ///
 /// Requirement: OS-002
@@ -214,6 +214,17 @@ fn a_request_cut_short_is_malformed() -> Result<(), Failure> {
         bodies.extend((1..body.len()).filter_map(|end| body.get(..end).map(<[u8]>::to_vec)));
     }
     bodies.extend([0, u64::MAX].map(|offset| Asked::read_of(&object, offset, 0).write()));
+    let texts: [(&[u8], &[u8]); 5] = [
+        (b"\xFF", b""),
+        (b"lamp\xC3", b""),
+        (b"\xC0\x80", b""),
+        (b"\xED\xA0\x80", b""),
+        (b"lamp", "\u{e9}".as_bytes()),
+    ];
+    bodies.extend(texts.map(|(name, media_type)| {
+        let (name, media_type) = (name.to_vec(), media_type.to_vec());
+        Asked::Offer { object: object.clone(), object_length: 1, name, media_type }.write()
+    }));
     let mut number = 0;
     for bodies in bodies.chunks(40) {
         let mut stand = Stand::plain_asker(test, SEED, with_objects())?;
@@ -225,7 +236,7 @@ fn a_request_cut_short_is_malformed() -> Result<(), Failure> {
             stand.check_object(
                 &["OS-002", "OS-019", "OL-010"],
                 "3, 4",
-                &format!("a body of {} bytes gets malformed_request and no event", body.len()),
+                &format!("the body {} gets malformed_request and no event", hex(body)),
                 &format!("{given:?}; {}", told(&answers)),
                 given.is_empty() && answers == [Message::error(request.exchange, code::MALFORMED_REQUEST)],
             )?;

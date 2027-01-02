@@ -138,6 +138,11 @@ fn malformed_data() -> Vec<(String, Vec<u8>)> {
         ("with a longer name before the shorter".to_owned(), of(&[("com.example.lamp", b""), ("com.example", b"")])),
         ("with an entry without a name".to_owned(), of(&[("", b"a"), (LAMP_APPLICATION, &[2])])),
     ]);
+    for other in
+        ["com example", "com/example", "com_example", "com.example\0", "com.\u{e9}", ",", "@a", "[a", "`a", "{a", ":a"]
+    {
+        cases.push((format!("with the name {other:?}"), of(&[(other, &[2])])));
+    }
     // The length of the list ends in the middle of an entry, and the data end with the list.
     let (salt, list) = bytes.split_at(SALT_LENGTH);
     let entries = list.get(LIST_LENGTH_SIZE..).unwrap_or_default();
@@ -152,7 +157,8 @@ fn malformed_data() -> Vec<(String, Vec<u8>)> {
     cases
 }
 
-/// Data that are cut, that have bytes after the entries, or whose names do not increase, are malformed.
+/// Data that are cut, that have bytes after the entries, whose names do not increase, or hold another byte than letters,
+/// digits, hyphens and periods, are malformed. A reader does not look whether a name is a domain name.
 ///
 /// Requirement: OS-041
 /// Requirement: OS-042
@@ -162,6 +168,17 @@ fn malformed_data() -> Vec<(String, Vec<u8>)> {
 fn malformed_application_data_are_refused() -> Result<(), Failure> {
     let test = test_name!("malformed_application_data_are_refused");
     let stand = members(test, 1)?;
+    for name in ["a", ".", "-", "0", "com", "A.Z-9"] {
+        let data = ApplicationData::new(&salt_of(0), &[(name, &[2])]);
+        let (status, read) = read_application_data(&data.write())?;
+        stand.check_object(
+            &["OS-041"],
+            "6.1",
+            &format!("data with the name {name:?} are well formed"),
+            &format!("{status:?}: {read:?}"),
+            status == OK && read == Some(data),
+        )?;
+    }
     for (what, bytes) in malformed_data() {
         let (status, _) = read_application_data(&bytes)?;
         stand.check_object(

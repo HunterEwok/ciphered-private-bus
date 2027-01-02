@@ -40,14 +40,6 @@ const ASKED: u32 = 20;
 
 type Outcome = cpb_exchange_outcome;
 
-/// Whether the texts of an offer are what its structure says: a name in UTF-8 and a type in ASCII.
-fn has_texts(asked: &Asked) -> bool {
-    match asked {
-        Asked::Offer { name, media_type, .. } => std::str::from_utf8(name).is_ok() && media_type.is_ascii(),
-        _ => true,
-    }
-}
-
 /// A source and a recipient given a changed body answer it as the second reader reads it, and give the application only
 /// what follows the document.
 ///
@@ -89,7 +81,7 @@ fn fuzz_requests_for_objects() -> Result<(), Failure> {
             let refused = events.is_empty() && answers.len() == 1;
             let held = match &read {
                 Err(code) => refused && code_of(&answers) == Some(*code),
-                Ok(asked) if refused => !has_texts(asked),
+                Ok(_) if refused => false,
                 Ok(asked) => {
                     let [event] = events.as_slice() else {
                         return Err(Failure::from(format!(
@@ -155,31 +147,28 @@ impl Question {
     ];
 }
 
-/// The kinds of step that the text allows after the response `body` to a range.
-fn steps_after(content: &[u8], known: bool, offset: usize, body: &[u8]) -> Vec<StepKind> {
+/// The step after the response `body` to a range. One that does not follow Section 3.2 says nothing, not even by its
+/// length.
+fn step_after(content: &[u8], known: bool, offset: usize, body: &[u8]) -> StepKind {
     let Ok((length, data)) = read_range_body(body) else {
-        return vec![StepKind::CPB_OBJECT_READING_NOT_UNDERSTOOD];
+        return StepKind::CPB_OBJECT_READING_NOT_UNDERSTOOD;
     };
     let begin = u64::try_from(offset).unwrap_or(u64::MAX);
-    if length < begin {
-        // The bytes cannot lie in such an object, and the recipient has had more of it already.
-        return vec![StepKind::CPB_OBJECT_READING_NOT_UNDERSTOOD, StepKind::CPB_OBJECT_READING_MISMATCH];
-    }
     if !fits_the_range(begin, ASKED, length, data.len()) {
-        return vec![StepKind::CPB_OBJECT_READING_NOT_UNDERSTOOD];
+        return StepKind::CPB_OBJECT_READING_NOT_UNDERSTOOD;
     }
     if known && length != LENGTH {
-        return vec![StepKind::CPB_OBJECT_READING_MISMATCH];
+        return StepKind::CPB_OBJECT_READING_MISMATCH;
     }
     if length > GREATEST {
-        return vec![StepKind::CPB_OBJECT_READING_TOO_LONG];
+        return StepKind::CPB_OBJECT_READING_TOO_LONG;
     }
     let end = offset + data.len();
     if u64::try_from(end) != Ok(length) {
-        return vec![StepKind::CPB_OBJECT_READING_PART];
+        return StepKind::CPB_OBJECT_READING_PART;
     }
     let whole = end == content.len() && content.get(offset..) == Some(data.as_slice());
-    vec![if whole { StepKind::CPB_OBJECT_READING_WHOLE } else { StepKind::CPB_OBJECT_READING_MISMATCH }]
+    if whole { StepKind::CPB_OBJECT_READING_WHOLE } else { StepKind::CPB_OBJECT_READING_MISMATCH }
 }
 
 /// Whether the answer to an offer or a result has the outcome that the document gives it.
@@ -288,7 +277,7 @@ fn fuzz_responses_about_objects() -> Result<(), Failure> {
                     let with_data =
                         matches!(step.kind, StepKind::CPB_OBJECT_READING_PART | StepKind::CPB_OBJECT_READING_WHOLE);
                     let data = if with_data { read_range_body(&body).map(|(_, data)| data)? } else { Vec::new() };
-                    let fits = steps_after(&content, known, offset, &body).contains(&step.kind) && step.data == data;
+                    let fits = step_after(&content, known, offset, &body) == step.kind && step.data == data;
                     (status == OK && fits, vec![step])
                 }
             };
@@ -305,12 +294,6 @@ fn fuzz_responses_about_objects() -> Result<(), Failure> {
         stand.finish()?;
     }
     Ok(())
-}
-
-/// Whether every name has the characters of Section 6.1 alone.
-fn has_names(data: &ApplicationData) -> bool {
-    let fits = |byte: &u8| byte.is_ascii_alphanumeric() || b"-.".contains(byte);
-    data.entries.iter().all(|(name, _)| name.iter().all(fits))
 }
 
 /// Changed application data are read as the second reader reads them, or are malformed for both.
@@ -342,7 +325,7 @@ fn fuzz_application_data() -> Result<(), Failure> {
         let read = ApplicationData::read(&bytes);
         let held = match (&read, &data) {
             (Ok(read), Some(data)) => read == data,
-            (Ok(read), None) => !has_names(read),
+            (Ok(_), None) => false,
             (Err(_), data) => data.is_none() && status != OK,
         };
         stand.check_object(

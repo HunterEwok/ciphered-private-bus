@@ -192,7 +192,7 @@ fn more_entries_than_places_for_messages_hold_no_further_message() {
             responder_boot_count: PEER_BOOT,
             max_response_length: 1,
         };
-        let request = written(|place| message::write_request(place, &header, b"open"));
+        let request = written(|place| message::write_request(place, &header, [b"open", &[]]));
         protocols.resume_request(&mut device, NOW, &unit_scripted::device(FIRST), LOCK, &request).map(|_| ())
     };
     assert_eq!([0, 1, 2, 3].map(&mut resume), [Ok(()), Ok(()), Ok(()), Err(Refusal::NoRoom)]);

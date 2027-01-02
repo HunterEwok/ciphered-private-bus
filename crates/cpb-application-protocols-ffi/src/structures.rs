@@ -12,9 +12,9 @@ use core::num::NonZeroU16;
 use cpb::device::log::MAX_HASH_LENGTH;
 use cpb::status::Status;
 use cpb_application_protocols::{
-    APPLICATION_DATA_SALT_LENGTH, ApplicationData, ApplicationDataEntry, Cause, DeviceDescription, ErrorCode,
-    ExchangeId, LogRecord, ObjectHash, ObjectOffer, ObjectReading, ObjectRequest, Outcome, ProtocolEntry,
-    ProtocolEvent, ReadingStep, TransferName, Unknown,
+    APPLICATION_DATA_SALT_LENGTH, ApplicationData, ApplicationDataEntry, Cause, CodeOrigin, DeviceDescription,
+    ErrorCode, ExchangeId, LogRecord, MembershipNotice, ObjectHash, ObjectOffer, ObjectReading, ObjectRequest, Outcome,
+    ProtocolEntry, ProtocolEvent, ReadingStep, TransferName, Unknown,
 };
 use cpb_ffi::core_api::{KeyReferenceFields, LentBytes};
 
@@ -222,6 +222,29 @@ structures! {
         struct_size: u32,
         name: LentBytes,
         value: LentBytes,
+    }
+
+    /// `cpb_membership_host_config`.
+    MembershipHostConfigFields {
+        struct_size: u32,
+        max_members: u32,
+        max_admission_requests: u32,
+        code_seconds: u32,
+        suspend_leaving_members: bool,
+    }
+
+    /// `cpb_code_origin`.
+    CodeOriginFields {
+        struct_size: u32,
+        member: KeyReferenceFields,
+        means: u32,
+    }
+
+    /// `cpb_membership_notice`.
+    MembershipNoticeFields {
+        struct_size: u32,
+        kind: u32,
+        member: KeyReferenceFields,
     }
 
     /// `cpb_protocols_log_record`.
@@ -724,5 +747,44 @@ pub(crate) unsafe fn write_application_data_entry(
     unsafe {
         clear(place, struct_size);
         put_fields!(place, { name: lent(entry.name.as_bytes()), value: lent(entry.value) });
+    }
+}
+
+/// Writes who brought a code into `place`.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a whole `cpb_code_origin`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_code_origin(place: *mut CodeOriginFields, origin: &CodeOrigin, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        clear(place, struct_size);
+        put_fields!(place, {
+            member: KeyReferenceFields::from(&origin.member),
+            means: status::code_means(origin.means),
+        });
+    }
+}
+
+/// The values of `cpb_membership_notice_kind`.
+pub(crate) const NOTICE_LEAVING: u32 = 1;
+pub(crate) const NOTICE_STILL_HERE: u32 = 2;
+
+/// Writes what the application shows the group owner into `place`.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a whole `cpb_membership_notice`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_notice(place: *mut MembershipNoticeFields, notice: &MembershipNotice, struct_size: u32) {
+    let (kind, member) = match notice {
+        MembershipNotice::Leaving { member } => (NOTICE_LEAVING, member),
+        MembershipNotice::StillHere { member } => (NOTICE_STILL_HERE, member),
+    };
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        clear(place, struct_size);
+        put_fields!(place, { kind: kind, member: KeyReferenceFields::from(member) });
     }
 }

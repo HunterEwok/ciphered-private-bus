@@ -75,6 +75,23 @@ pub enum LogCause {
     /// The application data with the hash of the group state are malformed: they were made so on the
     /// host. The record names no device.
     MalformedApplicationData,
+    /// A membership request came to a device that is not the host.
+    NotHost,
+    /// The application of the host does not allow the membership request to the requester.
+    MembershipNotAllowed,
+    /// An earlier code of the requester awaits the decision of the group owner, or is being recorded.
+    CodeUndecided,
+    /// The code is open already: it was entered on the host, or another group member conveyed it.
+    CodeOpenAlready,
+    /// The host has no room for one more bootstrapping code, admission request or group member.
+    NoRoomForCode,
+    /// The logical device did not open a bootstrapping code, for the reason of the status.
+    CodeNotOpened,
+    /// The record of a group member was not stored, so the request was not carried out.
+    RecordNotStored,
+    /// The logical device did not suspend a device that is leaving, or did not release one that stays, for
+    /// the reason of the status.
+    SuspensionNotChanged,
 }
 
 impl LogCause {
@@ -112,6 +129,14 @@ impl LogCause {
             Self::NotSent => "message not sent whole",
             Self::TransferNotForgotten => "transfer not forgotten",
             Self::MalformedApplicationData => "application data of the group state are malformed",
+            Self::NotHost => "this device is not the host",
+            Self::MembershipNotAllowed => "membership request not allowed to this device",
+            Self::CodeUndecided => "earlier code of this device not decided yet",
+            Self::CodeOpenAlready => "code open already from elsewhere",
+            Self::NoRoomForCode => "no room for one more bootstrapping code, admission request or group member",
+            Self::CodeNotOpened => "bootstrapping code not opened",
+            Self::RecordNotStored => "record of the group member not stored",
+            Self::SuspensionNotChanged => "suspension of a group member not changed",
         }
     }
 }

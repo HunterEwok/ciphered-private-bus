@@ -4,7 +4,8 @@
 //! The standard application protocols of **Ciphered Private Bus**, as specified in
 //! `docs/spec/application-protocols.md`: the form **Request and Response**, with which an application
 //! builds protocols of its own, and the protocols **Echo**, **Device Description** and **Transfer
-//! Receipt**; and the protocol **Object Transfer** of `docs/spec/object-transfer.md`.
+//! Receipt**; and the protocols **Object Transfer** of `docs/spec/object-transfer.md` and **Membership
+//! Request** of `docs/spec/membership-request.md`.
 //!
 //! The crate stands between the core of the bus (the crate `cpb`) and an application, and uses the
 //! core only through its public interface. It is a state machine without input or output, without a
@@ -35,9 +36,14 @@ mod application_data;
 mod description;
 mod echo;
 mod event;
+mod hash;
+mod host_device;
 mod limits;
 mod log;
 mod logical_device;
+mod membership_host;
+mod membership_record;
+mod membership_request;
 mod message;
 mod object_hash;
 mod object_reading;
@@ -68,6 +74,12 @@ mod unit_exchange;
 mod unit_forgetting;
 #[cfg(test)]
 mod unit_logical_device;
+#[cfg(test)]
+mod unit_membership_host;
+#[cfg(test)]
+mod unit_membership_network;
+#[cfg(test)]
+mod unit_membership_request;
 #[cfg(test)]
 mod unit_message;
 #[cfg(test)]
@@ -105,9 +117,13 @@ pub use description::{
 };
 pub use echo::MAX_ECHO_DATA_LENGTH;
 pub use event::{Handled, Outcome, ProtocolEvent, RequestHandle, Unknown};
+pub use host_device::{CodeNotOpened, HostDevice, WaitingDevice};
 pub use limits::{Exception, Limits, Plan, Tables};
 pub use log::{LogCause, LogRecord};
 pub use logical_device::{DeviceState, GroupData, LogicalDevice, PeerDevice};
+pub use membership_host::{CodeOrigin, HostedMember, MembershipHost, MembershipNotice, MembershipSettings};
+pub use membership_record::{CodeMeans, MAX_MEMBERSHIP_RECORD_LENGTH};
+pub use membership_request::{CodeState, MEMBERSHIP_REQUEST};
 pub use message::{
     EXCHANGE_HEADER_LENGTH, ErrorCode, ExchangeId, Execution, MAX_DIAGNOSTIC_LENGTH, MAX_EXCHANGE_NUMBER,
     REQUEST_HEADER_LENGTH,

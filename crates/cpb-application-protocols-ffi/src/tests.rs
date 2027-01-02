@@ -3,10 +3,11 @@
 
 //! The values of the interface against the header.
 
+use cpb::device::bootstrap_codes::CodeCloseReason;
 use cpb::device::transfers::{Direction, EndReason};
 use cpb_application_protocols::{
-    Cause, ErrorCode, Execution, LogCause, Notifications, ObjectResult, OfferAnswer, Refusal, RequestMode,
-    TransferReceipt,
+    Cause, CodeMeans, CodeState, ErrorCode, Execution, LogCause, Notifications, ObjectResult, OfferAnswer, Refusal,
+    RequestMode, TransferReceipt,
 };
 
 use super::*;
@@ -126,7 +127,7 @@ fn log_causes_are_those_of_the_header() {
         let value = enumerated(&header_name("CPB_PROTOCOLS_LOG", &format!("{cause:?}")));
         assert_eq!((log_cause(cause), log_cause_of(value)), (value, Some(cause)));
     }
-    for none in [0, enumerated("CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA") + 1, u32::MAX] {
+    for none in [0, enumerated("CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED") + 1, u32::MAX] {
         assert_eq!(log_cause_of(none), None::<LogCause>);
     }
 }
@@ -196,6 +197,22 @@ fn values_of_object_transfer_are_those_of_the_header() {
 }
 
 #[test]
+fn values_of_membership_request_are_those_of_the_header() {
+    let listed = names("CPB_CODE_STATE_");
+    assert_eq!(listed.len(), CodeState::ALL.len());
+    for state in CodeState::ALL {
+        let name = header_name("CPB_CODE_STATE", &format!("{state:?}"));
+        assert_eq!(u32::from(state.value()), enumerated(&name));
+    }
+    for means in [CodeMeans::Conveyed, CodeMeans::Obtained] {
+        assert_eq!(code_means(means), enumerated(&header_name("CPB_CODE_MEANS", &format!("{means:?}"))));
+    }
+    for (value, name) in [(structures::NOTICE_LEAVING, "LEAVING"), (structures::NOTICE_STILL_HERE, "STILL_HERE")] {
+        assert_eq!(value, enumerated(&format!("CPB_MEMBERSHIP_NOTICE_{name}")));
+    }
+}
+
+#[test]
 fn causes_of_an_unknown_outcome_are_those_of_the_header() {
     let reason = EndReason::SessionEnded;
     let status = cpb::status::Status::NotReady;
@@ -237,7 +254,11 @@ fn directions_and_end_reasons_of_the_core_are_read() {
         read += 1;
     }
     assert!(read > 0);
-    assert_eq!((direction_of(u32::MAX), end_reason_of(u32::MAX)), (None, None));
+    for reason in CodeCloseReason::ALL {
+        let value = enumerated(&header_name("CPB_CODE", &format!("{reason:?}")));
+        assert_eq!(close_reason_of(value), Some(reason));
+    }
+    assert_eq!((direction_of(u32::MAX), end_reason_of(u32::MAX), close_reason_of(u32::MAX)), (None, None, None));
 }
 
 #[test]
@@ -271,11 +292,13 @@ fn constants_are_those_of_the_header() {
     assert_eq!(protocols::APPLICATION_DATA_SALT_LENGTH, length("CPB_APPLICATION_DATA_SALT_LENGTH"));
     assert_eq!(protocols::MAX_ENTRY_NAME_LENGTH, length("CPB_MAX_APPLICATION_DATA_ENTRY_NAME_LENGTH"));
     assert_eq!(protocols::MAX_APPLICATION_DATA_LENGTH, u64::from(defined("CPB_MAX_APPLICATION_DATA_LENGTH")));
+    assert_eq!(protocols::MAX_MEMBERSHIP_RECORD_LENGTH, length("CPB_MAX_MEMBERSHIP_RECORD_LENGTH"));
     for (number, name) in [
         (protocols::ECHO, "ECHO"),
         (protocols::DEVICE_DESCRIPTION, "DEVICE_DESCRIPTION"),
         (protocols::TRANSFER_RECEIPT, "TRANSFER_RECEIPT"),
         (protocols::OBJECT_TRANSFER, "OBJECT_TRANSFER"),
+        (protocols::MEMBERSHIP_REQUEST, "MEMBERSHIP_REQUEST"),
     ] {
         assert_eq!(u32::from(number), enumerated(&format!("CPB_APPLICATION_PROTOCOL_{name}")));
     }
@@ -292,6 +315,7 @@ fn every_function_of_the_header_is_exported() {
         include_str!("standard_api.rs"),
         include_str!("object_api.rs"),
         include_str!("application_data_api.rs"),
+        include_str!("membership_api.rs"),
     ];
     let exported = |source: &'static str| {
         let lines = source.lines().filter(|line| line.contains("extern \"C\" fn cpb_"));

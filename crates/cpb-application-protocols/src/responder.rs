@@ -4,9 +4,12 @@
 //! The responder (`application-protocols.md` 3.6 to 3.8): the table of 3.6 is
 //! [`ApplicationProtocols::judge`], line by line and in its order.
 
+use cpb::status::Status;
+
 use crate::description::DeviceDescription;
 use crate::log::{LogCause, LogRecord};
 use crate::logical_device::LogicalDevice;
+use crate::membership_request::{self, MEMBERSHIP_REQUEST};
 use crate::message::{
     ErrorCode, ExchangeId, MIN_RESPONSE_LENGTH, REQUEST_HEADER_LENGTH, RequestHeader, packets_of, write_error,
     write_response,
@@ -25,13 +28,28 @@ use crate::{
 
 /// Why a whole request of a protocol of this crate does not reach the application. Only the application
 /// knows whether the body of a request of another protocol follows its specification.
-fn refused_request(protocol: u16, body: &[u8], hash_length: usize) -> Option<(ErrorCode, LogCause)> {
+fn refused_request<D: LogicalDevice>(
+    device: &D,
+    protocol: u16,
+    body: &[u8],
+    hash_length: usize,
+) -> Option<(ErrorCode, LogCause)> {
     match protocol {
         // One of a single packet was answered at once, and the protocol has no other.
         _ if is_standard(protocol) => Some((ErrorCode::REQUEST_TOO_LONG, LogCause::RequestTooLong)),
         OBJECT_TRANSFER => object_transfer::refused_request(body, hash_length),
+        MEMBERSHIP_REQUEST => {
+            let group = device.group();
+            membership_request::refused_request(body, group.cipher_suite, group.is_host)
+        }
         _ => None,
     }
+}
+
+/// Whether `protocol` has requests that only the host answers, and this device is not the host. Such a request
+/// gets its answer at once and takes no place for incoming messages (`membership-request.md` 3).
+fn is_for_the_host<D: LogicalDevice>(device: &D, protocol: u16) -> bool {
+    protocol == MEMBERSHIP_REQUEST && !device.group().is_host
 }
 
 /// What the responder does with a request.
@@ -56,6 +74,14 @@ struct Refused {
     remembered: bool,
 }
 
+/// An error in answer to a request that reached the application, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Answered {
+    pub(crate) code: ErrorCode,
+    pub(crate) cause: LogCause,
+    pub(crate) status: Option<Status>,
+}
+
 impl ApplicationProtocols<'_> {
     /// Takes packet 1 of a request, which is the whole request if `whole`.
     pub(crate) fn take_request<D: LogicalDevice>(
@@ -69,10 +95,16 @@ impl ApplicationProtocols<'_> {
     ) -> Next {
         let mode = self.mode_of(transfer.protocol, body);
         let verdict = self.judge(device, transfer, header, mode);
-        let Verdict::Execute(_) = verdict else {
+        let Verdict::Execute(mode) = verdict else {
             self.carry_out(device, now, transfer, header, verdict);
             return Next::Discard;
         };
+        if is_for_the_host(device, transfer.protocol) {
+            let remembered = mode == RequestMode::AtMostOnce;
+            let refused = Refused { code: ErrorCode::NOT_SUPPORTED, cause: LogCause::NotHost, remembered };
+            self.refuse(device, now, transfer, header.exchange, refused);
+            return Next::Discard;
+        }
         // The requests of the standard protocols have one packet and are answered at once.
         if !whole {
             return Next::Store;
@@ -146,7 +178,9 @@ impl ApplicationProtocols<'_> {
             return refuse(ErrorCode::REQUEST_TOO_LONG, LogCause::RequestTooLong, once);
         }
         // Line 8. The standard protocols are answered at once and take no place for the request.
-        let has_place = is_standard(protocol) || self.find_incoming_place(&transfer.sender).is_some();
+        let has_place = is_standard(protocol)
+            || self.find_incoming_place(&transfer.sender).is_some()
+            || is_for_the_host(device, protocol);
         let has_record = !once || self.records().have_room();
         if !has_place || !has_record {
             return refuse(ErrorCode::BUSY, LogCause::NoRoomForRequest, once);
@@ -333,7 +367,7 @@ impl ApplicationProtocols<'_> {
         let refused = if has_short_packet {
             Some((ErrorCode::MALFORMED_REQUEST, LogCause::PacketNotFull))
         } else {
-            refused_request(transfer.protocol, body, transfer.sender.as_bytes().len())
+            refused_request(device, transfer.protocol, body, transfer.sender.as_bytes().len())
         };
         if let Some((code, cause)) = refused {
             self.refuse(device, now, transfer, header.exchange, Refused { code, cause, remembered: once });
@@ -472,28 +506,100 @@ impl ApplicationProtocols<'_> {
         code: Option<ErrorCode>,
         write: impl FnOnce(&mut [u8], ExchangeId) -> Option<usize>,
     ) -> Result<(), Refusal> {
+        let error = code.map(|code| Answered { code, cause: LogCause::AnsweredWithError, status: None });
+        self.answer_request_because(now, slot, error, write)
+    }
+
+    /// Answers a request of a protocol of this crate with an error, whose cause is logged and goes to the
+    /// requester in debug mode.
+    pub(crate) fn refuse_request(&mut self, now: u64, request: RequestHandle, error: Answered) -> Result<(), Refusal> {
+        let slot = self.find_request(request).ok_or(Refusal::NotHeld)?;
+        let diagnostic = self.diagnostic(error.cause.text());
+        self.answer_request_because(now, slot, Some(error), |place, exchange| {
+            write_error(place, exchange, error.code, diagnostic)
+        })
+    }
+
+    /// Writes the response to a request into its place before it is sent: `write` writes its body and gives its
+    /// length. [`Self::send_prepared_response`] sends it. What was prepared is erased with any other answer.
+    pub(crate) fn prepare_response<E>(
+        &mut self,
+        request: RequestHandle,
+        write: impl FnOnce(&mut [u8]) -> Result<usize, E>,
+    ) -> Option<Result<usize, E>> {
+        let answer = self.place_of_answer(request)?;
+        let Some(Some(Outgoing { exchange, .. })) = self.tables.outgoing.get(answer) else { return None };
+        let exchange = *exchange;
+        let place = self.outgoing_bytes_mut(answer);
+        write_response(place, exchange, &[])?;
+        let written = write(place.get_mut(EXCHANGE_HEADER_LENGTH..)?);
+        if let Ok(length) = written {
+            self.set_outgoing_length(answer, EXCHANGE_HEADER_LENGTH.saturating_add(length));
+        }
+        Some(written)
+    }
+
+    /// Sends the response that [`Self::prepare_response`] wrote.
+    pub(crate) fn send_prepared_response(&mut self, now: u64, request: RequestHandle) -> Result<(), Refusal> {
+        let slot = self.find_request(request).ok_or(Refusal::NotHeld)?;
+        let prepared = self
+            .place_of_answer(request)
+            .and_then(|answer| self.tables.outgoing.get(answer)?.as_ref())
+            .map(|message| message.length);
+        self.answer_request_because(now, slot, None, |_, _| prepared)
+    }
+
+    /// The outgoing message kept for the answer of `request`.
+    fn place_of_answer(&self, request: RequestHandle) -> Option<usize> {
+        match self.tables.incoming.get(self.find_request(request)?)?.as_ref()?.stage {
+            IncomingStage::Request { answer, .. } => Some(answer),
+            _ => None,
+        }
+    }
+
+    /// Gives up an idempotent request without an answer, because a later copy of it takes its place.
+    pub(crate) fn drop_request(&mut self, request: RequestHandle) {
+        let Some(slot) = self.find_request(request) else { return };
+        if let Some(answer) = self.place_of_answer(request) {
+            self.free_outgoing(answer);
+        }
+        self.free_incoming(slot);
+    }
+
+    fn answer_request_because(
+        &mut self,
+        now: u64,
+        slot: usize,
+        error: Option<Answered>,
+        write: impl FnOnce(&mut [u8], ExchangeId) -> Option<usize>,
+    ) -> Result<(), Refusal> {
         let Some(Some(message)) = self.tables.incoming.get(slot) else { return Err(Refusal::NotHeld) };
         let IncomingStage::Request { mode, answer, .. } = message.stage else { return Err(Refusal::NotHeld) };
         let (sender, protocol) = (message.sender, message.protocol);
         let exchange = message.exchange.ok_or(Refusal::NotHeld)?;
+        if error.is_some() {
+            // Another answer may have been prepared there.
+            let prepared = self.tables.outgoing.get(answer).and_then(Option::as_ref).map_or(0, |held| held.length);
+            crate::erase_start(self.outgoing_bytes_mut(answer), prepared);
+        }
         let length = write(self.outgoing_bytes_mut(answer), exchange).ok_or(Refusal::TooLong)?;
         if let Some(Some(outgoing)) = self.tables.outgoing.get_mut(answer) {
             outgoing.length = length;
             outgoing.stage = OutgoingStage::Waiting;
         }
         if mode == RequestMode::AtMostOnce {
-            let progress = Progress::Done { kept: Some(answer), code };
+            let progress = Progress::Done { kept: Some(answer), code: error.map(|error| error.code) };
             self.records().set_progress(&sender, protocol, exchange, progress);
         }
         self.free_incoming(slot);
-        if code.is_some() {
+        if let Some(Answered { code, cause, status }) = error {
             self.log_message(LogRecord {
-                cause: LogCause::AnsweredWithError,
+                cause,
                 device: sender,
                 protocol,
                 exchange: Some(exchange),
-                code,
-                status: None,
+                code: Some(code),
+                status,
                 time: now,
                 dropped_before: 0,
             });

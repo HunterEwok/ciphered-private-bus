@@ -104,8 +104,9 @@ fn exchange(exchange_number: u32) -> ExchangeId {
 
 #[test]
 fn each_cipher_suite_has_its_hash() {
-    // The content of Appendix A; the values of the other hashes come from OpenSSL and, for Streebog, from
-    // the package gostcrypto of Python.
+    // The content and its SHA-256 hash are those of `object-transfer.md` Appendix A. The reference values of
+    // the other hash functions were computed with independent implementations: SHA-384 and SM3 with OpenSSL,
+    // Streebog-256 (GOST R 34.11-2012) with the Python package gostcrypto.
     let sha256 = "9227e4c9171831615900196facee47a30d0416e3d046d40200807b52b2378cde";
     let all = [
         (cfg!(feature = "suite-0x0001"), CipherSuite::P256ChaCha20Poly1305Sha256, sha256),
@@ -230,6 +231,20 @@ fn an_object_that_is_not_given_is_refused_without_a_cause() {
     // The diagnostics of this device are in debug mode.
     source.protocols.send_error(&mut source.device, NOW, request, code, "not for this device").unwrap();
     assert_eq!(source.sent(), [hex(ERROR)]);
+    // The log of this device has the cause in each mode.
+    let refused = |source: &mut Bench| {
+        let record = source.protocols.poll_log().unwrap();
+        assert_eq!((record.cause, record.code), (LogCause::AnsweredWithError, Some(code)));
+        assert_eq!((record.device, record.protocol), (device(FIRST), OBJECT_TRANSFER));
+        assert_eq!(source.protocols.poll_log(), None);
+    };
+    refused(&mut source);
+    source.protocols.set_diagnostics_mode(DiagnosticsMode::Release);
+    source.message(FIRST, TRANSFER + 1, OBJECT_TRANSFER, &read);
+    let request = polled(&mut source);
+    source.protocols.send_error(&mut source.device, NOW, request, code, "not for this device").unwrap();
+    assert_eq!(source.sent(), [hex(ERROR)]);
+    refused(&mut source);
 
     let mut recipient = requester(ERROR_EXCHANGE);
     let mut reading = ObjectReading::new(&recipient.device, hash_of(CONTENT), u64::MAX, None).unwrap();

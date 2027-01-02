@@ -4,8 +4,8 @@ Implementation of the standard application protocols of **Ciphered Private Bus**
 specified in
 [`docs/spec/application-protocols.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/application-protocols.md).
 It has the form Request and Response, with which an application defines protocols of its own, and
-the protocols Echo, Device Description, Transfer Receipt and Object Transfer. It also reads and
-writes the application data of a group. The C interface is in the crate
+the protocols Echo, Device Description, Transfer Receipt, Object Transfer and Membership Request. It
+also reads and writes the application data of a group. The C interface is in the crate
 `cpb-application-protocols-ffi`.
 
 The crate stands between the core of the bus, the crate `cpb`, and an application. It is a state
@@ -89,6 +89,39 @@ The application data of a group are an object whose hash the group owner approve
 application, and `application_data_state` tells whether the data that the application has stored are
 those of the group state in force. If they are not, `ObjectReading::of_application_data` reads them
 from any member that has them.
+
+## Bringing and removing devices
+
+`ProtocolDefinition::membership_request` defines Membership Request. Nothing in it changes who is in the
+group: the host prepares, and only the group owner decides, as without the protocol.
+
+A group member asks the host. `send_device_code` conveys the bootstrapping code that a new device
+issued, `send_short_code` the digits of its short code, and `request_code` obtains a code that the host
+issues, for the new device to take. `request_code_state` asks later what became of the code, which
+`CodeState::read` reads from the response. `send_leave` tells the host that the device leaves the
+group; after the response the application deletes the records it stored for the core and the device
+key, because the device is then outside the group.
+
+The host answers with a `MembershipHost`, in memory of its own beside the `ApplicationProtocols`. The
+application
+
+1. says with `allow` which group members may convey codes and which may obtain them: at first nobody
+   may;
+2. passes the events of the core that `handle_event` leaves to it to `MembershipHost::handle_event`
+   too, and each request of the protocol to `take_request`;
+3. stores the records of `poll_record` and says so with `record_stored`. Only then is the request
+   answered. After a restart it gives the records back with `load_record`;
+4. shows the group owner, for each device that waits for a decision, the group member that brought it
+   (`origin_of`), and the notices of `poll_notice`: who is leaving, and who said so and is there again.
+
+- **Whom the group owner sees.** When `origin_of` knows nothing of a code, the application shows that the
+  origin is not known. It may show that a code was entered at the host only if it has itself kept the
+  number of that code. The bus gives the number of a short code only once the new device has come, so the
+  origin of such a code is lost if the host loses power between the two records.
+- **One code at a time.** A group member has one code open. Another one closes it, and the host refuses
+  another one with `busy` while a device that came with the first waits for the decision.
+- **A member that is leaving** is suspended at once if the settings say so. `keep_member` lifts this when
+  the group owner decides that the device stays.
 
 ## What the crate leaves to the application
 

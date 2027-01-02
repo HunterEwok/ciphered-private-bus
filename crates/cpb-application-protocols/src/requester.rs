@@ -10,6 +10,7 @@ use crate::description::DeviceDescription;
 use crate::limits::{free_place, slot_length};
 use crate::log::{LogCause, LogRecord};
 use crate::logical_device::LogicalDevice;
+use crate::membership_request::{self, MEMBERSHIP_REQUEST};
 use crate::message::{
     ErrorCode, ExchangeId, FirstPacket, MIN_RESPONSE_LENGTH, REQUEST_HEADER_LENGTH, RequestHeader, packets_of,
     read_first_packet, usable_diagnostic, write_request,
@@ -56,10 +57,24 @@ impl ApplicationProtocols<'_> {
         max_response_length: u32,
         body: &[u8],
     ) -> Result<ExchangeId, Refusal> {
+        self.begin_exchange_in_parts(device, now, responder, protocol, max_response_length, [body, &[]])
+    }
+
+    /// Begins an exchange whose request has a body of two parts, one behind the other. No other copy of
+    /// them is made than the request itself.
+    pub(crate) fn begin_exchange_in_parts<D: LogicalDevice>(
+        &mut self,
+        device: &mut D,
+        now: u64,
+        responder: &KeyReference,
+        protocol: u16,
+        max_response_length: u32,
+        body: [&[u8]; 2],
+    ) -> Result<ExchangeId, Refusal> {
         self.follow(now, &device.state());
         let form = self.form(protocol).ok_or(Refusal::UnknownProtocol)?;
         Self::check_response_length(form, max_response_length)?;
-        let length = REQUEST_HEADER_LENGTH.saturating_add(body.len());
+        let length = body.iter().fold(REQUEST_HEADER_LENGTH, |length, part| length.saturating_add(part.len()));
         if length > self.lengths.request {
             return Err(Refusal::TooLong);
         }
@@ -195,13 +210,16 @@ impl ApplicationProtocols<'_> {
 
     /// The whole request of an exchange, which an application can store in nonvolatile memory to go on
     /// with the exchange after a restart ([`Self::resume_request`]). `None` once the exchange has an
-    /// outcome.
+    /// outcome, and for a request that conveys a short bootstrapping code, which is never stored.
     #[must_use]
     pub fn request_message(&self, exchange: ExchangeId) -> Option<&[u8]> {
         let slot = self.find_exchange(exchange)?;
         let held = self.tables.exchanges.get(slot)?.as_ref().filter(|held| held.outcome.is_none())?;
         let start = slot.checked_mul(self.lengths.request)?;
-        self.tables.requests.get(start..start.checked_add(held.length)?)
+        let message = self.tables.requests.get(start..start.checked_add(held.length)?)?;
+        let conveys_short_code = held.protocol == MEMBERSHIP_REQUEST
+            && membership_request::conveys_short_code(message.get(REQUEST_HEADER_LENGTH..)?);
+        (!conveys_short_code).then_some(message)
     }
 
     /// Goes on with an exchange of an earlier session from its request, as [`Self::request_message`]
@@ -233,8 +251,16 @@ impl ApplicationProtocols<'_> {
             return Err(Refusal::InvalidArgument);
         }
         Self::check_response_length(form, header.max_response_length)?;
-        let hash_length = responder.as_bytes().len();
-        if protocol == OBJECT_TRANSFER && object_transfer::refused_request(body, hash_length).is_some() {
+        let is_refused = match protocol {
+            OBJECT_TRANSFER => object_transfer::refused_request(body, responder.as_bytes().len()).is_some(),
+            // A request with a short code is made only from the digits that a person enters.
+            MEMBERSHIP_REQUEST => {
+                membership_request::conveys_short_code(body)
+                    || membership_request::refused_request(body, device.group().cipher_suite, true).is_some()
+            }
+            _ => false,
+        };
+        if is_refused {
             return Err(Refusal::InvalidArgument);
         }
         if message.len() > self.lengths.request {
@@ -341,6 +367,7 @@ impl ApplicationProtocols<'_> {
             OBJECT_TRANSFER => {
                 request().is_some_and(|request| object_transfer::follows_request(request, body, hash_length))
             }
+            MEMBERSHIP_REQUEST => request().is_some_and(|request| membership_request::follows_request(request, body)),
             _ => true,
         }
     }
@@ -388,8 +415,21 @@ impl ApplicationProtocols<'_> {
         let order = self.next_order();
         let Some(Some(exchange)) = self.tables.exchanges.get_mut(slot) else { return };
         exchange.outcome = Some((order, decision));
+        let id = exchange.id;
+        if exchange.protocol == MEMBERSHIP_REQUEST {
+            // The request may hold the secret of a bootstrapping code (`membership-request.md` 4.4). What
+            // came of the answer lies at the start of its place.
+            let kept = match decision {
+                Decision::Response(BodyPlace::Exchange { length }) => length,
+                Decision::Error { diagnostic_length, .. } => diagnostic_length,
+                _ => 0,
+            };
+            let written = exchange.written;
+            if let Some(rest) = self.request_bytes_mut(slot).get_mut(kept..written) {
+                cpb::device::erase(rest);
+            }
+        }
         if decision == Decision::NotUnderstood {
-            let id = exchange.id;
             self.log_discarded(now, transfer, Some(id), LogCause::ResponseNotUnderstood);
         }
     }

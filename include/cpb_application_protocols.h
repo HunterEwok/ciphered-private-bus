@@ -119,6 +119,11 @@ extern "C" {
 #define CPB_MAX_APPLICATION_DATA_LENGTH 65569u
 
 /**
+ * The longest record of cpb_membership_host_poll_record, in bytes.
+ */
+#define CPB_MAX_MEMBERSHIP_RECORD_LENGTH 140u
+
+/**
  * The interface version as cpb_protocols_api_version returns it.
  */
 #define CPB_PROTOCOLS_API_VERSION \
@@ -249,6 +254,10 @@ typedef enum cpb_protocols_status {
      * The library was built without the cipher suite, and so without its hash.
      */
     CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT = 26,
+    /**
+     * The other device is not the host of the group, and gets no membership request.
+     */
+    CPB_PROTOCOLS_STATUS_NOT_HOST = 27,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_PROTOCOLS_STATUS_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_protocols_status;
@@ -275,7 +284,7 @@ typedef enum cpb_application_protocol {
      */
     CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER = 4,
     /**
-     * Membership Request (membership-request.md). The library does not implement it.
+     * Membership Request (membership-request.md).
      */
     CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST = 5,
     /**
@@ -536,6 +545,8 @@ typedef enum cpb_protocols_event_kind {
      * cpb_protocols_send_response or cpb_protocols_send_error; until then the request keeps its
      * places. A request of Object Transfer (CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER) has answers
      * of its own: cpb_protocols_read_object_request reads it, and cpb_object_operation names them.
+     * One of Membership Request (CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST), which only the host
+     * gets, goes to cpb_membership_host_take_request.
      */
     CPB_PROTOCOLS_EVENT_REQUEST = 2,
     /**
@@ -677,6 +688,42 @@ typedef enum cpb_protocols_log_cause {
      * host; the record names no device.
      */
     CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA = 30,
+    /**
+     * A membership request was refused: this device is not the host.
+     */
+    CPB_PROTOCOLS_LOG_NOT_HOST = 31,
+    /**
+     * A membership request was refused: the application does not allow it to this group member
+     * (cpb_membership_host_allow), or the device is no group member any more.
+     */
+    CPB_PROTOCOLS_LOG_MEMBERSHIP_NOT_ALLOWED = 32,
+    /**
+     * A request for a code was refused: the earlier code of this group member is not decided yet,
+     * or an event of the core that tells how it ended is still to come.
+     */
+    CPB_PROTOCOLS_LOG_CODE_UNDECIDED = 33,
+    /**
+     * A conveyed code was refused: it is open already, and did not come from this group member.
+     */
+    CPB_PROTOCOLS_LOG_CODE_OPEN_ALREADY = 34,
+    /**
+     * A membership request was refused: there is no room for one more bootstrapping code, admission
+     * request or group member.
+     */
+    CPB_PROTOCOLS_LOG_NO_ROOM_FOR_CODE = 35,
+    /**
+     * The core did not open a bootstrapping code; core_status says why.
+     */
+    CPB_PROTOCOLS_LOG_CODE_NOT_OPENED = 36,
+    /**
+     * The application said that a record of Membership Request was not stored.
+     */
+    CPB_PROTOCOLS_LOG_RECORD_NOT_STORED = 37,
+    /**
+     * The core did not suspend a device that is leaving; core_status says why. It is tried again
+     * with the next events.
+     */
+    CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED = 38,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_PROTOCOLS_LOG_CAUSE_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_protocols_log_cause;
@@ -837,6 +884,82 @@ typedef enum cpb_application_data_state {
     CPB_APPLICATION_DATA_STATE_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_application_data_state;
 
+/**
+ * What has become of a code that a group member conveyed or obtained (membership-request.md 3.3).
+ */
+typedef enum cpb_code_state {
+    /**
+     * The host waits for a new device with this code, or is bootstrapping one.
+     */
+    CPB_CODE_STATE_OPEN = 1,
+    /**
+     * A new device was bootstrapped with the code and waits for the decision of the group owner.
+     */
+    CPB_CODE_STATE_AWAITING_DECISION = 2,
+    /**
+     * The host has taken a group state that names the new device.
+     */
+    CPB_CODE_STATE_ADMITTED = 3,
+    /**
+     * The group owner refused the new device.
+     */
+    CPB_CODE_STATE_REFUSED = 4,
+    /**
+     * The time of the code passed.
+     */
+    CPB_CODE_STATE_EXPIRED = 5,
+    /**
+     * The host closed the short code after failed checks.
+     */
+    CPB_CODE_STATE_CHECKS_FAILED = 6,
+    /**
+     * The code was closed before its time.
+     */
+    CPB_CODE_STATE_REVOKED = 7,
+    /**
+     * The host knows nothing of the code: it never had it, or has forgotten it since, as after a
+     * restart.
+     */
+    CPB_CODE_STATE_UNKNOWN = 8,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_CODE_STATE_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_code_state;
+
+/**
+ * How a group member brought a code (membership-request.md 4.3).
+ */
+typedef enum cpb_code_means {
+    /**
+     * It conveyed the code of a new device to the host.
+     */
+    CPB_CODE_MEANS_CONVEYED = 1,
+    /**
+     * It obtained a code from the host for a new device.
+     */
+    CPB_CODE_MEANS_OBTAINED = 2,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_CODE_MEANS_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_code_means;
+
+/**
+ * What the application of the host shows the group owner (membership-request.md 5.2).
+ */
+typedef enum cpb_membership_notice_kind {
+    /**
+     * The group member has said that it is leaving the group. It stays a group member until the
+     * group owner approves a group state without it, or decides that it stays
+     * (cpb_membership_host_keep_member).
+     */
+    CPB_MEMBERSHIP_NOTICE_LEAVING = 1,
+    /**
+     * A group member that said it is leaving has begun another session: it still has its device
+     * key.
+     */
+    CPB_MEMBERSHIP_NOTICE_STILL_HERE = 2,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_MEMBERSHIP_NOTICE_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_membership_notice_kind;
+
 /* ------------------------------------------------------------ opaque objects */
 
 /**
@@ -861,6 +984,21 @@ typedef struct cpb_object_hasher cpb_object_hasher;
  * same source or another.
  */
 typedef struct cpb_object_reading cpb_object_reading;
+
+/**
+ * The host of Membership Request. It executes the requests of the group members, opens and closes
+ * their codes in the core, and remembers who brought which new device and who is leaving. It lies
+ * in memory the application gives and is used from one thread at a time, together with its
+ * protocols and its core. The application makes it before cpb_core_start_session, gives it the
+ * records of an earlier run (cpb_membership_host_load_record) and says who may bring new devices
+ * (cpb_membership_host_allow). From then on it passes every event of the core to
+ * cpb_membership_host_handle_event, which takes the place of cpb_protocols_handle_event, and every
+ * CPB_PROTOCOLS_EVENT_REQUEST of the protocol to cpb_membership_host_take_request. After each of
+ * these it stores the records of cpb_membership_host_poll_record, says so with
+ * cpb_membership_host_record_stored, and takes the notices of cpb_membership_host_poll_notice, all
+ * before it gives the core the next message of the network.
+ */
+typedef struct cpb_membership_host cpb_membership_host;
 
 /**
  * Tells the mode of a request from its body, as the specification of the protocol says
@@ -1533,6 +1671,70 @@ typedef struct cpb_application_data_entry {
      */
     cpb_bytes value;
 } cpb_application_data_entry;
+
+/**
+ * How the host deals with membership requests.
+ */
+typedef struct cpb_membership_host_config {
+    /**
+     * sizeof(cpb_membership_host_config), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * The group members about which something is held: one for each that may bring new devices, and
+     * some for those that are leaving.
+     */
+    uint32_t max_members;
+    /**
+     * max_admission_requests of the cpb_limits with which the core was made.
+     */
+    uint32_t max_admission_requests;
+    /**
+     * How long a code that a group member conveyed or obtained stays open, in seconds; not 0.
+     */
+    uint32_t code_seconds;
+    /**
+     * Whether a device that is leaving is suspended until the group owner has removed it or decided
+     * that it stays (membership-request.md 5.2).
+     */
+    bool suspend_leaving_members;
+} cpb_membership_host_config;
+
+/**
+ * Who brought the code of a new device (membership-request.md 4.3).
+ */
+typedef struct cpb_code_origin {
+    /**
+     * sizeof(cpb_code_origin), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * The group member.
+     */
+    cpb_key_reference member;
+    /**
+     * How it brought the code.
+     */
+    cpb_code_means means;
+} cpb_code_origin;
+
+/**
+ * Something to show the group owner.
+ */
+typedef struct cpb_membership_notice {
+    /**
+     * sizeof(cpb_membership_notice), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * What it says.
+     */
+    cpb_membership_notice_kind kind;
+    /**
+     * The group member it is about.
+     */
+    cpb_key_reference member;
+} cpb_membership_notice;
 
 /* ------------------------------------- Common definitions ------------------------------------- */
 
@@ -2729,6 +2931,367 @@ cpb_protocols_status cpb_protocols_get_application_data_state(
     size_t length,
     cpb_application_data_state *state,
     cpb_application_data *data);
+
+/* ------------------------------------- Membership Request ------------------------------------- */
+
+/**
+ * The protocol of membership-request.md: a group member brings the bootstrapping code of a new
+ * device to the host or obtains one there, asks what has become of it, and says that it is leaving
+ * the group. Every message has a function of its own here; cpb_protocols_send_request,
+ * cpb_protocols_send_response and cpb_protocols_send_notification refuse the protocol with
+ * CPB_PROTOCOLS_STATUS_UNKNOWN_PROTOCOL. A request that a group member sends ends with
+ * CPB_EXCHANGE_OUTCOME_RESPONSE, whose body the function that sends it describes, or with an error.
+ * On the host a cpb_membership_host executes the requests. On every other device the library
+ * answers them with CPB_EXCHANGE_ERROR_NOT_SUPPORTED, without an event. No request changes who is
+ * in the group: only the group owner does.
+ */
+
+/**
+ * Defines Membership Request. The host needs a place for incoming messages (max_incoming_messages)
+ * and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none. Not thread-safe:
+ * call it for one object from one thread at a time.
+ *
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param longest_response The most data packets that the device takes in the response to a request:
+ *     1, or 3 for a device that asks for codes in CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING or
+ *     CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384, or 0 for one that sends no request, as
+ *     the host (membership-request.md 6.2).
+ */
+cpb_protocols_status cpb_protocols_define_membership_request(
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint32_t longest_response);
+
+/**
+ * Conveys the bootstrapping code that a new device issued
+ * (cpb_core_issue_device_bootstrapping_code) and showed or sent outside the bus. The response is
+ * empty and means that the host has opened the code; cpb_protocols_request_code_state then tells
+ * what becomes of it. CPB_PROTOCOLS_STATUS_NOT_HOST for a device that is not the host, so that a
+ * code goes to nobody else; CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for bytes that are no such code.
+ * Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param host The host of the group.
+ * @param device_code The whole code.
+ * @param length Its length in bytes.
+ * @param exchange Receives the identifier of the exchange.
+ */
+cpb_protocols_status cpb_protocols_send_device_code(
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *host,
+    const uint8_t *device_code,
+    size_t length,
+    cpb_exchange_id *exchange);
+
+/**
+ * Conveys the short bootstrapping code that a new device shows; for the rest as
+ * cpb_protocols_send_device_code. The library erases the digits once the exchange has ended, and
+ * cpb_protocols_get_request_message does not give them out. The application does not keep them
+ * either: for another request a person enters them again, while cpb_protocols_repeat_request sends
+ * another copy of this one (membership-request.md 4.4). CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for
+ * anything but the digits that the cipher suite has; CPB_PROTOCOLS_STATUS_CORE_REFUSED with
+ * CPB_STATUS_NOT_IN_SUITE in a cipher suite without short codes. Not thread-safe: call it for one
+ * object from one thread at a time.
+ *
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param host The host of the group.
+ * @param digits The digits, in ASCII; they need not end in a NUL.
+ * @param length The number of digits.
+ * @param exchange Receives the identifier of the exchange.
+ */
+cpb_protocols_status cpb_protocols_send_short_code(
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *host,
+    const char *digits,
+    size_t length,
+    cpb_exchange_id *exchange);
+
+/**
+ * Asks the host for a bootstrapping code for a new device. The response is the code, which the new
+ * device takes with cpb_core_start_bootstrapping. The application passes it to the new device
+ * outside the bus: it shows it to nobody but the person who asked for it, and erases it once it is
+ * no longer open (membership-request.md 3.2). CPB_PROTOCOLS_STATUS_NOT_HOST for a device that is
+ * not the host. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param host The host of the group.
+ * @param exchange Receives the identifier of the exchange.
+ */
+cpb_protocols_status cpb_protocols_request_code(
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *host,
+    cpb_exchange_id *exchange);
+
+/**
+ * Asks the host what has become of a code. cpb_read_code_state reads the response. The application
+ * lengthens the time between questions as it does between copies of a request.
+ * CPB_PROTOCOLS_STATUS_NOT_HOST for a device that is not the host. Not thread-safe: call it for one
+ * object from one thread at a time.
+ *
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param host The host of the group.
+ * @param code_exchange The exchange of this device that conveyed or obtained the code, also one
+ *     whose response was lost.
+ * @param exchange Receives the identifier of the exchange.
+ */
+cpb_protocols_status cpb_protocols_request_code_state(
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *host,
+    const cpb_exchange_id *code_exchange,
+    cpb_exchange_id *exchange);
+
+/**
+ * Reads the state of a code from the response to cpb_protocols_request_code_state. A state that
+ * this version does not know is read as CPB_CODE_STATE_UNKNOWN. Thread-safe: may be called from any
+ * thread at any time.
+ *
+ * @param body The response.
+ * @param length The length of the response in bytes; 0 is no state.
+ * @param state Receives the state.
+ */
+cpb_protocols_status cpb_read_code_state(const uint8_t *body, size_t length, cpb_code_state *state);
+
+/**
+ * Tells the host that this device is leaving the group, which a person decides on it. The response
+ * is empty and means that the host has recorded it; the application then deletes the records it
+ * stored for the core and the device key, and wipes the core (cpb_core_wipe). Until then the device
+ * is a group member (membership-request.md 5.1). CPB_PROTOCOLS_STATUS_NOT_HOST for a device that is
+ * not the host. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param host The host of the group.
+ * @param exchange Receives the identifier of the exchange.
+ */
+cpb_protocols_status cpb_protocols_send_leave(
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *host,
+    cpb_exchange_id *exchange);
+
+/**
+ * Gives the bytes of memory that a cpb_membership_host needs; 0 if they are more than the address
+ * space has. Thread-safe: may be called from any thread at any time.
+ *
+ * @param max_members max_members of the configuration.
+ */
+size_t cpb_membership_host_size(uint32_t max_members);
+
+/**
+ * Makes the host of Membership Request. At first no group member may bring new devices. Not thread-
+ * safe: call it for one object from one thread at a time.
+ *
+ * @param host Receives the host, which lives in memory.
+ * @param memory The memory, aligned to CPB_MEMORY_ALIGNMENT. Until the wipe only the library uses
+ *     it.
+ * @param memory_size The size of memory in bytes, at least cpb_membership_host_size.
+ * @param config The configuration.
+ */
+cpb_protocols_status cpb_membership_host_init(
+    cpb_membership_host **host,
+    void *memory,
+    size_t memory_size,
+    const cpb_membership_host_config *config);
+
+/**
+ * Gives back a record that cpb_membership_host_poll_record gave out in an earlier run.
+ * CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for bytes that are no such record, or for a second one of
+ * the same group member; CPB_PROTOCOLS_STATUS_NO_ROOM if max_members are held. Not thread-safe:
+ * call it for one object from one thread at a time.
+ *
+ * @param host The host.
+ * @param member The group member.
+ * @param record The record.
+ * @param length Its length in bytes.
+ */
+cpb_protocols_status cpb_membership_host_load_record(
+    cpb_membership_host *host,
+    const cpb_key_reference *member,
+    const uint8_t *record,
+    size_t length);
+
+/**
+ * Says whether the group owner lets a group member convey the codes of new devices, and whether it
+ * lets it obtain codes from the host. The application stores this itself, and says it again after a
+ * restart. It ends once a group state does not name the device. A code that is open stays so.
+ * CPB_PROTOCOLS_STATUS_NO_ROOM if max_members are held. Not thread-safe: call it for one object
+ * from one thread at a time.
+ *
+ * @param host The host.
+ * @param member The group member.
+ * @param may_convey Whether it may convey codes.
+ * @param may_obtain Whether it may obtain codes.
+ */
+cpb_protocols_status cpb_membership_host_allow(
+    cpb_membership_host *host,
+    const cpb_key_reference *member,
+    bool may_convey,
+    bool may_obtain);
+
+/**
+ * Takes one event that cpb_core_poll_event gave, for the host and for its protocols: it takes the
+ * place of cpb_protocols_handle_event, and what is said there holds here. Not thread-safe: call it
+ * for one object from one thread at a time.
+ *
+ * @param host The host.
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param event The event.
+ * @param taken Receives whether the event was one of a message of the protocols and needs nothing
+ *     more. Any other is for the application.
+ */
+cpb_protocols_status cpb_membership_host_handle_event(
+    cpb_membership_host *host,
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_event *event,
+    bool *taken);
+
+/**
+ * Executes a request of Membership Request and answers it, at once or when its record is stored.
+ * Every error it answers with is in the log of the protocols. The application calls it once it has
+ * taken every event of the core. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered
+ * or is none of this protocol. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param host The host.
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param request The request.
+ */
+cpb_protocols_status cpb_membership_host_take_request(
+    cpb_membership_host *host,
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    uint64_t request);
+
+/**
+ * Gives the next record to store in nonvolatile memory under the key reference of its group member,
+ * or CPB_PROTOCOLS_STATUS_EMPTY. Until cpb_membership_host_record_stored it gives no other record
+ * of this group member. What a record belongs to is answered only once it is stored. If the power
+ * fails after the core has stored a new device that came with a short code, and before this record
+ * is stored, who brought the code is not known after the restart. Not thread-safe: call it for one
+ * object from one thread at a time.
+ *
+ * @param host The host.
+ * @param member Receives the group member.
+ * @param record Receives the record.
+ * @param capacity The size of record in bytes, at least CPB_MAX_MEMBERSHIP_RECORD_LENGTH.
+ * @param length Receives the length of the record; 0 if the one of this group member is to be
+ *     deleted.
+ */
+cpb_protocols_status cpb_membership_host_poll_record(
+    cpb_membership_host *host,
+    cpb_key_reference *member,
+    uint8_t *record,
+    size_t capacity,
+    size_t *length);
+
+/**
+ * Says whether the record of a group member given out last is stored, or deleted. The request that
+ * waited for it is answered now: with CPB_EXCHANGE_ERROR_EXECUTION_FAILED if it was not stored, and
+ * nothing then has happened for the requester. A record that no request waits for is given out
+ * again with the next event. CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT if no record of the group member
+ * is given out. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param host The host.
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param member The group member.
+ * @param stored Whether it is stored.
+ */
+cpb_protocols_status cpb_membership_host_record_stored(
+    cpb_membership_host *host,
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *member,
+    bool stored);
+
+/**
+ * Says who brought the bootstrapping code of a new device that waits for the decision of the group
+ * owner. The application shows it with the new device (membership-request.md 4.3), and asks once it
+ * has taken every event of the core. CPB_PROTOCOLS_STATUS_EMPTY if no group member is known to have
+ * brought it: the application then says that it does not know how the code came to the host. It
+ * says that the code was entered on the host only if it remembers this number of a code that it
+ * entered or issued there itself. Not thread-safe: call it for one object from one thread at a
+ * time.
+ *
+ * @param host The host.
+ * @param code_number code_number of the cpb_admission_request.
+ * @param length Its length in bytes.
+ * @param origin Receives who brought the code.
+ */
+cpb_protocols_status cpb_membership_host_get_origin(
+    const cpb_membership_host *host,
+    const uint8_t *code_number,
+    size_t length,
+    cpb_code_origin *origin);
+
+/**
+ * Gives the next thing to show the group owner, or CPB_PROTOCOLS_STATUS_EMPTY. After a restart it
+ * tells again of every device that is leaving. Not thread-safe: call it for one object from one
+ * thread at a time.
+ *
+ * @param host The host.
+ * @param notice Receives the notice.
+ */
+cpb_protocols_status cpb_membership_host_poll_notice(
+    cpb_membership_host *host,
+    cpb_membership_notice *notice);
+
+/**
+ * Says that the group owner has decided that a device that said it is leaving stays. The host
+ * forgets that, and lifts the suspension it made because of it. CPB_PROTOCOLS_STATUS_NOT_HELD for a
+ * device that is not leaving. CPB_PROTOCOLS_STATUS_CORE_REFUSED if the suspension was not lifted:
+ * the device is then still held for leaving, and the application calls again. Not thread-safe: call
+ * it for one object from one thread at a time.
+ *
+ * @param host The host.
+ * @param protocols The protocols.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param member The group member.
+ */
+cpb_protocols_status cpb_membership_host_keep_member(
+    cpb_membership_host *host,
+    cpb_protocols *protocols,
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *member);
+
+/**
+ * Overwrites the host with zeros, with writes the compiler may not remove. It leaves only a mark,
+ * by which every later call returns CPB_PROTOCOLS_STATUS_WRONG_STATE; the application may then free
+ * or reuse the memory. What is recorded stays in nonvolatile memory. Not thread-safe: call it for
+ * one object from one thread at a time.
+ *
+ * @param host The host.
+ */
+cpb_protocols_status cpb_membership_host_wipe(cpb_membership_host *host);
 
 #ifdef __cplusplus
 }

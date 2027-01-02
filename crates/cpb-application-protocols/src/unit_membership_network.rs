@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Membership Request between real devices: a group member brings a new device to the host in each way, and
+//! leaves the group.
+
+use cpb::codec::CipherSuite;
+use cpb::device::log::KeyReference;
+
+use crate::hash::code_number;
+use crate::membership_request::issued_code_length;
+use crate::unit_support::*;
+use crate::*;
+
+const SETTINGS: MembershipSettings = MembershipSettings { code_seconds: 600, suspend_leaving_members: true };
+const NAME: &[u8] = b"Door";
+/// Iterations with which the new device derives the registration of its short code; real ones are more.
+const ITERATIONS: u32 = 1000;
+
+/// The devices, of which the first is the host and the phone may bring new ones.
+struct Group {
+    network: Network,
+    host: MembershipHost<'static>,
+}
+
+impl Group {
+    fn new() -> Self {
+        let mut network = Network::new();
+        for (device, longest_response) in [(HOST, 0), (PHONE, 1)] {
+            let (core, protocols, _) = network.at(device);
+            protocols.define_protocol(core, ProtocolDefinition::membership_request(longest_response)).unwrap();
+        }
+        let mut host = MembershipHost::new(SETTINGS, entries(1)).unwrap();
+        host.allow(&network.reference(PHONE), true, true).unwrap();
+        Self { network, host }
+    }
+
+    /// Carries every message, and lets the host take what came of them.
+    fn run(&mut self) {
+        loop {
+            self.network.run();
+            let now = self.network.now;
+            let events = core::mem::take(&mut self.network.devices[HOST].for_application);
+            let seen = self.network.devices[HOST].seen();
+            let is_done = events.is_empty() && seen.is_empty();
+            let (core, protocols, _) = self.network.at(HOST);
+            for event in &events {
+                self.host.handle_event(protocols, core, now, event);
+            }
+            for request in seen {
+                let Seen::Request { request, .. } = request else { panic!("a request expected") };
+                self.host.take_request(protocols, core, now, request).unwrap();
+            }
+            let mut record = [0; MAX_MEMBERSHIP_RECORD_LENGTH];
+            while let Some((member, _)) = self.host.poll_record(&mut record) {
+                self.host.record_stored(protocols, core, now, &member, true).unwrap();
+            }
+            if is_done {
+                return;
+            }
+        }
+    }
+
+    /// The phone sends a request, and the host answers it.
+    fn ask(
+        &mut self,
+        send: impl FnOnce(
+            &mut ApplicationProtocols<'static>,
+            &mut cpb::device::Core<'static>,
+            u64,
+            &KeyReference,
+        ) -> Result<ExchangeId, Refusal>,
+    ) -> (ExchangeId, Vec<u8>) {
+        let host = self.network.reference(HOST);
+        let (core, protocols, now) = self.network.at(PHONE);
+        let exchange = send(protocols, core, now, &host).unwrap();
+        self.run();
+        match self.network.devices[PHONE].seen().as_slice() {
+            [Seen::Response { exchange: answered, body }] if *answered == exchange => (exchange, body.clone()),
+            other => panic!("a response expected: {other:?}"),
+        }
+    }
+
+    fn state(&mut self, code: ExchangeId) -> CodeState {
+        let (_, body) = self.ask(|protocols, core, now, host| protocols.request_code_state(core, now, host, code));
+        CodeState::read(&body).unwrap()
+    }
+
+    /// The new device that waits for the decision of the group owner: its key reference and code number.
+    fn waiting(&self) -> (KeyReference, KeyReference) {
+        let request = self.network.devices[HOST].core.admission_request(0).unwrap();
+        (request.device, KeyReference::new(request.code_number).unwrap())
+    }
+
+    /// The new device came with the code of `exchange`; the group owner then refuses it.
+    fn came_with(&mut self, device: usize, exchange: ExchangeId, means: CodeMeans) {
+        let (waiting, number) = self.waiting();
+        assert_eq!(waiting, self.network.reference(device));
+        let member = self.network.reference(PHONE);
+        assert_eq!(self.host.origin_of(&number), Some(CodeOrigin { member, means }));
+        assert_eq!(self.state(exchange), CodeState::AwaitingDecision);
+        self.network.devices[HOST].core.drop_admission_request(number.as_bytes()).unwrap();
+        assert_eq!(self.state(exchange), CodeState::Refused);
+    }
+}
+
+fn is_empty(body: &[u8]) {
+    assert_eq!(body, [0; 0]);
+}
+
+#[test]
+fn a_code_of_the_new_device_brings_it() {
+    let mut group = Group::new();
+    let door = group.network.add_new_device();
+    let mut code = vec![0; group.network.devices[door].core.device_code_length().unwrap()];
+    group.network.devices[door].core.issue_device_bootstrapping_code(&mut code).unwrap();
+    let (exchange, body) = group.ask(|protocols, core, now, host| protocols.send_device_code(core, now, host, &code));
+    is_empty(&body);
+    assert_eq!(group.state(exchange), CodeState::Open);
+    let now = group.network.now;
+    group.network.devices[door].core.start_bootstrapping(now, &code, NAME).unwrap();
+    group.run();
+    // The number that was recorded with the code is the one that the core has for it.
+    let secret = &code[7..39];
+    assert_eq!(Some(group.waiting().1), code_number(CipherSuite::P256ChaCha20Poly1305Sha256, secret));
+    group.came_with(door, exchange, CodeMeans::Conveyed);
+}
+
+#[test]
+fn a_code_of_the_host_brings_the_new_device() {
+    let mut group = Group::new();
+    let door = group.network.add_new_device();
+    let (exchange, code) = group.ask(ApplicationProtocols::request_code);
+    let now = group.network.now;
+    group.network.devices[door].core.start_bootstrapping(now, &code, NAME).unwrap();
+    group.run();
+    group.came_with(door, exchange, CodeMeans::Obtained);
+}
+
+#[test]
+fn a_short_code_brings_the_new_device() {
+    let mut group = Group::new();
+    let door = group.network.add_new_device();
+    let core = &mut group.network.devices[door].core;
+    let mut digits = vec![0; core.short_code_length().unwrap()];
+    core.issue_short_code(ITERATIONS, &mut digits).unwrap();
+    group.network.run();
+    let now = group.network.now;
+    let seconds = SETTINGS.code_seconds;
+    let (exchange, body) = group.ask(|protocols, core, now, host| protocols.send_short_code(core, now, host, &digits));
+    is_empty(&body);
+    group.network.devices[door].core.open_short_code_window(now, seconds, NAME).unwrap();
+    group.run();
+    group.came_with(door, exchange, CodeMeans::Conveyed);
+}
+
+#[test]
+fn the_core_says_why_it_opens_no_code() {
+    let mut group = Group::new();
+    let door = group.network.add_new_device();
+    let mut device_code = vec![0; group.network.devices[door].core.device_code_length().unwrap()];
+    group.network.devices[door].core.issue_device_bootstrapping_code(&mut device_code).unwrap();
+    let (core, _, now) = group.network.at(HOST);
+    let suite = LogicalDevice::group(core).cipher_suite.unwrap();
+    assert_eq!(core.issued_code_length(false), Some(issued_code_length(suite)));
+    let seconds = SETTINGS.code_seconds;
+    let opened = HostDevice::accept_code(core, now, seconds, &device_code).unwrap();
+    assert_eq!(HostDevice::accept_code(core, now, seconds, &device_code), Err(CodeNotOpened::OpenAlready));
+    // There is room for one code in this group.
+    assert_eq!(HostDevice::enter_short_code(core, now, seconds, b"31415926"), Err(CodeNotOpened::NoRoom));
+    HostDevice::revoke_code(core, now, opened).unwrap();
+    HostDevice::enter_short_code(core, now, seconds, b"31415926").unwrap();
+    assert_eq!(HostDevice::enter_short_code(core, now, seconds, b"31415926"), Err(CodeNotOpened::OpenAlready));
+    assert_eq!(HostDevice::enter_short_code(core, now, seconds, b"314159"), Err(CodeNotOpened::Malformed));
+    assert_eq!(
+        HostDevice::accept_code(core, now, seconds, &[&device_code[..], &[0]].concat()),
+        Err(CodeNotOpened::Malformed)
+    );
+}
+
+#[test]
+fn a_device_that_leaves_is_suspended_and_can_stay() {
+    let mut group = Group::new();
+    let (_, body) = group.ask(ApplicationProtocols::send_leave);
+    is_empty(&body);
+    let member = group.network.reference(PHONE);
+    assert_eq!(group.host.poll_notice(), Some(MembershipNotice::Leaving { member }));
+    assert!(LogicalDevice::peer(&group.network.devices[HOST].core, &member).unwrap().marks.suspended);
+    assert!(group.network.devices[PHONE].core.state().suspended);
+    let (core, protocols, now) = group.network.at(HOST);
+    group.host.keep_member(protocols, core, now, &member).unwrap();
+    group.run();
+    assert!(!group.network.devices[PHONE].core.state().suspended);
+}

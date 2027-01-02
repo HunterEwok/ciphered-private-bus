@@ -40,6 +40,9 @@ _Static_assert(sizeof(cpb_object_offer_answer) == sizeof(uint32_t), "cpb_object_
 _Static_assert(sizeof(cpb_object_result) == sizeof(uint32_t), "cpb_object_result is 32 bits");
 _Static_assert(sizeof(cpb_object_reading_step_kind) == sizeof(uint32_t), "cpb_object_reading_step_kind is 32 bits");
 _Static_assert(sizeof(cpb_application_data_state) == sizeof(uint32_t), "cpb_application_data_state is 32 bits");
+_Static_assert(sizeof(cpb_code_state) == sizeof(uint32_t), "cpb_code_state is 32 bits");
+_Static_assert(sizeof(cpb_code_means) == sizeof(uint32_t), "cpb_code_means is 32 bits");
+_Static_assert(sizeof(cpb_membership_notice_kind) == sizeof(uint32_t), "cpb_membership_notice_kind is 32 bits");
 
 /* Every function is declared with the parameters of cpb_application_protocols.toml. */
 int cpb_application_protocols_header_test(void);
@@ -301,5 +304,79 @@ int cpb_application_protocols_header_test(void)
         cpb_protocols *, cpb_core *, uint64_t, const uint8_t *, size_t, cpb_application_data_state *, cpb_application_data *) =
         cpb_protocols_get_application_data_state;
     (void)cpb_protocols_get_application_data_state_pointer;
+    cpb_protocols_status (*cpb_protocols_define_membership_request_pointer)(
+        cpb_protocols *, cpb_core *, uint32_t) =
+        cpb_protocols_define_membership_request;
+    (void)cpb_protocols_define_membership_request_pointer;
+    cpb_protocols_status (*cpb_protocols_send_device_code_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, const uint8_t *, size_t, cpb_exchange_id *) =
+        cpb_protocols_send_device_code;
+    (void)cpb_protocols_send_device_code_pointer;
+    cpb_protocols_status (*cpb_protocols_send_short_code_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, const char *, size_t, cpb_exchange_id *) =
+        cpb_protocols_send_short_code;
+    (void)cpb_protocols_send_short_code_pointer;
+    cpb_protocols_status (*cpb_protocols_request_code_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, cpb_exchange_id *) =
+        cpb_protocols_request_code;
+    (void)cpb_protocols_request_code_pointer;
+    cpb_protocols_status (*cpb_protocols_request_code_state_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, const cpb_exchange_id *, cpb_exchange_id *) =
+        cpb_protocols_request_code_state;
+    (void)cpb_protocols_request_code_state_pointer;
+    cpb_protocols_status (*cpb_read_code_state_pointer)(
+        const uint8_t *, size_t, cpb_code_state *) =
+        cpb_read_code_state;
+    (void)cpb_read_code_state_pointer;
+    cpb_protocols_status (*cpb_protocols_send_leave_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, cpb_exchange_id *) =
+        cpb_protocols_send_leave;
+    (void)cpb_protocols_send_leave_pointer;
+    size_t (*cpb_membership_host_size_pointer)(uint32_t) = cpb_membership_host_size;
+    (void)cpb_membership_host_size_pointer;
+    cpb_protocols_status (*cpb_membership_host_init_pointer)(
+        cpb_membership_host **, void *, size_t, const cpb_membership_host_config *) =
+        cpb_membership_host_init;
+    (void)cpb_membership_host_init_pointer;
+    cpb_protocols_status (*cpb_membership_host_load_record_pointer)(
+        cpb_membership_host *, const cpb_key_reference *, const uint8_t *, size_t) =
+        cpb_membership_host_load_record;
+    (void)cpb_membership_host_load_record_pointer;
+    cpb_protocols_status (*cpb_membership_host_allow_pointer)(
+        cpb_membership_host *, const cpb_key_reference *, bool, bool) =
+        cpb_membership_host_allow;
+    (void)cpb_membership_host_allow_pointer;
+    cpb_protocols_status (*cpb_membership_host_handle_event_pointer)(
+        cpb_membership_host *, cpb_protocols *, cpb_core *, uint64_t, const cpb_event *, bool *) =
+        cpb_membership_host_handle_event;
+    (void)cpb_membership_host_handle_event_pointer;
+    cpb_protocols_status (*cpb_membership_host_take_request_pointer)(
+        cpb_membership_host *, cpb_protocols *, cpb_core *, uint64_t, uint64_t) =
+        cpb_membership_host_take_request;
+    (void)cpb_membership_host_take_request_pointer;
+    cpb_protocols_status (*cpb_membership_host_poll_record_pointer)(
+        cpb_membership_host *, cpb_key_reference *, uint8_t *, size_t, size_t *) =
+        cpb_membership_host_poll_record;
+    (void)cpb_membership_host_poll_record_pointer;
+    cpb_protocols_status (*cpb_membership_host_record_stored_pointer)(
+        cpb_membership_host *, cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, bool) =
+        cpb_membership_host_record_stored;
+    (void)cpb_membership_host_record_stored_pointer;
+    cpb_protocols_status (*cpb_membership_host_get_origin_pointer)(
+        const cpb_membership_host *, const uint8_t *, size_t, cpb_code_origin *) =
+        cpb_membership_host_get_origin;
+    (void)cpb_membership_host_get_origin_pointer;
+    cpb_protocols_status (*cpb_membership_host_poll_notice_pointer)(
+        cpb_membership_host *, cpb_membership_notice *) =
+        cpb_membership_host_poll_notice;
+    (void)cpb_membership_host_poll_notice_pointer;
+    cpb_protocols_status (*cpb_membership_host_keep_member_pointer)(
+        cpb_membership_host *, cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *) =
+        cpb_membership_host_keep_member;
+    (void)cpb_membership_host_keep_member_pointer;
+    cpb_protocols_status (*cpb_membership_host_wipe_pointer)(
+        cpb_membership_host *) =
+        cpb_membership_host_wipe;
+    (void)cpb_membership_host_wipe_pointer;
     return 0;
 }

@@ -15,6 +15,67 @@ allocation, and it uses the core only through its public interface.
 On crates.io the package is `ciphered-private-bus-protocols`; in the code of a program the crate
 is `cpb_application_protocols`.
 
+## Example
+
+[`examples/two_devices.rs`](examples/two_devices.rs) is a whole application in one file. A phone joins
+the group of a camera, sends it a command, and gets a picture as an object. Both devices run in one
+process, with memory in the place of the disk and the network, so the file shows what an application
+does for the bus and nothing else. Its first lines say how to use it in a project of your own.
+
+```sh
+cargo run --example two_devices
+```
+
+It prints each step and, from the command on, each message that anybody on the way sees:
+
+```text
+1. The owner makes a group, whose host is the camera.
+   camera: has the approved state of the group
+   messages sent: camera 1 (174 bytes), phone 0 (0 bytes)
+2. The camera issues a code, which reaches the phone outside the bus, for example as a QR code.
+3. The phone asks to join with the code of 172 bytes.
+   camera: a new device waits for the owner
+   camera: the session with the other device has begun
+   phone: the session with the other device has begun
+   messages sent: camera 5 (1591 bytes), phone 4 (950 bytes)
+4. The owner approves the phone.
+   camera: has the approved state of the group
+   phone: has the approved state of the group
+   messages sent: camera 5 (1571 bytes), phone 5 (851 bytes)
+5. The phone sends the command "take a picture".
+   phone  -> camera   50 bytes, encrypted: ..9a290ccc892f9f0ea64ec05e
+   phone  -> camera   80 bytes, encrypted: ..a9da6884d67929e1d8fc1879
+   camera: got the command "take a picture"
+   camera -> phone    50 bytes, encrypted: ..08b2aa48ed5eef867256b0d3
+   camera -> phone    50 bytes, encrypted: ..86f02022432eb2b6b2e1dd1a
+   camera -> phone    71 bytes, encrypted: ..f77e77f5bd29ff12f634dc56
+   camera -> phone   131 bytes, encrypted: ..61680fedf13fbe57f690d0dd
+   phone: the answer is "picture taken"
+   phone: is offered "picture.raw" of 3000 bytes
+   phone  -> camera   50 bytes, encrypted: ..7614409eebffe7e31b6d4919
+   phone  -> camera   50 bytes, encrypted: ..f52de07efe8bc4f0dd1c37a7
+   phone  -> camera   59 bytes, encrypted: ..4456c740b65383c1ed89c524
+   phone  -> camera  111 bytes, encrypted: ..0a0ecf24d0782dfcbca20677
+   camera -> phone    50 bytes, encrypted: ..a0542e53eabb339867d64ed3
+   camera -> phone  1073 bytes, encrypted: ..0b313f098d23be4e99c2f757
+   phone  -> camera   50 bytes, encrypted: ..dd491dd982520b46ef5e8e9b
+   phone  -> camera  111 bytes, encrypted: ..4716e71aa2057f4f0436be27
+   camera -> phone    50 bytes, encrypted: ..4cb8d534b1e40ec8f87fb769
+   camera -> phone  1073 bytes, encrypted: ..e913388f7c8bb5168ccf5706
+   phone  -> camera   50 bytes, encrypted: ..af9770deb3a5837580367453
+   phone  -> camera  111 bytes, encrypted: ..69cda3dc5c5be2fbb8eaa01e
+   camera -> phone    50 bytes, encrypted: ..5491e38ab54031e3be609097
+   camera -> phone  1052 bytes, encrypted: ..b84559356a61581988f680ce
+   phone: has the whole picture of 3000 bytes
+   phone  -> camera   50 bytes, encrypted: ..12298e124fe658e10f10ca53
+   phone  -> camera  100 bytes, encrypted: ..2cd90acdf2acc676d7fc4dbd
+   camera: the phone says that it stored the picture
+   camera -> phone    50 bytes, encrypted: ..f142951642849b0425191af2
+   camera -> phone    58 bytes, encrypted: ..2cf39253f30fac0f30ec61dc
+   messages sent: camera 12 (3758 bytes), phone 12 (872 bytes)
+No message on the way held the command, its answer or a piece of the picture in clear.
+```
+
 ## Use
 
 An `ApplicationProtocols` serves one core. The application sizes its memory with `Limits`, makes it

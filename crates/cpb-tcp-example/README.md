@@ -13,7 +13,8 @@ choice, and another application may choose differently.
 
 Two terminals on one computer are enough, and two computers work the same way. Each computer needs
 macOS or Linux and [Rust](https://www.rust-lang.org/tools/install) 1.89 or later. Each of the two
-blocks below is one command: paste it whole.
+blocks below is one command: paste it whole. In them `47700` stands for any free port of the first
+computer.
 
 ### The first device
 
@@ -48,9 +49,10 @@ The code for one new device, to be used within 10 minutes. Whoever has it can as
 
 ### The second device
 
-Paste this into a second terminal of the same computer. On another computer, first put the address
-of the first computer in the place of `127.0.0.1`, twice. Port 47700 of the first computer has to
-be reachable from there.
+Paste this into a second terminal of the same computer. There the first line finds the program
+installed and says so. On another computer, first put the address of the first computer in the place
+of `127.0.0.1`, twice; port 47700 of the first computer has to be reachable from there. The code of
+the first device holds for 10 minutes, so on a slow computer run the first line alone beforehand.
 
 ```sh
 cargo install --locked --git https://github.com/HunterEwok/ciphered-private-bus cpb-tcp-example &&

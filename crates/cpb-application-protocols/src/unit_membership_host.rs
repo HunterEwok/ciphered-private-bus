@@ -399,6 +399,23 @@ fn an_undecided_code_and_a_full_host_are_busy() {
 }
 
 #[test]
+fn a_number_that_is_no_short_code_is_malformed_before_all_else() {
+    for digits in NO_SHORT_CODES {
+        let malformed = |exchange| [error(exchange, ErrorCode::MALFORMED_REQUEST, Some(LogCause::MalformedBody))];
+        let mut host = HostBench::new();
+        // To a group member that may not convey codes.
+        host.host.allow(&device(FIRST), false, true).unwrap();
+        assert_eq!(host.answer(FIRST, LATER_EXCHANGE, &short(digits)), malformed(LATER_EXCHANGE));
+        // To one whose earlier code is open, which stays, and then to one whose code awaits the decision.
+        host.answer(SECOND, CONVEY_EXCHANGE, &convey(READ, newcomer()));
+        assert_eq!(host.answer(SECOND, SHORT_EXCHANGE, &short(digits)), malformed(SHORT_EXCHANGE));
+        assert_eq!(host.state(SECOND, CONVEY_EXCHANGE), CodeState::Open);
+        host.close(CodeCloseReason::Used, code_number(SUITE, &[READ; 32]).unwrap());
+        assert_eq!(host.answer(SECOND, LATER_EXCHANGE, &short(digits)), malformed(LATER_EXCHANGE));
+    }
+}
+
+#[test]
 fn a_code_that_has_just_ended_is_not_replaced() {
     // The logical device has closed it, and the event that tells how is still to come.
     for max_codes in [1, MAX_CODES] {

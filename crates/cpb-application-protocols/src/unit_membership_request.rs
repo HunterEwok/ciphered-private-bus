@@ -309,7 +309,7 @@ fn a_request_that_does_not_follow_the_specification_is_refused() {
         assert_eq!(refusal(&convey[..length], suite), not_supported, "{length}");
     }
     let short = |digits: &[u8]| [&[1, 2], digits].concat();
-    let cases: [(Vec<u8>, CipherSuite, Option<ErrorCode>); 10] = [
+    let cases: [(Vec<u8>, CipherSuite, Option<ErrorCode>); 12] = [
         (vec![0], suite, not_supported),
         (vec![UNKNOWN_OPERATION], suite, not_supported),
         (vec![1, 0], suite, not_supported),
@@ -317,6 +317,8 @@ fn a_request_that_does_not_follow_the_specification_is_refused() {
         (vec![3, 0, 0, 0, 7, 0, 0, 0], suite, malformed),
         (short(b"3141592"), suite, malformed),
         (short(b"3141592x"), suite, malformed),
+        (short(b"00000000"), suite, malformed),
+        (short(b"12345678901"), gost, malformed),
         (short(b"31415926535"), gost, None),
         (short(SHORT_CODE), gost, malformed),
         (short(SHORT_CODE), sm, not_supported),

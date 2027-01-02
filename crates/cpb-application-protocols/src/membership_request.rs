@@ -186,10 +186,7 @@ impl<'a> MembershipRequest<'a> {
                 FORM_SHORT_CODE => {
                     let digits = suite.lengths().short_code_digits.ok_or(NOT_SUPPORTED)?;
                     let code = reader.rest();
-                    if code.len() != digits || !code.iter().all(u8::is_ascii_digit) {
-                        return Err(MALFORMED);
-                    }
-                    Ok(Self::ShortCode(code))
+                    if is_short_code(code, digits) { Ok(Self::ShortCode(code)) } else { Err(MALFORMED) }
                 }
                 _ => Err(NOT_SUPPORTED),
             },
@@ -202,11 +199,14 @@ impl<'a> MembershipRequest<'a> {
     }
 }
 
-/// Whether `digits`, as many as a cipher suite has, are a short bootstrapping code: neither one digit repeated
-/// nor digits that run up or down (format 8.6).
-fn is_short_code(digits: &[u8]) -> bool {
-    let first = digits.first();
-    digits.iter().any(|digit| Some(digit) != first) && !RUNNING_DIGITS.contains(&digits)
+/// Whether `code` is a short bootstrapping code in a cipher suite whose codes have `length` digits: that many
+/// digits in ASCII, neither one digit repeated nor digits that run up or down (format 8.6).
+fn is_short_code(code: &[u8], length: usize) -> bool {
+    let first = code.first();
+    code.len() == length
+        && code.iter().all(u8::is_ascii_digit)
+        && code.iter().any(|digit| Some(digit) != first)
+        && !RUNNING_DIGITS.contains(&code)
 }
 
 /// The fields of a bootstrapping code of `kind` behind its header, if `message` is one as far as its header
@@ -313,7 +313,7 @@ impl ApplicationProtocols<'_> {
     ) -> Result<ExchangeId, Refusal> {
         let suite = device.group().cipher_suite.ok_or(Refusal::NotHost)?;
         let length = suite.lengths().short_code_digits.ok_or(Refusal::LogicalDevice(Status::NotInSuite))?;
-        if digits.len() != length || !digits.iter().all(u8::is_ascii_digit) || !is_short_code(digits) {
+        if !is_short_code(digits, length) {
             return Err(Refusal::InvalidArgument);
         }
         self.begin_membership_exchange(device, now, host, ONE_PACKET, [&SHORT_CODE_REQUEST, digits])

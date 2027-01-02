@@ -14,6 +14,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Changed
 
+- The example `cpb-tcp-example` no longer calls it an error when the other device does not listen yet: it says that
+  the address does not answer yet and goes on trying.
 - A session ends at its lifetime in every call that is given the time, also when a table of the device has no room
   for the next session. The device is then without a session, sends nothing, and begins the next session by itself
   once there is room. Before, such a session went on past its lifetime.
@@ -52,8 +54,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   the cipher suite 0x0001, and up to 9 percent in a build for computers with the cipher suites 0x0003 and 0x0004.
   The registers of the processor and the stack of the application are not erased, and the promise holds for the
   build profiles `release` and `microcontroller` on the measured targets (`docs/spec/api.md`, Section 2.7).
-- The example `cpb-tcp-example` no longer calls it an error when the other device does not listen yet: it says that
-  the address does not answer yet and goes on trying.
 
 ### Fixed
 

@@ -4,9 +4,9 @@
 
 """Checks the tables that tie every requirement of the application protocols to its tests.
 
-Each document has a table: tests/application-protocols.toml for docs/spec/application-protocols.md and
-tests/object-transfer.toml for docs/spec/object-transfer.md. A table has one row for each requirement
-of its document, in four kinds:
+Each document has a table: tests/application-protocols.toml for docs/spec/application-protocols.md,
+tests/object-transfer.toml for docs/spec/object-transfer.md and tests/membership-request.toml for
+docs/spec/membership-request.md. A table has one row for each requirement of its document, in four kinds:
 
   * [[keyword]]: each sentence that holds a key word of BCP 14 in capitals;
   * [[statement]]: each other sentence of the sections with rules that says what a device does, by the
@@ -126,7 +126,24 @@ OBJECT_TRANSFER = Specification(
         "Event",
     ),
 )
-SPECIFICATIONS = (APPLICATION_PROTOCOLS, OBJECT_TRANSFER)
+MEMBERSHIP_REQUEST = Specification(
+    name="membership-request",
+    lead="M",
+    statement=re.compile(
+        r"\b(?:answers it with the error|answers every request|is a whole|is the digits of|opens the code as"
+        r"|empty body|gives the error|issues a bootstrapping code|names no new device|never gives it to another"
+        r"|keeps codes by|holds none|knows as long as|reads it as|is a new exchange|lengthens the interval"
+        r"|second one about the same device|no error codes of its own|no notifications|need no such permission"
+        r"|holds at most one code|closes the earlier one|the error is `busy`|requester has to last"
+        r"|changes neither count|executes it at most once|sends `leave` when|still suspend it|cannot leave with"
+        r"|without the device removes it|suspends it anew|forgets the request|sends nothing about|hold the device for"
+        r"|does not hold the requests|receive limit for this protocol)"
+    ),
+    rule_sections=range(2, 8),
+    table_sections=("3.3", "3.5", "6.1", "6.2", "7", "B"),
+    headers=("State", "Error", "Field or number", "Message", "What changes", "Event"),
+)
+SPECIFICATIONS = (APPLICATION_PROTOCOLS, OBJECT_TRANSFER, MEMBERSHIP_REQUEST)
 
 PREFIXES = {"keyword": "P-", "statement": "S-", "table_row": "L-", "example": "E-"}
 FIELDS = {

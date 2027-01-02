@@ -19,6 +19,7 @@ A second set of tests checks an implementation of the
 | `tests/conformance/` | the tests of the bus from the text | Rust |
 | `tests/application-protocols.toml` | every requirement of the application protocols, and the tests that check it | TOML |
 | `tests/object-transfer.toml` | every requirement of the application protocol Object Transfer, and the tests that check it | TOML |
+| `tests/membership-request.toml` | every requirement of the application protocol Membership Request, and the tests that check it | TOML |
 | `tests/cpb-application-protocols-sys/` | the declarations of `include/cpb_application_protocols.h` and the check of their layout | Rust, written by `tools/make_ffi.py` from `include/cpb_application_protocols.toml` |
 | `tests/application-protocols/` | the tests of the application protocols from the text | Rust |
 | `tests/stub/` | a library of each header that does nothing on the bus | C, written by `tools/make_ffi.py` |
@@ -220,9 +221,11 @@ with a key word of BCP 14; every other sentence of Sections 2 to 7 that says wha
 sends or executes; every row of the tables of outcomes (Section 3.5), of the responder (3.6), of
 errors (3.9), of receipts (6.1) and of failures (Appendix B); and every example of Appendix A.
 `tests/object-transfer.toml` has the same rows for Object Transfer, whose tables are those of Sections 3
-to 5, 6.4, 7 and 8 and of Appendix B.
+to 5, 6.4, 7 and 8 and of Appendix B, and `tests/membership-request.toml` for
+[Membership Request](../docs/spec/membership-request.md), whose tables are those of Sections 3, 6 and 7 and of
+Appendix B.
 `outside`, `awaits` and `not_reached` mean what they mean in `tests/requirements.toml`, and
-`.github/scripts/check_protocol_requirements.py` checks both tables as described above for the other one.
+`.github/scripts/check_protocol_requirements.py` checks these tables as described above for the other one.
 
 `tests/application-protocols/tests/schedules.rs` plays random schedules of three devices: requests
 of both modes, copies, answers and refusals in any order, notifications, questions about transfers,

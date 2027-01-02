@@ -1,0 +1,712 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Every requirement of the application protocol Membership Request (docs/spec/membership-request.md) and the
+# tests that check it, in the form of tests/application-protocols.toml:
+# .github/scripts/check_protocol_requirements.py checks every table. An identifier is never reused.
+#
+#   [[keyword]]    a sentence with a key word of BCP 14
+#   [[statement]]  another sentence of Sections 2 to 7 on what a device discards, sends or executes
+#   [[table_row]]  a row of the tables of 3.3, 3.5, 6, 7 and Appendix B, by its first cell
+#   [[example]]    a section of Appendix A
+
+[[keyword]]
+id = "MP-001"
+section = "1"
+phrase = "A device that implements it as a requester or as the host implements all the rules for that role; a host MAY leave out requests that it never allows and answers them with `not_supported`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-002"
+section = "3"
+phrase = "A device MUST read the fields it knows and skip the bytes after them, and MUST NOT send bytes after the fields this document defines."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-003"
+section = "3.2"
+phrase = "The requester MUST NOT show it to anybody but the person who asked for it, and MUST erase it once the code is no longer open."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-004"
+section = "4.1"
+phrase = "Until it has allowed a group member to, the host MUST NOT execute `convey_code` and `issue_code` of that group member, and its error is `not_allowed`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-005"
+section = "4.2"
+phrase = "A host that suspends a group member, or takes a group state that no longer names it, SHOULD close the open code of that group member."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-006"
+section = "4.3"
+phrase = "When the application of the host shows an admission request that came of a conveyed code, it MUST show with it which group member conveyed the code or obtained it."
+party = "application"
+tests = []
+outside = "What an application shows to the group owner is not seen through the interface."
+
+[[keyword]]
+id = "MP-007"
+section = "4.3"
+phrase = "The host MUST know this for as long as it holds the admission request, also after a restart."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-008"
+section = "4.3"
+phrase = "If the host holds an admission request and does not know how its code came to it, the application MUST show that it does not know."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-009"
+section = "4.3"
+phrase = "It MUST NOT show such a device as one whose code was entered on the host."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-010"
+section = "4.4"
+phrase = "It MUST NOT write the digits to nonvolatile memory, MUST erase them once the exchange of `convey_code` has an outcome, and MUST NOT convey them in a new request unless a person has entered them again."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-011"
+section = "5.1"
+phrase = "Once it has the response, it MUST erase the records of its CPB logical device and its device key, and it is then a device outside the group."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-012"
+section = "5.2"
+phrase = "The host MUST write in nonvolatile memory that the device is leaving before it sends the response, and MUST keep it for as long as its group state names the key of the device."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-013"
+section = "5.2"
+phrase = "The application of the host MUST show the group owner that the device has asked to leave."
+party = "application"
+tests = []
+outside = "What an application shows to the group owner is not seen through the interface."
+
+[[keyword]]
+id = "MP-014"
+section = "5.2"
+phrase = "The host MAY suspend the device until then ([GOALS], goal 9)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-015"
+section = "5.2"
+phrase = "The host leaves it suspended if it was, and the application SHOULD show the group owner that the device is still there."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[keyword]]
+id = "MP-016"
+section = "8.1"
+phrase = "An application SHOULD allow the conveying of codes only to group members that the group owner has chosen for it."
+party = "application"
+tests = []
+outside = "The group owner decides which group members the application of the host allows to convey codes."
+
+[[statement]]
+id = "MS-001"
+section = "3"
+phrase = "The host takes a request whose operation it does not know for one of the mode at most once and answers it with the error `not_supported`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-002"
+section = "3"
+phrase = "A device that is not the host of the group state it holds answers every request of this protocol so."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-003"
+section = "3.1"
+phrase = "With `device_code`, `code` is a whole BootstrappingCodeFromDevice ([FORMAT], Section 8.1)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-004"
+section = "3.1"
+phrase = "With `short_code`, `code` is the digits of a short bootstrapping code in ASCII, as many as the cipher suite of the group has ([FORMAT], Section 8.6)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-005"
+section = "3.1"
+phrase = "The host opens the code as if it had been entered on the host itself: for one bootstrapping and for a limited time that the host sets."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-006"
+section = "3.1"
+phrase = "The response has an empty body, and means that the code is open."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-007"
+section = "3.1"
+phrase = "A code that the host cannot read, another number of digits or a number that is no short bootstrapping code gives the error `malformed_request`, and a short code in a cipher suite without short codes, or a form the host does not know, the error `not_supported`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-008"
+section = "3.2"
+phrase = "The host issues a bootstrapping code, opens it for a limited time that it sets, and answers with the BootstrappingCode ([FORMAT], Section 8.1)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-009"
+section = "3.2"
+phrase = "The code names no new device: a group member that holds a new device in its hand seldom knows its key."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-010"
+section = "3.3"
+phrase = "The requester knows that name also when the response was lost, and the host never gives it to another code."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-011"
+section = "3.3"
+phrase = "The host keeps codes by the pair of requester and exchange identifier, and answers a requester only about its own."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-012"
+section = "3.3"
+phrase = "A host keeps its open codes in volatile memory only ([FORMAT], Sections 8.1 and 8.6), so after a restart it holds none, and a code that was open is `unknown`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-013"
+section = "3.3"
+phrase = "How long the host remembers the state of a code that is no longer open is its own choice; one that is `awaiting_decision` it knows as long as it holds the admission request (Section 4.3)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-014"
+section = "3.3"
+phrase = "A requester that takes a value it does not know reads it as `unknown`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-015"
+section = "3.3"
+phrase = "Each question is a new exchange."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-016"
+section = "3.3"
+phrase = "The requester lengthens the interval between questions as it does between copies ([APPLICATION-PROTOCOLS], Section 3.5)."
+party = "application"
+tests = []
+outside = "The application decides when it asks again; the library sends nothing by itself."
+
+[[statement]]
+id = "MS-017"
+section = "3.4"
+phrase = "The response has an empty body, and means that the host has recorded it in nonvolatile memory (Section 5)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-018"
+section = "3.4"
+phrase = "The request is idempotent: a second one about the same device changes nothing, and a copy that arrives after a restart of the host is answered like the first."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-019"
+section = "3.5"
+phrase = "The protocol has no error codes of its own and uses those of the form as [APPLICATION-PROTOCOLS], Section 3.9, defines them."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-020"
+section = "3.5"
+phrase = "The protocol has no notifications."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-021"
+section = "4.1"
+phrase = "`code_state` and `leave` need no such permission, since they concern only the requester."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-022"
+section = "4.2"
+phrase = "The host holds at most one code of a requester that is open or awaits a decision, conveyed and issued codes counted together."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-023"
+section = "4.2"
+phrase = "If an earlier code of the requester is open, a new one takes its place: the host opens the new code and closes the earlier one, whose state becomes `revoked`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-024"
+section = "4.2"
+phrase = "If an earlier code of the requester awaits the decision of the group owner, the error is `busy`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-025"
+section = "4.2"
+phrase = "A code that is open already because it was entered on the host or conveyed by another group member stays as it is, and the error is `busy`."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-026"
+section = "4.3"
+phrase = "It holds an admission request in nonvolatile memory ([FORMAT], Section 8.5), and the requester has to last as long."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-027"
+section = "4.4"
+phrase = "Conveying the code changes neither count: the new device counts the attempts of its window, and the host those with the code it holds."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-028"
+section = "4.4"
+phrase = "A copy of the same request is no new request: the host executes it at most once, and after a restart of the host not at all."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-029"
+section = "5.1"
+phrase = "The device sends `leave` when a person decides on it that it is to leave the group."
+party = "application"
+tests = []
+outside = "The application sends the request when a person decides it; the library sends none by itself."
+
+[[statement]]
+id = "MS-030"
+section = "5.1"
+phrase = "Until it has erased them it is a group member and the host can still suspend it."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-031"
+section = "5.1"
+phrase = "The host cannot leave with this request, since it has no transfers to itself."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-032"
+section = "5.2"
+phrase = "Only a group state without the device removes it."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-033"
+section = "5.2"
+phrase = "A new group state begins without suspensions, so if it still names the device, the host suspends it anew."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-034"
+section = "5.2"
+phrase = "If the group owner decides that the device stays, the host forgets the request and cancels the suspension it made because of it."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-035"
+section = "5.2"
+phrase = "The host sends nothing about this to other group members."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-036"
+section = "5.2"
+phrase = "They hold the device for a group member until a group state without it reaches them, and a transfer to it brings no response."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-037"
+section = "5.2"
+phrase = "A group copy does not hold the requests to leave ([FORMAT], Section 11.5)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[statement]]
+id = "MS-038"
+section = "6.2"
+phrase = "The host sets its receive limit for this protocol to one data packet, and a requester that asks for codes in suite 0x0003 or 0x0004 sets it to three ([APPLICATION-PROTOCOLS], Section 7.3)."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-001"
+section = "3.3"
+first_cell = "`open`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-002"
+section = "3.3"
+first_cell = "`awaiting_decision`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-003"
+section = "3.3"
+first_cell = "`admitted`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-004"
+section = "3.3"
+first_cell = "`refused`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-005"
+section = "3.3"
+first_cell = "`expired`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-006"
+section = "3.3"
+first_cell = "`checks_failed`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-007"
+section = "3.3"
+first_cell = "`revoked`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-008"
+section = "3.3"
+first_cell = "`unknown`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-009"
+section = "3.5"
+first_cell = "`not_supported`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-010"
+section = "3.5"
+first_cell = "`not_allowed`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-011"
+section = "3.5"
+first_cell = "`malformed_request`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-012"
+section = "3.5"
+first_cell = "`busy`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-013"
+section = "6.1"
+first_cell = "`operation`, `form`, `state`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-014"
+section = "6.1"
+first_cell = "`code` of a request with a device code"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-015"
+section = "6.1"
+first_cell = "`code` of a request with a short code"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-016"
+section = "6.1"
+first_cell = "`code` of a code state"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-017"
+section = "6.1"
+first_cell = "undecided codes of one requester"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-018"
+section = "6.1"
+first_cell = "undecided codes of all requesters"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-019"
+section = "6.1"
+first_cell = "time a code stays open"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-020"
+section = "6.2"
+first_cell = "`convey_code` with a device code, request"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-021"
+section = "6.2"
+first_cell = "`convey_code` with a short code, request"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-022"
+section = "6.2"
+first_cell = "`convey_code`, response"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-023"
+section = "6.2"
+first_cell = "`issue_code`, request"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-024"
+section = "6.2"
+first_cell = "`issue_code`, response"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-025"
+section = "6.2"
+first_cell = "`code_state`, request"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-026"
+section = "6.2"
+first_cell = "`code_state`, response"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-027"
+section = "6.2"
+first_cell = "`leave`, request"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-028"
+section = "6.2"
+first_cell = "`leave`, response"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-029"
+section = "7"
+first_cell = "Operations and forms of codes"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-030"
+section = "7"
+first_cell = "Values of CodeState"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-031"
+section = "7"
+first_cell = "Bodies of `issue_code`, `code_state` and `leave`, and of the response to `code_state`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-032"
+section = "7"
+first_cell = "Body of `convey_code` and of the response to `issue_code`"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-033"
+section = "B"
+first_cell = "`convey_code` or its response is lost."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-034"
+section = "B"
+first_cell = "The response to `issue_code` is lost."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-035"
+section = "B"
+first_cell = "The host restarts while a code is open."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-036"
+section = "B"
+first_cell = "The host restarts while an admission request is held."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-037"
+section = "B"
+first_cell = "The requester restarts."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-038"
+section = "B"
+first_cell = "The owner key is updated while a code is open."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-039"
+section = "B"
+first_cell = "Another device becomes the host."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-040"
+section = "B"
+first_cell = "The response to `leave` is lost."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-041"
+section = "B"
+first_cell = "The device erases its key without a response."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[table_row]]
+id = "ML-042"
+section = "B"
+first_cell = "The permission to send to the host is withdrawn."
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[example]]
+id = "ME-001"
+section = "A.1"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[example]]
+id = "ME-002"
+section = "A.2"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[example]]
+id = "ME-003"
+section = "A.3"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"
+
+[[example]]
+id = "ME-004"
+section = "A.4"
+tests = []
+awaits = "the functions of this protocol in include/cpb_application_protocols.h"

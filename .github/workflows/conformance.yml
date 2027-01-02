@@ -3,10 +3,10 @@
 
 # Checks that every requirement of the message format and the interface has its row in
 # tests/requirements.toml and a test that checks it, and every requirement of the application
-# protocols one in tests/application-protocols.toml or tests/object-transfer.toml; that every
-# property and run of the models of the bus has its row in tests/model.toml; that the message vectors
-# are what tools/make_vectors.py, tools/make_application_protocol_vectors.py and
-# tools/make_object_transfer_vectors.py write; that every algorithm of the cipher suites in
+# protocols one in tests/application-protocols.toml, tests/object-transfer.toml or
+# tests/membership-request.toml; that every property and run of the models of the bus has its row in
+# tests/model.toml; that the message vectors are what tools/make_vectors.py,
+# tools/make_application_protocol_vectors.py and tools/make_object_transfer_vectors.py write; that every algorithm of the cipher suites in
 # tools/cpb_crypto passes the vectors of its defining text and of the published collections; that
 # the cryptographic vectors of the bus are what tools/make_crypto_vectors.py writes; and that the
 # simulator and the tests of the bus and of the application protocols build and run on the stub library.

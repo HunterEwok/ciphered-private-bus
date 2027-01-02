@@ -39,7 +39,8 @@ CORE_SUITE = "core"
 REQUIREMENTS = {
     CORE_SUITE: ((ROOT / "tests" / "requirements.toml", "format"),),
     "application-protocols": tuple(
-        (ROOT / "tests" / f"{name}.toml", f"{name}.md") for name in ("application-protocols", "object-transfer")
+        (ROOT / "tests" / f"{name}.toml", f"{name}.md")
+        for name in ("application-protocols", "object-transfer", "membership-request")
     ),
 }
 INTERFACE = ROOT / "docs" / "spec" / "api.toml"

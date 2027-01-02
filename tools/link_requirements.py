@@ -3,7 +3,8 @@
 """Writes into the requirement tables the tests that cite each row.
 
 tests/requirements.toml holds the rows of the tests of tests/conformance/, and
-tests/application-protocols.toml and tests/object-transfer.toml those of tests/application-protocols/.
+tests/application-protocols.toml, tests/object-transfer.toml and tests/membership-request.toml those of
+tests/application-protocols/.
 
 A test of the bus names the rows it checks in its documentation, one `Requirement: <identifier>`
 line each, in the doc comment of its function; a citation in the doc comment of a file would name
@@ -29,6 +30,7 @@ TABLES = {
     ROOT / "tests" / "requirements.toml": ROOT / "tests" / "conformance" / "tests",
     ROOT / "tests" / "application-protocols.toml": ROOT / "tests" / "application-protocols" / "tests",
     ROOT / "tests" / "object-transfer.toml": ROOT / "tests" / "application-protocols" / "tests",
+    ROOT / "tests" / "membership-request.toml": ROOT / "tests" / "application-protocols" / "tests",
 }
 
 CITATION = re.compile(r"^\s*/// Requirement: ([A-Z]+-\d+)\s*$")

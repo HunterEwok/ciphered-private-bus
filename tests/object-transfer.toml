@@ -3,7 +3,7 @@
 
 # Every requirement of the application protocol Object Transfer (docs/spec/object-transfer.md) and the
 # tests that check it, in the form of tests/application-protocols.toml:
-# .github/scripts/check_protocol_requirements.py checks both tables. An identifier is never reused.
+# .github/scripts/check_protocol_requirements.py checks every table. An identifier is never reused.
 #
 #   [[keyword]]    a sentence with a key word of BCP 14
 #   [[statement]]  another sentence of Sections 2 to 7 on what a device discards, sends or executes

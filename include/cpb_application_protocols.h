@@ -534,8 +534,8 @@ typedef enum cpb_protocols_event_kind {
     /**
      * Another device sent a request: request. The application executes it and answers with
      * cpb_protocols_send_response or cpb_protocols_send_error; until then the request keeps its
-     * places. A request with protocol CPB_PROTOCOL_OBJECT_TRANSFER has answers of its own:
-     * cpb_protocols_read_object_request reads it and names them.
+     * places. A request of Object Transfer (CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER) has answers
+     * of its own: cpb_protocols_read_object_request reads it, and cpb_object_operation names them.
      */
     CPB_PROTOCOLS_EVENT_REQUEST = 2,
     /**

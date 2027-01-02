@@ -128,6 +128,27 @@ cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-
 rustflags = ['--cfg cpb_mldsa_backend="mldsa_native"']
 profile = "microcontroller"
 
+# A device that may host the group, with one cipher suite that has no post-quantum algorithms. A library with one
+# cipher suite erases less of the stack than one with several (crates/cpb/src/stack.rs).
+# The suite 0x0006 stands here with `release` alone: it has no short code, and in one module with the whole library
+# the calls into one, which the suite never makes, lead to no function, so that the stack is not known.
+[build.host-suite-0x0001]
+cargo_arguments = ["--no-default-features", "--features", "host,key-in-library,suite-0x0001"]
+
+[build.host-suite-0x0005]
+cargo_arguments = ["--no-default-features", "--features", "host,key-in-library,suite-0x0005"]
+
+[build.host-suite-0x0006]
+cargo_arguments = ["--no-default-features", "--features", "host,key-in-library,suite-0x0006"]
+
+[build.host-suite-0x0001-microcontroller]
+cargo_arguments = ["--no-default-features", "--features", "host,key-in-library,suite-0x0001"]
+profile = "microcontroller"
+
+[build.host-suite-0x0005-microcontroller]
+cargo_arguments = ["--no-default-features", "--features", "host,key-in-library,suite-0x0005"]
+profile = "microcontroller"
+
 # Functions that call themselves, directly or through others: at most how many activations of the
 # function are on the stack at once. A name stands with the parts of its path that tell it from
 # other functions; the name of a type stands for all its methods. A circle of calls that holds none
@@ -190,6 +211,11 @@ without-host-suite-0x0001-microcontroller = 30720
 without-host-suite-0x0002-mldsa-native-microcontroller = 89088
 without-host-suite-0x0003-mldsa-native-microcontroller = 69632
 without-host-suite-0x0004-mldsa-native-microcontroller = 91136
+host-suite-0x0001 = 60416
+host-suite-0x0005 = 59392
+host-suite-0x0006 = 56320
+host-suite-0x0001-microcontroller = 71680
+host-suite-0x0005-microcontroller = 67584
 
 [deepest_stack_limit_bytes.cortex-m4f]
 without-host-suite-0x0001 = 21504
@@ -203,6 +229,11 @@ without-host-suite-0x0001-microcontroller = 20480
 without-host-suite-0x0002-mldsa-native-microcontroller = 83968
 without-host-suite-0x0003-mldsa-native-microcontroller = 59392
 without-host-suite-0x0004-mldsa-native-microcontroller = 80896
+host-suite-0x0001 = 38912
+host-suite-0x0005 = 46080
+host-suite-0x0006 = 40960
+host-suite-0x0001-microcontroller = 49152
+host-suite-0x0005-microcontroller = 54272
 
 [deepest_stack_limit_bytes.riscv32imac]
 without-host-suite-0x0001 = 21504
@@ -216,29 +247,42 @@ without-host-suite-0x0001-microcontroller = 20480
 without-host-suite-0x0002-mldsa-native-microcontroller = 84992
 without-host-suite-0x0003-mldsa-native-microcontroller = 59392
 without-host-suite-0x0004-mldsa-native-microcontroller = 80896
+host-suite-0x0001 = 38912
+host-suite-0x0005 = 46080
+host-suite-0x0006 = 40960
+host-suite-0x0001-microcontroller = 49152
+host-suite-0x0005-microcontroller = 54272
 
 # The flash in bytes that the library may take on a microcontroller, by the names of the target and the
 # build: a twentieth more than was measured, rounded up to a multiple of 1024. The other builds are
 # measured without a limit.
 [flash_limit_bytes.cortex-m4f]
-without-host-suite-0x0001 = 626688
-without-host-suite-0x0002-mldsa-native = 776192
-without-host-suite-0x0003-mldsa-native = 786432
-without-host-suite-0x0004-mldsa-native = 764928
+without-host-suite-0x0001 = 576512
+without-host-suite-0x0002-mldsa-native = 745472
+without-host-suite-0x0003-mldsa-native = 751616
+without-host-suite-0x0004-mldsa-native = 729088
 without-host-suite-0x0001-microcontroller = 372736
 without-host-suite-0x0002-mldsa-native-microcontroller = 515072
 without-host-suite-0x0003-mldsa-native-microcontroller = 535552
 without-host-suite-0x0004-mldsa-native-microcontroller = 507904
+host-suite-0x0001 = 788480
+host-suite-0x0005 = 993280
+host-suite-0x0001-microcontroller = 515072
+host-suite-0x0005-microcontroller = 670720
 
 [flash_limit_bytes.riscv32imac]
-without-host-suite-0x0001 = 744448
-without-host-suite-0x0002-mldsa-native = 889856
-without-host-suite-0x0003-mldsa-native = 804864
-without-host-suite-0x0004-mldsa-native = 857088
+without-host-suite-0x0001 = 672768
+without-host-suite-0x0002-mldsa-native = 823296
+without-host-suite-0x0003-mldsa-native = 742400
+without-host-suite-0x0004-mldsa-native = 785408
 without-host-suite-0x0001-microcontroller = 459776
 without-host-suite-0x0002-mldsa-native-microcontroller = 589824
 without-host-suite-0x0003-mldsa-native-microcontroller = 534528
 without-host-suite-0x0004-mldsa-native-microcontroller = 570368
+host-suite-0x0001 = 918528
+host-suite-0x0005 = 1131520
+host-suite-0x0001-microcontroller = 630784
+host-suite-0x0005-microcontroller = 787456
 
 # The operations of the library whose instructions are counted, each as `program` of tools/speed repeats
 # it `times` times with data of `bytes` bytes. `counts` names the functions of the library that are

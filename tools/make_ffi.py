@@ -156,6 +156,9 @@ PROTOCOLS = Header(
             "                        : stub_init((void **)protocols, memory, memory_size, config);"
         ),
         "cpb_protocols_wipe": "return stub_wipe(protocols);",
+        "cpb_object_hasher_size": "return sizeof(stub_object);",
+        "cpb_object_reading_size": "return sizeof(stub_object);",
+        "cpb_object_range_length": "(void)data_packets; return 0u;",
     },
     base=BUS,
     api=load(PROTOCOLS_DESCRIPTION),

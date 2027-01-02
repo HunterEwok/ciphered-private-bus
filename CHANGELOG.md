@@ -41,6 +41,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   it was written. Memory that the system provides at the first write is therefore in use only as far as messages
   need it. Before, all of it was filled with zeros at the start. `cpb_protocols_init` of the C interface writes its
   memory as before.
+- A release build of the library gives Valgrind nothing false to report: the file of suppressions
+  `crates/cpb-ffi/valgrind.supp` holds none, and every report of Memcheck about the library is a fault.
 
 ### Fixed
 

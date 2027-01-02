@@ -756,6 +756,12 @@ many data packets the core accepts in a transfer of each application protocol wi
 `cpb_core_set_receive_limit`, and raises the thresholds below which the core forgets transfers and
 packets with `cpb_core_forget_transfers` and `cpb_core_forget_packets` ([GOALS], goal 4).
 
+The core discards a data packet with a number above its limit, with a log record of
+`CPB_CHECK_TRANSFER_LENGTH` and without an event, and tells the sender nothing. Once it has accepted
+or forgotten every packet up to the limit, the core has received the transfer whole: no event says
+so, and `CPB_EVENT_TRANSFER_ENDED` does not follow. `CPB_EVENT_TRANSFER_OPENED` shows the application
+that the declared length is above the limit.
+
 A transfer that the core has received whole keeps its place among the `max_open_transfers` until
 another transfer needs one. The core then forgets it and raises the threshold of its sender to its
 transfer number; transfers of that sender that are open below the threshold go on.

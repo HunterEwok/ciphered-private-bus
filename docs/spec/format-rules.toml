@@ -3656,11 +3656,6 @@ inputs = ["line"]
 see = ["line", "pipe", "group_state_certificate"]
 
 [[outcomes.cases]]
-when = "The input passes the checks of `line`, comes after a new group state, and shows that no permission links the two any more."
-does = ["Ends the pipe with the sender and forgets its session."]
-why = "The later group state had taken the line of the sender, but not the session; this line does."
-
-[[outcomes.cases]]
 when = "The input passes the checks of `line`, and the group state certificate that the device holds lists the line of the sender in `revoked`."
 does = ["Takes only the place of that line in the group state."]
 check = "CPB_CHECK_KEY_REVOKED"

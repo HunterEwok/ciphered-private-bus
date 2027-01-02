@@ -7,7 +7,8 @@ include/cpb.h, and the size of its code and static memory on a microcontroller.
 
   measure_library.py stack TARGET BUILD            measure and print
   measure_library.py stack TARGET BUILD --check    also fail if a call exceeds the limit, or if there is
-                                                   none and the build is not listed as one without
+                                                   none and the build is not listed as one without, or if
+                                                   the work of a call may use more than is erased after it
   measure_library.py stacks TARGET [--summary FILE]
                                                    the same check of every build, one after the other; a line
                                                    for each at the end, added to FILE as well
@@ -106,6 +107,10 @@ RUNTIME_MEMORY_FUNCTIONS = {"bcmp", "memcmp", "memcpy", "memmove", "memset", "st
 INTRINSIC_PREFIX = "llvm."
 # The compiler of Rust names its tables of methods so.
 TABLE_NAME_PREFIX = "vtable."
+# The function that does the work of a call, and the one that erases the stack the work used: both begin
+# at the same place of the stack (crates/cpb/src/stack.rs).
+WORK_FUNCTION = "stack::apart"
+ERASING_FUNCTION = "zeroize_stack"
 # Between the parts of the path of a function.
 PATH_SEPARATOR = "::"
 # Tables for unwinding the stack: the library never unwinds, and a firmware drops them.
@@ -661,6 +666,15 @@ def path_of(depths: Depths, node: Node) -> list[Node]:
 
 
 @dataclass(frozen=True)
+class Erasing:
+    """What a function erases of the stack, and the most that the work before it uses there."""
+
+    caller: str
+    used: int
+    erased: int
+
+
+@dataclass(frozen=True)
 class StackResult:
     """The deepest stack of every function of the interface."""
 
@@ -670,6 +684,7 @@ class StackResult:
     # What leaves the result open: gaps of the graph, and circles that measurements.toml gives no
     # number for.
     not_counted: list[str] = field(default_factory=list)
+    erased: list[Erasing] = field(default_factory=list)
 
 
 def describe_gaps(graph: CallGraph, roots: list[Node], circles: list[Circle]) -> list[str]:
@@ -680,6 +695,18 @@ def describe_gaps(graph: CallGraph, roots: list[Node], circles: list[Circle]) ->
             names = ", ".join(node[1] for node in circle.nodes)
             gaps[f"activations_in_a_circle names no function of the circle {names}"] = circle.nodes[0]
     return [f"{gap}; way: {' > '.join(name for _, name in graph.way_to(roots, node))}" for gap, node in gaps.items()]
+
+
+def erasings(graph: CallGraph, depths: Depths) -> list[Erasing]:
+    """Every function that erases the stack after work, those that use the most first."""
+    found = []
+    for node in depths.by_node:
+        called = graph.callees(node)
+        used = [depths.by_node[callee].total for callee in called if has_name(callee[1], WORK_FUNCTION)]
+        erased = [graph.frame(callee) for callee in called if has_name(callee[1], ERASING_FUNCTION)]
+        if used and erased:
+            found.append(Erasing(node[1], max(used), max(erased)))
+    return sorted(found, key=lambda erasing: (-erasing.used, erasing.caller))
 
 
 def measure_stack(graph: CallGraph, functions: list[str], activations: dict[str, int]) -> StackResult:
@@ -708,11 +735,14 @@ def measure_stack(graph: CallGraph, functions: list[str], activations: dict[str,
         source = "" if circle.activations is not None else ", its activations are not set"
         lines.append(f"A circle of {len(circle.nodes)}, {frames} bytes, counted times {circle.times()}{source}:")
         lines.extend(f"  {graph.frame(node):>9}  {node[1]}" for node in circle.nodes)
+    erased = erasings(graph, depths)
+    lines.append("Stack erased after the work of a function, and what the work uses:")
+    lines.extend(f"  {one.erased:>9}  {one.used:>9}  {one.caller}" for one in erased)
     assembly = sorted({node[1] for node in depths.by_node if graph.function(node).has_assembly})
     lines.append(f"Assembly, not counted, in: {', '.join(assembly) or 'no function'}")
     lines.append(f"Functions of the C library, not counted: {', '.join(sorted(graph.outside)) or 'none'}")
     not_counted = describe_gaps(graph, [*roots.values(), *runtime], circles)
-    return StackResult(by_function, ordered[0], lines, not_counted)
+    return StackResult(by_function, ordered[0], lines, not_counted, erased)
 
 
 def judge(
@@ -724,6 +754,10 @@ def judge(
     if result.not_counted:
         head = f"The deepest call takes {deepest} bytes ({result.deepest}) or more. Not counted:"
         return False, [head, *(f"  {gap}" for gap in result.not_counted)]
+    left = [one for one in result.erased if one.used > one.erased]
+    if left:
+        head = "The work of these functions may use more stack than they erase (crates/cpb/src/stack.rs):"
+        return False, [head, *(f"  {one.caller}: {one.used} bytes, erased {one.erased}" for one in left)]
     if limit is None and not needs_limit:
         return True, [f"The deepest call takes {deepest} bytes ({result.deepest}); build {build} has no limit."]
     if limit is None:

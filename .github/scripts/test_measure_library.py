@@ -316,6 +316,18 @@ class Stack(unittest.TestCase):
         self.assertEqual(result.depth_by_function, {"cpb_f": 1})
         self.assertIn("Functions of the C library, not counted: memcpy", result.lines)
 
+    def test_what_is_erased_is_compared_with_what_the_work_uses(self):
+        work, erasing = "_RN3cpb5stack5apart", "_RN7zeroize13zeroize_stack"
+        text = function("cpb_f", call(work), call(erasing)) + function(work, call("a")) + function(erasing)
+        modules = {"m": (text + function("a"), {"cpb_f": 1, work: 10, erasing: 100, "a": 95})}
+        result = self.measure(modules)
+        self.assertEqual(result.erased, [m.Erasing("cpb_f", 105, 100)])
+        passed, lines = m.judge(result, "t", "b", 1000)
+        self.assertFalse(passed)
+        self.assertIn("  cpb_f: 105 bytes, erased 100", lines)
+        modules["m"][1]["a"] = 90
+        self.assertTrue(m.judge(self.measure(modules), "t", "b", 1000)[0])
+
 
 class Limit(unittest.TestCase):
     RESULT = m.StackResult({"cpb_a": 100, "cpb_b": 50}, "cpb_a", [])

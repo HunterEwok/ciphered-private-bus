@@ -31,12 +31,12 @@ memory is zero but a four-byte mark at its start, by which every later call on t
 
 Every function of the header is defined, so a program written against the whole header links.
 
-The deepest stack that a call may use is a limit of every build target
+The deepest stack that a call may use is a limit of a build target
 ([`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md),
 Section 2.7). The targets, the builds and the limits are in `.github/measurements.toml`; CI measures
 every call and fails when one exceeds the limit. The builds listed there without a limit hold the
-signature ML-DSA, and CI prints what they take. To measure a build, and the size of the library on
-a microcontroller:
+signature ML-DSA, and CI prints what they take; the target `aarch64` has no limits. To measure a
+build, and the size of the library on a microcontroller:
 
 ```sh
 rustup component add rust-src
@@ -65,20 +65,20 @@ hosts a group, with the cipher suite 0x0001:
 
 | | `release` | `microcontroller` |
 | --- | ---: | ---: |
-| Flash on an Arm Cortex-M4F, bytes | 599 800 | 357 476 |
-| Flash on a 32-bit RISC-V, bytes | 713 516 | 439 934 |
-| Deepest stack of a call on an Arm Cortex-M4F, bytes | 20 560 | 20 016 |
-| Deepest stack of a call on a 32-bit RISC-V, bytes | 20 528 | 19 952 |
-| Packet of 16 bytes, millions of instructions | 0.376 | 0.538 |
-| Packet of 1024 bytes, millions of instructions | 0.417 | 0.665 |
-| New session, millions of instructions | 42.192 | 46.562 |
-| New group state, millions of instructions | 35.338 | 37.838 |
+| Flash on an Arm Cortex-M4F, bytes | 548 520 | 356 324 |
+| Flash on a 32-bit RISC-V, bytes | 639 832 | 438 936 |
+| Deepest stack of a call on an Arm Cortex-M4F, bytes | 20 560 | 19 920 |
+| Deepest stack of a call on a 32-bit RISC-V, bytes | 20 528 | 19 872 |
+| Packet of 16 bytes, millions of instructions | 0.381 | 0.535 |
+| Packet of 1024 bytes, millions of instructions | 0.421 | 0.662 |
+| New session, millions of instructions | 43.930 | 46.538 |
+| New group state, millions of instructions | 36.589 | 37.801 |
 
 The instructions are those of a 64-bit x86 processor for the operations of
 `.github/measurements.toml`, counted as `.github/scripts/measure_speed.py` counts them, in a library
 with every cipher suite. In the post-quantum cipher suites 0x0003 and 0x0004 the profile takes more:
-a new session costs 35 and 38 percent more instructions than with `release`, a new group state 18
-and 19 percent more, a packet 11 to 27 percent more. The deepest stack of a call grows there
+a new session costs 36 and 39 percent more instructions than with `release`, a new group state 19
+and 20 percent more, a packet 11 to 26 percent more. The deepest stack of a call grows there
 too, by 6 and 11 percent on both microcontrollers, and by 48 percent in the suite 0x0002, all with
 the implementation of ML-DSA for little memory. The size and the stack are measured by:
 
@@ -89,10 +89,12 @@ python3 .github/scripts/measure_library.py stack cortex-m4f without-host-suite-0
 
 Cargo reads profiles only from the workspace it builds. A Rust program, which uses the crate `cpb`
 directly, sets the same in the profile of its own `Cargo.toml`, with `opt-level = "z"` for the
-packages of this repository it depends on.
+packages of this repository it depends on. With any profile it sets `codegen-units = 1`, and
+`codegen-units = 2` for the crate `p256` in a profile for speed, as the profiles here do.
 
 How much stack a call erases after its work with a secret
 ([`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md),
 Section 2.7) follows the same choice: the crate `cpb` built with `opt-level` `"s"` or `"z"` takes the
 numbers measured with the profile `microcontroller`, and any other build those measured with
-`release`. A program with another profile may use more stack than is erased.
+`release`. A program with another profile, or with crates compiled in other pieces, may use more stack
+than is erased.

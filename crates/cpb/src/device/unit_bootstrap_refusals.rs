@@ -701,9 +701,12 @@ fn the_codes_that_closed_are_all_told_at_once_when_the_events_have_room() {
     host.core.revoke_bootstrapping_code(START, second).unwrap();
     host.core.revoke_bootstrapping_code(START, other).unwrap();
     // The events are taken without another step of the core, which then tells of the codes once.
-    while host.core.events.pop(host.core.event_table).is_some() {}
+    while host.core.events.pop(host.core.event_table) {}
     host.core.report_closed_codes().unwrap();
-    let told = core::iter::from_fn(|| host.core.events.pop(host.core.event_table)).map(|(event, _)| match event {
+    let told = core::iter::from_fn(|| {
+        host.core.events.pop(host.core.event_table).then(|| *host.core.taken_event().unwrap().0)
+    })
+    .map(|event| match event {
         Event::BootstrappingCodeClosed { code_id, .. } => code_id,
         other => panic!("{other:?}"),
     });

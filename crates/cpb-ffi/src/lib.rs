@@ -279,3 +279,5 @@ mod refused_record_tests;
 mod repeated_announcement_tests;
 #[cfg(test)]
 mod short_code_tests;
+#[cfg(test)]
+mod stack_tests;

@@ -7,7 +7,7 @@
 //! affine group law (RFC 7091, Section 5) in plain integers, written here as little-endian
 //! hexadecimal.
 
-use crypto_bigint::U256;
+use crypto_bigint::{U256, Uint};
 
 use super::super::gost256_gost512_kuznyechikmgm::GC256A;
 use super::super::unit_support::hex;
@@ -62,9 +62,12 @@ fn scalars_one_two_q_minus_one_and_q() {
     let below_order = order().wrapping_sub(&U256::ONE);
     assert_eq!(encoded(&curve.multiply(&base, &below_order)), Ok(negated));
     assert_eq!(encoded(&curve.multiply(&base, &order())), Err(CryptoError::Encoding), "q P is at infinity");
-    assert!(curve.private_scalar(below_order.to_le_bytes().as_slice()).is_ok());
-    assert_eq!(curve.private_scalar(order().to_le_bytes().as_slice()).err(), Some(CryptoError::NotAKey));
-    assert_eq!(curve.private_scalar(&[0; Gc256a::BYTES]).err(), Some(CryptoError::NotAKey));
+    let mut scalar = Uint::ZERO;
+    assert_eq!(curve.private_scalar(below_order.to_le_bytes().as_slice(), &mut scalar), Ok(()));
+    assert_eq!(scalar, below_order);
+    assert_eq!(curve.private_scalar(order().to_le_bytes().as_slice(), &mut scalar), Err(CryptoError::NotAKey));
+    assert_eq!(scalar, Uint::ZERO);
+    assert_eq!(curve.private_scalar(&[0; Gc256a::BYTES], &mut scalar), Err(CryptoError::NotAKey));
 }
 
 #[test]

@@ -452,8 +452,10 @@ impl Core<'_> {
         confirming_key: &[u8],
         recovery_key: &[u8],
     ) -> Result<(), Status> {
-        let result = self.begin_creation(cipher_suite, confirming_key, recovery_key);
-        self.finish_management(result)
+        self.call(|core| {
+            let result = core.begin_creation(cipher_suite, confirming_key, recovery_key);
+            core.finish_management(result)
+        })
     }
 
     fn begin_creation(&mut self, cipher_suite: u32, confirming_key: &[u8], recovery_key: &[u8]) -> Result<(), Failure> {
@@ -525,9 +527,11 @@ impl Core<'_> {
     /// is begun then, and the same draft is approved by a later call;
     /// `CPB_STATUS_NUMBER_EXHAUSTED` once the epoch has no group state number left.
     pub fn approve_draft(&mut self, now: u64, owner_key: &[u8]) -> Result<(), Status> {
-        self.take_time(now);
-        let result = self.begin_approval(owner_key);
-        self.finish_management(result)
+        self.call(|core| {
+            core.take_time(now);
+            let result = core.begin_approval(owner_key);
+            core.finish_management(result)
+        })
     }
 
     fn begin_approval(&mut self, owner_key: &[u8]) -> Result<(), Failure> {
@@ -589,9 +593,11 @@ impl Core<'_> {
     /// makes: as many as it keeps on a device that took a group copy and made none yet, one fewer on any
     /// other, and none if the core no longer keeps one of them.
     pub fn update_owner_key(&mut self, now: u64, next: &[u8], new_next: &[u8]) -> Result<(), Status> {
-        self.take_time(now);
-        let result = self.begin_update(next, new_next);
-        self.finish_management(result)
+        self.call(|core| {
+            core.take_time(now);
+            let result = core.begin_update(next, new_next);
+            core.finish_management(result)
+        })
     }
 
     fn begin_update(&mut self, next: &[u8], new_next: &[u8]) -> Result<(), Failure> {
@@ -664,8 +670,10 @@ impl Core<'_> {
     /// approved is not taken yet, another group closure is being made, or another change of the group held
     /// is being written.
     pub fn sign_group_closure(&mut self, next: &[u8]) -> Result<(), Status> {
-        let result = self.begin_closure(next);
-        self.finish_management(result)
+        self.call(|core| {
+            let result = core.begin_closure(next);
+            core.finish_management(result)
+        })
     }
 
     fn begin_closure(&mut self, next: &[u8]) -> Result<(), Failure> {

@@ -16,6 +16,7 @@ use super::{Core, Phase, group};
 use crate::codec::{
     Announcement, AnnouncementWithLine, Element, Number, OWN_MINOR_VERSION, SessionAnnouncement, SliceWriter,
 };
+use crate::stack::LeftOnStack;
 use crate::status::Status;
 
 /// `CPB_MAX_TRANSPORT_ADDRESS_LENGTH`: the longest transport address the core keeps.
@@ -135,6 +136,8 @@ pub(super) struct Lending {
     /// Whether it is given to its end though the own session ends between two of its parts: nothing in it is of
     /// that session, and the core owes it once.
     outlives_session: bool,
+    /// What its writing left on the stack.
+    left_on_stack: LeftOnStack,
 }
 
 impl Lending {
@@ -145,13 +148,18 @@ impl Lending {
 
     /// The same, whose owner key updates `chain` puts in, if there are any.
     pub(super) const fn with_chain((destination, length): (Destination, usize), chain: Option<SendingChain>) -> Self {
-        Self { destination, length, offset: 0, chain, outlives_session: false }
+        Self { destination, length, offset: 0, chain, outlives_session: false, left_on_stack: LeftOnStack::Secrets }
     }
 
     /// The message of `length` bytes to `destination` that the area of messages lent holds whole, which the end
     /// of the own session does not cut short.
     pub(super) fn outliving_session(message: (Destination, usize)) -> Self {
         Self { outlives_session: true, ..Self::with_chain(message, None) }
+    }
+
+    /// The packet of a transfer that the area of messages lent holds whole, whose sealing erased what it left.
+    pub(super) fn of_transfer(message: (Destination, usize)) -> Self {
+        Self { left_on_stack: LeftOnStack::NoSecret, ..Self::whole(message) }
     }
 
     /// Whether it goes to `device`.
@@ -187,11 +195,22 @@ impl Core<'_> {
     /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record; `CPB_STATUS_INTERNAL` for a
     /// defect.
     pub fn poll_transmit(&mut self) -> Result<Option<TransmitPart<'_>>, Status> {
-        let result = self.check_serves().map(|()| self.advance_and_log()).and_then(|()| self.next_transmit_part());
-        let Some(lent) = self.finish(result)? else {
+        let begun = self.frequent_call(|core| {
+            let result = core.check_serves().map(|()| core.advance_and_log()).and_then(|()| core.begin_message());
+            core.finish(result)
+        })?;
+        let Some(left_on_stack) = begun else {
             self.progress.message_may_wait = false;
             return Ok(None);
         };
+        let give_part = |core: &mut Self| {
+            let result = core.lend_part();
+            core.finish(result)
+        };
+        let lent = match left_on_stack {
+            LeftOnStack::NoSecret => give_part(self),
+            LeftOnStack::Secrets => self.lending_call(give_part),
+        }?;
         self.progress.output_taken = true;
         let part = if lent.put_together {
             lent.end.checked_sub(lent.start).and_then(|length| self.areas.message_part.get(..length))
@@ -207,15 +226,25 @@ impl Core<'_> {
         }))
     }
 
-    /// Writes the next message if none is being lent, and gives its next part.
-    fn next_transmit_part(&mut self) -> Result<Option<LentPart>, Failure> {
+    /// Writes the next message if none is being lent; what the writing of the one being lent left on the stack.
+    fn begin_message(&mut self) -> Result<Option<LeftOnStack>, Failure> {
+        if self.transmit.is_none() && !self.ends_after_deletions() {
+            let count_before = self.progress.count;
+            let written = self.write_next_message();
+            self.note_secrets_left(match &written {
+                Ok(Some(lending)) => lending.left_on_stack == LeftOnStack::Secrets,
+                Ok(None) => self.progress.count != count_before,
+                Err(_) => true,
+            });
+            self.transmit = written?;
+        }
+        Ok(self.transmit.as_ref().map(|lending| lending.left_on_stack))
+    }
+
+    /// Gives the next part of the message being lent.
+    fn lend_part(&mut self) -> Result<LentPart, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSMIT, location);
-        let lending = match self.transmit.take() {
-            Some(lending) => Some(lending),
-            None if self.ends_after_deletions() => None,
-            None => self.write_next_message()?,
-        };
-        let Some(mut lending) = lending else { return Ok(None) };
+        let mut lending = self.transmit.take().ok_or_else(|| internal(here!()))?;
         let most = usize::try_from(self.config.limits().max_message_part).map_err(|_| internal(here!()))?;
         let start = lending.offset;
         let end = start.saturating_add(most).min(lending.length);
@@ -233,7 +262,7 @@ impl Core<'_> {
             lending.offset = end;
             self.transmit = Some(lending);
         }
-        Ok(Some(part))
+        Ok(part)
     }
 
     /// The own session ends: no further part of a message of it is given.

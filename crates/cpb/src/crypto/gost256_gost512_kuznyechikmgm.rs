@@ -15,7 +15,7 @@
 //!   Section 7.1.3, with the candidate read little-endian, as private keys are written, and its
 //!   most significant byte, the last, masked to the bit length of `q`.
 
-use crypto_bigint::{U256, U512};
+use crypto_bigint::{U256, U512, Uint};
 use streebog::{Digest, Streebog256, Streebog512};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -119,7 +119,8 @@ fn key_pair<const LIMBS: usize>(
     if private.len() != Curve::<LIMBS>::BYTES {
         return Err(CryptoError::Length);
     }
-    let scalar = curve.private_scalar(candidate)?;
+    let mut scalar = Zeroizing::new(Uint::ZERO);
+    curve.private_scalar(candidate, &mut scalar)?;
     curve.public_key(&scalar, public)?;
     private.copy_from_slice(candidate);
     Ok(())
@@ -136,7 +137,8 @@ fn sign_on<const LIMBS: usize>(
     signature: &mut [u8],
 ) -> Result<(), CryptoError> {
     check_signed_parts(message)?;
-    let scalar = curve.private_scalar(private).map_err(|error| match error {
+    let mut scalar = Zeroizing::new(Uint::ZERO);
+    curve.private_scalar(private, &mut scalar).map_err(|error| match error {
         CryptoError::NotAKey => CryptoError::Encoding,
         other => other,
     })?;
@@ -242,7 +244,8 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
                 if let Some(byte) = private.last_mut() {
                     *byte &= CANDIDATE_BITMASK;
                 }
-                if let Ok(scalar) = DEVICE_CURVE.private_scalar(private) {
+                let mut scalar = Zeroizing::new(Uint::ZERO);
+                if DEVICE_CURVE.private_scalar(private, &mut scalar).is_ok() {
                     return DEVICE_CURVE.public_key(&scalar, public);
                 }
             }
@@ -268,7 +271,8 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
         // The randomness is the input keying material of the ephemeral key pair (RFC 9180,
         // Section 4.1), at least Nsk bytes as `DeriveKeyPair` asks.
         self.kem_derive_key_pair(randomness, &mut *ephemeral, enc)?;
-        let scalar = DEVICE_CURVE.private_scalar(&*ephemeral)?;
+        let mut scalar = Zeroizing::new(Uint::ZERO);
+        DEVICE_CURVE.private_scalar(&*ephemeral, &mut scalar)?;
         DEVICE_CURVE.shared_x(&scalar, public, &mut *dh)?;
         self.extract_and_expand(&*dh, enc, public, shared)
     }
@@ -278,7 +282,8 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
             return Err(CryptoError::Length);
         }
         // A private key that is not one is refused as the decapsulation, as in the other suites.
-        let scalar = DEVICE_CURVE.private_scalar(private).map_err(|error| match error {
+        let mut scalar = Zeroizing::new(Uint::ZERO);
+        DEVICE_CURVE.private_scalar(private, &mut scalar).map_err(|error| match error {
             CryptoError::NotAKey => CryptoError::Decap,
             other => other,
         })?;

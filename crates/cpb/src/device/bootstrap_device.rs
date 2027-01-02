@@ -202,8 +202,10 @@ impl Core<'_> {
     /// - `CPB_STATUS_BUFFER_TOO_SMALL` if `out` is shorter than [`Self::device_code_length`].
     /// - `CPB_STATUS_NEEDS_ENTROPY` or `CPB_STATUS_SEED_NOT_STORED` before the core has random bytes.
     pub fn issue_device_bootstrapping_code(&mut self, out: &mut [u8]) -> Result<usize, Status> {
-        let result = self.make_device_code(out);
-        self.finish(result)
+        self.call(|core| {
+            let result = core.make_device_code(out);
+            core.finish(result)
+        })
     }
 
     fn make_device_code(&mut self, out: &mut [u8]) -> Result<usize, Failure> {
@@ -246,11 +248,13 @@ impl Core<'_> {
     /// - `CPB_STATUS_CAPACITY` for a code of a later minor version whose tail is longer than any may be.
     /// - The errors of [`Self::start_session`].
     pub fn start_bootstrapping(&mut self, now: u64, code: &[u8], name: &[u8]) -> Result<(), Status> {
-        self.take_time(now);
-        let result = self.begin_bootstrapping(code, name);
-        let result = self.finish(result);
-        self.advance_and_log();
-        result
+        self.call(|core| {
+            core.take_time(now);
+            let result = core.begin_bootstrapping(code, name);
+            let result = core.finish(result);
+            core.advance_and_log();
+            result
+        })
     }
 
     fn begin_bootstrapping(&mut self, code: &[u8], name: &[u8]) -> Result<(), Failure> {

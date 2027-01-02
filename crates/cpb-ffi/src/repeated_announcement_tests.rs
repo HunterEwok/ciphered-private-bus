@@ -67,7 +67,7 @@ fn has_sespake(suite: CipherSuite) -> bool {
 }
 
 /// A new device issues a short code and a person types it on the host.
-fn type_short_code(suite: CipherSuite, host: &Device, new: &Device) {
+pub(crate) fn type_short_code(suite: CipherSuite, host: &Device, new: &Device) {
     let iterations = if has_sespake(suite) { SESPAKE_ITERATIONS } else { MIN_PBKDF_ITERATIONS };
     let mut digits = vec![0_u8; suite.lengths().short_code_digits.unwrap()];
     let (mut length, mut code_id) = (0, 0);

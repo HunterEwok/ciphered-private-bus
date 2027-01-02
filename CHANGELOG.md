@@ -43,6 +43,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   memory as before.
 - A release build of the library gives Valgrind nothing false to report: the file of suppressions
   `crates/cpb-ffi/valgrind.supp` holds none, and every report of Memcheck about the library is a fault.
+- A call that works with a secret overwrites with zeros the stack that its work used, before it returns; every
+  call of `cpb_core_wipe` and the functions for owner keys kept as bytes do so too. Before, copies of a private
+  key, of a private number of a signature and of the state of the random generator could stay on the stack after
+  a call, also after `cpb_core_wipe`. The erasing needs no more stack than the build states, but such a call now
+  uses that stack whole each time. Sealing and opening a packet erase 2 to 15 KB, which the time of a packet does
+  not show on a 64-bit x86 processor; a new session and a new group state take up to 3 percent longer there with
+  the cipher suite 0x0001, and up to 9 percent in a build for computers with the cipher suites 0x0003 and 0x0004.
+  The registers of the processor and the stack of the application are not erased, and the promise holds for the
+  build profiles `release` and `microcontroller` on the measured targets (`docs/spec/api.md`, Section 2.7).
 
 ### Fixed
 

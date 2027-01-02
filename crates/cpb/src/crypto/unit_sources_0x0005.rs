@@ -359,7 +359,8 @@ fn ecdhe_of_rfc_9367() {
     let cases = rfc9367();
     for case in of_kind(&cases, "ecdhe") {
         assert_eq!(case["curve"].as_str(), Some("id-tc26-gost-3410-2012-512-paramSetC"));
-        let private = curve.private_scalar(&hex_value(&case["private_key"])).unwrap();
+        let mut private = Uint::ZERO;
+        curve.private_scalar(&hex_value(&case["private_key"]), &mut private).unwrap();
         let mut public = [0; POINT_512];
         curve.public_key(&private, &mut public).unwrap();
         assert_eq!(public.to_vec(), hex_value(&case["public_key"]));
@@ -451,7 +452,9 @@ fn key_encapsulation_round_trip() {
     assert_eq!(private.last().map(|byte| byte & TOP_BIT), Some(0));
     let curve = Curve::<LIMBS_256>::new(&GC256A);
     let mut expected = [0; POINT_256];
-    curve.public_key(&curve.private_scalar(&private).unwrap(), &mut expected).unwrap();
+    let mut scalar = Uint::ZERO;
+    curve.private_scalar(&private, &mut scalar).unwrap();
+    curve.public_key(&scalar, &mut expected).unwrap();
     assert_eq!(public, expected);
     let (mut sent, mut received, mut enc) = ([0; HASH_256_BYTES], [0; HASH_256_BYTES], [0; POINT_256]);
     let randomness = vec![RANDOMNESS_BYTE; lengths.kem_encapsulation_randomness];

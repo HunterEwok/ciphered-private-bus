@@ -290,6 +290,7 @@ use self::transfers::{QueueSlot, TransferSlot, TransferState};
 use self::transmit::Lending;
 use crate::codec::{CipherSuite, Label, MessageKind, Number, RefHashInput, RefHashValue, label};
 use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, SuiteCrypto, library_signer, suite_crypto};
+use crate::stack::{self, LeftOnStack};
 use crate::status::Status;
 
 /// The tables of a core, in the memory the application gives (`api.md` 2.2). Their `Debug` shows nothing of it:
@@ -994,6 +995,17 @@ pub struct CoreState {
     pub application_data_hash: ApplicationDataHash,
 }
 
+/// Where the bytes of a part of a record stand.
+#[derive(Clone, Copy)]
+enum PartPlace {
+    /// In the record of evidence of this slot.
+    Evidence { slot: usize, start: usize, end: usize },
+    /// In the area of what the group owner approved.
+    Approved { start: usize, end: usize },
+    /// In the area that records are written into.
+    Written { start: usize, end: usize },
+}
+
 /// The core of one device (`cpb_core`). In a build without the feature `host` every function of a host, or of
 /// a group owner who manages the group, refuses with `CPB_STATUS_NOT_BUILT` (`api.md` 2.7).
 #[derive(Debug)]
@@ -1311,12 +1323,45 @@ impl<'m> Core<'m> {
     /// its functions that take the time, so the record holds the time of the call (`api.md` 4.2,
     /// 9.2).
     pub fn refuse_at(&mut self, now: u64, failure: Failure) -> Status {
-        self.take_time(now);
-        let refused = self.refuse(failure);
-        if self.serves() {
-            self.advance_and_log();
+        self.frequent_call(|core| {
+            core.take_time(now);
+            let refused = core.refuse(failure);
+            if core.serves() {
+                core.advance_and_log();
+            }
+            refused
+        })
+    }
+
+    /// Does the `work` of a call of the application, and erases the stack it used (`stack`).
+    pub(super) fn call<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        stack::with_all_erased(self.config.deepest_suite(), || work(self))
+    }
+
+    /// As [`Self::call`] for a call that an application makes for every packet, or again and again with nothing
+    /// to do: it erases the stack only if its work left a secret there.
+    pub(super) fn frequent_call<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        self.progress.left_on_stack = LeftOnStack::NoSecret;
+        stack::with_all_erased_after_secrets(self.config.deepest_suite(), || {
+            let result = work(self);
+            (result, self.progress.left_on_stack)
+        })
+    }
+
+    /// Does the `work` of giving a part of a message or record that is written, and erases the stack it used: what it
+    /// moves may hold, between the fields that mean something, bytes that the writing left on the stack. A function
+    /// of its own, for the stack it uses to be compared with what it erases.
+    #[inline(never)]
+    pub(super) fn lending_call<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        stack::with_lending_erased(|| work(self))
+    }
+
+    /// Notes, `if_so`, that the call that is on worked with secrets that it does not erase from the stack itself.
+    /// The sealing and the opening of a packet erase theirs.
+    pub(super) const fn note_secrets_left(&mut self, if_so: bool) {
+        if if_so {
+            self.progress.left_on_stack = LeftOnStack::Secrets;
         }
-        refused
     }
 
     /// Queues a record of a step at `CPB_LOG_DEBUG`, in debug mode only (`api.md` 9.3).
@@ -1419,12 +1464,14 @@ impl<'m> Core<'m> {
     /// [`Self::wipe`] or a refused record; `CPB_STATUS_NUMBER_EXHAUSTED` if a generator
     /// has served its last request.
     pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), Status> {
-        let result = self
-            .check_not_ended(SECTION_RANDOMNESS)
-            .and_then(|()| self.random.add_entropy(bytes).map_err(|not_ready| not_ready.failure(here!())));
-        self.finish(result)?;
-        self.step(SECTION_RANDOMNESS, here!());
-        Ok(())
+        self.call(|core| {
+            let result = core
+                .check_not_ended(SECTION_RANDOMNESS)
+                .and_then(|()| core.random.add_entropy(bytes).map_err(|not_ready| not_ready.failure(here!())));
+            core.finish(result)?;
+            core.step(SECTION_RANDOMNESS, here!());
+            Ok(())
+        })
     }
 
     /// Makes sure the generator of this startup gives values: makes the seed of this startup and
@@ -1499,21 +1546,26 @@ impl<'m> Core<'m> {
         offset: u64,
         bytes: &[u8],
     ) -> Result<(), Status> {
-        let result = self.load_part(record_kind, record_index, record_length, offset, bytes);
-        if let (Ok(()), Some(kind)) = (&result, RecordKind::from_value(record_kind)) {
-            self.records_given = self.records_given.with(kind);
-        }
-        if let Err(failure) = &result
-            && matches!(failure.status, Status::InvalidRecord | Status::RecordTooNew | Status::UnsupportedCipherSuite)
-        {
-            self.loading = None;
-            self.areas.record_in.zeroize();
-            if let Some(kind) = RecordKind::from_value(record_kind) {
-                self.areas.loading_area(kind, record_index).zeroize();
+        self.call(|core| {
+            let result = core.load_part(record_kind, record_index, record_length, offset, bytes);
+            if let (Ok(()), Some(kind)) = (&result, RecordKind::from_value(record_kind)) {
+                core.records_given = core.records_given.with(kind);
             }
-            self.refuse_records();
-        }
-        self.finish(result)
+            if let Err(failure) = &result
+                && matches!(
+                    failure.status,
+                    Status::InvalidRecord | Status::RecordTooNew | Status::UnsupportedCipherSuite
+                )
+            {
+                core.loading = None;
+                core.areas.record_in.zeroize();
+                if let Some(kind) = RecordKind::from_value(record_kind) {
+                    core.areas.loading_area(kind, record_index).zeroize();
+                }
+                core.refuse_records();
+            }
+            core.finish(result)
+        })
     }
 
     fn load_part(
@@ -2111,8 +2163,10 @@ impl<'m> Core<'m> {
     ///   of this startup is confirmed: the call then queued that record, if it was not queued yet.
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
     pub fn generate_device_key(&mut self, cipher_suite: u32) -> Result<(), Status> {
-        let result = self.make_device_key(cipher_suite);
-        self.finish_and_advance(result)
+        self.call(|core| {
+            let result = core.make_device_key(cipher_suite);
+            core.finish_and_advance(result)
+        })
     }
 
     fn make_device_key(&mut self, cipher_suite: u32) -> Result<(), Failure> {
@@ -2170,8 +2224,10 @@ impl<'m> Core<'m> {
     ///   (a key that is not one fails every signature check).
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
     pub fn set_external_device_key(&mut self, cipher_suite: u32, public_key: &[u8]) -> Result<(), Status> {
-        let result = self.name_external_key(cipher_suite, public_key);
-        self.finish_and_advance(result)
+        self.call(|core| {
+            let result = core.name_external_key(cipher_suite, public_key);
+            core.finish_and_advance(result)
+        })
     }
 
     fn name_external_key(&mut self, cipher_suite: u32, public_key: &[u8]) -> Result<(), Failure> {
@@ -2224,15 +2280,17 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_NEEDS_ENTROPY` without a random seed and enough bytes of the application.
     /// - `CPB_STATUS_CAPACITY` if the table of records, or of events when it stops, is full.
     pub fn start_session(&mut self, now: u64) -> Result<(), Status> {
-        if self.phase != Phase::Wiped {
-            self.time = now;
-        }
-        let mut result = self.begin_session();
-        if result.is_err() && self.session_is_over() {
-            // The session that is on ends at its lifetime also when this one cannot begin.
-            result = self.end_session_at_its_lifetime().and(result);
-        }
-        self.finish_and_advance(result)
+        self.call(|core| {
+            if core.phase != Phase::Wiped {
+                core.time = now;
+            }
+            let mut result = core.begin_session();
+            if result.is_err() && core.session_is_over() {
+                // The session that is on ends at its lifetime also when this one cannot begin.
+                result = core.end_session_at_its_lifetime().and(result);
+            }
+            core.finish_and_advance(result)
+        })
     }
 
     /// Ends the session, whose lifetime or keys have come to their end, and begins a new one. Without room for
@@ -2411,6 +2469,7 @@ impl<'m> Core<'m> {
     /// told of the end of each open transfer and then of the stop, as the table of events has room.
     pub(super) fn stop(&mut self, reason: StopReason) -> Result<(), Failure> {
         self.note_progress();
+        self.note_secrets_left(true);
         self.phase = Phase::Stopped(reason);
         self.progress.stop_to_report = Some(reason);
         // Names that wait for room are not reported of a group in which the core takes no further step.
@@ -2468,63 +2527,85 @@ impl<'m> Core<'m> {
     /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record; `CPB_STATUS_INTERNAL` if a
     /// record cannot be written, a defect.
     pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
-        let result = self
-            .check_serves()
-            .map(|()| {
+        let lends = self.frequent_call(|core| {
+            let result = core.check_serves().and_then(|()| {
                 // The call before took every step there was, but for those that what was polled since left open.
-                if self.progress.output_taken {
-                    self.advance_and_log();
+                if core.progress.output_taken {
+                    core.advance_and_log();
+                    core.check_serves()?;
                 }
-            })
-            .and_then(|()| self.next_store_part());
-        match self.finish(result)? {
-            None => Ok(None),
-            Some((slot, start, end)) => {
-                let (store_id, content) = StoreQueue::entry(self.store_table, slot).ok_or(Status::Internal)?;
-                let length = self.store.lending().map_or(end, |lending| lending.length);
-                // The record of copied key evidence is lent from its place.
-                let part = match content {
-                    StoreContent::CopiedEvidence { slot } => {
-                        self.evidence_record(slot).and_then(|area| area.get(start..end))
-                    }
-                    // What was approved is lent from its area, and a group copy is put together part by part.
-                    StoreContent::Managed(record) if record.is_in_approved() => self.areas.approved.get(start..end),
-                    StoreContent::Managed(ManagedRecord::GroupCopy) => {
-                        end.checked_sub(start).and_then(|length| self.areas.record_out.get(..length))
-                    }
-                    _ => self.areas.record_out.get(start..end),
-                };
-                let part = part.ok_or(Status::Internal)?;
-                let (record_kind, record_version, secret) = self.record_form(content)?;
-                let record_index = self.record_index(content)?;
-                let operation = match content {
-                    StoreContent::DeleteCopiedEvidence { .. }
-                    | StoreContent::DeleteKeptUpdate { .. }
-                    | StoreContent::DeleteHostedGroup { .. }
-                    | StoreContent::DeleteOldestKeptEpoch
-                    | StoreContent::DeleteIssuedCertificate
-                    | StoreContent::DeleteFullGroupState
-                    | StoreContent::DeleteAdmissionRequest { .. }
-                    | StoreContent::DeleteShownGroupState
-                    | StoreContent::DeleteShortCodeRegistration
-                    | StoreContent::DeleteShortCodeFailures => StoreOperation::Delete,
-                    StoreContent::Managed(record) if record.deletes() => StoreOperation::Delete,
-                    _ => StoreOperation::Write,
-                };
-                let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
-                Ok(Some(StorePart {
-                    store_id,
-                    operation,
-                    secret,
-                    record_version,
-                    record_kind,
-                    record_index,
-                    record_length,
-                    offset: u64::try_from(start).map_err(|_| Status::Internal)?,
-                    part,
-                }))
-            }
+                if core.store.lending().is_some() {
+                    return Ok(true);
+                }
+                let begun = core.begin_record();
+                core.note_secrets_left(!matches!(begun, Ok(false)));
+                begun
+            });
+            core.finish(result)
+        })?;
+        if !lends {
+            return Ok(None);
         }
+        let (described, place) = self.lending_call(|core| {
+            let result = core.lend_record_part();
+            core.finish(result).and_then(|part| core.describe_part(part))
+        })?;
+        let part = match place {
+            PartPlace::Evidence { slot, start, end } => {
+                self.evidence_record(slot).and_then(|area| area.get(start..end))
+            }
+            PartPlace::Approved { start, end } => self.areas.approved.get(start..end),
+            PartPlace::Written { start, end } => self.areas.record_out.get(start..end),
+        };
+        Ok(Some(StorePart { part: part.ok_or(Status::Internal)?, ..described }))
+    }
+
+    /// The part of a record between `start` and `end` in the place `slot` of the table, but for its bytes, and where
+    /// these stand. What the table holds is read here, so that no copy of an entry stays above the stack erased:
+    /// the bytes of it that mean nothing may be those that another call left on the stack.
+    fn describe_part(
+        &self,
+        (slot, start, end): (usize, usize, usize),
+    ) -> Result<(StorePart<'static>, PartPlace), Status> {
+        let (store_id, content) = StoreQueue::entry(self.store_table, slot).ok_or(Status::Internal)?;
+        let length = self.store.lending().map_or(end, |lending| lending.length);
+        let place = match content {
+            // The record of copied key evidence is lent from its place.
+            StoreContent::CopiedEvidence { slot } => PartPlace::Evidence { slot, start, end },
+            // What was approved is lent from its area, and a group copy is put together part by part.
+            StoreContent::Managed(record) if record.is_in_approved() => PartPlace::Approved { start, end },
+            StoreContent::Managed(ManagedRecord::GroupCopy) => {
+                PartPlace::Written { start: 0, end: end.checked_sub(start).ok_or(Status::Internal)? }
+            }
+            _ => PartPlace::Written { start, end },
+        };
+        let (record_kind, record_version, secret) = self.record_form(content)?;
+        let operation = match content {
+            StoreContent::DeleteCopiedEvidence { .. }
+            | StoreContent::DeleteKeptUpdate { .. }
+            | StoreContent::DeleteHostedGroup { .. }
+            | StoreContent::DeleteOldestKeptEpoch
+            | StoreContent::DeleteIssuedCertificate
+            | StoreContent::DeleteFullGroupState
+            | StoreContent::DeleteAdmissionRequest { .. }
+            | StoreContent::DeleteShownGroupState
+            | StoreContent::DeleteShortCodeRegistration
+            | StoreContent::DeleteShortCodeFailures => StoreOperation::Delete,
+            StoreContent::Managed(record) if record.deletes() => StoreOperation::Delete,
+            _ => StoreOperation::Write,
+        };
+        let described = StorePart {
+            store_id,
+            operation,
+            secret,
+            record_version,
+            record_kind,
+            record_index: self.record_index(content)?,
+            record_length: u64::try_from(length).map_err(|_| Status::Internal)?,
+            offset: u64::try_from(start).map_err(|_| Status::Internal)?,
+            part: &[],
+        };
+        Ok((described, place))
     }
 
     /// The index of the record of `content`.
@@ -2609,23 +2690,23 @@ impl<'m> Core<'m> {
         })
     }
 
-    /// Writes the next record into the area of records lent if none is being lent, and gives the
-    /// slot and the bounds of its next part.
-    fn next_store_part(&mut self) -> Result<Option<(usize, usize, usize)>, Failure> {
-        self.check_serves()?;
+    /// Writes the next record into the area of records lent; whether there was one.
+    fn begin_record(&mut self) -> Result<bool, Failure> {
+        // The areas hold the group state held now: a record of the one before would get its bytes.
+        self.drop_names_of_another_state();
+        let next = StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other));
+        let Some((slot, content)) = next else { return Ok(false) };
+        // Nothing of a record lent before stays beside the next one.
+        self.areas.record_out.zeroize();
+        let written = self.write_record(content);
+        let (content, length) = written.map_err(|_| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
+        self.store.begin(self.store_table, slot, length, content);
+        Ok(true)
+    }
+
+    /// Gives the slot and the bounds of the next part of the record being lent.
+    fn lend_record_part(&mut self) -> Result<(usize, usize, usize), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
-        if self.store.lending().is_none() {
-            // The areas hold the group state held now: a record of the one before would get its bytes.
-            self.drop_names_of_another_state();
-            let next = StoreQueue::next_queued(self.store_table, |one, other| self.have_one_place(one, other));
-            let Some((slot, content)) = next else {
-                return Ok(None);
-            };
-            // Nothing of a record lent before stays beside the next one.
-            self.areas.record_out.zeroize();
-            let (content, length) = self.write_record(content).map_err(|_| internal(here!()))?;
-            self.store.begin(self.store_table, slot, length, content);
-        }
         let lending = self.store.lending().ok_or_else(|| internal(here!()))?;
         let mut most = usize::try_from(self.config.limits().max_message_part).map_err(|_| internal(here!()))?;
         let copies = StoreQueue::entry(self.store_table, lending.slot)
@@ -2639,7 +2720,7 @@ impl<'m> Core<'m> {
             self.write_copy_part(start, end)?;
         }
         self.store.advance(self.store_table, end.saturating_sub(start));
-        Ok(Some((lending.slot, start, end)))
+        Ok((lending.slot, start, end))
     }
 
     /// Writes the record of the host number of the group state certificate taken last into the area of
@@ -2778,8 +2859,10 @@ impl<'m> Core<'m> {
     /// confirmed, or a result other than the two; `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a
     /// refused record.
     pub fn confirm_store(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Status> {
-        let outcome = self.take_confirmation(store_id, result, underlying_code);
-        self.finish(outcome)
+        self.call(|core| {
+            let outcome = core.take_confirmation(store_id, result, underlying_code);
+            core.finish(outcome)
+        })
     }
 
     fn take_confirmation(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Failure> {
@@ -2899,21 +2982,23 @@ impl<'m> Core<'m> {
     ///
     /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record.
     pub fn poll_event(&mut self) -> Result<Option<(Event, u64)>, Status> {
-        let result = self.check_serves();
-        self.finish(result)?;
-        self.advance_after_messages();
-        let polled = self.events.pop(self.event_table);
-        self.progress.output_taken |= polled.is_some();
-        self.polled_code_number = match polled {
-            Some((
-                Event::Bootstrapped { code_number, .. }
-                | Event::AdmissionRequestHeld { code_number, .. }
-                | Event::BootstrappingCodeClosed { code_number, .. },
-                _,
-            )) => code_number,
-            _ => KeyReference::default(),
-        };
-        Ok(polled)
+        self.frequent_call(|core| {
+            let result = core.check_serves();
+            core.finish(result)?;
+            core.advance_after_messages();
+            let polled = core.events.pop(core.event_table);
+            core.progress.output_taken |= polled.is_some();
+            core.polled_code_number = match polled {
+                Some((
+                    Event::Bootstrapped { code_number, .. }
+                    | Event::AdmissionRequestHeld { code_number, .. }
+                    | Event::BootstrappingCodeClosed { code_number, .. },
+                    _,
+                )) => code_number,
+                _ => KeyReference::default(),
+            };
+            Ok(polled)
+        })
     }
 
     /// The code number the event polled last names, until the next event is polled; empty for an event
@@ -3031,71 +3116,73 @@ impl<'m> Core<'m> {
     ///
     /// `CPB_STATUS_WRONG_STATE` if the core was wiped before.
     pub fn wipe(&mut self) -> Result<(), Status> {
-        let result = self.check_not_wiped();
-        self.finish(result)?;
-        self.random.erase();
-        self.forget_peers();
-        self.areas.erase();
-        self.clear_tables();
-        self.device_key = None;
-        self.boot_count = None;
-        self.stored_boot_count = None;
-        self.loaded_boot_count = None;
-        self.announced_session = None;
-        self.boot_record_loaded = false;
-        self.removed_by = None;
-        self.polled_code_number = KeyReference::default();
-        self.shown_group_state = None;
-        self.shown_record = store::RecordPlace::None;
-        self.shown_group_record = store::RecordPlace::None;
-        self.group_record = store::OwedRecord::None;
-        self.codes = OpenCodes::default();
-        self.bootstrapping = None;
-        self.short_code = short_code_device::OwnShortCode::default();
-        self.closure = closure::Closure::NotTaken;
-        self.missing_updates = waiting::MissingUpdates::None;
-        self.copied_suite = None;
-        self.group_records = GroupRecordLengths::default();
-        self.kept = kept::KeptEpochs::default();
-        self.former_host = former_host::FormerHost::default();
-        self.management = manage::Management::default();
-        self.held_index = ONLY_INDEX;
-        self.group_taken = TakenGroup::NOT_YET;
-        self.records_given = GivenRecords::None;
-        self.group = None;
-        self.hosted = None;
-        self.session = None;
-        self.transmit = None;
-        self.last_request_id = 0;
-        self.session_lifetime = None;
-        self.answering = None;
-        self.receiving = None;
-        self.long_message = None;
-        self.failed_link = None;
-        self.receiving_kind = None;
-        self.receiving_packet_kind = None;
-        self.state_request_owed = false;
-        self.next_records_wait = false;
-        self.names_to_report = None;
-        self.progress = Progress::default();
-        self.name_records = name_packets::NameRecords::default();
-        self.pending_state = None;
-        self.drop_ending();
-        self.drop_next_group();
-        self.clear_reply = None;
-        self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
-        self.next_certificate_length = None;
-        self.certificate = take_certificate::CertificateHeld::default();
-        self.loading = None;
-        self.store = StoreQueue::default();
-        self.events = EventQueue::default();
-        self.log = LogQueue::default();
-        self.last_error = None;
-        self.state_version = 0;
-        self.time = 0;
-        self.diagnostics = DiagnosticsMode::FollowBuild;
-        self.phase = Phase::Wiped;
-        Ok(())
+        self.call(|core| {
+            let result = core.check_not_wiped();
+            core.finish(result)?;
+            core.random.erase();
+            core.forget_peers();
+            core.areas.erase();
+            core.clear_tables();
+            core.device_key = None;
+            core.boot_count = None;
+            core.stored_boot_count = None;
+            core.loaded_boot_count = None;
+            core.announced_session = None;
+            core.boot_record_loaded = false;
+            core.removed_by = None;
+            core.polled_code_number = KeyReference::default();
+            core.shown_group_state = None;
+            core.shown_record = store::RecordPlace::None;
+            core.shown_group_record = store::RecordPlace::None;
+            core.group_record = store::OwedRecord::None;
+            core.codes = OpenCodes::default();
+            core.bootstrapping = None;
+            core.short_code = short_code_device::OwnShortCode::default();
+            core.closure = closure::Closure::NotTaken;
+            core.missing_updates = waiting::MissingUpdates::None;
+            core.copied_suite = None;
+            core.group_records = GroupRecordLengths::default();
+            core.kept = kept::KeptEpochs::default();
+            core.former_host = former_host::FormerHost::default();
+            core.management = manage::Management::default();
+            core.held_index = ONLY_INDEX;
+            core.group_taken = TakenGroup::NOT_YET;
+            core.records_given = GivenRecords::None;
+            core.group = None;
+            core.hosted = None;
+            core.session = None;
+            core.transmit = None;
+            core.last_request_id = 0;
+            core.session_lifetime = None;
+            core.answering = None;
+            core.receiving = None;
+            core.long_message = None;
+            core.failed_link = None;
+            core.receiving_kind = None;
+            core.receiving_packet_kind = None;
+            core.state_request_owed = false;
+            core.next_records_wait = false;
+            core.names_to_report = None;
+            core.progress = Progress::default();
+            core.name_records = name_packets::NameRecords::default();
+            core.pending_state = None;
+            core.drop_ending();
+            core.drop_next_group();
+            core.clear_reply = None;
+            core.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
+            core.next_certificate_length = None;
+            core.certificate = take_certificate::CertificateHeld::default();
+            core.loading = None;
+            core.store = StoreQueue::default();
+            core.events = EventQueue::default();
+            core.log = LogQueue::default();
+            core.last_error = None;
+            core.state_version = 0;
+            core.time = 0;
+            core.diagnostics = DiagnosticsMode::FollowBuild;
+            core.phase = Phase::Wiped;
+            Ok(())
+        })
     }
 
     /// Sets every entry of every table to its empty value.
@@ -3146,8 +3233,10 @@ impl Drop for Core<'_> {
     /// [`Core::wipe`]: the keys and the records in its areas, and every table with the keys of its
     /// pipes and the secrets of its codes. The generators erase themselves.
     fn drop(&mut self) {
-        self.areas.erase();
-        self.clear_tables();
+        stack::with_all_erased(self.config.deepest_suite(), || {
+            self.areas.erase();
+            self.clear_tables();
+        });
     }
 }
 

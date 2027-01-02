@@ -42,7 +42,7 @@ const SUITE_0006: u16 = 0x0006;
 impl CipherSuite {
     /// Whether this build of the library has the suite.
     #[must_use]
-    pub fn is_built(self) -> bool {
+    pub const fn is_built(self) -> bool {
         crate::crypto::suite_crypto(self).is_some()
     }
 

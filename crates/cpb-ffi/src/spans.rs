@@ -12,7 +12,7 @@ pub(crate) struct Span {
     /// The first address.
     first: usize,
     /// How many bytes it names; 0 if none.
-    length: usize,
+    pub(crate) length: usize,
 }
 
 impl Span {

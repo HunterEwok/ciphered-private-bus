@@ -118,6 +118,38 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: python3 .github/scripts/measure_library.py stacks "$TARGET" --summary "$GITHUB_STEP_SUMMARY"
 
+  erased-stack:
+    name: no secret left on the stack (${{ matrix.profile }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The profiles for which crates/cpb/src/stack.rs states how much a call erases.
+        profile: [release, microcontroller]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # These tests are built only with optimization: an unoptimized build uses more stack than is erased.
+      - name: Search the stack after every call, in a library with several cipher suites
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          cargo test -p cpb-ffi --profile "$PROFILE" --locked --no-default-features \
+            --features host,key-in-library,suite-0x0001,suite-0x0003,suite-0x0004,suite-0x0005,suite-0x0006 \
+            --lib stack_tests
+      - name: Search the stack after every call, with one cipher suite alone
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          for suite in suite-0x0001 suite-0x0002 suite-0x0005; do
+            cargo test -p cpb-ffi --profile "$PROFILE" --locked --no-default-features \
+              --features "host,key-in-library,$suite" --lib stack_tests
+          done
+
   size:
     name: size on two microcontrollers
     runs-on: ubuntu-latest

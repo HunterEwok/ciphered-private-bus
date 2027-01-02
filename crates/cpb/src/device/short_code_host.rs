@@ -99,11 +99,13 @@ impl Core<'_> {
     /// - `CPB_STATUS_INVALID_ARGUMENT` for no time, digits that are no code of the suite, or a code open
     ///   already.
     pub fn enter_short_code(&mut self, now: u64, valid_seconds: u32, typed: &[u8]) -> Result<u32, Status> {
-        self.take_time(now);
-        let result = self.keep_short_code(valid_seconds, typed);
-        let result = self.finish(result);
-        self.advance_and_log();
-        result
+        self.call(|core| {
+            core.take_time(now);
+            let result = core.keep_short_code(valid_seconds, typed);
+            let result = core.finish(result);
+            core.advance_and_log();
+            result
+        })
     }
 
     fn keep_short_code(&mut self, valid_seconds: u32, typed: &[u8]) -> Result<u32, Failure> {

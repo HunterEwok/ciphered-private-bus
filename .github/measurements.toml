@@ -374,6 +374,23 @@ growth_limit_percent = 1
 # reason = "what the instructions are for"
 
 [[speed.accepted_growth]]
-operations = ["new session, suite 0x0001", "new group state, suite 0x0001"]
-percent = 8
-reason = "display names travel in packets of their own: the host sends them after each certificate packet, and each device sends its name to the others"
+operations = [
+  "packet of 16 bytes, suite 0x0001",
+  "packet of 1024 bytes, suite 0x0001",
+  "packet of 16 bytes, suite 0x0004",
+  "packet of 1024 bytes, suite 0x0004",
+  "request and answer of 16 bytes, core",
+  "request and answer of 512 bytes, core",
+]
+percent = 4
+reason = "the stack that sealed or opened a packet is overwritten with zeros, and the count takes every byte for an instruction"
+
+[[speed.accepted_growth]]
+operations = ["new session, suite 0x0001"]
+percent = 9
+reason = "the stack of a call that worked with secrets is overwritten with zeros, and the count takes every byte for an instruction"
+
+[[speed.accepted_growth]]
+operations = ["new group state, suite 0x0001"]
+percent = 17
+reason = "the stack of a call that worked with secrets is overwritten with zeros, and the count takes every byte for an instruction"

@@ -246,10 +246,12 @@ impl Core<'_> {
     /// - `CPB_STATUS_BUFFER_TOO_SMALL` if `out` has no room for the digits.
     /// - `CPB_STATUS_CAPACITY` if the table of records is full.
     pub fn issue_short_code(&mut self, iterations: u32, out: &mut [u8]) -> Result<usize, Status> {
-        let result = self.make_short_code(iterations, out);
-        let result = self.finish(result);
-        self.advance_and_log();
-        result
+        self.call(|core| {
+            let result = core.make_short_code(iterations, out);
+            let result = core.finish(result);
+            core.advance_and_log();
+            result
+        })
     }
 
     fn make_short_code(&mut self, iterations: u32, out: &mut [u8]) -> Result<usize, Failure> {
@@ -347,11 +349,13 @@ impl Core<'_> {
     /// - `CPB_STATUS_CAPACITY` while the end of the window before waits for room in the table of events.
     /// - The errors of [`Self::start_session`].
     pub fn open_short_code_window(&mut self, now: u64, window_seconds: u32, name: &[u8]) -> Result<(), Status> {
-        self.take_time(now);
-        let result = self.begin_window(window_seconds, name);
-        let result = self.finish(result);
-        self.advance_and_log();
-        result
+        self.call(|core| {
+            core.take_time(now);
+            let result = core.begin_window(window_seconds, name);
+            let result = core.finish(result);
+            core.advance_and_log();
+            result
+        })
     }
 
     fn begin_window(&mut self, window_seconds: u32, name: &[u8]) -> Result<(), Failure> {
@@ -412,21 +416,23 @@ impl Core<'_> {
     /// `CPB_STATUS_NOT_IN_SUITE` in a suite without short codes; `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED` if no
     /// window is open; `CPB_STATUS_STOPPED` or `CPB_STATUS_WRONG_STATE` on a core that takes no step.
     pub fn close_short_code_window(&mut self, now: u64) -> Result<(), Status> {
-        self.take_time(now);
-        let result = self.check_going(SECTION_SHORT_CODE_FUNCTIONS).and_then(|()| {
-            if let Some(key) = self.device_key {
-                short_code_digits(key.suite)?;
-            }
-            self.close_passed_window();
-            if !self.window_is_open() {
-                return Err(Failure::new(Status::ShortCodeWindowClosed, SECTION_SHORT_CODE_FUNCTIONS, here!()));
-            }
-            self.close_window(WindowCloseReason::ClosedEarly);
-            Ok(())
-        });
-        let result = self.finish(result);
-        self.advance_and_log();
-        result
+        self.call(|core| {
+            core.take_time(now);
+            let result = core.check_going(SECTION_SHORT_CODE_FUNCTIONS).and_then(|()| {
+                if let Some(key) = core.device_key {
+                    short_code_digits(key.suite)?;
+                }
+                core.close_passed_window();
+                if !core.window_is_open() {
+                    return Err(Failure::new(Status::ShortCodeWindowClosed, SECTION_SHORT_CODE_FUNCTIONS, here!()));
+                }
+                core.close_window(WindowCloseReason::ClosedEarly);
+                Ok(())
+            });
+            let result = core.finish(result);
+            core.advance_and_log();
+            result
+        })
     }
 
     /// Whether a window is open: it closes once the device takes the bootstrap packet (format 8.6), and

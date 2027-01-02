@@ -284,11 +284,13 @@ impl Core<'_> {
         max_transfer_length: u32,
         application_protocol: u16,
     ) -> Result<Number, Status> {
-        self.take_time(now);
-        let result = self.open_transfer_checked(receiver, max_transfer_length, application_protocol);
-        let result = self.finish_about(result, self.transfer_subject(receiver, None, None));
-        self.advance_and_log();
-        result
+        self.frequent_call(|core| {
+            core.take_time(now);
+            let result = core.open_transfer_checked(receiver, max_transfer_length, application_protocol);
+            let result = core.finish_about(result, core.transfer_subject(receiver, None, None));
+            core.advance_and_log();
+            result
+        })
     }
 
     /// A key reference the application gives: `Nh` bytes of the suite of the group held
@@ -436,18 +438,20 @@ impl Core<'_> {
         end_of_transfer: bool,
         payload: &[u8],
     ) -> Result<(), Status> {
-        let numbers = (transfer_number.try_into().ok(), packet_number.try_into().ok());
-        let subject = self.transfer_subject(receiver, numbers.0, numbers.1);
-        self.take_time(now);
-        let result = self.send_data_checked(receiver, numbers, end_of_transfer, payload);
-        let result = match result {
-            Ok(true) => Ok(()),
-            // A full queue is no error of the transfer (`api.md` 6.1).
-            Ok(false) => Err(Status::Blocked),
-            Err(failure) => self.finish_about(Err(failure), subject),
-        };
-        self.advance_and_log();
-        result
+        self.frequent_call(|core| {
+            let numbers = (transfer_number.try_into().ok(), packet_number.try_into().ok());
+            let subject = core.transfer_subject(receiver, numbers.0, numbers.1);
+            core.take_time(now);
+            let result = core.send_data_checked(receiver, numbers, end_of_transfer, payload);
+            let result = match result {
+                Ok(true) => Ok(()),
+                // A full queue is no error of the transfer (`api.md` 6.1).
+                Ok(false) => Err(Status::Blocked),
+                Err(failure) => core.finish_about(Err(failure), subject),
+            };
+            core.advance_and_log();
+            result
+        })
     }
 
     /// Queues the packet; `false` if the queue is full.
@@ -539,27 +543,29 @@ impl Core<'_> {
         receiver: &[u8],
         transfer_number: impl TryInto<Number>,
     ) -> Result<(), Status> {
-        let transfer_number = transfer_number.try_into().ok();
-        let subject = self.transfer_subject(receiver, transfer_number, None);
-        self.take_time(now);
-        let result = self.check_going(SECTION_SENDING).and_then(|()| {
-            let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
-            let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
-            let slot = self
-                .find_transfer(&device, Direction::Outgoing, transfer_number)
-                .filter(|slot| {
-                    // One whose packet marked last is sent has ended: there is nothing to cancel.
-                    let transfer = self.transfer_table.get(*slot).and_then(|entry| entry.transfer.as_ref());
-                    transfer.is_some_and(|transfer| !transfer.is_whole())
-                })
-                .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
-            self.free_transfer(slot);
-            self.step(SECTION_SENDING, here!());
-            Ok(())
-        });
-        let result = self.finish_about(result, subject);
-        self.advance_and_log();
-        result
+        self.frequent_call(|core| {
+            let transfer_number = transfer_number.try_into().ok();
+            let subject = core.transfer_subject(receiver, transfer_number, None);
+            core.take_time(now);
+            let result = core.check_going(SECTION_SENDING).and_then(|()| {
+                let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
+                let device = core.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+                let slot = core
+                    .find_transfer(&device, Direction::Outgoing, transfer_number)
+                    .filter(|slot| {
+                        // One whose packet marked last is sent has ended: there is nothing to cancel.
+                        let transfer = core.transfer_table.get(*slot).and_then(|entry| entry.transfer.as_ref());
+                        transfer.is_some_and(|transfer| !transfer.is_whole())
+                    })
+                    .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
+                core.free_transfer(slot);
+                core.step(SECTION_SENDING, here!());
+                Ok(())
+            });
+            let result = core.finish_about(result, subject);
+            core.advance_and_log();
+            result
+        })
     }
 
     /// Sets how many data packets the core accepts in a transfer of `application_protocol`
@@ -604,43 +610,46 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Self::wipe`] or a refused record, and while records are given back to the core.
     pub fn forget_transfers(&mut self, sender: &[u8], threshold: u32) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
-            let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
-            let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
-            let takes_transfers = self.group.is_some() && !self.is_bootstrapped() && !self.is_closed();
-            let peer = self
-                .peer_slot(device.as_bytes())
-                .and_then(|slot| self.peer_table.get_mut(slot))
-                .and_then(|entry| entry.peer.as_mut())
-                .ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
-            if !takes_transfers {
-                return Ok(());
-            }
-            peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(threshold);
-            for slot in 0..self.transfer_table.len() {
-                let Some(transfer) = self.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut()) else {
-                    continue;
-                };
-                if transfer.id.device != device
-                    || transfer.id.direction != Direction::Incoming
-                    || transfer.id.transfer_number.get() > threshold
-                    || transfer.ending.is_some()
-                {
-                    continue;
+        self.frequent_call(|core| {
+            let result = core.check_going(SECTION_RECEIVING).and_then(|()| {
+                let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
+                let device = core.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+                let takes_transfers = core.group.is_some() && !core.is_bootstrapped() && !core.is_closed();
+                let peer = core
+                    .peer_slot(device.as_bytes())
+                    .and_then(|slot| core.peer_table.get_mut(slot))
+                    .and_then(|entry| entry.peer.as_mut())
+                    .ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
+                if !takes_transfers {
+                    return Ok(());
                 }
-                // A transfer taken whole goes without an event; another ends.
-                if transfer.is_whole() {
-                    self.free_transfer(slot);
-                } else {
-                    transfer.ending = Some(EndReason::Forgotten);
+                peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(threshold);
+                for slot in 0..core.transfer_table.len() {
+                    let Some(transfer) = core.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut())
+                    else {
+                        continue;
+                    };
+                    if transfer.id.device != device
+                        || transfer.id.direction != Direction::Incoming
+                        || transfer.id.transfer_number.get() > threshold
+                        || transfer.ending.is_some()
+                    {
+                        continue;
+                    }
+                    // A transfer taken whole goes without an event; another ends.
+                    if transfer.is_whole() {
+                        core.free_transfer(slot);
+                    } else {
+                        transfer.ending = Some(EndReason::Forgotten);
+                    }
                 }
-            }
-            self.step(SECTION_RECEIVING, here!());
-            Ok(())
-        });
-        let result = self.finish_about(result, self.transfer_subject(sender, None, None));
-        self.advance_and_log();
-        result
+                core.step(SECTION_RECEIVING, here!());
+                Ok(())
+            });
+            let result = core.finish_about(result, core.transfer_subject(sender, None, None));
+            core.advance_and_log();
+            result
+        })
     }
 
     /// Raises the threshold of packet numbers of one transfer from `sender` to `threshold`
@@ -658,28 +667,31 @@ impl Core<'_> {
         transfer_number: impl TryInto<Number>,
         threshold: u32,
     ) -> Result<(), Status> {
-        let transfer_number = transfer_number.try_into().ok();
-        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
-            let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
-            let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
-            let slot = self
-                .find_transfer(&device, Direction::Incoming, transfer_number)
-                .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
-            let width = self.config.limits().receive_window;
-            let transfer = self
-                .transfer_table
-                .get_mut(slot)
-                .and_then(|entry| entry.transfer.as_mut())
-                .ok_or_else(|| refuse(Status::Internal, here!()))?;
-            let bits = window_bits(self.areas.windows, width, slot).ok_or_else(|| refuse(Status::Internal, here!()))?;
-            transfer.window.forget(bits, width, threshold);
-            self.mark_if_whole(slot);
-            self.step(SECTION_RECEIVING, here!());
-            Ok(())
-        });
-        let result = self.finish_about(result, self.transfer_subject(sender, transfer_number, None));
-        self.advance_and_log();
-        result
+        self.frequent_call(|core| {
+            let transfer_number = transfer_number.try_into().ok();
+            let result = core.check_going(SECTION_RECEIVING).and_then(|()| {
+                let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
+                let device = core.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+                let slot = core
+                    .find_transfer(&device, Direction::Incoming, transfer_number)
+                    .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
+                let width = core.config.limits().receive_window;
+                let transfer = core
+                    .transfer_table
+                    .get_mut(slot)
+                    .and_then(|entry| entry.transfer.as_mut())
+                    .ok_or_else(|| refuse(Status::Internal, here!()))?;
+                let bits =
+                    window_bits(core.areas.windows, width, slot).ok_or_else(|| refuse(Status::Internal, here!()))?;
+                transfer.window.forget(bits, width, threshold);
+                core.mark_if_whole(slot);
+                core.step(SECTION_RECEIVING, here!());
+                Ok(())
+            });
+            let result = core.finish_about(result, core.transfer_subject(sender, transfer_number, None));
+            core.advance_and_log();
+            result
+        })
     }
 
     /// The bytes an event lends at `place`, a payload or a display name, until the next call into

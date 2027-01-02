@@ -14,6 +14,7 @@
     feature = "suite-0x0006"
 ))]
 
+use super::RecordLength;
 use super::events::Event;
 use super::names::{RecordKind, Rule};
 use super::unit_copied::{
@@ -181,7 +182,7 @@ fn becomes_the_host_of(core: &mut super::Core<'_>, group: &TestGroup) {
     place[..hosted.len()].copy_from_slice(&hosted);
     let record = group.full_group_state_record();
     core.areas.full_group_state[..record.len()].copy_from_slice(&record);
-    core.group_records.full_group_state = Some(record.len());
+    core.group_records.full_group_state = RecordLength::new(record.len());
     let key = core.device_key.unwrap();
     core.group = core.take_group_set(key).unwrap();
 }

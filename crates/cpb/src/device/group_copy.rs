@@ -94,7 +94,7 @@ impl Core<'_> {
     /// The record of the full group state the core holds: the one it hosts or that of a group copy.
     pub(super) fn full_state_record(&self) -> Result<&[u8], Failure> {
         let length = self.group_records.full_group_state;
-        length.and_then(|length| self.areas.full_group_state.get(..length)).ok_or_else(|| internal(here!()))
+        length.and_then(|length| length.record_in(self.areas.full_group_state)).ok_or_else(|| internal(here!()))
     }
 
     /// Whether the device makes one more owner key update (format 11.6, 13.3). The core keeps every update

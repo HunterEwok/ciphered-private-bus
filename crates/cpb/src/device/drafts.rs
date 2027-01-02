@@ -10,7 +10,6 @@
 //! (format 5). A name that comes from the group state before keeps its salt, so its hash stays; a name
 //! the group owner sets gets a new salt from the generator when the draft is approved.
 
-use super::Core;
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{encode_group_record, reference, with_header};
 use super::host::{bit_of, decode_full_group_state, hosted_members, roots_of, set_bit};
@@ -19,6 +18,7 @@ use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::manage::{Change, Manager};
 use super::names::RecordKind;
 use super::session::held_group;
+use super::{Core, RecordLength};
 use crate::codec::{
     CipherSuite, DisplayName, Element, EncodeError, EncodeProblem, FIRST_GROUP_STATE_NUMBER, GroupState, LineIndex,
     MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MIN_SESSION_LIFETIME, NewLine, Number, OWN_MINOR_VERSION,
@@ -605,7 +605,7 @@ impl Core<'_> {
     pub(super) fn drafted_from_length(&self) -> Option<usize> {
         match self.hosted {
             Some(hosted) => Some(hosted.record_length),
-            None => self.group_records.full_group_state,
+            None => self.group_records.full_group_state.map(RecordLength::get),
         }
     }
 

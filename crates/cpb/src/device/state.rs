@@ -25,7 +25,6 @@
 //! While one group state is being written, the core takes no other: it discards the offer with
 //! `CPB_CHECK_CAPACITY`, and the host gives it again when asked.
 
-use super::Core;
 use super::approved::ApprovedChange;
 use super::ending::{Ending, Removal};
 use super::events::{Event, PayloadPlace, lay_in_event_place};
@@ -47,6 +46,7 @@ use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::transmit::Lending;
 use super::waiting::MissingUpdates;
+use super::{Core, RecordLength};
 use crate::codec::{
     AnyMessage, Counter, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, LineIndex,
     List, MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, Number, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
@@ -237,7 +237,8 @@ impl Core<'_> {
             return Ok(None);
         }
         let length = self.group_records.group_state;
-        let record = length.and_then(|length| self.areas.group_state.get(..length)).ok_or_else(|| internal(here!()))?;
+        let record =
+            length.and_then(|length| length.record_in(self.areas.group_state)).ok_or_else(|| internal(here!()))?;
         let state = group::decode_group_state(record, &self.config).map_err(|_| internal(here!()))?.state;
         Ok(Some(state.owner_key()))
     }
@@ -623,7 +624,7 @@ impl Core<'_> {
         let own_record = self
             .group_records
             .own_line
-            .and_then(|length| self.areas.own_line.get(..length))
+            .and_then(|length| length.record_in(self.areas.own_line))
             .and_then(|record| group::decode_own_line(record, &self.config).ok());
         let own_name = match (own_name, own_record.and_then(|record| record.name)) {
             (None, Some(name)) => {
@@ -645,9 +646,9 @@ impl Core<'_> {
             self.drop_next_generation();
             return Err(Rule::Capacity);
         };
-        self.group_records.next_group_state = Some(state_length);
-        self.group_records.next_own_line = Some(own_length);
-        self.group_records.next_host_line = Some(host_length);
+        self.group_records.next_group_state = RecordLength::new(state_length);
+        self.group_records.next_own_line = RecordLength::new(own_length);
+        self.group_records.next_host_line = RecordLength::new(host_length);
         for kind in RecordsLeft::ALL.kinds() {
             self.queue_record(StoreContent::Generation { kind, generation }).map_err(|_| Rule::Capacity)?;
         }
@@ -680,14 +681,14 @@ impl Core<'_> {
         let own = self
             .group_records
             .own_line
-            .and_then(|length| self.areas.own_line.get(..length))
+            .and_then(|length| length.record_in(self.areas.own_line))
             .and_then(|record| group::decode_own_line(record, &self.config).ok())
             .and_then(|record| record.name)
             .map_or(&[][..], |name| name.name.0);
         let group_name = self
             .group_records
             .group_state
-            .and_then(|length| self.areas.group_state.get(..length))
+            .and_then(|length| length.record_in(self.areas.group_state))
             .and_then(|record| group::decode_group_state(record, &self.config).ok())
             .and_then(|record| record.group_name)
             .map_or(&[][..], |name| name.name.0);
@@ -859,10 +860,10 @@ impl Core<'_> {
         let lengths = self.group_records;
         let areas = &self.areas;
         let records = GroupRecords {
-            group: lengths.group.and_then(|length| areas.group.get(..length)),
-            group_state: lengths.group_state.and_then(|length| areas.group_state.get(..length)),
-            own_line: lengths.own_line.and_then(|length| areas.own_line.get(..length)),
-            host_line: lengths.host_line.and_then(|length| areas.host_line.get(..length)),
+            group: lengths.group.and_then(|length| length.record_in(areas.group)),
+            group_state: lengths.group_state.and_then(|length| length.record_in(areas.group_state)),
+            own_line: lengths.own_line.and_then(|length| length.record_in(areas.own_line)),
+            host_line: lengths.host_line.and_then(|length| length.record_in(areas.host_line)),
             certificate_number: None,
         };
         let public = areas.device_public.get(..key.suite.lengths().device_key).ok_or_else(|| internal(here!()))?;

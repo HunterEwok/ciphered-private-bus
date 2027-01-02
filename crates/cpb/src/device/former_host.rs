@@ -27,7 +27,6 @@
 //! the others. A start of the device that finds the record of its removal and one of these goes on with
 //! the deletion, and stops then.
 
-use super::Core;
 use super::events::Event;
 use super::failure::{Failure, here};
 use super::group::{
@@ -37,6 +36,7 @@ use super::group::{
 use super::manage_records::{Leftover, ManagedRecord};
 use super::state::{GENERATION_RECORDS, RecordsLeft};
 use super::store::{StoreContent, StoreQueue};
+use super::{Core, RecordLength};
 use crate::codec::label;
 use crate::status::Status;
 
@@ -113,14 +113,17 @@ impl Core<'_> {
         let generation = held.generation.checked_add(1).ok_or_else(|| internal(here!()))?;
         let lengths = self.group_records;
         let areas = &mut self.areas;
-        let state =
-            lengths.group_state.and_then(|length| areas.group_state.get(..length)).ok_or_else(|| internal(here!()))?;
+        let state = lengths
+            .group_state
+            .and_then(|length| length.record_in(areas.group_state))
+            .ok_or_else(|| internal(here!()))?;
         let state = decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
-        let own = lengths.own_line.and_then(|length| areas.own_line.get(..length)).ok_or_else(|| internal(here!()))?;
+        let own =
+            lengths.own_line.and_then(|length| length.record_in(areas.own_line)).ok_or_else(|| internal(here!()))?;
         let own = decode_own_line(own, &self.config).map_err(|_| internal(here!()))?;
         let line = &own.line.line;
         let suite = held.suite;
-        let written = |encoded: Result<usize, Status>| encoded.map(Some).map_err(|_| internal(here!()));
+        let written = |encoded: Result<usize, Status>| encoded.map(RecordLength::new).map_err(|_| internal(here!()));
         self.group_records.next_group_state = written(encode_group_state_record(
             suite,
             generation,

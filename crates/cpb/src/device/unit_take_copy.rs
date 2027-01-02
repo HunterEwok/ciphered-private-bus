@@ -1521,7 +1521,7 @@ fn a_copy_taken_between_the_parts_of_a_long_message_keeps_its_group() {
     give_copy(&mut member.core, &one, keys.next(1), one.len()).unwrap();
     store_alone(&mut member.core, &mut storages[FIRST]);
     assert_eq!(member.core.state().epoch, TEST_EPOCH);
-    let group = |core: &Core<'_>| core.areas.next_group[..core.group_records.next_group.unwrap()].to_vec();
+    let group = |core: &Core<'_>| core.areas.next_group[..core.group_records.next_group.unwrap().get()].to_vec();
     let taken = group(&member.core);
     let offset = u64::try_from(start.len()).unwrap();
     member.core.receive(MESSAGE_TIME, &anyone(), length, offset, rest).unwrap();

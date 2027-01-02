@@ -6,7 +6,6 @@
 //!
 //! Nothing of a change is seen before this: neither in the state of the core nor in what it sends.
 
-use super::Core;
 use super::TakenGroup;
 use super::approved::encode_recovery_key_proof;
 use super::events::{Event, PayloadPlace};
@@ -24,6 +23,7 @@ use super::peers::{MarksReported, NameReport, PeerLink};
 use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::waiting::MissingUpdates;
+use super::{Core, RecordLength};
 use super::{GroupRecordLengths, Phase};
 use crate::codec::{Element, Number};
 use crate::status::Status;
@@ -119,7 +119,7 @@ impl Core<'_> {
         });
         self.areas.next_group = next_group;
         let (length, epoch) = written?;
-        self.group_records.next_group = Some(length);
+        self.group_records.next_group = RecordLength::new(length);
         Ok(epoch)
     }
 
@@ -171,7 +171,7 @@ impl Core<'_> {
         areas.erase_hosted();
         let record = areas.approved.get(..change.length).ok_or_else(|| internal(here!()))?;
         areas.full_group_state.get_mut(..change.length).ok_or_else(|| internal(here!()))?.copy_from_slice(record);
-        let group = self.group_records.group.and_then(|length| areas.group.get(..length));
+        let group = self.group_records.group.and_then(|length| length.record_in(areas.group));
         let records = HostRecords {
             group: group.ok_or_else(|| internal(here!()))?,
             full_group_state: areas.full_group_state.get(..change.length).ok_or_else(|| internal(here!()))?,
@@ -191,9 +191,9 @@ impl Core<'_> {
         self.group_records = GroupRecordLengths {
             group: self.group_records.group,
             group_closure: self.group_records.group_closure,
-            full_group_state: Some(change.length),
-            group_state: Some(taken.group_state_length),
-            own_line: Some(taken.own_line_length),
+            full_group_state: RecordLength::new(change.length),
+            group_state: RecordLength::new(taken.group_state_length),
+            own_line: RecordLength::new(taken.own_line_length),
             ..GroupRecordLengths::default()
         };
         self.group = Some(held);
@@ -395,7 +395,7 @@ impl Core<'_> {
             }
         }
         self.keep_copied_updates(updates);
-        self.group_records.full_group_state = Some(change.length);
+        self.group_records.full_group_state = RecordLength::new(change.length);
         self.management.proof =
             Some(ProofHeld { length: proof_length, made_here: false, part: HostPart::required(here!())? });
         self.end_change(false);

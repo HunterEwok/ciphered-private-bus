@@ -247,7 +247,7 @@ impl Core<'_> {
         let bytes = self
             .group_records
             .host_line
-            .and_then(|length| self.areas.host_line.get(..length))
+            .and_then(|length| length.record_in(self.areas.host_line))
             .ok_or_else(|| internal(here!()))?;
         Ok(group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.line)
     }
@@ -467,11 +467,13 @@ impl Core<'_> {
         let session = self.session.ok_or_else(|| internal(here!()))?;
         let areas = &mut self.areas;
         let records = self.group_records;
-        let state_record =
-            records.group_state.and_then(|length| areas.group_state.get(..length)).ok_or_else(|| internal(here!()))?;
+        let state_record = records
+            .group_state
+            .and_then(|length| length.record_in(areas.group_state))
+            .ok_or_else(|| internal(here!()))?;
         let state = group::decode_group_state(state_record, &self.config).map_err(|_| internal(here!()))?.state;
         let own_record =
-            records.own_line.and_then(|length| areas.own_line.get(..length)).ok_or_else(|| internal(here!()))?;
+            records.own_line.and_then(|length| length.record_in(areas.own_line)).ok_or_else(|| internal(here!()))?;
         let line = group::decode_own_line(own_record, &self.config).map_err(|_| internal(here!()))?.line.line;
         let message = AnnouncementWithState {
             minor_version: OWN_MINOR_VERSION,

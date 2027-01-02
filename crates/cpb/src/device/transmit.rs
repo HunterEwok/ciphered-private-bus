@@ -371,7 +371,7 @@ impl Core<'_> {
             let own_line = self
                 .group_records
                 .own_line
-                .and_then(|length| areas.own_line.get(..length))
+                .and_then(|length| length.record_in(areas.own_line))
                 .ok_or_else(|| internal(here!()))?;
             let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {
@@ -421,7 +421,7 @@ impl Core<'_> {
             let own_line = self
                 .group_records
                 .own_line
-                .and_then(|length| areas.own_line.get(..length))
+                .and_then(|length| length.record_in(areas.own_line))
                 .ok_or_else(|| internal(here!()))?;
             let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {

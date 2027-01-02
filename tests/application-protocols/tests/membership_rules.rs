@@ -586,19 +586,22 @@ fn codes_that_come_together_leave_one_open() -> Result<(), Failure> {
         }
         let last = taken.iter().rposition(|opened| *opened);
         scene.stand.check_membership(rows.0, rows.1, "one of them is taken", &told(&answers), last.is_some())?;
-        for (index, ((device, code), request)) in shown.iter().zip(&requests).enumerate() {
+        for (index, request) in requests.iter().enumerate() {
             let states: &[u8] = match (taken.get(index), last == Some(index)) {
                 (_, true) => &[state::OPEN],
                 (Some(true), false) => &[state::REVOKED, state::UNKNOWN],
                 _ => &[state::UNKNOWN],
             };
             scene.is_in_state((&["ML-007"], "3.3"), REQUESTER, request.exchange, states)?;
+        }
+        // The attempts of the others come last: they would count against an open short code.
+        if let Some((device, code)) = last.and_then(|index| shown.get(index)) {
+            scene.opens(rows, *device, code, true)?;
+        }
+        for (index, (device, code)) in shown.iter().enumerate() {
             if last != Some(index) {
                 scene.opens(rows, *device, code, false)?;
             }
-        }
-        if let Some((device, code)) = last.and_then(|index| shown.get(index)) {
-            scene.opens(rows, *device, code, true)?;
         }
         scene.stand.finish()?;
     }

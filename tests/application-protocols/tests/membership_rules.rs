@@ -21,11 +21,12 @@ use cpb_application_protocols_tests::scenes::{code_of, silent_or, told};
 use cpb_application_protocols_tests::stand::{OK, limits};
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
-use cpb_conformance::group::step_ok;
 use cpb_conformance::manage::{FormerHost, move_host};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5255_4C45;
+/// What the application of the host keeps with a code that a person entered there.
+const OWN_NOTE: &[u8] = b"entered at the panel of the host";
 /// The places of the fields of a whole code of a new device (format 8.1) in the body of its request: after the operation
 /// and the form come the version, the type and the length, and then the secret.
 const CODE_VERSION: usize = 2;
@@ -665,12 +666,7 @@ fn a_code_open_from_elsewhere_stays() -> Result<(), Failure> {
             let (device, shown) = scene.device_with_code(kind)?;
             let mut conveyed = None;
             if entered_on_the_host {
-                let host = scene.stand.group.host.device;
-                let (call, _) = match &shown {
-                    NewCode::Whole(code) => scene.stand.world.accept_bootstrapping_code(host, CODE_SECONDS, code)?,
-                    NewCode::Digits(digits) => scene.stand.world.enter_short_code(host, CODE_SECONDS, digits)?,
-                };
-                step_ok(&scene.stand.world, test, "api.md 7.2, 7.3", call)?;
+                scene.a_person_enters(&shown, OWN_NOTE)?;
             } else {
                 conveyed = Some(scene.is_taken((&["MS-006"], "3.1"), OTHER, &shown.conveyed())?);
             }
@@ -695,6 +691,14 @@ fn a_code_open_from_elsewhere_stays() -> Result<(), Failure> {
                 "the one who conveyed the code in vain is not shown as the one who brought it",
                 &format!("{origin:02x?}"),
                 origin == expected,
+            )?;
+            let note = scene.admission_request_of(device)?.code_note;
+            scene.stand.check_membership(
+                &["MS-025"],
+                "4.2; api.md 7.2",
+                "the note that the application of the host kept with the code it entered is as it was",
+                &format!("{note:02x?}"),
+                !entered_on_the_host || note == OWN_NOTE,
             )?;
             scene.stand.finish()?;
         }
@@ -792,7 +796,7 @@ fn an_event_passed_twice_is_taken_once() -> Result<(), Failure> {
             &format!("{}; {records} records; {requests:02x?}", told(&answers)),
             matches!(answers.as_slice(), [Message::Response { body, .. }] if body.is_empty())
                 && requests.iter().map(|event| event.exchange).collect::<HashSet<_>>().len() == requests.len()
-                && records == 2,
+                && records == 1,
         )?;
         scene.stand.finish()?;
     }

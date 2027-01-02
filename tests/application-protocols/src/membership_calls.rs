@@ -166,21 +166,6 @@ impl MembershipHost {
         }))
     }
 
-    /// `cpb_membership_host_get_origin`: the status, the group member and how it brought the code.
-    ///
-    /// # Errors
-    ///
-    /// The library wrote a key reference that is none.
-    pub fn origin(&self, code_number: &[u8]) -> Result<(Status, Vec<u8>, cpb_code_means), Failure> {
-        let mut origin = cpb_code_origin { struct_size: struct_size::<cpb_code_origin>(), ..Default::default() };
-        // SAFETY: the object is live; the number and the origin are valid for the call.
-        let status = self.call(|object, _| unsafe {
-            sys::cpb_membership_host_get_origin(object, pointer_to(code_number), code_number.len(), &raw mut origin)
-        });
-        let member = key_reference_bytes("cpb_membership_host_get_origin", &origin.member);
-        Ok((status, member.map_err(|violation| violation.to_string())?, origin.means))
-    }
-
     /// `cpb_membership_host_wipe`: the status and the number of bytes the library left that are not zero.
     #[must_use]
     pub fn wipe(&self) -> (Status, usize) {
@@ -415,6 +400,19 @@ impl Layer for HostLayer {
         lines.extend(self.protocols.poll()?);
         Ok(lines)
     }
+}
+
+/// `cpb_read_code_note`: the status, and of whom the note says that it brought the code, and how.
+///
+/// # Errors
+///
+/// The library wrote a key reference that is none.
+pub fn read_code_note(note: &[u8]) -> Result<(Status, Vec<u8>, cpb_code_means), Failure> {
+    let mut origin = cpb_code_origin { struct_size: struct_size::<cpb_code_origin>(), ..Default::default() };
+    // SAFETY: the note and the origin are valid for the call.
+    let status = unsafe { sys::cpb_read_code_note(pointer_to(note), note.len(), &raw mut origin) };
+    let member = key_reference_bytes("cpb_read_code_note", &origin.member);
+    Ok((status, member.map_err(|violation| violation.to_string())?, origin.means))
 }
 
 /// `cpb_read_code_state`.

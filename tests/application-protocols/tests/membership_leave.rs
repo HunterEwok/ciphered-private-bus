@@ -6,7 +6,7 @@
 
 use cpb_application_protocols_sys::{cpb_code_means, cpb_membership_notice_kind, cpb_protocols_status};
 use cpb_application_protocols_tests::membership::{MembershipBody, state};
-use cpb_application_protocols_tests::membership_calls::{Notice, Storing};
+use cpb_application_protocols_tests::membership_calls::{Notice, Storing, read_code_note};
 use cpb_application_protocols_tests::membership_scenes::{
     CODE_SECONDS, CodeKind, HOST, NewCode, OTHER, REQUESTER, Scene, as_host, code_kinds, roomy_host,
 };
@@ -16,8 +16,9 @@ use cpb_application_protocols_tests::scenes::{code_of, told};
 use cpb_application_protocols_tests::stand::OK;
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
-use cpb_conformance::group::step_ok;
 use cpb_conformance::manage::Change;
+use cpb_simulator::world::{RecordFault, StoreFault};
+use cpb_sys::{CPB_MAX_CODE_NOTE_LENGTH, cpb_record_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4C45_4156;
@@ -126,7 +127,7 @@ fn a_device_is_leaving_once_it_is_recorded() -> Result<(), Failure> {
 }
 
 /// A request whose record the nonvolatile memory does not take gets `execution_failed`, and nothing has happened: the device is
-/// not leaving, the code is not open. The next one is taken.
+/// not leaving. The next one is taken. A code is taken all the same: the host writes no record of it.
 ///
 /// Requirement: MP-012
 /// Requirement: MS-017
@@ -153,34 +154,10 @@ fn a_record_that_fails_leaves_nothing_behind() -> Result<(), Failure> {
     )?;
     for kind in code_kinds()? {
         let (device, shown) = scene.device_with_code(kind)?;
+        // A code needs no record of the host: the core keeps who brought it.
         host.set_storing(Storing::Fails);
-        let (exchange, answers) = scene.asks(REQUESTER, &shown.conveyed())?;
+        scene.is_taken((&["MS-006"], "3.1"), REQUESTER, &shown.conveyed())?;
         host.set_storing(Storing::Stores);
-        let error = code_of(&answers);
-        if error.is_none() {
-            // The host needed no record for this kind of code: it is open.
-            let response = [Message::response(exchange, &[])];
-            scene.stand.check_membership(
-                &["MS-006"],
-                "3.1",
-                "the code is open",
-                &told(&answers),
-                answers == response,
-            )?;
-        } else {
-            scene.stand.check_membership(
-                &["MS-019", "MS-026"],
-                "4.3; application-protocols.md 3.9",
-                "a code that the host cannot remember is not opened",
-                &told(&answers),
-                error == Some(code::EXECUTION_FAILED),
-            )?;
-            // The host closed it, or never opened it.
-            let closed = [state::UNKNOWN, state::REVOKED];
-            scene.is_in_state((&["ML-007", "ML-008"], "3.3"), REQUESTER, exchange, &closed)?;
-            scene.opens((&["MS-006", "MS-026"], "3.1, 4.3"), device, &shown, false)?;
-            scene.is_taken((&["MS-006"], "3.1"), REQUESTER, &shown.conveyed())?;
-        }
         scene.opens((&["MS-005"], "3.1"), device, &shown, true)?;
         scene.admits()?;
     }
@@ -514,44 +491,82 @@ fn the_host_remembers_who_brought_a_device() -> Result<(), Failure> {
     Ok(())
 }
 
-/// The power of the host fails after its core has stored a new device and before or after the record of Membership Request is
-/// written: who brought a whole code is known, and who brought a short one is known or the host says that it is not. It never
-/// says anything else.
+/// A loss of power at the record with which the core of the host stores a new device. Each leaves the host with the
+/// records the core asked for before that moment and no other.
+const LOSSES: [StoreFault; 2] =
+    [StoreFault::PowerLostAfter, StoreFault::FailsYetIsCarriedOutAndPowerIsLost { after: 0 }];
+
+/// The power of the host fails as soon as its core has written the new device that waits for the group owner, for a code of
+/// each kind: after the restart the host knows who brought the code, and how, says that it awaits the decision, and takes no
+/// other code of the requester before that. It gave its application no record to store for it.
 ///
 /// Requirement: MP-007
-/// Requirement: MP-008
-/// Requirement: MP-009
+/// Requirement: MS-013
+/// Requirement: MS-024
 /// Requirement: MS-026
+/// Requirement: MS-039
 /// Requirement: ML-036
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
-fn a_power_loss_between_two_records_tells_nothing_false() -> Result<(), Failure> {
-    let test = test_name!("a_power_loss_between_two_records_tells_nothing_false");
+fn who_brought_a_device_is_stored_with_it() -> Result<(), Failure> {
+    let test = test_name!("who_brought_a_device_is_stored_with_it");
+    let known = (["MP-007", "MS-013", "MS-026", "MS-039", "ML-036"].as_slice(), "3.3, 4.3, B");
     for way in ways()? {
-        for written in [false, true] {
+        for fault in LOSSES {
             let mut scene = Scene::plain(test, SEED, roomy_host())?;
             let (exchange, device, shown) = bring_code(&mut scene, REQUESTER, way)?;
-            let host = scene.stand.membership_host(HOST)?;
-            host.set_storing(Storing::Waits);
-            scene.opens((&["MS-005"], "3.1"), device, &shown, true)?;
-            if written {
-                host.writes_unheard();
-            }
+            let devices = vec![scene.stand.group.host.device];
+            let kind = cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST;
+            scene.stand.world.planned_record_fault = Some(RecordFault { devices, kind, is_deletion: false, fault });
+            scene.begins(device, &shown)?;
+            let met = scene.stand.world.met_fault.is_some();
+            let given = scene.stand.membership_host(HOST)?.records_given().len();
             scene.stand.restart(HOST)?;
-            let may_be_unknown = way == Way::Conveyed(CodeKind::Short) && !written;
-            let (origin, expected) = (scene.origin_of(device)?, origin_in(&scene, way)?);
+            let (origin, expected) = (scene.origin_of(device)?, Some(origin_in(&scene, way)?));
             scene.stand.check_membership(
-                &["MP-007", "MP-008", "MP-009", "MS-026"],
-                "4.3",
-                &format!("{way:?}, the record written: {written}: the host knows who brought the code, or says that it does not: {may_be_unknown}"),
-                &format!("{origin:02x?}"),
-                origin.as_ref() == Some(&expected) || (may_be_unknown && origin.is_none()),
+                known.0,
+                known.1,
+                &format!(
+                    "{way:?}, {fault}: the host knows who brought the code, and had no record of its own to store"
+                ),
+                &format!("the power failed: {met}; {given} records; {origin:02x?}"),
+                met && given == 0 && origin == expected,
             )?;
-            let states = [Some(state::AWAITING_DECISION), may_be_unknown.then_some(state::UNKNOWN)];
-            let states: Vec<u8> = states.into_iter().flatten().collect();
-            scene.is_in_state((&["ML-036"], "3.3, 4.3, B"), REQUESTER, exchange, &states)?;
+            scene.is_in_state(known, REQUESTER, exchange, &[state::AWAITING_DECISION])?;
+            scene.is_in_state((&["MS-011"], "3.3"), OTHER, exchange, &[state::UNKNOWN])?;
+            let next = MembershipBody::Issue.write();
+            scene.is_refused((&["MS-024", "ML-012"], "4.2"), REQUESTER, &next, code::BUSY)?;
+            scene.admits()?;
+            let decided = [state::ADMITTED, state::UNKNOWN];
+            scene.is_in_state((&["ML-003"], "3.3"), REQUESTER, exchange, &decided)?;
             scene.stand.finish()?;
         }
+    }
+    Ok(())
+}
+
+/// The host answers `convey_code` and `issue_code` while its application has stored nothing yet, and opens the code.
+///
+/// Requirement: MS-006
+/// Requirement: MS-008
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn a_code_waits_for_no_record() -> Result<(), Failure> {
+    let test = test_name!("a_code_waits_for_no_record");
+    for way in ways()? {
+        let mut scene = Scene::plain(test, SEED, roomy_host())?;
+        let host = scene.stand.membership_host(HOST)?;
+        host.set_storing(Storing::Waits);
+        // The record of the requester itself waits, too.
+        scene.asks(REQUESTER, &MembershipBody::Leave)?;
+        let (exchange, device, shown) = bring_code(&mut scene, REQUESTER, way)?;
+        scene.opens((&["MS-005"], "3.1"), device, &shown, true)?;
+        scene.is_in_state((&["ML-002"], "3.3"), REQUESTER, exchange, &[state::AWAITING_DECISION])?;
+        let given = host.records_given().len();
+        let (observed, is_right) = (format!("{given} records"), given == 1);
+        scene.stand.check_membership(&["MP-012"], "5.2", "a record of the leaving alone", &observed, is_right)?;
+        scene.stand.answer_records(HOST, true)?;
+        scene.stand.finish()?;
     }
     Ok(())
 }
@@ -559,15 +574,24 @@ fn a_power_loss_between_two_records_tells_nothing_false() -> Result<(), Failure>
 /// How the code that a group member conveyed is closed before the same code comes to the host another way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Closed {
-    ByRestart,
+    AtRestart,
     ByPerson,
-    ByTime,
+    AfterItsTime,
     ByLaterCode,
-    BeforeItsRecord,
+}
+
+/// How the same code comes to the host again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Again {
+    /// A person enters it there, and the application keeps this note with it.
+    Entered(&'static [u8]),
+    /// Another group member conveys it.
+    Conveyed,
 }
 
 /// A code that a group member conveyed is closed, and the same code comes to the host again: entered on it, or conveyed by
-/// another group member. The host never says that the first one brought the new device.
+/// another group member. The host never says that the first one brought the new device, and of a code entered on the host it
+/// names nobody, whether its application kept a note of its own or none.
 ///
 /// Requirement: MP-007
 /// Requirement: MP-008
@@ -576,62 +600,104 @@ enum Closed {
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn who_brought_a_code_in_vain_did_not_bring_the_device() -> Result<(), Failure> {
     let test = test_name!("who_brought_a_code_in_vain_did_not_bring_the_device");
-    let ends = [Closed::ByRestart, Closed::ByPerson, Closed::ByTime, Closed::ByLaterCode, Closed::BeforeItsRecord];
-    for kind in code_kinds()? {
-        for closed in ends {
-            for (entered_on_the_host, restarts) in [(true, false), (true, true), (false, false), (false, true)] {
-                let mut scene = Scene::plain(test, SEED, roomy_host())?;
-                let (device, shown) = scene.device_with_code(kind)?;
-                let host = scene.stand.membership_host(HOST)?;
-                if closed == Closed::BeforeItsRecord {
-                    host.set_storing(Storing::Waits);
+    let ways = [Again::Entered(&[]), Again::Entered(b"entered at the panel of the host"), Again::Conveyed];
+    let ends = [Closed::AtRestart, Closed::ByPerson, Closed::AfterItsTime, Closed::ByLaterCode];
+    for (kind, closed) in code_kinds()?.into_iter().flat_map(|kind| ends.map(|closed| (kind, closed))) {
+        for (again, restarts) in ways.into_iter().flat_map(|again| [(again, false), (again, true)]) {
+            let mut scene = Scene::plain(test, SEED, roomy_host())?;
+            let (device, shown) = scene.device_with_code(kind)?;
+            let in_vain = scene.is_taken((&["MS-006"], "3.1"), REQUESTER, &shown.conveyed())?;
+            match closed {
+                Closed::AtRestart => scene.stand.restart(HOST)?,
+                Closed::ByPerson => {
+                    scene.a_person_closes_the_last_code()?;
                 }
-                scene.asks(REQUESTER, &shown.conveyed())?;
-                match closed {
-                    Closed::ByRestart => scene.stand.restart(HOST)?,
-                    Closed::ByPerson => {
-                        scene.a_person_closes_the_last_code()?;
-                    }
-                    Closed::ByTime => scene.passes(CODE_SECONDS)?,
-                    Closed::ByLaterCode => {
-                        scene.is_issued(&["MS-023"], REQUESTER)?;
-                    }
-                    Closed::BeforeItsRecord => {
-                        host.writes_unheard();
-                        scene.stand.restart(HOST)?;
-                    }
+                Closed::AfterItsTime => scene.passes(CODE_SECONDS)?,
+                Closed::ByLaterCode => {
+                    scene.is_issued(&["MS-023"], REQUESTER)?;
                 }
-                let expected = if entered_on_the_host {
-                    let position = scene.stand.group.host.device;
-                    let world = &mut scene.stand.world;
-                    let (call, _) = match &shown {
-                        NewCode::Whole(code) => world.accept_bootstrapping_code(position, CODE_SECONDS, code)?,
-                        NewCode::Digits(digits) => world.enter_short_code(position, CODE_SECONDS, digits)?,
-                    };
-                    step_ok(&scene.stand.world, test, "api.md 7.2, 7.3", call)?;
+            }
+            let expected = match again {
+                Again::Entered(note) => {
+                    scene.a_person_enters(&shown, note)?;
                     None
-                } else {
+                }
+                Again::Conveyed => {
                     scene.is_taken((&["MS-006"], "3.1"), OTHER, &shown.conveyed())?;
                     Some(scene.stand.reference(OTHER)?)
-                };
-                scene.opens((&["MS-005"], "3.1"), device, &shown, true)?;
-                if restarts {
-                    scene.stand.restart(HOST)?;
                 }
-                let origin = scene.origin_of(device)?.map(|(member, _)| member);
-                scene.stand.check_membership(
-                    &["MP-007", "MP-008", "MP-009"],
-                    "4.3",
-                    &format!(
-                        "{kind:?}, closed {closed:?}, then entered on the host: {entered_on_the_host}, then a restart: \
-                         {restarts}: the host does not name the one who conveyed the code in vain"
-                    ),
-                    &format!("{origin:02x?}, where {expected:02x?} brought it"),
-                    origin == expected,
-                )?;
-                scene.stand.finish()?;
+            };
+            scene.opens((&["MS-005"], "3.1"), device, &shown, true)?;
+            if restarts {
+                scene.stand.restart(HOST)?;
             }
+            let origin = scene.origin_of(device)?.map(|(member, _)| member);
+            let note = scene.admission_request_of(device)?.code_note;
+            let is_kept = match again {
+                Again::Entered(own) => note == own,
+                Again::Conveyed => true,
+            };
+            scene.stand.check_membership(
+                &["MP-007", "MP-008", "MP-009"],
+                "4.3",
+                &format!(
+                    "{kind:?}, closed {closed:?}, then {again:?}, then a restart: {restarts}: the host does not name the one \
+                     who conveyed the code in vain, and a note of its application is as it was"
+                ),
+                &format!("{origin:02x?}, where {expected:02x?} brought it; the note {note:02x?}"),
+                origin == expected && is_kept,
+            )?;
+            let ended = [state::REVOKED, state::EXPIRED, state::UNKNOWN];
+            scene.is_in_state((&["ML-008"], "3.3"), REQUESTER, in_vain, &ended)?;
+            scene.stand.finish()?;
         }
+    }
+    Ok(())
+}
+
+/// A note names the one who brought the code only if the host wrote it: none that is cut short or made longer does, no text of
+/// an application and none of one byte again and again. The host gives each of its two notes another means.
+///
+/// Requirement: MP-008
+/// Requirement: MP-009
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn a_note_of_another_application_names_nobody() -> Result<(), Failure> {
+    const LONGEST: usize = CPB_MAX_CODE_NOTE_LENGTH as usize;
+    let test = test_name!("a_note_of_another_application_names_nobody");
+    for way in ways()? {
+        let mut scene = Scene::plain(test, SEED, roomy_host())?;
+        let (_, device, shown) = bring_code(&mut scene, REQUESTER, way)?;
+        scene.opens((&["MS-005"], "3.1"), device, &shown, true)?;
+        let note = scene.admission_request_of(device)?.code_note;
+        let (status, member, means) = read_code_note(&note)?;
+        scene.stand.check_membership(
+            &["MP-007"],
+            "4.3",
+            "the note of the host is read",
+            &format!("{status:?}: {member:02x?}, {means:?}"),
+            status == OK && (member, means) == origin_in(&scene, way)?,
+        )?;
+        let cut = (0..note.len()).filter_map(|length| note.get(..length).map(<[u8]>::to_vec));
+        let longer = (note.len().saturating_add(1)..=LONGEST.saturating_add(1)).map(|length| {
+            let mut longer = note.clone();
+            longer.resize(length, 0);
+            longer
+        });
+        let texts = ["entered at the panel", "Membership Request", "1"].map(|text| text.as_bytes().to_vec());
+        let the_same_bytes =
+            [0, 1, u8::MAX].into_iter().flat_map(|byte| (1..=LONGEST).map(move |length| vec![byte; length]));
+        for other in cut.chain(longer).chain(texts).chain(the_same_bytes) {
+            let (status, ..) = read_code_note(&other)?;
+            scene.stand.check_membership(
+                &["MP-008", "MP-009"],
+                "4.3",
+                &format!("{way:?}: {other:02x?} is no note of the host"),
+                &format!("{status:?}"),
+                status == cpb_protocols_status::CPB_PROTOCOLS_STATUS_EMPTY,
+            )?;
+        }
+        scene.stand.finish()?;
     }
     Ok(())
 }

@@ -146,6 +146,7 @@
     cpb_protocols_request_code;
     cpb_protocols_request_code_state;
     cpb_read_code_state;
+    cpb_read_code_note;
     cpb_protocols_send_leave;
     cpb_membership_host_size;
     cpb_membership_host_init;
@@ -155,7 +156,6 @@
     cpb_membership_host_take_request;
     cpb_membership_host_poll_record;
     cpb_membership_host_record_stored;
-    cpb_membership_host_get_origin;
     cpb_membership_host_poll_notice;
     cpb_membership_host_keep_member;
     cpb_membership_host_wipe;

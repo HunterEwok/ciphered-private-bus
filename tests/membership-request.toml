@@ -54,20 +54,20 @@ outside = "What an application shows to the group owner is not seen through the 
 id = "MP-007"
 section = "4.3"
 phrase = "The host MUST know this for as long as it holds the admission request, also after a restart."
-tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_device_is_stored_with_it"]
 
 [[keyword]]
 id = "MP-008"
 section = "4.3"
 phrase = "If the host holds an admission request and does not know how its code came to it, the application MUST show that it does not know."
-tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_note_of_another_application_names_nobody", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
 not_reached = "what the application shows: the library says that it does not know who brought the code"
 
 [[keyword]]
 id = "MP-009"
 section = "4.3"
 phrase = "It MUST NOT show such a device as one whose code was entered on the host."
-tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_note_of_another_application_names_nobody", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
 not_reached = "what the application shows: the library names a group member only where one brought the code, and says of none that it was entered on the host"
 
 [[keyword]]
@@ -154,7 +154,7 @@ tests = ["tests/application-protocols/tests/membership_codes.rs::a_code_closes_w
 id = "MS-006"
 section = "3.1"
 phrase = "The response has an empty body, and means that the code is open."
-tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says"]
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_leave.rs::a_code_waits_for_no_record", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says"]
 
 [[statement]]
 id = "MS-007"
@@ -166,7 +166,7 @@ tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of
 id = "MS-008"
 section = "3.2"
 phrase = "The host issues a bootstrapping code, opens it for a limited time that it sets, and answers with the BootstrappingCode ([FORMAT], Section 8.1)."
-tests = ["tests/application-protocols/tests/membership_codes.rs::a_code_closes_when_its_time_passes", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device"]
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_code_closes_when_its_time_passes", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_leave.rs::a_code_waits_for_no_record"]
 
 [[statement]]
 id = "MS-009"
@@ -196,7 +196,7 @@ tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_
 id = "MS-013"
 section = "3.3"
 phrase = "How long the host remembers the state of a code that is no longer open is its own choice; one that is `awaiting_decision` it knows as long as it holds the admission request (Section 4.3)."
-tests = ["tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device"]
+tests = ["tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_device_is_stored_with_it"]
 
 [[statement]]
 id = "MS-014"
@@ -264,7 +264,7 @@ tests = ["tests/application-protocols/tests/membership_requester.rs::a_lost_code
 id = "MS-024"
 section = "4.2"
 phrase = "If an earlier code of the requester awaits the decision of the group owner, the error is `busy`."
-tests = ["tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order"]
+tests = ["tests/application-protocols/tests/membership_leave.rs::who_brought_a_device_is_stored_with_it", "tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order"]
 
 [[statement]]
 id = "MS-025"
@@ -276,7 +276,7 @@ tests = ["tests/application-protocols/tests/membership_rules.rs::a_code_open_fro
 id = "MS-026"
 section = "4.3"
 phrase = "It holds an admission request in nonvolatile memory ([FORMAT], Section 8.5), and the requester has to last as long."
-tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::a_record_that_fails_leaves_nothing_behind", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_rules.rs::a_new_device_waits_for_room_in_the_core"]
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_record_that_fails_leaves_nothing_behind", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_device_is_stored_with_it", "tests/application-protocols/tests/membership_rules.rs::a_new_device_waits_for_room_in_the_core"]
 
 [[statement]]
 id = "MS-027"
@@ -356,7 +356,7 @@ tests = ["tests/application-protocols/tests/membership_codes.rs::an_issued_code_
 id = "MS-039"
 section = "3.3"
 phrase = "That `unknown` is always allowed is said for the requester, which has to be ready for it at any time: a host that holds the admission request and knows its code answers `awaiting_decision`, also after a restart."
-tests = ["tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next"]
+tests = ["tests/application-protocols/tests/membership_leave.rs::who_brought_a_device_is_stored_with_it", "tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next"]
 
 [[statement]]
 id = "MS-040"
@@ -590,7 +590,7 @@ tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_
 id = "ML-036"
 section = "B"
 first_cell = "The host restarts while an admission request is held."
-tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device"]
+tests = ["tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_device_is_stored_with_it"]
 
 [[table_row]]
 id = "ML-037"

@@ -534,7 +534,8 @@ typedef enum cpb_protocols_event_kind {
     /**
      * Another device sent a request: request. The application executes it and answers with
      * cpb_protocols_send_response or cpb_protocols_send_error; until then the request keeps its
-     * places.
+     * places. A request with protocol CPB_PROTOCOL_OBJECT_TRANSFER has answers of its own:
+     * cpb_protocols_read_object_request reads it and names them.
      */
     CPB_PROTOCOLS_EVENT_REQUEST = 2,
     /**
@@ -1731,8 +1732,9 @@ cpb_protocols_status cpb_protocols_handle_event(
  * Goes on with everything that waits for the core: messages that are not sent yet and transfers to
  * forget. cpb_protocols_handle_event and every call that sends do this too; the application calls
  * it once cpb_core_poll_transmit has given everything, because no event says that the core has room
- * again for the rest of a message. Not thread-safe: call it for one object from one thread at a
- * time.
+ * again for the rest of a message. An offer of an object that the application polled before this
+ * call and has not answered is declined (cpb_protocols_answer_object_offer). Not thread-safe: call
+ * it for one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.

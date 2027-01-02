@@ -310,7 +310,7 @@ group = "setup"
 description = "What happened. The kind names the member of cpb_protocols_event_detail that is set."
 values = [
   { name = "CPB_PROTOCOLS_EVENT_EXCHANGE_ENDED", value = 1, description = "An exchange of this device ended: exchange_ended." },
-  { name = "CPB_PROTOCOLS_EVENT_REQUEST", value = 2, description = "Another device sent a request: request. The application executes it and answers with cpb_protocols_send_response or cpb_protocols_send_error; until then the request keeps its places." },
+  { name = "CPB_PROTOCOLS_EVENT_REQUEST", value = 2, description = "Another device sent a request: request. The application executes it and answers with cpb_protocols_send_response or cpb_protocols_send_error; until then the request keeps its places. A request with protocol CPB_PROTOCOL_OBJECT_TRANSFER has answers of its own: cpb_protocols_read_object_request reads it and names them." },
   { name = "CPB_PROTOCOLS_EVENT_NOTIFICATION", value = 3, description = "Another device sent a notification: notification." },
   { name = "CPB_PROTOCOLS_EVENT_DESCRIPTION", value = 4, description = "Another device sent its description without being asked: description." },
 ]
@@ -890,7 +890,7 @@ parameters = [
 name = "cpb_protocols_advance"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Goes on with everything that waits for the core: messages that are not sent yet and transfers to forget. cpb_protocols_handle_event and every call that sends do this too; the application calls it once cpb_core_poll_transmit has given everything, because no event says that the core has room again for the rest of a message."
+description = "Goes on with everything that waits for the core: messages that are not sent yet and transfers to forget. cpb_protocols_handle_event and every call that sends do this too; the application calls it once cpb_core_poll_transmit has given everything, because no event says that the core has room again for the rest of a message. An offer of an object that the application polled before this call and has not answered is declined (cpb_protocols_answer_object_offer)."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },

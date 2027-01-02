@@ -5,14 +5,13 @@
 
 use core::ffi::{c_char, c_void};
 
-use cpb::device::log::KeyReference;
 use cpb_application_protocols::{
-    ApplicationProtocols, CodeState, Handled, HostedMember, MAX_MEMBERSHIP_RECORD_LENGTH, MembershipHost,
+    ApplicationProtocols, CodeNote, CodeState, Handled, HostedMember, MAX_MEMBERSHIP_RECORD_LENGTH, MembershipHost,
     MembershipSettings, ProtocolDefinition, RequestHandle,
 };
 use cpb_ffi::core_api::{CoreHandle, EventFields, KeyReferenceFields};
 
-use crate::caller_memory::{InCallerMemory, object_of, place_with_table, read_object_of, size_with_table, wiped};
+use crate::caller_memory::{InCallerMemory, object_of, place_with_table, size_with_table, wiped};
 use crate::core_device::CoreDevice;
 use crate::memory::{
     ProtocolsHandle, checked, given, reference, status_of, struct_size_of, values, with_core, with_event,
@@ -269,31 +268,6 @@ pub(crate) unsafe extern "C" fn cpb_membership_host_record_stored(
     }
 }
 
-/// `cpb_membership_host_get_origin`.
-///
-/// # Safety
-///
-/// The caller keeps the contract of the crate.
-#[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn cpb_membership_host_get_origin(
-    host: *const MembershipHostHandle,
-    code_number: *const u8,
-    length: usize,
-    origin: *mut CodeOriginFields,
-) -> u32 {
-    // SAFETY: the caller keeps the contract of the crate.
-    unsafe {
-        status_of(|| {
-            let struct_size = struct_size_of(origin)?;
-            let object = read_object_of::<HostObject, _>(host)?;
-            let number = KeyReference::new(values(code_number, length)?).ok_or(Failure::ARGUMENT)?;
-            write_code_origin(origin, &object.host.origin_of(&number).ok_or(Failure::EMPTY)?, struct_size);
-            Ok(())
-        })
-    }
-}
-
 /// `cpb_membership_host_poll_notice`.
 ///
 /// # Safety
@@ -511,6 +485,29 @@ pub(crate) unsafe extern "C" fn cpb_read_code_state(body: *const u8, length: usi
         status_of(|| {
             let state = checked(state)?;
             state.write(u32::from(CodeState::read(values(body, length)?).ok_or(Failure::ARGUMENT)?.value()));
+            Ok(())
+        })
+    }
+}
+
+/// `cpb_read_code_note`.
+///
+/// # Safety
+///
+/// The caller keeps the contract of the crate.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cpb_read_code_note(
+    note: *const u8,
+    length: usize,
+    origin: *mut CodeOriginFields,
+) -> u32 {
+    // SAFETY: the caller keeps the contract of the crate.
+    unsafe {
+        status_of(|| {
+            let struct_size = struct_size_of(origin)?;
+            let note = CodeNote::read(values(note, length)?).ok_or(Failure::EMPTY)?;
+            write_code_origin(origin, &note.origin, struct_size);
             Ok(())
         })
     }

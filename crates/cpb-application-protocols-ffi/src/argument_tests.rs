@@ -166,7 +166,7 @@ fn a_handle_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function
     let of_objects =
         ["hasher"; 4].len() + ["reading"; 8].len() + ["range_length", "offer_answer"].len() + ["data"; 4].len();
     // The host of Membership Request, and the state of a code.
-    let of_membership = ["membership_host"; 12].len() + ["code_state"].len();
+    let of_membership = ["membership_host"; 11].len() + ["code_state", "code_note"].len();
     assert_eq!(calls().len() + others.len() + of_objects + of_membership, 86, "every function of the header");
     for (name, call) in calls() {
         for (handle, expected) in cases {

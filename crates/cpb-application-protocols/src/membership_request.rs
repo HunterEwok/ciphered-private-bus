@@ -237,9 +237,10 @@ pub(crate) const fn issued_code_length(suite: CipherSuite) -> usize {
     IN_EVERY_SUITE.saturating_add(of_suite)
 }
 
-/// The `code_secret` of a `BootstrappingCode`.
-pub(crate) fn issued_code_secret(message: &[u8]) -> Option<&[u8]> {
-    bootstrapping_code_fields(message, KIND_BOOTSTRAPPING_CODE)?.bytes(CODE_SECRET_LENGTH)
+/// Whether `message` is a `BootstrappingCode` as far as its header and its `code_secret`.
+fn is_issued_code(message: &[u8]) -> bool {
+    bootstrapping_code_fields(message, KIND_BOOTSTRAPPING_CODE)
+        .is_some_and(|mut fields| fields.bytes(CODE_SECRET_LENGTH).is_some())
 }
 
 /// Whether `request`, the body of a request, conveys a short code.
@@ -256,7 +257,7 @@ pub(crate) fn refused_request(body: &[u8], suite: Option<CipherSuite>, is_host: 
 /// Whether `body` can be the response to `request`, the body of a request of this device.
 pub(crate) fn follows_request(request: &[u8], body: &[u8]) -> bool {
     match request.first() {
-        Some(&OPERATION_ISSUE_CODE) => issued_code_secret(body).is_some(),
+        Some(&OPERATION_ISSUE_CODE) => is_issued_code(body),
         Some(&OPERATION_CODE_STATE) => CodeState::read(body).is_some(),
         _ => body.is_empty(),
     }

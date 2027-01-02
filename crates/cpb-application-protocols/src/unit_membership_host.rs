@@ -8,14 +8,13 @@ use core::slice;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cpb::codec::CipherSuite;
-use cpb::device::bootstrap_codes::CodeCloseReason;
+use cpb::device::bootstrap_codes::{CodeCloseReason, MAX_CODE_NOTE_LENGTH};
 use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::log::{KeyReference, MAX_HASH_LENGTH};
 use cpb::device::names::{Role, Rule};
 use cpb::status::Status;
 
-use crate::hash::{Hash, code_number};
-use crate::membership_record::{MembershipRecord, RecordedCode};
+use crate::membership_record::MembershipRecord;
 use crate::unit_membership_request::*;
 use crate::unit_scripted::*;
 use crate::unit_support::*;
@@ -32,15 +31,10 @@ const ISSUE: &[u8] = &[2];
 const LEAVE: &[u8] = &[4];
 /// The secret of the code of the example begins behind seven bytes of a header.
 const SECRET: core::ops::Range<usize> = 7..39;
-const SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 
 /// A new device that no group state of a test names at first.
 pub(crate) fn newcomer() -> KeyReference {
     KeyReference::new(&hex(DEVICE_CODE)[SECRET.end..]).unwrap()
-}
-
-fn example_number() -> KeyReference {
-    code_number(SUITE, &hex(DEVICE_CODE)[SECRET]).unwrap()
 }
 
 /// A body that conveys a code of the new device `new_device` with this secret.
@@ -178,14 +172,18 @@ impl HostBench {
     }
 
     /// The code that was opened last closes; a new device that came with it waits for the decision.
-    pub(crate) fn close(&mut self, reason: CodeCloseReason, number: KeyReference) {
+    pub(crate) fn close(&mut self, reason: CodeCloseReason) {
         let (code_id, _) = self.bench.device.host.codes.pop().unwrap();
-        let used = reason == CodeCloseReason::Used;
-        if used {
-            self.bench.device.host.waiting.push(WaitingDevice { device: newcomer(), code_number: number });
+        let device = if reason == CodeCloseReason::Used { newcomer() } else { KeyReference::NONE };
+        if reason == CodeCloseReason::Used {
+            self.bench.device.host.come(device, code_id);
         }
-        let device = if used { newcomer() } else { KeyReference::NONE };
-        self.event(Event::BootstrappingCodeClosed { device, code_number: number, code_id, reason });
+        self.event(Event::BootstrappingCodeClosed { device, code_number: KeyReference::NONE, code_id, reason });
+    }
+
+    /// Who brought the codes of the new devices that wait for the decision.
+    fn origins(&self) -> Vec<Option<CodeOrigin>> {
+        self.bench.device.host.waiting.iter().map(|waiting| waiting.note.map(|note| note.origin)).collect()
     }
 
     /// The host takes a group state with these group members.
@@ -236,12 +234,8 @@ fn the_requests_of_the_examples_are_answered_as_there() {
     let mut host = HostBench::new();
     host.give(FIRST, &convey_request());
     assert_eq!(host.bench.device.host.seconds, CODE_SECONDS);
-    // The origin is in nonvolatile memory before anybody can hold the code to be open.
-    assert_eq!(host.sent(), Vec::<Vec<u8>>::new());
-    host.store_all();
     assert_eq!(host.sent(), [hex(CONVEY_RESPONSE)]);
-    host.close(CodeCloseReason::Used, example_number());
-    host.store_all();
+    host.close(CodeCloseReason::Used);
     host.bench.protocols.set_diagnostics_mode(DiagnosticsMode::Release);
     host.give(FIRST, &hex(SHORT_REQUEST));
     assert_eq!(host.sent(), [hex(SHORT_ERROR)]);
@@ -254,11 +248,9 @@ fn the_requests_of_the_examples_are_answered_as_there() {
 }
 
 #[test]
-fn an_issued_code_is_sent_once_its_record_is_stored() {
+fn an_issued_code_is_sent_and_sent_again() {
     let mut host = HostBench::new();
     host.ask(FIRST, ISSUE_EXCHANGE, ISSUE);
-    assert_eq!(host.sent(), Vec::<Vec<u8>>::new());
-    host.store_all();
     let code = issued_code(FIRST_SECRET, ISSUED_CODE_LENGTH);
     let response = written(|place| message::write_response(place, exchange_of_peer(ISSUE_EXCHANGE), &code));
     assert_eq!(host.sent(), slice::from_ref(&response));
@@ -266,8 +258,8 @@ fn an_issued_code_is_sent_once_its_record_is_stored() {
     host.ask(FIRST, ISSUE_EXCHANGE, ISSUE);
     assert_eq!(host.sent(), [response]);
     assert_eq!(host.open_codes(), 1);
-    let number = code_number(SUITE, &code[SECRET]).unwrap();
-    assert_eq!(host.host.origin_of(&number), Some(CodeOrigin { member: device(FIRST), means: CodeMeans::Obtained }));
+    // No record of the host is to be stored for a code.
+    assert_eq!(host.store(true), None);
 }
 
 // -------------------------------------------------------------------------------------------
@@ -315,9 +307,6 @@ fn a_code_longer_than_the_answer_can_be_is_not_issued() {
         host.give(FIRST, &request(ISSUE_EXCHANGE, BOOT, longest_response, ISSUE));
         assert_eq!(host.sent(), [error(ISSUE_EXCHANGE, code, Some(cause))]);
         assert_eq!(host.open_codes(), 0);
-    }
-    if Hash::of_suite(SUITE_OF_LONG_CODES).is_none() {
-        return;
     }
     let mut host = HostBench::with(SETTINGS, 1, PACKETS);
     host.host.allow(&device(FIRST), true, true).unwrap();
@@ -380,22 +369,17 @@ fn a_code_that_is_open_from_elsewhere_stays() {
 fn an_undecided_code_and_a_full_host_are_busy() {
     let mut host = HostBench::new();
     let busy = |exchange, cause| [error(exchange, ErrorCode::BUSY, Some(cause))];
-    // While the record of the first code is being stored.
-    host.ask(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-    host.ask(FIRST, SHORT_EXCHANGE, &short(SHORT_CODE));
-    assert_eq!(host.sent(), busy(SHORT_EXCHANGE, LogCause::CodeUndecided));
-    host.store_all();
-    host.close(CodeCloseReason::Used, code_number(SUITE, &[READ; 32]).unwrap());
-    host.sent();
+    host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
+    host.close(CodeCloseReason::Used);
     assert_eq!(host.answer(FIRST, ISSUE_EXCHANGE, ISSUE), busy(ISSUE_EXCHANGE, LogCause::CodeUndecided));
     // Another group member has one more code decided, and then there is no room.
     host.answer(SECOND, CONVEY_EXCHANGE, &short(SHORT_CODE));
-    host.close(CodeCloseReason::Used, device(READ));
+    host.close(CodeCloseReason::Used);
     assert_eq!(host.answer(THIRD, ISSUE_EXCHANGE, ISSUE), busy(ISSUE_EXCHANGE, LogCause::NoRoomForCode));
     // Once the group owner has refused the new device, the group member can bring another.
     host.bench.device.host.waiting.clear();
     assert_eq!(host.answer(FIRST, LATER_EXCHANGE, &short(SHORT_CODE)), [empty(LATER_EXCHANGE)]);
-    assert_eq!(host.bench.causes(), [LogCause::CodeUndecided, LogCause::CodeUndecided, LogCause::NoRoomForCode]);
+    assert_eq!(host.bench.causes(), [LogCause::CodeUndecided, LogCause::NoRoomForCode]);
 }
 
 #[test]
@@ -410,7 +394,7 @@ fn a_number_that_is_no_short_code_is_malformed_before_all_else() {
         host.answer(SECOND, CONVEY_EXCHANGE, &convey(READ, newcomer()));
         assert_eq!(host.answer(SECOND, SHORT_EXCHANGE, &short(digits)), malformed(SHORT_EXCHANGE));
         assert_eq!(host.state(SECOND, CONVEY_EXCHANGE), CodeState::Open);
-        host.close(CodeCloseReason::Used, code_number(SUITE, &[READ; 32]).unwrap());
+        host.close(CodeCloseReason::Used);
         assert_eq!(host.answer(SECOND, LATER_EXCHANGE, &short(digits)), malformed(LATER_EXCHANGE));
     }
 }
@@ -421,17 +405,20 @@ fn a_code_that_has_just_ended_is_not_replaced() {
     for max_codes in [1, MAX_CODES] {
         let mut host = HostBench::new();
         host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-        let number = code_number(SUITE, &[READ; 32]).unwrap();
         host.bench.device.host.codes[0].0 = u32::MAX;
         host.bench.device.host.max_codes = max_codes;
-        let refused = error(LATER_EXCHANGE, ErrorCode::BUSY, Some(LogCause::CodeUndecided));
-        assert_eq!(host.answer(FIRST, LATER_EXCHANGE, &short(SHORT_CODE)), [refused]);
+        let busy = |exchange| error(exchange, ErrorCode::BUSY, Some(LogCause::CodeUndecided));
+        assert_eq!(host.answer(FIRST, LATER_EXCHANGE, &short(SHORT_CODE)), [busy(LATER_EXCHANGE)]);
         assert_eq!(host.open_codes(), 1);
-        let reason = CodeCloseReason::Used;
-        host.bench.device.host.waiting = vec![WaitingDevice { device: newcomer(), code_number: number }];
-        host.event(Event::BootstrappingCodeClosed { device: newcomer(), code_number: number, code_id: 1, reason });
+        host.bench.device.host.come(newcomer(), 1);
+        // The new device waits already, and the event is still to come.
         assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
-        assert_eq!(host.host.origin_of(&number), Some(conveyed_by(FIRST)));
+        assert_eq!(host.answer(FIRST, LAST_EXCHANGE, &short(SHORT_CODE)), [busy(LAST_EXCHANGE)]);
+        let reason = CodeCloseReason::Used;
+        let code_number = KeyReference::NONE;
+        host.event(Event::BootstrappingCodeClosed { device: newcomer(), code_number, code_id: 1, reason });
+        assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
+        assert_eq!(host.origins(), [Some(conveyed_by(FIRST))]);
     }
 }
 
@@ -488,27 +475,20 @@ fn a_code_that_closes_has_the_state_of_its_reason() {
     ] {
         let mut host = HostBench::new();
         host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-        assert_eq!(host.stored.len(), 1);
-        host.close(reason, KeyReference::NONE);
+        host.close(reason);
         assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), state);
-        // Nothing of it has to outlast a restart any more.
-        host.store_all();
-        assert!(host.stored.is_empty());
     }
 }
 
 #[test]
 fn the_group_owner_decides() {
-    for (body, number) in
-        [(convey(READ, newcomer()), code_number(SUITE, &[READ; 32]).unwrap()), (short(SHORT_CODE), device(WRITE))]
-    {
+    for body in [convey(READ, newcomer()), short(SHORT_CODE)] {
         for admitted in [true, false] {
             let mut host = HostBench::new();
             host.answer(FIRST, CONVEY_EXCHANGE, &body);
-            host.close(CodeCloseReason::Used, number);
-            host.store_all();
+            host.close(CodeCloseReason::Used);
             assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
-            assert_eq!(host.host.origin_of(&number), Some(conveyed_by(FIRST)));
+            assert_eq!(host.origins(), [Some(conveyed_by(FIRST))]);
             if admitted {
                 // A group state without the new device decides nothing while the admission request is held.
                 host.take_group_state(&members());
@@ -520,9 +500,6 @@ fn the_group_owner_decides() {
             }
             let state = if admitted { CodeState::Admitted } else { CodeState::Refused };
             assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), state);
-            assert_eq!(host.host.origin_of(&number), None);
-            host.store_all();
-            assert!(host.stored.is_empty());
         }
     }
 }
@@ -531,7 +508,7 @@ fn the_group_owner_decides() {
 fn a_device_admitted_without_an_event_is_found_in_the_group_state() {
     let mut host = HostBench::new();
     host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-    host.close(CodeCloseReason::Used, code_number(SUITE, &[READ; 32]).unwrap());
+    host.close(CodeCloseReason::Used);
     host.bench.device.host.waiting.clear();
     host.bench.device.host.members.push(newcomer());
     // While the logical device cannot tell, the state stays as it was.
@@ -544,48 +521,132 @@ fn a_device_admitted_without_an_event_is_found_in_the_group_state() {
 // -------------------------------------------------------------------------------------------
 // Restarts (3.3, 4.3, Appendix B).
 
+/// The logical device has stored the new device, and the power fails at once: the host has stored nothing of its own.
 #[test]
-fn the_origin_of_a_waiting_device_outlasts_a_restart() {
-    for (body, number) in
-        [(convey(READ, newcomer()), code_number(SUITE, &[READ; 32]).unwrap()), (short(SHORT_CODE), device(WRITE))]
-    {
-        let mut host = HostBench::new();
-        host.answer(FIRST, CONVEY_EXCHANGE, &body);
-        host.close(CodeCloseReason::Used, number);
-        host.store_all();
-        let mut host = host.restarted();
-        assert_eq!(host.host.origin_of(&number), Some(conveyed_by(FIRST)));
-        assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
-        host.take_group_state(&[members().as_slice(), &[newcomer()]].concat());
-        assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::Admitted);
+fn a_power_failure_right_after_the_bootstrapping_loses_nothing() {
+    let obtained = CodeOrigin { member: device(FIRST), means: CodeMeans::Obtained };
+    for (body, origin) in [
+        (convey(READ, newcomer()), conveyed_by(FIRST)),
+        (short(SHORT_CODE), conveyed_by(FIRST)),
+        (ISSUE.to_vec(), obtained),
+    ] {
+        for admitted in [true, false] {
+            let mut host = HostBench::new();
+            host.ask(FIRST, CONVEY_EXCHANGE, &body);
+            host.close(CodeCloseReason::Used);
+            assert!(host.stored.is_empty());
+            let mut host = host.restarted();
+            assert_eq!(host.origins(), [Some(origin)]);
+            assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
+            // Each of them is told only to the group member that brought the code.
+            assert_eq!(host.state(SECOND, CONVEY_EXCHANGE), CodeState::Unknown);
+            assert_eq!(host.state(FIRST, LATER_EXCHANGE), CodeState::Unknown);
+            host.host.allow(&device(FIRST), true, true).unwrap();
+            let busy = error(LAST_EXCHANGE, ErrorCode::BUSY, Some(LogCause::CodeUndecided));
+            assert_eq!(host.answer(FIRST, LAST_EXCHANGE, ISSUE), [busy]);
+            let group: &[KeyReference] = if admitted { &[newcomer()] } else { &[] };
+            host.bench.device.host.waiting.clear();
+            host.take_group_state(&[members().as_slice(), group].concat());
+            let state = if admitted { CodeState::Admitted } else { CodeState::Refused };
+            assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), state);
+        }
     }
+}
+
+#[test]
+fn a_waiting_device_is_known_without_an_entry_for_its_group_member() {
+    let mut host = HostBench::new();
+    host.answer(FIRST, CONVEY_EXCHANGE, &short(SHORT_CODE));
+    host.close(CodeCloseReason::Used);
+    let mut host = host.restarted();
+    // The entry goes to others, and the note stays.
+    for member in [device(SECOND), device(THIRD), newcomer()] {
+        host.host.allow(&member, true, true).unwrap();
+    }
+    assert_eq!(host.host.allow(&device(FIRST), true, true), Err(Refusal::NoRoom));
+    assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
+    host.host.allow(&newcomer(), false, false).unwrap();
+    host.host.allow(&device(FIRST), true, true).unwrap();
+    let busy = error(LATER_EXCHANGE, ErrorCode::BUSY, Some(LogCause::CodeUndecided));
+    assert_eq!(host.answer(FIRST, LATER_EXCHANGE, ISSUE), [busy]);
+    // What the group owner decided is not known here any more.
+    host.bench.device.host.waiting.clear();
+    assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::Unknown);
+}
+
+#[test]
+fn a_code_that_the_application_opened_has_no_origin() {
+    let mut host = HostBench::new();
+    let code_id = host.bench.device.enter_short_code(NOW, CODE_SECONDS, SHORT_CODE).unwrap();
+    // A note of the application itself is not taken for one of this host.
+    host.bench.device.set_code_note(code_id, b"entered at the front door").unwrap();
+    host.close(CodeCloseReason::Used);
+    let mut host = host.restarted();
+    assert_eq!(host.origins(), [None]);
+    host.host.allow(&device(FIRST), true, true).unwrap();
+    let answered = host.answer(FIRST, LATER_EXCHANGE, ISSUE);
+    assert_eq!(answered[0][..EXCHANGE_HEADER_LENGTH], empty(LATER_EXCHANGE));
+}
+
+#[test]
+fn a_code_whose_note_is_not_kept_is_closed() {
+    for (body, exchange) in [
+        (convey(WRITE, newcomer()), CONVEY_EXCHANGE),
+        (short(SHORT_CODE), SHORT_EXCHANGE),
+        (ISSUE.to_vec(), ISSUE_EXCHANGE),
+    ] {
+        let mut host = HostBench::new();
+        host.answer(FIRST, LATER_EXCHANGE, &convey(READ, newcomer()));
+        host.bench.device.host.note_refusal = Some(Status::WrongState);
+        let failed = error(exchange, ErrorCode::EXECUTION_FAILED, Some(LogCause::CodeNotOpened));
+        assert_eq!(host.answer(FIRST, exchange, &body), [failed]);
+        assert_eq!(host.bench.protocols.poll_log().unwrap().status, Some(Status::WrongState));
+        // The earlier code is still open.
+        assert_eq!(host.open_codes(), 1);
+        assert_eq!(host.state(FIRST, LATER_EXCHANGE), CodeState::Open);
+        // No byte of an issued code stays behind in the place of the answer.
+        let secret = [FIRST_SECRET.checked_add(1).unwrap(); 32];
+        let places = &host.bench.protocols.tables.outgoing_messages;
+        assert!(!places.windows(secret.len()).any(|bytes| bytes == secret));
+    }
+}
+
+#[test]
+fn a_note_of_another_form_is_not_taken() {
+    let longest = KeyReference::new(&[READ; MAX_HASH_LENGTH]).unwrap();
+    for member in [device(FIRST), longest] {
+        for means in [CONVEYED, CodeMeans::Obtained] {
+            let note = CodeNote { origin: CodeOrigin { member, means }, exchange: exchange_of_peer(CONVEY_EXCHANGE) };
+            let mut place = [UNWRITTEN; MAX_CODE_NOTE_LENGTH];
+            let bytes = note.write(&mut place).unwrap().to_vec();
+            assert_eq!(CodeNote::read(&bytes), Some(note));
+            for shorter in 0..bytes.len() {
+                assert_eq!(CodeNote::read(&bytes[..shorter]), None);
+            }
+            assert_eq!(CodeNote::read(&[&bytes[..], &[0]].concat()), None);
+            // Another protocol, another version, and means that are none.
+            for (byte, value) in [(0, 1), (1, 4), (2, 2), (3, 0), (3, 3)] {
+                let mut changed = bytes.clone();
+                changed[byte] = value;
+                assert_eq!(CodeNote::read(&changed), None);
+            }
+        }
+    }
+    let nobody = CodeNote {
+        origin: CodeOrigin { member: KeyReference::NONE, means: CONVEYED },
+        exchange: exchange_of_peer(CONVEY_EXCHANGE),
+    };
+    assert_eq!(CodeNote::read(nobody.write(&mut [0; MAX_CODE_NOTE_LENGTH]).unwrap()), None);
 }
 
 /// The two limits disagree only by a mistake of the application, whose C interface states them twice.
 #[test]
 fn a_waiting_device_is_found_beyond_the_most_that_can_wait() {
     let mut host = HostBench::new();
-    let number = code_number(SUITE, &[READ; 32]).unwrap();
     host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-    host.close(CodeCloseReason::Used, number);
+    host.close(CodeCloseReason::Used);
     host.bench.device.host.max_waiting = 0;
     assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::AwaitingDecision);
-    assert_eq!(host.host.origin_of(&number), Some(conveyed_by(FIRST)));
-}
-
-#[test]
-fn a_power_failure_right_after_the_bootstrapping_loses_only_the_origin_of_a_short_code() {
-    for (body, number, origin) in [
-        (convey(READ, newcomer()), code_number(SUITE, &[READ; 32]).unwrap(), Some(conveyed_by(FIRST))),
-        (short(SHORT_CODE), device(WRITE), None),
-    ] {
-        let mut host = HostBench::new();
-        host.answer(FIRST, CONVEY_EXCHANGE, &body);
-        // The logical device has stored the new device; the record of the group member was not written.
-        host.close(CodeCloseReason::Used, number);
-        let host = host.restarted();
-        assert_eq!(host.host.origin_of(&number), origin);
-    }
 }
 
 #[test]
@@ -594,37 +655,12 @@ fn a_code_that_was_open_at_a_restart_is_unknown() {
     host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
     let mut host = host.restarted();
     assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::Unknown);
-    host.store_all();
-    assert!(host.stored.is_empty());
-}
-
-#[test]
-fn a_decision_made_before_the_restart_is_found() {
-    let mut host = HostBench::new();
-    host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-    host.bench.device.host.members.push(newcomer());
-    let mut host = host.restarted();
-    assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::Admitted);
 }
 
 #[test]
 fn a_record_of_another_form_is_not_taken() {
-    let code = RecordedCode {
-        exchange: exchange_of_peer(CONVEY_EXCHANGE),
-        means: CodeMeans::Obtained,
-        number: example_number(),
-        new_device: None,
-    };
-    let leaving = MembershipRecord { leaving: true, suspended_for_leaving: true, code: None };
-    let all = [
-        leaving,
-        MembershipRecord { suspended_for_leaving: false, ..leaving },
-        MembershipRecord { code: Some(code), ..MembershipRecord::default() },
-        MembershipRecord {
-            code: Some(RecordedCode { new_device: Some(newcomer()), means: CONVEYED, ..code }),
-            ..leaving
-        },
-    ];
+    let leaving = MembershipRecord { leaving: true, suspended_for_leaving: true };
+    let all = [leaving, MembershipRecord { suspended_for_leaving: false, ..leaving }];
     for record in all {
         let mut place = [UNWRITTEN; MAX_MEMBERSHIP_RECORD_LENGTH];
         let length = record.write(&mut place);
@@ -633,16 +669,12 @@ fn a_record_of_another_form_is_not_taken() {
             assert_eq!(MembershipRecord::read(&place[..shorter]), None);
         }
         assert_eq!(MembershipRecord::read(&[&place[..length], &[0]].concat()), None);
-        for (byte, other) in [(0, 2), (1, 0x10)] {
+        for (byte, other) in [(0, 2), (1, 0x04), (1, 0x10)] {
             let mut changed = place;
             changed[byte] |= other;
             assert_eq!(MembershipRecord::read(&changed[..length]), None);
         }
     }
-    let longest = KeyReference::new(&[READ; MAX_HASH_LENGTH]).unwrap();
-    let record =
-        MembershipRecord { code: Some(RecordedCode { number: longest, new_device: Some(longest), ..code }), ..leaving };
-    assert_eq!(record.write(&mut [0; MAX_MEMBERSHIP_RECORD_LENGTH]), MAX_MEMBERSHIP_RECORD_LENGTH);
     assert_eq!(MembershipRecord::default().write(&mut [0; MAX_MEMBERSHIP_RECORD_LENGTH]), 0);
 
     let mut host = HostBench::with(SETTINGS, 1, 1);
@@ -659,33 +691,23 @@ fn a_record_of_another_form_is_not_taken() {
 
 #[test]
 fn a_request_whose_record_is_not_stored_has_no_effect() {
-    for (body, exchange) in [
-        (convey(READ, newcomer()), CONVEY_EXCHANGE),
-        (ISSUE.to_vec(), ISSUE_EXCHANGE),
-        (LEAVE.to_vec(), LEAVE_EXCHANGE),
-    ] {
-        let mut host = HostBench::new();
-        host.ask(FIRST, exchange, &body);
-        assert!(host.store(false).is_some());
-        let failed = error(exchange, ErrorCode::EXECUTION_FAILED, Some(LogCause::RecordNotStored));
-        assert_eq!(host.sent(), [failed]);
-        assert_eq!(host.open_codes(), 0);
-        assert_eq!(host.notices(), []);
-        // The record may lie in the memory all the same: it is deleted.
-        assert_eq!(host.store(true), Some((device(FIRST), vec![])));
-        assert_eq!(host.store(true), None);
-        // No byte of a code stays behind in the place of the answer.
-        let secret = [FIRST_SECRET; 32];
-        let places = &host.bench.protocols.tables.outgoing_messages;
-        assert!(!places.windows(secret.len()).any(|bytes| bytes == secret));
-    }
+    let mut host = HostBench::new();
+    host.ask(FIRST, LEAVE_EXCHANGE, LEAVE);
+    assert!(host.store(false).is_some());
+    let failed = error(LEAVE_EXCHANGE, ErrorCode::EXECUTION_FAILED, Some(LogCause::RecordNotStored));
+    assert_eq!(host.sent(), [failed]);
+    assert_eq!(host.notices(), []);
+    // The record may lie in the memory all the same: it is deleted.
+    assert_eq!(host.store(true), Some((device(FIRST), vec![])));
+    assert_eq!(host.store(true), None);
 }
 
 #[test]
 fn a_record_that_no_request_waits_for_is_given_again_with_the_next_event() {
     let mut host = HostBench::new();
-    host.answer(FIRST, CONVEY_EXCHANGE, &short(SHORT_CODE));
-    host.close(CodeCloseReason::Used, device(WRITE));
+    host.answer(FIRST, LEAVE_EXCHANGE, LEAVE);
+    let Bench { device: core, protocols } = &mut host.bench;
+    host.host.keep_member(protocols, core, NOW, &device(FIRST)).unwrap();
     let (_, record) = host.store(false).unwrap();
     assert_eq!(host.bench.causes(), [LogCause::RecordNotStored]);
     assert_eq!(host.store(true), None);
@@ -697,17 +719,16 @@ fn a_record_that_no_request_waits_for_is_given_again_with_the_next_event() {
 #[test]
 fn a_change_while_a_record_is_being_stored_is_stored_after_it() {
     let mut host = HostBench::new();
-    host.ask(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-    let mut record = [0; MAX_MEMBERSHIP_RECORD_LENGTH];
-    let (member, _) = host.host.poll_record(&mut record).unwrap();
-    assert_eq!(host.host.poll_record(&mut record), None);
-    // The device asks to leave meanwhile: the answer waits for the record that has it.
     host.ask(FIRST, LEAVE_EXCHANGE, LEAVE);
+    let mut record = [0; MAX_MEMBERSHIP_RECORD_LENGTH];
+    let (member, length) = host.host.poll_record(&mut record).unwrap();
+    assert_eq!((length, host.host.poll_record(&mut record)), (MAX_MEMBERSHIP_RECORD_LENGTH, None));
+    // The device leaves the group state meanwhile: the record is deleted after it was stored.
+    host.take_group_state(&[device(SECOND)]);
+    assert_eq!(host.host.poll_record(&mut record), None);
     let Bench { device: core, protocols } = &mut host.bench;
     host.host.record_stored(protocols, core, NOW, &member, true).unwrap();
-    assert_eq!(host.sent(), [empty(CONVEY_EXCHANGE)]);
-    host.store_all();
-    assert_eq!(host.sent(), [empty(LEAVE_EXCHANGE)]);
+    assert_eq!(host.store(true), Some((device(FIRST), vec![])));
     let Bench { device: core, protocols } = &mut host.bench;
     for other in [member, newcomer()] {
         let refused = host.host.record_stored(protocols, core, NOW, &other, true);
@@ -716,18 +737,13 @@ fn a_change_while_a_record_is_being_stored_is_stored_after_it() {
 }
 
 #[test]
-fn a_code_waits_for_a_record_of_its_own() {
+fn a_code_waits_for_no_record() {
     let mut host = HostBench::new();
     host.ask(FIRST, LEAVE_EXCHANGE, LEAVE);
-    let mut record = [0; MAX_MEMBERSHIP_RECORD_LENGTH];
-    let (member, _) = host.host.poll_record(&mut record).unwrap();
-    // The record that is being stored does not have this code.
     host.ask(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
-    let Bench { device: core, protocols } = &mut host.bench;
-    host.host.record_stored(protocols, core, NOW, &member, true).unwrap();
-    assert_eq!(host.sent(), [empty(LEAVE_EXCHANGE)]);
-    host.store_all();
     assert_eq!(host.sent(), [empty(CONVEY_EXCHANGE)]);
+    host.store_all();
+    assert_eq!(host.sent(), [empty(LEAVE_EXCHANGE)]);
 }
 
 // -------------------------------------------------------------------------------------------
@@ -858,18 +874,18 @@ fn the_code_of_a_suspended_group_member_is_closed() {
 }
 
 #[test]
-fn a_group_member_that_is_gone_keeps_only_the_origin_of_its_new_device() {
+fn of_a_group_member_that_is_gone_only_the_note_stays() {
     let mut host = HostBench::new();
     host.answer(FIRST, CONVEY_EXCHANGE, &short(SHORT_CODE));
-    host.close(CodeCloseReason::Used, device(WRITE));
+    host.close(CodeCloseReason::Used);
     host.answer(SECOND, CONVEY_EXCHANGE, &convey(READ, newcomer()));
     // A request that waits for its record when the group state comes.
     host.ask(SECOND, LEAVE_EXCHANGE, LEAVE);
     host.take_group_state(&[device(THIRD)]);
     assert_eq!(host.open_codes(), 0);
     host.store_all();
-    assert_eq!(host.host.origin_of(&device(WRITE)), Some(conveyed_by(FIRST)));
-    assert_eq!(host.stored.len(), 1);
+    assert_eq!(host.origins(), [Some(conveyed_by(FIRST))]);
+    assert!(host.stored.is_empty());
     let not_allowed = |exchange| error(exchange, ErrorCode::NOT_ALLOWED, Some(LogCause::MembershipNotAllowed));
     assert_eq!(host.sent(), [not_allowed(LEAVE_EXCHANGE)]);
     assert_eq!(host.answer(SECOND, LAST_EXCHANGE, ISSUE), [not_allowed(LAST_EXCHANGE)]);
@@ -877,9 +893,7 @@ fn a_group_member_that_is_gone_keeps_only_the_origin_of_its_new_device() {
     assert_eq!(host.state(SECOND, CONVEY_EXCHANGE), CodeState::Unknown);
     // The one that is still a group member may go on.
     assert_eq!(host.answer(THIRD, SHORT_EXCHANGE, &short(SHORT_CODE)), [empty(SHORT_EXCHANGE)]);
-    // Once the new device is decided about, the entry is free for another group member.
-    host.take_group_state(&[device(THIRD), newcomer()]);
-    host.store_all();
+    // The entries are free for other group members.
     for member in [newcomer(), device(SECOND)] {
         host.host.allow(&member, true, false).unwrap();
     }
@@ -900,13 +914,13 @@ fn a_device_that_is_the_host_no_longer_forgets_everything() {
     let mut host = HostBench::new();
     host.answer(FIRST, CONVEY_EXCHANGE, &convey(READ, newcomer()));
     host.answer(SECOND, LEAVE_EXCHANGE, LEAVE);
-    host.ask(THIRD, ISSUE_EXCHANGE, ISSUE);
+    // A request that waits for its record.
+    host.ask(THIRD, LAST_EXCHANGE, LEAVE);
     host.bench.device.group.is_host = false;
     host.event(Event::HostLost);
     host.store_all();
     assert!(host.stored.is_empty());
-    assert_eq!(host.sent(), [error(ISSUE_EXCHANGE, ErrorCode::NOT_SUPPORTED, Some(LogCause::NotHost))]);
-    assert_eq!(host.host.origin_of(&code_number(SUITE, &[READ; 32]).unwrap()), None);
+    assert_eq!(host.sent(), [error(LAST_EXCHANGE, ErrorCode::NOT_SUPPORTED, Some(LogCause::NotHost))]);
 }
 
 #[test]
@@ -938,7 +952,7 @@ fn an_entry_that_holds_nothing_is_given_away() {
     host.host.allow(&device(FIRST), false, false).unwrap();
     assert_eq!(host.host.allow(&device(SECOND), true, false), Err(Refusal::NoRoom));
     assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::Open);
-    host.close(CodeCloseReason::TimePassed, KeyReference::NONE);
+    host.close(CodeCloseReason::TimePassed);
     assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::Expired);
     assert_eq!(host.host.allow(&device(SECOND), true, false), Ok(()));
     assert_eq!(host.state(FIRST, CONVEY_EXCHANGE), CodeState::Unknown);

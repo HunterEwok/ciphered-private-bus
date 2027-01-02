@@ -681,10 +681,13 @@ static void check_membership_request(device devices[DEVICES])
     cpb_protocols_exchange_ended end;
     cpb_code_state state = CPB_CODE_STATE_UNKNOWN;
     cpb_membership_notice notice;
+    cpb_code_origin origin;
     size_t size = cpb_membership_host_size(GROUP_SIZE);
     void *memory = aligned_memory(size);
     memset(&notice, 0, sizeof notice);
     notice.struct_size = (uint32_t)sizeof notice;
+    memset(&origin, 0, sizeof origin);
+    origin.struct_size = (uint32_t)sizeof origin;
     if (memory == NULL) {
         expect(0, "there is memory for the host");
         return;
@@ -702,6 +705,7 @@ static void check_membership_request(device devices[DEVICES])
     end = ended(asker, &exchange, CPB_EXCHANGE_OUTCOME_RESPONSE);
     done(cpb_read_code_state(end.response.bytes, end.response.length, &state), "cpb_read_code_state");
     expect(state == CPB_CODE_STATE_OPEN, "the code is open");
+    expect(cpb_read_code_note(NULL, 0u, &origin) == CPB_PROTOCOLS_STATUS_EMPTY, "an empty note names no group member");
 
     done(cpb_protocols_send_leave(asker->protocols, asker->core, START_TIME, host, &exchange),
          "cpb_protocols_send_leave");

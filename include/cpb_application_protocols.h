@@ -121,7 +121,7 @@ extern "C" {
 /**
  * The longest record of cpb_membership_host_poll_record, in bytes.
  */
-#define CPB_MAX_MEMBERSHIP_RECORD_LENGTH 140u
+#define CPB_MAX_MEMBERSHIP_RECORD_LENGTH 2u
 
 /**
  * The interface version as cpb_protocols_api_version returns it.
@@ -987,16 +987,17 @@ typedef struct cpb_object_reading cpb_object_reading;
 
 /**
  * The host of Membership Request. It executes the requests of the group members, opens and closes
- * their codes in the core, and remembers who brought which new device and who is leaving. It lies
- * in memory the application gives and is used from one thread at a time, together with its
- * protocols and its core. The application makes it before cpb_core_start_session, gives it the
- * records of an earlier run (cpb_membership_host_load_record) and says who may bring new devices
- * (cpb_membership_host_allow). From then on it passes every event of the core to
- * cpb_membership_host_handle_event, which takes the place of cpb_protocols_handle_event, and every
- * CPB_PROTOCOLS_EVENT_REQUEST of the protocol to cpb_membership_host_take_request. After each of
- * these it stores the records of cpb_membership_host_poll_record, says so with
- * cpb_membership_host_record_stored, and takes the notices of cpb_membership_host_poll_notice, all
- * before it gives the core the next message of the network.
+ * their codes in the core, keeps a note of who brought each with the code there
+ * (cpb_core_set_code_note), and remembers who is leaving. It lies in memory the application gives
+ * and is used from one thread at a time, together with its protocols and its core. The application
+ * makes it before cpb_core_start_session, gives it the records of an earlier run
+ * (cpb_membership_host_load_record) and says who may bring new devices (cpb_membership_host_allow).
+ * From then on it passes every event of the core to cpb_membership_host_handle_event, which takes
+ * the place of cpb_protocols_handle_event, and every CPB_PROTOCOLS_EVENT_REQUEST of the protocol to
+ * cpb_membership_host_take_request. After each of these it stores the records of
+ * cpb_membership_host_poll_record, says so with cpb_membership_host_record_stored, and takes the
+ * notices of cpb_membership_host_poll_notice. With each new device that waits for the group owner
+ * it shows who brought its code, which cpb_read_code_note reads.
  */
 typedef struct cpb_membership_host cpb_membership_host;
 
@@ -3083,6 +3084,25 @@ cpb_protocols_status cpb_protocols_request_code_state(
 cpb_protocols_status cpb_read_code_state(const uint8_t *body, size_t length, cpb_code_state *state);
 
 /**
+ * Reads from an admission request who brought the bootstrapping code of the new device. The
+ * application shows it with the new device (membership-request.md 4.3). The cpb_membership_host
+ * keeps the note with every code that a group member brings, and the core stores it in one record
+ * with the new device, so it is there after a restart too. CPB_PROTOCOLS_STATUS_EMPTY for an empty
+ * note and for one that no cpb_membership_host of this version wrote: no group member is known to
+ * have brought the code. The application then says that it does not know how the code came to the
+ * host, unless it knows that from a note that it kept itself with a code that it entered or issued
+ * there. Thread-safe: may be called from any thread at any time.
+ *
+ * @param note code_note of the cpb_admission_request; may be NULL with a length of 0.
+ * @param length Its length in bytes.
+ * @param origin Receives who brought the code.
+ */
+cpb_protocols_status cpb_read_code_note(
+    const uint8_t *note,
+    size_t length,
+    cpb_code_origin *origin);
+
+/**
  * Tells the host that this device is leaving the group, which a person decides on it. The response
  * is empty and means that the host has recorded it; the application then deletes the records it
  * stored for the core and the device key, and wipes the core (cpb_core_wipe). Until then the device
@@ -3183,14 +3203,14 @@ cpb_protocols_status cpb_membership_host_handle_event(
     bool *taken);
 
 /**
- * Executes a request of Membership Request and answers it, at once or when its record is stored.
- * Every error it answers with is in the log of the protocols. The application calls it once it has
- * taken every event of the core: until the event that tells how the earlier code of this group
- * member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY. A device that is
- * leaving is answered so if other devices have every place of max_members. A short code that is
- * open already, from another group member or from a person at the host, is answered so too, and if
- * this group member has a short code open, that one is closed first: the host keeps no digits, so
- * it cannot tell whether the open code is the earlier one of this member.
+ * Executes a request of Membership Request and answers it, at once or, for one to leave, when its
+ * record is stored. Every error it answers with is in the log of the protocols. The application
+ * calls it once it has taken every event of the core: until the event that tells how the earlier
+ * code of this group member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY.
+ * A device that is leaving is answered so if other devices have every place of max_members. A short
+ * code that is open already, from another group member or from a person at the host, is answered so
+ * too, and if this group member has a short code open, that one is closed first: the host keeps no
+ * digits, so it cannot tell whether the open code is the earlier one of this member.
  * CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol.
  * Not thread-safe: call it for one object from one thread at a time.
  *
@@ -3210,10 +3230,9 @@ cpb_protocols_status cpb_membership_host_take_request(
 /**
  * Gives the next record to store in nonvolatile memory under the key reference of its group member,
  * or CPB_PROTOCOLS_STATUS_EMPTY. Until cpb_membership_host_record_stored it gives no other record
- * of this group member. What a record belongs to is answered only once it is stored. If the power
- * fails after the core has stored a new device that came with a short code, and before this record
- * is stored, who brought the code is not known after the restart. Not thread-safe: call it for one
- * object from one thread at a time.
+ * of this group member. A record says that the group member is leaving, and its request is answered
+ * only once the record is stored. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param host The host.
  * @param member Receives the group member.
@@ -3250,26 +3269,6 @@ cpb_protocols_status cpb_membership_host_record_stored(
     uint64_t now,
     const cpb_key_reference *member,
     bool stored);
-
-/**
- * Says who brought the bootstrapping code of a new device that waits for the decision of the group
- * owner. The application shows it with the new device (membership-request.md 4.3), and asks once it
- * has taken every event of the core. CPB_PROTOCOLS_STATUS_EMPTY if no group member is known to have
- * brought it: the application then says that it does not know how the code came to the host. It
- * says that the code was entered on the host only if it remembers this number of a code that it
- * entered or issued there itself. Not thread-safe: call it for one object from one thread at a
- * time.
- *
- * @param host The host.
- * @param code_number code_number of the cpb_admission_request.
- * @param length Its length in bytes.
- * @param origin Receives who brought the code.
- */
-cpb_protocols_status cpb_membership_host_get_origin(
-    const cpb_membership_host *host,
-    const uint8_t *code_number,
-    size_t length,
-    cpb_code_origin *origin);
 
 /**
  * Gives the next thing to show the group owner, or CPB_PROTOCOLS_STATUS_EMPTY. After a restart it

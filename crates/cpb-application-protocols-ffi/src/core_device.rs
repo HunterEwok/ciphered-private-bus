@@ -14,10 +14,12 @@ use cpb::device::peers::{PeerLink, PeerMarks};
 use cpb::device::transfers::TransferId;
 use cpb::status::Status;
 use cpb_application_protocols::{
-    CodeNotOpened, DeviceState, GroupData, HostDevice, LogicalDevice, ObjectHash, PeerDevice, Refusal, WaitingDevice,
+    CodeNotOpened, CodeNote, DeviceState, GroupData, HostDevice, LogicalDevice, ObjectHash, PeerDevice, Refusal,
+    WaitingDevice,
 };
 use cpb_ffi::bootstrap_api::{
     cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code, cpb_core_revoke_bootstrapping_code,
+    cpb_core_set_code_note,
 };
 use cpb_ffi::core_api::{
     CoreHandle, CoreStateFields, EventFields, KeyReferenceFields, LogRecordFields, TransferFields, cpb_core_get_state,
@@ -478,6 +480,12 @@ impl HostDevice for CoreDevice<'_> {
     }
 
     #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn set_code_note(&mut self, code_id: u32, note: &[u8]) -> Result<(), Status> {
+        // SAFETY: the handle is as `new` demands, and the note is a slice.
+        result_of(unsafe { cpb_core_set_code_note(self.core, code_id, note.as_ptr(), note.len()) })
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core")]
     fn revoke_code(&mut self, now: u64, code_id: u32) -> Result<(), Status> {
         // SAFETY: the handle is as `new` demands.
         result_of(unsafe { cpb_core_revoke_bootstrapping_code(self.core, now, code_id) })
@@ -485,13 +493,12 @@ impl HostDevice for CoreDevice<'_> {
 
     #[allow(unsafe_code, reason = "calls a function of the core and reads what it lends")]
     fn waiting_device(&self, position: u32) -> Result<Option<WaitingDevice>, Status> {
-        // SAFETY: as in `read_state`; the core lends the bytes until its next call, and they are copied here.
+        // SAFETY: as in `read_state`; the core lends the bytes until its next call, and they are read here.
         unsafe {
             let request = filled(|request| cpb_core_get_admission_request(self.core, position, request));
             let Some(request) = at_position::<AdmissionRequestFields>(request)? else { return Ok(None) };
-            let number = values(request.code_number.bytes, request.code_number.length).map_err(|_| Status::Internal)?;
-            let code_number = KeyReference::new(number).ok_or(Status::Internal)?;
-            Ok(Some(WaitingDevice { device: Self::named(&request.device)?, code_number }))
+            let note = values(request.code_note.bytes, request.code_note.length).map_err(|_| Status::Internal)?;
+            Ok(Some(WaitingDevice { device: Self::named(&request.device)?, note: CodeNote::read(note) }))
         }
     }
 

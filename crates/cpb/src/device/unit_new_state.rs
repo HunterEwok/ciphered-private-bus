@@ -43,6 +43,8 @@ use crate::status::Status;
 const FIRST_LINE: LineIndex = LineIndex::FIRST;
 /// The line of the second group member in the earlier group state.
 const SECOND_LINE: LineIndex = LineIndex::of(1);
+/// How often a test looks at an event that it took.
+const TIMES_SHOWN: usize = 2;
 /// The length of a transfer the tests open.
 const TRANSFER_LENGTH: u32 = 16;
 /// The application protocol of the transfers of the tests.
@@ -390,7 +392,7 @@ fn a_new_group_state_starts_with_no_suspensions_and_no_key_revocations() {
     assert!(!marks.suspended && !marks.key_revoked);
     // The acceptance reports the change; the next certificate reports from no marks.
     nodes[FIRST].take_events();
-    let kinds: Vec<u32> = nodes[FIRST].events.iter().map(|event| event.kind()).collect();
+    let kinds: Vec<u32> = nodes[FIRST].events.iter().map(Event::kind).collect();
     assert_eq!(kinds, [EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_GROUP_DISPLAY_NAMES]);
     // To the host the member sends as after its start.
     let host = nodes[HOST].device();
@@ -473,4 +475,22 @@ fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_
     assert!(nodes[FIRST].core.group.unwrap().has_names());
     between_members(&mut nodes);
     assert_eq!(sent(&nodes), lines_sent);
+}
+
+#[test]
+fn a_taken_event_is_shown_until_the_next_is_taken() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    nodes[FIRST].take_events();
+    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    let message = host_line_of_lines(&later, &later.proven_line(HOST_LINE), &later.proven_line(FIRST_LINE));
+    let core = &mut nodes[FIRST].core;
+    give(core, &anyone(), &message).unwrap();
+    confirm_with(core, Status::Ok);
+    for expected in [Some(EVENT_KIND_GROUP_STATE_ACCEPTED), Some(EVENT_KIND_GROUP_DISPLAY_NAMES), None] {
+        core.take_event().unwrap();
+        for _ in 0..TIMES_SHOWN {
+            assert_eq!(core.taken_event().map(|(event, _)| event.kind()), expected);
+        }
+    }
 }

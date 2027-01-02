@@ -11,12 +11,12 @@ A library otherwise holds the folders of its build: that of the repository, that
 sources of the dependencies, and that of the compiler with the source of the standard library, if the
 component rust-src is installed. The compiler replaces each by a fixed name.
 
-A crate is compiled in several units. A function that one unit takes from another gets a longer name, by
-default with a hash of the intermediate code of its unit. LLVM does not always write that code in the same
-order, though the machine code is the same, so the hash can change from build to build. An option of LLVM
-takes the name of the unit instead of the hash. One unit for each crate (`codegen-units = 1`) needs no such
-names, but then on x86-64 the field multiplication of P-256 is not inlined, and a new session takes 9 % more
-instructions.
+The crate `p256` is compiled in two units, every other in one (Cargo.toml). A function that one unit
+takes from another gets a longer name, by default with a hash of the intermediate code of its unit. LLVM
+does not always write that code in the same order, though the machine code is the same, so the hash can
+change from build to build. An option of LLVM takes the name of the unit instead of the hash. One unit
+needs no such names, but then on x86-64 the field multiplication of P-256 is not inlined, and a new
+session takes 9 % more instructions.
 
 `check` builds in repositories and Cargo folders of different names and lengths. Its two builds share the
 machine, its operating system and the installed compiler, so differences between those stay unseen.

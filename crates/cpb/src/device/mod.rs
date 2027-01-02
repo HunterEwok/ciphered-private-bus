@@ -2982,23 +2982,40 @@ impl<'m> Core<'m> {
     ///
     /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`] or a refused record.
     pub fn poll_event(&mut self) -> Result<Option<(Event, u64)>, Status> {
+        self.take_event()?;
+        Ok(self.taken_event().map(|(event, state_version)| (*event, state_version)))
+    }
+
+    /// Takes the next event off the queue, for [`Self::taken_event`] to show it where it lies. A copy of an event also
+    /// copies the bytes that its kind does not use, and what the stack held when the event was made may be there.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::poll_event`].
+    pub fn take_event(&mut self) -> Result<(), Status> {
         self.frequent_call(|core| {
             let result = core.check_serves();
             core.finish(result)?;
             core.advance_after_messages();
-            let polled = core.events.pop(core.event_table);
-            core.progress.output_taken |= polled.is_some();
-            core.polled_code_number = match polled {
+            core.progress.output_taken |= core.events.pop(core.event_table);
+            core.polled_code_number = match core.taken_event() {
                 Some((
                     Event::Bootstrapped { code_number, .. }
                     | Event::AdmissionRequestHeld { code_number, .. }
                     | Event::BootstrappingCodeClosed { code_number, .. },
                     _,
-                )) => code_number,
+                )) => *code_number,
                 _ => KeyReference::default(),
             };
-            Ok(polled)
+            Ok(())
         })
+    }
+
+    /// The event that the last call of [`Self::take_event`] or [`Self::poll_event`] took, and the `state_version` after
+    /// it, until the next call; `None` if no event waited.
+    #[must_use]
+    pub fn taken_event(&self) -> Option<(&Event, u64)> {
+        self.events.taken(self.event_table)
     }
 
     /// The code number the event polled last names, until the next event is polled; empty for an event

@@ -1219,7 +1219,7 @@ unsafe fn write_short_code(out: *mut EventShortCode, counts: ShortCodeFailures, 
 #[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
 pub(crate) unsafe fn write_event(
     out: *mut EventFields,
-    event: Event,
+    event: &Event,
     state_version: u64,
     struct_size: u32,
     lent_by_core: EventLent<'_>,
@@ -1258,63 +1258,63 @@ pub(crate) unsafe fn write_event(
             | Event::GroupDisplayNames { epoch, group_state_number, role, .. }
             | Event::ConflictingGroupState { epoch, group_state_number, role, .. } => {
                 let number = group_state_number.get();
-                write_group_state(&raw mut (*detail).group_state, epoch, number, role, &lent_by_core);
+                write_group_state(&raw mut (*detail).group_state, *epoch, number, *role, &lent_by_core);
             }
             Event::EpochChanged { epoch, group_state_number, role, .. } => {
-                let number = number_or_zero(group_state_number);
-                write_group_state(&raw mut (*detail).group_state, epoch, number, role, &lent_by_core);
+                let number = number_or_zero(*group_state_number);
+                write_group_state(&raw mut (*detail).group_state, *epoch, number, *role, &lent_by_core);
             }
             Event::PeerSessionStarted { device }
             | Event::KeyDropped { device }
-            | Event::CopiedKeyEvidence { device } => about(&raw mut (*detail).device, &device, &[], false),
-            Event::PeerDisplayName { device, .. } => about(&raw mut (*detail).device, &device, lent_bytes, false),
+            | Event::CopiedKeyEvidence { device } => about(&raw mut (*detail).device, device, &[], false),
+            Event::PeerDisplayName { device, .. } => about(&raw mut (*detail).device, device, lent_bytes, false),
             Event::SuspensionChanged { device, suspended } => {
-                about(&raw mut (*detail).device, &device, &[], suspended);
+                about(&raw mut (*detail).device, device, &[], *suspended);
             }
-            Event::KeyRevocationChanged { device, revoked } => about(&raw mut (*detail).device, &device, &[], revoked),
+            Event::KeyRevocationChanged { device, revoked } => about(&raw mut (*detail).device, device, &[], *revoked),
             Event::TransferOpened { transfer, max_transfer_length, receive_limit, application_protocol } => {
                 let place = &raw mut (*detail).transfer_opened;
                 write_fields!(place, EventTransferOpened {
-                    max_transfer_length: max_transfer_length,
-                    receive_limit: receive_limit,
-                    application_protocol: application_protocol,
+                    max_transfer_length: *max_transfer_length,
+                    receive_limit: *receive_limit,
+                    application_protocol: *application_protocol,
                 } then { transfer });
-                write_transfer(&raw mut (*place).transfer, &transfer);
+                write_transfer(&raw mut (*place).transfer, transfer);
             }
             Event::PacketAccepted { transfer, packet_number, end_of_transfer, payload: _ } => {
                 let place = &raw mut (*detail).packet_accepted;
                 write_fields!(place, EventPacketAccepted {
                     packet_number: packet_number.get(),
-                    end_of_transfer: end_of_transfer,
+                    end_of_transfer: *end_of_transfer,
                     payload: lent(lent_bytes),
                 } then { transfer });
-                write_transfer(&raw mut (*place).transfer, &transfer);
+                write_transfer(&raw mut (*place).transfer, transfer);
             }
             Event::TransferWritable { transfer, writable_packets, next_packet_number } => {
                 let place = &raw mut (*detail).transfer_writable;
                 write_fields!(place, EventTransferWritable {
-                    writable_packets: writable_packets,
+                    writable_packets: *writable_packets,
                     next_packet_number: next_packet_number.get(),
                 } then { transfer });
-                write_transfer(&raw mut (*place).transfer, &transfer);
+                write_transfer(&raw mut (*place).transfer, transfer);
             }
             Event::TransferEnded { transfer, reason } => {
                 let place = &raw mut (*detail).transfer_ended;
                 write_fields!(place, EventTransferEnded { reason: reason.value() } then { transfer });
-                write_transfer(&raw mut (*place).transfer, &transfer);
+                write_transfer(&raw mut (*place).transfer, transfer);
             }
             Event::Bootstrapped { device, .. } => {
-                bootstrapping(&raw mut (*detail).bootstrapping, &device, &[], (0, 0));
+                bootstrapping(&raw mut (*detail).bootstrapping, device, &[], (0, 0));
             }
             Event::AdmissionRequestHeld { device, .. } => {
-                bootstrapping(&raw mut (*detail).bootstrapping, &device, lent_bytes, (0, 0));
+                bootstrapping(&raw mut (*detail).bootstrapping, device, lent_bytes, (0, 0));
             }
             Event::BootstrappingCodeClosed { device, code_id, reason, .. } => {
-                bootstrapping(&raw mut (*detail).bootstrapping, &device, &[], (code_id, reason.value()));
+                bootstrapping(&raw mut (*detail).bootstrapping, device, &[], (*code_id, reason.value()));
             }
-            Event::ShortCodeAttemptFailed { counts } => write_short_code(&raw mut (*detail).short_code, counts, 0),
+            Event::ShortCodeAttemptFailed { counts } => write_short_code(&raw mut (*detail).short_code, *counts, 0),
             Event::ShortCodeWindowClosed { counts, reason } => {
-                write_short_code(&raw mut (*detail).short_code, counts, reason.value());
+                write_short_code(&raw mut (*detail).short_code, *counts, reason.value());
             }
             Event::Stopped { reason } => {
                 write_fields!(&raw mut (*detail).stopped, EventStopped { reason: reason.value() });
@@ -1343,15 +1343,16 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
                 return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
             }
             let struct_size = struct_size_of(event).map_err(|status| core.refuse(structure_size(status, here!())))?;
-            let (polled, state_version) = core.poll_event()?.ok_or(Status::Empty)?;
+            core.take_event()?;
+            let (polled, state_version) = core.taken_event().ok_or(Status::Empty)?;
             // The name and the payload lie in the core until the next call into it, as every byte
             // it lends.
             let lent_by_core = match polled {
                 Event::PeerDisplayName { name: place, .. } | Event::PacketAccepted { payload: place, .. } => {
-                    EventLent { bytes: core.event_bytes(place), ..EventLent::default() }
+                    EventLent { bytes: core.event_bytes(*place), ..EventLent::default() }
                 }
                 Event::AdmissionRequestHeld { name, .. } => EventLent {
-                    bytes: core.event_bytes(name),
+                    bytes: core.event_bytes(*name),
                     code_number: core.event_code_number().as_bytes(),
                     ..EventLent::default()
                 },
@@ -1362,9 +1363,9 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
                 | Event::GroupDisplayNames { own_name, group_name, application_data_hash, .. }
                 | Event::EpochChanged { own_name, group_name, application_data_hash, .. }
                 | Event::ConflictingGroupState { own_name, group_name, application_data_hash, .. } => EventLent {
-                    bytes: core.event_bytes(own_name),
-                    group_name: core.event_bytes(group_name),
-                    application_data_hash: core.event_bytes(application_data_hash),
+                    bytes: core.event_bytes(*own_name),
+                    group_name: core.event_bytes(*group_name),
+                    application_data_hash: core.event_bytes(*application_data_hash),
                     code_number: &[],
                 },
                 _ => EventLent::default(),

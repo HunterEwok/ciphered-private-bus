@@ -95,7 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         # The targets of .github/measurements.toml.
-        target: [x86_64, cortex-m4f, riscv32imac]
+        target: [x86_64, aarch64, cortex-m4f, riscv32imac]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -133,6 +133,9 @@ jobs:
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
+      # The cryptography chooses its code by the instruction sets of the processor, and with it the stack it uses.
+      - name: Name the processor and its instruction sets
+        run: lscpu
       # These tests are built only with optimization: an unoptimized build uses more stack than is erased.
       - name: Search the stack after every call, in a library with several cipher suites
         env:
@@ -141,11 +144,12 @@ jobs:
           cargo test -p cpb-ffi --profile "$PROFILE" --locked --no-default-features \
             --features host,key-in-library,suite-0x0001,suite-0x0003,suite-0x0004,suite-0x0005,suite-0x0006 \
             --lib stack_tests
-      - name: Search the stack after every call, with one cipher suite alone
+      # A library with one cipher suite erases less than one with several, so it shows what the other hides.
+      - name: Search the stack after every call, with each cipher suite alone
         env:
           PROFILE: ${{ matrix.profile }}
         run: |
-          for suite in suite-0x0001 suite-0x0002 suite-0x0005; do
+          for suite in suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
             cargo test -p cpb-ffi --profile "$PROFILE" --locked --no-default-features \
               --features "host,key-in-library,$suite" --lib stack_tests
           done

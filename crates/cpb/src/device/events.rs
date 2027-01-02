@@ -340,7 +340,7 @@ pub enum Event {
 impl Event {
     /// Its value of `cpb_event_kind`.
     #[must_use]
-    pub const fn kind(self) -> u32 {
+    pub const fn kind(&self) -> u32 {
         match self {
             Self::SessionStarted => EVENT_KIND_SESSION_STARTED,
             Self::PeerSessionStarted { .. } => EVENT_KIND_PEER_SESSION_STARTED,
@@ -377,11 +377,23 @@ pub struct EventSlot {
     entry: Option<(Event, u64)>,
 }
 
+impl EventSlot {
+    /// The event of the entry and the `state_version` after it, where they lie.
+    pub(crate) const fn event(&self) -> Option<(&Event, u64)> {
+        match &self.entry {
+            Some((event, state_version)) => Some((event, *state_version)),
+            None => None,
+        }
+    }
+}
+
 /// The queue of events over its table, the oldest first.
 #[derive(Debug, Default)]
 pub(crate) struct EventQueue {
     first: usize,
     length: usize,
+    /// The entry of the table whose event was taken last.
+    taken: Option<usize>,
 }
 
 impl EventQueue {
@@ -426,14 +438,21 @@ impl EventQueue {
         self.first.checked_add(self.length).and_then(|end| end.checked_rem(table.len()))
     }
 
-    /// The oldest event and its `state_version`.
-    pub(crate) fn pop(&mut self, table: &mut [EventSlot]) -> Option<(Event, u64)> {
+    /// Takes the oldest event off the queue, `false` if there is none: its entry of the table holds it until the next
+    /// event goes there.
+    pub(crate) fn pop(&mut self, table: &[EventSlot]) -> bool {
+        self.taken = None;
         if self.length == 0 {
-            return None;
+            return false;
         }
-        let taken = table.get_mut(self.first)?.entry.take();
+        self.taken = Some(self.first);
         self.first = self.first.checked_add(1).and_then(|next| next.checked_rem(table.len())).unwrap_or(0);
         self.length = self.length.saturating_sub(1);
-        taken
+        true
+    }
+
+    /// The event that [`Self::pop`] took last and its `state_version`, where they lie.
+    pub(crate) fn taken<'t>(&self, table: &'t [EventSlot]) -> Option<(&'t Event, u64)> {
+        self.taken.and_then(|entry| table.get(entry)).and_then(EventSlot::event)
     }
 }
